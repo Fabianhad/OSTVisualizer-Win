@@ -8,6 +8,12 @@ from PySide6.QtWidgets import QGraphicsPathItem
 from .....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
 from .....domain.entities import pattern as pt
 
+_MIN_CLOSED_CONTOUR_POINTS = 2
+_MIN_CONTOUR_POINTS = 3
+_SAME_POINT_TOLERANCE = 1e-9
+_PARALLEL_DENOMINATOR_EPSILON = 1e-10
+
+
 Point = tuple[float, float]
 Contour = list[Point]
 Contours = list[Contour]
@@ -254,14 +260,19 @@ def _append_contour(
     contours: Contours,
     contour: Contour,
 ) -> None:
-    if len(contour) >= 2 and _same_point(contour[0], contour[-1]):
+    if len(contour) >= _MIN_CLOSED_CONTOUR_POINTS and _same_point(
+        contour[0], contour[-1]
+    ):
         contour = contour[:-1]
-    if len(contour) >= 3:
+    if len(contour) >= _MIN_CONTOUR_POINTS:
         contours.append(contour)
 
 
 def _same_point(first: Point, second: Point) -> bool:
-    return abs(first[0] - second[0]) <= 1e-9 and abs(first[1] - second[1]) <= 1e-9
+    return (
+        abs(first[0] - second[0]) <= _SAME_POINT_TOLERANCE
+        and abs(first[1] - second[1]) <= _SAME_POINT_TOLERANCE
+    )
 
 
 def _iter_contour_edges(contours: Contours) -> Iterator[tuple[Point, Point]]:
@@ -359,7 +370,7 @@ def _find_parallel_line_intersections(
             q_normal <= normal_value < p_normal
         ):
             denom = q_normal - p_normal
-            if abs(denom) > 1e-10:
+            if abs(denom) > _PARALLEL_DENOMINATOR_EPSILON:
                 t = (normal_value - p_normal) / denom
                 ix = px + t * (qx - px)
                 iy = py + t * (qy - py)

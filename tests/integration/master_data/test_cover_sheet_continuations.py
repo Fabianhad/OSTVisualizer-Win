@@ -4,8 +4,10 @@ from unittest.mock import Mock, patch
 from PySide6 import QtWidgets
 from shiboken6 import delete
 
+from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, JobStatus
 from ost_visualizer.domain.entities.employee import Employee
+from ost_visualizer.presentation.dialogs.areas_dialog import BidAreasDialog
 from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
 from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
 from ost_visualizer.presentation.dialogs.job_statuses_dialog import JobStatusesDialog
@@ -149,8 +151,6 @@ class NestedParentCompletionTests(unittest.TestCase):
                             delete(parent)
 
     def test_bid_areas_return_does_not_refresh_closed_cover_sheet(self):
-        from ost_visualizer.domain.entities.area import BidArea
-        from ost_visualizer.presentation.dialogs.areas_dialog import BidAreasDialog
 
         for closed in (False, True):
             for accepted in (False, True):

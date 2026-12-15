@@ -1,9 +1,11 @@
 import unittest
+from dataclasses import FrozenInstanceError
 
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.takeoff_summary_service import (
+    PageTakeoffSummary,
     summarize_takeoffs_by_page,
 )
 
@@ -41,11 +43,6 @@ class SummarizeTakeoffsByPageTests(unittest.TestCase):
 
 class PageTakeoffSummaryContractTests(unittest.TestCase):
     def test_summary_defaults_are_zero_counts_and_it_is_frozen(self):
-        from dataclasses import FrozenInstanceError
-
-        from ost_visualizer.domain.services.takeoff_summary_service import (
-            PageTakeoffSummary,
-        )
 
         summary = PageTakeoffSummary("p", "Page")
         self.assertEqual((summary.takeoff_count, summary.visible_takeoff_count), (0, 0))

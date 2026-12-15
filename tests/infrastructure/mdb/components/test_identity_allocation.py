@@ -1,6 +1,8 @@
 import sqlite3
 import unittest
+from collections import Counter
 
+from ost_visualizer.infrastructure.mdb.raw_bid_integrity import BID_RELATIONSHIPS
 from tests.helpers.mdb.operations import (
     _SqliteCursorWrapper,
     _SqliteDuplicateOps,
@@ -190,11 +192,6 @@ class IdentityAllocationReferenceEdgeTests(unittest.TestCase):
         # _next_uid_preserving_references skips a (child table, child column) it has
         # already queried. That guard (and its checked.add) is only unobservable
         # while the relationship list never repeats a reference for one parent.
-        from collections import Counter
-
-        from ost_visualizer.infrastructure.mdb.raw_bid_integrity import (
-            BID_RELATIONSHIPS,
-        )
 
         counts = Counter(
             (r.parent_table, r.parent_column, r.child_table, r.child_column)

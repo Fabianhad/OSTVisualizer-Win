@@ -10,6 +10,8 @@ from ost_visualizer.presentation.utils.compact_context_menu import (
     populate_compact_context_menu,
 )
 
+_MAX_ACTIONS_PER_PAGE = 22
+
 
 def numbers(start, stop):
     return [str(i) for i in range(start, stop)]
@@ -133,7 +135,9 @@ class CompactMenuContinuationTests(unittest.TestCase):
             pages.append([a.text() for a in menu.actions()])
             self.assertLess(len(pages), 6)
         self.assertEqual(
-            [len(page) <= 22 for page in pages], [True] * len(pages), pages
+            [len(page) <= _MAX_ACTIONS_PER_PAGE for page in pages],
+            [True] * len(pages),
+            pages,
         )
         self.assertEqual(pages[1][0], PREVIOUS)
         self.assertEqual(pages[-1][0], PREVIOUS)

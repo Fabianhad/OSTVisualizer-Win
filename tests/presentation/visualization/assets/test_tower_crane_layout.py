@@ -17,6 +17,11 @@ from ost_visualizer.presentation.visualization.assets.tower_crane_models import 
 )
 from tests.presentation.visualization.assets.glb_positions import glb_positions
 
+_COORDINATE_EPSILON = 1e-9
+_HOOK_LEVEL_EPSILON = 1e-6
+_HEAD_PIN_RADIUS = 0.32
+
+
 FT = 1 / 0.3048
 CATALOG = tower_crane_catalog()
 
@@ -292,7 +297,8 @@ class _LayoutChecks:
 
                 def from_head(r, head):
                     return all(
-                        abs(a - b) < 1e-9 for a, b in zip(r[0], head, strict=False)
+                        abs(a - b) < _COORDINATE_EPSILON
+                        for a, b in zip(r[0], head, strict=False)
                     )
 
                 jib_pendants = [
@@ -334,7 +340,11 @@ class _LayoutChecks:
                 layout = tower_crane_layout(spec)
                 (trolley,) = _origins(layout, "trolley")
                 (hook,) = _origins(layout, "hook_block")
-                hoists = [r for r in _ropes(layout) if abs(r[1][1] - hook[1]) < 1e-6]
+                hoists = [
+                    r
+                    for r in _ropes(layout)
+                    if abs(r[1][1] - hook[1]) < _HOOK_LEVEL_EPSILON
+                ]
                 self.assertEqual(len(hoists), len(falls))
                 self.assertEqual(
                     sorted(round(r[0][0] - trolley[0], 6) for r in hoists),
@@ -356,7 +366,8 @@ class _LayoutChecks:
                 runs = [
                     r
                     for r in _ropes(layout)
-                    if abs(r[0][1] - level) < 1e-9 and abs(r[1][1] - level) < 1e-9
+                    if abs(r[0][1] - level) < _COORDINATE_EPSILON
+                    and abs(r[1][1] - level) < _COORDINATE_EPSILON
                 ]
                 runs.sort(key=lambda r: r[0][0])
                 self.assertLessEqual(len(runs), 2)
@@ -371,7 +382,9 @@ class _LayoutChecks:
                         layout.bounds[1][0] - self.kit["trolley"]["rope_end_dx"],
                         delta=0.01,
                     )
-                self.assertTrue(all(abs(r[0][2] - run_z) < 1e-9 for r in runs))
+                self.assertTrue(
+                    all(abs(r[0][2] - run_z) < _COORDINATE_EPSILON for r in runs)
+                )
 
     def test_every_argument_changes_the_layout_and_only_what_it_should(self):
         base = self._spec()
@@ -410,7 +423,7 @@ class _LayoutChecks:
             return [
                 r[1]
                 for r in _ropes(lay)
-                if abs(r[0][0] - head_counter_x) < 1e-9 and r[1][0] < 0
+                if abs(r[0][0] - head_counter_x) < _COORDINATE_EPSILON and r[1][0] < 0
             ]
 
         self.assertEqual(counter(longer), counter(default))
@@ -597,7 +610,9 @@ class LiebherrLayoutTests(_LayoutChecks, unittest.TestCase):
                 (end_plane,) = [x for x, _y, _z in _origins(layout, "cjib_end")]
                 top = self.model.mast_base_m + spec.mast * self.model.mast_pitch_m
                 (rope,) = [
-                    r for r in _ropes(layout) if abs(r[1][0] - lead["to"][0]) < 1e-9
+                    r
+                    for r in _ropes(layout)
+                    if abs(r[1][0] - lead["to"][0]) < _COORDINATE_EPSILON
                 ]
                 self.assertAlmostEqual(rope[0][0], end_plane + lead["from"][0])
                 self.assertAlmostEqual(rope[0][1], top + lead["from"][1])
@@ -615,7 +630,7 @@ class LiebherrLayoutTests(_LayoutChecks, unittest.TestCase):
                 pendants = [
                     r
                     for r in _ropes(layout)
-                    if abs(r[0][0] - head_x) < 1e-9 and r[1][0] < 0
+                    if abs(r[0][0] - head_x) < _COORDINATE_EPSILON and r[1][0] < 0
                 ]
                 self.assertEqual(len(pendants), 2)
                 for _start, end, _side, _matrix in pendants:
@@ -640,12 +655,12 @@ class LiebherrLayoutTests(_LayoutChecks, unittest.TestCase):
         pendants = [
             (start, end)
             for start, end, _side, _matrix in _ropes(layout)
-            if math.dist(start, pin) < 1e-9 and end[1] < pin[1] - 4.8
+            if math.dist(start, pin) < _COORDINATE_EPSILON and end[1] < pin[1] - 4.8
         ]
         self.assertEqual(len(pendants), 3)
         data = tower_crane_kit(self.MODEL).read_bytes()
         world = _parts_near(layout, self.kit, data, pin, 3.2)
-        head = [p for p in world["head"] if math.dist(p, pin) < 0.32]
+        head = [p for p in world["head"] if math.dist(p, pin) < _HEAD_PIN_RADIUS]
         for k in (0, 1):
             self.assertLess(min(p[k] for p in head), pin[k])
             self.assertGreater(max(p[k] for p in head), pin[k])

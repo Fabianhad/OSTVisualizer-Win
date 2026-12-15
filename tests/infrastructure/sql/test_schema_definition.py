@@ -21,6 +21,8 @@ from ost_visualizer.infrastructure.sql.schema_definition import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import re
+
 from ost_visualizer.infrastructure.sql.schema_definition import (
     schema_record_is_canonical,
 )
@@ -503,7 +505,6 @@ class SchemaDefinitionSeedTests(unittest.TestCase):
         tables = {("dbo", t.name) for t in SQL_SCHEMA_V1.core_schema.tables} | {
             (t.schema, t.name) for t in SQL_SCHEMA_V1.tables
         }
-        import re
 
         for statement in SQL_SCHEMA_V1.collaboration_initialization_statements:
             for schema, name in re.findall(r"\[(dbo|ostv)\]\.\[(\w+)\]", statement):

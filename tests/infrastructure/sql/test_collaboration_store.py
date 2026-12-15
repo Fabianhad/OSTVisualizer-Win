@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 import pyodbc
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    COLLABORATION_STALE_SECONDS,
     ChangeOperation,
     CollaborationMutationType,
     ConcurrencyToken,
@@ -22,7 +23,11 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     session_identities_equal,
 )
 from ost_visualizer.domain.entities.database_descriptor import (
+    DatabaseDescriptor,
     SqlServerDatabaseLocation,
+)
+from ost_visualizer.infrastructure.database.descriptor_registry import (
+    DatabaseDescriptorRegistry,
 )
 from ost_visualizer.infrastructure.sql.collaboration_store import (
     SqlCollaborationStore,
@@ -46,6 +51,7 @@ from tests.helpers.sql.collaboration import (
     _ReadRequestFactory,
 )
 from tests.helpers.sql.strict_sql_fakes import (
+    EXPECTED_DATABASE_METADATA_PREDICATE,
     MAX_PARAMETERS,
     Reply,
     StrictSqlServer,
@@ -1995,9 +2001,6 @@ class StoreStrictFeedTests(unittest.TestCase):
 
 class StoreStrictIdentityStatementTests(unittest.TestCase):
     def test_session_identity_read_uses_the_exact_single_row_identity_predicate(self):
-        from tests.helpers.sql.strict_sql_fakes import (
-            EXPECTED_DATABASE_METADATA_PREDICATE,
-        )
 
         fixture = _StrictStoreFixture()
         fixture.run(
@@ -2136,12 +2139,6 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
                 fixture.server.assert_everything_closed()
 
     def test_store_wires_the_descriptor_factory_manager_and_remote_reader(self):
-        from ost_visualizer.domain.entities.database_descriptor import (
-            DatabaseDescriptor,
-        )
-        from ost_visualizer.infrastructure.database.descriptor_registry import (
-            DatabaseDescriptorRegistry,
-        )
 
         registry = DatabaseDescriptorRegistry()
         descriptor = DatabaseDescriptor.for_sql_server(
@@ -2162,9 +2159,6 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
         self.assertIs(store._connections, manager)
 
     def test_start_session_edge_values(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            COLLABORATION_STALE_SECONDS,
-        )
 
         # a provided stop probe that says "keep going" must not stop the start
         fixture = _StrictStoreFixture(high_water=0)
@@ -2210,9 +2204,6 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
         self.assertLess(cleanup[0], 0)
 
     def test_stale_cutoffs_are_negative_seconds_in_every_liveness_statement(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            COLLABORATION_STALE_SECONDS,
-        )
 
         fixture = self._full_fixture()
         fixture.run(lambda s: s.heartbeat("db", "S", 5, 8, 9, PresenceMode.EDITING))

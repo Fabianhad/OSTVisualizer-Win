@@ -1,3 +1,4 @@
+import inspect
 import logging
 import threading
 import unittest
@@ -625,6 +626,10 @@ class LicenseThreadManagerMessageTests(unittest.TestCase):
         def exception(self, message, *args):
             self.records.append(("exception", message % args))
 
+        def error(self, message, *args, exc_info=False):
+            level = "exception" if exc_info is True else "error"
+            self.records.append((level, message % args))
+
         def warning(self, message, *args):
             self.records.append(("warning", message % args))
 
@@ -639,10 +644,6 @@ class LicenseThreadManagerMessageTests(unittest.TestCase):
             self.requests.append((callback, success, message))
 
     def manager(self):
-
-        from ost_visualizer.application.orchestrators.license_thread_manager import (
-            LicenseThreadManager,
-        )
 
         logger = self._Logger()
         return LicenseThreadManager(logger), logger
@@ -716,7 +717,6 @@ class LicenseThreadManagerMessageTests(unittest.TestCase):
         self.assertEqual(manager._active_threads, [])
 
     def test_workers_are_daemon_threads_and_a_stopped_manager_refuses_new_work(self):
-        import threading
 
         manager, _ = self.manager()
         gate = threading.Event()
@@ -735,12 +735,6 @@ class LicenseThreadManagerMessageTests(unittest.TestCase):
     def test_a_worker_that_outlives_the_cleanup_timeout_is_reported_with_its_name_and_timeout(
         self,
     ):
-        import inspect
-        import threading
-
-        from ost_visualizer.application.orchestrators.license_thread_manager import (
-            LicenseThreadManager,
-        )
 
         self.assertEqual(
             inspect.signature(LicenseThreadManager.cleanup)

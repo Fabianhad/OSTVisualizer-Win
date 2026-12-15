@@ -28,6 +28,11 @@ from tests.presentation.dialogs.options.preference_support import (
     _FakePainter as _preferences_support__FakePainter,
 )
 
+_OVERFLOW_TEXT_Y = 24
+_TEXTBOX_WIDTH = 60
+_TEXTBOX_HEIGHT = 18
+
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
@@ -95,21 +100,30 @@ class ClippedTextGraphicsItemTests(unittest.TestCase):
 
         unclipped_pixels = painted_alpha_pixels(QtCore.QRectF(0.0, 0.0, 160.0, 100.0))
         self.assertTrue(
-            any(y >= 24 for _x, y in unclipped_pixels),
+            any(y >= _OVERFLOW_TEXT_Y for _x, y in unclipped_pixels),
             "control: unclipped text must extend below the 18px textbox",
         )
         self.assertTrue(
-            any(x >= 60 for x, _y in unclipped_pixels),
+            any(x >= _TEXTBOX_WIDTH for x, _y in unclipped_pixels),
             "control: unclipped text must extend right of the 60px textbox",
         )
         clipped_pixels = painted_alpha_pixels(QtCore.QRectF(0.0, 0.0, 60.0, 18.0))
         self.assertTrue(clipped_pixels)
         self.assertEqual(
-            {(x, y) for x, y in clipped_pixels if y >= 18 or x >= 60}, set()
+            {
+                (x, y)
+                for x, y in clipped_pixels
+                if y >= _TEXTBOX_HEIGHT or x >= _TEXTBOX_WIDTH
+            },
+            set(),
         )
         self.assertEqual(
             clipped_pixels,
-            {(x, y) for x, y in unclipped_pixels if y < 18 and x < 60},
+            {
+                (x, y)
+                for x, y in unclipped_pixels
+                if y < _TEXTBOX_HEIGHT and x < _TEXTBOX_WIDTH
+            },
         )
 
 
@@ -442,7 +456,11 @@ class GraphicsItemsGeometryAndPaintTests(unittest.TestCase):
         scene.addItem(item)
         QtTest.QTest.qWait(30)
         changed = []
-        scene.changed.connect(lambda rects: changed.extend(rects))
+
+        def extend(rects):
+            return changed.extend(rects)
+
+        scene.changed.connect(extend)
         item.set_clip_rect(QtCore.QRectF(200.0, 200.0, 20.0, 20.0))
         QtTest.QTest.qWait(30)
         union = QtCore.QRectF()

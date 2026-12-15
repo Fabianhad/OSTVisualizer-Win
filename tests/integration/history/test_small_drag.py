@@ -34,7 +34,11 @@ class SmallSnappedDragTests(unittest.TestCase):
             12.0,
         ]
         view._is_handle_info_at_viewport_pos = lambda _info, _pos: False
-        view._pt_to_scene = lambda x, y: QPointF(x, y)
+
+        def call_QPointF(x, y):
+            return QPointF(x, y)
+
+        view._pt_to_scene = call_QPointF
         view.ost_to_scene_delta = lambda dx, dy: DragHandlerMixin.ost_to_scene_delta(
             view, dx, dy
         )

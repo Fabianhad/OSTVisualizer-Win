@@ -17,6 +17,7 @@ from ost_visualizer.application.services.project_write_service import (
     ProjectWriteService,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.presentation.handlers import cover_sheet_handler as module
 from ost_visualizer.presentation.handlers.cover_sheet_handler import CoverSheetHandler
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
@@ -225,7 +226,6 @@ class SaveProjectionCoverSheetPathTests(unittest.TestCase):
             deferred_persistence_manager=DeferredPersistence(),
             workspace_state_model=make_workspace_state_model(),
         )
-        from ost_visualizer.presentation.handlers import cover_sheet_handler as module
 
         with (
             mock.patch.object(module, "CoverSheetDialog", FakeDialog),

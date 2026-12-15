@@ -15,9 +15,26 @@ import bisect
 import json
 import math
 import struct
-from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from PySide6.QtGui import QImage
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+
+_GLTF_VERSION = 2
+_GLTF_MODE_TRIANGLES = 4
+_MIN_POLYGON_VERTICES = 3
+_MIN_TRIANGLE_AREA = 1e-12
+_MIN_NORMAL_LENGTH = 1e-12
+_ROTATION_DETERMINANT_TOLERANCE = 1e-9
+_CUT_TOLERANCE = 1e-3
+_INSIDE_EDGE_TOLERANCE = -1e-10
+_COPLANAR_NORMAL_DOT = 0.999
+_MAX_UINT16_INDEX = 65535
+
 
 REPO = Path(__file__).resolve().parents[1]
 MODELS_DIR = REPO / "ost_visualizer" / "resources" / "models"
@@ -52,7 +69,7 @@ def kit_target(model_id: str) -> Path:
 def read_glb(path: Path) -> tuple[dict, bytes]:
     data = path.read_bytes()
     magic, version, _length = struct.unpack_from("<4sII", data, 0)
-    if magic != b"glTF" or version != 2:
+    if magic != b"glTF" or version != _GLTF_VERSION:
         raise ValueError(f"{path} is not a glTF 2.0 binary")
     json_length, json_type = struct.unpack_from("<I4s", data, 12)
     if json_type != b"JSON":
@@ -183,7 +200,7 @@ def _walk_meshes(document: dict, binary: bytes, visit) -> None:
         chain = f"{name_chain}/{name}"
         if "mesh" in node:
             for primitive in document["meshes"][node["mesh"]]["primitives"]:
-                if primitive.get("mode", 4) == 4:
+                if primitive.get("mode", 4) == _GLTF_MODE_TRIANGLES:
                     visit(chain, name, world, primitive)
         for child in node.get("children", []):
             walk(child, world, chain)
@@ -278,8 +295,6 @@ def texture_colours(
     document: dict, binary: bytes, parts: dict[int, MaterialSamples]
 ) -> dict[int, tuple[float, float, float]]:
     """Each material's area-weighted median texel times its base colour factor."""
-    from PySide6.QtGui import QImage
-
     colours: dict[int, tuple[float, float, float]] = {}
     for index, part in parts.items():
         material = document["materials"][index]
@@ -359,8 +374,6 @@ def collect_node_texels(
     """The base texture's colour at each triangle's centroid, per mesh node, in
     the order ``collect_nodes`` lists that node's triangles (``None`` where the
     primitive has no texture). Only nodes whose key ``wanted`` accepts are read."""
-    from PySide6.QtGui import QImage
-
     images: dict[int, QImage | None] = {}
     texels: dict[str, list[tuple[float, float, float] | None]] = {}
 
@@ -522,11 +535,11 @@ def clip_triangles(
         polygon = list(triangle[:3])
         if low is not None:
             polygon = clip_polygon(polygon, axis, low, True)
-        if high is not None and len(polygon) >= 3:
+        if high is not None and len(polygon) >= _MIN_POLYGON_VERTICES:
             polygon = clip_polygon(polygon, axis, high, False)
         for index in range(1, len(polygon) - 1):
             a, b, c = polygon[0], polygon[index], polygon[index + 1]
-            if triangle_area(a[0], b[0], c[0]) > 1e-12:
+            if triangle_area(a[0], b[0], c[0]) > _MIN_TRIANGLE_AREA:
                 result.append((a, b, c, triangle[3]))
     return result
 
@@ -581,7 +594,7 @@ def rotate(triangles: Sequence[Triangle], rotation: Sequence[Sequence[float]]):
         + rotation[0][2]
         * (rotation[1][0] * rotation[2][1] - rotation[1][1] * rotation[2][0])
     )
-    if abs(det - 1.0) > 1e-9:
+    if abs(det - 1.0) > _ROTATION_DETERMINANT_TOLERANCE:
         raise ValueError(f"not a proper rotation (determinant {det})")
 
     def turn(v: Sequence[float]) -> Vec3:
@@ -930,8 +943,8 @@ def feature_edges(
 
     def on_a_cut(va: int, vb: int) -> bool:
         return any(
-            abs(positions[va][axis] - value) < 1e-3
-            and abs(positions[vb][axis] - value) < 1e-3
+            abs(positions[va][axis] - value) < _CUT_TOLERANCE
+            and abs(positions[vb][axis] - value) < _CUT_TOLERANCE
             for axis, value in cuts
         )
 
@@ -987,7 +1000,7 @@ def _plane_of(triangle: Triangle):
         u[0] * v[1] - u[1] * v[0],
     ]
     length = math.sqrt(sum(x * x for x in n))
-    if length < 1e-12:
+    if length < _MIN_NORMAL_LENGTH:
         return None
     n = [x / length for x in n]
     return n, sum(n[k] * a[k] for k in range(3))
@@ -1007,7 +1020,7 @@ def _on_triangle(triangle: Triangle, plane, point: Sequence[float]) -> bool:
             + n[1] * (e[2] * w[0] - e[0] * w[2])
             + n[2] * (e[0] * w[1] - e[1] * w[0])
         )
-        if side < -1e-10:
+        if side < _INSIDE_EDGE_TOLERANCE:
             return False
     return True
 
@@ -1057,7 +1070,7 @@ def drop_covered_triangles(triangles: Sequence[Triangle]) -> list[Triangle]:
             if triangles[other][3] != triangles[index][3]:
                 continue
             m = planes[other][0]
-            if sum(n[k] * m[k] for k in range(3)) < 0.999:
+            if sum(n[k] * m[k] for k in range(3)) < _COPLANAR_NORMAL_DOT:
                 continue
             if _on_triangle(triangles[other], planes[other], point):
                 return True
@@ -1188,7 +1201,7 @@ def write_kit(build: KitBuild, target: Path, max_bytes: int = MAX_BYTES) -> dict
             def index_accessor(
                 values: Sequence[int], *, buffer=buffer, positions=positions
             ) -> int:
-                wide = len(positions) > 65535
+                wide = len(positions) > _MAX_UINT16_INDEX
                 _pad4(buffer)
                 begin = len(buffer)
                 buffer.extend(

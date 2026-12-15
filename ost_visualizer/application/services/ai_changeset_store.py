@@ -76,6 +76,10 @@ _PRUNABLE_STATUSES = (
 )
 
 
+def _monotonic_clock() -> float:
+    return time.monotonic()
+
+
 class AiChangesetStore:
     def __init__(
         self,
@@ -83,7 +87,7 @@ class AiChangesetStore:
         token_reader: TokenReader | None = None,
         uid_factory: Callable[[], str] = lambda: uuid.uuid4().hex[:12],
     ):
-        self._clock = clock or (lambda: time.monotonic())
+        self._clock = clock or _monotonic_clock
         self._token_reader = token_reader or (
             lambda _database_id, _bid_uid, resources: {}
         )

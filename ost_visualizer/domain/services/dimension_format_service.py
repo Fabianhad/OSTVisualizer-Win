@@ -104,6 +104,78 @@ def display_to_mm(text: str) -> float | None:
     return _finite_float(cleaned)
 
 
+def _match_sign(match: re.Match) -> int:
+    return -1 if match.group(1) == "-" else 1
+
+
+def _feet_inches_fraction(match: re.Match) -> float | None:
+    sign = _match_sign(match)
+    feet = _finite_float(match.group(2))
+    whole = _finite_float(match.group(3))
+    frac = _parse_frac(match.group(4))
+    if feet is None or whole is None or frac is None:
+        return None
+    return _finite_float(sign * (feet * 12 + whole + frac))
+
+
+def _feet_inches(match: re.Match) -> float | None:
+    sign = _match_sign(match)
+    feet = _finite_float(match.group(2))
+    inches = _finite_float(match.group(3))
+    if feet is None or inches is None:
+        return None
+    return _finite_float(sign * (feet * 12 + inches))
+
+
+def _feet_fraction(match: re.Match) -> float | None:
+    sign = _match_sign(match)
+    feet = _finite_float(match.group(2))
+    frac = _parse_frac(match.group(3))
+    if feet is None or frac is None:
+        return None
+    return _finite_float(sign * (feet * 12 + frac))
+
+
+def _feet_only(match: re.Match) -> float | None:
+    sign = _match_sign(match)
+    feet = _finite_float(match.group(2))
+    return None if feet is None else _finite_float(sign * feet * 12.0)
+
+
+def _inches_fraction(match: re.Match) -> float | None:
+    sign = _match_sign(match)
+    whole = _finite_float(match.group(2))
+    frac = _parse_frac(match.group(3))
+    if whole is None or frac is None:
+        return None
+    return _finite_float(sign * (whole + frac))
+
+
+def _fraction_only(match: re.Match) -> float | None:
+    sign = _match_sign(match)
+    frac = _parse_frac(match.group(2))
+    if frac is None:
+        return None
+    return sign * frac
+
+
+def _inches_only(match: re.Match) -> float | None:
+    sign = _match_sign(match)
+    inches = _finite_float(match.group(2))
+    return None if inches is None else sign * inches
+
+
+_IMPERIAL_PARSERS = (
+    (_FEET_INCHES_FRAC_RE, _feet_inches_fraction),
+    (_FEET_INCHES_RE, _feet_inches),
+    (_FEET_FRAC_RE, _feet_fraction),
+    (_FEET_ONLY_RE, _feet_only),
+    (_INCHES_FRAC_RE, _inches_fraction),
+    (_FRAC_ONLY_RE, _fraction_only),
+    (_INCHES_ONLY_RE, _inches_only),
+)
+
+
 def display_to_inches(text: str, metric: bool = False) -> float | None:
     if metric:
         mm = display_to_mm(text)
@@ -111,54 +183,8 @@ def display_to_inches(text: str, metric: bool = False) -> float | None:
     text = text.strip()
     if not text:
         return 0.0
-    m = _FEET_INCHES_FRAC_RE.match(text)
-    if m:
-        sign = -1 if m.group(1) == "-" else 1
-        feet = _finite_float(m.group(2))
-        whole = _finite_float(m.group(3))
-        frac = _parse_frac(m.group(4))
-        if feet is None or whole is None or frac is None:
-            return None
-        return _finite_float(sign * (feet * 12 + whole + frac))
-    m = _FEET_INCHES_RE.match(text)
-    if m:
-        sign = -1 if m.group(1) == "-" else 1
-        feet = _finite_float(m.group(2))
-        inches = _finite_float(m.group(3))
-        if feet is None or inches is None:
-            return None
-        return _finite_float(sign * (feet * 12 + inches))
-    m = _FEET_FRAC_RE.match(text)
-    if m:
-        sign = -1 if m.group(1) == "-" else 1
-        feet = _finite_float(m.group(2))
-        frac = _parse_frac(m.group(3))
-        if feet is None or frac is None:
-            return None
-        return _finite_float(sign * (feet * 12 + frac))
-    m = _FEET_ONLY_RE.match(text)
-    if m:
-        sign = -1 if m.group(1) == "-" else 1
-        feet = _finite_float(m.group(2))
-        return None if feet is None else _finite_float(sign * feet * 12.0)
-    m = _INCHES_FRAC_RE.match(text)
-    if m:
-        sign = -1 if m.group(1) == "-" else 1
-        whole = _finite_float(m.group(2))
-        frac = _parse_frac(m.group(3))
-        if whole is None or frac is None:
-            return None
-        return _finite_float(sign * (whole + frac))
-    m = _FRAC_ONLY_RE.match(text)
-    if m:
-        sign = -1 if m.group(1) == "-" else 1
-        frac = _parse_frac(m.group(2))
-        if frac is None:
-            return None
-        return sign * frac
-    m = _INCHES_ONLY_RE.match(text)
-    if m:
-        sign = -1 if m.group(1) == "-" else 1
-        inches = _finite_float(m.group(2))
-        return None if inches is None else sign * inches
+    for pattern, parse in _IMPERIAL_PARSERS:
+        match = pattern.match(text)
+        if match:
+            return parse(match)
     return _finite_float(text)

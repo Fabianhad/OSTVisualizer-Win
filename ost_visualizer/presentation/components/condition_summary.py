@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtWidgets
 from PySide6.QtCore import Signal
@@ -52,6 +52,9 @@ from ..utils.condition_tree_style import (
     set_condition_tree_item_row_height,
 )
 from ..utils.qt_lifecycle import exec_transient_menu
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
 
 _NODE_ROLE = QtCore.Qt.ItemDataRole.UserRole
 _COL_NUMBER = 0

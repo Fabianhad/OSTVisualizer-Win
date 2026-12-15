@@ -7,6 +7,12 @@ from itertools import islice, pairwise
 
 from .ai_linework import SegmentGrid, is_symbol_box
 
+_PARALLEL_EPSILON = 1e-12
+_MIN_CELL_MEMBERS = 2
+_CHAIN_VERTEX_DEGREE = 2
+_SAME_POINT_EPSILON = 1e-9
+
+
 MAX_REGION_SEGMENTS = 20000
 OPENING_ANGLE_DEG = 15.0
 OPENING_NECK_RATIO = 3.0
@@ -94,8 +100,8 @@ class _VertexIndex:
 
     def _cell(self, point: Point) -> tuple[int, int]:
         return (
-            int(math.floor(point[0] / self._tolerance)),
-            int(math.floor(point[1] / self._tolerance)),
+            math.floor(point[0] / self._tolerance),
+            math.floor(point[1] / self._tolerance),
         )
 
     def add(self, point: Point) -> int:
@@ -142,7 +148,7 @@ def _intersection(a: Point, b: Point, c: Point, d: Point) -> tuple[float, Point]
     rx, ry = b[0] - a[0], b[1] - a[1]
     sx, sy = d[0] - c[0], d[1] - c[1]
     denominator = rx * sy - ry * sx
-    if abs(denominator) < 1e-12:
+    if abs(denominator) < _PARALLEL_EPSILON:
         return None
     qx, qy = c[0] - a[0], c[1] - a[1]
     t = (qx * sy - qy * sx) / denominator
@@ -170,7 +176,7 @@ def _near_cells(a: Point, b: Point, reach: float, cell: float):
     dx = x2 - x1
     dy = y2 - y1
     for column in range(
-        int(math.floor((x1 - reach) / cell)), int(math.floor((x2 + reach) / cell)) + 1
+        math.floor((x1 - reach) / cell), math.floor((x2 + reach) / cell) + 1
     ):
         if dx == 0.0:
             low, high = min(y1, y2), max(y1, y2)
@@ -183,21 +189,21 @@ def _near_cells(a: Point, b: Point, reach: float, cell: float):
             yb = y1 + (right - x1) / dx * dy
             low, high = min(ya, yb), max(ya, yb)
         for row in range(
-            int(math.floor((low - reach) / cell)),
-            int(math.floor((high + reach) / cell)) + 1,
+            math.floor((low - reach) / cell),
+            math.floor((high + reach) / cell) + 1,
         ):
             yield column, row
 
 
 def _walk_estimate(a: Point, b: Point, reach: float, cell: float) -> int:
     columns = (
-        int(math.floor((max(a[0], b[0]) + reach) / cell))
-        - int(math.floor((min(a[0], b[0]) - reach) / cell))
+        math.floor((max(a[0], b[0]) + reach) / cell)
+        - math.floor((min(a[0], b[0]) - reach) / cell)
         + 1
     )
     rows = (
-        int(math.floor((max(a[1], b[1]) + reach) / cell))
-        - int(math.floor((min(a[1], b[1]) - reach) / cell))
+        math.floor((max(a[1], b[1]) + reach) / cell)
+        - math.floor((min(a[1], b[1]) - reach) / cell)
         + 1
     )
     return rows + 3 * columns
@@ -210,7 +216,7 @@ def _direction_bucket(a: Point, b: Point, buckets: int) -> int | None:
         return None
     step = math.pi / buckets
     angle = math.atan2(dy, dx) % math.pi
-    return int(math.floor((angle + step / 2.0) / step)) % buckets
+    return math.floor((angle + step / 2.0) / step) % buckets
 
 
 def _line_offset(a: Point, b: Point, normal: Point, center: Point) -> float:
@@ -289,7 +295,7 @@ def _candidate_pairs_with_work(
         return [], work
     cell = _pair_cell_size(segments, padding)
     reach = padding * (1.0 + 1e-9) + 1e-9
-    count = int(round(180.0 / PAIR_ANGLE_BUCKET_DEG))
+    count = round(180.0 / PAIR_ANGLE_BUCKET_DEG)
     buckets = [_direction_bucket(a, b, count) for a, b in segments]
     boxes = [
         (
@@ -326,7 +332,7 @@ def _candidate_pairs_with_work(
     for visited, ((column, row), members) in enumerate(cells.items()):
         if visited % DEADLINE_CHECK_EVERY == 0:
             check_deadline(deadline)
-        if len(members) < 2:
+        if len(members) < _MIN_CELL_MEMBERS:
             continue
         center = ((column + 0.5) * cell, (row + 0.5) * cell)
         work.examined += _cell_pairs(
@@ -439,8 +445,8 @@ class _NearVertices:
 
     def _key(self, point: Point) -> tuple[int, int]:
         return (
-            int(math.floor(point[0] / self._cell)),
-            int(math.floor(point[1] / self._cell)),
+            math.floor(point[0] / self._cell),
+            math.floor(point[1] / self._cell),
         )
 
     def near(self, point: Point) -> list[int]:
@@ -495,7 +501,7 @@ def _close_gaps(
                 if (
                     other == vertex
                     or other in neighbours[vertex]
-                    or len(neighbours[other]) < 2
+                    or len(neighbours[other]) < _CHAIN_VERTEX_DEGREE
                     or _runs_along_an_edge(index.points, neighbours, vertex, other)
                     or _passes_a_neighbour(
                         index.points, neighbours, vertex, other, index.tolerance
@@ -891,7 +897,7 @@ def _dot(first: Point, second: Point) -> float:
 
 def _chain_end(neighbours: dict[int, set[int]], vertex: int) -> int | None:
     previous, current = vertex, next(iter(neighbours[vertex]))
-    while len(neighbours[current]) == 2:
+    while len(neighbours[current]) == _CHAIN_VERTEX_DEGREE:
         previous, current = (
             current,
             next(other for other in neighbours[current] if other != previous),
@@ -960,7 +966,7 @@ def _keep_opening(
 
 
 def _grid_key(point: Point, tolerance: float) -> tuple[int, int]:
-    return (int(round(point[0] / tolerance)), int(round(point[1] / tolerance)))
+    return (round(point[0] / tolerance), round(point[1] / tolerance))
 
 
 def _ring_box(ring: Sequence[Point]) -> Box:
@@ -982,6 +988,6 @@ def _ring_inside(inner: Ring, outer: Ring) -> bool:
     if not inner:
         return False
     probe = inner[0]
-    if any(math.dist(probe, vertex) < 1e-9 for vertex in outer):
+    if any(math.dist(probe, vertex) < _SAME_POINT_EPSILON for vertex in outer):
         return False
     return point_in_ring(probe, outer) and abs(ring_area(inner)) < abs(ring_area(outer))

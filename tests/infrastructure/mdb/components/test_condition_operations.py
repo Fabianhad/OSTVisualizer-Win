@@ -1,13 +1,21 @@
 import re
 import sqlite3
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
 )
 from ost_visualizer.application.dtos.update_condition_dto import (
     ConditionNumberOverflowError,
     UpdateConditionDto,
+)
+from ost_visualizer.application.use_cases.project.update_condition_use_case import (
+    UpdateConditionUseCase,
 )
 from ost_visualizer.domain.services.uom_service import (
     CALC_COUNT,
@@ -27,6 +35,8 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
     MissingBidOwnedUidError,
 )
 from ost_visualizer.infrastructure.mdb.components.serialization import encode_text_blob
+from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
+from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from ost_visualizer.shared.texts import (
     CONDITION_OPERATIONS_MESSAGE_CANNOT_RENUMBER_THE_CONDITIONS_NO_TEMPORARY,
 )
@@ -38,6 +48,7 @@ from tests.helpers.mdb.real_write_contract import (
     RealContractOps,
     contract_db as _contract_db,
 )
+from tests.paths import REPO_ROOT
 
 _SqliteMdbOps = RealContractOps
 _SqliteDuplicateOps = RealContractOps
@@ -780,8 +791,11 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
 # numeric text, but sqlite's INTEGER affinity silently coerces it, so a dropped
 # int() on a bound uid would otherwise be invisible.
 # ---------------------------------------------------------------------------
-_ORIGINAL_CURSOR_EXECUTE = None
-_ALLOW_COPIED_TEXT = False
+
+
+class _StrictExecute:
+    original = None
+    allow_copied_text = False
 
 
 def _strict_identifier_execute(self, query, *params):
@@ -790,25 +804,26 @@ def _strict_identifier_execute(self, query, *params):
         if len(params) == 1 and isinstance(params[0], (list, tuple))
         else params
     )
-    if _ALLOW_COPIED_TEXT and query.startswith("INSERT INTO [BidConditions]"):
+    if _StrictExecute.allow_copied_text and query.startswith(
+        "INSERT INTO [BidConditions]"
+    ):
         # The copy of a stored row hands unchanged column values to the insert.
-        return _ORIGINAL_CURSOR_EXECUTE(self, query, *params)
+        return _StrictExecute.original(self, query, *params)
     for parameter in flat:
         if isinstance(parameter, str) and parameter.strip().lstrip("-").isdigit():
             raise AssertionError(
                 f"numeric text bound as a parameter: {parameter!r} in {query[:80]}"
             )
-    return _ORIGINAL_CURSOR_EXECUTE(self, query, *params)
+    return _StrictExecute.original(self, query, *params)
 
 
 def setUpModule():
-    global _ORIGINAL_CURSOR_EXECUTE
-    _ORIGINAL_CURSOR_EXECUTE = _SqliteCursorWrapper.execute
+    _StrictExecute.original = _SqliteCursorWrapper.execute
     _SqliteCursorWrapper.execute = _strict_identifier_execute
 
 
 def tearDownModule():
-    _SqliteCursorWrapper.execute = _ORIGINAL_CURSOR_EXECUTE
+    _SqliteCursorWrapper.execute = _StrictExecute.original
 
 
 _COLUMNS = (
@@ -1698,9 +1713,8 @@ class ConditionDuplicateContractTests(unittest.TestCase):
         )
 
     def test_text_measure_values_and_codes_are_read_as_numbers(self):
-        global _ALLOW_COPIED_TEXT
-        _ALLOW_COPIED_TEXT = True
-        self.addCleanup(globals().__setitem__, "_ALLOW_COPIED_TEXT", False)
+        _StrictExecute.allow_copied_text = True
+        self.addCleanup(setattr, _StrictExecute, "allow_copied_text", False)
         conn = _contract_db(
             "CREATE TABLE Bids (UID INTEGER, MeasureBase)",
             "INSERT INTO Bids VALUES (1, 0)",
@@ -2172,9 +2186,8 @@ class ConditionGuardMessageTests(unittest.TestCase):
 
 class ConditionEdgeContractTests(unittest.TestCase):
     def _allow_copied_text(self):
-        global _ALLOW_COPIED_TEXT
-        _ALLOW_COPIED_TEXT = True
-        self.addCleanup(globals().__setitem__, "_ALLOW_COPIED_TEXT", False)
+        _StrictExecute.allow_copied_text = True
+        self.addCleanup(setattr, _StrictExecute, "allow_copied_text", False)
 
     def test_an_insert_for_a_bid_that_does_not_exist_is_refused_with_the_owner_named(
         self,
@@ -2218,7 +2231,8 @@ class ConditionEdgeContractTests(unittest.TestCase):
     def test_missing_codes_copy_as_each_and_a_count_quantity_forces_each_units(self):
         conn = _full_db()
         conn.execute(
-            "INSERT INTO BidConditions (UID, BidUID, RefNo, Name, Type, UOM1, Quantity1, UOM2, Quantity2, UOM3, Quantity3) "
+            "INSERT INTO BidConditions (UID, BidUID, RefNo, Name, Type, UOM1, "
+            "Quantity1, UOM2, Quantity2, UOM3, Quantity3) "
             "VALUES (10, 1, 1, 'Wall', 1, NULL, NULL, ?, ?, ?, NULL)",
             (UOM_LINEAR_FEET, CALC_COUNT, UOM_SQUARE_FEET),
         )
@@ -2239,7 +2253,8 @@ class ConditionEdgeContractTests(unittest.TestCase):
         self._allow_copied_text()
         conn = _full_db()
         conn.execute(
-            "INSERT INTO BidConditions (UID, BidUID, RefNo, Name, Type, UOM1, Quantity1, UOM2, Quantity2, UOM3, Quantity3) "
+            "INSERT INTO BidConditions (UID, BidUID, RefNo, Name, Type, UOM1, "
+            "Quantity1, UOM2, Quantity2, UOM3, Quantity3) "
             "VALUES (10, 1, 1, 'Wall', 1, ?, 0, ?, 0, ?, 0)",
             (UOM_LINEAR_FEET, UOM_SQUARE_FEET, UOM_CUBIC_FEET),
         )
@@ -2473,7 +2488,6 @@ class ConditionEdgeContractTests(unittest.TestCase):
 class ConditionNumberLimitRealAccessTests(unittest.TestCase):
     @staticmethod
     def _refs(db_path):
-        import tests.helpers.mdb.schema_support as access
 
         connection = access._connect_mdb(db_path)
         try:
@@ -2487,17 +2501,6 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
 
     @classmethod
     def _limits_through_real_access(cls):
-        import tempfile
-        from pathlib import Path
-
-        import tests.helpers.mdb.schema_support as access
-        from ost_visualizer.application.use_cases.project.update_condition_use_case import (
-            UpdateConditionUseCase,
-        )
-        from ost_visualizer.infrastructure.mdb.connection_manager import (
-            MdbConnectionManager,
-        )
-        from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             db_path = Path(folder) / "numbers.mdb"
@@ -2558,14 +2561,6 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
 
     @classmethod
     def _allocation_limit_through_real_access(cls):
-        import tempfile
-        from pathlib import Path
-
-        import tests.helpers.mdb.schema_support as access
-        from ost_visualizer.infrastructure.mdb.connection_manager import (
-            MdbConnectionManager,
-        )
-        from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             db_path = Path(folder) / "allocation.mdb"
@@ -2663,10 +2658,6 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
 
     @skips.requires_access
     def _run_scenario(self, scenario):
-        import subprocess
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.components.test_condition_operations import "

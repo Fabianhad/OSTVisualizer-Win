@@ -114,9 +114,7 @@ class _BoxHash:
                 self._cells[key].append(position)
 
     def _keys(self, box: tuple[float, float, float, float]):
-        left, top, right, bottom = (
-            int(math.floor(value / self._cell)) for value in box
-        )
+        left, top, right, bottom = (math.floor(value / self._cell) for value in box)
         return (
             (column, row)
             for column in range(left, right + 1)
@@ -139,8 +137,8 @@ class _EndHash:
     @staticmethod
     def _key(point: Point) -> tuple[int, int]:
         return (
-            int(math.floor(point[0] / DASH_JOIN_PTS)),
-            int(math.floor(point[1] / DASH_JOIN_PTS)),
+            math.floor(point[0] / DASH_JOIN_PTS),
+            math.floor(point[1] / DASH_JOIN_PTS),
         )
 
     def near(self, line: LineSegment) -> set[int]:
@@ -289,8 +287,8 @@ def _exploded_runs(
 
 def _cell(run: LineSegment, size: float) -> tuple[int, int]:
     return (
-        int(math.floor((run.x1 + run.x2) / 2.0 / size)),
-        int(math.floor((run.y1 + run.y2) / 2.0 / size)),
+        math.floor((run.x1 + run.x2) / 2.0 / size),
+        math.floor((run.y1 + run.y2) / 2.0 / size),
     )
 
 
@@ -352,8 +350,8 @@ def _touching_chains(
     for position, segment in enumerate(segments):
         for point in _ends(segment):
             key = (
-                int(math.floor(point[0] / _JOIN_CELL_PTS)),
-                int(math.floor(point[1] / _JOIN_CELL_PTS)),
+                math.floor(point[0] / _JOIN_CELL_PTS),
+                math.floor(point[1] / _JOIN_CELL_PTS),
             )
             cells[key].append((point, position))
     for members in cells.values():

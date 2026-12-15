@@ -1,8 +1,15 @@
 from __future__ import annotations
 
-from ..dtos.page_render_info_dto import PageRenderInfo
+from typing import TYPE_CHECKING
+
 from ..utils.position import parse_position as parse_position_text
 from . import ost_coord_transform as _native
+
+if TYPE_CHECKING:
+    from ..dtos.page_render_info_dto import PageRenderInfo
+
+_POINT_COORDINATE_COUNT = 2
+
 
 Holes = list[list[tuple[float, float]]] | None
 
@@ -154,7 +161,7 @@ class OSTCoordinateSystem:
         ]
 
     def transform_vertices_to_2d(self, position: list[float]) -> list[float]:
-        if not position or len(position) < 2:
+        if not position or len(position) < _POINT_COORDINATE_COUNT:
             return position
         return _native.transform_vertices_to_2d(
             position, self.scale_ratio, self.view_scale
@@ -174,7 +181,7 @@ class OSTCoordinateSystem:
     def ost_to_pdf_coordinates(
         ost_position: list[float], page_info: PageRenderInfo
     ) -> list[tuple[float, float]]:
-        if len(ost_position) < 2:
+        if len(ost_position) < _POINT_COORDINATE_COUNT:
             return []
         return _native.ost_to_pdf_coordinates(
             ost_position,

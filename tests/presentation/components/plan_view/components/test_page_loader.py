@@ -61,6 +61,9 @@ from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )
 
+_VISIBLE_FRAME_MIN_SCALE = 0.54
+
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -354,7 +357,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
             )
             self.assertEqual(
                 view._visible_frame_item is not None,
-                view_m11 > 0.54,
+                view_m11 > _VISIBLE_FRAME_MIN_SCALE,
             )
             if view._visible_frame_item is not None:
                 self.assertEqual(view._visible_frame_item.scenePos(), page_pos)
@@ -418,7 +421,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
             )
             self.assertEqual(
                 view._visible_frame_item is not None,
-                view_m11 > 0.54,
+                view_m11 > _VISIBLE_FRAME_MIN_SCALE,
             )
             if view._visible_frame_item is not None:
                 self.assertTrue(
@@ -838,7 +841,11 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view._device_pixel_ratio = lambda: 1.0
         view._overlay_move_suppresses_normal_tiles = lambda: False
         view._cancel_optional_base_correction = lambda: calls.append("cancel_base")
-        view._overlay_pdf_tile_transform = lambda: QtGui.QTransform()
+
+        def QTransform():
+            return QtGui.QTransform()
+
+        view._overlay_pdf_tile_transform = QTransform
         view.mapToScene = lambda _rect: QtGui.QPolygonF(QtCore.QRectF(0, 0, 50, 50))
         view.viewport = lambda: SimpleNamespace(rect=lambda: QtCore.QRect(0, 0, 50, 50))
         view._update_tile_coverage(4.0)
@@ -1647,7 +1654,11 @@ class PlanViewInteractionTests(unittest.TestCase):
         # Release test-owned windows before another test enters a native popup
         # loop. cleanup() releases services, but does not destroy the Qt widget.
         owned = [view]
-        view.destroyed.connect(lambda: owned.clear())
+
+        def clear():
+            return owned.clear()
+
+        view.destroyed.connect(clear)
 
         def release_view():
             if owned:

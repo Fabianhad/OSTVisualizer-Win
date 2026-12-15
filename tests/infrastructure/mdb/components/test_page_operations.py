@@ -2,14 +2,26 @@ import logging
 import os
 import sqlite3
 import unittest
+import xml.etree.ElementTree as ET
 from types import SimpleNamespace
+from unittest import mock
+from xml.etree.ElementTree import ParseError
 
 import pyodbc
 
+from ost_visualizer.domain.entities.annotation import BidAnnotation
+from ost_visualizer.infrastructure.database.annotation_storage import (
+    ANNOTATION_TYPE_BY_TABLE,
+)
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     IncoherentBidOwnedScopeError,
     MalformedBidOwnedUidError,
     MissingBidOwnedUidError,
+)
+from ost_visualizer.infrastructure.mdb.components import page_operations
+from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
+    parse_overlay_rect_storage,
+    serialize_overlay_rect_storage,
 )
 from ost_visualizer.infrastructure.mdb.components.serialization import (
     encode_position,
@@ -17,6 +29,7 @@ from ost_visualizer.infrastructure.mdb.components.serialization import (
     serialize_position_for_table,
 )
 from ost_visualizer.shared.texts import (
+    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
     PAGE_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
 )
 from tests.helpers.mdb.import_export_support import (
@@ -625,10 +638,6 @@ class PageOperationsGuardTests(unittest.TestCase):
         )
 
     def test_overlay_rectangles_of_any_positive_size_follow_a_scale_change(self):
-        from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
-            parse_overlay_rect_storage,
-            serialize_overlay_rect_storage,
-        )
 
         ops, connection = self.ops(
             "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, ScaleFactor1 REAL,"
@@ -1005,7 +1014,6 @@ class PageScalePositionSerializationTests(unittest.TestCase):
         self.assertEqual(cursor.updates, [(b"0.5;1;1.5;2\n", 7)])
 
     def test_legend_xml_coordinates_rescale_without_changing_metadata(self):
-        import xml.etree.ElementTree as ET
 
         payload = (
             b'<Legends dX="30.804" dY="1022.679" Visible="255">\n'
@@ -1046,7 +1054,6 @@ class PageScalePositionSerializationTests(unittest.TestCase):
         self.assertEqual(after.find("Legend").attrib["dY"], "61.608")
 
     def test_invalid_legend_xml_rejects_scale_instead_of_partially_rewriting_it(self):
-        from xml.etree.ElementTree import ParseError
 
         for payload in (b"<Legends", b'<Other dX="1"/>', b'<Legends dX="NaN"/>'):
             with self.subTest(payload=payload):
@@ -1086,10 +1093,6 @@ class PageScalePositionSerializationTests(unittest.TestCase):
                 )
 
     def test_all_annotation_rotation_fields_survive_scale(self):
-        from ost_visualizer.domain.entities.annotation import BidAnnotation
-        from ost_visualizer.infrastructure.database.annotation_storage import (
-            ANNOTATION_TYPE_BY_TABLE,
-        )
 
         for table, kind in ANNOTATION_TYPE_BY_TABLE.items():
             with self.subTest(table=table):
@@ -1776,9 +1779,6 @@ class PageOperationsRealContractTests(unittest.TestCase):
             logs.records[0].getMessage(),
             "Failed to save page overlay rect for page 20 in x.mdb",
         )
-        from ost_visualizer.shared.texts import (
-            MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
-        )
 
         self.assertEqual(
             str(logs.records[0].exc_info[1]),
@@ -2007,9 +2007,6 @@ class PageScaleChangeContentTests(unittest.TestCase):
         )
 
     def test_rescale_threshold_is_exclusive_at_the_epsilon_itself(self):
-        from unittest import mock
-
-        from ost_visualizer.infrastructure.mdb.components import page_operations
 
         # Ratios are 12/0.125 = 96 and 18/0.125 = 144, so the factor is exactly 1.5.
         for epsilon, rewritten in ((0.5, False), (0.4999, True)):

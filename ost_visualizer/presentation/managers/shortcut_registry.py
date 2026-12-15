@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui
 
@@ -112,6 +112,9 @@ from ..texts import (
     SHORTCUTS_LABEL_KEYS_HOLD_SHIFT,
 )
 from .shortcut_manager import ShortcutManager
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 _Key = QtCore.Qt.Key
 _Mod = QtCore.Qt.KeyboardModifier

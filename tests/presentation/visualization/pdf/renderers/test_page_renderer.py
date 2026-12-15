@@ -1,3 +1,4 @@
+import importlib
 import os
 import tempfile
 import unittest
@@ -17,18 +18,26 @@ from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer impor
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui
+from PySide6.QtGui import QImageReader
 
+from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
+from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
+from tests.integration.rendering.pdf_geometry_support import _write_pdf
 from tests.presentation.components.plan_view.visible_frame_support import (
     _write_colored_corner_pdf as _preferences_support__write_colored_corner_pdf,
 )
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )
+from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 from tests.presentation.visualization.utils.image_op_spy import (
     largest_operation,
     recorded_image_operations,
 )
+
+_GRID_TEXT_LEFT_MIN = 150.0
+_GRID_TEXT_RIGHT_MAX = 190.0
 
 
 class _FakePdfRenderer:
@@ -314,7 +323,6 @@ class PageRendererNativeDocumentTests(unittest.TestCase):
         cls.app = _preferences_support__app()
 
     def setUp(self):
-        from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -372,7 +380,6 @@ class PageRendererNativeDocumentTests(unittest.TestCase):
         )
 
     def test_page_info_reports_the_rotated_effective_size_and_unrotated_crop(self):
-        from tests.integration.rendering.pdf_geometry_support import _write_pdf
 
         path = self.dir / "boxes.pdf"
         _write_pdf(
@@ -387,7 +394,6 @@ class PageRendererNativeDocumentTests(unittest.TestCase):
         self.assertEqual(self.renderer.get_page_size(str(path)), (150.0, 200.0))
 
     def test_a_page_the_native_renderer_has_no_info_for_reports_neutral_metadata(self):
-        from ost_visualizer.presentation.visualization.pdf import ost_pdf
 
         # The real extension answers None for a page index outside the document.
         native = ost_pdf.PDFRenderer()
@@ -411,7 +417,7 @@ class PageRendererNativeDocumentTests(unittest.TestCase):
                 return None
 
         renderer = PageRenderer()
-        renderer._get_pdf_renderer = lambda: NoInfoPdf()
+        renderer._get_pdf_renderer = NoInfoPdf
         info = renderer.get_page_info(self.three_pages, 99)
         self.assertEqual(
             info,
@@ -427,13 +433,14 @@ class PageRendererNativeDocumentTests(unittest.TestCase):
         )
 
     def test_text_runs_come_from_the_requested_page_of_a_real_pdf(self):
-        from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 
         path = write_takeoff_pdf(self.dir / "text.pdf", texts=[(150, 500, 12, "GRID")])
         runs = self.renderer.extract_text_runs(str(path))
         self.assertEqual([run.text for run in runs], ["GRID"])
         self.assertEqual(self.renderer.extract_text_runs(str(path), 1), [])
-        self.assertTrue(150.0 < runs[0].left < runs[0].right < 190.0)
+        self.assertTrue(
+            _GRID_TEXT_LEFT_MIN < runs[0].left < runs[0].right < _GRID_TEXT_RIGHT_MAX
+        )
         self.assertEqual(self.renderer.extract_text_runs(self.three_pages, 1), [])
 
     def test_metadata_of_raster_images_uses_their_pixel_size(self):
@@ -526,7 +533,11 @@ class PageRendererNativeDocumentTests(unittest.TestCase):
                 return "pdfium says no"
 
         renderer = PageRenderer()
-        renderer._get_pdf_renderer = lambda: RefusingPdf()
+
+        def call_RefusingPdf():
+            return RefusingPdf()
+
+        renderer._get_pdf_renderer = call_RefusingPdf
         folder = self.dir / "folder.pdf"
         folder.mkdir()
         cases = (
@@ -556,7 +567,6 @@ class PageRendererNativeDocumentTests(unittest.TestCase):
         )
 
     def test_a_cancelled_native_render_returns_nothing_without_an_error(self):
-        from ost_visualizer.presentation.visualization.pdf import ost_pdf
 
         live = ost_pdf.RenderCancelToken()
         image = self.renderer.render(self.three_pages, 1, 1.0, 0, live)
@@ -578,7 +588,6 @@ class PageRendererNativeDocumentTests(unittest.TestCase):
             )
 
     def test_a_failed_native_render_without_cancellation_is_logged(self):
-        from ost_visualizer.presentation.visualization.pdf import ost_pdf
 
         for token in (None, ost_pdf.RenderCancelToken()):
             with self.subTest(token=token):
@@ -592,7 +601,6 @@ class PageRendererNativeDocumentTests(unittest.TestCase):
                 )
 
     def test_raster_loading_lifts_the_image_allocation_limit(self):
-        from PySide6.QtGui import QImageReader
 
         previous_limit = QImageReader.allocationLimit()
         self.addCleanup(QImageReader.setAllocationLimit, previous_limit)
@@ -657,7 +665,9 @@ class PageRendererInaccessibleSourceTests(unittest.TestCase):
         cls.app = _preferences_support__app()
 
     def setUp(self):
-        from ost_visualizer.application.utils import path_probe
+        path_probe = importlib.import_module(
+            "ost_visualizer.application.utils.path_probe"
+        )
 
         self.path_probe = path_probe
         path_probe._inaccessible_reasons.clear()
@@ -729,7 +739,11 @@ class PageRendererInaccessibleSourceTests(unittest.TestCase):
                 return "pdfium says no"
 
         renderer = PageRenderer()
-        renderer._get_pdf_renderer = lambda: RefusingPdf()
+
+        def call_RefusingPdf():
+            return RefusingPdf()
+
+        renderer._get_pdf_renderer = call_RefusingPdf
         with (
             self._stat_raising(1326),
             self.assertLogs(self.PROBE_LOGGER, "WARNING"),

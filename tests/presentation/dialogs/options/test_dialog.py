@@ -22,6 +22,7 @@ from ost_visualizer.presentation.config import (
     RELAXED_SPACING,
 )
 from ost_visualizer.presentation.dialogs.options.dialog import OptionsDialog
+from ost_visualizer.presentation.dialogs.options.export_tab import ExportTab
 from ost_visualizer.presentation.dialogs.options.font_dialog import FontDialog
 from ost_visualizer.presentation.dialogs.options.fonts_colors_tab import (
     COLOR_CATEGORIES,
@@ -29,6 +30,7 @@ from ost_visualizer.presentation.dialogs.options.fonts_colors_tab import (
     FONT_CATEGORIES,
     FONT_CATEGORY_TEXT,
 )
+from ost_visualizer.presentation.dialogs.options.options_tab import OptionsTab
 from ost_visualizer.presentation.texts import (
     OPTIONS_DEFERRED_CONFIRMATION_CHECKS,
     OPTIONS_DEFERRED_PREFERENCE_CHECKS,
@@ -355,11 +357,15 @@ class DialogPreferenceTests(unittest.TestCase):
         button = dialog._crosshair_color_button
         real_color_dialog = QtWidgets.QColorDialog
         try:
+
+            def side_effect(color, parent):
+                return real_color_dialog(color, parent)
+
             with (
                 mock.patch.object(
                     color_button_module.QtWidgets,
                     "QColorDialog",
-                    side_effect=lambda color, parent: real_color_dialog(color, parent),
+                    side_effect=side_effect,
                 ),
                 mock.patch.object(
                     real_color_dialog,
@@ -487,7 +493,10 @@ class DialogPreferenceTests(unittest.TestCase):
         self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
 
     def test_options_dialog_reset_all_settings_restores_defaults(self):
-        reset_callback = SingleCallRecorder(lambda: Config())
+        def call_Config():
+            return Config()
+
+        reset_callback = SingleCallRecorder(call_Config)
         dialog = OptionsDialog(
             Config(
                 show_toolbar_text=False,
@@ -566,7 +575,10 @@ class DialogPreferenceTests(unittest.TestCase):
         dialog.close()
 
     def test_options_dialog_reset_all_settings_no_keeps_pending_changes(self):
-        reset_callback = SingleCallRecorder(lambda: Config())
+        def call_Config():
+            return Config()
+
+        reset_callback = SingleCallRecorder(call_Config)
         initial = Config(show_toolbar_text=False)
         dialog = OptionsDialog(initial, reset_callback=reset_callback)
         dialog._disable_high_res_check.setChecked(True)
@@ -888,10 +900,13 @@ class DialogPreferenceTests(unittest.TestCase):
         dialog.close()
 
     def test_options_dialog_result_path_runs_lifecycle_cleanup(self):
+        def call_reset_callback():
+            return Config()
+
         dialog = OptionsDialog(
             Config(),
             apply_callback=lambda _config: None,
-            reset_callback=lambda: Config(),
+            reset_callback=call_reset_callback,
         )
         mcp_tab = dialog._mcp_setup_tab
         cleanup_calls = []
@@ -1490,7 +1505,6 @@ class ExportTabSideBySideLayoutTests(unittest.TestCase):
         self.assert_nothing_clipped(export_tab)
 
     def test_export_tab_fits_at_its_own_minimum_size_and_when_widened(self):
-        from ost_visualizer.presentation.dialogs.options.export_tab import ExportTab
 
         export_tab = ExportTab()
         self.addCleanup(lambda: delete(export_tab) if isValid(export_tab) else None)
@@ -1574,7 +1588,6 @@ class OptionsTabPreferenceColumnLayoutTests(unittest.TestCase):
         return dialog._options_tab
 
     def tab_at_its_minimum_size(self):
-        from ost_visualizer.presentation.dialogs.options.options_tab import OptionsTab
 
         tab = OptionsTab()
         self.addCleanup(lambda: delete(tab) if isValid(tab) else None)

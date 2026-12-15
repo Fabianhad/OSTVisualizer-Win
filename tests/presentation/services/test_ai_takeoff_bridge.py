@@ -1,4 +1,5 @@
 import contextlib
+import importlib
 import json
 import logging
 import os
@@ -13,6 +14,16 @@ from typing import ClassVar
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import base64
+import gc
+import hmac
+import warnings
+import weakref
+
+import win32api
+import win32con
+import win32file
+import win32security
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtNetwork import QLocalSocket
 from shiboken6 import delete, isValid
@@ -41,6 +52,11 @@ from ost_visualizer.presentation.texts import (
     AI_TAKEOFF_BRIDGE_MESSAGE_THIS_COMMAND_IS_NOT_AVAILABLE,
     AI_TAKEOFF_BRIDGE_MESSAGE_UNKNOWN_OR_MALFORMED_ARGUMENTS,
 )
+
+_WORKER_COUNT = 2
+_MAX_CONNECTIONS = 2
+_EXPECTED_SOCKET_COUNT = 2
+_CAPACITY_WAIT_SECONDS = 10
 
 
 class FakeReadService:
@@ -282,7 +298,6 @@ class BridgeTestCase(unittest.TestCase):
         self.assertTrue(condition())
 
     def open_raw(self):
-        import win32file
 
         return win32file.CreateFile(
             "\\\\.\\pipe\\" + self.server_name,
@@ -295,12 +310,10 @@ class BridgeTestCase(unittest.TestCase):
         )
 
     def write_raw(self, handle, payload):
-        import win32file
 
         self.run_threaded(lambda: win32file.WriteFile(handle, payload))
 
     def read_raw_until_closed(self, handle):
-        import win32file
 
         def read():
             chunks = []
@@ -316,7 +329,6 @@ class BridgeTestCase(unittest.TestCase):
         return json.loads(self.read_raw_bytes(handle, first_write))
 
     def read_raw_bytes(self, handle, first_write=b""):
-        import win32file
 
         def read():
             if first_write:
@@ -421,7 +433,6 @@ class BridgeProtocolTests(BridgeTestCase):
         self.assertEqual(self.service.calls, [])
 
     def test_a_worker_finishing_after_the_bridge_is_destroyed_raises_nothing(self):
-        from shiboken6 import delete
 
         bridge = TakeoffCommandBridge(
             read_service=self.service,
@@ -653,14 +664,14 @@ class BridgeCapacityTests(BridgeTestCase):
         ]
         for worker in workers:
             worker.start()
-        self.pump_until(lambda: len(started) == 2)
+        self.pump_until(lambda: len(started) == _WORKER_COUNT)
         busy = self.call("list_segments", {"page_uid": "p9"})
         self.assertEqual(busy["status"], "busy")
         self.assertEqual(busy["error"]["message"], BUSY_TEXT)
         self.assertEqual(sorted(started), ["p0", "p1"])
         self.assertTrue(self.call("list_sheets")["success"])
         release.set()
-        self.pump_until(lambda: len(results) == 2)
+        self.pump_until(lambda: len(results) == _WORKER_COUNT)
         for worker in workers:
             worker.join(5)
         self.assertTrue(all(result["success"] for result in results.values()))
@@ -670,7 +681,7 @@ class BridgeCapacityTests(BridgeTestCase):
     def test_connections_beyond_the_cap_get_busy_until_one_closes(self):
         bridge = self.capped_bridge(max_connections=2, idle_timeout_ms=60000)
         idle = [self.open_raw(), self.open_raw()]
-        self.pump_until(lambda: len(bridge._open_sockets) == 2)
+        self.pump_until(lambda: len(bridge._open_sockets) == _MAX_CONNECTIONS)
         refused = self.call("list_sheets")
         self.assertEqual(refused["status"], "busy")
         self.assertEqual(refused["error"]["message"], BUSY_TEXT)
@@ -712,7 +723,9 @@ class BridgeCapacityTests(BridgeTestCase):
         self.assertEqual(self.service.calls, [])
 
     def test_default_caps(self):
-        from ost_visualizer.presentation.services import ai_takeoff_bridge
+        ai_takeoff_bridge = importlib.import_module(
+            "ost_visualizer.presentation.services.ai_takeoff_bridge"
+        )
 
         self.assertEqual(ai_takeoff_bridge.MAX_CONCURRENT_WORKERS, 2)
         self.assertEqual(ai_takeoff_bridge.MAX_OPEN_CONNECTIONS, 8)
@@ -784,10 +797,6 @@ class BridgeSecurityTests(BridgeTestCase):
         self.assertEqual(holders, [self.token_path])
 
     def test_pipe_access_list_grants_only_the_current_user(self):
-        import win32api
-        import win32con
-        import win32file
-        import win32security
 
         process_token = win32security.OpenProcessToken(
             win32api.GetCurrentProcess(), win32con.TOKEN_QUERY
@@ -942,7 +951,9 @@ class BridgeStartupTests(BridgeTestCase):
         )
 
     def test_request_size_cap_is_64_kib(self):
-        from ost_visualizer.presentation.services import ai_takeoff_bridge
+        ai_takeoff_bridge = importlib.import_module(
+            "ost_visualizer.presentation.services.ai_takeoff_bridge"
+        )
 
         self.assertEqual(ai_takeoff_bridge.MAX_REQUEST_BYTES, 65536)
 
@@ -1127,11 +1138,13 @@ class BridgeConnectionLifecycleTests(BridgeTestCase):
         self.addCleanup(extra.Close)
         direct = QtCore.Qt.FindChildOption.FindDirectChildrenOnly
         self.pump_until(
-            lambda: len(bridge.findChildren(QLocalSocket, options=direct)) == 2
+            lambda: (
+                len(bridge.findChildren(QLocalSocket, options=direct))
+                == _EXPECTED_SOCKET_COUNT
+            )
         )
 
     def test_cleanup_is_quiet_when_its_own_signals_are_already_detached(self):
-        import warnings
 
         bridge = self.bridge
         with warnings.catch_warnings():
@@ -1565,7 +1578,8 @@ class RecordingSocket:
     def replies(self):
         writes = [event[1] for event in self.events if event[0] == "write"]
         for payload in writes:
-            assert payload.endswith(b"\n") and payload.count(b"\n") == 1, payload
+            if not (payload.endswith(b"\n") and payload.count(b"\n") == 1):
+                raise AssertionError(payload)
         return [json.loads(payload) for payload in writes]
 
     def hung_up(self):
@@ -1777,9 +1791,10 @@ class BridgeDirectHandlerTests(BridgeTestCase):
         self.assertEqual(self.service.calls, [("list_levels", {"bid_uid": None})])
 
     def test_the_token_is_compared_in_constant_time_on_its_utf8_bytes(self):
-        import hmac
 
-        from ost_visualizer.presentation.services import ai_takeoff_bridge
+        ai_takeoff_bridge = importlib.import_module(
+            "ost_visualizer.presentation.services.ai_takeoff_bridge"
+        )
 
         real = hmac.compare_digest
         with patch.object(
@@ -1887,8 +1902,6 @@ class BridgeStateReleaseTests(BridgeTestCase):
         self.assertEqual(self.bridge._open_sockets, set())
 
     def test_cleanup_lets_go_of_the_read_service_and_the_pdf_source(self):
-        import gc
-        import weakref
 
         service = FakeReadService()
         pdf = FakePdfSource()
@@ -2052,7 +2065,9 @@ class BridgeDefaultsTests(BridgeTestCase):
 
 class BridgeTokenFileTests(BridgeTestCase):
     def test_the_token_file_is_replaced_atomically_from_a_sibling_temporary(self):
-        from ost_visualizer.presentation.services import ai_takeoff_bridge
+        ai_takeoff_bridge = importlib.import_module(
+            "ost_visualizer.presentation.services.ai_takeoff_bridge"
+        )
 
         path = self.directory / "atomic" / "session.token"
         path.parent.mkdir()
@@ -2086,7 +2101,6 @@ class BridgeTokenFileTests(BridgeTestCase):
 
 class BridgeRenderPayloadTests(BridgeTestCase):
     def test_a_render_hands_the_crop_plan_to_the_pdf_and_returns_a_real_png(self):
-        import base64
 
         frames = []
         original = self.pdf.render_frame
@@ -2260,7 +2274,9 @@ class BridgeStartAbortTests(BridgeTestCase):
         self.assertIsNone(bridge._token)
 
     def test_a_token_that_cannot_be_published_closes_the_pipe_again(self):
-        from ost_visualizer.presentation.services import ai_takeoff_bridge
+        ai_takeoff_bridge = importlib.import_module(
+            "ost_visualizer.presentation.services.ai_takeoff_bridge"
+        )
 
         bridge = self.unstarted(lambda: "unpublished", "publish")
         with (
@@ -2282,7 +2298,9 @@ class BridgeStartAbortTests(BridgeTestCase):
         self.assert_nothing_listening(bridge)
 
     def test_an_interrupt_during_start_leaves_nothing_listening(self):
-        from ost_visualizer.presentation.services import ai_takeoff_bridge
+        ai_takeoff_bridge = importlib.import_module(
+            "ost_visualizer.presentation.services.ai_takeoff_bridge"
+        )
 
         for interrupt in (KeyboardInterrupt, SystemExit):
             for where in (
@@ -2339,7 +2357,9 @@ class BridgeStartAbortTests(BridgeTestCase):
                     self.assert_nothing_listening(bridge)
 
     def test_an_error_while_cleaning_up_a_failed_start_never_masks_the_interrupt(self):
-        from ost_visualizer.presentation.services import ai_takeoff_bridge
+        ai_takeoff_bridge = importlib.import_module(
+            "ost_visualizer.presentation.services.ai_takeoff_bridge"
+        )
 
         raised = KeyboardInterrupt()
         bridge = self.unstarted(lambda: "interrupted", "masked")
@@ -2416,7 +2436,9 @@ class BridgeStartAbortTests(BridgeTestCase):
         self.assertEqual(self.start_token_path.read_bytes(), token.encode("utf-8"))
 
     def test_a_cleanup_error_after_an_os_error_names_that_os_error(self):
-        from ost_visualizer.presentation.services import ai_takeoff_bridge
+        ai_takeoff_bridge = importlib.import_module(
+            "ost_visualizer.presentation.services.ai_takeoff_bridge"
+        )
 
         bridge = self.unstarted(lambda: "named", "named")
         bridge._server = FaultyServer(
@@ -2445,7 +2467,9 @@ class BridgeStartAbortTests(BridgeTestCase):
         self.assert_nothing_listening(bridge)
 
     def test_an_interrupt_during_the_cleanup_after_an_os_error_is_still_raised(self):
-        from ost_visualizer.presentation.services import ai_takeoff_bridge
+        ai_takeoff_bridge = importlib.import_module(
+            "ost_visualizer.presentation.services.ai_takeoff_bridge"
+        )
 
         raised = KeyboardInterrupt()
         bridge = self.unstarted(lambda: "named", "os-then-interrupt")
@@ -2513,7 +2537,9 @@ class BridgeStartAbortTests(BridgeTestCase):
         self.assert_nothing_listening(bridge)
 
     def test_the_first_of_two_interrupts_during_start_is_the_one_raised(self):
-        from ost_visualizer.presentation.services import ai_takeoff_bridge
+        ai_takeoff_bridge = importlib.import_module(
+            "ost_visualizer.presentation.services.ai_takeoff_bridge"
+        )
 
         first = KeyboardInterrupt()
         bridge = self.unstarted(lambda: "twice", "two-interrupts")
@@ -2819,7 +2845,9 @@ class BridgeRequestShapeTests(BridgeTestCase):
         self,
     ):
         """Characterisation: an interrupt leaves the slot instead of becoming a reply."""
-        from ost_visualizer.presentation.services import ai_takeoff_bridge
+        ai_takeoff_bridge = importlib.import_module(
+            "ost_visualizer.presentation.services.ai_takeoff_bridge"
+        )
 
         def raising(error):
             def raise_it(*args, **kwargs):
@@ -2997,7 +3025,7 @@ class BridgeFixtureLifetimeTests(unittest.TestCase):
         class RecordingEvent(real_event):
             def wait(self, timeout=None):
                 released = super().wait(timeout)
-                if timeout == 10:
+                if timeout == _CAPACITY_WAIT_SECONDS:
                     waits.append(released)
                 return released
 

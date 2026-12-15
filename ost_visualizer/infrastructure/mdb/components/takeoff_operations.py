@@ -138,7 +138,6 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
                 value,
                 ACCESS_BULK_CHUNK_SIZE,
             )
-            return True
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
                 raise
@@ -158,7 +157,6 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
                         value,
                         1,
                     )
-                    return True
                 except Exception as retry_exc:
                     if self._record_caught_mutation_error(retry_exc):
                         raise
@@ -166,8 +164,12 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
                         "Failed to save %s row-by-row in %s", label, db_path
                     )
                     return False
+                else:
+                    return True
             self.logger.exception("Failed to save %s in %s", label, db_path)
             return False
+        else:
+            return True
 
     def _run_selected_takeoffs_value_update(
         self,
@@ -350,7 +352,6 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
             return True
         try:
             self._run_delete_takeoffs(db_path, uids, ACCESS_BULK_CHUNK_SIZE)
-            return True
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
                 raise
@@ -362,7 +363,6 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
                 )
                 try:
                     self._run_delete_takeoffs(db_path, uids, 1)
-                    return True
                 except Exception as retry_exc:
                     if self._record_caught_mutation_error(retry_exc):
                         raise
@@ -370,8 +370,12 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
                         "Failed to delete takeoffs row-by-row in %s", db_path
                     )
                     return False
+                else:
+                    return True
             self.logger.exception("Failed to delete takeoffs in %s", db_path)
             return False
+        else:
+            return True
 
     def _run_delete_takeoffs(
         self, db_path: str, uids: list[int], chunk_size: int

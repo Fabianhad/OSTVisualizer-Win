@@ -649,6 +649,10 @@ def _invalid_references_result() -> ExportResultDto:
     )
 
 
+def _log_rejected_export(output_path: str, error: ValueError) -> None:
+    logger.error("OST export rejected for %s: %s", output_path, error)
+
+
 class OstExporter:
     def __init__(self, uom_service: IUOMService):
         self._uom_service = uom_service
@@ -663,7 +667,7 @@ class OstExporter:
             try:
                 raw_data = prepare_raw_bid_data_for_export(raw_data)
             except ValueError as exc:
-                logger.error("OST export rejected for %s: %s", output_path, exc)
+                _log_rejected_export(output_path, exc)
                 return _invalid_references_result()
             integrity_issues = validate_raw_bid_integrity(raw_data)
             if integrity_issues:

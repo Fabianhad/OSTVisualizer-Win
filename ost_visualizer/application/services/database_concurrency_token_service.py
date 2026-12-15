@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 from contextlib import contextmanager
+from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
 from ..dtos.collaboration_dtos import (
@@ -10,8 +11,10 @@ from ..dtos.collaboration_dtos import (
     ExpectedResourceVersion,
     ResourceRef,
 )
-from ..interfaces.i_entity_version_reader import IEntityVersionReader
-from .local_draft_registry import LocalDraftRegistry
+
+if TYPE_CHECKING:
+    from ..interfaces.i_entity_version_reader import IEntityVersionReader
+    from .local_draft_registry import LocalDraftRegistry
 
 
 class DatabaseConcurrencyTokenService:

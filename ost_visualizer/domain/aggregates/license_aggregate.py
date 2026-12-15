@@ -18,6 +18,13 @@ from ..services.hardware_identity import (
 )
 
 
+def _require_valid_saved_license(validation_result: LicenseValidationResult) -> None:
+    if validation_result != LicenseValidationResult.VALID:
+        raise ValueError(
+            f"Saved license cache failed validation: {validation_result.name.lower()}"
+        )
+
+
 class LicenseAggregate:
     def __init__(
         self,
@@ -42,18 +49,24 @@ class LicenseAggregate:
         except FileNotFoundError:
             self._license = License()
         except ValueError as exc:
-            self.logger.error("%s; clearing license cache", exc)
+            self._log_invalid_cache(exc)
             self._license = License()
             self._safe_clear()
         except OSError as exc:
-            self.logger.error("Error reading license cache: %s", exc)
+            self._log_unreadable_cache(exc)
             self._license = License()
+
+    def _log_invalid_cache(self, error: ValueError) -> None:
+        self.logger.error("%s; clearing license cache", error)
+
+    def _log_unreadable_cache(self, error: OSError) -> None:
+        self.logger.error("Error reading license cache: %s", error)
 
     def save(self) -> None:
         try:
             self.repository.save(self._license)
         except OSError as exc:
-            self.logger.exception("Error saving license: %s", exc)
+            self.logger.error("Error saving license: %s", exc, exc_info=True)
             raise
 
     def clear(self) -> None:
@@ -84,12 +97,7 @@ class LicenseAggregate:
         try:
             self.save()
             self.load()
-            validation_result = self.validate()
-            if validation_result != LicenseValidationResult.VALID:
-                raise ValueError(
-                    "Saved license cache failed validation: "
-                    f"{validation_result.name.lower()}"
-                )
+            _require_valid_saved_license(self.validate())
         except (OSError, ValueError):
             self._license = previous_license
             self._restore_previous_cache(previous_license)

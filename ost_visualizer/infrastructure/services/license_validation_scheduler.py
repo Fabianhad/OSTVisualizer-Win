@@ -50,4 +50,6 @@ class LicenseValidationScheduler:
             try:
                 self._task()
             except Exception as exc:
-                self.logger.exception("Scheduled license validation failed: %s", exc)
+                self.logger.error(
+                    "Scheduled license validation failed: %s", exc, exc_info=True
+                )

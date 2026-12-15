@@ -3,19 +3,22 @@ from __future__ import annotations
 import threading
 import uuid
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from ...shared.texts import LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE
-from ..dtos.collaboration_dtos import (
-    ConcurrencyToken,
-    DatabaseChange,
-    ResourceLock,
-    ResourceRef,
-)
 from ..dtos.collaboration_resource_catalog import (
     coalesced_resource_type,
     resource_definition,
 )
 from ..dtos.local_draft_dtos import LocalDraft, LocalDraftConflict, LocalDraftState
+
+if TYPE_CHECKING:
+    from ..dtos.collaboration_dtos import (
+        ConcurrencyToken,
+        DatabaseChange,
+        ResourceLock,
+        ResourceRef,
+    )
 
 
 class LocalDraftRegistry:

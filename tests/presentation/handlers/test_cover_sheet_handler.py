@@ -1,3 +1,4 @@
+import importlib
 import os
 import unittest
 from types import SimpleNamespace
@@ -25,11 +26,13 @@ from tests.helpers.raised import Raised
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
 
+from ost_visualizer.application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
     EditLeaseHandle,
     EditLeaseResult,
     MutationOutcomeStatus,
+    MutationRejectionReason,
     QueuedMutationResult,
     ResourceRef,
 )
@@ -38,6 +41,12 @@ from ost_visualizer.domain.entities.cover_sheet import (
     CoverSheetPage,
 )
 from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
+    UIEventCoordinator,
+)
+from ost_visualizer.presentation.services.modal_edit_lease_session import (
+    ModalEditLeaseSession,
+)
 from ost_visualizer.presentation.utils.messagebox import DB_LOCKED_HINT
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
@@ -375,7 +384,9 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
             deferred_persistence_manager=SimpleNamespace(),
             workspace_state_model=make_workspace_state_model(),
         )
-        from ost_visualizer.presentation.handlers import cover_sheet_handler as module
+        module = importlib.import_module(
+            "ost_visualizer.presentation.handlers.cover_sheet_handler"
+        )
 
         with mock.patch.object(module, "confirm", return_value=True):
             self.assertTrue(handler.add_blank_page_from_takeoff_tab())
@@ -432,7 +443,9 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
             ),
             workspace_state_model=make_workspace_state_model(),
         )
-        from ost_visualizer.presentation.handlers import cover_sheet_handler as module
+        module = importlib.import_module(
+            "ost_visualizer.presentation.handlers.cover_sheet_handler"
+        )
 
         with mock.patch.object(module, "confirm", return_value=True):
             self.assertTrue(handler.add_blank_page_from_takeoff_tab())
@@ -508,7 +521,9 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
             ),
             workspace_state_model=make_workspace_state_model(),
         )
-        from ost_visualizer.presentation.handlers import cover_sheet_handler as module
+        module = importlib.import_module(
+            "ost_visualizer.presentation.handlers.cover_sheet_handler"
+        )
 
         with mock.patch.object(module, "confirm", return_value=True):
             self.assertTrue(handler.add_blank_page_from_takeoff_tab())
@@ -519,7 +534,9 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
     def test_add_blank_page_declines_without_saving_for_locked_bid_or_unconfirmed(
         self,
     ):
-        from ost_visualizer.presentation.handlers import cover_sheet_handler as module
+        module = importlib.import_module(
+            "ost_visualizer.presentation.handlers.cover_sheet_handler"
+        )
 
         for label, locked, confirmed, allowed in (
             ("locked bid", True, True, True),
@@ -591,7 +608,9 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
             ),
             workspace_state_model=make_workspace_state_model(),
         )
-        from ost_visualizer.presentation.handlers import cover_sheet_handler as module
+        module = importlib.import_module(
+            "ost_visualizer.presentation.handlers.cover_sheet_handler"
+        )
 
         with (
             mock.patch.object(module, "confirm", return_value=True),
@@ -762,7 +781,9 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 released_leases.append(handle)
 
         handler.set_ui_event_coordinator(LeaseCoordinator())
-        from ost_visualizer.presentation.handlers import cover_sheet_handler as module
+        module = importlib.import_module(
+            "ost_visualizer.presentation.handlers.cover_sheet_handler"
+        )
 
         def execute_dialog(dialog, _event_bus):
             nested_save = dialog.async_save_functions["save_job_statuses_async_fn"]
@@ -976,7 +997,7 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
             icon_provider=_path_support__FakeIconProvider(),
             project_data_service=SimpleNamespace(
                 is_current_bid_locked=lambda: locked,
-                get_assigned_area_uids_with_stored_takeoff=lambda: set(),
+                get_assigned_area_uids_with_stored_takeoff=set,
                 get_master_data_uids_in_use=lambda _id, _kind: set(),
             ),
             project_read_service=SimpleNamespace(
@@ -1000,7 +1021,9 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
             ),
             workspace_state_model=make_workspace_state_model(),
         )
-        from ost_visualizer.presentation.handlers import cover_sheet_handler as module
+        module = importlib.import_module(
+            "ost_visualizer.presentation.handlers.cover_sheet_handler"
+        )
 
         with (
             mock.patch.object(module, "CoverSheetDialog", FakeDialog),
@@ -1172,7 +1195,9 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
             workspace_state_model=make_workspace_state_model(),
         )
         handler.set_ui_event_coordinator(LeaseCoordinator())
-        from ost_visualizer.presentation.handlers import cover_sheet_handler as module
+        module = importlib.import_module(
+            "ost_visualizer.presentation.handlers.cover_sheet_handler"
+        )
 
         with (
             mock.patch.object(module, "CoverSheetDialog", FakeDialog),
@@ -1222,9 +1247,6 @@ class CoverSheetBidAreasLockedBidTests(unittest.TestCase):
         return handler, saves, errors
 
     def test_locked_bid_refusal_is_not_started_and_silent(self):
-        from ost_visualizer.application.dtos.active_bid_locked_error import (
-            ActiveBidLockedError,
-        )
 
         bid_ref = BidRef("sql-database", "7")
         for options in ({}, {"edit_lease_handle": object()}):
@@ -1307,9 +1329,6 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
         return handler, saves, errors
 
     def test_locked_bid_refusal_is_not_started_and_silent(self):
-        from ost_visualizer.application.dtos.active_bid_locked_error import (
-            ActiveBidLockedError,
-        )
 
         updates = {"job_name": "N", "deleted_page_uids": ["20"], "pages": []}
         for options in ({}, {"edit_lease_handle": object()}):
@@ -1356,9 +1375,6 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
         self.assertEqual(errors, [])
 
     def test_add_blank_page_refused_by_the_lock_is_silent(self):
-        from ost_visualizer.application.dtos.active_bid_locked_error import (
-            ActiveBidLockedError,
-        )
 
         data = _path_support__cover_sheet_data()
         queued = []
@@ -1397,16 +1413,9 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
         self.assertEqual(len(logs.output), 1)
 
     def test_the_real_dialog_keeps_its_draft_and_lease_after_a_locked_refusal(self):
-        from ost_visualizer.application.dtos.active_bid_locked_error import (
-            ActiveBidLockedError,
-        )
-        from ost_visualizer.infrastructure.events.event_bus import EventBus
-        from ost_visualizer.presentation.services.modal_edit_lease_session import (
-            ModalEditLeaseSession,
-        )
-        from tests.presentation.dialogs.cover_sheet.path_support import (
-            CoverSheetDialog as RealCoverSheetDialog,
-        )
+        RealCoverSheetDialog = importlib.import_module(
+            "tests.presentation.dialogs.cover_sheet.path_support"
+        ).CoverSheetDialog
 
         handle = EditLeaseHandle(
             database_id="sql-database",
@@ -1524,13 +1533,9 @@ class CoverSheetSaveUnexpectedFailureTests(unittest.TestCase):
         self.app.processEvents()
 
     def test_failed_save_reports_once_keeps_the_draft_and_returns_the_lease(self):
-        from ost_visualizer.infrastructure.events.event_bus import EventBus
-        from ost_visualizer.presentation.services.modal_edit_lease_session import (
-            ModalEditLeaseSession,
-        )
-        from tests.presentation.dialogs.cover_sheet.path_support import (
-            CoverSheetDialog as RealCoverSheetDialog,
-        )
+        RealCoverSheetDialog = importlib.import_module(
+            "tests.presentation.dialogs.cover_sheet.path_support"
+        ).CoverSheetDialog
 
         handle = EditLeaseHandle(
             database_id="sql-database",
@@ -1656,9 +1661,6 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
 
     @staticmethod
     def _result(bid_locked=True):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            MutationRejectionReason,
-        )
 
         return QueuedMutationResult(
             database_id="sql-database",
@@ -1674,9 +1676,6 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
         )
 
     def _handler(self, write_service, *, with_coordinator=True):
-        from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
-            UIEventCoordinator,
-        )
 
         handler = CoverSheetHandler(
             window="window",
@@ -1789,13 +1788,9 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
         self.assertEqual(completed, [False])
 
     def test_the_real_dialog_keeps_its_draft_and_gets_a_lease_after_a_rejection(self):
-        from ost_visualizer.infrastructure.events.event_bus import EventBus
-        from ost_visualizer.presentation.services.modal_edit_lease_session import (
-            ModalEditLeaseSession,
-        )
-        from tests.presentation.dialogs.cover_sheet.path_support import (
-            CoverSheetDialog as RealCoverSheetDialog,
-        )
+        RealCoverSheetDialog = importlib.import_module(
+            "tests.presentation.dialogs.cover_sheet.path_support"
+        ).CoverSheetDialog
 
         def lease(name):
             return EditLeaseHandle(
@@ -2723,10 +2718,14 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
 
         def drive(dialog):
             save = dialog.kwargs["save_cover_sheet_async_fn"]
+
+            def append(success):
+                return outcomes.append(success)
+
             outcomes.append(
                 save(
                     {"job_status_uid": "status-1", "notes": "edited"},
-                    lambda success: outcomes.append(success),
+                    append,
                 )
             )
 

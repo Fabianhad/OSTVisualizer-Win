@@ -8,16 +8,28 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 from unittest import mock
 
 import tests.helpers.mdb.schema_support as access
+from ost_visualizer.application.dtos.ai_takeoff_dtos import AiTakeoffRequestError
+from ost_visualizer.domain.services.ai_linework import LineSegment
+from ost_visualizer.presentation.services import ai_takeoff_pdf_source
+from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from tests.helpers import skips
 from tests.integration.ai_takeoff import s101_fixture as fx
 from tests.paths import REPO_ROOT
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 from tools import ai_takeoff_corpus as corpus, ai_takeoff_corpus_worker as worker
 from tools.ai_takeoff_corpus import RUN_COLUMNS, TextRun
+
+_CENTRE_MIN = 40.0
+_CENTRE_MAX = 60.0
+_ARM_CENTRE_LIMIT = 30
+_MAX_BOX_RATIO = 0.8
+_QUADRANT_COUNT = 4
+
 
 TITLE = (
     "BT /F1 14 Tf 450 60 Td (FOUNDATION PLAN) Tj ET\n"
@@ -92,19 +104,19 @@ class WorkerHelperTests(unittest.TestCase):
         k = 2.0
         square = [0, 0, 200, 0, 200, 200, 0, 200]
         point = worker._interior_point(square, k)
-        self.assertTrue(40.0 < point[0] < 60.0 and 40.0 < point[1] < 60.0)
+        self.assertTrue(
+            _CENTRE_MIN < point[0] < _CENTRE_MAX
+            and _CENTRE_MIN < point[1] < _CENTRE_MAX
+        )
         ring = [0, 0, 300, 0, 300, 60, 60, 60, 60, 300, 0, 300]
         point = worker._interior_point(ring, k)
         self.assertIsNotNone(point)
-        self.assertTrue(point[0] < 30 or point[1] < 30)
+        self.assertTrue(point[0] < _ARM_CENTRE_LIMIT or point[1] < _ARM_CENTRE_LIMIT)
 
     def test_a_ring_without_inside_samples_has_no_interior_point(self):
         self.assertIsNone(worker._interior_point([0, 0, 100, 100, 0, 0.001], 1.0))
 
     def test_timed_calls_report_error_codes_without_their_messages(self):
-        from ost_visualizer.application.dtos.ai_takeoff_dtos import (
-            AiTakeoffRequestError,
-        )
 
         def refuse():
             raise AiTakeoffRequestError("invalid_argument", "SECRET drawing text")
@@ -124,7 +136,6 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertEqual((timing["status"], result["status"]), ("ok", "ok"))
 
     def test_the_wall_profile_finds_the_dominant_and_heaviest_long_classes(self):
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         lines = [LineSegment(0, i, 200, i, width=2.0) for i in range(30)]
         lines += [LineSegment(0, 300 + i, 200, 300 + i, width=0.7) for i in range(10)]
@@ -156,7 +167,6 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertFalse(worker.removes_dominant(3.0, None))
 
     def test_annotation_linework_is_never_the_dominant_wall_weight(self):
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         walls = [LineSegment(0, i, 200, i, width=2.0) for i in range(10)]
         grid = [LineSegment(0, 300 + i, 2000, 300 + i, width=0.24) for i in range(100)]
@@ -200,7 +210,6 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertEqual(corpus.spread([], 3), [])
 
     def test_drawing_text_leaves_out_the_title_block(self):
-        from tools.ai_takeoff_corpus import TextRun
 
         runs = [
             TextRun('4" SLAB', 100, 100, 140, 108),
@@ -268,7 +277,6 @@ class WorkerHelperTests(unittest.TestCase):
         )
 
     def test_long_lines_count_from_exactly_72_points_and_four_per_width(self):
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         def lines(length, count, **kwargs):
             return [
@@ -297,7 +305,6 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertEqual(histogram(lines(100.0, 4, width=2.004)), {"2.0": 400.0})
 
     def test_a_wall_exactly_as_heavy_as_the_threshold_is_dominant(self):
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         items = [LineSegment(0, i, 100, i, width=2.0) for i in range(4)]
         items += [LineSegment(0, 50 + i, 100, 50 + i, width=1.0) for i in range(8)]
@@ -344,7 +351,6 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertIsNone(worker.seed_region([larger], 1.0, 100.0, 200.0))
 
     def test_title_block_text_starts_at_seventy_and_eighty_percent_of_the_page(self):
-        from tools.ai_takeoff_corpus import TextRun
 
         def count(left, right, top, bottom):
             return worker.drawing_text_runs(
@@ -553,7 +559,6 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertEqual(row["scale_candidates"], 0)
 
     def test_peak_memory_converts_the_working_set_to_megabytes_with_one_decimal(self):
-        from types import SimpleNamespace
 
         calls = []
         header = []
@@ -573,7 +578,6 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertEqual(header, [worker.ctypes.sizeof(worker._Counters)])
 
     def test_long_line_lengths_are_summed_to_a_tenth_of_a_point(self):
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         items = [LineSegment(0, i, 72.26, i, width=2.0) for i in range(4)]
         histogram = json.loads(worker.wall_profile(items)["long_width_histogram"])
@@ -743,7 +747,6 @@ class WorkerProcessTests(unittest.TestCase):
             worker.prepare(pdf, self.work / "other", self.work / "other.json")
 
     def test_wall_width_variants_and_callouts_are_measured(self):
-        from tools.ai_takeoff_corpus import RUN_COLUMNS
 
         row = worker.measure_page(self.plan, self.plan_uid, [])
         self.assertEqual(
@@ -756,7 +759,7 @@ class WorkerProcessTests(unittest.TestCase):
                 self.assertEqual(row[f"{prefix}_status"], "ok")
                 self.assertTrue(row[f"{prefix}_found"])
                 self.assertFalse(row[f"{prefix}_touches_edge"])
-                self.assertTrue(0.0 < row[f"{prefix}_box_ratio"] < 0.8)
+                self.assertTrue(0.0 < row[f"{prefix}_box_ratio"] < _MAX_BOX_RATIO)
                 self.assertGreater(row[f"{prefix}_segments"], 0)
                 self.assertFalse(row[f"{prefix}_wall_failure"])
                 self.assertIn(row[f"{prefix}_open_gaps"], (0, 1, 2))
@@ -777,7 +780,6 @@ class WorkerProcessTests(unittest.TestCase):
         self.assertEqual(set(row) - set(RUN_COLUMNS), set())
 
     def test_in_process_measurement_of_truncated_and_unseeded_pages(self):
-        from ost_visualizer.presentation.services import ai_takeoff_pdf_source
 
         prepared, uid = self.plan, self.plan_uid
         row = worker.measure_page(prepared, uid, [])
@@ -790,7 +792,7 @@ class WorkerProcessTests(unittest.TestCase):
             truncated = worker.measure_page(prepared, uid, [])
         self.assertTrue(truncated["extraction_truncated"])
         self.assertIsInstance(truncated["box_quadrants_truncated"], int)
-        self.assertTrue(0 < truncated["box_quadrants_truncated"] <= 4)
+        self.assertTrue(0 < truncated["box_quadrants_truncated"] <= _QUADRANT_COUNT)
         self.assertEqual(truncated["list_extraction_scope"], "box")
 
     def test_plans_without_regions_skip_seeding_and_a_missed_hand_seed_stops(self):
@@ -933,7 +935,6 @@ class WorkerProcessTests(unittest.TestCase):
     def test_measuring_and_listing_remove_their_temporary_folders_and_clear_the_cache(
         self,
     ):
-        from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 
         prepared, uid = self.plan, self.plan_uid
         created = []
@@ -1077,7 +1078,6 @@ class WorkerProcessTests(unittest.TestCase):
         self.assertEqual((row["width_pts"], row["height_pts"]), (612.3, 791.7))
 
     def test_truncated_pages_count_only_the_quadrants_that_are_still_truncated(self):
-        from ost_visualizer.presentation.services import ai_takeoff_pdf_source
 
         prepared, uid = self.plan, self.plan_uid
         for cap, quadrants in ((8, 3), (20, 2), (40, 1)):
@@ -1525,7 +1525,6 @@ class WorkerToleranceTests(unittest.TestCase):
     """Float tolerances of the wall profile and the wall-width suggestion check."""
 
     def walls(self):
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         items = [LineSegment(0, i, 100, i, width=2.0) for i in range(4)]
         items += [LineSegment(0, 50 + i, 100, 50 + i, width=1.0) for i in range(8)]
@@ -1549,7 +1548,6 @@ class WorkerToleranceTests(unittest.TestCase):
         self.assertFalse(worker.removes_dominant(2.0 + 1e-9, 2.0))
 
     def test_the_histogram_keys_are_written_in_sorted_text_order(self):
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         items = [LineSegment(0, i, 100, i, width=9.0) for i in range(5)]
         items += [LineSegment(0, 20 + i, 100, 20 + i, width=10.0) for i in range(5)]

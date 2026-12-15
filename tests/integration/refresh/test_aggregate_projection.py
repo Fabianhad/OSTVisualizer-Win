@@ -9,13 +9,31 @@ from shiboken6 import delete
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
 )
+from ost_visualizer.application.dtos.condition_summary_dtos import (
+    ConditionSummaryGrouping,
+)
 from ost_visualizer.application.dtos.remote_projection_dtos import (
     RemoteProjectionBarrier,
 )
+from ost_visualizer.application.use_cases.project.condition_summary_service import (
+    ConditionSummaryService,
+)
+from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.services.condition_quantity_service import (
+    compute_page_quantities,
+)
+from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
+from ost_visualizer.presentation.components.page_combo import (
+    _ITEM_ROLE_PRECHECK_ICON,
+    PageComboBox,
+)
+from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
+    SidebarCoordinator,
+)
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
@@ -62,22 +80,6 @@ class AggregateProjectionWorkflowTests(unittest.TestCase):
         coordinator._restore_project_tree_bid_selection_if_needed = lambda: None
         configure_mesh_state(coordinator, view_index=0)
         self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        from ost_visualizer.application.dtos.condition_summary_dtos import (
-            ConditionSummaryGrouping,
-        )
-        from ost_visualizer.application.use_cases.project.condition_summary_service import (
-            ConditionSummaryService,
-        )
-        from ost_visualizer.domain.entities.bid import Bid
-        from ost_visualizer.domain.services.condition_quantity_service import (
-            compute_page_quantities,
-        )
-        from ost_visualizer.presentation.components.conditions_sidebar import (
-            ConditionsSidebar,
-        )
-        from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
-            SidebarCoordinator,
-        )
 
         widget = ConditionsSidebar(None)
         self.addCleanup(lambda: delete(widget))
@@ -143,7 +145,7 @@ class AggregateProjectionWorkflowTests(unittest.TestCase):
             page_scans.append(tuple(pages))
             or any(t.page_uid in pages for t in takeoffs)
         )
-        data.get_layer_uids_in_use = lambda: set()
+        data.get_layer_uids_in_use = set
         sidebar.bid_layers_sidebar = SimpleNamespace(
             load_layers=lambda *args, **kwargs: layer_loads.append(True)
         )
@@ -272,22 +274,6 @@ class AggregateProjectionWorkflowTests(unittest.TestCase):
         coordinator._restore_project_tree_bid_selection_if_needed = lambda: None
         configure_mesh_state(coordinator, view_index=0)
         self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        from ost_visualizer.application.dtos.condition_summary_dtos import (
-            ConditionSummaryGrouping,
-        )
-        from ost_visualizer.application.use_cases.project.condition_summary_service import (
-            ConditionSummaryService,
-        )
-        from ost_visualizer.domain.entities.bid import Bid
-        from ost_visualizer.domain.services.condition_quantity_service import (
-            compute_page_quantities,
-        )
-        from ost_visualizer.presentation.components.conditions_sidebar import (
-            ConditionsSidebar,
-        )
-        from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
-            SidebarCoordinator,
-        )
 
         widget = ConditionsSidebar(None)
         self.addCleanup(lambda: delete(widget))
@@ -438,15 +424,6 @@ class AggregateProjectionWorkflowTests(unittest.TestCase):
         coordinator._pending_hotlink_named_view = None
         coordinator._restore_project_tree_bid_selection_if_needed = lambda: None
         configure_mesh_state(coordinator, view_index=0)
-        from ost_visualizer.domain.services.condition_quantity_service import (
-            compute_page_quantities,
-        )
-        from ost_visualizer.presentation.components.conditions_sidebar import (
-            ConditionsSidebar,
-        )
-        from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
-            SidebarCoordinator,
-        )
 
         widget = ConditionsSidebar(None)
         self.addCleanup(lambda: delete(widget))
@@ -456,11 +433,6 @@ class AggregateProjectionWorkflowTests(unittest.TestCase):
         widget.load_conditions(conditions, {}, "Bid")
         takeoffs = [Takeoff("t1", "c1", "page-1", position=[0, 0])]
         coordinator.project_data.selected_page_uids = ["page-1", "page-2"]
-        from ost_visualizer.domain.entities.bid import Bid
-        from ost_visualizer.presentation.components.page_combo import (
-            _ITEM_ROLE_PRECHECK_ICON,
-            PageComboBox,
-        )
 
         pages = PageComboBox()
         self.addCleanup(lambda: delete(pages))

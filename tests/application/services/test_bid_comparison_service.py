@@ -31,6 +31,9 @@ from ost_visualizer.shared.texts import (
     BID_COMPARISON_SERVICE_MESSAGE_CONTAINS_MIXED_UOM_LABELS_REPORTING,
 )
 
+_STEM_WALL_REF_NO = 818
+
+
 _REF_818_OLD_LENGTHS = (9.2, 2.1, 3.4, 2.7, 1.0, 919.6)
 _REF_818_NEW_LENGTHS = tuple(reversed(_REF_818_OLD_LENGTHS))
 
@@ -353,7 +356,7 @@ class BidComparisonServiceTests(unittest.TestCase):
                 ref_no,
                 (
                     "BA - To 4' Wall - Stem, Short or Pit Wall"
-                    if ref_no == 818
+                    if ref_no == _STEM_WALL_REF_NO
                     else f"Condition {ref_no}"
                 ),
             )
@@ -365,7 +368,7 @@ class BidComparisonServiceTests(unittest.TestCase):
                 ref_no,
                 (
                     "BA - To 4' Wall - Stem, Short or Pit Wall"
-                    if ref_no == 818
+                    if ref_no == _STEM_WALL_REF_NO
                     else f"Condition {ref_no}"
                 ),
             )

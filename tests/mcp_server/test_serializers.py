@@ -37,6 +37,7 @@ from ost_visualizer.application.dtos.mcp_context_dtos import (
     McpSummaryValuesDto,
     McpTakeoffDto,
 )
+from ost_visualizer.mcp_server import serializers
 from ost_visualizer.mcp_server.serializers import error, ok, to_jsonable
 
 
@@ -829,7 +830,6 @@ class McpUntrustedKeyContractTests(unittest.TestCase):
     """Which fields carry client-controlled text is a security contract."""
 
     def test_the_text_valued_keys_are_exactly_the_documented_set(self):
-        from ost_visualizer.mcp_server import serializers
 
         self.assertEqual(set(serializers.UNTRUSTED_TEXT_KEYS), set(TEXT_KEYS))
         self.assertEqual(set(serializers.UNTRUSTED_TEXT_LIST_KEYS), set(TEXT_LIST_KEYS))

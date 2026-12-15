@@ -1,12 +1,23 @@
+import importlib
 import math
 import unittest
 from unittest.mock import patch
 
 from PySide6 import QtCore, QtWidgets
+from PySide6.QtGui import QTransform
 from PySide6.QtWidgets import QApplication
 
 import tests.presentation.components.plan_view.test_view as view_fixtures
 from ost_visualizer.domain.entities.annotation import BidAnnotation
+from ost_visualizer.presentation.components.plan_view.components.input_handler import (
+    _rotate_annotation,
+)
+from ost_visualizer.presentation.utils.annotation_paste import (
+    translate_annotation_position,
+)
+from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
+    AnnotationItemRenderer,
+)
 from tests.integration.annotations.family_support import (
     AnnotationFamilyGeometry as _family_support_AnnotationFamilyGeometry,
 )
@@ -54,18 +65,15 @@ class AnnotationDragPreviewTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make_view(self):
-        import tests.presentation.components.plan_view.test_view as fixtures
+        fixtures = importlib.import_module(
+            "tests.presentation.components.plan_view.test_view"
+        )
 
         fixture = fixtures.TakeoffPlanViewOverlayRefreshTests()
         self.addCleanup(fixture.doCleanups)
         return fixture._make_plan_view()
 
     def test_ink_body_preview_uses_snapped_candidate_not_raw_mouse_delta(self):
-        from PySide6.QtGui import QTransform
-
-        from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
-            AnnotationItemRenderer,
-        )
 
         for rotation in (0, 90, 180, 270):
             for prefix in ([], [math.pi / 7]):
@@ -105,12 +113,6 @@ class AnnotationDragPreviewTests(unittest.TestCase):
                     self.assertEqual(view._drag_last_valid_new_pos, candidate)
 
     def test_rotated_oval_resize_preview_equals_reconstructed_geometry(self):
-        from ost_visualizer.presentation.components.plan_view.components.input_handler import (
-            _rotate_annotation,
-        )
-        from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
-            AnnotationItemRenderer,
-        )
 
         view = self.make_view()
         cs = view._scene_builder.get_coordinate_system()
@@ -148,12 +150,6 @@ class AnnotationDragPreviewTests(unittest.TestCase):
         )
 
     def test_successive_body_previews_do_not_lag_one_mouse_event(self):
-        from ost_visualizer.presentation.utils.annotation_paste import (
-            translate_annotation_position,
-        )
-        from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
-            AnnotationItemRenderer,
-        )
 
         for kind in (
             "text",
@@ -202,12 +198,6 @@ class AnnotationDragPreviewTests(unittest.TestCase):
                     self.assertEqual(view._drag_last_valid_new_pos, candidate)
 
     def test_body_preview_of_boxed_and_polygon_kinds_uses_snapped_candidate(self):
-        from ost_visualizer.presentation.utils.annotation_paste import (
-            translate_annotation_position,
-        )
-        from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
-            AnnotationItemRenderer,
-        )
 
         for kind in (
             "text",

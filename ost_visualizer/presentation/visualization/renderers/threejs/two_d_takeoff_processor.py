@@ -34,6 +34,14 @@ from ...core.geometry.takeoff_geometry import (
 )
 from ...services.color_service import int_to_hex
 
+_POINT_COORDINATE_COUNT = 2
+_MIN_AREA_POSITION_LENGTH = 6
+_LINE_POSITION_LENGTH = 4
+_CURVED_POSITION_LENGTH = 6
+_MIN_RING_POINTS = 3
+_MIN_LINE_POINTS = 2
+
+
 Point = tuple[float, float]
 Ring = list[list[float]]
 
@@ -129,7 +137,7 @@ def _build_takeoff_rings(
     coord_system: OSTCoordinateSystem,
 ) -> list[Ring]:
     position = OSTCoordinateSystem.parse_position(takeoff.position)
-    if len(position) < 2:
+    if len(position) < _POINT_COORDINATE_COUNT:
         return []
     if condition.is_area:
         outer_ring = _area_ring(position, coord_system)
@@ -152,7 +160,7 @@ def _build_takeoff_rings(
 
 
 def _area_ring(position: list[float], coord_system: OSTCoordinateSystem) -> Ring:
-    if len(position) < 6:
+    if len(position) < _MIN_AREA_POSITION_LENGTH:
         return []
     points = _transform_vertices_to_points(position, coord_system)
     return _points_to_ring(points)
@@ -164,11 +172,11 @@ def _linear_ring(
     position: list[float],
     coord_system: OSTCoordinateSystem,
 ) -> Ring:
-    if len(position) < 4:
+    if len(position) < _LINE_POSITION_LENGTH:
         return []
     thickness = _ost_to_pdf_points(condition.thickness or 1.0, coord_system)
     thickness = max(thickness, MINIMUM_RENDERED_LINEAR_THICKNESS)
-    if takeoff.curve >= 0 and len(position) >= 6:
+    if takeoff.curve >= 0 and len(position) >= _CURVED_POSITION_LENGTH:
         rx1, ry1, rx2, ry2, rcx, rcy = position[:6]
         rx1, ry1, rx2, ry2, rcx, rcy = proc_curved_pos(
             position, rx1, ry1, rx2, ry2, rcx, rcy
@@ -176,7 +184,7 @@ def _linear_ring(
         points = _transform_vertices_to_points(
             [rx1, ry1, rx2, ry2, rcx, rcy], coord_system
         )
-        if len(points) < 3:
+        if len(points) < _MIN_RING_POINTS:
             return []
         vertices = compute_curved_linear_vertices(
             points[0][0],
@@ -191,7 +199,7 @@ def _linear_ring(
         )
     else:
         points = _transform_vertices_to_points(position[:4], coord_system)
-        if len(points) < 2:
+        if len(points) < _MIN_LINE_POINTS:
             return []
         vertices = compute_straight_linear_vertices(
             points[0][0], points[0][1], points[1][0], points[1][1], thickness
@@ -222,7 +230,7 @@ def _count_ring(
 
 
 def _points_to_ring(points: list[Point]) -> Ring:
-    if len(points) < 3:
+    if len(points) < _MIN_RING_POINTS:
         return []
     return [[float(x), float(y)] for x, y in points]
 

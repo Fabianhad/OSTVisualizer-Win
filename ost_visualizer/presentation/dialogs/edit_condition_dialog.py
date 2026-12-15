@@ -1,6 +1,7 @@
 import re
 from collections.abc import Callable
 from math import isfinite
+from typing import NoReturn
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
@@ -177,6 +178,10 @@ from ..visualization.assets.tower_crane_models import tower_crane_catalog
 from .condition_types_dialog import ConditionTypesDialog
 from .layers_dialog import LayersDialog
 
+_MIN_DISPLAY_SIZE = 10
+_MAX_DISPLAY_SIZE = 500
+
+
 _ra = QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
 _STYLE_ITEMS = [
     (Condition.TYPE_LINEAR, EDIT_CONDITION_DIALOG_ITEM_LINEAR),
@@ -282,6 +287,10 @@ def _flbl(text: str) -> QtWidgets.QLabel:
     lbl = QtWidgets.QLabel(text)
     lbl.setAlignment(_ra)
     return lbl
+
+
+class _RejectedFieldError(Exception):
+    """A field was rejected after its warning was shown and focus moved to it."""
 
 
 class _DimensionLineEdit(QtWidgets.QLineEdit):
@@ -1637,46 +1646,33 @@ class EditConditionDialog(QtWidgets.QDialog):
         cond = self._current_condition()
         if not cond:
             return None
+        try:
+            return self._build_condition_update(cond)
+        except _RejectedFieldError:
+            return None
+
+    def _reject_field(self, edit, title: str, message: str) -> NoReturn:
+        show_warning(self, title, message, validation=True)
+        edit.setFocus()
+        raise _RejectedFieldError
+
+    def _required_dimension(self, edit: _DimensionLineEdit, label: str) -> float:
+        value = self._parse_dimension_field(edit, label)
+        if value is None:
+            raise _RejectedFieldError
+        return value
+
+    def _build_condition_update(self, cond: Condition) -> UpdateConditionDto:
         base_name = self._name_edit.text().strip()
         if not base_name:
-            show_warning(
-                self,
+            self._reject_field(
+                self._name_edit,
                 EDIT_CONDITION_DIALOG_TITLE_VALIDATION_ERROR,
                 UPDATE_CONDITION_USE_CASE_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY,
-                validation=True,
             )
-            self._name_edit.setFocus()
-            return None
         elev_type = 1 if self._elev_bottom_btn.isChecked() else 0
         elev_value = self._elev_value_edit.text().strip()
-        if elev_value:
-            try:
-                parsed = elevation_text_inches(elev_value)
-            except ValueError:
-                parsed = None
-            if not IMPERIAL_FEET_INCHES.match(
-                normalize_inch_marks(elev_value)
-            ) and _TEXT_AFTER_FOOT_MARK.search(elev_value):
-                parsed = None
-            if parsed is None or not isfinite(parsed):
-                hint = (
-                    EDIT_CONDITION_DIALOG_MESSAGE_USE_METERS_OR_CENTIMETERS_FOR_EXAMPLE
-                    if self._metric
-                    else EDIT_CONDITION_DIALOG_MESSAGE_USE_FEET_AND_INCHES_WITH_UNIT
-                )
-                show_warning(
-                    self,
-                    EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                    EDIT_CONDITION_DIALOG_MESSAGE_IS_NOT_A_VALID_ELEVATION.format(
-                        elev_value=elev_value, hint=hint
-                    ),
-                    validation=True,
-                )
-                self._elev_value_edit.setFocus()
-                return None
-            z_value = parsed
-        else:
-            z_value = 0.0
+        z_value = self._validated_elevation(elev_value) if elev_value else 0.0
         is_top = elev_type == 0
         name = reassemble_elevation(base_name, elev_type, elev_value)
         ct = self._style_combo.currentData()
@@ -1695,238 +1691,238 @@ class EditConditionDialog(QtWidgets.QDialog):
             td = TYPE_DEFAULTS.get(ct, {})
             dto.set("thickness", self._type_default_thickness(td))
             dto.set("backout", td.get("backout", False))
-        ref_no_text = self._ref_no_edit.text().strip()
-        try:
-            ref_no = int(ref_no_text)
-        except ValueError:
-            show_warning(
-                self,
-                EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                EDIT_CONDITION_DIALOG_MESSAGE_CONDITION_NUMBER_MUST_BE_A_POSITIVE,
-                validation=True,
-            )
-            self._ref_no_edit.setFocus()
-            return None
-        if ref_no < 1:
-            show_warning(
-                self,
-                EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                EDIT_CONDITION_DIALOG_MESSAGE_CONDITION_NUMBER_MUST_BE_A_POSITIVE,
-                validation=True,
-            )
-            self._ref_no_edit.setFocus()
-            return None
-        if ref_no > MAX_CONDITION_NUMBER:
-            show_warning(
-                self,
-                EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                EDIT_CONDITION_DIALOG_MESSAGE_CONDITION_NUMBER_MUST_BE_BETWEEN_1.format(
-                    max_condition_number=MAX_CONDITION_NUMBER
-                ),
-                validation=True,
-            )
-            self._ref_no_edit.setFocus()
-            return None
+        ref_no = self._validated_ref_no()
         if ref_no != cond.ref_no:
             dto.set("ref_no", ref_no)
         cdn_uid = self._resolve_condition_type_uid()
         if cdn_uid is False:
-            return None
+            raise _RejectedFieldError
         if cdn_uid != cond.cdn_type_uid:
             dto.set("cdn_type_uid", cdn_uid)
         layer_uid = self._resolve_layer_uid()
         if layer_uid is False:
-            return None
+            raise _RejectedFieldError
         if layer_uid != cond.layer_uid:
             dto.set("layer_uid", layer_uid)
         if ct in _COUNT_LIKE_TYPES:
-            height = self._parse_dimension_field(
-                self._height_edit, EDIT_CONDITION_DIALOG_LABEL_HEIGHT
-            )
-            if height is None:
-                return None
-            if height != cond.height:
-                dto.set("height", height)
-            width = self._parse_dimension_field(
-                self._width_edit, EDIT_CONDITION_DIALOG_LABEL_WIDTH
-            )
-            if width is None:
-                return None
-            if width != cond.width:
-                dto.set("width", width)
-            if self._depth_edit:
-                depth = self._parse_dimension_field(
-                    self._depth_edit, EDIT_CONDITION_DIALOG_LABEL_DEPTH
-                )
-                if depth is None:
-                    return None
-                if depth != cond.depth:
-                    dto.set("depth", depth)
-            if self._display_size_edit:
-                ds_text = self._display_size_edit.text().strip()
-                try:
-                    display_size = float(ds_text) if ds_text else 100.0
-                except ValueError:
-                    show_warning(
-                        self,
-                        EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                        EDIT_CONDITION_DIALOG_MESSAGE_IS_NOT_A_VALID_NUMBER_FOR.format(
-                            ds_text=ds_text
-                        ),
-                        validation=True,
-                    )
-                    self._display_size_edit.setFocus()
-                    return None
-                if not isfinite(display_size):
-                    show_warning(
-                        self,
-                        EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                        EDIT_CONDITION_DIALOG_MESSAGE_IS_NOT_A_VALID_NUMBER_FOR.format(
-                            ds_text=ds_text
-                        ),
-                        validation=True,
-                    )
-                    self._display_size_edit.setFocus()
-                    return None
-                if display_size < 10 or display_size > 500:
-                    show_warning(
-                        self,
-                        EDIT_CONDITION_DIALOG_TITLE_VALIDATION_ERROR,
-                        UPDATE_CONDITION_USE_CASE_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10,
-                        validation=True,
-                    )
-                    self._display_size_edit.setFocus()
-                    return None
-                if display_size != cond.display_size:
-                    dto.set("display_size", display_size)
+            self._collect_count_dimensions(dto, cond)
         elif ct == Condition.TYPE_LINEAR:
-            height = self._parse_dimension_field(
-                self._height_edit, EDIT_CONDITION_DIALOG_LABEL_HEIGHT
-            )
-            if height is None:
-                return None
-            if height != cond.height:
-                dto.set("height", height)
-            thickness = self._parse_dimension_field(
-                self._thickness_edit2, EDIT_CONDITION_DIALOG_LABEL_THICKNESS
-            )
-            if thickness is None:
-                return None
-            if type_changed or thickness != cond.thickness:
-                dto.set("thickness", thickness)
-            try:
-                rise = float(self._rise_edit.text() or "0")
-            except ValueError:
-                show_warning(
-                    self,
-                    EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                    EDIT_CONDITION_DIALOG_MESSAGE_RISE_MUST_BE_A_NUMBER,
-                    validation=True,
-                )
-                self._rise_edit.setFocus()
-                return None
-            if not isfinite(rise):
-                show_warning(
-                    self,
-                    EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                    EDIT_CONDITION_DIALOG_MESSAGE_RISE_MUST_BE_A_FINITE_NUMBER,
-                    validation=True,
-                )
-                self._rise_edit.setFocus()
-                return None
-            if rise != cond.rise:
-                dto.set("rise", rise)
-            try:
-                run = float(self._run_edit.text() or "0")
-            except ValueError:
-                show_warning(
-                    self,
-                    EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                    EDIT_CONDITION_DIALOG_MESSAGE_RUN_MUST_BE_A_NUMBER,
-                    validation=True,
-                )
-                self._run_edit.setFocus()
-                return None
-            if not isfinite(run):
-                show_warning(
-                    self,
-                    EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                    EDIT_CONDITION_DIALOG_MESSAGE_RUN_MUST_BE_A_FINITE_NUMBER,
-                    validation=True,
-                )
-                self._run_edit.setFocus()
-                return None
-            if run != cond.run:
-                dto.set("run", run)
+            self._collect_linear_dimensions(dto, cond, type_changed)
         else:
-            thickness = self._parse_dimension_field(
-                self._thickness_edit, EDIT_CONDITION_DIALOG_LABEL_THICKNESS
+            self._collect_area_dimensions(dto, cond, type_changed)
+        self._collect_appearance_changes(dto, cond, ct, type_changed)
+        self._collect_quantity_changes(dto, cond)
+        self._collect_notes_change(dto, cond, ct)
+        if ct in _COUNT_LIKE_TYPES:
+            dn = self._display_name_check.isChecked()
+            if dn != cond.display_name:
+                dto.set("display_name", dn)
+        elif ct == Condition.TYPE_LINEAR:
+            self._collect_linear_options(dto, cond)
+        else:
+            self._collect_area_options(dto, cond)
+        return dto
+
+    def _validated_elevation(self, elev_value: str) -> float:
+        try:
+            parsed = elevation_text_inches(elev_value)
+        except ValueError:
+            parsed = None
+        if not IMPERIAL_FEET_INCHES.match(
+            normalize_inch_marks(elev_value)
+        ) and _TEXT_AFTER_FOOT_MARK.search(elev_value):
+            parsed = None
+        if parsed is None or not isfinite(parsed):
+            hint = (
+                EDIT_CONDITION_DIALOG_MESSAGE_USE_METERS_OR_CENTIMETERS_FOR_EXAMPLE
+                if self._metric
+                else EDIT_CONDITION_DIALOG_MESSAGE_USE_FEET_AND_INCHES_WITH_UNIT
             )
-            if thickness is None:
-                return None
-            if type_changed or thickness != cond.thickness:
-                dto.set("thickness", thickness)
-            try:
-                rise = abs(float(self._rise_edit.text() or "0"))
-            except ValueError:
-                show_warning(
-                    self,
-                    EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                    EDIT_CONDITION_DIALOG_MESSAGE_RISE_MUST_BE_A_NUMBER,
-                    validation=True,
-                )
-                self._rise_edit.setFocus()
-                return None
-            if not isfinite(rise):
-                show_warning(
-                    self,
-                    EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                    EDIT_CONDITION_DIALOG_MESSAGE_RISE_MUST_BE_A_FINITE_NUMBER,
-                    validation=True,
-                )
-                self._rise_edit.setFocus()
-                return None
-            if rise != abs(cond.rise):
-                dto.set("rise", rise)
-            try:
-                run = abs(float(self._run_edit.text() or "0"))
-            except ValueError:
-                show_warning(
-                    self,
-                    EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                    EDIT_CONDITION_DIALOG_MESSAGE_RUN_MUST_BE_A_NUMBER,
-                    validation=True,
-                )
-                self._run_edit.setFocus()
-                return None
-            if not isfinite(run):
-                show_warning(
-                    self,
-                    EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
-                    EDIT_CONDITION_DIALOG_MESSAGE_RUN_MUST_BE_A_FINITE_NUMBER,
-                    validation=True,
-                )
-                self._run_edit.setFocus()
-                return None
-            if run != abs(cond.run):
-                dto.set("run", run)
+            self._reject_field(
+                self._elev_value_edit,
+                EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
+                EDIT_CONDITION_DIALOG_MESSAGE_IS_NOT_A_VALID_ELEVATION.format(
+                    elev_value=elev_value, hint=hint
+                ),
+            )
+        return parsed
+
+    def _validated_ref_no(self) -> int:
+        ref_no_text = self._ref_no_edit.text().strip()
+        try:
+            ref_no = int(ref_no_text)
+        except ValueError:
+            self._reject_field(
+                self._ref_no_edit,
+                EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
+                EDIT_CONDITION_DIALOG_MESSAGE_CONDITION_NUMBER_MUST_BE_A_POSITIVE,
+            )
+        if ref_no < 1:
+            self._reject_field(
+                self._ref_no_edit,
+                EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
+                EDIT_CONDITION_DIALOG_MESSAGE_CONDITION_NUMBER_MUST_BE_A_POSITIVE,
+            )
+        if ref_no > MAX_CONDITION_NUMBER:
+            self._reject_field(
+                self._ref_no_edit,
+                EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
+                EDIT_CONDITION_DIALOG_MESSAGE_CONDITION_NUMBER_MUST_BE_BETWEEN_1.format(
+                    max_condition_number=MAX_CONDITION_NUMBER
+                ),
+            )
+        return ref_no
+
+    def _collect_count_dimensions(
+        self, dto: UpdateConditionDto, cond: Condition
+    ) -> None:
+        height = self._required_dimension(
+            self._height_edit, EDIT_CONDITION_DIALOG_LABEL_HEIGHT
+        )
+        if height != cond.height:
+            dto.set("height", height)
+        width = self._required_dimension(
+            self._width_edit, EDIT_CONDITION_DIALOG_LABEL_WIDTH
+        )
+        if width != cond.width:
+            dto.set("width", width)
+        if self._depth_edit:
+            depth = self._required_dimension(
+                self._depth_edit, EDIT_CONDITION_DIALOG_LABEL_DEPTH
+            )
+            if depth != cond.depth:
+                dto.set("depth", depth)
+        if self._display_size_edit:
+            display_size = self._validated_display_size()
+            if display_size != cond.display_size:
+                dto.set("display_size", display_size)
+
+    def _validated_display_size(self) -> float:
+        ds_text = self._display_size_edit.text().strip()
+        try:
+            display_size = float(ds_text) if ds_text else 100.0
+        except ValueError:
+            self._reject_field(
+                self._display_size_edit,
+                EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
+                EDIT_CONDITION_DIALOG_MESSAGE_IS_NOT_A_VALID_NUMBER_FOR.format(
+                    ds_text=ds_text
+                ),
+            )
+        if not isfinite(display_size):
+            self._reject_field(
+                self._display_size_edit,
+                EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
+                EDIT_CONDITION_DIALOG_MESSAGE_IS_NOT_A_VALID_NUMBER_FOR.format(
+                    ds_text=ds_text
+                ),
+            )
+        if display_size < _MIN_DISPLAY_SIZE or display_size > _MAX_DISPLAY_SIZE:
+            self._reject_field(
+                self._display_size_edit,
+                EDIT_CONDITION_DIALOG_TITLE_VALIDATION_ERROR,
+                UPDATE_CONDITION_USE_CASE_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10,
+            )
+        return display_size
+
+    def _validated_slope_value(
+        self, edit, number_message: str, finite_message: str, *, absolute: bool
+    ) -> float:
+        try:
+            value = float(edit.text() or "0")
+        except ValueError:
+            self._reject_field(
+                edit, EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE, number_message
+            )
+        if absolute:
+            value = abs(value)
+        if not isfinite(value):
+            self._reject_field(
+                edit, EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE, finite_message
+            )
+        return value
+
+    def _collect_linear_dimensions(
+        self, dto: UpdateConditionDto, cond: Condition, type_changed: bool
+    ) -> None:
+        height = self._required_dimension(
+            self._height_edit, EDIT_CONDITION_DIALOG_LABEL_HEIGHT
+        )
+        if height != cond.height:
+            dto.set("height", height)
+        thickness = self._required_dimension(
+            self._thickness_edit2, EDIT_CONDITION_DIALOG_LABEL_THICKNESS
+        )
+        if type_changed or thickness != cond.thickness:
+            dto.set("thickness", thickness)
+        rise = self._validated_slope_value(
+            self._rise_edit,
+            EDIT_CONDITION_DIALOG_MESSAGE_RISE_MUST_BE_A_NUMBER,
+            EDIT_CONDITION_DIALOG_MESSAGE_RISE_MUST_BE_A_FINITE_NUMBER,
+            absolute=False,
+        )
+        if rise != cond.rise:
+            dto.set("rise", rise)
+        run = self._validated_slope_value(
+            self._run_edit,
+            EDIT_CONDITION_DIALOG_MESSAGE_RUN_MUST_BE_A_NUMBER,
+            EDIT_CONDITION_DIALOG_MESSAGE_RUN_MUST_BE_A_FINITE_NUMBER,
+            absolute=False,
+        )
+        if run != cond.run:
+            dto.set("run", run)
+
+    def _collect_area_dimensions(
+        self, dto: UpdateConditionDto, cond: Condition, type_changed: bool
+    ) -> None:
+        thickness = self._required_dimension(
+            self._thickness_edit, EDIT_CONDITION_DIALOG_LABEL_THICKNESS
+        )
+        if type_changed or thickness != cond.thickness:
+            dto.set("thickness", thickness)
+        rise = self._validated_slope_value(
+            self._rise_edit,
+            EDIT_CONDITION_DIALOG_MESSAGE_RISE_MUST_BE_A_NUMBER,
+            EDIT_CONDITION_DIALOG_MESSAGE_RISE_MUST_BE_A_FINITE_NUMBER,
+            absolute=True,
+        )
+        if rise != abs(cond.rise):
+            dto.set("rise", rise)
+        run = self._validated_slope_value(
+            self._run_edit,
+            EDIT_CONDITION_DIALOG_MESSAGE_RUN_MUST_BE_A_NUMBER,
+            EDIT_CONDITION_DIALOG_MESSAGE_RUN_MUST_BE_A_FINITE_NUMBER,
+            absolute=True,
+        )
+        if run != abs(cond.run):
+            dto.set("run", run)
+
+    def _collect_appearance_changes(
+        self,
+        dto: UpdateConditionDto,
+        cond: Condition,
+        ct: int,
+        type_changed: bool,
+    ) -> None:
         color = self._color_fill
         if color != cond.color_fill:
             dto.set("color_fill", color)
         pattern = self._pattern_combo.currentData()
         if pattern is not None and pattern != cond.pattern:
             dto.set("pattern", pattern)
-        spacing = self._parse_dimension_field(
+        spacing = self._required_dimension(
             self._spacing_edit, EDIT_CONDITION_DIALOG_LABEL_SPACING
         )
-        if spacing is None:
-            return None
         if type_changed or spacing != cond.spacing:
             dto.set("spacing", spacing)
         if ct in _COUNT_LIKE_TYPES:
             shape = self._shape_combo.currentData()
             if shape is not None and shape != cond.shape:
                 dto.set("shape", shape)
+
+    def _collect_quantity_changes(
+        self, dto: UpdateConditionDto, cond: Condition
+    ) -> None:
         current_qty_values = (
             (cond.calc_type1, cond.uom1),
             (cond.calc_type2, cond.uom2),
@@ -1951,6 +1947,10 @@ class EditConditionDialog(QtWidgets.QDialog):
                 dto.set(attr_calc, calc)
             if uom != current_uom:
                 dto.set(attr_uom, uom)
+
+    def _collect_notes_change(
+        self, dto: UpdateConditionDto, cond: Condition, ct: int
+    ) -> None:
         notes = self._notes_edit.toPlainText()
         notes_changed = notes != (cond.notes or "")
         if notes_changed or ct != cond.condition_type:
@@ -1970,73 +1970,60 @@ class EditConditionDialog(QtWidgets.QDialog):
                 self, NOTES_TAG_WARNING_TITLE, tag_warnings
             ):
                 self._notes_edit.setFocus()
-                return None
+                raise _RejectedFieldError
         if notes_changed:
             dto.set("notes", notes)
-        if ct in _COUNT_LIKE_TYPES:
-            dn = self._display_name_check.isChecked()
-            if dn != cond.display_name:
-                dto.set("display_name", dn)
-        elif ct == Condition.TYPE_LINEAR:
-            if not self._collect_rounding_changes(dto, cond):
-                return None
-            if self._drop_run_check is not None:
-                dr = self._drop_run_check.isChecked()
-                if dr != cond.drop_run:
-                    dto.set("drop_run", dr)
-            if self._add_length_edit is not None:
-                dv = self._parse_dimension_field(
-                    self._add_length_edit, EDIT_CONDITION_DIALOG_LABEL_ADD_LENGTH
-                )
-                if dv is None:
-                    return None
-                if dv != cond.drop_value:
-                    dto.set("drop_value", dv)
-            if self._trim_check is not None:
-                trim = self._trim_check.isChecked()
-                if trim != cond.trim:
-                    dto.set("trim", trim)
-            if self._curved_check is not None:
-                curved = self._curved_check.isChecked()
-                if curved != cond.is_curved_segment:
-                    dto.set("is_curved_segment", curved)
-        else:
-            if not self._collect_rounding_changes(dto, cond):
-                return None
-            grid = self._grid_check.isChecked()
-            if grid != cond.grid:
-                dto.set("grid", grid)
-            gs1 = self._parse_dimension_field(
-                self._tile1_edit, EDIT_CONDITION_DIALOG_LABEL_TILE_X
+
+    def _collect_linear_options(self, dto: UpdateConditionDto, cond: Condition) -> None:
+        if not self._collect_rounding_changes(dto, cond):
+            raise _RejectedFieldError
+        if self._drop_run_check is not None:
+            dr = self._drop_run_check.isChecked()
+            if dr != cond.drop_run:
+                dto.set("drop_run", dr)
+        if self._add_length_edit is not None:
+            dv = self._required_dimension(
+                self._add_length_edit, EDIT_CONDITION_DIALOG_LABEL_ADD_LENGTH
             )
-            if gs1 is None:
-                return None
-            if gs1 != cond.grid_size1:
-                dto.set("grid_size1", gs1)
-            gs2 = self._parse_dimension_field(
-                self._tile2_edit, EDIT_CONDITION_DIALOG_LABEL_TILE_Y
-            )
-            if gs2 is None:
-                return None
-            if gs2 != cond.grid_size2:
-                dto.set("grid_size2", gs2)
-            gp = self._parse_dimension_field(
-                self._gap_edit, EDIT_CONDITION_DIALOG_LABEL_GAP
-            )
-            if gp is None:
-                return None
-            if gp != cond.gap:
-                dto.set("gap", gp)
-            dgwd = self._display_pattern_check.isChecked()
-            if dgwd != cond.display_grid_while_drawing:
-                dto.set("display_grid_while_drawing", dgwd)
-            dd = self._display_dim_check.isChecked()
-            if dd != cond.display_dimension:
-                dto.set("display_dimension", dd)
-            dn = self._display_name_check.isChecked()
-            if dn != cond.display_name:
-                dto.set("display_name", dn)
-        return dto
+            if dv != cond.drop_value:
+                dto.set("drop_value", dv)
+        if self._trim_check is not None:
+            trim = self._trim_check.isChecked()
+            if trim != cond.trim:
+                dto.set("trim", trim)
+        if self._curved_check is not None:
+            curved = self._curved_check.isChecked()
+            if curved != cond.is_curved_segment:
+                dto.set("is_curved_segment", curved)
+
+    def _collect_area_options(self, dto: UpdateConditionDto, cond: Condition) -> None:
+        if not self._collect_rounding_changes(dto, cond):
+            raise _RejectedFieldError
+        grid = self._grid_check.isChecked()
+        if grid != cond.grid:
+            dto.set("grid", grid)
+        gs1 = self._required_dimension(
+            self._tile1_edit, EDIT_CONDITION_DIALOG_LABEL_TILE_X
+        )
+        if gs1 != cond.grid_size1:
+            dto.set("grid_size1", gs1)
+        gs2 = self._required_dimension(
+            self._tile2_edit, EDIT_CONDITION_DIALOG_LABEL_TILE_Y
+        )
+        if gs2 != cond.grid_size2:
+            dto.set("grid_size2", gs2)
+        gp = self._required_dimension(self._gap_edit, EDIT_CONDITION_DIALOG_LABEL_GAP)
+        if gp != cond.gap:
+            dto.set("gap", gp)
+        dgwd = self._display_pattern_check.isChecked()
+        if dgwd != cond.display_grid_while_drawing:
+            dto.set("display_grid_while_drawing", dgwd)
+        dd = self._display_dim_check.isChecked()
+        if dd != cond.display_dimension:
+            dto.set("display_dimension", dd)
+        dn = self._display_name_check.isChecked()
+        if dn != cond.display_name:
+            dto.set("display_name", dn)
 
     def _collect_rounding_changes(
         self, dto: UpdateConditionDto, cond: Condition

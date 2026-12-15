@@ -12,16 +12,24 @@ settings): the seeded sequences come from tests/helpers/sql/two_session_model.py
 and were minimized from failing seeds of the randomized hunt.
 """
 
+import importlib
 import json
 import logging
+import os
 import threading
 import time
 import unittest
+import uuid as _uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    CollaborationPollingPolicy,
+    HydratedDatabaseChangeBatch,
     MutationOutcomeStatus,
+    QueuedMutationResult,
     ReconciliationResult,
     ResourceRef,
     SynchronizationState,
@@ -29,6 +37,10 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.sql_collaboration_coordinator import (
     CONTROLLED_RECOVERY_AUTOMATIC_RETRIES,
+)
+from ost_visualizer.presentation.coordinators import ui_event_coordinator as ui_module
+from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
+    UIEventCoordinator,
 )
 from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOAD_THE_DATABASE_TO_SHOW,
@@ -40,7 +52,9 @@ from tests.application.services.test_sql_collaboration_coordinator import (
     _state_signal,
 )
 from tests.helpers.sql.collaboration import (
+    _batch,
     _queue_test_mutation,
+    _RaisingReconciliation,
     _Reconciliation,
     _RecoverableProjectionStore,
     _UiThreadDispatcher,
@@ -54,6 +68,9 @@ from tests.helpers.sql.two_session_model import (
     run_sequence,
     terminal_violations,
 )
+
+_EXPECTED_WRITE_COUNT = 2
+
 
 COORDINATOR_LOGGER = "ost_visualizer.application.services.sql_collaboration_coordinator"
 # Minimal failing sequences of the seeded hunt: (client, action, choice, steps).
@@ -96,9 +113,6 @@ class SecondRecoveryRequestDuringTheAutomaticAttemptTests(_SecondPassBase):
     """The reported failure, step by step on the UI-thread dispatcher."""
 
     def test_the_client_recovers_without_a_dialog_and_never_stays_syncing(self):
-        from ost_visualizer.presentation.coordinators import (
-            ui_event_coordinator as ui_module,
-        )
 
         dispatcher = _UiThreadDispatcher()
         store = _RecoverableProjectionStore()
@@ -173,7 +187,7 @@ class SecondRecoveryRequestDuringTheAutomaticAttemptTests(_SecondPassBase):
             )
         gate.set()
         deadline = time.monotonic() + 3
-        while len(writes) < 2 and time.monotonic() < deadline:
+        while len(writes) < _EXPECTED_WRITE_COUNT and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertEqual(writes, ["one", "two"])
         session_generation = runtime.session_generation
@@ -224,10 +238,6 @@ class SecondRecoveryRequestDuringTheAutomaticAttemptTests(_SecondPassBase):
         coordinator._capabilities.set_collaboration_state(
             runtime.database_id, SynchronizationState.RECONCILIATION_REQUIRED, "x"
         )
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            HydratedDatabaseChangeBatch,
-        )
-        from tests.helpers.sql.collaboration import _batch
 
         coordinator._project_session_start(
             (
@@ -428,9 +438,6 @@ class RecoveryRetryDetailTests(_SecondPassBase):
     POLICY = None
 
     def coordinator(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            CollaborationPollingPolicy,
-        )
 
         coordinator, runtime = self.ready_coordinator(
             polling_policy=CollaborationPollingPolicy(
@@ -529,7 +536,6 @@ class RecoveryRetryDetailTests(_SecondPassBase):
         )
 
     def test_apply_reconciliation_logs_only_without_an_error_list(self):
-        from tests.helpers.sql.collaboration import _RaisingReconciliation
 
         coordinator, _runtime = self.ready_coordinator(
             reconciliation=_RaisingReconciliation()
@@ -551,12 +557,6 @@ class RecoveryRetryDetailTests(_SecondPassBase):
         def broken(_result):
             raise RuntimeError("closed dialog")
 
-        import uuid as _uuid
-
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            QueuedMutationResult,
-        )
-
         with self.assertLogs(COORDINATOR_LOGGER, level="ERROR") as logged:
             coordinator._complete_mutation_request(
                 (
@@ -576,9 +576,6 @@ class RecoveryRetryDetailTests(_SecondPassBase):
         self.assertFalse(runtime.recovery_requested)
 
     def test_a_committed_result_turned_into_a_failure_names_its_request(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            QueuedMutationResult,
-        )
 
         coordinator, runtime = self.ready_coordinator()
         _queue_test_mutation(
@@ -661,18 +658,21 @@ class AutomaticRetrySuccessTests(unittest.TestCase):
 class StatusBarReloadTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        import os
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6 import QtWidgets
 
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def test_reload_required_is_clickable_and_asks_for_a_reload(self):
-        from PySide6 import QtCore, QtGui, QtTest, QtWidgets
-        from shiboken6 import delete
+        QtCore = importlib.import_module("PySide6.QtCore")
+        QtGui = importlib.import_module("PySide6.QtGui")
+        QtTest = importlib.import_module("PySide6.QtTest")
+        QtWidgets = importlib.import_module("PySide6.QtWidgets")
+        delete = importlib.import_module("shiboken6").delete
 
-        from ost_visualizer.presentation.components.status_panel import StatusPanel
+        StatusPanel = importlib.import_module(
+            "ost_visualizer.presentation.components.status_panel"
+        ).StatusPanel
 
         panel = StatusPanel()
         self.addCleanup(delete, panel)
@@ -726,9 +726,6 @@ class StatusBarReloadTests(unittest.TestCase):
         self.assertEqual(requested, [True, True])
 
     def test_the_status_reload_reloads_the_selected_sql_database(self):
-        from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
-            UIEventCoordinator,
-        )
 
         calls = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)

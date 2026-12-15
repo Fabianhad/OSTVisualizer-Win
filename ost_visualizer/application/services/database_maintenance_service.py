@@ -57,6 +57,12 @@ class DatabaseMaintenanceService:
     def release_target(self, target: DatabaseMaintenanceTarget) -> None:
         self._backend.release_target(target.locator, target.source_identity)
 
+    def _require_current_target(self, target: DatabaseMaintenanceTarget) -> None:
+        if not self.is_target_current(target):
+            raise DatabaseMaintenanceError(
+                DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE
+            )
+
     def is_target_current(self, target: DatabaseMaintenanceTarget) -> bool:
         return self._loaded_owner(
             target.locator
@@ -70,10 +76,7 @@ class DatabaseMaintenanceService:
                 DATABASE_MAINTENANCE_SERVICE_MESSAGE_DATABASE_MAINTENANCE_IS_ALREADY_RUNNING
             )
         try:
-            if not self.is_target_current(target):
-                raise DatabaseMaintenanceError(
-                    DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE
-                )
+            self._require_current_target(target)
             return self._backend.prepare(target.locator, target.source_identity)
         except BaseException:
             try:

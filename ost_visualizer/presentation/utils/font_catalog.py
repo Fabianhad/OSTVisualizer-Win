@@ -4,6 +4,8 @@ from PySide6 import QtGui
 
 from ...domain.entities.font_definition import FontDefinition
 
+_BOLD_FONT_WEIGHT = 700
+
 
 def installed_font_families() -> tuple[str, ...]:
     return tuple(sorted(QtGui.QFontDatabase.families(), key=str.casefold))
@@ -19,7 +21,7 @@ def lossless_font_styles(family: str) -> tuple[str, ...]:
         candidate = QtGui.QFontDatabase.font(family, style_name, 12)
         weight, italic = _font_traits(candidate)
         recreated = QtGui.QFont(family, 12)
-        recreated.setBold(weight == 700)
+        recreated.setBold(weight == _BOLD_FONT_WEIGHT)
         recreated.setItalic(italic)
         candidate_info = QtGui.QFontInfo(candidate)
         recreated_info = QtGui.QFontInfo(recreated)
@@ -110,7 +112,7 @@ def resolve_font_definition(definition: FontDefinition) -> FontDefinition:
 def qfont_from_resolved_definition(definition: FontDefinition) -> QtGui.QFont:
     font = QtGui.QFont(definition.family, definition.point_size)
     font.setStyleName(definition.style_name)
-    font.setBold(definition.weight == 700)
+    font.setBold(definition.weight == _BOLD_FONT_WEIGHT)
     font.setItalic(definition.italic)
     font.setUnderline(definition.underline)
     return font

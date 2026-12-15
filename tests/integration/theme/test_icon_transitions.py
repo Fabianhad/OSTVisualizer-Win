@@ -1,4 +1,5 @@
 import gc
+import importlib
 import os
 import unittest
 import weakref
@@ -20,6 +21,8 @@ from ost_visualizer.presentation.utils.annotation_style_controls import (
 from ost_visualizer.presentation.utils.plan_tool_registry import (
     PLAN_ANNOTATION_TOOL_SPECS,
 )
+
+_OPAQUE_ALPHA = 255
 
 
 class PaletteWindow(MainWindow):
@@ -66,7 +69,7 @@ class ThemeIconTransitionTests(unittest.TestCase):
             image.pixelColor(x, y).name()
             for y in range(image.height())
             for x in range(image.width())
-            if image.pixelColor(x, y).alpha() == 255
+            if image.pixelColor(x, y).alpha() == _OPAQUE_ALPHA
         )
         self.assertTrue(colors)
         return colors.most_common(1)[0][0]
@@ -228,12 +231,12 @@ class ThemeIconTransitionTests(unittest.TestCase):
         self.assertEqual(dark_again.pixmap(24, 24).toImage(), first_pixels)
 
     def test_actual_main_toolbar_keeps_all_annotation_colors_after_theme_changes(self):
-        from ost_visualizer.presentation.utils.annotation_defaults import (
-            get_annotation_style_for_tool,
-        )
-        from tests.integration.surfaces.test_presentation import (
-            SceneControlPresentationTests,
-        )
+        get_annotation_style_for_tool = importlib.import_module(
+            "ost_visualizer.presentation.utils.annotation_defaults"
+        ).get_annotation_style_for_tool
+        SceneControlPresentationTests = importlib.import_module(
+            "tests.integration.surfaces.test_presentation"
+        ).SceneControlPresentationTests
 
         self.transition("#ffffff")
         bundle, _zoom = SceneControlPresentationTests._main_components(self)

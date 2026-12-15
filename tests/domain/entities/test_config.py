@@ -1,4 +1,6 @@
+import json
 import unittest
+from dataclasses import fields as dataclass_fields
 
 from ost_visualizer.domain.entities.annotation_caption import (
     ANNOTATION_CAPTION_ORDER,
@@ -365,7 +367,6 @@ class ConfigFullRoundTripTests(unittest.TestCase):
     ):
         custom = custom_config()
         defaults = Config()
-        from dataclasses import fields as dataclass_fields
 
         for field in dataclass_fields(Config):
             self.assertNotEqual(
@@ -391,7 +392,6 @@ class ConfigFullRoundTripTests(unittest.TestCase):
                         )
 
     def test_payload_uses_plain_json_types(self):
-        import json
 
         payload = custom_config().to_dict()
         self.assertEqual(json.loads(json.dumps(payload)), payload)
@@ -417,7 +417,6 @@ class ConfigFullRoundTripTests(unittest.TestCase):
         self.assertIsNot(first, second)
 
     def test_every_boolean_field_rejects_non_boolean_values_naming_the_key(self):
-        from dataclasses import fields as dataclass_fields
 
         bool_fields = [
             f.name

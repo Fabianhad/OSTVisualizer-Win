@@ -18,6 +18,7 @@ from ost_visualizer.presentation.utils.annotation_paste import (
     annotation_paste_translation,
     offset_paste_anchor,
     position_paste_anchor,
+    translate_annotation_position,
 )
 
 
@@ -59,9 +60,6 @@ class AnnotationPasteTranslationTests(unittest.TestCase):
         apply_config_owned_annotation_defaults(Config())
 
     def test_annotation_copy_translation_round_trip_preserves_payload_slots(self):
-        from ost_visualizer.presentation.utils.annotation_paste import (
-            translate_annotation_position,
-        )
 
         for kind, position, expected in (
             (

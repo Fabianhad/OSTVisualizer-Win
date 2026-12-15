@@ -109,10 +109,12 @@ class BidLockPermissionTests(unittest.TestCase):
         window.project_view = SimpleNamespace(
             get_delete_replacement_selection_state=lambda: {"kind": "file_root"}
         )
+
+        def delete_selected(selection):
+            return calls.append(selection)
+
         window.handlers = SimpleNamespace(
-            delete=SimpleNamespace(
-                delete_selected=lambda selection: calls.append(selection)
-            )
+            delete=SimpleNamespace(delete_selected=delete_selected)
         )
         MainWindow._delete_selected(window)
         self.assertEqual(calls, [])
@@ -186,7 +188,7 @@ class BidLockPermissionTests(unittest.TestCase):
         )
         window = MainWindow.__new__(MainWindow)
         window.ui_access_manager = manager
-        window._project_data_service = SimpleNamespace(get_hierarchy=lambda: object())
+        window._project_data_service = SimpleNamespace(get_hierarchy=object)
         window._bid_clipboard = SimpleNamespace(
             is_cut=False,
             bid_refs=[BidRef("C:/jobs/other.mdb", "9")],

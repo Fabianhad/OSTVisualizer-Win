@@ -23,11 +23,15 @@ from ....shared.texts import (
 from ...app_paths import get_default_working_dir
 from .ost_importer import OstImporter
 
+_DIRECT_IMAGE_MEMBER_DEPTH = 2
+
+
 logger = logging.getLogger(__name__)
 _OSP_TEMP_PREFIX = "ostv_osp_"
 _WINDOWS_PATH_LIMIT = 240
 _IMAGE_MEMBER_ROOT = "TempImages!.tmp"
 _IMAGE_PATH_ATTRS = ("ImagePath", "OverlayImagePath")
+_SYSTEM_DRIVE_VARIABLE = "SystemDrive"
 _WINDOWS_DEVICE_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {
@@ -71,7 +75,9 @@ def _extract_temp_parent_candidates() -> list[Path]:
     if os.name != "nt":
         return [default_parent]
     candidates = [default_parent]
-    drive_root = default_parent.anchor or f"{os.environ.get('SystemDrive', 'C:')}\\"
+    drive_root = (
+        default_parent.anchor or f"{os.environ.get(_SYSTEM_DRIVE_VARIABLE, 'C:')}\\"
+    )
     short_parent = Path(drive_root) / "OSTVTemp"
     if short_parent != default_parent:
         candidates.append(short_parent)
@@ -181,7 +187,9 @@ def _inspect_package(member_names: Iterable[str]) -> _OspPackage:
             ost_members.append(member_name)
         if parts[0].casefold() != _IMAGE_MEMBER_ROOT.casefold():
             continue
-        if len(parts) < 2 or not _is_supported_image_path(member_name):
+        if len(parts) < _DIRECT_IMAGE_MEMBER_DEPTH or not _is_supported_image_path(
+            member_name
+        ):
             raise _OspFormatError(
                 f"unsupported member under {_IMAGE_MEMBER_ROOT}: {member_name!r}"
             )
@@ -211,6 +219,10 @@ def _log_corrupt_embedded_ost(osp_file_path: str, error: ET.ParseError) -> None:
     )
 
 
+def _log_damaged_osp(osp_file_path: str, error: Exception) -> None:
+    logger.error("Cannot import OSP %s: %s", osp_file_path, error)
+
+
 class OspImporter:
     def __init__(self, ost_importer: OstImporter):
         self._ost_importer = ost_importer
@@ -227,7 +239,7 @@ class OspImporter:
                     str(ost_path), target_db_path, target_project_uid
                 )
         except _OspFormatError as exc:
-            logger.error("Cannot import OSP %s: %s", osp_file_path, exc)
+            _log_damaged_osp(osp_file_path, exc)
             return _DAMAGED_OSP
         except ET.ParseError as exc:
             _log_corrupt_embedded_ost(osp_file_path, exc)
@@ -252,7 +264,7 @@ class OspImporter:
                     recorder,
                 )
         except _OspFormatError as exc:
-            logger.error("Cannot import OSP %s: %s", osp_file_path, exc)
+            _log_damaged_osp(osp_file_path, exc)
             raise ValueError(OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED) from exc
         except ET.ParseError as exc:
             _log_corrupt_embedded_ost(osp_file_path, exc)
@@ -428,7 +440,7 @@ def _image_destination_relative_path(member_name: str) -> Path:
             f"image staging name is a reserved device name: {member_name!r}"
         )
     filename = member_parts[-1]
-    if len(member_parts) == 2:
+    if len(member_parts) == _DIRECT_IMAGE_MEMBER_DEPTH:
         return Path(filename)
     digest = hashlib.sha1(
         member_name.casefold().encode("utf-8"), usedforsecurity=False

@@ -25,6 +25,9 @@ from tests.presentation.visualization.renderers.threejs.export_support import (
     _IdentityMeshCoordinateSystem,
 )
 
+_UP_FACING_NORMAL_MIN = 0.9
+
+
 _HTML_AMBIENT = 0.55
 _HTML_LIGHTS = (
     (0.45, (500.0, 500.0, 500.0)),
@@ -123,7 +126,7 @@ def _winding(vertices, triangles, up_axis):
                 e1[0] * e2[1] - e1[1] * e2[0],
             )
         )
-        if abs(normal[up_axis]) > 0.9:
+        if abs(normal[up_axis]) > _UP_FACING_NORMAL_MIN:
             continue
         middle = [
             (vertices[a][k] + vertices[b][k] + vertices[c][k]) / 3 for k in range(3)

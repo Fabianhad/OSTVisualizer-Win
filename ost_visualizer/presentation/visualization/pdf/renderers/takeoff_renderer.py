@@ -32,6 +32,13 @@ from ...core.geometry.takeoff_geometry import (
 from ...pdf.renderers import pattern_renderer as pr
 from ...services.color_service import ColorService
 
+_LINE_POSITION_LENGTH = 4
+_MIN_POLYGON_POINTS = 3
+_DEGENERATE_AREA_EPSILON = 1e-10
+_POINT_COORDINATE_COUNT = 2
+_MIN_AREA_POSITION_LENGTH = 6
+_CURVED_POSITION_LENGTH = 6
+
 
 class TakeoffRenderer:
     def __init__(
@@ -119,10 +126,10 @@ class TakeoffRenderer:
 
     def _linear_pattern_angle(self, takeoff: Takeoff) -> float | None:
         position = self._cs.parse_position(takeoff.position)
-        if not position or len(position) < 4:
+        if not position or len(position) < _LINE_POSITION_LENGTH:
             return None
         tx = self._cs.transform_vertices_to_2d(position[:4])
-        if len(tx) < 4:
+        if len(tx) < _LINE_POSITION_LENGTH:
             return None
         return compute_line_angle(tx[0], tx[1], tx[2], tx[3])
 
@@ -423,7 +430,7 @@ class TakeoffRenderer:
             elem = path.elementAt(i)
             if elem.type.value in (0, 1):
                 points.append((elem.x, elem.y))
-        if len(points) < 3:
+        if len(points) < _MIN_POLYGON_POINTS:
             return None
         centroid = self._calculate_polygon_centroid(points)
         if path.contains(QPointF(*centroid)):
@@ -478,7 +485,7 @@ class TakeoffRenderer:
             cx += (x0 + x1) * cross
             cy += (y0 + y1) * cross
         area *= 0.5
-        if abs(area) < 1e-10:
+        if abs(area) < _DEGENERATE_AREA_EPSILON:
             return sum(p[0] for p in points) / n, sum(p[1] for p in points) / n
         factor = 1.0 / (6.0 * area)
         return cx * factor, cy * factor
@@ -492,7 +499,7 @@ class TakeoffRenderer:
         line_width: float = 2.0,
     ) -> QGraphicsPathItem | list[QGraphicsPathItem] | None:
         position = self._cs.parse_position(takeoff.position)
-        if not position or len(position) < 2:
+        if not position or len(position) < _POINT_COORDINATE_COUNT:
             return None
         path = self._create_path(condition, position, takeoff)
         if path is None or path.isEmpty():
@@ -517,7 +524,9 @@ class TakeoffRenderer:
         position: list[float],
         takeoff: dict,
     ) -> QPainterPath | None:
-        if condition.is_area and (len(position) < 6 or len(position) % 2):
+        if condition.is_area and (
+            len(position) < _MIN_AREA_POSITION_LENGTH or len(position) % 2
+        ):
             return None
         tx_position = self._cs.transform_vertices_to_2d(position)
         if condition.is_linear:
@@ -546,14 +555,14 @@ class TakeoffRenderer:
         takeoff: dict,
         condition,
     ) -> QPainterPath | None:
-        if len(position) < 4:
+        if len(position) < _LINE_POSITION_LENGTH:
             return None
         curve = takeoff.curve
         thickness_ost = condition.thickness or 1.0
         view_scale = self._cs.page_info.get("view_scale", 1.0)
         thickness_px = self._cs.ost_to_pdf_points(thickness_ost) * view_scale
         thickness_px = max(thickness_px, MINIMUM_RENDERED_LINEAR_THICKNESS)
-        if curve >= 0 and len(raw_position) >= 6:
+        if curve >= 0 and len(raw_position) >= _CURVED_POSITION_LENGTH:
             rx1, ry1, rx2, ry2, rcx, rcy = raw_position[:6]
             rx1, ry1, rx2, ry2, rcx, rcy = proc_curved_pos(
                 raw_position, rx1, ry1, rx2, ry2, rcx, rcy
@@ -582,10 +591,10 @@ class TakeoffRenderer:
     def _create_area_path(
         self, position: list[float], takeoff: dict | None = None
     ) -> QPainterPath | None:
-        if len(position) < 6 or len(position) % 2:
+        if len(position) < _MIN_AREA_POSITION_LENGTH or len(position) % 2:
             return None
         points = [(position[i], position[i + 1]) for i in range(0, len(position), 2)]
-        if len(points) < 3:
+        if len(points) < _MIN_POLYGON_POINTS:
             return None
         path = QPainterPath()
         path.moveTo(points[0][0], points[0][1])
@@ -600,7 +609,7 @@ class TakeoffRenderer:
         takeoff: dict,
         condition,
     ) -> QPainterPath | None:
-        if len(position) < 2:
+        if len(position) < _POINT_COORDINATE_COUNT:
             return None
         x, y = position[0], position[1]
         shape_id, width_ost, depth_ost = resolve_point_takeoff_shape(condition)
@@ -689,7 +698,11 @@ class TakeoffRenderer:
             if not hole_condition:
                 continue
             position = self._cs.parse_position(hole_takeoff.position)
-            if not position or len(position) < 6 or len(position) % 2:
+            if (
+                not position
+                or len(position) < _MIN_AREA_POSITION_LENGTH
+                or len(position) % 2
+            ):
                 continue
             tx = self._cs.transform_vertices_to_2d(position)
             hole_path = self._create_area_path(tx, hole_takeoff)
@@ -711,7 +724,11 @@ class TakeoffRenderer:
         opacity: float,
     ) -> QGraphicsPathItem | list[QGraphicsPathItem] | None:
         position = self._cs.parse_position(takeoff.position)
-        if not position or len(position) < 6 or len(position) % 2:
+        if (
+            not position
+            or len(position) < _MIN_AREA_POSITION_LENGTH
+            or len(position) % 2
+        ):
             return None
         tx_position = self._cs.transform_vertices_to_2d(position)
         parent_path = self._create_area_path(tx_position, takeoff)
@@ -719,7 +736,11 @@ class TakeoffRenderer:
             return None
         for hole_takeoff in holes:
             hole_position = self._cs.parse_position(hole_takeoff.position)
-            if not hole_position or len(hole_position) < 6 or len(hole_position) % 2:
+            if (
+                not hole_position
+                or len(hole_position) < _MIN_AREA_POSITION_LENGTH
+                or len(hole_position) % 2
+            ):
                 continue
             tx_hole_position = self._cs.transform_vertices_to_2d(hole_position)
             hole_path = self._create_area_path(tx_hole_position, hole_takeoff)

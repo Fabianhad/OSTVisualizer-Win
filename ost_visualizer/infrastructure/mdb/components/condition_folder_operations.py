@@ -9,6 +9,13 @@ from ...database.bid_owned_identity import (
 from .identity_allocation import AccessIdentityAllocationMixin
 
 
+def _require_parent_folder_column(schema) -> None:
+    if not schema.column_exists("BidConditionFolders", "ParentUID"):
+        raise RuntimeError(
+            CONDITION_FOLDER_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT
+        )
+
+
 class ConditionFolderOperationsMixin(AccessIdentityAllocationMixin):
     def insert_condition_folder(
         self,
@@ -25,10 +32,7 @@ class ConditionFolderOperationsMixin(AccessIdentityAllocationMixin):
                     cursor, "Bids", (bid_uid,)
                 )
                 if parent_uid:
-                    if not schema.column_exists("BidConditionFolders", "ParentUID"):
-                        raise RuntimeError(
-                            CONDITION_FOLDER_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT
-                        )
+                    _require_parent_folder_column(schema)
                     require_existing_bid_scoped_uid_match(
                         cursor,
                         "BidConditionFolders",

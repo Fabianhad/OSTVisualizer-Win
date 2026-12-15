@@ -7,6 +7,9 @@ from ost_visualizer.application.dtos.detached_view_navigation import (
 )
 from tests.paths import REPO_ROOT
 
+_NAVIGATION_SOURCE_POSITIONAL_ARGS = 6
+
+
 _ENTRY_POINTS = {"open_view", "load_view", "_create_window"}
 
 
@@ -73,7 +76,10 @@ class NoCallerPassesAnUnknownSourceTests(unittest.TestCase):
                     continue
                 checked += 1
                 keywords = {k.arg for k in node.keywords}
-                positional_source = name == "_create_window" and len(node.args) >= 6
+                positional_source = (
+                    name == "_create_window"
+                    and len(node.args) >= _NAVIGATION_SOURCE_POSITIONAL_ARGS
+                )
                 if "navigation_source" not in keywords and not positional_source:
                     missing.append(f"{path.name}:{node.lineno} {name}")
         self.assertEqual(unknown, [])

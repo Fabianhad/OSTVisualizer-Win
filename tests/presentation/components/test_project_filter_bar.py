@@ -2,7 +2,7 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtCore, QtTest, QtWidgets
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from shiboken6 import delete
 
 from ost_visualizer.presentation.components.project_filter import ProjectFilter
@@ -131,7 +131,6 @@ class ProjectFilterBarTests(unittest.TestCase):
         self.assertEqual(self.bar.current_filter(), ProjectFilter())
 
     def test_escape_is_consumed_only_by_a_filled_box(self):
-        from PySide6 import QtGui
 
         def press():
             return QtGui.QKeyEvent(

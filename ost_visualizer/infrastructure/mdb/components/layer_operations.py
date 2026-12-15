@@ -12,6 +12,9 @@ from ..schema_contract import DEFAULT_LAYER_ROWS
 from .constants import LAYER_REFERENCE_TABLES
 from .identity_allocation import AccessIdentityAllocationMixin
 
+_SWAPPED_LAYER_COUNT = 2
+
+
 BUILT_IN_DEFAULT_LAYER_UIDS = range(1, len(DEFAULT_LAYER_ROWS) + 1)
 
 
@@ -487,7 +490,7 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
                 int(layer_uid_b),
             )
             rows = cursor.fetchall()
-            if len(rows) != 2:
+            if len(rows) != _SWAPPED_LAYER_COUNT:
                 return False
             seq_map = {str(r.UID): r.Sequence for r in rows}
             seq_a = seq_map.get(layer_uid_a)
@@ -525,7 +528,7 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
                 int(layer_uid_b),
             )
             rows = cursor.fetchall()
-            if len(rows) != 2:
+            if len(rows) != _SWAPPED_LAYER_COUNT:
                 return False
             seq_map = {str(r.UID): r.Sequence for r in rows}
             seq_a = seq_map.get(layer_uid_a)

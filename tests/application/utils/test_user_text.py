@@ -5,14 +5,17 @@ sentence; developer guards and log texts never do."""
 import unittest
 import unittest.mock
 
+from ost_visualizer.application.utils import user_text
 from ost_visualizer.application.utils.user_text import (
     shared_user_text,
     user_error_message,
 )
 from ost_visualizer.shared.texts import (
     BID_OWNED_IDENTITY_MESSAGE_HAS_NO_ROW_FOR_UID_THE,
+    BID_OWNED_IDENTITY_MESSAGE_HAS_NO_ROW_FOR_UID_THE as template,
     FILE_ERROR_REASONS_MESSAGE_THE_FILE_IS_OPEN_IN_ANOTHER,
     OST_IMPORTER_LOG_SKIPPING_INVALID_TAKEOFF_S_DURING_OST,
+    OST_IMPORTER_LOG_SKIPPING_INVALID_TAKEOFF_S_DURING_OST as log_template,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
 )
 
@@ -90,10 +93,6 @@ if __name__ == "__main__":
 
 class SharedUserTextTemplateEdgeTests(unittest.TestCase):
     def test_an_empty_placeholder_still_matches_its_template(self):
-        from ost_visualizer.shared.texts import (
-            BID_OWNED_IDENTITY_MESSAGE_HAS_NO_ROW_FOR_UID_THE as template,
-            OST_IMPORTER_LOG_SKIPPING_INVALID_TAKEOFF_S_DURING_OST as log_template,
-        )
 
         filled = template.format(table="BidLayers", missing="")
         self.assertEqual(shared_user_text(RuntimeError(filled)), filled)
@@ -104,7 +103,6 @@ class SharedUserTextTemplateEdgeTests(unittest.TestCase):
         self.assertIsNone(shared_user_text(RuntimeError(log_text)))
 
     def test_a_template_without_two_literal_words_never_matches(self):
-        from ost_visualizer.application.utils import user_text
 
         with unittest.mock.patch.object(
             user_text._shared_texts,

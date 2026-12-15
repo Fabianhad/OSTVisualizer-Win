@@ -1,5 +1,8 @@
 import importlib.util
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from tests.paths import REPO_ROOT
 
@@ -86,9 +89,6 @@ class NativeDestinationTests(unittest.TestCase):
         )
 
     def test_the_checker_reports_cmake_problems_as_cpp_violations(self):
-        import tempfile
-        from pathlib import Path
-        from unittest import mock
 
         broken = self.text.replace(
             "nanobind_add_module(ost_snap", "add_library(ost_snap"

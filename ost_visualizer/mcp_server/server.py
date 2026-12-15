@@ -1,4 +1,6 @@
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from ..application.dtos.mcp_context_dtos import (
     MCP_BID_COMPARISON_DEFAULT_LIMIT,
@@ -66,45 +68,25 @@ def create_read_service(
     )
 
 
-def build_mcp_server(
-    registry: DatabaseRegistry,
-    logger: logging.Logger | None = None,
-    name: str = "ost-visualizer",
-) -> OstMcpServer:
-    log = logger or LOGGER
-    read_service = create_read_service(registry, log)
-    mcp = OstMcpServer(
-        name,
-        output_formatter=McpOutputFormatter(registry.output_artifacts_dir),
-    )
+@dataclass(frozen=True)
+class _McpReadContext:
+    mcp: OstMcpServer
+    registry: DatabaseRegistry
+    log: logging.Logger
+    read_service: McpReadService
+    run_read: Callable[..., dict]
+    run_limited_read: Callable[..., dict]
+    run_bid_comparison: Callable[..., dict]
 
-    def run_safely(read) -> dict:
-        try:
-            return read()
-        except McpReadError as exc:
-            return error(str(exc), code=_read_error_code(str(exc)))
-        except Exception as exc:
-            log.exception("MCP read failed")
-            return error(str(exc), code="unexpected_error")
 
-    def run_read(fn, *args, **call_options) -> dict:
-        return run_safely(lambda: ok(fn(*args, **call_options)))
-
-    def run_limited_read(fn, limit: int, *args, **call_options) -> dict:
-        def read() -> dict:
-            result = fn(*args, limit=limit, **call_options)
-            meta = _result_meta(result, limit)
-            status = _result_status(result, meta)
-            return ok(result, status=status, meta=meta)
-
-        return run_safely(read)
-
-    def run_bid_comparison(*args, **call_options) -> dict:
-        def read() -> dict:
-            result = read_service.compare_bids_by_ref_no(*args, **call_options)
-            return ok(result.data, status=result.status, meta=result.meta)
-
-        return run_safely(read)
+def _register_bid_tools(ctx: _McpReadContext) -> Callable[..., dict]:
+    mcp = ctx.mcp
+    registry = ctx.registry
+    log = ctx.log
+    read_service = ctx.read_service
+    run_read = ctx.run_read
+    run_limited_read = ctx.run_limited_read
+    run_bid_comparison = ctx.run_bid_comparison
 
     @mcp.tool()
     def list_databases(limit: int = 500) -> dict:
@@ -199,6 +181,15 @@ def build_mcp_server(
             include_details=include_details,
             limit=limit,
         )
+
+    return list_databases
+
+
+def _register_page_tools(ctx: _McpReadContext) -> Callable[..., dict]:
+    mcp = ctx.mcp
+    read_service = ctx.read_service
+    run_read = ctx.run_read
+    run_limited_read = ctx.run_limited_read
 
     @mcp.tool()
     def list_pages(database_id: str, bid_uid: str, limit: int = 500) -> dict:
@@ -325,6 +316,17 @@ def build_mcp_server(
             source,
             limit,
         )
+
+    return list_pages
+
+
+def _register_condition_tools(ctx: _McpReadContext) -> Callable[..., dict]:
+    mcp = ctx.mcp
+    registry = ctx.registry
+    log = ctx.log
+    read_service = ctx.read_service
+    run_read = ctx.run_read
+    run_limited_read = ctx.run_limited_read
 
     @mcp.tool()
     def list_conditions(database_id: str, bid_uid: str, limit: int = 500) -> dict:
@@ -515,6 +517,15 @@ def build_mcp_server(
             active_view,
             str(active_page_uid) if active_page_uid else None,
         )
+
+    return list_conditions
+
+
+def _register_quantity_tools(ctx: _McpReadContext) -> Callable[..., dict]:
+    mcp = ctx.mcp
+    read_service = ctx.read_service
+    run_read = ctx.run_read
+    run_limited_read = ctx.run_limited_read
 
     @mcp.tool()
     def summarize_quantities(
@@ -752,6 +763,10 @@ def build_mcp_server(
             bid_uid,
         )
 
+    return summarize_quantities
+
+
+def _register_prompts(mcp: OstMcpServer) -> None:
     @mcp.prompt()
     def review_current_estimator_context() -> str:
         """Guide an AI client through a read-only review of the current context."""
@@ -884,6 +899,18 @@ def build_mcp_server(
             "questions for estimator review."
         )
 
+
+def _register_resources(
+    ctx: _McpReadContext,
+    list_databases: Callable[..., dict],
+    list_pages: Callable[..., dict],
+    list_conditions: Callable[..., dict],
+    summarize_quantities: Callable[..., dict],
+) -> None:
+    mcp = ctx.mcp
+    read_service = ctx.read_service
+    run_limited_read = ctx.run_limited_read
+
     @mcp.resource("ost://databases")
     def databases_resource() -> dict:
         """Checked database IDs and redacted basenames available to MCP clients."""
@@ -909,6 +936,64 @@ def build_mcp_server(
         """Bounded quantity summary for one bid, hidden layers included."""
         return summarize_quantities(database_id, bid_uid)
 
+
+def build_mcp_server(
+    registry: DatabaseRegistry,
+    logger: logging.Logger | None = None,
+    name: str = "ost-visualizer",
+) -> OstMcpServer:
+    log = logger or LOGGER
+    read_service = create_read_service(registry, log)
+    mcp = OstMcpServer(
+        name,
+        output_formatter=McpOutputFormatter(registry.output_artifacts_dir),
+    )
+
+    def run_safely(read) -> dict:
+        try:
+            return read()
+        except McpReadError as exc:
+            return error(str(exc), code=_read_error_code(str(exc)))
+        except Exception as exc:
+            log.exception("MCP read failed")
+            return error(str(exc), code="unexpected_error")
+
+    def run_read(fn, *args, **call_options) -> dict:
+        return run_safely(lambda: ok(fn(*args, **call_options)))
+
+    def run_limited_read(fn, limit: int, *args, **call_options) -> dict:
+        def read() -> dict:
+            result = fn(*args, limit=limit, **call_options)
+            meta = _result_meta(result, limit)
+            status = _result_status(result, meta)
+            return ok(result, status=status, meta=meta)
+
+        return run_safely(read)
+
+    def run_bid_comparison(*args, **call_options) -> dict:
+        def read() -> dict:
+            result = read_service.compare_bids_by_ref_no(*args, **call_options)
+            return ok(result.data, status=result.status, meta=result.meta)
+
+        return run_safely(read)
+
+    ctx = _McpReadContext(
+        mcp=mcp,
+        registry=registry,
+        log=log,
+        read_service=read_service,
+        run_read=run_read,
+        run_limited_read=run_limited_read,
+        run_bid_comparison=run_bid_comparison,
+    )
+    list_databases = _register_bid_tools(ctx)
+    list_pages = _register_page_tools(ctx)
+    list_conditions = _register_condition_tools(ctx)
+    summarize_quantities = _register_quantity_tools(ctx)
+    _register_prompts(mcp)
+    _register_resources(
+        ctx, list_databases, list_pages, list_conditions, summarize_quantities
+    )
     return mcp
 
 

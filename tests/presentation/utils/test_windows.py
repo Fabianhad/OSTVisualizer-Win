@@ -332,7 +332,8 @@ _WS_CAPTION = 0x00C00000
 
 def _native_style(widget: QtWidgets.QWidget) -> int:
     handle = widget.windowHandle()
-    assert handle is not None, "dialog has no native window; was it shown?"
+    if handle is None:
+        raise AssertionError("dialog has no native window; was it shown?")
     return int(ctypes.windll.user32.GetWindowLongW(int(handle.winId()), _GWL_STYLE))
 
 

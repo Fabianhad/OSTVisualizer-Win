@@ -2,6 +2,10 @@ from types import SimpleNamespace
 from typing import ClassVar
 
 from ost_visualizer.presentation.components.mesh_view import ost_renderer
+from ost_visualizer.presentation.visualization.assets.tower_crane_asset import (
+    tower_crane_kit_metadata,
+    tower_crane_kit_parts,
+)
 
 
 class FakeColorService:
@@ -168,10 +172,6 @@ class FakeMeshRenderer:
     def instanced_model_components(self):
         if self.instanced_components is not None:
             return list(self.instanced_components)
-        from ost_visualizer.presentation.visualization.assets.tower_crane_asset import (
-            tower_crane_kit_metadata,
-            tower_crane_kit_parts,
-        )
 
         return [
             prefix + part

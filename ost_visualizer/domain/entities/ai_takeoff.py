@@ -7,6 +7,9 @@ from typing import Any
 
 from .database_descriptor import DatabaseBackend
 
+_AFFINE_TRANSFORM_SIZE = 6
+
+
 SIDECAR_SCHEMA_VERSION = 1
 ASSUMPTION_STATUSES = ("open", "accepted", "overridden")
 ASSUMPTION_IMPACTS = ("high", "normal")
@@ -125,7 +128,7 @@ class SheetRegistration:
             data, {"page_uid", "level_uid", "transform", "residual_in"}, "registration"
         )
         transform = values["transform"]
-        if not isinstance(transform, list) or len(transform) != 6:
+        if not isinstance(transform, list) or len(transform) != _AFFINE_TRANSFORM_SIZE:
             raise ValueError("registration transform must have six numbers")
         return cls(
             page_uid=_uid(values, "page_uid"),

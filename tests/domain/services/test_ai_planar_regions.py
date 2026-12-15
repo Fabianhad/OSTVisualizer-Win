@@ -1,3 +1,4 @@
+import inspect
 import itertools
 import linecache
 import math
@@ -35,6 +36,17 @@ from ost_visualizer.domain.services.ai_planar_regions import (
     point_in_ring,
     ring_area,
 )
+
+_RANDOM_LINE_CUTOFF = 0.3
+_BRANCH_CUTOFF = 0.5
+_SUBSEGMENT_CUTOFF = 0.6
+_DUPLICATE_CUTOFF = 0.65
+_DEGENERATE_POINT_CUTOFF = 0.7
+_NO_CLOSURE_PROBABILITY = 0.7
+_DEADLINE_ARG_INDEX = 4
+_PAIR_DISTANCE = 0.5
+_REVERSE_PROBABILITY = 0.5
+_HORIZONTAL_PROBABILITY = 0.5
 
 
 def _rect(x1, y1, x2, y2):
@@ -1011,7 +1023,7 @@ def _random_page(rng, count):
         ]
     while len(segments) < count:
         kind = rng.random()
-        if kind < 0.3:
+        if kind < _RANDOM_LINE_CUTOFF:
             x, y = rng.uniform(0, 400), rng.uniform(0, 400)
             angle = rng.choice((0.0, 90.0, 45.0, 15.0, rng.uniform(0, 180)))
             length = rng.uniform(1, 300)
@@ -1019,7 +1031,7 @@ def _random_page(rng, count):
             segments.append(
                 (x, y, x + length * math.cos(radians), y + length * math.sin(radians))
             )
-        elif kind < 0.5 and segments:
+        elif kind < _BRANCH_CUTOFF and segments:
             x1, y1, x2, y2 = rng.choice(segments)
             t = rng.random()
             px, py = x1 + (x2 - x1) * t, y1 + (y2 - y1) * t
@@ -1030,7 +1042,7 @@ def _random_page(rng, count):
             segments.append(
                 (sx, sy, sx + length * math.cos(angle), sy + length * math.sin(angle))
             )
-        elif kind < 0.6 and segments:
+        elif kind < _SUBSEGMENT_CUTOFF and segments:
             x1, y1, x2, y2 = rng.choice(segments)
             t1, t2 = sorted((rng.random(), rng.random()))
             segments.append(
@@ -1041,9 +1053,9 @@ def _random_page(rng, count):
                     y1 + (y2 - y1) * t2,
                 )
             )
-        elif kind < 0.65 and segments:
+        elif kind < _DUPLICATE_CUTOFF and segments:
             segments.append(rng.choice(segments))
-        elif kind < 0.7:
+        elif kind < _DEGENERATE_POINT_CUTOFF:
             x, y = rng.uniform(0, 400), rng.uniform(0, 400)
             segments.append((x, y, x, y))
         else:
@@ -1068,7 +1080,11 @@ class RegionSplitDifferentialTests(unittest.TestCase):
             segments = _random_page(rng, rng.randint(5, 140))
             gap = rng.choice((0.0, 0.0, 3.0, 12.0))
             symbol_max = rng.choice((0.0, 48.0))
-            closures = [] if rng.random() < 0.7 else _random_page(rng, 3)[:2]
+            closures = (
+                []
+                if rng.random() < _NO_CLOSURE_PROBABILITY
+                else _random_page(rng, 3)[:2]
+            )
             current = find_planar_regions_report(
                 segments, TOLERANCE, gap, symbol_max=symbol_max, closures=closures
             )
@@ -1274,7 +1290,6 @@ class RegionSearchDeadlineTests(unittest.TestCase):
         self.assertGreaterEqual(clock.calls, len(report.regions))
 
     def test_the_production_pairing_signature_has_no_work_counter(self):
-        import inspect
 
         self.assertEqual(
             list(inspect.signature(_candidate_pairs).parameters),
@@ -1316,7 +1331,9 @@ def _expire_after_splitting(clock, deadlines=None):
 
     def split(*args, **kwargs):
         if deadlines is not None:
-            deadlines.append(args[4] if len(args) > 4 else kwargs.get("deadline"))
+            deadlines.append(
+                args[4] if len(args) > _DEADLINE_ARG_INDEX else kwargs.get("deadline")
+            )
         result = real_split(*args, **kwargs)
         clock.expired = True
         return result
@@ -2487,7 +2504,10 @@ class PairingContractTests(unittest.TestCase):
             found = set(_candidate_pairs(segments, 0.5))
             for first in range(len(segments)):
                 for second in range(first + 1, len(segments)):
-                    if _segment_distance(*segments[first], *segments[second]) <= 0.5:
+                    if (
+                        _segment_distance(*segments[first], *segments[second])
+                        <= _PAIR_DISTANCE
+                    ):
                         checked += 1
                         self.assertIn((first, second), found)
         self.assertGreater(checked, 300)
@@ -2857,7 +2877,9 @@ class PlanarInvariantTests(unittest.TestCase):
             expected = _normalised(find_planar_regions(segments, 0.5, 0.0))
             for _ in range(3):
                 shuffled = [
-                    (x2, y2, x1, y1) if rng.random() < 0.5 else (x1, y1, x2, y2)
+                    (x2, y2, x1, y1)
+                    if rng.random() < _REVERSE_PROBABILITY
+                    else (x1, y1, x2, y2)
                     for x1, y1, x2, y2 in rng.sample(segments, len(segments))
                 ]
                 with self.subTest(page=page):
@@ -3131,7 +3153,7 @@ def _sloppy_drawing(rng):
                 x,
                 y,
                 rng.randint(0, 8) * 10,
-                y if rng.random() < 0.5 else rng.randint(0, 8) * 10,
+                y if rng.random() < _HORIZONTAL_PROBABILITY else rng.randint(0, 8) * 10,
             )
         )
     tolerance = rng.choice((0.2, 0.5))
@@ -3319,7 +3341,7 @@ def _doubled_wall_scenes():
 
 def _shuffled(segments, rng):
     return [
-        (x2, y2, x1, y1) if rng.random() < 0.5 else (x1, y1, x2, y2)
+        (x2, y2, x1, y1) if rng.random() < _REVERSE_PROBABILITY else (x1, y1, x2, y2)
         for x1, y1, x2, y2 in rng.sample(segments, len(segments))
     ]
 

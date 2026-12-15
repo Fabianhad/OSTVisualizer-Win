@@ -30,10 +30,13 @@ from .presentation.utils.theme import apply_theme_choice, configure_application_
 
 APP_INSTANCE_NAME = "OSTVisualizer"
 _CRASH_LOG_FILE = "crash.log"
-_crash_log_stream = None
-_app_version = "unknown"
 _root_logger = logging.getLogger()
 _SOCKET_PAYLOAD_TYPE = "open_project_files"
+
+
+class _CrashReport:
+    stream = None
+    app_version = "unknown"
 
 
 def _bootstrap_logging() -> logging.Logger:
@@ -52,11 +55,10 @@ def _open_crash_log(log_dir: Path):
 
 
 def _enable_faulthandler(log_dir: Path, logger: logging.Logger) -> None:
-    global _crash_log_stream
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
-        _crash_log_stream = _open_crash_log(log_dir)
-        faulthandler.enable(file=_crash_log_stream, all_threads=True)
+        _CrashReport.stream = _open_crash_log(log_dir)
+        faulthandler.enable(file=_CrashReport.stream, all_threads=True)
     except (OSError, RuntimeError):
         logger.exception("Failed to enable faulthandler")
 
@@ -66,6 +68,7 @@ def _resolve_app_version() -> str:
 
 
 def _write_crash_report(kind: str, details: str) -> None:
+    _crash_log_stream = _CrashReport.stream
     if _crash_log_stream is None:
         return
     _crash_log_stream.write("\n" + "=" * 80 + "\n")
@@ -73,7 +76,7 @@ def _write_crash_report(kind: str, details: str) -> None:
     _crash_log_stream.write(
         f"Timestamp: {datetime.now().isoformat(timespec='seconds')}\n"
     )
-    _crash_log_stream.write(f"App version: {_app_version}\n")
+    _crash_log_stream.write(f"App version: {_CrashReport.app_version}\n")
     _crash_log_stream.write(f"Python: {sys.version.replace(os.linesep, ' ')}\n")
     _crash_log_stream.write(f"Platform: {platform.platform()}\n")
     _crash_log_stream.write(f"Executable: {sys.executable}\n")
@@ -155,11 +158,10 @@ def _install_exception_hooks(logger: logging.Logger) -> None:
 
 
 def _install_runtime_logging() -> logging.Logger:
-    global _app_version
     logger = _bootstrap_logging()
     _enable_faulthandler(get_app_data_dir(), logger)
     _install_exception_hooks(logger)
-    _app_version = _resolve_app_version()
+    _CrashReport.app_version = _resolve_app_version()
     install_qt_message_handler()
     return logger
 

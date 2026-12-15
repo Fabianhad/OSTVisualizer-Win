@@ -28,7 +28,10 @@ class JsonLicenseRepository(JsonRepositoryBase, ILicenseRepository):
             try:
                 self._file_path.unlink()
             except OSError as exc:
-                self.logger.error(
-                    "Failed to delete license cache %s: %s", self._file_path, exc
-                )
+                self._log_delete_failure(exc)
                 raise
+
+    def _log_delete_failure(self, error: OSError) -> None:
+        self.logger.error(
+            "Failed to delete license cache %s: %s", self._file_path, error
+        )

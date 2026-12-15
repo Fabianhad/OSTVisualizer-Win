@@ -1,9 +1,11 @@
 import unittest
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 
+from ost_visualizer.application.dtos import license_activation_identity_dto as module
 from ost_visualizer.application.dtos.license_activation_identity_dto import (
     LICENSE_ACTIVATION_IDENTITY_VERSION,
     LicenseActivationIdentityDto,
+    LicenseActivationIdentityError,
     WindowsJoinType,
 )
 
@@ -104,11 +106,6 @@ class LicenseActivationIdentityValidationTests(unittest.TestCase):
         return str(raised.exception)
 
     def test_constants_and_immutability(self):
-        from dataclasses import FrozenInstanceError
-
-        from ost_visualizer.application.dtos import (
-            license_activation_identity_dto as module,
-        )
 
         self.assertEqual(module.LICENSE_ACTIVATION_IDENTITY_VERSION, "v1")
         self.assertEqual(
@@ -208,9 +205,6 @@ class LicenseActivationIdentityStrictnessTests(unittest.TestCase):
                 self.assertIs(type(value), str)
 
     def test_the_error_type_is_a_runtime_error_that_carries_its_message(self):
-        from ost_visualizer.application.dtos.license_activation_identity_dto import (
-            LicenseActivationIdentityError,
-        )
 
         self.assertTrue(issubclass(LicenseActivationIdentityError, RuntimeError))
         self.assertEqual(

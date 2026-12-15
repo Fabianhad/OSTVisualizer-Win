@@ -1,7 +1,9 @@
 import unittest
 
 from ost_visualizer.domain.services.page_scale_transform import (
+    page_scale_ratio,
     position_rescale_factor_between_page_scales,
+    rescale_annotation_position_between_page_scales,
     rescale_position_between_page_scales,
     rescale_position_values,
 )
@@ -35,9 +37,6 @@ class PageScaleTransformTests(unittest.TestCase):
 
 class AnnotationSnapshotTransformTests(unittest.TestCase):
     def test_round_trip_preserves_angles_and_does_not_mutate_snapshots(self):
-        from ost_visualizer.domain.services.page_scale_transform import (
-            rescale_annotation_position_between_page_scales,
-        )
 
         for kind, start_values, expected_scaled in (
             (
@@ -78,7 +77,6 @@ class PageScaleRatioTests(unittest.TestCase):
     def test_ratio_is_second_over_first_with_identity_for_missing_or_unusable_scales(
         self,
     ):
-        from ost_visualizer.domain.services.page_scale_transform import page_scale_ratio
 
         self.assertEqual(page_scale_ratio((0.125, 12.0)), 96.0)
         self.assertEqual(page_scale_ratio((2, 1)), 0.5)
@@ -91,7 +89,6 @@ class PageScaleRatioTests(unittest.TestCase):
         self.assertEqual(page_scale_ratio(("0.5", "2")), 4.0)
 
     def test_a_missing_second_scale_collapses_the_ratio_to_zero_not_identity(self):
-        from ost_visualizer.domain.services.page_scale_transform import page_scale_ratio
 
         self.assertEqual(page_scale_ratio((1.0, None)), 0.0)
         self.assertEqual(page_scale_ratio((1.0, 0.0)), 0.0)
@@ -142,9 +139,6 @@ class PageScaleRescaleTests(unittest.TestCase):
         self.assertAlmostEqual(scaled[0], 5 * (1.0 + 1e-6))
 
     def test_scale_values_are_not_mutated_for_unknown_annotation_types(self):
-        from ost_visualizer.domain.services.page_scale_transform import (
-            rescale_annotation_position_between_page_scales,
-        )
 
         values = [10.0, 20.0, 30.0, 40.0]
         self.assertEqual(

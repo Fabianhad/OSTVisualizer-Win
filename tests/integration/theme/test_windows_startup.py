@@ -1,12 +1,29 @@
 import contextlib
+import ctypes
 import json
 import os
 import subprocess
 import sys
 import unittest
+from collections import Counter
+from ctypes import wintypes
+from unittest.mock import Mock, patch
 
+from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import delete
+
+from ost_visualizer import main as bootstrap
+from ost_visualizer.presentation.main_window import MainWindow
+from ost_visualizer.presentation.windows.annotation_view_window import (
+    AnnotationViewWindow,
+)
+from ost_visualizer.presentation.windows.view_window import ViewWindow
 from tests.helpers import skips
 from tests.paths import REPO_ROOT
+from tools.console import echo
+
+_OPAQUE_ALPHA = 255
+
 
 _INDICATORS = (
     ("checkbox", "PE_IndicatorCheckBox"),
@@ -17,9 +34,6 @@ _INDICATORS = (
 
 def _indicator_color(app, widget, element, active):
     """Dominant colour of a checked indicator drawn in an active or inactive window."""
-    from collections import Counter
-
-    from PySide6 import QtCore, QtGui, QtWidgets
 
     option = (
         QtWidgets.QStyleOptionViewItem()
@@ -53,26 +67,13 @@ def _indicator_color(app, widget, element, active):
         image.pixelColor(x, y).name()
         for x in range(20)
         for y in range(20)
-        if image.pixelColor(x, y).alpha() == 255
+        if image.pixelColor(x, y).alpha() == _OPAQUE_ALPHA
     )
     return colors.most_common(1)[0][0] if colors else ""
 
 
 def _startup_probe(style, platform):
     """Run real Qt startup in isolation, without opening databases or changing OS settings."""
-    import ctypes
-    from ctypes import wintypes
-    from unittest.mock import Mock, patch
-
-    from PySide6 import QtCore, QtGui, QtWidgets
-    from shiboken6 import delete
-
-    from ost_visualizer import main as bootstrap
-    from ost_visualizer.presentation.main_window import MainWindow
-    from ost_visualizer.presentation.windows.annotation_view_window import (
-        AnnotationViewWindow,
-    )
-    from ost_visualizer.presentation.windows.view_window import ViewWindow
 
     class ProbeComplete(Exception):
         pass
@@ -169,7 +170,7 @@ def _startup_probe(style, platform):
                     .lightness(),
                 }
             )
-        print(
+        echo(
             json.dumps(
                 {
                     "style": app.style().objectName(),

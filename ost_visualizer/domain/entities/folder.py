@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
-from .page import Page
+if TYPE_CHECKING:
+    from .page import Page
 
 
 @dataclass

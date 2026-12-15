@@ -9,6 +9,7 @@ from unittest import mock
 
 import pyodbc
 
+from ost_visualizer.application.services.project_read_service import ProjectReadService
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.cover_sheet import (
     CoverSheetData,
@@ -599,8 +600,11 @@ class SettingsReaderCompatibilityTests(unittest.TestCase):
             def _schema(_connection):
                 return Schema()
 
+        def call_cursor():
+            return Cursor()
+
         defaults = Reader()._parse_settings_defaults(
-            SimpleNamespace(cursor=lambda: Cursor()),
+            SimpleNamespace(cursor=call_cursor),
         )
         self.assertEqual(
             defaults,
@@ -662,8 +666,11 @@ class SettingsReaderCompatibilityTests(unittest.TestCase):
             def _schema(_connection):
                 return Schema()
 
+        def call_cursor():
+            return Cursor()
+
         defaults = Reader()._parse_settings_defaults(
-            SimpleNamespace(cursor=lambda: Cursor()),
+            SimpleNamespace(cursor=call_cursor),
         )
         self.assertEqual(
             defaults,
@@ -1922,9 +1929,6 @@ class JobStatusSequenceBoundaryTests(unittest.TestCase):
     def test_a_degraded_status_list_makes_the_bid_read_as_locked(self):
         # End to end through the real status reader: one malformed Sequence degrades
         # the whole list to [], and the lock read must then fail closed.
-        from ost_visualizer.application.services.project_read_service import (
-            ProjectReadService,
-        )
 
         connection = self.database(
             self._DDL,

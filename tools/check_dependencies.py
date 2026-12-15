@@ -21,6 +21,10 @@ import re
 import sys
 from pathlib import Path
 
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.console import echo
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "ost_visualizer"
 ENTRY_SCRIPTS = ("Visualizer.py", "McpServer.py", "McpTakeoffServer.py")
@@ -45,7 +49,10 @@ IMPORT_DISTRIBUTIONS = {
     "winerror": "pywin32",
 }
 BUILD_ONLY_REQUIREMENTS = {
-    "Nuitka": "Packaging tool run by scripts/build*.ps1; the app never imports it and every build excludes it with --nofollow-import-to.",
+    "Nuitka": (
+        "Packaging tool run by scripts/build*.ps1; the app never imports it and "
+        "every build excludes it with --nofollow-import-to."
+    ),
 }
 TLS_CLASS_PREFIXES = ("QSsl", "QDtls", "QNetworkAccessManager", "QNetworkRequest")
 PLATFORM_SELECTORS = ("QT_QPA_PLATFORM", "-platform")
@@ -202,7 +209,8 @@ def check(root=REPO_ROOT):
         excluded = _excluded_by(module, nofollow)
         if excluded and module.split(".")[0] not in builtins:
             findings.append(
-                f"{where}: '{module}' is imported but {nofollow[excluded]} excludes '{excluded}' with --nofollow-import-to"
+                f"{where}: '{module}' is imported but {nofollow[excluded]} "
+                f"excludes '{excluded}' with --nofollow-import-to"
             )
     if "tls" in dropped_plugins:
         findings.extend(
@@ -223,11 +231,11 @@ def main(argv=None):
     del argv
     findings = check()
     if findings:
-        print("Runtime dependency findings:")
+        echo("Runtime dependency findings:")
         for finding in findings:
-            print(f"  {finding}")
+            echo(f"  {finding}")
         return 1
-    print(
+    echo(
         "Runtime dependencies, PySide6 modules and build exclusions match the imports of production code."
     )
     return 0

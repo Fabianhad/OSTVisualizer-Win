@@ -3,6 +3,7 @@ import contextlib
 import os
 import sys
 import threading
+import types
 import unittest
 from unittest.mock import Mock, patch
 
@@ -3256,6 +3257,10 @@ class ConnectionWrapperContractTests(unittest.TestCase):
 _MANAGER_MODULE = "ost_visualizer.infrastructure.mdb.connection_manager"
 
 
+def _read_probe_connection(manager):
+    return manager._read_conns.get("probe")
+
+
 class _OwnedLock:
     """A non-reentrant mutex that knows which thread holds it."""
 
@@ -3501,10 +3506,12 @@ class MdbConnectionManagerLockDisciplineTests(unittest.TestCase):
         manager._read_conns["probe"] = object()
         self.assertIn("probe", manager._read_conns)
         self.assertEqual(manager.audit.violations, [])
-        unlocked = compile("manager._read_conns.get('probe')", "<m>", "eval")
-        eval(unlocked, {"__name__": _MANAGER_MODULE, "manager": manager})
+        unlocked = types.FunctionType(
+            _read_probe_connection.__code__, {"__name__": _MANAGER_MODULE}
+        )
+        unlocked(manager)
         with manager._lock:
-            eval(unlocked, {"__name__": _MANAGER_MODULE, "manager": manager})
+            unlocked(manager)
         self.assertEqual(len(manager.audit.violations), 1)
         self.assertEqual(manager.audit.observed, 2)
 

@@ -6,6 +6,9 @@ from PySide6.QtCore import QPointF
 import tests.presentation.components.plan_view.components.test_input_handler as fixtures
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.presentation.components.plan_view.components.placement_mode import (
+    PlacementModeMixin,
+)
 
 
 class AttachmentMovementTests(unittest.TestCase):
@@ -44,7 +47,11 @@ class AttachmentMovementTests(unittest.TestCase):
         }
         view._uid_to_items = {"attachment": [fixtures.FakeItem()]}
         view._handle_infos = [SimpleNamespace(item=fixtures.FakeItem(5.0, 5.0))]
-        view._pt_to_scene = lambda x, y: QPointF(x, y)
+
+        def call_QPointF(x, y):
+            return QPointF(x, y)
+
+        view._pt_to_scene = call_QPointF
         return view
 
     def add_backout(self, view, position):
@@ -72,9 +79,6 @@ class AttachmentMovementTests(unittest.TestCase):
         )
         backout = view._current_takeoffs["backout"]
         self.assertTrue(view._validate_hole_position(backout, backout.position))
-        from ost_visualizer.presentation.components.plan_view.components.placement_mode import (
-            PlacementModeMixin,
-        )
 
         self.assertFalse(
             PlacementModeMixin._check_hole_overlap(

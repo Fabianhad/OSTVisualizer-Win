@@ -609,9 +609,11 @@ class OpenFilesDialog(QtWidgets.QDialog):
         try:
             resolved = Path(file_path).resolve()
             wd_resolved = self._working_directory_service.working_dir.resolve()
-            return resolved.parent == wd_resolved
+            result = resolved.parent == wd_resolved
         except OSError:
             return False
+        else:
+            return result
 
     def _update_remove_button_state(self) -> None:
         selection_model = self.table.selectionModel()

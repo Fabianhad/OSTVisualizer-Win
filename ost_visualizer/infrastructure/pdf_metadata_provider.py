@@ -197,10 +197,11 @@ class NativePdfMetadataProvider:
                     )
                 except (AttributeError, TypeError, ValueError):
                     continue
-            return runs
         except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
             self._logger.warning("Failed to read PDF text runs: %s", type(exc).__name__)
             return []
+        else:
+            return runs
         finally:
             if opened:
                 renderer.close()
@@ -231,12 +232,13 @@ class NativePdfMetadataProvider:
                         y2=float(y2) - origin_y,
                     )
                 )
-            return segments
         except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
             self._logger.warning(
                 "Failed to read PDF vector segments: %s", type(exc).__name__
             )
             return []
+        else:
+            return segments
         finally:
             if opened:
                 renderer.close()

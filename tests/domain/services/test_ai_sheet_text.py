@@ -12,7 +12,14 @@ from ost_visualizer.domain.services.ai_sheet_text import (
     sheet_number_candidates,
     text_lines,
     title_block_crop,
+    view_kind,
 )
+
+_TITLE_TEXT_LEFT = 2300.0
+_TITLE_TEXT_TOP = 1600.0
+_TITLE_TEXT_RIGHT = 2400.0
+_TITLE_TEXT_BOTTOM = 1630.0
+
 
 W = 2592.0
 H = 1728.0
@@ -244,7 +251,7 @@ class ScaleTests(unittest.TestCase):
             '1/8"=1\'-0"': ('1/8"=1\'-0"', 0.125, 12.0),
             '3/16" = 1\'-0"': ('3/16"=1\'-0"', 0.1875, 12.0),
             '1/4" = 1\' - 0"': ('1/4"=1\'-0"', 0.25, 12.0),
-            "3/4” = 1’-0”": ('3/4"=1\'-0"', 0.75, 12.0),
+            "3/4” = 1\u2019-0”": ('3/4"=1\'-0"', 0.75, 12.0),
             '1 1/2"=1\'-0"': ('1 1/2"=1\'-0"', 1.5, 12.0),
             '1" = 20\'-0"': ("1\"=20'", 1.0, 240.0),
             "NTS": ("NTS", None, None),
@@ -296,7 +303,6 @@ class ScaleTests(unittest.TestCase):
         self.assertEqual(plan_scale([candidate]).status, "no_plan_view")
 
     def test_an_elevation_value_does_not_make_a_plan_an_elevation_view(self):
-        from ost_visualizer.domain.services.ai_sheet_text import view_kind
 
         self.assertEqual(
             view_kind("LEVEL 2 FRAMING PLAN - SLAB ELEVATION 112'-0\""), "plan"
@@ -446,7 +452,10 @@ class TitleBlockCropTests(unittest.TestCase):
         )
         x, y, w, h = title_block_crop(W, H, candidate)
         self.assertTrue(
-            x <= 2300.0 and y <= 1600.0 and x + w >= 2400.0 and y + h >= 1630.0
+            x <= _TITLE_TEXT_LEFT
+            and y <= _TITLE_TEXT_TOP
+            and x + w >= _TITLE_TEXT_RIGHT
+            and y + h >= _TITLE_TEXT_BOTTOM
         )
         self.assertTrue(x >= 0.0 and y >= 0.0 and x + w <= W and y + h <= H)
         for got, expected in zip(

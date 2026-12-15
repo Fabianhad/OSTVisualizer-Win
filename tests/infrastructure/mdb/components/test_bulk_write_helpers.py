@@ -1,7 +1,12 @@
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 import pyodbc
 
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE,
 )
@@ -14,6 +19,7 @@ from tests.helpers.mdb.operations import (
     _RecordingConnection,
     _RecordingTakeoffOps,
 )
+from tests.paths import REPO_ROOT
 
 
 class BulkWriteHelpersPersistenceTests(unittest.TestCase):
@@ -287,10 +293,6 @@ class BulkWriteRealAccessTests(unittest.TestCase):
 
     @staticmethod
     def _exercise_real_access():
-        import tempfile
-        from pathlib import Path
-
-        import tests.helpers.mdb.schema_support as access
 
         class Spy:
             def __init__(self, cursor):
@@ -360,10 +362,6 @@ class BulkWriteRealAccessTests(unittest.TestCase):
 
     @skips.requires_access
     def test_chunked_update_and_delete_run_on_real_access(self):
-        import subprocess
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.components.test_bulk_write_helpers "

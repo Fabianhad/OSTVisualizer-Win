@@ -36,6 +36,11 @@ from ost_visualizer.presentation.utils.annotation_paste import (
     translate_annotation_position,
 )
 
+_MIN_POLYGON_COORDS = 8
+_RECT_COORDS = 4
+_GUIDE_Z_VALUE = 1000
+
+
 PASTE_OFFSET = 300.0
 SNAP_PX = 8
 CONDITIONS = {
@@ -121,10 +126,10 @@ def _annotations():
 
 
 def _grab_point(position):
-    if len(position) >= 8:
+    if len(position) >= _MIN_POLYGON_COORDS:
         xs, ys = position[0::2], position[1::2]
         return sum(xs) / len(xs), sum(ys) / len(ys)
-    if len(position) == 4:
+    if len(position) == _RECT_COORDS:
         return (
             position[0] * 0.75 + position[2] * 0.25,
             position[1] * 0.75 + position[3] * 0.25,
@@ -218,7 +223,7 @@ class IntelligentPasteGuideTests(unittest.TestCase):
             1
             for item in view._scene.items()
             if isinstance(item, QGraphicsLineItem)
-            and item.zValue() == 1000
+            and item.zValue() == _GUIDE_Z_VALUE
             and item not in view._intelligent_paste_guide_items
         )
         return horizontal, vertical, stale

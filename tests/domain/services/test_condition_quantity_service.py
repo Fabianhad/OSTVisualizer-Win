@@ -400,9 +400,6 @@ class ConditionQuantityServiceExactTests(unittest.TestCase):
 
 class TakeoffCubicYardsTests(unittest.TestCase):
     def test_cubic_yards_use_thickness_for_areas_and_height_for_other_types(self):
-        from ost_visualizer.domain.services.condition_quantity_service import (
-            compute_takeoff_cubic_yards,
-        )
 
         area = Condition(
             uid="a", condition_type=Condition.TYPE_AREA, thickness=46656.0 / 144.0
@@ -420,9 +417,6 @@ class TakeoffCubicYardsTests(unittest.TestCase):
         self.assertAlmostEqual(compute_takeoff_cubic_yards(linear, wall), 0.5)
 
     def test_negative_takeoffs_report_negative_volume_and_holes_are_subtracted(self):
-        from ost_visualizer.domain.services.condition_quantity_service import (
-            compute_takeoff_cubic_yards,
-        )
 
         area = Condition(
             uid="a", condition_type=Condition.TYPE_AREA, thickness=46656.0 / 144.0
@@ -625,9 +619,6 @@ class UnsupportedConditionTypePageTests(unittest.TestCase):
             )
 
     def test_a_cubic_yard_request_for_an_unsupported_condition_is_a_value_error(self):
-        from ost_visualizer.domain.services.condition_quantity_service import (
-            compute_takeoff_cubic_yards,
-        )
 
         with self.assertRaises(ValueError):
             compute_takeoff_cubic_yards(

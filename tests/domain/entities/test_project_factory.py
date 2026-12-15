@@ -2,10 +2,17 @@ import unittest
 
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
+    HierarchyData,
+    HierarchyFileEntry,
     HierarchyFolderInfo,
     HierarchyPageInfo,
+    HierarchyProjectInfo,
 )
-from ost_visualizer.domain.entities.project_factory import build_bid
+from ost_visualizer.domain.entities.project_factory import (
+    build_bid,
+    build_loaded_files,
+    build_projects,
+)
 
 
 class PageFolderOwnershipTests(unittest.TestCase):
@@ -45,11 +52,6 @@ class PageFolderOwnershipTests(unittest.TestCase):
 
 class ProjectFactoryHierarchyTests(unittest.TestCase):
     def hierarchy(self):
-        from ost_visualizer.domain.entities.hierarchy_data import (
-            HierarchyData,
-            HierarchyFileEntry,
-            HierarchyProjectInfo,
-        )
 
         first = HierarchyFileEntry(
             file_path="C:/jobs/a.mdb",
@@ -77,11 +79,6 @@ class ProjectFactoryHierarchyTests(unittest.TestCase):
         return HierarchyData(loaded_files=[first, second])
 
     def test_empty_or_missing_hierarchy_builds_nothing(self):
-        from ost_visualizer.domain.entities.hierarchy_data import HierarchyData
-        from ost_visualizer.domain.entities.project_factory import (
-            build_loaded_files,
-            build_projects,
-        )
 
         for hierarchy in (None, HierarchyData(), HierarchyData(loaded_files=[])):
             with self.subTest(hierarchy=hierarchy):
@@ -91,7 +88,6 @@ class ProjectFactoryHierarchyTests(unittest.TestCase):
     def test_build_projects_keeps_file_order_names_paths_and_adds_one_unassigned_group(
         self,
     ):
-        from ost_visualizer.domain.entities.project_factory import build_projects
 
         projects = build_projects(self.hierarchy())
         self.assertEqual(
@@ -109,7 +105,6 @@ class ProjectFactoryHierarchyTests(unittest.TestCase):
         self.assertEqual([b.uid for b in projects[3].bids], ["o1", "o2"])
 
     def test_build_projects_without_orphans_has_no_unassigned_group(self):
-        from ost_visualizer.domain.entities.project_factory import build_projects
 
         hierarchy = self.hierarchy()
         for entry in hierarchy.loaded_files:
@@ -117,7 +112,6 @@ class ProjectFactoryHierarchyTests(unittest.TestCase):
         self.assertEqual([p.uid for p in build_projects(hierarchy)], ["p1", "p2", "p3"])
 
     def test_build_loaded_files_keeps_each_files_projects_and_orphans_separate(self):
-        from ost_visualizer.domain.entities.project_factory import build_loaded_files
 
         loaded = build_loaded_files(self.hierarchy())
         self.assertEqual(
@@ -136,7 +130,6 @@ class ProjectFactoryHierarchyTests(unittest.TestCase):
     def test_built_bid_containers_are_not_shared_with_the_hierarchy_data(self):
         # Mutating the built (domain) bid's folder/page containers must not change
         # the hierarchy snapshot it was built from (a shared list/dict would).
-        from ost_visualizer.domain.entities.project_factory import build_projects
 
         hierarchy = self.hierarchy()
         info = hierarchy.loaded_files[0].bid_projects["p1"].bids[0]

@@ -6,8 +6,13 @@ import secrets
 import subprocess
 import unittest
 
+from ost_visualizer.infrastructure.sql.credential_store import WindowsCredentialStore
 from tests.helpers import skips
 from tests.paths import REPO_ROOT
+from tools.manage_sql_development import (
+    CLIENT_CREDENTIAL_TARGET,
+    INTEGRATION_CREDENTIAL_TARGET,
+)
 
 
 def _same_secret(actual: str, expected: str) -> bool:
@@ -21,13 +26,6 @@ class SqlDevelopmentLifecycleIntegrationTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from ost_visualizer.infrastructure.sql.credential_store import (
-            WindowsCredentialStore,
-        )
-        from tools.manage_sql_development import (
-            CLIENT_CREDENTIAL_TARGET,
-            INTEGRATION_CREDENTIAL_TARGET,
-        )
 
         if not bool(ctypes.windll.shell32.IsUserAnAdmin()):
             raise RuntimeError("Whole-instance SQL lifecycle tests require elevation.")

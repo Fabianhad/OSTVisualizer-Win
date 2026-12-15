@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PySide6.QtWidgets import QApplication
 
@@ -131,7 +131,6 @@ class CrossSystemWorkflowTests(unittest.TestCase):
                 self.assertEqual(write.reloads, [])
 
     def test_a_delete_undo_whose_page_is_gone_is_refused_and_kept(self):
-        from unittest.mock import patch
 
         handler, data, write, undo = self.mixed_handler(False)
         handler.on_elements_deleted(["parent", "text"])
@@ -156,7 +155,6 @@ class CrossSystemWorkflowTests(unittest.TestCase):
         )
 
     def test_a_move_undo_whose_takeoff_is_gone_is_refused_and_kept(self):
-        from unittest.mock import patch
 
         handler, data, write, undo = self.mixed_handler(False)
         handler.on_positions_flushed(

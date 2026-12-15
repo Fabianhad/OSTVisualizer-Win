@@ -1,4 +1,5 @@
 import ctypes
+import functools
 import logging
 import os
 import shutil
@@ -39,19 +40,16 @@ _COINIT_APARTMENTTHREADED = 0x2
 _S_OK = 0
 _S_FALSE = 1
 _RPC_E_CHANGED_MODE = -2147417850
-_ole32_dll = None
 
 
+@functools.cache
 def _ole32():
-    global _ole32_dll
-    if _ole32_dll is None:
-        ole32 = ctypes.WinDLL("ole32")
-        ole32.CoInitializeEx.argtypes = [wintypes.LPVOID, wintypes.DWORD]
-        ole32.CoInitializeEx.restype = ctypes.c_long
-        ole32.CoUninitialize.argtypes = []
-        ole32.CoUninitialize.restype = None
-        _ole32_dll = ole32
-    return _ole32_dll
+    ole32 = ctypes.WinDLL("ole32")
+    ole32.CoInitializeEx.argtypes = [wintypes.LPVOID, wintypes.DWORD]
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoUninitialize.argtypes = []
+    ole32.CoUninitialize.restype = None
+    return ole32
 
 
 @contextmanager
@@ -69,6 +67,13 @@ def _com_initialized():
     finally:
         if result in (_S_OK, _S_FALSE):
             ole32.CoUninitialize()
+
+
+def _require_target_unchanged(unchanged: bool) -> None:
+    if not unchanged:
+        raise DatabaseMaintenanceError(
+            DATABASE_MAINTENANCE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE
+        )
 
 
 def _replace_file(source: Path, destination: Path, backup: Path) -> None:
@@ -149,10 +154,7 @@ class MdbDatabaseMaintenance:
         lease.__enter__()
         try:
             identity = _signature(source)
-            if identity[:2] != file_identity:
-                raise DatabaseMaintenanceError(
-                    DATABASE_MAINTENANCE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE
-                )
+            _require_target_unchanged(identity[:2] == file_identity)
             return _MdbMaintenanceTarget(source, identity, lease)
         except Exception:
             lease.__exit__(None, None, None)
@@ -191,19 +193,17 @@ class MdbDatabaseMaintenance:
             identity.source, identity.signature, identity, self._connections
         )
         try:
-            if not self.is_target_current(locator, identity):
-                raise DatabaseMaintenanceError(
-                    DATABASE_MAINTENANCE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE
-                )
+            _require_target_unchanged(self.is_target_current(locator, identity))
             with _com_initialized():
                 prepared.build()
-            return prepared
         except Exception:
             prepared.close()
             raise
         except BaseException as interrupt:
             _cleanup_after_interrupt(prepared.close, interrupt)
             raise
+        else:
+            return prepared
 
 
 class _MdbMaintenanceTarget:
@@ -278,20 +278,7 @@ class _PreparedMdbMaintenance:
         self._swap_in_progress = True
         try:
             _replace_file(self.source, destination, backup)
-            if _signature(backup) != self.identity:
-                self._preserve_recovery = True
-                try:
-                    _replace_file(self.source, backup, self._work / "rejected.compact")
-                except Exception as exc:
-                    raise DatabaseMaintenanceError(
-                        DATABASE_MAINTENANCE_MESSAGE_THE_SOURCE_CHANGED_DURING_REPLACEMENT_RECOVERY.format(
-                            work=self._work
-                        )
-                    ) from exc
-                self._preserve_recovery = False
-                raise DatabaseMaintenanceError(
-                    DATABASE_MAINTENANCE_MESSAGE_THE_SOURCE_CHANGED_DURING_REPLACEMENT_ITS
-                )
+            self._reject_source_changed_during_replacement(backup)
         except BaseException as failure:
             self._recover_swap(backup, failure)
             raise
@@ -300,6 +287,22 @@ class _PreparedMdbMaintenance:
         return DatabaseMaintenanceResult(
             True, DATABASE_MAINTENANCE_MESSAGE_COMPACT_REPAIR_COMPLETED_SUCCESSFULLY
         )
+
+    def _reject_source_changed_during_replacement(self, backup: Path) -> None:
+        if _signature(backup) != self.identity:
+            self._preserve_recovery = True
+            try:
+                _replace_file(self.source, backup, self._work / "rejected.compact")
+            except Exception as exc:
+                raise DatabaseMaintenanceError(
+                    DATABASE_MAINTENANCE_MESSAGE_THE_SOURCE_CHANGED_DURING_REPLACEMENT_RECOVERY.format(
+                        work=self._work
+                    )
+                ) from exc
+            self._preserve_recovery = False
+            raise DatabaseMaintenanceError(
+                DATABASE_MAINTENANCE_MESSAGE_THE_SOURCE_CHANGED_DURING_REPLACEMENT_ITS
+            )
 
     def _recover_swap(self, backup: Path, failure: BaseException) -> None:
         if not backup.exists():

@@ -79,6 +79,19 @@ _BID_SCOPED_POST = (
 )
 
 
+def _require_new_folder_support(schema, new_folders) -> None:
+    if new_folders and schema.optional_table_missing("BidPageFolders"):
+        raise RuntimeError(BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT)
+    if (
+        new_folders
+        and not schema.column_exists("BidPageFolders", "ParentUID")
+        and any(
+            folder.get("parent_uid") not in (None, "", 0, "0") for folder in new_folders
+        )
+    ):
+        raise RuntimeError(BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_2)
+
+
 class BidOperationsMixin(AccessIdentityAllocationMixin):
     @staticmethod
     def _global_settings_read_table_sql() -> str:
@@ -505,21 +518,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                         cursor, "BidProjects", (project_uid,)
                     )
                 new_folders = self._require_valid_new_bid_folder_references(updates)
-                if new_folders and schema.optional_table_missing("BidPageFolders"):
-                    raise RuntimeError(
-                        BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT
-                    )
-                if (
-                    new_folders
-                    and not schema.column_exists("BidPageFolders", "ParentUID")
-                    and any(
-                        folder.get("parent_uid") not in (None, "", 0, "0")
-                        for folder in new_folders
-                    )
-                ):
-                    raise RuntimeError(
-                        BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_2
-                    )
+                _require_new_folder_support(schema, new_folders)
                 job_status_uid = updates.get("job_status_uid")
                 if schema.column_exists("Bids", "JobStatusUID"):
                     job_status_uid = require_optional_existing_unique_master_data_uid(

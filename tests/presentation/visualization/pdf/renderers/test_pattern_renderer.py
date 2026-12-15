@@ -8,7 +8,15 @@ import itertools
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ost_visualizer.domain.entities import pattern as pt
 from ost_visualizer.presentation.visualization.pdf.renderers import pattern_renderer
+
+_LINE_POINT_COUNT = 2
+_COORDINATE_EPSILON = 1e-6
+_HOLE_MIN = 30
+_HOLE_MAX = 70
+_HOLE_CROSSING_LINE = 40.0
+_FIRST_ROW_POSITION = 50
 
 
 def _app():
@@ -94,7 +102,7 @@ def _segments(items):
             (path.elementAt(i).x, path.elementAt(i).y)
             for i in range(path.elementCount())
         ]
-        if len(points) == 2:
+        if len(points) == _LINE_POINT_COUNT:
             result.append(tuple(points))
     return result
 
@@ -123,7 +131,6 @@ class PatternRendererGeometryTests(unittest.TestCase):
         )
 
     def test_only_line_patterns_draw_line_items_and_only_others_get_a_brush(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         for pattern in (pt.NONE, pt.SOLID, pt.TRANSPARENT):
             with self.subTest(pattern=pattern):
@@ -144,7 +151,6 @@ class PatternRendererGeometryTests(unittest.TestCase):
         self.assertEqual(colour.alpha(), 255)
 
     def test_horizontal_and_vertical_lines_span_the_shape_at_the_spacing(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         path = _rectangle(100, 60)
         self.assertSegments(
@@ -157,7 +163,6 @@ class PatternRendererGeometryTests(unittest.TestCase):
         )
 
     def test_offset_shapes_are_filled_relative_to_their_own_bounds(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         self.assertSegments(
             _segments(self.items(_rectangle(100, 60, 200, 300), pt.HORIZONTAL, 25.0)),
@@ -165,7 +170,6 @@ class PatternRendererGeometryTests(unittest.TestCase):
         )
 
     def test_diagonal_lines_run_corner_to_corner_at_the_diagonal_spacing(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         square = _rectangle(10, 10)
         # Spacing 5 is measured along an axis, so diagonals are 5*sqrt(2) apart.
@@ -179,7 +183,6 @@ class PatternRendererGeometryTests(unittest.TestCase):
         )
 
     def test_crosshatch_patterns_combine_both_line_directions(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         path = _rectangle(100, 60)
         cross = _segments(self.items(path, pt.CROSSHATCH, 30.0))
@@ -201,7 +204,6 @@ class PatternRendererGeometryTests(unittest.TestCase):
         self.assertEqual(directions, {1, -1})
 
     def test_pen_is_a_flat_cosmetic_line_in_the_requested_colour_and_width(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         items = pattern_renderer.create_pattern_items(
             _rectangle(100, 60), pt.HORIZONTAL, QtGui.QColor(1, 2, 3), 20.0, 2.5
@@ -215,7 +217,6 @@ class PatternRendererGeometryTests(unittest.TestCase):
             self.assertEqual(pen.capStyle(), QtCore.Qt.PenCapStyle.FlatCap)
 
     def test_oriented_patterns_rotate_the_hatch_with_the_shape(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         path = _rectangle(100, 60)
         self.assertSegments(
@@ -242,7 +243,7 @@ class PatternRendererGeometryTests(unittest.TestCase):
         interior = [
             tuple(sorted(segment))
             for segment in quarter
-            if min(segment[0][1], segment[1][1]) > 1e-6
+            if min(segment[0][1], segment[1][1]) > _COORDINATE_EPSILON
         ]
         self.assertSegments(
             sorted(interior),
@@ -251,7 +252,6 @@ class PatternRendererGeometryTests(unittest.TestCase):
         self.assertLessEqual(len(quarter) - len(interior), 1)
 
     def test_oriented_diagonals_and_crosshatches_use_the_documented_angles(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         square = _rectangle(60, 60)
         expected_slopes = {
@@ -269,7 +269,11 @@ class PatternRendererGeometryTests(unittest.TestCase):
                 found = set()
                 for start, end in segments:
                     dx, dy = end[0] - start[0], end[1] - start[1]
-                    found.add(None if abs(dx) < 1e-6 else round(dy / dx, 6) + 0.0)
+                    found.add(
+                        None
+                        if abs(dx) < _COORDINATE_EPSILON
+                        else round(dy / dx, 6) + 0.0
+                    )
                 self.assertEqual(found, slopes)
         self.assertSegments(
             _segments(
@@ -309,7 +313,6 @@ class PatternRendererGeometryTests(unittest.TestCase):
         )
 
     def test_holes_split_hatch_lines_into_separate_segments(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         path = _rectangle(100, 60)
         path.addRect(40, 10, 20, 40)
@@ -438,7 +441,6 @@ class PatternRendererCoverageTests(unittest.TestCase):
         )
 
     def test_every_generator_gives_each_item_the_requested_pen(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         path = _rectangle(100, 60)
         for pattern in pt.LINE_PATTERNS:
@@ -473,7 +475,6 @@ class PatternRendererCoverageTests(unittest.TestCase):
         self.assertNotEqual(default, forward)
 
     def test_diagonals_cover_the_whole_shape_at_an_even_spacing(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         spacing = 10.0
         step = spacing * math.sqrt(2)
@@ -514,7 +515,6 @@ class PatternRendererCoverageTests(unittest.TestCase):
                             self.assertTrue(y0 - 1e-6 <= y <= y0 + height + 1e-6)
 
     def test_holes_split_every_generator_into_separate_segments(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         path = _rectangle(100, 100)
         path.addRect(30, 30, 40, 40)
@@ -531,8 +531,8 @@ class PatternRendererCoverageTests(unittest.TestCase):
                     segment
                     for segment in segments
                     if any(
-                        30 < (start[0] + end[0]) / 2 < 70
-                        and 30 < (start[1] + end[1]) / 2 < 70
+                        _HOLE_MIN < (start[0] + end[0]) / 2 < _HOLE_MAX
+                        and _HOLE_MIN < (start[1] + end[1]) / 2 < _HOLE_MAX
                         for start, end in (segment,)
                     )
                 ]
@@ -540,17 +540,16 @@ class PatternRendererCoverageTests(unittest.TestCase):
                 self.assertEqual(crossing_hole, [])
         horizontal = counts[(pt.HORIZONTAL, None)]
         self.assertEqual(
-            [segment for segment in horizontal if segment[0][1] == 40.0],
+            [segment for segment in horizontal if segment[0][1] == _HOLE_CROSSING_LINE],
             [((0.0, 40.0), (30.0, 40.0)), ((70.0, 40.0), (100.0, 40.0))],
         )
         vertical = counts[(pt.VERTICAL, None)]
         self.assertEqual(
-            [segment for segment in vertical if segment[0][0] == 40.0],
+            [segment for segment in vertical if segment[0][0] == _HOLE_CROSSING_LINE],
             [((40.0, 0.0), (40.0, 30.0)), ((40.0, 70.0), (40.0, 100.0))],
         )
 
     def test_hatch_lines_run_from_the_lower_to_the_higher_coordinate(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         # A path wound the other way round yields edge crossings in descending
         # order; the lines must still run low to high.
@@ -567,7 +566,6 @@ class PatternRendererCoverageTests(unittest.TestCase):
                 self.assertTrue(all(check(s, e) for s, e in segments), segments)
 
     def test_lines_through_vertices_count_each_crossing_once(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         shape = _polygon([(0, 0), (100, 0), (100, 20), (50, 20), (50, 60), (0, 60)])
         horizontal = _segments(self.items(shape, pt.HORIZONTAL, 20.0))
@@ -592,7 +590,6 @@ class PatternRendererCoverageTests(unittest.TestCase):
         )
 
     def test_oriented_vertical_hatch_runs_down_the_shape_from_the_right(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         segments = _segments(
             self.items(_rectangle(100, 60), pt.VERTICAL, 20.0, orientation_angle=0.0)
@@ -712,7 +709,6 @@ class PatternRendererSlantedEdgeTests(unittest.TestCase):
                 self.assertAlmostEqual(got_point[1], want_point[1], places=6)
 
     def test_hatch_lines_meet_slanted_edges_at_the_exact_crossing(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         triangle = _polygon([(0, 0), (100, 0), (0, 100)])
         self.assertSegments(
@@ -734,7 +730,6 @@ class PatternRendererSlantedEdgeTests(unittest.TestCase):
         )
 
     def test_a_vertex_touching_a_hatch_line_counts_as_one_crossing(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         diamond = _polygon([(50, 0), (100, 50), (50, 100), (0, 50)])
         self.assertSegments(
@@ -769,7 +764,6 @@ class PatternRendererSlantedEdgeTests(unittest.TestCase):
                 )
 
     def test_oriented_crosshatch_lists_the_horizontal_then_the_vertical_family(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         segments = _segments(
             self.items(_rectangle(100, 60), pt.CROSSHATCH, 20.0, orientation_angle=0.0)
@@ -787,7 +781,6 @@ class PatternRendererSlantedEdgeTests(unittest.TestCase):
         )
 
     def test_diagonal_hatch_is_anchored_to_the_shape_and_pairs_holes(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         spacing = 10.0
         step = spacing * math.sqrt(2)
@@ -826,7 +819,6 @@ class PatternRendererSlantedEdgeTests(unittest.TestCase):
                     self.assertEqual(len(starts), 2 if through_hole else 1, value)
 
     def test_neighbouring_shapes_touching_one_hatch_line_stay_separate_segments(self):
-        from ost_visualizer.domain.entities import pattern as pt
 
         diamond = [(50, 0), (100, 50), (50, 100), (0, 50)]
         horizontal_path = QtGui.QPainterPath()
@@ -846,7 +838,7 @@ class PatternRendererSlantedEdgeTests(unittest.TestCase):
             [
                 s
                 for s in _segments(self.items(horizontal_path, pt.HORIZONTAL, 50.0))
-                if s[0][1] == 50
+                if s[0][1] == _FIRST_ROW_POSITION
             ],
             row,
         )
@@ -854,7 +846,7 @@ class PatternRendererSlantedEdgeTests(unittest.TestCase):
             [
                 s
                 for s in _segments(self.items(vertical_path, pt.VERTICAL, 50.0))
-                if s[0][0] == 50
+                if s[0][0] == _FIRST_ROW_POSITION
             ],
             column,
         )
@@ -863,6 +855,6 @@ class PatternRendererSlantedEdgeTests(unittest.TestCase):
             for s in _segments(
                 self.items(horizontal_path, pt.HORIZONTAL, 50.0, orientation_angle=0.0)
             )
-            if abs(s[0][1] - 50) < 1e-6
+            if abs(s[0][1] - 50) < _COORDINATE_EPSILON
         ]
         self.assertSegments(sorted(oriented), row)

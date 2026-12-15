@@ -1,6 +1,11 @@
+import ast
+import functools
+import importlib
 import inspect
 import os
+import sys
 import unittest
+from pathlib import Path
 from typing import TypeVar, get_args, get_origin, get_type_hints
 
 from ost_visualizer.application.dtos.color_dtos import ColorWithOpacity
@@ -54,6 +59,9 @@ from ost_visualizer.application.interfaces.i_thread_callback_bridge import (
     IThreadCallbackBridge,
 )
 from ost_visualizer.application.interfaces.i_uom_service import IUOMService
+from ost_visualizer.application.interfaces.i_visualization_provider import (
+    IVisualizationProvider,
+)
 from ost_visualizer.application.services.annotation_caption_resolver import (
     AnnotationCaptionResolver,
 )
@@ -86,7 +94,10 @@ from ost_visualizer.infrastructure.sql.collaboration_store import SqlCollaborati
 from ost_visualizer.infrastructure.sql.database_creator import SqlDatabaseCreator
 from ost_visualizer.infrastructure.sql.remote_change_reader import SqlRemoteChangeReader
 from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
-from ost_visualizer.infrastructure.visualization_provider import _HtmlRendererAdapter
+from ost_visualizer.infrastructure.visualization_provider import (
+    VisualizationProvider,
+    _HtmlRendererAdapter,
+)
 from ost_visualizer.presentation.interfaces.i_takeoff_renderer import ITakeoffRenderer
 from ost_visualizer.presentation.interfaces.i_workspace_shell import IWorkspaceShell
 from ost_visualizer.presentation.main_window import MainWindow
@@ -103,6 +114,7 @@ from ost_visualizer.presentation.visualization.pdf.services.pdf_rendering_servic
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
 )
+from ost_visualizer.presentation.visualization.utils.mesh import meshes_to_geometries
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.infrastructure.mdb.schema_compatibility import MdbSchemaInspector
@@ -138,11 +150,122 @@ def _type_shape(annotation):
     return origin, tuple(_type_shape(item) for item in get_args(annotation))
 
 
+_REPOSITORY = Path(__file__).resolve().parents[2]
+_PRODUCTION_PACKAGES = ("ost_visualizer", "sql_server", "tools")
+_TYPE_CHECKING_TESTS = frozenset({"TYPE_CHECKING", "typing.TYPE_CHECKING"})
+
+
+def _type_checking_blocks(module):
+    tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+    return [
+        node
+        for node in tree.body
+        if isinstance(node, ast.If) and ast.unparse(node.test) in _TYPE_CHECKING_TESTS
+    ]
+
+
+def _imported_names(module, statement):
+    if isinstance(statement, ast.Import):
+        for alias in statement.names:
+            if alias.asname is None:
+                top = alias.name.partition(".")[0]
+                yield top, importlib.import_module(top)
+            else:
+                yield alias.asname, importlib.import_module(alias.name)
+        return
+    if not isinstance(statement, ast.ImportFrom):
+        raise TypeError(
+            f"{module.__name__}: a TYPE_CHECKING block holds only imports, "
+            f"not {ast.unparse(statement)!r}"
+        )
+    source = "." * statement.level + (statement.module or "")
+    package = module.__name__ if hasattr(module, "__path__") else module.__package__
+    origin = importlib.import_module(source, package)
+    for alias in statement.names:
+        try:
+            value = getattr(origin, alias.name)
+        except AttributeError:
+            value = importlib.import_module(f"{origin.__name__}.{alias.name}")
+        yield alias.asname or alias.name, value
+
+
+@functools.cache
+def _annotation_namespace(module_name):
+    """The module's globals plus what its ``if TYPE_CHECKING:`` blocks import."""
+    module = sys.modules[module_name]
+    namespace = dict(vars(module))
+    for block in _type_checking_blocks(module):
+        for statement in block.body:
+            namespace.update(_imported_names(module, statement))
+    return namespace
+
+
+def _type_hints(member):
+    return get_type_hints(member, globalns=_annotation_namespace(member.__module__))
+
+
 def _hint_shapes(member):
     return {
         name: _type_shape(annotation)
-        for name, annotation in get_type_hints(member).items()
+        for name, annotation in _type_hints(member).items()
     }
+
+
+def _production_module_names():
+    for package in _PRODUCTION_PACKAGES:
+        for path in sorted((_REPOSITORY / package).rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            parts = path.relative_to(_REPOSITORY).with_suffix("").parts
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            yield ".".join(parts)
+
+
+def _annotated_members(module):
+    """(qualified name, annotation owner, class namespace) for what the module defines."""
+    for value in list(vars(module).values()):
+        if getattr(value, "__module__", None) != module.__name__:
+            continue
+        if inspect.isclass(value):
+            yield from _class_members(value)
+        elif inspect.isfunction(value):
+            yield value.__qualname__, value, None
+
+
+def _class_members(cls):
+    yield (
+        cls.__qualname__,
+        _annotation_probe(inspect.get_annotations(cls)),
+        dict(vars(cls)),
+    )
+    for attribute in list(vars(cls).values()):
+        value = (
+            attribute.__func__
+            if isinstance(attribute, (staticmethod, classmethod))
+            else attribute
+        )
+        if isinstance(value, property):
+            for accessor in (value.fget, value.fset, value.fdel):
+                if inspect.isfunction(accessor):
+                    yield accessor.__qualname__, accessor, None
+        elif inspect.isfunction(value):
+            yield value.__qualname__, value, None
+        elif inspect.isclass(value) and value.__module__ == cls.__module__:
+            yield from _class_members(value)
+
+
+def _annotation_probe(annotations):
+    """A bare class carrying only these annotations, so ``ClassVar`` stays valid."""
+    return type("AnnotationProbe", (), {"__annotations__": dict(annotations)})
+
+
+def _unresolved(owner, namespace, class_namespace):
+    try:
+        get_type_hints(owner, globalns=namespace, localns=class_namespace)
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}"
+    return None
 
 
 class CaptionInterfaceContractTests(unittest.TestCase):
@@ -157,8 +280,8 @@ class CaptionInterfaceContractTests(unittest.TestCase):
             _call_shape(IPDFExporter.export),
             _call_shape(PDFExporter.export),
         )
-        interface_progress = get_type_hints(IPDFExporter.export)["on_progress"]
-        implementation_progress = get_type_hints(PDFExporter.export)["on_progress"]
+        interface_progress = _type_hints(IPDFExporter.export)["on_progress"]
+        implementation_progress = _type_hints(PDFExporter.export)["on_progress"]
         self.assertEqual(interface_progress, implementation_progress)
 
     def test_archive_exporter_progress_contracts_match_implementations(self):
@@ -171,8 +294,8 @@ class CaptionInterfaceContractTests(unittest.TestCase):
                 _call_shape(implementation.export),
             )
             self.assertEqual(
-                get_type_hints(interface.export)["on_progress"],
-                get_type_hints(implementation.export)["on_progress"],
+                _type_hints(interface.export)["on_progress"],
+                _type_hints(implementation.export)["on_progress"],
             )
 
     def test_uom_service_call_shapes_match_implementation(self):
@@ -217,8 +340,8 @@ class ProviderInterfaceContractTests(unittest.TestCase):
 
     def test_mdb_writer_corrected_member_types_match_implementation(self):
         for name in ("delete_annotations", "save_pay_classes", "update_condition"):
-            interface_hints = get_type_hints(getattr(IMdbWriter, name))
-            implementation_hints = get_type_hints(getattr(MdbWriter, name))
+            interface_hints = _type_hints(getattr(IMdbWriter, name))
+            implementation_hints = _type_hints(getattr(MdbWriter, name))
             self.assertEqual(interface_hints, implementation_hints, name)
 
     def test_database_writer_router_accepts_every_protocol_call_shape(self):
@@ -241,10 +364,8 @@ class ProviderInterfaceContractTests(unittest.TestCase):
             _public_methods(RepositoryProvider),
         )
         self.assertEqual(
-            get_type_hints(IRepositoryProvider.get_license_signature_verifier)[
-                "return"
-            ],
-            get_type_hints(RepositoryProvider.get_license_signature_verifier)["return"],
+            _type_hints(IRepositoryProvider.get_license_signature_verifier)["return"],
+            _type_hints(RepositoryProvider.get_license_signature_verifier)["return"],
         )
 
 
@@ -307,7 +428,7 @@ class InterfaceShapeContractTests(unittest.TestCase):
             ITakeoffRenderer.create_all_path_items,
             TakeoffRenderer.create_all_path_items,
         ):
-            color_map = get_type_hints(member)["color_map"]
+            color_map = _type_hints(member)["color_map"]
             self.assertEqual(get_origin(color_map), dict)
             self.assertEqual(get_args(color_map), (str, ColorWithOpacity))
 
@@ -354,18 +475,14 @@ class InterfaceShapeContractTests(unittest.TestCase):
 class PageInterfaceContractTests(unittest.TestCase):
     def test_page_size_return_contract_matches_cache(self):
         self.assertEqual(
-            get_type_hints(IPageSizeProvider.get_page_size)["return"],
-            get_type_hints(PageCache.get_page_size)["return"],
+            _type_hints(IPageSizeProvider.get_page_size)["return"],
+            _type_hints(PageCache.get_page_size)["return"],
         )
 
     def test_pending_page_data_accepts_the_declared_strategy_protocol(self):
         self.assertEqual(
-            get_type_hints(IPageLoadStrategyService.create_pending_page_data)[
-                "strategy"
-            ],
-            get_type_hints(PageLoadStrategyService.create_pending_page_data)[
-                "strategy"
-            ],
+            _type_hints(IPageLoadStrategyService.create_pending_page_data)["strategy"],
+            _type_hints(PageLoadStrategyService.create_pending_page_data)["strategy"],
         )
 
     def test_page_renderer_shutdown_and_callback_bridge_return_none(self):
@@ -373,10 +490,10 @@ class PageInterfaceContractTests(unittest.TestCase):
             (IPageRenderingService.shutdown, PDFRenderingService.shutdown),
             (IThreadCallbackBridge.request_callback, QtCallbackBridge.request_callback),
         ):
-            interface_return = get_type_hints(interface_member)["return"]
+            interface_return = _type_hints(interface_member)["return"]
             self.assertIs(interface_return, type(None))
             self.assertIs(
-                get_type_hints(implementation_member)["return"], interface_return
+                _type_hints(implementation_member)["return"], interface_return
             )
 
 
@@ -411,3 +528,60 @@ class InterfaceContractsSqlCleanupTests(unittest.TestCase):
                         _hint_shapes(IDatabaseSchemaInspector.__dict__[name]),
                         _hint_shapes(member),
                     )
+
+
+class VisualizationProviderContractTests(unittest.TestCase):
+    def test_mesh_conversion_accepts_the_contract_mesh_type_at_every_layer(self):
+        expected = _type_hints(IVisualizationProvider.convert_meshes_to_geometries)[
+            "meshes"
+        ]
+        self.assertEqual(
+            _type_hints(VisualizationProvider.convert_meshes_to_geometries)["meshes"],
+            expected,
+        )
+        self.assertEqual(_type_hints(meshes_to_geometries)["meshes"], expected)
+
+
+class AnnotationResolutionContractTests(unittest.TestCase):
+    """Every annotation in production code resolves at runtime, including names
+    a module imports only under ``if TYPE_CHECKING:``."""
+
+    def test_every_production_annotation_resolves(self):
+        failures = []
+        modules = resolved = 0
+        for module_name in _production_module_names():
+            module = importlib.import_module(module_name)
+            modules += 1
+            namespace = _annotation_namespace(module_name)
+            for qualname, owner, class_namespace in _annotated_members(module):
+                problem = _unresolved(owner, namespace, class_namespace)
+                if problem is None:
+                    resolved += 1
+                else:
+                    failures.append(f"{module_name}.{qualname}: {problem}")
+        self.assertEqual(failures, [])
+        # Positive control: about 690 modules and 12,500 annotated members.
+        self.assertGreater(modules, 600)
+        self.assertGreater(resolved, 10_000)
+
+    def test_type_checking_imports_reach_the_resolution_namespace(self):
+        checked = 0
+        for module_name in _production_module_names():
+            module = importlib.import_module(module_name)
+            for block in _type_checking_blocks(module):
+                for statement in block.body:
+                    for name, value in _imported_names(module, statement):
+                        checked += 1
+                        self.assertIs(
+                            _annotation_namespace(module_name)[name],
+                            value,
+                            f"{module_name}: {name}",
+                        )
+        self.assertGreater(checked, 0)
+
+    def test_an_annotation_naming_nothing_imported_is_reported(self):
+        owner = _annotation_probe({"value": "NotImportedAnywhere"})
+        problem = _unresolved(owner, _annotation_namespace(__name__), None)
+        self.assertEqual(
+            problem, "NameError: name 'NotImportedAnywhere' is not defined"
+        )

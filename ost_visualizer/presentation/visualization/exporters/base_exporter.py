@@ -1,9 +1,9 @@
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 from ....application.interfaces.i_color_service import IColorService
 from ....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
 from ....application.interfaces.i_takeoff_domain_service import ITakeoffDomainService
-from ....domain.dtos.mesh_metadata_dto import MeshMetadata
 from ....domain.entities.condition import Condition
 from ....domain.entities.config import Config
 from ....domain.entities.takeoff import Takeoff
@@ -11,6 +11,9 @@ from ..core.boolean_operations import apply_boolean_operations
 from ..core.mesh_generator import MeshData
 from ..meshing.mesh_builder import get_holes_for_takeoff
 from ..meshing.mesh_factory import MeshFactory
+
+if TYPE_CHECKING:
+    from ....domain.dtos.mesh_metadata_dto import MeshMetadata
 
 _CONTROL_CHARACTERS = dict.fromkeys((*range(0x20), 0x7F), "_")
 

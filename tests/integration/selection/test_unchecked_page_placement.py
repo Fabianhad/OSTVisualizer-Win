@@ -141,7 +141,10 @@ class FakePlanView:
         return True
 
     def get_coordinate_system(self):
-        return SimpleNamespace(parse_position=lambda position: list(position))
+        def parse_position(position):
+            return list(position)
+
+        return SimpleNamespace(parse_position=parse_position)
 
     def set_pending_mutation_uids(self, uids):
         self.pending_mutation_uids = set(uids)

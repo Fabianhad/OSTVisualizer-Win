@@ -13,11 +13,14 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationRejectionReason,
     QueuedMutationResult,
 )
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.services.selection_commands import (
     InsertTakeoffsCommand,
 )
 from ost_visualizer.presentation.services.undo_redo_service import (
+    AnnotationHistoryTarget,
     MutationHistoryState,
     TakeoffHistoryTarget,
     UndoRedoService,
@@ -142,9 +145,16 @@ class UndoRedoServiceTests(unittest.TestCase):
     def test_async_history_waits_for_successful_completion(self):
         undo_completions = []
         redo_completions = []
+
+        def append(complete):
+            return undo_completions.append(complete)
+
+        def append_2(complete):
+            return redo_completions.append(complete)
+
         self.service.push(
-            lambda complete: undo_completions.append(complete),
-            lambda complete: redo_completions.append(complete),
+            append,
+            append_2,
         )
         self.service.undo()
         self.assertFalse(self.service.can_undo())
@@ -268,8 +278,12 @@ class UndoRedoServiceTests(unittest.TestCase):
 
     def test_uncertain_async_history_stays_frozen_until_recovery(self):
         completions = []
+
+        def append(complete):
+            return completions.append(complete)
+
         self.service.push(
-            lambda complete: completions.append(complete),
+            append,
             lambda _complete: None,
         )
         self.service.undo()
@@ -302,14 +316,22 @@ class UndoRedoServiceTests(unittest.TestCase):
     def test_late_cleared_history_callback_cannot_thaw_new_uncertain_history(self):
         stale_completions = []
         current_completions = []
+
+        def append(complete):
+            return stale_completions.append(complete)
+
         self.service.push(
-            lambda complete: stale_completions.append(complete),
+            append,
             lambda _complete: None,
         )
         self.service.undo()
         self.service.clear()
+
+        def append_2(complete):
+            return current_completions.append(complete)
+
         self.service.push(
-            lambda complete: current_completions.append(complete),
+            append_2,
             lambda _complete: None,
         )
         self.service.undo()
@@ -644,10 +666,6 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
 
 class AnnotationDeletionScopeTests(unittest.TestCase):
     def test_deletion_invalidation_requires_database_bid_page_and_type(self):
-        from ost_visualizer.domain.entities.identity_refs import BidRef
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            AnnotationHistoryTarget,
-        )
 
         bid = BidRef("one.mdb", "7")
         history = UndoRedoService()
@@ -671,9 +689,6 @@ class AnnotationDeletionScopeTests(unittest.TestCase):
         self.assertTrue(other_page.available)
 
     def test_own_history_owner_does_not_invalidate_its_own_targets(self):
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            AnnotationHistoryTarget,
-        )
 
         bid = BidRef("one.mdb", "7")
         history = UndoRedoService()
@@ -688,11 +703,6 @@ class AnnotationDeletionScopeTests(unittest.TestCase):
     def test_suspended_deletion_publishes_scoped_event_and_restore_rebinds_targets(
         self,
     ):
-        from ost_visualizer.application.events.app_events import AppEvents
-        from ost_visualizer.infrastructure.events.event_bus import EventBus
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            AnnotationHistoryTarget,
-        )
 
         bid = BidRef("one.mdb", "7")
         events = EventBus()
@@ -726,11 +736,6 @@ class AnnotationDeletionScopeTests(unittest.TestCase):
         self.assertEqual((rect.uid, rect.available), ("1", True))
 
     def test_deletion_for_inactive_bid_notifies_peers_but_suspends_nothing(self):
-        from ost_visualizer.application.events.app_events import AppEvents
-        from ost_visualizer.infrastructure.events.event_bus import EventBus
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            AnnotationHistoryTarget,
-        )
 
         events = EventBus()
         published = []
@@ -750,9 +755,6 @@ class AnnotationDeletionScopeTests(unittest.TestCase):
         )
 
     def test_cleared_history_cannot_be_rebound_by_late_annotation_restore(self):
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            AnnotationHistoryTarget,
-        )
 
         bid = BidRef("one.mdb", "7")
         history = UndoRedoService()

@@ -2,10 +2,16 @@ from __future__ import annotations
 
 import os
 import time
-from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 from tests.paths import REPO_ROOT
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+_LAST_REPLACE_ATTEMPT = 39
+
 
 SQL_SERVER_ROOT = REPO_ROOT / "sql_server"
 
@@ -56,7 +62,7 @@ def windows_safe_replace() -> patch:
             try:
                 return real_replace(source, target, *args, **kwargs)
             except PermissionError:
-                if os.name != "nt" or attempt == 39:
+                if os.name != "nt" or attempt == _LAST_REPLACE_ATTEMPT:
                     raise
                 time.sleep(0.05)
         return None

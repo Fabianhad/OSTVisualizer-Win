@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from ..dtos.collaboration_dtos import HydratedDatabaseChangeBatch
+if TYPE_CHECKING:
+    from ..dtos.collaboration_dtos import HydratedDatabaseChangeBatch
 
 
 class IRemoteChangeReader(Protocol):

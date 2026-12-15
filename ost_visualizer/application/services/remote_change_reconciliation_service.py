@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
-from ...domain.entities.bid import Bid
 from ...domain.entities.identity_refs import BidRef
 from ...domain.entities.takeoff import (
     Takeoff,
     find_takeoff_parent_cycle_uids,
     find_takeoff_parent_page_mismatches,
 )
-from ...domain.services.project_data_service import ProjectDataService
 from ...shared.texts import (
     REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
 )
@@ -32,12 +31,98 @@ from ..dtos.collaboration_resource_catalog import (
     CollaborationResourceType,
     parse_annotation_resource_id,
 )
-from ..dtos.remote_projection_dtos import RemoteProjectionBarrier
 from ..events.app_events import AppEvents
 from ..layer_change_impact import layer_rename_preserves_rendering
-from .conflict_resolution_service import ConflictResolutionService
-from .database_concurrency_token_service import DatabaseConcurrencyTokenService
-from .local_draft_registry import LocalDraftRegistry
+
+if TYPE_CHECKING:
+    from ...domain.entities.bid import Bid
+    from ...domain.services.project_data_service import ProjectDataService
+    from ..dtos.remote_projection_dtos import RemoteProjectionBarrier
+    from .conflict_resolution_service import ConflictResolutionService
+    from .database_concurrency_token_service import DatabaseConcurrencyTokenService
+    from .local_draft_registry import LocalDraftRegistry
+
+
+def _master_data_complete(hydrated, database_resource_types) -> bool:
+    required_master_data = {
+        CollaborationResourceType.JOB_STATUS.value: hydrated.job_statuses,
+        CollaborationResourceType.JOB_STATUSES_COLLECTION.value: hydrated.job_statuses,
+        CollaborationResourceType.EMPLOYEE.value: hydrated.employees,
+        CollaborationResourceType.EMPLOYEES_COLLECTION.value: hydrated.employees,
+        CollaborationResourceType.PAY_CLASS.value: hydrated.pay_classes,
+        CollaborationResourceType.PAY_CLASSES_COLLECTION.value: hydrated.pay_classes,
+    }
+    if any(
+        required_master_data[resource_type] is None
+        for resource_type in database_resource_types.intersection(required_master_data)
+    ):
+        return False
+    if (
+        database_resource_types.intersection(
+            {
+                CollaborationResourceType.JOB_STATUS.value,
+                CollaborationResourceType.JOB_STATUSES_COLLECTION.value,
+            }
+        )
+        and hydrated.used_job_status_uids is None
+    ):
+        return False
+    return not (
+        database_resource_types.intersection(
+            {
+                CollaborationResourceType.EMPLOYEE.value,
+                CollaborationResourceType.EMPLOYEES_COLLECTION.value,
+            }
+        )
+        and hydrated.used_employee_uids is None
+    )
+
+
+def _database_changes_complete(hydrated, database_changes) -> bool:
+    database_resource_types = {
+        change.resource.resource_type for change in database_changes
+    }
+    cover_sheet_bids = {
+        change.resource.bid_uid
+        for change in database_changes
+        if change.resource.resource_type == CollaborationResourceType.COVER_SHEET.value
+        and change.resource.bid_uid is not None
+    }
+    delete_content_bids = {
+        change.resource.bid_uid
+        for change in database_changes
+        if change.resource.bid_uid is not None
+        and (
+            change.resource.resource_type == CollaborationResourceType.COVER_SHEET.value
+            or change.resource.resource_type
+            in {
+                CollaborationResourceType.PAGE.value,
+                CollaborationResourceType.PAGES_COLLECTION.value,
+            }
+        )
+    }
+    if any(bid_uid not in hydrated.cover_sheet_by_bid for bid_uid in cover_sheet_bids):
+        return False
+    if any(
+        bid_uid not in hydrated.page_delete_content_uids_by_bid
+        for bid_uid in delete_content_bids
+    ):
+        return False
+    if (
+        database_resource_types.intersection(HIERARCHY_RESOURCE_TYPES)
+        and hydrated.settings_defaults is None
+    ):
+        return False
+    if (
+        CollaborationResourceType.DEFAULT_LAYERS_COLLECTION.value
+        in database_resource_types
+        and hydrated.default_layers is None
+    ):
+        return False
+    return not (
+        database_resource_types.intersection(MASTER_DATA_RESOURCE_TYPES)
+        and not _master_data_complete(hydrated, database_resource_types)
+    )
 
 
 class RemoteChangeReconciliationService:
@@ -570,86 +655,8 @@ class RemoteChangeReconciliationService:
 
     def _is_complete_for_active_bid(self, hydrated, active_ref) -> bool:
         database_changes = tuple(hydrated.batch.changes)
-        database_resource_types = {
-            change.resource.resource_type for change in database_changes
-        }
-        cover_sheet_bids = {
-            change.resource.bid_uid
-            for change in database_changes
-            if change.resource.resource_type
-            == CollaborationResourceType.COVER_SHEET.value
-            and change.resource.bid_uid is not None
-        }
-        delete_content_bids = {
-            change.resource.bid_uid
-            for change in database_changes
-            if change.resource.bid_uid is not None
-            and (
-                change.resource.resource_type
-                == CollaborationResourceType.COVER_SHEET.value
-                or change.resource.resource_type
-                in {
-                    CollaborationResourceType.PAGE.value,
-                    CollaborationResourceType.PAGES_COLLECTION.value,
-                }
-            )
-        }
-        if any(
-            bid_uid not in hydrated.cover_sheet_by_bid for bid_uid in cover_sheet_bids
-        ):
+        if not _database_changes_complete(hydrated, database_changes):
             return False
-        if any(
-            bid_uid not in hydrated.page_delete_content_uids_by_bid
-            for bid_uid in delete_content_bids
-        ):
-            return False
-        if (
-            database_resource_types.intersection(HIERARCHY_RESOURCE_TYPES)
-            and hydrated.settings_defaults is None
-        ):
-            return False
-        if (
-            CollaborationResourceType.DEFAULT_LAYERS_COLLECTION.value
-            in database_resource_types
-            and hydrated.default_layers is None
-        ):
-            return False
-        if database_resource_types.intersection(MASTER_DATA_RESOURCE_TYPES):
-            required_master_data = {
-                CollaborationResourceType.JOB_STATUS.value: hydrated.job_statuses,
-                CollaborationResourceType.JOB_STATUSES_COLLECTION.value: hydrated.job_statuses,
-                CollaborationResourceType.EMPLOYEE.value: hydrated.employees,
-                CollaborationResourceType.EMPLOYEES_COLLECTION.value: hydrated.employees,
-                CollaborationResourceType.PAY_CLASS.value: hydrated.pay_classes,
-                CollaborationResourceType.PAY_CLASSES_COLLECTION.value: hydrated.pay_classes,
-            }
-            if any(
-                required_master_data[resource_type] is None
-                for resource_type in database_resource_types.intersection(
-                    required_master_data
-                )
-            ):
-                return False
-            if (
-                database_resource_types.intersection(
-                    {
-                        CollaborationResourceType.JOB_STATUS.value,
-                        CollaborationResourceType.JOB_STATUSES_COLLECTION.value,
-                    }
-                )
-                and hydrated.used_job_status_uids is None
-            ):
-                return False
-            if (
-                database_resource_types.intersection(
-                    {
-                        CollaborationResourceType.EMPLOYEE.value,
-                        CollaborationResourceType.EMPLOYEES_COLLECTION.value,
-                    }
-                )
-                and hydrated.used_employee_uids is None
-            ):
-                return False
         if active_ref is None or active_ref.file_path != hydrated.batch.database_id:
             return True
         bid_uid = int(active_ref.bid_uid)
@@ -670,38 +677,38 @@ class RemoteChangeReconciliationService:
         ):
             return False
         if resource_types.intersection(BID_CONTENT_FAMILY_BY_RESOURCE_TYPE):
-            if bid_uid not in hydrated.bid_data_by_bid:
-                return False
-            bid_data = hydrated.bid_data_by_bid[bid_uid]
-            if any(
-                not isinstance(takeoff, Takeoff) for takeoff in bid_data.bid_takeoffs
-            ):
-                return False
-            takeoff_uids = [takeoff.uid for takeoff in bid_data.bid_takeoffs]
-            if any(
-                not takeoff.has_valid_contract() for takeoff in bid_data.bid_takeoffs
-            ) or len(set(takeoff_uids)) != len(takeoff_uids):
-                return False
-            known_takeoffs = set(takeoff_uids)
-            known_pages = set(bid_data.pages)
-            available_conditions = hydrated.conditions_by_bid.get(bid_uid)
-            if available_conditions is None:
-                available_conditions = self._project_data.get_bid_conditions()
-            known_conditions = set(available_conditions)
-            parent_uid_by_takeoff_uid = {}
-            for takeoff in bid_data.bid_takeoffs:
-                if takeoff.page_uid not in known_pages:
-                    return False
-                if takeoff.condition_uid not in known_conditions:
-                    return False
-                if takeoff.is_hole and takeoff.parent_uid not in known_takeoffs:
-                    return False
-                parent_uid_by_takeoff_uid[takeoff.uid] = takeoff.parent_uid
-            if find_takeoff_parent_cycle_uids(parent_uid_by_takeoff_uid):
-                return False
-            if find_takeoff_parent_page_mismatches(
-                parent_uid_by_takeoff_uid,
-                {t.uid: t.page_uid for t in bid_data.bid_takeoffs},
-            ):
-                return False
+            return self._bid_content_complete(hydrated, bid_uid)
         return True
+
+    def _bid_content_complete(self, hydrated, bid_uid) -> bool:
+        if bid_uid not in hydrated.bid_data_by_bid:
+            return False
+        bid_data = hydrated.bid_data_by_bid[bid_uid]
+        if any(not isinstance(takeoff, Takeoff) for takeoff in bid_data.bid_takeoffs):
+            return False
+        takeoff_uids = [takeoff.uid for takeoff in bid_data.bid_takeoffs]
+        if any(
+            not takeoff.has_valid_contract() for takeoff in bid_data.bid_takeoffs
+        ) or len(set(takeoff_uids)) != len(takeoff_uids):
+            return False
+        known_takeoffs = set(takeoff_uids)
+        known_pages = set(bid_data.pages)
+        available_conditions = hydrated.conditions_by_bid.get(bid_uid)
+        if available_conditions is None:
+            available_conditions = self._project_data.get_bid_conditions()
+        known_conditions = set(available_conditions)
+        parent_uid_by_takeoff_uid = {}
+        for takeoff in bid_data.bid_takeoffs:
+            if takeoff.page_uid not in known_pages:
+                return False
+            if takeoff.condition_uid not in known_conditions:
+                return False
+            if takeoff.is_hole and takeoff.parent_uid not in known_takeoffs:
+                return False
+            parent_uid_by_takeoff_uid[takeoff.uid] = takeoff.parent_uid
+        if find_takeoff_parent_cycle_uids(parent_uid_by_takeoff_uid):
+            return False
+        return not find_takeoff_parent_page_mismatches(
+            parent_uid_by_takeoff_uid,
+            {t.uid: t.page_uid for t in bid_data.bid_takeoffs},
+        )

@@ -396,7 +396,6 @@ class WorkspaceAnnotationStyleKeyTests(unittest.TestCase):
     def test_a_style_object_under_a_late_sorting_key_keeps_its_full_style_on_write(
         self,
     ):
-        from ost_visualizer.domain.entities.annotation_style import AnnotationStyle
 
         state = TakeoffWorkspaceState(
             annotation_styles={

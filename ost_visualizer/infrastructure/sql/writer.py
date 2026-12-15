@@ -5,10 +5,9 @@ import itertools
 import json
 import logging
 import threading
-from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 import pyodbc
 
@@ -33,15 +32,7 @@ from ...application.dtos.collaboration_resource_catalog import (
     coalesced_resource_type,
     resource_definition,
 )
-from ...application.interfaces.i_credential_store import ICredentialStore
-from ...application.interfaces.i_database_descriptor_registry import (
-    IDatabaseDescriptorRegistry,
-)
 from ...application.interfaces.i_database_mutation_executor import IMutationRecorder
-from ...application.interfaces.i_database_session_registry import (
-    IDatabaseSessionRegistry,
-)
-from ...domain.dtos.raw_bid_data_dto import RawBidData
 from ...shared.texts import (
     WRITER_LOG_THE_SQL_SESSION_CONTEXT_COULD_NOT,
     WRITER_LOG_THE_SQL_TRANSACTION_COULD_NOT_BE,
@@ -95,7 +86,6 @@ from ..database.master_data_identity import (
     require_unique_master_data_uids,
     resolve_master_data_candidate,
 )
-from ..database.schema_inspector_contract import IDatabaseSchemaInspector
 from ..database.settings_cardinality import (
     fetch_optional_global_settings_row,
     normalize_next_bid_number,
@@ -123,6 +113,24 @@ from .errors import (
 from .schema_definition import SQL_SCHEMA_V1
 from .schema_lock import acquire_resource_transaction_locks
 from .write_schema import CurrentSqlWriteSchema
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator, Sequence
+
+    from ...application.interfaces.i_credential_store import ICredentialStore
+    from ...application.interfaces.i_database_descriptor_registry import (
+        IDatabaseDescriptorRegistry,
+    )
+    from ...application.interfaces.i_database_session_registry import (
+        IDatabaseSessionRegistry,
+    )
+    from ...domain.dtos.raw_bid_data_dto import RawBidData
+    from ..database.schema_inspector_contract import IDatabaseSchemaInspector
+
+_STATUS_RELATIONSHIP_GRAPH_CHANGED = 2
+_STATUS_ANNOTATIONS_CHANGED = 3
+_MAX_COALESCED_RECORDS = 450
+
 
 T = TypeVar("T")
 _IMPORT_GRAPH_TABLES = frozenset({"Bids", *BID_TABLES_WRITE_ORDER, *PAGE_SECTIONS})
@@ -153,6 +161,13 @@ class _DeferredIdentity(int):
 
     def __str__(self) -> str:
         return str(self.resolved)
+
+
+def _require_recorded_mutation(state: _SqlMutationState) -> None:
+    if state.operation_error is not None:
+        raise state.operation_error
+    if not state.records:
+        raise RuntimeError(WRITER_MESSAGE_THE_SQL_MUTATION_DID_NOT_RECORD)
 
 
 def _write_schema_refusal(detail: str) -> SqlInfrastructureError:
@@ -370,14 +385,14 @@ class SqlProjectWriter(MdbWriter):
                     None,
                     message=WRITER_MESSAGE_A_TAKEOFF_CHANGED_OR_WAS_DELETED,
                 )
-            if status == 2:
+            if status == _STATUS_RELATIONSHIP_GRAPH_CHANGED:
                 raise _OptimisticConflict(
                     takeoffs_resource,
                     None,
                     None,
                     message=WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
                 )
-            if status == 3:
+            if status == _STATUS_ANNOTATIONS_CHANGED:
                 raise _OptimisticConflict(
                     ResourceRef(
                         CollaborationResourceType.ANNOTATIONS_COLLECTION.value,
@@ -556,10 +571,7 @@ class SqlProjectWriter(MdbWriter):
                     value = operation(state)
                 finally:
                     self._active_mutation.reset(token)
-                if state.operation_error is not None:
-                    raise state.operation_error
-                if not state.records:
-                    raise RuntimeError(WRITER_MESSAGE_THE_SQL_MUTATION_DID_NOT_RECORD)
+                _require_recorded_mutation(state)
                 versions = self._finish_mutation(state, value)
                 commit_attempted = True
                 try:
@@ -1095,7 +1107,7 @@ class SqlProjectWriter(MdbWriter):
     @classmethod
     def _coalesce_records(cls, records: Sequence[_RecordedMutation]):
         coalesced = cls._deduplicate_records(records)
-        if len(coalesced) <= 450:
+        if len(coalesced) <= _MAX_COALESCED_RECORDS:
             return coalesced
         families = {}
         for record in coalesced:
@@ -1116,7 +1128,7 @@ class SqlProjectWriter(MdbWriter):
             families[key]
             for key in sorted(families, key=lambda item: (item[0], str(item[1])))
         )
-        if len(family_records) <= 450:
+        if len(family_records) <= _MAX_COALESCED_RECORDS:
             return family_records
         return tuple(
             _RecordedMutation(

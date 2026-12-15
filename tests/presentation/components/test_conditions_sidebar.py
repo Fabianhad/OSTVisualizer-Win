@@ -1,5 +1,9 @@
+import json
 import os
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -1128,8 +1132,12 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         sidebar.tree.itemAt = lambda _position: target
         accepted = []
         ignored = []
+
+        def position():
+            return QtCore.QPointF()
+
         event = SimpleNamespace(
-            position=lambda: QtCore.QPointF(),
+            position=position,
             acceptProposedAction=lambda: accepted.append(True),
             ignore=lambda: ignored.append(True),
         )
@@ -1158,8 +1166,12 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
             accepted = []
             ignored = []
             sidebar.tree.itemAt = lambda _position: target
+
+            def position():
+                return QtCore.QPointF()
+
             event = SimpleNamespace(
-                position=lambda: QtCore.QPointF(),
+                position=position,
                 acceptProposedAction=lambda: accepted.append(True),
                 ignore=lambda: ignored.append(True),
             )
@@ -2180,10 +2192,6 @@ class ConditionsSidebarRevealGeometryTests(unittest.TestCase):
         self.assertEqual(report["clipped"], [])
 
     def test_no_revealed_row_is_clipped_across_the_band_at_125_and_150_percent(self):
-        import json
-        import subprocess
-        import sys
-        from pathlib import Path
 
         root = Path(__file__).resolve().parents[3]
         script = (

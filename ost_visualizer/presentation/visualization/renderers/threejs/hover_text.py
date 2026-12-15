@@ -1,12 +1,18 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from .....domain.services.elevation import (
     format_structural_elevation,
     strip_elevation_suffix,
 )
 from ....texts import HOVER_TEXT_LABEL_ELEVATION_RANGE
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+_TRIANGLE_VERTEX_COUNT = 3
+
 
 _UPWARD = 0.01
 
@@ -19,7 +25,7 @@ def hover_name(name: str) -> str:
 def hover_elevations(
     vertices: Sequence[Sequence[float]], faces: Sequence[Sequence[int]]
 ) -> tuple[str, str] | None:
-    triangles = [face[:3] for face in faces if len(face) >= 3]
+    triangles = [face[:3] for face in faces if len(face) >= _TRIANGLE_VERTEX_COUNT]
     if not vertices or not triangles:
         return None
     heights = [float(v[2]) for v in vertices]

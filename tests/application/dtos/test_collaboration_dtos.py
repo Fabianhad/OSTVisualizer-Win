@@ -7,7 +7,12 @@ import unittest
 from dataclasses import replace
 from decimal import Decimal
 
-from ost_visualizer.application.dtos import collaboration_dtos
+from PySide6.QtCore import QDate
+
+from ost_visualizer.application.dtos import (
+    collaboration_dtos,
+    collaboration_dtos as module,
+)
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     CollaborationMutationType,
@@ -53,6 +58,11 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.infrastructure.mdb.components.import_operations import (
+    ImportOperationsMixin,
+)
+from ost_visualizer.infrastructure.parsers.ost_serializer import serialize_value
+from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
 )
@@ -1159,7 +1169,9 @@ class OutcomeContractTests(unittest.TestCase):
                     self.assertEqual(request.mutation_type, member.value)
 
     def test_database_request_rejects_a_foreign_enum_member_as_mutation_type(self):
-        class _Foreign(str, enum.Enum):
+        _Foreign = enum.Enum("_Foreign", {"SAME_VALUE": "plan_geometry"}, type=str)
+
+        class _ForeignStrEnum(enum.StrEnum):
             SAME_VALUE = "plan_geometry"
 
         kwargs = {
@@ -1168,7 +1180,13 @@ class OutcomeContractTests(unittest.TestCase):
             "operation_id": OPERATION_ID,
             "request_hash": "c" * 64,
         }
-        for bad in (_Foreign.SAME_VALUE, ChangeOperation.CREATE, "Plan_Geometry", ""):
+        for bad in (
+            _Foreign.SAME_VALUE,
+            _ForeignStrEnum.SAME_VALUE,
+            ChangeOperation.CREATE,
+            "Plan_Geometry",
+            "",
+        ):
             with (
                 self.subTest(bad=bad),
                 self.assertRaisesRegex(ValueError, "canonical"),
@@ -1655,7 +1673,6 @@ class MutationRejectionReasonContractTests(unittest.TestCase):
 
 class CollaborationVocabularyTests(unittest.TestCase):
     def test_every_wire_enum_has_exactly_these_member_values(self):
-        from ost_visualizer.application.dtos import collaboration_dtos as module
 
         expected = {
             "ChangeOperation": [
@@ -1810,9 +1827,6 @@ class CanonicalMutationHashTests(unittest.TestCase):
 
 class SessionIdentityComparisonTests(unittest.TestCase):
     def test_session_ids_compare_as_uuids_and_anything_unusable_never_matches(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            session_identities_equal,
-        )
 
         text = "12345678-1234-5678-1234-567812345678"
         self.assertIs(session_identities_equal(text, text), True)
@@ -1955,12 +1969,6 @@ class PayloadValidationMessageTests(unittest.TestCase):
             )
 
     def test_plan_item_paste_payload_states_each_alignment_and_identity_rule(self):
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
-        from ost_visualizer.application.dtos.insert_takeoff_spec_dto import (
-            InsertTakeoffSpec,
-        )
 
         def takeoff(parent=None):
             return InsertTakeoffSpec("c", "p", "0", [1.0, 2.0], parent_uid=parent)
@@ -2107,17 +2115,6 @@ class NonJsonNativePayloadValueTests(unittest.TestCase):
     BID_DATE = datetime.datetime(2026, 11, 20, 8, 30, 0)
 
     def test_cover_sheet_values_round_trip_through_the_readers_other_clients_use(self):
-        from PySide6.QtCore import QDate
-
-        from ost_visualizer.infrastructure.mdb.components.import_operations import (
-            ImportOperationsMixin,
-        )
-        from ost_visualizer.infrastructure.parsers.ost_serializer import (
-            serialize_value,
-        )
-        from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
-            CoverSheetDialog,
-        )
 
         values = {
             "bid_date": self.BID_DATE,

@@ -179,7 +179,7 @@ class VisualizationService:
                 [], {}
             )
         except Exception as exc:
-            logger.exception("Empty mesh scene conversion error: %s", exc)
+            logger.error("Empty mesh scene conversion error: %s", exc, exc_info=True)
             self._on_scene_ready([], identity.generation, scene_failed=True)
             return
         self._on_scene_ready(geometries, identity.generation, False)
@@ -226,7 +226,7 @@ class VisualizationService:
                     continue
                 self._scene_notifier.notify_scene_ready(geometries, gen_id, False)
             except Exception as exc:
-                logger.exception("Mesh generation error: %s", exc)
+                logger.error("Mesh generation error: %s", exc, exc_info=True)
                 if self._is_current_mesh_generation(gen_id):
                     self._scene_notifier.notify_scene_ready(
                         [],

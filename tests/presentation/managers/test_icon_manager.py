@@ -23,6 +23,8 @@ from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )
 
+_OPAQUE_ALPHA = 255
+
 
 class IconManagerPreferenceTests(unittest.TestCase):
     @classmethod
@@ -155,7 +157,7 @@ class IconManagerPreferenceTests(unittest.TestCase):
                     image.pixelColor(x, y).name()
                     for x in range(image.width())
                     for y in range(image.height())
-                    if image.pixelColor(x, y).alpha() == 255
+                    if image.pixelColor(x, y).alpha() == _OPAQUE_ALPHA
                 }
                 self.assertEqual(solid, {text_color})
 

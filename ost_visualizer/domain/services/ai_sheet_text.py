@@ -4,6 +4,9 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+_MIN_PAGES_FOR_LOCATION_VOTE = 3
+
+
 Box = tuple[float, float, float, float]
 TITLE_BLOCK_X = 0.70
 TITLE_BLOCK_Y = 0.80
@@ -29,7 +32,7 @@ _SHEET = re.compile(
 _LABEL = r"(?:SHEET|DRAWING|DWG)(?:\s*(?:NO\.?|NUMBER|NUM\.?|#))?\s*:?"
 _LABEL_ONLY = re.compile(rf"^{_LABEL}$")
 _LABEL_WITH_NUMBER = re.compile(rf"^{_LABEL}\s*(\S.*)$")
-_QUOTES = str.maketrans({"”": '"', "″": '"', "’": "'", "′": "'"})
+_QUOTES = str.maketrans({"”": '"', "″": '"', "\u2019": "'", "\u2032": "'"})
 _FRACTION = r"(?:(\d+)(?:\s+|\s*-\s*))?(\d+)\s*/\s*(\d+)|(\d+(?:\.\d+)?)"
 _INCH = r"\s*(?:\"|''|IN\.?)"
 _FOOT = r"\s*(?:'|FT\.?)"
@@ -229,7 +232,7 @@ def consistent_sheet_numbers(
         candidates[0] if candidates else None for _w, _h, candidates in pages
     ]
     with_number = [index for index, candidate in enumerate(chosen) if candidate]
-    if len(pages) < 3 or not with_number:
+    if len(pages) < _MIN_PAGES_FOR_LOCATION_VOTE or not with_number:
         return chosen
     cells = Counter(
         tuple(

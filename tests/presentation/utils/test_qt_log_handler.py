@@ -1,4 +1,6 @@
+import traceback
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import call, patch
 
@@ -188,8 +190,6 @@ class EmptyImagePainterBurstTests(unittest.TestCase):
         self.assertIn("no application frame", record.getMessage())
 
     def test_the_warning_names_the_innermost_application_frame(self):
-        import traceback
-        from pathlib import Path
 
         package = Path(qt_log_handler.__file__).resolve().parents[2]
         app_frame = traceback.FrameSummary(

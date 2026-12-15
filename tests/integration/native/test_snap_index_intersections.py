@@ -16,6 +16,9 @@ from tests.integration.native.test_snap_index_grid import (
     _reference_query,
 )
 
+_DEGENERATE_LENGTH_SQ = 1e-12
+
+
 _TINY_SEGMENT_DIVISOR = 20.0
 _MAX_INTERSECTION_PAIRS = 32768
 _MIN_CROSSING_SINE = 1e-3
@@ -47,7 +50,7 @@ def _reference_intersection(segments, x, y, radius):
     for index, segment in enumerate(stored):
         x1, y1, x2, y2 = segment
         length_sq = (x2 - x1) ** 2 + (y2 - y1) ** 2
-        if length_sq <= 1e-12 or length_sq < minimum_sq:
+        if length_sq <= _DEGENERATE_LENGTH_SQ or length_sq < minimum_sq:
             continue
         distance_sq = _segment_distance_sq(segment, x, y)
         if distance_sq <= radius_sq:

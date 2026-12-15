@@ -8,13 +8,24 @@ import os
 import re
 import stat
 import uuid
-from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import pyodbc
+
+from .console import echo
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+_PRIVATE_FILE_MODE = 0o600
+_PRIVATE_DIRECTORY_MODE = 0o700
+_IPV4_VERSION = 4
+_IPV4_HOST_PREFIX_LENGTH = 32
+_MAX_TCP_PORT = 65535
+
 
 # Administration commands are short-lived. Disabling pooling guarantees that a
 # closed context also closes its SQL session before guarded cleanup continues.
@@ -322,7 +333,10 @@ def require_private_file(path: Path, *, label: str = "credential file") -> None:
         metadata = path.stat()
     except OSError as exc:
         raise RuntimeError(f"Required {label} is missing: {path.name}") from exc
-    if not stat.S_ISREG(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) != 0o600:
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or stat.S_IMODE(metadata.st_mode) != _PRIVATE_FILE_MODE
+    ):
         raise RuntimeError(f"The {label} permissions must be 0600: {path.name}")
     if metadata.st_uid != 0:
         raise RuntimeError(f"The {label} must be owned by root: {path.name}")
@@ -336,7 +350,10 @@ def require_private_directory(path: Path, *, label: str) -> None:
         metadata = path.stat()
     except OSError as exc:
         raise RuntimeError(f"Required {label} is missing: {path.name}") from exc
-    if not stat.S_ISDIR(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) != 0o700:
+    if (
+        not stat.S_ISDIR(metadata.st_mode)
+        or stat.S_IMODE(metadata.st_mode) != _PRIVATE_DIRECTORY_MODE
+    ):
         raise RuntimeError(f"The {label} permissions must be 0700: {path.name}")
     if metadata.st_uid != 0:
         raise RuntimeError(f"The {label} must be owned by root: {path.name}")
@@ -423,12 +440,14 @@ def load_environment() -> dict[str, str]:
             "The private deployment contains an invalid UUID, address, or subnet."
         ) from exc
     if (
-        public_bind_address.version != 4
+        public_bind_address.version != _IPV4_VERSION
         or not public_bind_address.is_global
         or not allowed_sources
         or len(set(allowed_sources)) != len(allowed_sources)
         or any(
-            source.version != 4 or source.prefixlen != 32 or not source.is_global
+            source.version != _IPV4_VERSION
+            or source.prefixlen != _IPV4_HOST_PREFIX_LENGTH
+            or not source.is_global
             for source in allowed_sources
         )
     ):
@@ -492,7 +511,10 @@ def _require_private_root() -> None:
         metadata = root.stat()
     except OSError as exc:
         raise RuntimeError(f"Required private state root is missing: {root}") from exc
-    if not stat.S_ISDIR(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) != 0o700:
+    if (
+        not stat.S_ISDIR(metadata.st_mode)
+        or stat.S_IMODE(metadata.st_mode) != _PRIVATE_DIRECTORY_MODE
+    ):
         raise RuntimeError(
             f"The private state root must be a mode-0700 directory: {root}"
         )
@@ -519,7 +541,7 @@ def _port(values: dict[str, str], key: str) -> int:
         value = int(values[key])
     except (KeyError, ValueError) as exc:
         raise RuntimeError(f"The configured port {key} is invalid.") from exc
-    if not 1 <= value <= 65535:
+    if not 1 <= value <= _MAX_TCP_PORT:
         raise RuntimeError(f"The configured port {key} is invalid.")
     return value
 
@@ -541,7 +563,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "get":
             if args.key is None:
                 parser.error("A configuration key is required.")
-            print(config_value(args.key), end="")
+            echo(config_value(args.key), end="")
         elif args.key is not None:
             parser.error("The validate command does not accept a key.")
         else:

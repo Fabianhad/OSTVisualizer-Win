@@ -10,6 +10,7 @@ from ost_visualizer.infrastructure.windows.file_associations import (
     FileAssociationRegistrar,
     FileAssociationRegistryError,
 )
+from tools.console import echo
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -52,12 +53,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.unregister:
             registrar.unregister()
-            print("Removed OST Visualizer file associations.")
+            echo("Removed OST Visualizer file associations.")
         else:
             registrar.register()
-            print(f"Registered OST Visualizer file associations for {executable}.")
+            echo(f"Registered OST Visualizer file associations for {executable}.")
     except (FileAssociationRegistryError, OSError) as exc:
-        print(f"File association registration failed: {exc}", file=sys.stderr)
+        echo(f"File association registration failed: {exc}", file=sys.stderr)
         return 1
     return 0
 

@@ -204,7 +204,7 @@ class AppControllerLifecycleTests(unittest.TestCase):
         hook_calls = []
         container = ServiceContainer()
         container.register_instance("retained", object())
-        container.register_singleton("lazy_retained", lambda: object())
+        container.register_singleton("lazy_retained", object)
         controller = AppController(
             container=container,
             event_bus=event_bus,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from ...shared.texts import SCHEMA_VALIDATOR_MESSAGE_SCHEMA_MISMATCH
 from ..database.schema_model import DatabaseSchemaModel, sql_server_type_for_access
@@ -14,7 +15,9 @@ from .schema_definition import (
     SqlSchemaDefinition,
     SqlTableDefinition,
 )
-from .schema_inspector import SqlColumnInventory, SqlSchemaInventory
+
+if TYPE_CHECKING:
+    from .schema_inspector import SqlColumnInventory, SqlSchemaInventory
 
 
 @dataclass(frozen=True)

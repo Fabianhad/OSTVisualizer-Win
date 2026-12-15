@@ -34,6 +34,12 @@ from tests.integration.rendering.pdf_geometry_support import (
     _UomService,
 )
 
+_INK_THRESHOLD = 128
+_BASE_RED_MIN = 200
+_BASE_BLUE_MAX = 150
+_MISALIGNED_DISTANCE = 2.0
+
+
 _WIDTH = 400.0
 _HEIGHT = 300.0
 _SCALE = 2.0
@@ -90,7 +96,7 @@ class _Pixels:
                 if (
                     0 <= px < self.width
                     and 0 <= py < self.height
-                    and self._pixel(px, py)[channel] < 128
+                    and self._pixel(px, py)[channel] < _INK_THRESHOLD
                 ):
                     total_x += px + 0.5
                     total_y += py + 0.5
@@ -207,7 +213,7 @@ class OverlayAlignmentAgreementTests(unittest.TestCase):
         for py in range(int(cy * _SCALE) - radius, int(cy * _SCALE) + radius):
             for px in range(int(cx * _SCALE) - radius, int(cx * _SCALE) + radius):
                 red, _green, blue = pixels._pixel(px, py)
-                if red > 200 and blue < 150:
+                if red > _BASE_RED_MIN and blue < _BASE_BLUE_MAX:
                     count += 1
         return count
 
@@ -216,7 +222,9 @@ class OverlayAlignmentAgreementTests(unittest.TestCase):
         for mark in _MARKS:
             with self.subTest(mark=mark):
                 shown = pixels.ink_centroid(mark, channel=0)
-                self.assertTrue(shown is None or math.dist(shown, mark) > 2.0)
+                self.assertTrue(
+                    shown is None or math.dist(shown, mark) > _MISALIGNED_DISTANCE
+                )
                 self.assertGreater(self._visible_base_ink(pixels, mark), 40)
 
     def test_composite_and_export_put_each_aligned_overlay_mark_on_its_drawing_mark(

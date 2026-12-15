@@ -45,10 +45,14 @@ def tower_crane_kit_parts(kit: Mapping) -> tuple[str, ...]:
     return tuple(dict.fromkeys(names))
 
 
+def _require_binary_gltf(data: bytes) -> None:
+    if data[:4] != b"glTF":
+        raise ValueError("not a binary glTF file")
+
+
 def tower_crane_kit_metadata(data: bytes) -> dict:
     try:
-        if data[:4] != b"glTF":
-            raise ValueError("not a binary glTF file")
+        _require_binary_gltf(data)
         json_length = struct.unpack_from("<I", data, 12)[0]
         document = json.loads(data[20 : 20 + json_length])
         kit = document["asset"]["extras"]["kit"]

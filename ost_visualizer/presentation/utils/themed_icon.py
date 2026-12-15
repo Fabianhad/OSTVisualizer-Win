@@ -90,7 +90,8 @@ def _assign_icon(
     target: ThemedIconTarget, icon: QtGui.QIcon, column: int | None
 ) -> None:
     if isinstance(target, QtWidgets.QTreeWidgetItem):
-        assert column is not None
+        if column is None:
+            raise AssertionError
         tree = target.treeWidget()
         if tree is None:
             target.setIcon(column, icon)

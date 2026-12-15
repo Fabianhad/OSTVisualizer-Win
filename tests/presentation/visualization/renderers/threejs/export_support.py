@@ -227,7 +227,8 @@ def _build_pages_without_takeoffs(pages, page_floor_elevations=None):
         include_elevation_callouts=False,
         page_floor_elevations=page_floor_elevations or {},
     )
-    assert callouts == []
+    if callouts != []:
+        raise AssertionError
     return page_entries, pdf_documents, takeoffs_2d
 
 

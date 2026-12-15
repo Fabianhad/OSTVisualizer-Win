@@ -1,3 +1,4 @@
+import importlib
 import os
 import unittest
 from unittest.mock import Mock, patch
@@ -21,6 +22,7 @@ from ost_visualizer.presentation.components.page_combo import (
     SinglePageComboBox,
 )
 from ost_visualizer.presentation.utils import theme
+from ost_visualizer.presentation.windows.view_window import ViewWindow
 
 _DISABLED = {"dark": "#445566", "light": "#998877", "system": "#336699"}
 
@@ -158,10 +160,9 @@ class ThemeSwitchKeepsSelectionTests(unittest.TestCase):
                 self.assertEqual(self._folder_color(combo), disabled)
 
     def test_a_detached_window_keeps_its_page(self):
-        from ost_visualizer.presentation.windows.view_window import ViewWindow
-        from tests.presentation.windows.components.test_window import (
-            _DetachedPageViewManagerLifecycleFixture,
-        )
+        _DetachedPageViewManagerLifecycleFixture = importlib.import_module(
+            "tests.presentation.windows.components.test_window"
+        )._DetachedPageViewManagerLifecycleFixture
 
         maker = _DetachedPageViewManagerLifecycleFixture()
         window = maker._make_toolbar_window(ViewWindow)

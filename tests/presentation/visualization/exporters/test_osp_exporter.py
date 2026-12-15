@@ -1,3 +1,4 @@
+import importlib
 import os
 import tempfile
 import unittest
@@ -16,6 +17,11 @@ from ost_visualizer.presentation.visualization.exporters import osp_exporter
 from ost_visualizer.presentation.visualization.exporters.osp_exporter import OspExporter
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import hashlib
+import re
+import xml.etree.ElementTree as ET
+from dataclasses import FrozenInstanceError
+
 from ost_visualizer.presentation.texts import (
     OSP_EXPORTER_MESSAGE_CANNOT_EXPORT_OSP_BECAUSE_REFERENCED_DRAWING,
     OSP_EXPORTER_MESSAGE_CANNOT_EXPORT_OSP_BECAUSE_REFERENCED_DRAWING_AND_MORE,
@@ -392,7 +398,6 @@ class OspExporterProgressTests(unittest.TestCase):
         )
 
     def test_colliding_images_are_named_by_page_and_a_sixteen_character_digest(self):
-        import hashlib
 
         exporter = self._make_osp_exporter()
         member = exporter._collision_package_image_member_path(
@@ -426,9 +431,7 @@ class OspExporterProgressTests(unittest.TestCase):
         )
 
     def test_the_transfer_file_carries_the_version_a_fresh_guid_and_the_send_date(self):
-        import re
-        import xml.etree.ElementTree as ET
-        from datetime import datetime
+        datetime = importlib.import_module("datetime").datetime
 
         class FixedDatetime(datetime):
             @classmethod
@@ -455,7 +458,6 @@ class OspExporterProgressTests(unittest.TestCase):
         self.assertTrue(re.fullmatch(r"<XML_ROOT>\n<DPC [^>]*/>\n</XML_ROOT>", text))
 
     def test_every_transfer_file_gets_its_own_guid(self):
-        import xml.etree.ElementTree as ET
 
         exporter = self._make_osp_exporter()
         guids = set()
@@ -466,7 +468,6 @@ class OspExporterProgressTests(unittest.TestCase):
         self.assertEqual(len(guids), 3)
 
     def test_package_image_references_are_immutable(self):
-        from dataclasses import FrozenInstanceError
 
         reference = osp_exporter._PackageImageReference(
             {}, "ImagePath", "c", "s", "f", "1"
@@ -534,9 +535,11 @@ class OspExporterProgressTests(unittest.TestCase):
                         or True
                     )
                 )
-                exporter = self._make_osp_exporter(
-                    lambda uom_service: FakeOstExporter(uom_service)
-                )
+
+                def call_FakeOstExporter(uom_service):
+                    return FakeOstExporter(uom_service)
+
+                exporter = self._make_osp_exporter(call_FakeOstExporter)
                 result = exporter.export(
                     raw_data,
                     str(output),
@@ -838,7 +841,6 @@ class OspExporterProgressTests(unittest.TestCase):
         )
 
     def test_colliding_drawings_on_pages_without_a_uid_are_named_by_page(self):
-        import hashlib
 
         with tempfile.TemporaryDirectory() as tmp:
             first = Path(tmp) / "a" / "sheet.pdf"
@@ -927,10 +929,14 @@ class PresentationImportExportWorkflowTests(unittest.TestCase):
                         or True
                     )
                 )
+
+                def call_CapturingOstExporter(uom_service):
+                    return CapturingOstExporter(uom_service)
+
                 exporter = OspExporter(
                     SimpleNamespace(),
                     "1.0",
-                    lambda uom_service: CapturingOstExporter(uom_service),
+                    call_CapturingOstExporter,
                 )
                 result = exporter.export(raw_data, str(tmp_path / "out.osp"), "Bid")
             finally:

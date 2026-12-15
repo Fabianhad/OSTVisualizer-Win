@@ -26,12 +26,19 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.presentation.services.annotation_history import (
+    AnnotationHistoryBinding,
+)
 from ost_visualizer.presentation.services.selection_commands import (
     DeleteAnnotationsCommand,
     InsertAnnotationsCommand,
     InsertTakeoffsCommand,
     PasteAnnotationsCommand,
     PasteTakeoffsCommand,
+)
+from ost_visualizer.presentation.services.undo_redo_service import (
+    AnnotationHistoryTarget,
+    UndoRedoService,
 )
 from ost_visualizer.presentation.utils.annotation_defaults import (
     apply_config_owned_annotation_defaults,
@@ -40,13 +47,6 @@ from ost_visualizer.presentation.utils.annotation_defaults import (
 
 
 def _command_annotation_history(uids, kind="rect"):
-    from ost_visualizer.presentation.services.annotation_history import (
-        AnnotationHistoryBinding,
-    )
-    from ost_visualizer.presentation.services.undo_redo_service import (
-        AnnotationHistoryTarget,
-        UndoRedoService,
-    )
 
     data = FakeProjectData()
     bid_ref = BidRef("bid.mdb", "7")
@@ -454,7 +454,10 @@ class FakePlanView:
         return True
 
     def get_coordinate_system(self):
-        return SimpleNamespace(parse_position=lambda position: list(position))
+        def parse_position(position):
+            return list(position)
+
+        return SimpleNamespace(parse_position=parse_position)
 
     def set_pending_mutation_uids(self, uids):
         self.pending_mutation_uids = set(uids)

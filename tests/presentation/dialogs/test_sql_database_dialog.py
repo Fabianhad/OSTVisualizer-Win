@@ -1,5 +1,7 @@
 import dataclasses
+import importlib
 import json
+import logging
 import os
 import secrets
 import unittest
@@ -64,8 +66,13 @@ from ost_visualizer.presentation.dialogs.sql_database_dialog import (
 from ost_visualizer.presentation.texts import (
     SQL_CONNECTION_DIALOG_MESSAGE_ENTER_A_SQL_SERVER_NAME,
     SQL_DATABASE_DIALOG_LABEL_DATABASE,
+    SQL_DATABASE_DIALOG_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
     SQL_DATABASE_DIALOG_MESSAGE_YOU_DO_NOT_HAVE_PERMISSION_TO,
     SQL_DATABASE_DIALOG_TITLE_DATABASE_PROPERTIES_SQL_SERVER,
+)
+from ost_visualizer.shared.texts import (
+    DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAMES_MUST_BE_1_TO,
+    DATABASE_DESCRIPTOR_MESSAGE_NEW_DATABASE_NAMES_MUST_FIT_WITHIN,
 )
 from tests.helpers.raised import Raised
 from tests.helpers.sql.creation_handoff_support import (
@@ -92,13 +99,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 class SqlDatabaseDialogSqlCleanupTests(NoModalWarnings, unittest.TestCase):
     def test_properties_dialog_cleanup_releases_initial_connection_secret(self):
-        from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
-            SqlConnectionDialogResult,
-        )
-        from ost_visualizer.presentation.dialogs.sql_database_dialog import (
-            SqlDatabasePropertiesDialog,
-            SqlDatabasePropertiesMode,
-        )
 
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         self.assertIsNotNone(app)
@@ -422,8 +422,9 @@ class SqlDatabaseDialogCreationDialogIdentityTests(NoModalWarnings, unittest.Tes
         return dialog
 
     def test_create_uses_canonical_properties_width_and_content_height(self):
-        from ost_visualizer.presentation import config
-        from ost_visualizer.presentation.dialogs import sql_database_dialog
+        sql_database_dialog = importlib.import_module(
+            "ost_visualizer.presentation.dialogs.sql_database_dialog"
+        )
 
         dialog = self._dialog(Mock())
         self.assertIs(type(dialog), SqlDatabasePropertiesDialog)
@@ -602,7 +603,6 @@ class SqlDatabaseDialogCreationDialogIdentityTests(NoModalWarnings, unittest.Tes
                 self.assertEqual(properties.result_data().schema_version, 1)
 
     def test_destroyed_or_cleaned_properties_cannot_continue_after_creator_prompt(self):
-        from shiboken6 import delete
 
         for destroy in (False, True):
             with self.subTest(destroy=destroy):
@@ -610,9 +610,9 @@ class SqlDatabaseDialogCreationDialogIdentityTests(NoModalWarnings, unittest.Tes
                 properties = self._dialog(
                     creator, prompt_creator=True, own_cleanup=False
                 )
-                from ost_visualizer.presentation.utils.qt_lifecycle import (
-                    delete_later_if_valid,
-                )
+                delete_later_if_valid = importlib.import_module(
+                    "ost_visualizer.presentation.utils.qt_lifecycle"
+                ).delete_later_if_valid
 
                 self.addCleanup(delete_later_if_valid, properties)
                 self.addCleanup(properties.cleanup)
@@ -727,9 +727,6 @@ class SqlDatabaseDialogCreationDialogIdentityTests(NoModalWarnings, unittest.Tes
                 self.assertEqual(location.command_timeout_seconds, 17)
 
     def test_existing_properties_restore_transport_without_creator_controls(self):
-        from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
-            SqlConnectionDialogResult,
-        )
 
         selected = SimpleNamespace(
             name="Existing",
@@ -863,7 +860,11 @@ class SqlDatabaseDialogCreationDialogIdentityTests(NoModalWarnings, unittest.Tes
             "retrying; no connection was registered or database dropped.",
             Raised(
                 "DatabaseCatalogError",
-                "SQL database setup failed unexpectedly. Inspect the server before retrying; no connection was registered or database dropped.",
+                (
+                    "SQL database setup failed unexpectedly. Inspect the server "
+                    "before retrying; no connection was registered or database "
+                    "dropped."
+                ),
             ),
         )
         self.assertNotIn("raw driver detail", warning.call_args.args[2])
@@ -1540,9 +1541,6 @@ class SqlDatabaseDialogValueErrorTextTests(unittest.TestCase):
         return dialog, warning
 
     def test_a_developer_value_error_while_opening_is_logged_not_shown(self):
-        from ost_visualizer.presentation.texts import (
-            SQL_DATABASE_DIALOG_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
-        )
 
         error = ValueError("catalog row had no GUID")
         dialog, warning = self._open_with(error)
@@ -1554,9 +1552,6 @@ class SqlDatabaseDialogValueErrorTextTests(unittest.TestCase):
         )
 
     def test_a_domain_refusal_while_opening_is_shown_as_it_is(self):
-        from ost_visualizer.shared.texts import (
-            DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAMES_MUST_BE_1_TO,
-        )
 
         error = ValueError(DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAMES_MUST_BE_1_TO)
         dialog, warning = self._open_with(error)
@@ -1768,9 +1763,6 @@ class SqlDatabaseCreationFlowContractTests(NoModalWarnings, unittest.TestCase):
         self.assertNotIn("raw driver detail", message)
 
     def test_a_domain_refusal_from_the_creator_is_shown_with_the_exception(self):
-        from ost_visualizer.shared.texts import (
-            DATABASE_DESCRIPTOR_MESSAGE_NEW_DATABASE_NAMES_MUST_FIT_WITHIN,
-        )
 
         error = ValueError(
             DATABASE_DESCRIPTOR_MESSAGE_NEW_DATABASE_NAMES_MUST_FIT_WITHIN
@@ -2179,6 +2171,57 @@ class SqlDatabaseDialogSecretHandlingTests(NoModalWarnings, unittest.TestCase):
             self.assertNotIn(self.runtime_secret, text)
         dialog.cleanup()
         self.assertEqual(dialog.password_input.text(), "")
+
+
+class SqlDatabaseDialogFailureLoggingTests(unittest.TestCase):
+    """An unexpected setup failure is logged once, without the raw driver text."""
+
+    creation_dialog = SqlDatabaseDialogSecretHandlingTests.creation_dialog
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _database_foundation_support__app()
+
+    def setUp(self):
+        super().setUp()
+        self.runtime_secret = "Runtime-" + secrets.token_urlsafe(24)
+        self.creator_secret = "Creator-" + secrets.token_urlsafe(24)
+        self.creator_connection = SqlConnectionDialogResult(
+            _creation_handoff_support__CREATOR, self.creator_secret
+        )
+        self.shown = []
+        patcher = patch.object(
+            QtWidgets.QMessageBox,
+            "warning",
+            lambda parent, title, message, *_args: self.shown.append(
+                (parent, title, message)
+            ),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_an_unexpected_setup_failure_is_logged_once_without_the_passwords(self):
+        leaky = RuntimeError(
+            f"login failed for {self.creator_secret} / {self.runtime_secret}"
+        )
+        dialog = self.creation_dialog(_SpyCreator(error=leaky))
+        with self.assertLogs(level="DEBUG") as captured:
+            logging.getLogger(__name__).debug("capture start")
+            dialog._accept_if_valid()
+        problems = [r for r in captured.records if r.levelno >= logging.WARNING]
+        self.assertEqual(len(problems), 1)
+        (record,) = problems
+        self.assertEqual(record.levelno, logging.ERROR)
+        self.assertIsInstance(record.exc_info[1], DatabaseCatalogError)
+        message = (
+            "SQL database setup failed unexpectedly. Inspect the server before "
+            "retrying; no connection was registered or database dropped."
+        )
+        self.assertEqual(self.shown, [(dialog, "SQL Server", message)])
+        formatter = logging.Formatter()
+        logged = "\n".join(formatter.format(r) for r in captured.records)
+        for secret in (self.creator_secret, self.runtime_secret):
+            self.assertNotIn(secret, logged)
 
 
 class SqlDatabasePropertiesDialogLayoutConstantsTests(

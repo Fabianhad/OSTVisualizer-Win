@@ -123,8 +123,12 @@ class SelectionManagerZOrderTests(unittest.TestCase):
             conditions={},
         )
         selection._hidden_layer_uids = {"hidden"}
+
+        def get_coordinate_system():
+            return FakeCoordinateSystem()
+
         selection._scene_builder = SimpleNamespace(
-            get_coordinate_system=lambda: FakeCoordinateSystem()
+            get_coordinate_system=get_coordinate_system
         )
         selection._current_page_transform = lambda: None
         self.assertIsNone(selection.find_linear_annotation_near(QPointF(50.0, 0.0)))
@@ -436,9 +440,21 @@ class CtrlDragTests(unittest.TestCase):
         view._hotlink_items = []
         view._current_page_transform = lambda: None
         view._pt_to_scene = lambda x, y: QtCore.QPointF(float(x), float(y))
-        view._scene_pos_to_ost = lambda point: QtCore.QPointF(point)
-        view.transform = lambda: QTransform()
-        view.mapToScene = lambda point: QtCore.QPointF(point)
+
+        def call_QPointF(point):
+            return QtCore.QPointF(point)
+
+        view._scene_pos_to_ost = call_QPointF
+
+        def call_QTransform():
+            return QTransform()
+
+        view.transform = call_QTransform
+
+        def QPointF_2(point):
+            return QtCore.QPointF(point)
+
+        view.mapToScene = QPointF_2
         view.mapFromScene = lambda point: QtCore.QPoint(int(point.x()), int(point.y()))
         del view.find_takeoff_at
         del view.find_takeoffs_at
@@ -1267,7 +1283,11 @@ class PlanViewInteractionTests(unittest.TestCase):
         # Release test-owned windows before another test enters a native popup
         # loop. cleanup() releases services, but does not destroy the Qt widget.
         owned = [view]
-        view.destroyed.connect(lambda: owned.clear())
+
+        def clear():
+            return owned.clear()
+
+        view.destroyed.connect(clear)
 
         def release_view():
             if owned:

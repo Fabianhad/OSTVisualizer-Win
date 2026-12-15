@@ -1,8 +1,14 @@
 import ctypes
+import logging
 import unittest
+import uuid
 from ctypes import wintypes
 from unittest.mock import patch
 
+import win32con
+import winerror
+
+from ost_visualizer.application.dtos.mcp_context_dtos import MCP_BRIDGE_SERVER_NAME
 from ost_visualizer.mcp_server import bridge_client as bridge_module
 from ost_visualizer.mcp_server.bridge_client import McpBridgeClient
 
@@ -244,8 +250,6 @@ class McpBridgePipeTransportTests(unittest.TestCase):
 
 class McpBridgeWin32ContractTests(unittest.TestCase):
     def test_win32_constants_match_the_platform_definitions(self):
-        import win32con
-        import winerror
 
         expected = {
             "_GENERIC_READ": win32con.GENERIC_READ & 0xFFFFFFFF,
@@ -260,7 +264,6 @@ class McpBridgeWin32ContractTests(unittest.TestCase):
                 self.assertEqual(getattr(bridge_module, name), value)
 
     def test_the_pipe_is_created_with_normal_file_attributes(self):
-        import win32con
 
         kernel32 = FakeKernel32(reads=[(True, b"{}", 0)])
         with patch.object(McpBridgeClient, "_kernel32", staticmethod(lambda: kernel32)):
@@ -268,7 +271,6 @@ class McpBridgeWin32ContractTests(unittest.TestCase):
         self.assertEqual(kernel32.create_flags, win32con.FILE_ATTRIBUTE_NORMAL)
 
     def test_defaults_are_a_short_wait_a_module_logger_and_an_unavailable_status(self):
-        import logging
 
         client = McpBridgeClient()
         self.assertEqual(client._timeout_ms, 150)
@@ -278,7 +280,6 @@ class McpBridgeWin32ContractTests(unittest.TestCase):
         self.assertIs(McpBridgeClient(logger=own)._logger, own)
 
     def test_the_real_kernel32_reports_the_last_error_of_a_missing_pipe(self):
-        import uuid
 
         kernel32 = McpBridgeClient._kernel32()
         missing = "\\\\.\\pipe\\ostv-missing-" + uuid.uuid4().hex
@@ -493,7 +494,6 @@ class McpBridgeSecondPassTests(unittest.TestCase):
                 self.assertIs(function.restype, restype)
 
     def test_the_real_create_file_returns_the_pointer_sized_invalid_handle(self):
-        import uuid
 
         kernel32 = McpBridgeClient._kernel32()
         missing = "\\\\.\\pipe\\ostv-missing-" + uuid.uuid4().hex
@@ -502,9 +502,6 @@ class McpBridgeSecondPassTests(unittest.TestCase):
         self.assertEqual(ctypes.get_last_error(), 2)
 
     def test_the_default_pipe_is_the_one_the_desktop_bridge_listens_on(self):
-        from ost_visualizer.application.dtos.mcp_context_dtos import (
-            MCP_BRIDGE_SERVER_NAME,
-        )
 
         client = McpBridgeClient()
         self.assertEqual(client._server_name, MCP_BRIDGE_SERVER_NAME)
@@ -533,7 +530,6 @@ class McpBridgeSecondPassTests(unittest.TestCase):
         self.assertEqual([call[0] for call in kernel32.calls], ["wait", "create"])
 
     def test_the_real_create_file_returns_a_fresh_int_equal_to_the_constant(self):
-        import uuid
 
         kernel32 = McpBridgeClient._kernel32()
         missing = "\\\\.\\pipe\\ostv-missing-" + uuid.uuid4().hex

@@ -1,4 +1,5 @@
 import unittest
+from decimal import Decimal
 from unittest import mock
 
 from ost_visualizer.domain.entities.overlay import InitialOverlayPlacement
@@ -214,7 +215,6 @@ class OverlayStorageIdentityAndReplacementTests(unittest.TestCase):
 
 class OverlayDecimalPageSizeTests(unittest.TestCase):
     def test_page_sizes_reported_as_decimals_or_text_are_converted_to_floats(self):
-        from decimal import Decimal
 
         expected = "0.000000,0.000000,4032.000000,2880.000000"
         for width, height in (

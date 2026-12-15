@@ -1,5 +1,6 @@
 import os
 import threading
+import traceback
 import unittest
 import weakref
 from unittest.mock import patch
@@ -23,6 +24,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.application.interfaces.i_database_maintenance import (
     DatabaseMaintenanceError,
 )
+from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.components.progress_dialog import (
     ProgressReporter,
 )
@@ -365,10 +367,7 @@ class DialogLifecycleTests(unittest.TestCase):
         )
         timed_out = _fail_safe_timeout(dialog)
         try:
-            with self.assertLogs(
-                "ost_visualizer.presentation.components.progress_dialog",
-                level="ERROR",
-            ):
+            with self.assertNoLogs(level="WARNING"):
                 rc = dialog.exec()
             self.assertEqual(timed_out, [])
             self.assertEqual(rc, QtWidgets.QDialog.DialogCode.Rejected)
@@ -390,17 +389,14 @@ class DialogLifecycleTests(unittest.TestCase):
         )
         timed_out = _fail_safe_timeout(dialog)
         try:
-            with self.assertLogs(
-                "ost_visualizer.presentation.components.progress_dialog",
-                level="ERROR",
-            ) as logs:
+            with self.assertNoLogs(level="WARNING"):
                 rc = dialog.exec()
             self.assertEqual(timed_out, [])
             self.assertEqual(rc, QtWidgets.QDialog.DialogCode.Rejected)
             self.assertIsNone(dialog.result)
             self.assertIs(dialog.error, expected_error)
-            self.assertEqual(len(logs.records), 1)
-            self.assertIs(logs.records[0].exc_info[1], expected_error)
+            frames = traceback.extract_tb(dialog.error.__traceback__)
+            self.assertEqual(frames[-1].name, task.__name__)
         finally:
             dialog.cleanup()
             dialog.deleteLater()
@@ -855,7 +851,7 @@ class WorkerThreadContractTests(unittest.TestCase):
         self.assertIsNone(thread._fn)
         self.assertIsNone(held_ref())
 
-    def test_run_logs_and_reports_an_exception_instead_of_a_result(self):
+    def test_run_reports_an_exception_instead_of_a_result_without_logging_it(self):
         error = ValueError("bad worker")
 
         def fn():
@@ -864,10 +860,8 @@ class WorkerThreadContractTests(unittest.TestCase):
         thread = progress_dialog_module._WorkerThread(fn)
         reported = []
         thread.completed.connect(lambda result, err: reported.append((result, err)))
-        with self.assertLogs(_PROGRESS_LOGGER, level="ERROR") as captured:
+        with self.assertNoLogs(level="DEBUG"):
             thread.run()
-        self.assertEqual(captured.records[0].getMessage(), "Worker error")
-        self.assertIs(captured.records[0].exc_info[1], error)
         self.assertEqual(len(reported), 1)
         self.assertIsNone(reported[0][0])
         self.assertIs(reported[0][1], error)
@@ -1088,7 +1082,6 @@ class ProgressDialogThreadingContractTests(unittest.TestCase):
 
 class ProgressFrameWordingTests(unittest.TestCase):
     def test_every_frame_shows_the_step_as_a_value_after_its_operation(self):
-        from ost_visualizer.presentation import texts
 
         frames = {
             name: value
@@ -1108,7 +1101,6 @@ class ProgressFrameWordingTests(unittest.TestCase):
         )
 
     def test_names_and_steps_shown_in_a_frame_start_with_a_capital(self):
-        from ost_visualizer.presentation import texts
 
         for name in (
             "PROGRESS_DIALOG_NAME_NEW_DATABASE",

@@ -1,13 +1,17 @@
 from __future__ import annotations
 
-from ...application.interfaces.i_credential_store import ICredentialStore
-from ...application.interfaces.i_database_descriptor_registry import (
-    IDatabaseDescriptorRegistry,
-)
+from typing import TYPE_CHECKING
+
 from .client_permissions import require_sql_client_editability
 from .connection_manager import SqlConnectionManager
 from .descriptor_connection import SqlDescriptorConnectionFactory
 from .errors import SqlInfrastructureError
+
+if TYPE_CHECKING:
+    from ...application.interfaces.i_credential_store import ICredentialStore
+    from ...application.interfaces.i_database_descriptor_registry import (
+        IDatabaseDescriptorRegistry,
+    )
 
 
 class SqlDatabasePermissionProbe:

@@ -2,12 +2,18 @@ import logging
 import os
 import tempfile
 import unittest
+from collections import OrderedDict
+from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
 
 from ost_visualizer.infrastructure.pdf_metadata_provider import (
     NativePdfMetadataProvider,
 )
+from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
+
+_MAX_RUN_HEIGHT = 20.0
+_MAX_RUN_WIDTH = 60.0
 
 
 class FailingRenderer:
@@ -384,9 +390,6 @@ class PdfMetadataVisibleBoxOriginTests(unittest.TestCase):
     }
 
     def test_text_and_segments_are_relative_to_the_visible_box_origin(self):
-        from pathlib import Path
-
-        from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 
         with tempfile.TemporaryDirectory() as directory:
             for label, (boxes, expected_segment, crop_size) in self.CASES.items():
@@ -419,8 +422,8 @@ class PdfMetadataVisibleBoxOriginTests(unittest.TestCase):
                     )
                     self.assertTrue(0.0 <= run.left < run.right <= crop_size[0])
                     self.assertTrue(0.0 <= run.bottom < run.top <= crop_size[1])
-                    self.assertTrue(run.top - run.bottom < 20.0)
-                    self.assertTrue(run.right - run.left < 60.0)
+                    self.assertTrue(run.top - run.bottom < _MAX_RUN_HEIGHT)
+                    self.assertTrue(run.right - run.left < _MAX_RUN_WIDTH)
 
 
 class UnreadableGeometryReader:
@@ -435,9 +438,6 @@ class EmptyGeometryReader:
 
 class PdfMetadataUnknownOriginTests(unittest.TestCase):
     def write_cropped_pdf(self, directory):
-        from pathlib import Path
-
-        from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 
         return str(
             write_takeoff_pdf(
@@ -618,7 +618,6 @@ class PdfMetadataStatusAndBoundsTests(unittest.TestCase):
 
     def test_restoring_an_existing_key_makes_it_the_most_recent(self):
         provider = self.provider(ScriptedRenderer)
-        from collections import OrderedDict
 
         cache = OrderedDict()
         provider._store_lru(cache, "a", 1)

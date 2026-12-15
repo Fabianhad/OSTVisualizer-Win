@@ -1,9 +1,9 @@
 import contextlib
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 
-from ...application.dtos.license_view_model_dto import LicenseViewModelDto
 from ...application.events.app_events import AppEvents
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ..config import (
@@ -47,6 +47,9 @@ from ..texts import (
 from ..utils.messagebox import confirm, show_info, show_warning
 from ..utils.theme import get_dialog_header_font
 from ..utils.windows import remove_minimize_maximize
+
+if TYPE_CHECKING:
+    from ...application.dtos.license_view_model_dto import LicenseViewModelDto
 
 
 class LicenseDialog(QtWidgets.QDialog):

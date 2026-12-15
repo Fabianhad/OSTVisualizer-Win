@@ -1,3 +1,4 @@
+import importlib
 import os
 import tempfile
 import threading
@@ -25,9 +26,18 @@ import functools
 
 from PySide6 import QtGui
 
+from ost_visualizer.application.services.page_load_strategy_service import (
+    PageLoadStrategyService,
+)
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.visualization.utils.source_signature import (
     invalidate_source_files,
 )
+from tests.presentation.components.plan_view.visible_frame_support import (
+    _write_colored_corner_pdf,
+)
+
+_SMALL_IMAGE_WIDTH = 16
 
 
 def _fail_instead_of_hanging(seconds=20.0):
@@ -398,7 +408,11 @@ class PageCacheLifecycleTests(unittest.TestCase):
         estimate = PageCache.estimated_render_bytes(612.0, 792.0, 1.0)
         self.assertEqual(estimate, 612 * 792 * 4)
         cache = PageCache()
-        cache._image_size_bytes = lambda value: int(value)
+
+        def call_int(value):
+            return int(value)
+
+        cache._image_size_bytes = call_int
         self.assertTrue(cache.can_accept_prefetch_render(612.0, 792.0, 1.0))
         for attribute in (
             "_cache",
@@ -408,21 +422,33 @@ class PageCacheLifecycleTests(unittest.TestCase):
         ):
             with self.subTest(cache=attribute):
                 cache = PageCache()
-                cache._image_size_bytes = lambda value: int(value)
+
+                def int_3(value):
+                    return int(value)
+
+                cache._image_size_bytes = int_3
                 target = getattr(cache, attribute)
                 target["held"] = shared_budget - estimate
                 self.assertTrue(cache.can_accept_prefetch_render(612.0, 792.0, 1.0))
                 target["held"] = shared_budget - estimate + 1
                 self.assertFalse(cache.can_accept_prefetch_render(612.0, 792.0, 1.0))
         cache = PageCache()
-        cache._image_size_bytes = lambda value: int(value)
+
+        def int_2(value):
+            return int(value)
+
+        cache._image_size_bytes = int_2
         cache._frame_cache["frame"] = 10**12
         cache._tinted_cache["tinted"] = 10**12
         self.assertFalse(cache.can_accept_prefetch_render(612.0, 792.0, 1.0))
 
     def test_prefetch_admission_rejects_oversized_image_and_full_entry_table(self):
         cache = PageCache()
-        cache._image_size_bytes = lambda value: int(value)
+
+        def call_int(value):
+            return int(value)
+
+        cache._image_size_bytes = call_int
         self.assertFalse(cache.can_accept_prefetch_render(10000.0, 10000.0, 1.0))
         self.assertFalse(
             cache.can_accept_prefetch_render(10000.0, 10000.0, 1.0, tinted=True)
@@ -521,9 +547,11 @@ class PageCacheLifecycleTests(unittest.TestCase):
                 return QImage(side, side, QImage.Format.Format_ARGB32)
 
         cache = PageCache()
-        cache._get_renderer = lambda: SizedRenderer()
+        cache._get_renderer = SizedRenderer
         cache._image_size_bytes = lambda image: (
-            10**12 if image.width() > 16 else image.width() * image.height() * 4
+            10**12
+            if image.width() > _SMALL_IMAGE_WIDTH
+            else image.width() * image.height() * 4
         )
         small = cache.get_page("small.pdf", 0, 1.0, 0)
         huge = cache.get_page("huge.pdf", 0, 1.0, 0)
@@ -1707,13 +1735,8 @@ class PageCacheInaccessibleSourceTests(unittest.TestCase):
     PROBE_LOGGER = "ost_visualizer.application.utils.path_probe"
 
     def test_plan_page_size_falls_back_during_an_outage_and_recovers(self):
-        from ost_visualizer.application.services.page_load_strategy_service import (
-            PageLoadStrategyService,
-        )
-        from ost_visualizer.application.utils import path_probe
-        from ost_visualizer.domain.entities.page import Page
-        from tests.presentation.components.plan_view.visible_frame_support import (
-            _write_colored_corner_pdf,
+        path_probe = importlib.import_module(
+            "ost_visualizer.application.utils.path_probe"
         )
 
         path_probe._inaccessible_reasons.clear()

@@ -17,6 +17,9 @@ from ost_visualizer.presentation.components.plan_view.components.page_loader imp
 )
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 
+_FRAME_BLUE_MIN = 150
+_FRAME_OTHER_MAX = 140
+
 
 class FakeVisibleFrameRenderingService:
     def __init__(self):
@@ -169,7 +172,11 @@ def _visible_frame_lifecycle_view(
     view._overlay_move_suppresses_normal_tiles = lambda: False
     view._cancel_optional_base_correction = lambda: None
     view._update_optional_overlay_base_coverage = lambda _view_m11, _generation_id: None
-    view._overlay_pdf_tile_transform = lambda: QtGui.QTransform()
+
+    def QTransform():
+        return QtGui.QTransform()
+
+    view._overlay_pdf_tile_transform = QTransform
     view._viewport_scene_rect = QtCore.QRectF(0.0, 0.0, 50.0, 50.0)
     view.mapToScene = lambda _rect: QtGui.QPolygonF(view._viewport_scene_rect)
     view.viewport = lambda: SimpleNamespace(rect=lambda: QtCore.QRect(0, 0, 50, 50))
@@ -221,7 +228,11 @@ def _first_blue_column(image: QtGui.QImage) -> int | None:
         blue_pixels = 0
         for y in range(image.height()):
             color = image.pixelColor(x, y)
-            if color.blue() > 150 and color.red() < 140 and color.green() < 140:
+            if (
+                color.blue() > _FRAME_BLUE_MIN
+                and color.red() < _FRAME_OTHER_MAX
+                and color.green() < _FRAME_OTHER_MAX
+            ):
                 blue_pixels += 1
         if blue_pixels > image.height() // 2:
             return x

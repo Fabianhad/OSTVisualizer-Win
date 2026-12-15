@@ -140,7 +140,7 @@ def _add_shape_line_width_menu_items(
 
     def _refresh_checked_width() -> None:
         style = get_style()
-        width = int(round(style.line_width))
+        width = round(style.line_width)
         for option_width, action in width_actions.items():
             action.setChecked(option_width == width)
 

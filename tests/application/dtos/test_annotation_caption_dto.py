@@ -1,12 +1,15 @@
 import unittest
-from dataclasses import fields
+from dataclasses import FrozenInstanceError, fields
 
 from ost_visualizer.application.dtos.annotation_caption_dto import (
     ANNOTATION_CAPTION_SPECS,
+    AnnotationCaptionSettingsDto,
+    AnnotationCaptionSpec,
     ResolvedAnnotationCaptionDto,
 )
 from ost_visualizer.domain.entities.annotation_caption import (
     ANNOTATION_CAPTION_ORDER,
+    AnnotationCaptionId,
 )
 from ost_visualizer.shared.texts import (
     ANNOTATION_CAPTION_DTO_LABEL_WALL_AREA,
@@ -63,13 +66,6 @@ class AnnotationCaptionDtoTests(unittest.TestCase):
 
 class AnnotationCaptionDtoValueTests(unittest.TestCase):
     def test_dtos_are_immutable_and_resolved_captions_default_to_empty(self):
-        from dataclasses import FrozenInstanceError
-
-        from ost_visualizer.application.dtos.annotation_caption_dto import (
-            AnnotationCaptionSettingsDto,
-            AnnotationCaptionSpec,
-            ResolvedAnnotationCaptionDto,
-        )
 
         resolved = ResolvedAnnotationCaptionDto()
         self.assertEqual(
@@ -89,13 +85,6 @@ class AnnotationCaptionDtoValueTests(unittest.TestCase):
 
 class AnnotationCaptionDtoFieldNameTests(unittest.TestCase):
     def test_dtos_are_read_by_field_name_with_their_exact_types(self):
-        from ost_visualizer.application.dtos.annotation_caption_dto import (
-            AnnotationCaptionSettingsDto,
-            AnnotationCaptionSpec,
-        )
-        from ost_visualizer.domain.entities.annotation_caption import (
-            AnnotationCaptionId,
-        )
 
         selected = (AnnotationCaptionId.LENGTH, AnnotationCaptionId.AREA)
         settings = AnnotationCaptionSettingsDto(enabled=True, selected_ids=selected)

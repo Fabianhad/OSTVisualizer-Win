@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 from ....shared.texts import (
     UPDATE_CONDITION_USE_CASE_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY,
@@ -12,7 +13,12 @@ from ...dtos.update_condition_dto import (
     UpdateConditionDto,
     UpdateConditionResultDto,
 )
-from ...interfaces.i_mdb_writer import IMdbWriter
+
+if TYPE_CHECKING:
+    from ...interfaces.i_mdb_writer import IMdbWriter
+
+_MIN_DISPLAY_SIZE = 10
+_MAX_DISPLAY_SIZE = 500
 
 
 class UpdateConditionUseCase:
@@ -41,7 +47,7 @@ class UpdateConditionUseCase:
                 )
         if "display_size" in changes:
             ds = changes["display_size"]
-            if ds < 10 or ds > 500:
+            if ds < _MIN_DISPLAY_SIZE or ds > _MAX_DISPLAY_SIZE:
                 return UpdateConditionResultDto(
                     success=False,
                     error=UPDATE_CONDITION_USE_CASE_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10,

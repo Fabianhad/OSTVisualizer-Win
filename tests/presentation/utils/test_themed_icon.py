@@ -8,6 +8,8 @@ from PySide6 import QtGui, QtWidgets
 
 from ost_visualizer.presentation.utils import themed_icon
 
+_OPAQUE_ALPHA = 255
+
 
 class ThemedIconLifecycleTests(unittest.TestCase):
     @classmethod
@@ -62,7 +64,7 @@ class ThemedIconLifecycleTests(unittest.TestCase):
         for y in range(image.height()):
             for x in range(image.width()):
                 color = image.pixelColor(x, y)
-                if color.alpha() == 255:
+                if color.alpha() == _OPAQUE_ALPHA:
                     return color.name()
         return None
 

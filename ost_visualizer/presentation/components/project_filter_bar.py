@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtWidgets
 
@@ -24,6 +24,9 @@ from ..texts import (
     PROJECT_FILTER_BAR_TOOLTIP_PROJECT_NAME,
 )
 from .project_filter import ProjectFilter, distinct_choices
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 _EDIT_WIDTH = 120
 _COMBO_WIDTH = 150

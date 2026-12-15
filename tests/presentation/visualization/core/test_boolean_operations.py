@@ -4,11 +4,16 @@ from unittest.mock import patch
 from ost_visualizer.domain.entities import shape as shapes
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.services.coordinate_transformation_service import (
+    OSTCoordinateSystem,
+)
 from ost_visualizer.presentation.visualization.core.boolean_operations import (
     apply_boolean_operations,
     boolean_union,
 )
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
+from ost_visualizer.presentation.visualization.meshing.mesh_factory import MeshFactory
+from tests.presentation.visualization.meshing.page_flip_support import _page_info
 
 
 class BooleanMeshMetadataTests(unittest.TestCase):
@@ -128,15 +133,6 @@ def _signed_volume(mesh):
 
 class UncutPositiveWindingTests(unittest.TestCase):
     def setUp(self):
-        from ost_visualizer.domain.services.coordinate_transformation_service import (
-            OSTCoordinateSystem,
-        )
-        from ost_visualizer.presentation.visualization.meshing.mesh_factory import (
-            MeshFactory,
-        )
-        from tests.presentation.visualization.meshing.page_flip_support import (
-            _page_info,
-        )
 
         self.factory = MeshFactory(OSTCoordinateSystem(_page_info()))
 

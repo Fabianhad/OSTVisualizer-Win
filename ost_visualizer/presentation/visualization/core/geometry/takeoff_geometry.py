@@ -5,6 +5,15 @@ from .....domain.entities import shape as shapes
 from .....domain.entities.condition import Condition
 from .....domain.entities.takeoff import Takeoff
 
+_MIN_LINE_LENGTH = 0.001
+_ZERO_DELTA_EPSILON = 1e-9
+_MIN_CURVE_POINTS = 2
+_MIN_AREA_POSITION_LENGTH = 6
+_LINE_POSITION_LENGTH = 4
+_CURVED_POSITION_LENGTH = 6
+_POINT_COORDINATE_COUNT = 2
+
+
 MINIMUM_RENDERED_POINT_TAKEOFF_SIZE = 8.0
 MINIMUM_RENDERED_LINEAR_THICKNESS = 2.0
 
@@ -14,7 +23,7 @@ def compute_straight_linear_vertices(
 ) -> list[tuple[float, float]] | None:
     dx, dy = x2 - x1, y2 - y1
     length = math.sqrt(dx * dx + dy * dy)
-    if length < 0.001:
+    if length < _MIN_LINE_LENGTH:
         return None
     dx_n, dy_n = dx / length, dy / length
     half_t = thickness / 2.0
@@ -29,7 +38,7 @@ def compute_straight_linear_vertices(
 
 def compute_line_angle(x1: float, y1: float, x2: float, y2: float) -> float | None:
     dx, dy = x2 - x1, y2 - y1
-    if abs(dx) < 1e-9 and abs(dy) < 1e-9:
+    if abs(dx) < _ZERO_DELTA_EPSILON and abs(dy) < _ZERO_DELTA_EPSILON:
         return None
     return math.atan2(dy, dx)
 
@@ -47,7 +56,7 @@ def compute_curved_linear_vertices(
     num_segments: int = 24,
 ) -> list[tuple[float, float]] | None:
     curve_pts = gen_curve_pts_fn(x1, y1, x2, y2, cx, cy, num_segments)
-    if len(curve_pts) < 2:
+    if len(curve_pts) < _MIN_CURVE_POINTS:
         return None
     inner, outer = gen_thick_curve_offsets_fn(curve_pts, thickness)
     vertices = list(inner)
@@ -97,10 +106,11 @@ def resolve_point_takeoff_shape(
 ) -> tuple[int, float, float]:
     shape_id = condition.shape
     width = max(condition.width or 1.0, 1.0)
-    if shape_id in (shapes.SQUARE, shapes.CIRCLE):
-        depth = width
-    else:
-        depth = max(condition.depth or width, 1.0)
+    depth = (
+        width
+        if shape_id in (shapes.SQUARE, shapes.CIRCLE)
+        else max(condition.depth or width, 1.0)
+    )
     if condition.is_count:
         display_scale = max(condition.display_size, 0.1) / 100.0
         width *= display_scale
@@ -129,17 +139,17 @@ def compute_takeoff_footprint_vertices(
 ) -> list[tuple[float, float]]:
     position = takeoff.position
     if condition.is_area:
-        if len(position) < 6 or len(position) % 2:
+        if len(position) < _MIN_AREA_POSITION_LENGTH or len(position) % 2:
             return []
         return list(zip(position[0::2], position[1::2], strict=False))
     if condition.is_linear:
-        if len(position) < 4:
+        if len(position) < _LINE_POSITION_LENGTH:
             return []
         thickness = max(
             condition.thickness or 1.0,
             minimum_linear_thickness,
         )
-        if takeoff.curve >= 0 and len(position) >= 6:
+        if takeoff.curve >= 0 and len(position) >= _CURVED_POSITION_LENGTH:
             x1, y1, x2, y2, cx, cy = linear_geometry.proc_curved_pos(
                 position,
                 position[0],
@@ -174,7 +184,7 @@ def compute_takeoff_footprint_vertices(
             or []
         )
     if condition.is_count or condition.is_attachment:
-        if len(position) < 2:
+        if len(position) < _POINT_COORDINATE_COUNT:
             return []
         shape_id, width, depth = resolve_point_takeoff_shape(condition)
         width, depth = apply_minimum_point_takeoff_size(

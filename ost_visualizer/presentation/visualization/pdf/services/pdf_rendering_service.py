@@ -17,6 +17,9 @@ from ..page_cache import PageCache, scoped_pdf_render_cancellation_token
 from ..pdf_visible_origin import read_visible_box_origin
 from .composite_renderer import CompositeRenderer
 
+_SHOW_MODE_BOTH = 2
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -106,7 +109,7 @@ class RenderBridge(QObject):
             try:
                 request.callback(result)
             except Exception as exc:
-                logger.exception("Callback error: %s", exc)
+                logger.error("Callback error: %s", exc, exc_info=True)
         finally:
             self._finish_request(request.request_id)
 
@@ -260,7 +263,7 @@ class PDFRenderingService:
             page_index=0,
             scale=render_scale,
             rotation=rotation,
-            tint_rgb=(80, 80, 255) if show_mode == 2 else None,
+            tint_rgb=(80, 80, 255) if show_mode == _SHOW_MODE_BOTH else None,
             invert=page.invert,
             bitonal=page.bitonal,
             priority=priority,
@@ -399,7 +402,7 @@ class PDFRenderingService:
                 f"Unknown request type: {request.request_type}",
             )
         except Exception as exc:
-            logger.exception("Render error: %s", exc)
+            logger.error("Render error: %s", exc, exc_info=True)
             return RenderResult(request.request_id, False, None, str(exc))
 
     def _execute_page_render(self, request: RenderRequest) -> RenderResult:
@@ -437,12 +440,16 @@ class PDFRenderingService:
 
     def _execute_composite(self, request: RenderRequest) -> RenderResult:
         page = request.page_entity
+
+        def cancelled_check():
+            return request.cancelled.is_set()
+
         composited = self._composite_renderer.render_composite(
             page,
             request.bid_ref,
             request.scale,
             request.rotation,
-            cancelled_check=lambda: request.cancelled.is_set(),
+            cancelled_check=cancelled_check,
             wait_for_in_flight=request.wait_for_in_flight,
         )
         if not composited:
@@ -501,6 +508,10 @@ class PDFRenderingService:
         page = request.page_entity
         if not page:
             return RenderResult(request.request_id, False, None, "No page entity")
+
+        def cancelled_check():
+            return request.cancelled.is_set()
+
         composited = self._composite_renderer.render_composite_frame(
             page,
             request.scale,
@@ -509,7 +520,7 @@ class PDFRenderingService:
             request.frame_w_pts,
             request.frame_h_pts,
             request.rotation,
-            cancelled_check=lambda: request.cancelled.is_set(),
+            cancelled_check=cancelled_check,
             wait_for_in_flight=request.wait_for_in_flight,
         )
         if not composited:

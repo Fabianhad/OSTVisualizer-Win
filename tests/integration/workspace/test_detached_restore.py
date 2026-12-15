@@ -1,3 +1,4 @@
+import importlib
 import json
 import logging
 import os
@@ -10,6 +11,7 @@ from pathlib import Path
 # Never create native windows on the developer's real desktop and screens.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtTest import QSignalSpy, QTest
 from shiboken6 import delete, isValid
 
 from ost_visualizer.domain.entities.workspace_state import (
@@ -23,10 +25,10 @@ from ost_visualizer.presentation.windows.annotation_view_window import (
     AnnotationViewWindow,
 )
 from ost_visualizer.presentation.windows.view_window import ViewWindow
+from tests.paths import REPO_ROOT
 
 
 def run_monitor_probe():
-    from PySide6.QtTest import QSignalSpy, QTest
 
     app = QtWidgets.QApplication(
         ["restore-test", "-platform", "offscreen:configfile=screens.json"]
@@ -95,7 +97,6 @@ def run_monitor_probe():
 
 
 def run_changed_screens_probe():
-    from PySide6.QtTest import QTest
 
     app = QtWidgets.QApplication(
         ["restore-test", "-platform", "offscreen:configfile=screens.json"]
@@ -255,9 +256,9 @@ class DetachedWindowRestoreLifecycleTests(unittest.TestCase):
     def test_real_close_during_page_loading_keeps_saved_state_and_rejects_late_show(
         self,
     ):
-        from tests.presentation.windows.components.test_window import (
-            DetachedPageViewManagerLifecycleTests,
-        )
+        DetachedPageViewManagerLifecycleTests = importlib.import_module(
+            "tests.presentation.windows.components.test_window"
+        ).DetachedPageViewManagerLifecycleTests
 
         for cls, key in (
             (AnnotationViewWindow, "annotation_view"),
@@ -284,9 +285,9 @@ class DetachedWindowRestoreLifecycleTests(unittest.TestCase):
                 self.assertEqual(captured, saved)
 
     def test_real_close_cleanup_keeps_final_visible_snapshot(self):
-        from tests.presentation.windows.components.test_window import (
-            DetachedPageViewManagerLifecycleTests,
-        )
+        DetachedPageViewManagerLifecycleTests = importlib.import_module(
+            "tests.presentation.windows.components.test_window"
+        ).DetachedPageViewManagerLifecycleTests
 
         for cls, key in (
             (AnnotationViewWindow, "annotation_view"),
@@ -381,7 +382,6 @@ class DetachedWindowRestoreLifecycleTests(unittest.TestCase):
                 )
 
     def test_virtual_monitors_and_repeated_restore_cycles(self):
-        from tests.paths import REPO_ROOT
 
         root = str(REPO_ROOT)
         for second_x in (1920, -2560):
@@ -418,7 +418,11 @@ class DetachedWindowRestoreLifecycleTests(unittest.TestCase):
                             "-X",
                             "faulthandler",
                             "-c",
-                            "from tests.integration.workspace.test_detached_restore import run_monitor_probe; run_monitor_probe()",
+                            (
+                                "from tests.integration.workspace.test_detached_res"
+                                "tore import run_monitor_probe; "
+                                "run_monitor_probe()"
+                            ),
                         ],
                         cwd=directory,
                         env=environment,
@@ -448,7 +452,11 @@ class DetachedWindowRestoreLifecycleTests(unittest.TestCase):
                                 "-X",
                                 "faulthandler",
                                 "-c",
-                                "from tests.integration.workspace.test_detached_restore import run_changed_screens_probe; run_changed_screens_probe()",
+                                (
+                                    "from tests.integration.workspace.test_detached"
+                                    "_restore import run_changed_screens_probe; "
+                                    "run_changed_screens_probe()"
+                                ),
                             ],
                             cwd=directory,
                             env=environment,

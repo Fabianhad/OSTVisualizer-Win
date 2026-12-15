@@ -3,6 +3,8 @@ from dataclasses import dataclass
 
 from .annotation import BidAnnotation
 
+_MIN_BBOX_POINTS = 2
+
 
 @dataclass
 class NamedView:
@@ -24,7 +26,7 @@ def named_view_bbox(
 ) -> tuple[float, float, float, float] | None:
     count = len(position)
     pair_count = count // 2 if count % 2 == 0 else (count - 1) // 2
-    if pair_count < 2:
+    if pair_count < _MIN_BBOX_POINTS:
         return None
     coords = list(position[: pair_count * 2])
     xs = coords[0::2]

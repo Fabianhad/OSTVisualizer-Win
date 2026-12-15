@@ -776,11 +776,11 @@ class WindowsSafeReplaceHelperTests(unittest.TestCase):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(patcher)
-        stack.enter_context(
-            patch.object(
-                time, "sleep", side_effect=lambda seconds: sleeps.append(seconds)
-            )
-        )
+
+        def call_side_effect(seconds):
+            return sleeps.append(seconds)
+
+        stack.enter_context(patch.object(time, "sleep", side_effect=call_side_effect))
         return underlying, sleeps
 
     def test_a_transient_permission_error_is_retried_until_the_rename_succeeds(self):

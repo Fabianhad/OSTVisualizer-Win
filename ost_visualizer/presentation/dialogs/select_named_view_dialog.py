@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtWidgets
 
@@ -18,6 +18,9 @@ from ..texts import (
     SELECT_NAMED_VIEW_DIALOG_TITLE_SELECT_NAMED_VIEW,
 )
 from ..utils.windows import remove_minimize_maximize
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 NamedViewChoice = tuple[str, str, str, str]
 

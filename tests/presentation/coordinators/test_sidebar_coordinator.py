@@ -76,7 +76,7 @@ class SidebarCoordinatorConditionBehaviorTests(unittest.TestCase):
         ui_state = SimpleNamespace(get_selected_bid_ref=lambda: selected["bid_ref"])
         project_data = SimpleNamespace(
             get_bid_layer_snapshot=list,
-            get_layer_uids_in_use=lambda: set(),
+            get_layer_uids_in_use=set,
             set_bid_layer_visibility=lambda layers: visibility_calls.append(
                 list(layers)
             ),
@@ -278,8 +278,12 @@ class SidebarQuantityProjectionTests(unittest.TestCase):
             ui_state_manager=SimpleNamespace(active_page_uid="p1"),
             project_data=project_data,
         )
+
+        def update_quantities(quantities):
+            return quantity_payloads.append(quantities)
+
         sidebar.conditions_sidebar = SimpleNamespace(
-            update_quantities=lambda quantities: quantity_payloads.append(quantities)
+            update_quantities=update_quantities
         )
         sidebar.update_conditions_quantities()
         self.assertEqual(compute_calls, [["p1"]])

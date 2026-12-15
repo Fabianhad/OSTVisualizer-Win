@@ -12,13 +12,18 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.cover_sheet import JobStatus
 from ost_visualizer.domain.entities.database_descriptor import (
+    DatabaseDescriptor,
     SqlServerDatabaseLocation,
 )
 from ost_visualizer.domain.entities.employee import Employee, PayClass
 from ost_visualizer.domain.entities.hierarchy_data import HierarchyFileEntry
 from ost_visualizer.domain.entities.page_info import BidPageInfo
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.infrastructure.database.descriptor_registry import (
+    DatabaseDescriptorRegistry,
+)
 from ost_visualizer.infrastructure.sql.connection_manager import (
+    SqlConnectionManager,
     SqlConnectionRequest,
 )
 from ost_visualizer.infrastructure.sql.reader import SqlProjectReader
@@ -27,6 +32,10 @@ from ost_visualizer.infrastructure.sql.remote_change_reader import (
     _MAX_HYDRATION_BATCH_QUERIES,
     SqlRemoteChangeReader,
     _execute_recorded_queries,
+    _normalized_sql,
+    _QueryRecordingConnection,
+    _QueryRecordingCursor,
+    _QueryReplayConnection,
     _recorded_query_batches,
 )
 from ost_visualizer.infrastructure.sql.schema_definition import (
@@ -47,6 +56,8 @@ from tests.helpers.sql.strict_sql_fakes import (
     snapshot_transaction_rules,
     strict_manager,
 )
+
+_EXPECTED_COMMIT_VERSION = 19
 
 
 class RemoteChangeReaderCollaborationTests(unittest.TestCase):
@@ -491,7 +502,7 @@ class RemoteChangeReaderCollaborationTests(unittest.TestCase):
         self.assertTrue(
             all(
                 change.operation == ChangeOperation.BULK_REFRESH
-                and change.commit_version == 19
+                and change.commit_version == _EXPECTED_COMMIT_VERSION
                 for change in hydrated.batch.changes
             )
         )
@@ -907,10 +918,6 @@ class RemoteChangeReaderStrictReplayTests(unittest.TestCase):
         server.assert_everything_closed()
 
     def test_replay_cursor_serves_rows_in_order_like_a_driver_cursor(self):
-        from ost_visualizer.infrastructure.sql.remote_change_reader import (
-            _QueryRecordingCursor,
-            _QueryReplayConnection,
-        )
 
         description = (("Value",),)
         replay = _QueryReplayConnection(
@@ -1424,15 +1431,6 @@ class RemoteChangeReaderHydrationPlanTests(unittest.TestCase):
     def test_reader_construction_wires_the_descriptor_factory_and_one_shared_manager(
         self,
     ):
-        from ost_visualizer.domain.entities.database_descriptor import (
-            DatabaseDescriptor,
-        )
-        from ost_visualizer.infrastructure.database.descriptor_registry import (
-            DatabaseDescriptorRegistry,
-        )
-        from ost_visualizer.infrastructure.sql.connection_manager import (
-            SqlConnectionManager,
-        )
 
         registry = DatabaseDescriptorRegistry()
         descriptor = DatabaseDescriptor.for_sql_server(
@@ -1541,9 +1539,6 @@ class RemoteChangeReaderReplayContractTests(unittest.TestCase):
             self.assertEqual(cursor.description, ())
 
     def test_replay_rejects_a_different_statement_even_with_identical_parameters(self):
-        from ost_visualizer.infrastructure.sql.remote_change_reader import (
-            _QueryReplayConnection,
-        )
 
         replay = _QueryReplayConnection([("SELECT A", (1,), (), ())])
         with (
@@ -1553,11 +1548,6 @@ class RemoteChangeReaderReplayContractTests(unittest.TestCase):
             cursor.execute("SELECT B", 1)
 
     def test_recording_and_replay_cursors_are_driver_like_context_managers(self):
-        from ost_visualizer.infrastructure.sql.remote_change_reader import (
-            _normalized_sql,
-            _QueryRecordingConnection,
-            _QueryReplayConnection,
-        )
 
         self.assertEqual(_normalized_sql("  SELECT\n  a ,\tb  "), "SELECT a , b")
         recording = _QueryRecordingConnection(frozenset({"UID", "Name"}))
@@ -1602,10 +1592,6 @@ class RemoteChangeReaderLastSurvivorTests(unittest.TestCase):
         self.assertEqual(hydrated.page_delete_content_uids_by_bid, {})
 
     def test_cursors_reset_their_state_per_statement_and_start_empty(self):
-        from ost_visualizer.infrastructure.sql.remote_change_reader import (
-            _QueryRecordingCursor,
-            _QueryReplayConnection,
-        )
 
         self.assertEqual(_QueryRecordingCursor(object(), frozenset()).description, ())
         replay = _QueryReplayConnection(

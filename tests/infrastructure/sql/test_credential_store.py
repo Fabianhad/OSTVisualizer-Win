@@ -9,6 +9,8 @@ from tests.helpers.sql.database_foundation_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ctypes import wintypes
+
 from ost_visualizer.infrastructure.sql.credential_store import (
     _CREDENTIALW,
     WindowsCredentialStore,
@@ -17,6 +19,8 @@ from tests.helpers.sql.database_foundation_support import (
     _FakeApiFunction as _database_foundation_support__FakeApiFunction,
     _FakeCredentialApi as _database_foundation_support__FakeCredentialApi,
 )
+
+_MAX_CREDENTIAL_BLOB_SIZE = 2560
 
 
 class CredentialStoreDatabaseDescriptorTests(unittest.TestCase):
@@ -130,7 +134,10 @@ class _StrictCredentialApi:
         if flags != 0 or credential.Type != 1 or credential.Persist not in (1, 2, 3):
             self.last_error = self.BAD_ARGUMENTS
             return False
-        if not credential.TargetName or credential.CredentialBlobSize > 2560:
+        if (
+            not credential.TargetName
+            or credential.CredentialBlobSize > _MAX_CREDENTIAL_BLOB_SIZE
+        ):
             self.last_error = self.BAD_ARGUMENTS
             return False
         if credential.CredentialBlobSize and not credential.CredentialBlob:
@@ -285,7 +292,6 @@ class CredentialStoreAdapterContractTests(unittest.TestCase):
         self.assertIs(store._api, dll.return_value)
 
     def test_every_entry_point_declares_pointer_safe_signatures(self):
-        from ctypes import wintypes
 
         api = _StrictCredentialApi()
         for function in (api.CredWriteW, api.CredReadW, api.CredDeleteW, api.CredFree):

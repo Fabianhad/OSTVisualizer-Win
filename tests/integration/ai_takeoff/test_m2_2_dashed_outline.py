@@ -16,6 +16,9 @@ from tests.integration.ai_takeoff import s101_fixture as fx
 from tests.integration.ai_takeoff.test_m2_s101_golden import _services
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 
+_WIDTH_TOLERANCE = 0.01
+
+
 AREA_TOLERANCE = 0.005
 PAGE_HEIGHT = 792.0
 MAT_BOX = [80.0, 80.0, 210.0, 290.0]
@@ -69,7 +72,7 @@ class SyntheticMatOutlineTests(unittest.TestCase):
             for segment in self.read.list_segments(self.snapshot, MAT_BOX, limit=500)[
                 "data"
             ]["segments"]
-            if abs(segment["width_pts"] - mat.OUTLINE_WIDTH) < 0.01
+            if abs(segment["width_pts"] - mat.OUTLINE_WIDTH) < _WIDTH_TOLERANCE
         }
         self.assertIn("thin", kinds)
         data = self.find(MAT_BOX, mat.SEED, boundary_kinds=["dashed"])["data"]

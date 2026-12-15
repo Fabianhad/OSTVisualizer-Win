@@ -101,6 +101,10 @@ from tests.presentation.windows.detached_lifecycle_support import (
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    BID_LOCKED_MESSAGE,
+    MutationRejectionReason,
+)
 from ost_visualizer.application.dtos.detached_view_navigation import (
     DetachedViewNavigationSource,
 )
@@ -109,6 +113,11 @@ from ost_visualizer.presentation.texts import (
     DETACHED_PAGE_VIEW_MANAGER_TITLE_SET_SCALE,
 )
 from tests.helpers.raised import Raised
+
+_FOURTH_ATTEMPT = 4
+_THIRD_ATTEMPT = 3
+_SECOND_ATTEMPT = 2
+
 
 DEFAULT_CHAOS_SEEDS = (101, 202, 303, 404, 505)
 DEFAULT_CHAOS_STEPS = 35
@@ -728,7 +737,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
 
             def subscribe(self, event_type, callback):
                 self.attempts += 1
-                if self.attempts == 4:
+                if self.attempts == _FOURTH_ATTEMPT:
                     raise RuntimeError("subscription failed")
                 self.subscriptions.append((event_type, callback))
 
@@ -746,7 +755,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
                 coord_factory=object(),
                 color_service=object(),
                 infrastructure_provider=SimpleNamespace(
-                    get_thread_callback_bridge=lambda: object()
+                    get_thread_callback_bridge=object
                 ),
                 ui_access_manager=object(),
                 window_factory=lambda **_kwargs: None,
@@ -764,7 +773,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
 
             def subscribe(self, _event_type, _callback):
                 self.attempts += 1
-                if self.attempts == 3:
+                if self.attempts == _THIRD_ATTEMPT:
                     raise RuntimeError("subscription failed")
 
             def unsubscribe(self, event_type, _callback):
@@ -782,7 +791,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
                 coord_factory=object(),
                 color_service=object(),
                 infrastructure_provider=SimpleNamespace(
-                    get_thread_callback_bridge=lambda: object()
+                    get_thread_callback_bridge=object
                 ),
                 ui_access_manager=object(),
                 window_factory=lambda **_kwargs: None,
@@ -838,7 +847,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             update_view=lambda _view: None,
         )
         manager.config_model = Config()
-        manager._coord_factory = SimpleNamespace(create=lambda: object())
+        manager._coord_factory = SimpleNamespace(create=object)
         manager._color_service = object()
         manager._infrastructure_provider = SimpleNamespace(
             create_plan_view_renderers=lambda _coord_system, _color_service: object()
@@ -1047,7 +1056,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             find_hotlinks_targeting=lambda _uids: [],
         )
         manager.config_model = Config()
-        manager._coord_factory = SimpleNamespace(create=lambda: object())
+        manager._coord_factory = SimpleNamespace(create=object)
         manager._color_service = object()
         manager._infrastructure_provider = SimpleNamespace(
             create_plan_view_renderers=lambda _coord_system, _color_service: object()
@@ -1129,7 +1138,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             find_hotlinks_targeting=lambda _uids: [],
         )
         manager.config_model = Config()
-        manager._coord_factory = SimpleNamespace(create=lambda: object())
+        manager._coord_factory = SimpleNamespace(create=object)
         manager._color_service = object()
         manager._infrastructure_provider = SimpleNamespace(
             create_plan_view_renderers=lambda _coord_system, _color_service: object()
@@ -1736,11 +1745,15 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             target_page_uid="p1",
         )
         manager = DetachedPageViewManager.__new__(DetachedPageViewManager)
+
+        def set_access_state(state):
+            return calls.append(state)
+
         manager._window = SimpleNamespace(
             page_data=PageViewDto(
                 page=Page(uid="p1", name="Page 1"), bid_ref=view.bid_ref
             ),
-            set_access_state=lambda state: calls.append(state),
+            set_access_state=set_access_state,
             close=lambda: None,
         )
         manager._window_undo_service = None
@@ -2015,11 +2028,15 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             target_page_uid="p1",
         )
         manager = DetachedPageViewManager.__new__(DetachedPageViewManager)
+
+        def set_access_state(state):
+            return calls.append(state)
+
         manager._window = SimpleNamespace(
             page_data=PageViewDto(
                 page=Page(uid="p1", name="Page 1"), bid_ref=view.bid_ref
             ),
-            set_access_state=lambda state: calls.append(state),
+            set_access_state=set_access_state,
         )
         manager._ui_access_manager = access
         manager._remote_surface_id = "detached-plan:test"
@@ -2604,9 +2621,13 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
                 has_active_remote_projection_blocker=lambda: False
             )
         )
+
+        def update_view(updated):
+            return repository_updates.append(updated)
+
         manager.repository = SimpleNamespace(
             get_active_view=lambda: view,
-            update_view=lambda updated: repository_updates.append(updated),
+            update_view=update_view,
         )
         manager.project_data = SimpleNamespace(
             get_page_annotations=lambda page_uid: (
@@ -3514,8 +3535,12 @@ class PageAreaProjectionTests(unittest.TestCase):
         manager = DetachedPageViewManager.__new__(DetachedPageViewManager)
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager.project_data = SimpleNamespace(get_current_bid_ref=lambda: bid_ref)
+
+        def update_page_area_selection(data):
+            return calls.append(data)
+
         manager._window = SimpleNamespace(
-            update_page_area_selection=lambda data: calls.append(data)
+            update_page_area_selection=update_page_area_selection
         )
         manager._get_page_data = lambda current: ("page-data", current)
         manager.refresh_page_area_selection("41")
@@ -4040,10 +4065,6 @@ class DetachedPageViewManagerBidLockedRejectionTests(unittest.TestCase):
         )
         callbacks[0](committed)
         self.assertEqual(calls, [])
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            BID_LOCKED_MESSAGE,
-            MutationRejectionReason,
-        )
 
         rejection = QueuedMutationResult(
             database_id="sql-database",
@@ -4254,7 +4275,7 @@ class _DetachedWorld:
         test_case.addCleanup(
             lambda: delete(self.parent_window) if isValid(self.parent_window) else None
         )
-        self.coord_factory = SimpleNamespace(create=lambda: object())
+        self.coord_factory = SimpleNamespace(create=object)
         self.icon_provider = _detached_support_FakeWindowIconProvider()
         self.window_cls = window_cls or AnnotationViewWindow
         patcher = patch(
@@ -5814,7 +5835,11 @@ class DetachedHandlerBranchTests(unittest.TestCase):
             folders={}, pages_without_folder=[Page(uid="p1", name="P")]
         )
         manager = DetachedPageViewManager.__new__(DetachedPageViewManager)
-        manager.repository = SimpleNamespace(update_view=lambda v: updates.append(v))
+
+        def update_view(v):
+            return updates.append(v)
+
+        manager.repository = SimpleNamespace(update_view=update_view)
         manager.project_data = SimpleNamespace(
             get_current_bid_ref=lambda: BidRef("sql-db", "other"),
             get_bid=lambda _ref: bid,
@@ -5883,7 +5908,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
 
             def subscribe(self, _event, _callback):
                 self.attempts += 1
-                if self.attempts == 2:
+                if self.attempts == _SECOND_ATTEMPT:
                     raise RuntimeError("subscription failed")
 
             def unsubscribe(self, _event, _callback):
@@ -5909,7 +5934,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
                 coord_factory=object(),
                 color_service=object(),
                 infrastructure_provider=SimpleNamespace(
-                    get_thread_callback_bridge=lambda: object()
+                    get_thread_callback_bridge=object
                 ),
                 ui_access_manager=object(),
                 window_factory=lambda **_options: None,
@@ -5975,7 +6000,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
                 coord_factory=object(),
                 color_service=object(),
                 infrastructure_provider=SimpleNamespace(
-                    get_thread_callback_bridge=lambda: object()
+                    get_thread_callback_bridge=object
                 ),
                 ui_access_manager=object(),
                 window_factory=lambda **_options: None,
@@ -6526,7 +6551,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
                 find_hotlinks_targeting=lambda _u: [],
             ),
             config_model=Config(),
-            _coord_factory=SimpleNamespace(create=lambda: object()),
+            _coord_factory=SimpleNamespace(create=object),
             _color_service=object(),
             _infrastructure_provider=SimpleNamespace(
                 create_plan_view_renderers=lambda *_a: object()
@@ -6734,7 +6759,7 @@ class DetachedSecondPassResidualTests(unittest.TestCase):
                 coord_factory=object(),
                 color_service=object(),
                 infrastructure_provider=SimpleNamespace(
-                    get_thread_callback_bridge=lambda: object()
+                    get_thread_callback_bridge=object
                 ),
                 ui_access_manager=object(),
                 window_factory=lambda **_options: None,

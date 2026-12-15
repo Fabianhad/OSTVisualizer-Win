@@ -170,6 +170,30 @@ class MenuController:
         return self.menu_bar
 
     def _get_menu_callbacks(self) -> dict[str, Callable]:
+        def import_ost():
+            return self.handlers.import_.import_ost()
+
+        def import_osp():
+            return self.handlers.import_.import_osp()
+
+        def export_summary_csv():
+            return self.handlers.export.export_summary_csv()
+
+        def export_as_ost():
+            return self.handlers.export.export_as_ost()
+
+        def export_as_osp():
+            return self.handlers.export.export_as_osp()
+
+        def open_set_scale_dialog():
+            return self.handlers.ui_event.open_set_scale_dialog()
+
+        def open_rename_page_dialog():
+            return self.handlers.ui_event.open_rename_page_dialog()
+
+        def open_adjust_images_dialog():
+            return self.handlers.ui_event.open_adjust_images_dialog()
+
         callbacks = {
             ACTION_NEW_PROJECT: self._new_project,
             ACTION_NEW_FOLDER: self._new_folder,
@@ -178,14 +202,14 @@ class MenuController:
             "unload_file": self.handlers.file_ops.unload_file,
             "check_license": self.window.show_license_dialog,
             "quit": self._on_quit,
-            "import_ost": lambda: self.handlers.import_.import_ost(),
-            "import_osp": lambda: self.handlers.import_.import_osp(),
+            "import_ost": import_ost,
+            "import_osp": import_osp,
             "export_as_pdf": lambda: self.handlers.export.export_as_pdf(
                 self.project_data.get_selected_page_uids()
             ),
-            "export_summary_csv": lambda: self.handlers.export.export_summary_csv(),
-            "export_as_ost": lambda: self.handlers.export.export_as_ost(),
-            "export_as_osp": lambda: self.handlers.export.export_as_osp(),
+            "export_summary_csv": export_summary_csv,
+            "export_as_ost": export_as_ost,
+            "export_as_osp": export_as_osp,
             ACTION_SET_TAKEOFF_DISPLAY_MODE_3D: self._set_takeoff_display_mode_3d,
             ACTION_SET_THEME: self._set_theme,
             ACTION_SET_TAKEOFF_DISPLAY_MODE_2D: self._set_takeoff_display_mode_2d,
@@ -228,11 +252,9 @@ class MenuController:
             "payroll_classes": self.handlers.ui_event.open_payroll_classes_dialog,
             ACTION_DEFAULT_LAYERS: self.handlers.ui_event.open_default_layers_dialog,
             "select_objects_in_current_area": self._select_objects_in_current_area,
-            "set_scale": lambda: self.handlers.ui_event.open_set_scale_dialog(),
-            "rename_page": lambda: self.handlers.ui_event.open_rename_page_dialog(),
-            ACTION_ADJUST_IMAGES: lambda: (
-                self.handlers.ui_event.open_adjust_images_dialog()
-            ),
+            "set_scale": open_set_scale_dialog,
+            "rename_page": open_rename_page_dialog,
+            ACTION_ADJUST_IMAGES: open_adjust_images_dialog,
             "options": self._show_options_dialog,
             "show_about": self._show_about_dialog,
             ACTION_KEYBOARD_SHORTCUTS: self._show_keyboard_shortcuts_dialog,
@@ -248,6 +270,12 @@ class MenuController:
         return callbacks
 
     def _get_state_getters(self) -> dict[str, Callable[[], object]]:
+        def active_page_invert():
+            return self._active_page_invert()
+
+        def active_page_bitonal():
+            return self._active_page_bitonal()
+
         return {
             "display_modes_synced": (
                 lambda: self.ui_state_manager.state.display_modes_synced
@@ -265,8 +293,8 @@ class MenuController:
             "plan_tools_toolbar_visible": lambda: self._workspace_toolbar_visible(
                 self.window.PLAN_TOOLS_TOOLBAR_KEY
             ),
-            "page_invert": lambda: self._active_page_invert(),
-            "page_bitonal": lambda: self._active_page_bitonal(),
+            "page_invert": active_page_invert,
+            "page_bitonal": active_page_bitonal,
             ACTION_SHOW_OVERLAY_IMAGE: lambda: self._active_page_overlay_flags()[1],
             ACTION_SHOW_ORIGINAL_IMAGE: lambda: self._active_page_overlay_flags()[0],
             "takeoff_2d_tab_visible": self.window.is_takeoff_2d_tab_visible,

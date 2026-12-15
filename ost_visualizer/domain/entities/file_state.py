@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 
 from .database_descriptor import DatabaseBackend, DatabaseDescriptor
 
+_DATABASE_ENTRIES_VERSION = 2
+
 
 def normalize_path(path: str) -> str:
     return os.path.normcase(os.path.normpath(path))
@@ -125,7 +127,7 @@ class FileState:
             return state
         entries_data = data.get("database_entries")
         if isinstance(entries_data, list):
-            if data.get("version") != 2:
+            if data.get("version") != _DATABASE_ENTRIES_VERSION:
                 raise ValueError("Saved database entries use an unsupported version")
             if any(not isinstance(entry, dict) for entry in entries_data):
                 raise ValueError("Saved database entries use an unsupported format")

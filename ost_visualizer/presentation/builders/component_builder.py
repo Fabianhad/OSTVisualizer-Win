@@ -167,6 +167,9 @@ from ..utils.plan_tool_registry import (
 )
 from ..visualization.native_page_plane import NativePageImagePlaneProvider
 
+_SELECTABLE_VIEW_COUNT = 2
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -255,7 +258,7 @@ class _TakeoffViewSelectorController(QtCore.QObject):
             for index, action in self._actions_by_index.items()
             if action.isVisible() and action.isEnabled()
         ]
-        selector_visible = len(available_indexes) == 2
+        selector_visible = len(available_indexes) == _SELECTABLE_VIEW_COUNT
         if self._toolbar.isHidden() == selector_visible:
             self._toolbar.setVisible(selector_visible)
         if (

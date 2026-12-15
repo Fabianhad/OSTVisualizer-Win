@@ -13,6 +13,8 @@ from tests.presentation.components.plan_view.components.snap_support import (
     PreviewHarness,
 )
 
+_PARENT_SIZE = 10
+
 
 class TakeoffLifecyclePlacementTests(unittest.TestCase):
     def _attachment_paste_view(self, rotation):
@@ -89,7 +91,11 @@ class TakeoffLifecyclePlacementTests(unittest.TestCase):
             calc_chord_length=lambda x1, y1, x2, y2: math.hypot(x2 - x1, y2 - y1)
         )
         view.snap_result = (*end, *end, placement_mode.GRID)
-        view.mapToScene = lambda point: QPointF(point)
+
+        def call_QPointF(point):
+            return QPointF(point)
+
+        view.mapToScene = call_QPointF
         view._snap_angle_for_placement = lambda _x, _y, x, y, _kind: (x, y)
         view.created = []
         view.takeoff_created = SimpleNamespace(
@@ -105,5 +111,7 @@ class TakeoffLifecyclePlacementTests(unittest.TestCase):
                 page_uid=view._current_bid_page_uid,
                 position=[0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0],
             )
-            view.is_inside_parent = lambda x, y: 0 <= x <= 10 and 0 <= y <= 10
+            view.is_inside_parent = lambda x, y: (
+                0 <= x <= _PARENT_SIZE and 0 <= y <= _PARENT_SIZE
+            )
         return view

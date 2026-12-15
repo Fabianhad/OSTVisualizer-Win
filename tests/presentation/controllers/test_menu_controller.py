@@ -1250,11 +1250,15 @@ class ExportMenuStateTests(unittest.TestCase):
         bid_ref = BidRef("db.mdb", "bid-1")
         controller = _controller(_UiState(bid_ref), _ProjectData(bid_ref))
         selected = []
+
+        def select_takeoffs_in_area(area_uid):
+            return selected.append(area_uid)
+
         plan_view = SimpleNamespace(
             current_page_uid="page-1",
             has_takeoff_objects=True,
             has_selected_takeoffs=False,
-            select_takeoffs_in_area=lambda area_uid: selected.append(area_uid),
+            select_takeoffs_in_area=select_takeoffs_in_area,
         )
         controller._actions["select_objects_in_current_area"] = _Action()
         controller.window = SimpleNamespace(
@@ -1306,11 +1310,15 @@ class ExportMenuStateTests(unittest.TestCase):
 
     def test_select_current_area_runs_with_selection_access_and_takeoff_objects(self):
         selected = []
+
+        def select_takeoffs_in_area(area_uid):
+            return selected.append(area_uid)
+
         plan_view = SimpleNamespace(
             current_page_uid="page-1",
             has_takeoff_objects=True,
             has_selected_takeoffs=False,
-            select_takeoffs_in_area=lambda area_uid: selected.append(area_uid),
+            select_takeoffs_in_area=select_takeoffs_in_area,
         )
         controller, toolbar_refreshes = self._select_area_controller(
             plan_view, _Access()
@@ -5221,7 +5229,11 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
         calls = []
         controller = MenuController.__new__(MenuController)
         controller._resolve_project_tree_file_path = lambda: file_path
-        controller.new_folder_in = lambda path: calls.append(path)
+
+        def append(path):
+            return calls.append(path)
+
+        controller.new_folder_in = append
         return controller, calls
 
     def test_new_folder_command_needs_a_resolvable_database(self):

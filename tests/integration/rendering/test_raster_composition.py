@@ -9,6 +9,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QMarginsF, QRectF, QSizeF
 from PySide6.QtGui import QColor, QImage, QPageSize, QPainter, QPdfWriter
 
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
@@ -368,7 +369,6 @@ class RasterViewportCompositionTests(unittest.TestCase):
             self.assertEqual(draw.call_count, 1)
 
     def test_same_page_uid_in_other_database_does_not_reuse_wrong_pixels(self):
-        from ost_visualizer.domain.entities.identity_refs import BidRef
 
         first_ref = BidRef("first.mdb", "bid")
         second_ref = BidRef("second.mdb", "bid")

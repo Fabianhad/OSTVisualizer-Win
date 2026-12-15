@@ -1,18 +1,20 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from ..dtos.collaboration_dtos import (
-    DatabaseChangePollResult,
-    DatabaseSession,
-    DurableOperationResult,
-    HydratedDatabaseChangeBatch,
-    PresenceMode,
-    PresenceSnapshot,
-    ResourceLock,
-    ResourceRef,
-)
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ..dtos.collaboration_dtos import (
+        DatabaseChangePollResult,
+        DatabaseSession,
+        DurableOperationResult,
+        HydratedDatabaseChangeBatch,
+        PresenceMode,
+        PresenceSnapshot,
+        ResourceLock,
+        ResourceRef,
+    )
 
 
 class ICollaborationStore(Protocol):

@@ -2,11 +2,8 @@ from __future__ import annotations
 
 import contextlib
 import importlib
-from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
-from types import ModuleType
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from ...application.dtos.file_import_args import (
     PROJECT_IMPORT_EXTENSION_OSP,
@@ -15,6 +12,11 @@ from ...application.dtos.file_import_args import (
 from ...shared.texts import (
     FILE_ASSOCIATIONS_MESSAGE_WINDOWS_FILE_ASSOCIATIONS_CAN_ONLY_BE,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+    from types import ModuleType
 
 APP_NAME = "OST Visualizer"
 ASSOCIATIONS = {

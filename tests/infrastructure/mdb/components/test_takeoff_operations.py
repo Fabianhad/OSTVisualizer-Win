@@ -1,6 +1,7 @@
 import re
 import sqlite3
 import unittest
+from dataclasses import replace
 from typing import ClassVar
 
 import pyodbc
@@ -23,6 +24,13 @@ from tests.helpers.mdb.real_write_contract import (
 from tests.integration.mdb.text_style_support import (
     _TakeoffTextStyleWriter as _text_style_support__TakeoffTextStyleWriter,
 )
+
+_MAX_CHUNK_PARAMETERS = 51
+_OWNER_BOUND_PHASE_START = 6
+_RETRY_FAILURE_INDEX = 12
+_EXHAUSTED_EXECUTION_INDEX = 4
+_GENERIC_FAILURE_INDEX = 7
+_ROW_RETRY_FAILURE_INDEX = 20
 
 
 class _SchemaCheckedTakeoffOps(_SqliteDuplicateOps):
@@ -739,7 +747,13 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
             ),
             True,
         )
-        self.assertIs(all(len(params) <= 51 for _query, params in ops.executions), True)
+        self.assertIs(
+            all(
+                len(params) <= _MAX_CHUNK_PARAMETERS
+                for _query, params in ops.executions
+            ),
+            True,
+        )
         self.assertEqual(ops.executions[0][1], (7, *list(range(1, 51))))
         self.assertEqual(
             [len(params) - 1 for _query, params in ops.executions],
@@ -937,7 +951,7 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
         )
         for start in (0, 3, 6, 9):
             phase = ops.executions[start : start + 3]
-            offset = 1 if start == 6 else 0
+            offset = 1 if start == _OWNER_BOUND_PHASE_START else 0
             self.assertEqual(
                 [uid for _query, params in phase for uid in params[offset:]],
                 list(range(1, 102)),
@@ -1191,7 +1205,6 @@ class TakeoffLifecycleOwnershipTests(unittest.TestCase):
         )
 
     def test_legacy_schema_cannot_silently_discard_requested_takeoff_state(self):
-        from dataclasses import replace
 
         for column, change in (
             ("ParentUID", {"parent_uid": "7"}),
@@ -1223,7 +1236,9 @@ class TakeoffLifecycleOwnershipTests(unittest.TestCase):
                     f"{name} {kind}" for name, kind in optional.items()
                 )
                 conn.execute(
-                    f"CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, BidConditionUID INTEGER, BidPageUID INTEGER, Position BLOB, {definitions})"
+                    "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, "
+                    "BidConditionUID INTEGER, BidPageUID INTEGER, Position "
+                    f"BLOB, {definitions})"
                 )
                 conn.execute(
                     "INSERT INTO BidTakeoffs (UID,BidUID,BidConditionUID,BidPageUID,Position) VALUES (7,1,5,3,X'00')"
@@ -1249,7 +1264,8 @@ class TakeoffLifecycleOwnershipTests(unittest.TestCase):
             CREATE TABLE Bids (UID INTEGER); INSERT INTO Bids VALUES (1);
             CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER); INSERT INTO BidConditions VALUES (5,1);
             CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER); INSERT INTO BidPages VALUES (3,1);
-            CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, BidConditionUID INTEGER, BidPageUID INTEGER, Position BLOB);
+            CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, BidConditionUID INTEGER, """
+            """BidPageUID INTEGER, Position BLOB);
             INSERT INTO BidTakeoffs VALUES (7,1,5,3,X'00');
         """
         )
@@ -2244,7 +2260,7 @@ class TakeoffChunkedWriteRecoveryTests(unittest.TestCase):
         def plan(index):
             if index == 1:
                 return _hy001()
-            if index == 12:
+            if index == _RETRY_FAILURE_INDEX:
                 return RuntimeError("retry failure")
             return None
 
@@ -2292,7 +2308,10 @@ class TakeoffChunkedWriteRecoveryTests(unittest.TestCase):
 
     def test_delete_retries_row_by_row_after_resource_exhaustion(self):
         conn = self.database()
-        ops = _PlannedFailureOps(conn, lambda index: _hy001() if index == 4 else None)
+        ops = _PlannedFailureOps(
+            conn,
+            lambda index: _hy001() if index == _EXHAUSTED_EXECUTION_INDEX else None,
+        )
         with self.assertLogs("test", level="WARNING") as logs:
             result = ops.delete_takeoffs(
                 "x.mdb", [str(uid) for uid in range(1, self.COUNT + 1)]
@@ -2334,14 +2353,20 @@ class TakeoffChunkedWriteRecoveryTests(unittest.TestCase):
 
         before = snapshot()
         cases = (
-            ("generic", lambda index: RuntimeError("boom") if index == 7 else None, 1),
+            (
+                "generic",
+                lambda index: (
+                    RuntimeError("boom") if index == _GENERIC_FAILURE_INDEX else None
+                ),
+                1,
+            ),
             (
                 "failed retry",
                 lambda index: (
                     _hy001()
-                    if index == 4
+                    if index == _EXHAUSTED_EXECUTION_INDEX
                     else RuntimeError("again")
-                    if index == 20
+                    if index == _ROW_RETRY_FAILURE_INDEX
                     else None
                 ),
                 2,

@@ -47,7 +47,11 @@ class AttachmentMovementTests(unittest.TestCase):
         }
         view._uid_to_items = {"attachment": [fixtures.FakeItem()]}
         view._handle_infos = [SimpleNamespace(item=fixtures.FakeItem(5.0, 5.0))]
-        view._pt_to_scene = lambda x, y: QPointF(x, y)
+
+        def call_QPointF(x, y):
+            return QPointF(x, y)
+
+        view._pt_to_scene = call_QPointF
         return view
 
     def test_real_main_and_detached_keyboard_collision_and_flush(self):

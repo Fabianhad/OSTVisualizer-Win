@@ -5,10 +5,9 @@ import logging
 import queue
 import threading
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass
-from enum import Enum
-from typing import Generic, TypeVar
+from enum import StrEnum
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ...domain.services.file_error_reasons import describe_failure
@@ -19,13 +18,17 @@ from ...shared.texts import (
     PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_BID_COULD_NOT_BE_OPENED,
 )
 from ..interfaces.i_database_catalog import DatabaseCatalogError
-from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
-from ..interfaces.i_thread_callback_bridge import IThreadCallbackBridge
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
+    from ..interfaces.i_thread_callback_bridge import IThreadCallbackBridge
 
 T = TypeVar("T")
 
 
-class NavigationLoadState(str, Enum):
+class NavigationLoadState(StrEnum):
     EMPTY = "empty"
     LOADING = "loading"
     READY = "ready"

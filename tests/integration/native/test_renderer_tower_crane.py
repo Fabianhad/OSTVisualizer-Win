@@ -2,14 +2,31 @@
 They need a native Windows GL window, so they skip under the offscreen Qt
 platform the normal test runs use."""
 
+import ctypes
 import math
 import unittest
 
 from PySide6 import QtCore, QtWidgets
 
+from ost_visualizer.domain.dtos.tower_crane_placement_dto import INCHES_PER_METRE
+from ost_visualizer.domain.entities.tower_crane_spec import (
+    default_tower_crane_spec,
+    resolve_tower_crane,
+)
+from ost_visualizer.presentation.components import ost_renderer
+from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
+    tower_crane_catalog,
+    tower_crane_kit,
+    tower_crane_layout,
+)
 from tests.helpers import skips
 from tests.integration.native.glb_support import cube_glb
 from tests.integration.native.test_renderer_section_cuts import _box
+
+_RED_THRESHOLD = 150
+_DRAWN_INK_MIN = 40
+_BACKGROUND_DIFFERENCE_MIN = 40
+
 
 UNITS_PER_METRE = 10.0
 RED_CUBE = ("red", 0.5, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 1.0), False)
@@ -80,7 +97,6 @@ class NativeInstancedModelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        from ost_visualizer.presentation.components import ost_renderer
 
         cls.r = ost_renderer
 
@@ -127,7 +143,6 @@ class NativeInstancedModelTests(unittest.TestCase):
         self.renderer.render()
 
     def _pixel(self, x, y):
-        import ctypes
 
         gl = ctypes.WinDLL("opengl32")
         data = (ctypes.c_ubyte * 4)()
@@ -153,12 +168,10 @@ class NativeInstancedModelTests(unittest.TestCase):
         self.assertEqual(self.renderer.pick(centre, centre), 0)
 
     def test_creating_the_renderer_leaves_no_gl_error(self):
-        import ctypes
 
         self.assertEqual(ctypes.WinDLL("opengl32").glGetError(), 0)
 
     def test_a_scene_of_only_instances_still_draws_them(self):
-        import ctypes
 
         ctypes.WinDLL("opengl32").glGetError()
         self.renderer.scene.clear()
@@ -215,11 +228,12 @@ class NativeInstancedModelTests(unittest.TestCase):
         self._add(rotation=math.pi)
         turned = redness()
         self.assertEqual(
-            [value > 150 for value in unturned],
-            [value < 150 for value in unturned][::-1],
+            [value > _RED_THRESHOLD for value in unturned],
+            [value < _RED_THRESHOLD for value in unturned][::-1],
         )
         self.assertEqual(
-            [value > 150 for value in turned], [value > 150 for value in unturned][::-1]
+            [value > _RED_THRESHOLD for value in turned],
+            [value > _RED_THRESHOLD for value in unturned][::-1],
         )
         self.renderer.scene.clear()
         self.renderer.scene.add_mesh(self._footing())
@@ -322,9 +336,6 @@ class NativeInstancedModelTests(unittest.TestCase):
         self.assertEqual(border(True, ["red"]), border(False, ["red"]))
 
     def test_shipped_kit_ropes_draw_no_edge_lines(self):
-        from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
-            tower_crane_kit,
-        )
 
         kit = tower_crane_kit("classic").read_bytes()
         without = list(tower_crane_kit("classic").parts_without_edges)
@@ -349,13 +360,10 @@ class NativeInstancedModelTests(unittest.TestCase):
             return [self._pixel(x, centre) for x in range(centre - 20, centre + 20)]
 
         drawn = column(True)
-        self.assertTrue(any(max(p[:3]) > 40 for p in drawn))
+        self.assertTrue(any(max(p[:3]) > _DRAWN_INK_MIN for p in drawn))
         self.assertEqual(drawn, column(False))
 
     def test_every_loaded_kits_ropes_draw_no_edge_lines_under_their_prefix(self):
-        from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
-            tower_crane_kit,
-        )
 
         centre = self.SIZE // 2
         rope = [40.0, 0.0, 0.0, 0.0, 0.0, 6.0, 0.0, -3.0, 0.0, 0.0, 40.0, 0.0]
@@ -391,7 +399,7 @@ class NativeInstancedModelTests(unittest.TestCase):
                     ]
 
                 drawn = column(True)
-                self.assertTrue(any(max(p[:3]) > 40 for p in drawn))
+                self.assertTrue(any(max(p[:3]) > _DRAWN_INK_MIN for p in drawn))
                 self.assertEqual(drawn, column(False))
 
     def test_a_model_of_named_nodes_reports_its_components_and_draws_them_all(self):
@@ -604,17 +612,6 @@ class NativeInstancedModelTests(unittest.TestCase):
         )
 
     def test_the_shipped_kits_fill_exactly_the_bounds_the_python_layout_predicts(self):
-        from ost_visualizer.domain.dtos.tower_crane_placement_dto import (
-            INCHES_PER_METRE,
-        )
-        from ost_visualizer.domain.entities.tower_crane_spec import (
-            resolve_tower_crane,
-        )
-        from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
-            tower_crane_catalog,
-            tower_crane_kit,
-            tower_crane_layout,
-        )
 
         # Both kits side by side, each under its own prefix, as the viewer loads them.
         for model in ("classic", "liebherr"):
@@ -668,19 +665,6 @@ class NativeInstancedModelTests(unittest.TestCase):
                         self.assertAlmostEqual(got_value, want_value, delta=0.05)
 
     def test_the_default_kit_crane_renders_with_edges_cuts_and_no_gl_error(self):
-        import ctypes
-
-        from ost_visualizer.domain.dtos.tower_crane_placement_dto import (
-            INCHES_PER_METRE,
-        )
-        from ost_visualizer.domain.entities.tower_crane_spec import (
-            default_tower_crane_spec,
-        )
-        from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
-            tower_crane_catalog,
-            tower_crane_kit,
-            tower_crane_layout,
-        )
 
         r = self.r
         self.renderer.set_instanced_model(
@@ -709,7 +693,8 @@ class NativeInstancedModelTests(unittest.TestCase):
         different = [
             p
             for p in column
-            if sum(abs(a - b) for a, b in zip(p, background, strict=False)) > 40
+            if sum(abs(a - b) for a, b in zip(p, background, strict=False))
+            > _BACKGROUND_DIFFERENCE_MIN
         ]
         # The mast crosses the middle column of the picture.
         self.assertGreater(len(different), 3, column)

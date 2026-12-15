@@ -1,3 +1,4 @@
+import dataclasses
 import traceback
 import unittest
 from dataclasses import replace
@@ -28,6 +29,7 @@ from tests.helpers.sql.creation_handoff_support import (
     _snapshot as _creation_handoff_support__snapshot,
 )
 from tests.helpers.sql.strict_sql_fakes import (
+    EXPECTED_DATABASE_METADATA_PREDICATE,
     Reply,
     StrictSqlServer,
     applock_rules,
@@ -384,9 +386,6 @@ class ClientProvisioningStrictServerTests(unittest.TestCase):
 
 class ClientProvisioningIdentityStatementTests(unittest.TestCase):
     def test_database_identity_check_uses_the_exact_single_row_identity_predicate(self):
-        from tests.helpers.sql.strict_sql_fakes import (
-            EXPECTED_DATABASE_METADATA_PREDICATE,
-        )
 
         connections = _creation_handoff_support__Connections(
             [
@@ -419,7 +418,6 @@ class ClientProvisioningMissingRowTests(unittest.TestCase):
     """Survivors of the second-pass mutation sweep over client_provisioning.py."""
 
     def test_authenticated_client_value_is_immutable(self):
-        import dataclasses
 
         with self.assertRaises(dataclasses.FrozenInstanceError):
             _creation_handoff_support__CLIENT.login_name = "other"

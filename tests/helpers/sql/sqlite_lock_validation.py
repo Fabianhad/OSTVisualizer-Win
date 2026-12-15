@@ -30,6 +30,8 @@ import sqlite3
 from datetime import datetime, timedelta
 from typing import ClassVar
 
+from tests.helpers.sql.strict_sql_fakes import count_parameter_markers
+
 _FORMAT = "%Y-%m-%d %H:%M:%S.%f"
 _CTE = re.compile(r"WITH Violations AS \(.*?\) SELECT TOP \(1\)[^;]*$", re.DOTALL)
 
@@ -178,7 +180,11 @@ class LockDatabase:
         database = sqlite3.connect(":memory:")
         database.create_function("SYSUTCDATETIME", 0, lambda: self.at(0))
         database.create_function("DATEADD", 3, _dateadd)
-        database.create_function("HEXBLOB", 1, lambda text: bytes.fromhex(text))
+
+        def fromhex(text):
+            return bytes.fromhex(text)
+
+        database.create_function("HEXBLOB", 1, fromhex)
         database.execute("ATTACH DATABASE ':memory:' AS ostv")
         database.execute("ATTACH DATABASE ':memory:' AS dbo")
         nocase = "TEXT"
@@ -343,6 +349,5 @@ class LockDatabase:
 
 
 def _count(sql: str) -> int:
-    from tests.helpers.sql.strict_sql_fakes import count_parameter_markers
 
     return count_parameter_markers(sql)

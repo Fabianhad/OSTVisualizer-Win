@@ -1,3 +1,4 @@
+import importlib
 import os
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from PySide6 import QtGui, QtWidgets
 from PySide6.QtCore import Qt
 from shiboken6 import delete
 
+from ost_visualizer.config.di_config import read_startup_theme_choice
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
@@ -28,6 +30,8 @@ from ost_visualizer.presentation.managers.app_config_presentation_manager import
     AppConfigPresentationManager,
 )
 from ost_visualizer.presentation.utils import theme
+from ost_visualizer.presentation.visualization.renderers.threejs import threejs_renderer
+from ost_visualizer.presentation.windows.view_window import ViewWindow
 from tests.helpers import skips
 from tests.paths import REPO_ROOT
 
@@ -193,7 +197,6 @@ class StartupThemeTests(unittest.TestCase):
             return self.outcome
 
     def test_the_saved_choice_is_read_before_the_first_window(self):
-        from ost_visualizer.config.di_config import read_startup_theme_choice
 
         for outcome, expected in (
             (replace(Config(), theme="dark"), "dark"),
@@ -251,10 +254,9 @@ class LiveThemeSwitchTests(unittest.TestCase):
         self.app.processEvents()
 
     def test_an_open_dialog_and_a_detached_window_follow_a_switch(self):
-        from ost_visualizer.presentation.windows.view_window import ViewWindow
-        from tests.presentation.windows.components.test_window import (
-            _DetachedPageViewManagerLifecycleFixture,
-        )
+        _DetachedPageViewManagerLifecycleFixture = importlib.import_module(
+            "tests.presentation.windows.components.test_window"
+        )._DetachedPageViewManagerLifecycleFixture
 
         dialog = QtWidgets.QDialog()
         self.addCleanup(delete, dialog)
@@ -270,9 +272,9 @@ class LiveThemeSwitchTests(unittest.TestCase):
                 )
 
     def test_the_plan_view_background_follows_a_switch(self):
-        from tests.integration.placement.test_intelligent_paste_guides import (
-            IntelligentPasteGuideTests,
-        )
+        IntelligentPasteGuideTests = importlib.import_module(
+            "tests.integration.placement.test_intelligent_paste_guides"
+        ).IntelligentPasteGuideTests
 
         view = IntelligentPasteGuideTests._view(self)
         self._switch()
@@ -324,9 +326,6 @@ class LiveThemeSwitchTests(unittest.TestCase):
 
 class HtmlExportThemeTests(_Fixture):
     def _start_script(self):
-        from ost_visualizer.presentation.visualization.renderers.threejs import (
-            threejs_renderer,
-        )
 
         page = threejs_renderer._generate_html({"view_options": {}}, "Title")
         start = page.index("var appTheme = ")

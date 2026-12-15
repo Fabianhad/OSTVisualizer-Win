@@ -32,12 +32,22 @@ from ..utils.messagebox import show_warning
 from ..utils.scales import SCALES_BY_STYLE
 from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 
+_SCALE_MATCH_TOLERANCE = 1e-9
+
+
 _SCALE_STYLES = (
     (1, SET_SCALE_DIALOG_ITEM_ARCHITECTURAL),
     (2, SET_SCALE_DIALOG_ITEM_CIVIL),
     (3, SET_SCALE_DIALOG_ITEM_METRIC),
 )
 _INVALID_SCALE_TITLE = SET_SCALE_DIALOG_TITLE_INVALID_SCALE
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(text)
+    return value
 
 
 @dataclass(frozen=True)
@@ -191,7 +201,10 @@ class SetScaleDialog(QtWidgets.QDialog):
     ) -> tuple[int, int]:
         for style_id, scales in SCALES_BY_STYLE.items():
             for index, (scale_sf1, scale_sf2, _label) in enumerate(scales):
-                if abs(scale_sf1 - sf1) < 1e-9 and abs(scale_sf2 - sf2) < 1e-9:
+                if (
+                    abs(scale_sf1 - sf1) < _SCALE_MATCH_TOLERANCE
+                    and abs(scale_sf2 - sf2) < _SCALE_MATCH_TOLERANCE
+                ):
                     return style_id, index
         return 1, -1
 
@@ -289,9 +302,7 @@ class SetScaleDialog(QtWidgets.QDialog):
             edit.setFocus()
             return None
         try:
-            value = float(text)
-            if not math.isfinite(value):
-                raise ValueError(text)
+            value = _finite_float(text)
         except ValueError:
             show_warning(
                 self,

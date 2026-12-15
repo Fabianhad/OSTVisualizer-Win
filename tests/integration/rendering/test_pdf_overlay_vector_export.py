@@ -35,6 +35,10 @@ from tests.integration.rendering.pdf_geometry_support import (
     _UomService,
 )
 
+_RED_INK_MIN = 200
+_RED_INK_OTHER_MAX = 120
+
+
 _LOGGER_NAME = "ost_visualizer.presentation.visualization.exporters.pdf_exporter"
 _RED = (255, 0, 0)
 _BLUE = (0, 0, 255)
@@ -481,7 +485,10 @@ class VectorCompositeExportTests(_OverlayExportCase):
         column = [rendered.rgb(400, y) for y in range(290, 312)]
         self.assertTrue(
             any(
-                red > 200 and green < 120 and blue < 120 for red, green, blue in column
+                red > _RED_INK_MIN
+                and green < _RED_INK_OTHER_MAX
+                and blue < _RED_INK_OTHER_MAX
+                for red, green, blue in column
             ),
             column,
         )

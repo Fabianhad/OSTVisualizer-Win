@@ -1,3 +1,4 @@
+import importlib
 import os
 import tempfile
 import unittest
@@ -13,6 +14,10 @@ from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.visualization.native_page_plane import (
     NativePageImagePlaneProvider,
 )
+from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
+from ost_visualizer.presentation.visualization.pdf.services.composite_renderer import (
+    CompositeRenderer,
+)
 from tests.presentation.visualization.native_plane_support import (
     FakeProjectData as _native_plane_support_FakeProjectData,
 )
@@ -20,10 +25,6 @@ from tests.presentation.visualization.native_plane_support import (
 
 class NativePageImagePlaneTests(unittest.TestCase):
     def test_matching_native_consumers_share_overlay_only_composition(self):
-        from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
-        from ost_visualizer.presentation.visualization.pdf.services.composite_renderer import (
-            CompositeRenderer,
-        )
 
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "overlay.tif")
@@ -74,9 +75,9 @@ class NativePageImagePlaneTests(unittest.TestCase):
                     self.assertNotEqual(moved[0].pixels_rgba, first.pixels_rgba)
                     self.assertEqual(draw.call_count, 2)
                     # Explicit same-path source revision must invalidate the derived canvas.
-                    from ost_visualizer.presentation.visualization.utils.source_signature import (
-                        invalidate_source_files,
-                    )
+                    invalidate_source_files = importlib.import_module(
+                        "ost_visualizer.presentation.visualization.utils.source_signature"
+                    ).invalidate_source_files
 
                     previous = os.stat(path)
                     image.fill(QtGui.QColor("red"))

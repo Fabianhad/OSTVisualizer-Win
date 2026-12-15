@@ -27,10 +27,11 @@ def recorded_image_operations():
     def copy(image, *args, **kwargs):
         if args:
             rect = args[0]
-            if isinstance(args[0], int):
-                pixels = args[2] * args[3]
-            else:
-                pixels = round(rect.width() * rect.height())
+            pixels = (
+                args[2] * args[3]
+                if isinstance(args[0], int)
+                else round(rect.width() * rect.height())
+            )
         else:
             pixels = image_pixels(image)
         operations.append(("copy", pixels))

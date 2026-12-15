@@ -1,5 +1,6 @@
 import dataclasses
 import hashlib
+import types
 import unittest
 from unittest import mock
 
@@ -461,7 +462,6 @@ class CollaborationResourceCatalogLookupTests(unittest.TestCase):
                 resource_definition(bad)
 
     def test_derived_groupings_are_immutable_containers(self):
-        import types
 
         for name, value in (
             ("SUPPORTED_REMOTE_RESOURCE_TYPES", SUPPORTED_REMOTE_RESOURCE_TYPES),

@@ -65,6 +65,18 @@ def _positives_with_cut_flags(
     return positives
 
 
+def _log_boolean_operations_failure(error: Exception) -> None:
+    logger.error(
+        BOOLEAN_OPERATIONS_LOG_BOOLEAN_OPERATIONS_FAILED_RETURNING_POSITIVE_MESHES.format(
+            error=error
+        )
+    )
+
+
+def _log_boolean_union_failure(error: Exception) -> None:
+    logger.error("boolean_union failed: %s", error)
+
+
 def apply_boolean_operations(
     meshes_with_metadata: list[tuple[MeshData, MeshMetadata]],
 ) -> list[tuple[MeshData, MeshMetadata]]:
@@ -96,18 +108,15 @@ def apply_boolean_operations(
                 continue
             mesh = _dict_to_meshdata(args)
             results.append((mesh, metadata))
-        return results
     except Exception as e:
-        logger.error(
-            BOOLEAN_OPERATIONS_LOG_BOOLEAN_OPERATIONS_FAILED_RETURNING_POSITIVE_MESHES.format(
-                error=e
-            )
-        )
+        _log_boolean_operations_failure(e)
         return [
             (mesh, meta)
             for mesh, meta in meshes_with_metadata
             if not meta.get("IsNegativeQuantity", False)
         ]
+    else:
+        return results
 
 
 def boolean_union(
@@ -119,5 +128,5 @@ def boolean_union(
             return None
         return _dict_to_meshdata(result, original_metadata)
     except Exception as e:
-        logger.error("boolean_union failed: %s", e)
+        _log_boolean_union_failure(e)
         return None

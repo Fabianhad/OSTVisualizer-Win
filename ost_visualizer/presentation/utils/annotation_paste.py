@@ -1,3 +1,6 @@
+_TEXT_POSITION_MIN_LENGTH = 4
+
+
 def position_paste_anchor(position, is_ink: bool) -> tuple | None:
     pos = list(position)
     start = 1 if is_ink and len(pos) % 2 == 1 else 0
@@ -45,7 +48,7 @@ def annotation_paste_translation(
 
 def translate_annotation_position(annotation, dx: float, dy: float) -> list:
     pos = list(annotation.position)
-    if annotation.is_text and len(pos) >= 4:
+    if annotation.is_text and len(pos) >= _TEXT_POSITION_MIN_LENGTH:
         pos[0] += dx
         pos[1] += dy
     elif annotation.is_ink:

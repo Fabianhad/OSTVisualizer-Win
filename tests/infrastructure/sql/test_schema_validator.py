@@ -1,3 +1,4 @@
+import importlib
 import os
 import unittest
 from dataclasses import replace
@@ -15,12 +16,18 @@ from tests.helpers.sql.cleanup_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import contextlib
+import dataclasses
+import inspect
+from types import SimpleNamespace
+
 from ost_visualizer.infrastructure.database.schema_model import (
     sql_server_type_for_access,
 )
 from ost_visualizer.infrastructure.mdb.database_creator import (
     get_reference_schema_model,
 )
+from ost_visualizer.infrastructure.sql import collaboration_store
 from ost_visualizer.infrastructure.sql.schema_inspector import (
     SqlCheckConstraintInventory,
     SqlColumnInventory,
@@ -31,8 +38,10 @@ from ost_visualizer.infrastructure.sql.schema_inspector import (
 from ost_visualizer.infrastructure.sql.schema_validator import (
     _matches_default,
     _matches_type,
+    _normalize_default,
     _normalize_filter,
 )
+from ost_visualizer.infrastructure.sql.write_schema import CurrentSqlWriteSchema
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -744,7 +753,6 @@ class SchemaValidatorConstraintDriftTests(unittest.TestCase):
         )
 
     def test_report_and_inventory_values_are_immutable(self):
-        import dataclasses
 
         with self.assertRaises(dataclasses.FrozenInstanceError):
             SqlSchemaValidationReport().problems = ("x",)
@@ -1112,9 +1120,6 @@ class SchemaValidatorConstraintDriftTests(unittest.TestCase):
         ):
             with self.subTest(value=value):
                 self.assertEqual(_normalize_filter(value), expected)
-        from ost_visualizer.infrastructure.sql.schema_validator import (
-            _normalize_default,
-        )
 
         for value, expected in (
             ("((0))", "0"),
@@ -1219,18 +1224,19 @@ class SchemaValidatorScopeTests(unittest.TestCase):
         # Evidence for decision D1 (see A1.json open2_decision): all three places of
         # SqlProjectWriter that insert a dbo row and read its identity back use
         # "OUTPUT INSERTED.[UID] VALUES" with no INTO target.
-        import contextlib
-        from types import SimpleNamespace
 
-        from ost_visualizer.infrastructure.sql.write_schema import (
-            CurrentSqlWriteSchema,
-        )
-        from tests.infrastructure.sql.test_writer import (
-            _plain_writer,
-            _ScriptedConnection,
-            _ScriptedCursor,
-            strict_cursor,
-        )
+        _plain_writer = importlib.import_module(
+            "tests.infrastructure.sql.test_writer"
+        )._plain_writer
+        _ScriptedConnection = importlib.import_module(
+            "tests.infrastructure.sql.test_writer"
+        )._ScriptedConnection
+        _ScriptedCursor = importlib.import_module(
+            "tests.infrastructure.sql.test_writer"
+        )._ScriptedCursor
+        strict_cursor = importlib.import_module(
+            "tests.infrastructure.sql.test_writer"
+        ).strict_cursor
 
         schema = CurrentSqlWriteSchema(SQL_SCHEMA_V1.core_schema)
         writer = _plain_writer()
@@ -1288,9 +1294,6 @@ class SchemaValidatorScopeTests(unittest.TestCase):
         # INTO, so an enabled UPDATE trigger on those tables would hit the same
         # SQL Server restriction. Source-text guard: a third statement of this
         # shape must be classified before this count changes.
-        import inspect
-
-        from ost_visualizer.infrastructure.sql import collaboration_store
 
         source = inspect.getsource(collaboration_store)
         without_into = [

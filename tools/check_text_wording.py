@@ -23,6 +23,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import check_ui_texts as ui_texts
+from tools.console import echo
+
+_MIN_MENU_ENTRY_FIELDS = 2
+_MIN_RUNNING_TEXT_WORDS = 4
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PRESENTATION = REPO_ROOT / "ost_visualizer" / "presentation"
@@ -201,14 +206,32 @@ _PROPER_PHRASE = re.compile(
     r"\b(" + "|".join(re.escape(phrase) for phrase in PROPER_PHRASES) + r")\b"
 )
 CASE_EXEMPTIONS = {
-    "OPTIONS_LABEL_HTML_ELEVATION_CALLOUT_COLOR": "Field label (sentence case) that is also the title of its color dialog.",
-    "OPTIONS_LABEL_PDF_ELEVATION_CALLOUT_COLOR": "Field label (sentence case) that is also the title of its color dialog.",
-    "PLAN_TOOL_REGISTRY_LABEL_PAGE_SETTINGS_SCALE_AND_AREA": "Names the Page Settings toolbar group and its Scale and Area controls.",
+    "OPTIONS_LABEL_HTML_ELEVATION_CALLOUT_COLOR": (
+        "Field label (sentence case) that is also the title of its color dialog."
+    ),
+    "OPTIONS_LABEL_PDF_ELEVATION_CALLOUT_COLOR": (
+        "Field label (sentence case) that is also the title of its color dialog."
+    ),
+    "PLAN_TOOL_REGISTRY_LABEL_PAGE_SETTINGS_SCALE_AND_AREA": (
+        "Names the Page Settings toolbar group and its Scale and Area controls."
+    ),
     "THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION": "Title of the exported HTML page (Title Case).",
-    "TAKEOFF_TOOLBAR_TAB_LABEL_ANNOTATION_TOOLS": "Group title matched against TakeoffToolbarItemSpec.group in plan_tool_registry (a lookup key).",
-    "TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_NAVIGATION": "Group title matched against TakeoffToolbarItemSpec.group in plan_tool_registry (a lookup key).",
-    "TAKEOFF_TOOLBAR_TAB_LABEL_CURSOR_TOOLS": "Group title matched against TakeoffToolbarItemSpec.group in plan_tool_registry (a lookup key).",
-    "TAKEOFF_TOOLBAR_TAB_LABEL_VIEW_CONTROLS": "Group title matched against TakeoffToolbarItemSpec.group in plan_tool_registry (a lookup key).",
+    "TAKEOFF_TOOLBAR_TAB_LABEL_ANNOTATION_TOOLS": (
+        "Group title matched against TakeoffToolbarItemSpec.group in "
+        "plan_tool_registry (a lookup key)."
+    ),
+    "TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_NAVIGATION": (
+        "Group title matched against TakeoffToolbarItemSpec.group in "
+        "plan_tool_registry (a lookup key)."
+    ),
+    "TAKEOFF_TOOLBAR_TAB_LABEL_CURSOR_TOOLS": (
+        "Group title matched against TakeoffToolbarItemSpec.group in "
+        "plan_tool_registry (a lookup key)."
+    ),
+    "TAKEOFF_TOOLBAR_TAB_LABEL_VIEW_CONTROLS": (
+        "Group title matched against TakeoffToolbarItemSpec.group in "
+        "plan_tool_registry (a lookup key)."
+    ),
 }
 TITLE_KINDS = frozenset({"title", "button", "action", "menu", "tab", "group", "header"})
 SENTENCE_KINDS = frozenset({"tooltip", "option"})
@@ -306,7 +329,7 @@ def _structural_kinds(tree):
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Tuple)
-            and len(node.elts) >= 2
+            and len(node.elts) >= _MIN_MENU_ENTRY_FIELDS
             and isinstance(node.elts[0], ast.Constant)
             and node.elts[0].value in ui_texts.MENU_ENTRY_KINDS
             and isinstance(node.elts[1], ast.Name)
@@ -479,9 +502,9 @@ def mechanical_problems(text):
         problems.append("double space")
     if "…" in text:
         problems.append("ellipsis character instead of three periods")
-    if re.search("[–—]|&[nm]dash;", text):
+    if re.search("[\u2013—]|&[nm]dash;", text):
         problems.append("en or em dash instead of a hyphen")
-    if re.search("[‘’“”]", text):
+    if re.search("[\u2018\u2019“”]", text):
         problems.append("curly quote")
     if re.search(r"'\{\w*\}'", text):
         problems.append("single quotes around a placeholder")
@@ -582,7 +605,9 @@ def label_problems(text):
 
 
 SHOUTING_EXEMPTIONS = {
-    "DATABASE_CREATOR_MESSAGE_CANNOT_CREATE_A_DATABASE_ON_THIS": "CREATE ANY DATABASE is the SQL Server permission name.",
+    "DATABASE_CREATOR_MESSAGE_CANNOT_CREATE_A_DATABASE_ON_THIS": (
+        "CREATE ANY DATABASE is the SQL Server permission name."
+    ),
 }
 
 
@@ -638,7 +663,7 @@ def check(texts=None, kinds=None):
             if kind:
                 problems = case_problems(kind, value)
             else:
-                running = untitled and len(_words(value)) >= 4
+                running = untitled and len(_words(value)) >= _MIN_RUNNING_TEXT_WORDS
                 problems = domain_noun_problems(value) if running else []
             if kind in ("label", "header") or kind is None:
                 problems = problems + label_problems(value)
@@ -676,7 +701,11 @@ def reads_as_sentence(text):
     if plain.endswith((".", "?", "!", ":")) or text.rstrip().endswith("}"):
         return False
     words = re.findall(r"[A-Za-z][A-Za-z']+", plain)
-    if len(words) < 4 or not text.lstrip()[:1].isupper() or is_title_case(plain):
+    if (
+        len(words) < _MIN_RUNNING_TEXT_WORDS
+        or not text.lstrip()[:1].isupper()
+        or is_title_case(plain)
+    ):
         return False
     return bool(SENTENCE_VERBS.search(plain.lower()))
 
@@ -757,13 +786,13 @@ def main(argv=None):
         + repository_progress_step_problems()
     )
     for name, value, problem in findings:
-        print(f"{name}: {problem}: {value!r}")
+        echo(f"{name}: {problem}: {value!r}")
     if findings:
-        print(
+        echo(
             f"\n{len(findings)} wording problem(s) in presentation/texts.py and shared/texts.py."
         )
         return 1
-    print(
+    echo(
         "Wording in presentation/texts.py and shared/texts.py follows the AGENTS.md rules."
     )
     return 0

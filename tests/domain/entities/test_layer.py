@@ -1,13 +1,20 @@
+import importlib
 import unittest
+from dataclasses import FrozenInstanceError
 
 from ost_visualizer.domain.entities.layer import (
     BUILT_IN_DEFAULT_LAYER_UIDS,
     BidLayer,
     Layer,
     LayerSet,
+    LayerVisibility,
+    get_layer_uid_by_name,
+    is_comments_layer_name,
+    is_layer_visible,
     is_locked_built_in_default_layer,
     is_shared_template_layer,
     merge_layers_for_bid,
+    normalize_layer_name,
 )
 
 
@@ -77,7 +84,7 @@ class MergeLayersForBidTests(unittest.TestCase):
 
 class LayerNameHelpersTests(unittest.TestCase):
     def test_reserved_layer_names_are_the_stored_lowercase_values(self):
-        from ost_visualizer.domain.entities import layer
+        layer = importlib.import_module("ost_visualizer.domain.entities.layer")
 
         self.assertEqual(
             (
@@ -89,7 +96,6 @@ class LayerNameHelpersTests(unittest.TestCase):
         )
 
     def test_normalize_layer_name_trims_lowercases_and_tolerates_none(self):
-        from ost_visualizer.domain.entities.layer import normalize_layer_name
 
         self.assertEqual(normalize_layer_name("  Mixed CASE "), "mixed case")
         self.assertEqual(normalize_layer_name(None), "")
@@ -98,7 +104,6 @@ class LayerNameHelpersTests(unittest.TestCase):
         self.assertEqual(normalize_layer_name(12), "12")
 
     def test_comments_layer_detection_ignores_case_and_padding_only(self):
-        from ost_visualizer.domain.entities.layer import is_comments_layer_name
 
         for name in ("comments", " Comments ", "COMMENTS"):
             with self.subTest(name=name):
@@ -119,9 +124,6 @@ class LayerEntityContractTests(unittest.TestCase):
         self.assertEqual((layer.uid, layer.bid_uid, layer.sequence), ("u", "b", 4))
 
     def test_layer_visibility_is_a_frozen_value_pair(self):
-        from dataclasses import FrozenInstanceError
-
-        from ost_visualizer.domain.entities.layer import LayerVisibility
 
         visibility = LayerVisibility("7", False)
         self.assertEqual(visibility.as_tuple(), ("7", False))
@@ -156,7 +158,6 @@ class LayerEntityContractTests(unittest.TestCase):
     def test_an_integer_uid_is_matched_against_the_text_keys_when_checking_visibility(
         self,
     ):
-        from ost_visualizer.domain.entities.layer import is_layer_visible
 
         layers = {"5": Layer(uid="5", name="Custom", visible=False)}
         self.assertIs(LayerSet(layers).is_visible(5), False)
@@ -174,7 +175,6 @@ class LayerEntityContractTests(unittest.TestCase):
     def test_is_layer_visible_treats_blank_uid_as_visible_even_if_a_layer_is_keyed_that_way(
         self,
     ):
-        from ost_visualizer.domain.entities.layer import is_layer_visible
 
         layers = {"": Layer("", "x", False), "0": Layer("0", "y", False)}
         self.assertIs(is_layer_visible(layers, None), True)
@@ -185,7 +185,6 @@ class LayerEntityContractTests(unittest.TestCase):
     def test_get_layer_uid_by_name_returns_the_first_matching_layer_in_mapping_order(
         self,
     ):
-        from ost_visualizer.domain.entities.layer import get_layer_uid_by_name
 
         layers = {
             "2": Layer("2", "Dup", True),

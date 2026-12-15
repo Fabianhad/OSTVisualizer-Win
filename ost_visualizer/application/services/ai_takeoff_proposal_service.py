@@ -121,6 +121,9 @@ from ..dtos.ai_takeoff_dtos import (
 )
 from .ai_changeset_store import AiChangesetProposals
 
+_SCALE_RATIO_PART_COUNT = 2
+
+
 ERROR_SCALE_UNSET = "scale_unset"
 ERROR_INVALID_GEOMETRY = "invalid_geometry"
 ELEMENT_KINDS = ("slab",)
@@ -310,7 +313,7 @@ class AiTakeoffProposalService:
         proposals: AiChangesetProposals,
         presets: Sequence[tuple[float, float, str]],
         raster_fill: Callable[..., object | None],
-        level_uids: Callable[[], set[str]] = lambda: set(),
+        level_uids: Callable[[], set[str]] = set,
         apply_blocked: Callable[[str], str] = lambda _database_id: "",
     ):
         self._read_service = read_service
@@ -651,10 +654,13 @@ class AiTakeoffProposalService:
                     total_count=total,
                     next_cursor=next_cursor,
                 )
-                if next_cursor is not None:
-                    result_status = STATUS_TRUNCATED
-                else:
-                    result_status = STATUS_OK if items else STATUS_EMPTY
+                result_status = (
+                    STATUS_TRUNCATED
+                    if next_cursor is not None
+                    else STATUS_OK
+                    if items
+                    else STATUS_EMPTY
+                )
         except RegionSearchTimeout:
             region_search = REGION_SEARCH_SKIPPED
             closures_status = PASS_NOT_RUN
@@ -1263,7 +1269,7 @@ class AiTakeoffProposalService:
             if label == text:
                 return sf1, sf2
         parts = text.split(":")
-        if len(parts) == 2:
+        if len(parts) == _SCALE_RATIO_PART_COUNT:
             try:
                 sf1, sf2 = float(parts[0]), float(parts[1])
             except ValueError:

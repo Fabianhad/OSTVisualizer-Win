@@ -1,5 +1,7 @@
 import datetime
+import importlib
 import json
+import logging
 import os
 import tempfile
 import threading
@@ -13,6 +15,7 @@ from unittest.mock import Mock, patch
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import delete
 
+from ost_visualizer.application.dtos.collaboration_dtos import ProjectWritePayload
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.cover_sheet import (
     CoverSheetData,
@@ -67,6 +70,9 @@ from tests.presentation.dialogs.cover_sheet.path_support import (
     _select_combo as _path_support__select_combo,
     _top_level_labels as _path_support__top_level_labels,
 )
+
+_SRGB_LINEAR_THRESHOLD = 0.03928
+
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -1997,16 +2003,25 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                                 row.name = update["name"]
                         return {}
 
+                    def reload_employees(
+                        *,
+                        authoritative=authoritative,
+                        data=data,
+                        kind=kind,
+                        reloads=reloads,
+                    ):
+                        return reloads.append(kind) or (
+                            list(authoritative),
+                            data.pay_classes,
+                        )
+
                     dialog = _path_support_CoverSheetDialog(
                         _path_support__FakeIconProvider(),
                         None,
                         data,
                         save_employees_fn=save,
                         save_job_statuses_fn=save,
-                        reload_employees_fn=lambda *, authoritative=authoritative, data=data, kind=kind, reloads=reloads: (
-                            reloads.append(kind)
-                            or (list(authoritative), data.pay_classes)
-                        ),
+                        reload_employees_fn=reload_employees,
                         reload_job_statuses_fn=lambda *, authoritative=authoritative, kind=kind, reloads=reloads: (
                             reloads.append(kind) or list(authoritative)
                         ),
@@ -2241,7 +2256,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
             reload_job_statuses_fn=lambda: list(data.job_statuses),
         )
         try:
-            from ost_visualizer.presentation.dialogs.cover_sheet import dialog as module
+            module = importlib.import_module(
+                "ost_visualizer.presentation.dialogs.cover_sheet.dialog"
+            )
 
             with mock.patch.object(
                 module,
@@ -2896,6 +2913,36 @@ class CoverSheetDialogImportedPageNamingTests(_DialogCoverSheetPathFixture):
                 dialog._populate_imported_pages([("C:/Plans/Broken.pdf", sizes)])
                 self.assertEqual(self._names(dialog)[-1], expected)
 
+    def test_a_failed_page_size_read_is_logged_once_and_adds_no_page(self):
+        dialog = self._dialog()
+        before = self._names(dialog)
+        error = RuntimeError("size read failed")
+
+        def failing_read(_path):
+            raise error
+
+        dialog._read_import_page_sizes = failing_read
+        with (
+            patch.object(
+                QtWidgets.QFileDialog,
+                "getOpenFileNames",
+                return_value=(["C:/Plans/A.pdf"], ""),
+            ),
+            self.assertLogs(level="DEBUG") as captured,
+        ):
+            logging.getLogger(__name__).debug("capture start")
+            dialog._import_image_pages()
+        problems = [r for r in captured.records if r.levelno >= logging.WARNING]
+        self.assertEqual(len(problems), 1)
+        (record,) = problems
+        self.assertEqual(record.levelno, logging.ERROR)
+        self.assertIs(record.exc_info[1], error)
+        self.assertEqual(
+            record.getMessage(),
+            "Cover sheet page-size read worker raised: size read failed",
+        )
+        self.assertEqual(self._names(dialog), before)
+
 
 class CoverSheetDialogAddNewPageTests(_DialogCoverSheetPathFixture):
     """CoverSheetDialog._add_new_page."""
@@ -3127,11 +3174,13 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
             _path_support__cover_sheet_data(),
             reload_bid_areas_fn=list,
             save_bid_areas_fn=lambda _changes: {},
-            get_used_area_uids_fn=lambda: set(),
+            get_used_area_uids_fn=set,
             refresh_fn=lambda: refresh_calls.append("refresh") or True,
         )
         try:
-            from ost_visualizer.presentation.dialogs.cover_sheet import dialog as module
+            module = importlib.import_module(
+                "ost_visualizer.presentation.dialogs.cover_sheet.dialog"
+            )
 
             old_dialog = module.BidAreasDialog
             module.BidAreasDialog = CapturingAreasDialog
@@ -3204,11 +3253,13 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
             _path_support__cover_sheet_data(),
             reload_bid_areas_fn=list,
             save_bid_areas_async_fn=lambda _changes, _completed: True,
-            get_used_area_uids_fn=lambda: set(),
+            get_used_area_uids_fn=set,
             refresh_fn=lambda: refresh_calls.append("refresh") or True,
         )
         try:
-            from ost_visualizer.presentation.dialogs.cover_sheet import dialog as module
+            module = importlib.import_module(
+                "ost_visualizer.presentation.dialogs.cover_sheet.dialog"
+            )
 
             old_dialog = module.BidAreasDialog
             module.BidAreasDialog = SavedAreasDialog
@@ -3235,7 +3286,9 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
             save_bid_areas_fn=lambda _changes: {},
         )
         try:
-            from ost_visualizer.presentation.dialogs.cover_sheet import dialog as module
+            module = importlib.import_module(
+                "ost_visualizer.presentation.dialogs.cover_sheet.dialog"
+            )
 
             with (
                 mock.patch.object(module, "BidAreasDialog") as areas_dialog,
@@ -3269,7 +3322,9 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
             dialog.deleteLater()
 
     def _open_bid_areas_with_fake_dialog(self, *, saved_changes, refresh_result):
-        from ost_visualizer.presentation.dialogs.cover_sheet import dialog as module
+        module = importlib.import_module(
+            "ost_visualizer.presentation.dialogs.cover_sheet.dialog"
+        )
 
         refresh_calls = []
         warnings = []
@@ -3365,7 +3420,9 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
         )
         try:
             dialog.combo_estimator.blockSignals(True)
-            from ost_visualizer.presentation.dialogs.cover_sheet import dialog as module
+            module = importlib.import_module(
+                "ost_visualizer.presentation.dialogs.cover_sheet.dialog"
+            )
 
             old_dialog = module.EmployeesDialog
             module.EmployeesDialog = CancelEmployeesDialog
@@ -3415,7 +3472,9 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
             reload_employees_fn=lambda: (list(data.employees), data.pay_classes),
         )
         try:
-            from ost_visualizer.presentation.dialogs.cover_sheet import dialog as module
+            module = importlib.import_module(
+                "ost_visualizer.presentation.dialogs.cover_sheet.dialog"
+            )
 
             with mock.patch.object(
                 module,
@@ -3451,7 +3510,9 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
                 reloads.append(True) or (list(data.employees), data.pay_classes)
             ),
         )
-        from ost_visualizer.presentation.dialogs.cover_sheet import dialog as module
+        module = importlib.import_module(
+            "ost_visualizer.presentation.dialogs.cover_sheet.dialog"
+        )
 
         with mock.patch.object(
             module,
@@ -3540,9 +3601,6 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             dialog.deleteLater()
 
     def test_real_dialog_updates_queue_the_bid_date_in_its_stored_text_form(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            ProjectWritePayload,
-        )
 
         data = _path_support__cover_sheet_data()
         data.bid_date = "2026 11 20 14 30 0"
@@ -3997,7 +4055,9 @@ class CoverSheetDialogInaccessiblePathTests(_DialogCoverSheetPathFixture):
     PROBE_LOGGER = "ost_visualizer.application.utils.path_probe"
 
     def setUp(self):
-        from ost_visualizer.application.utils import path_probe
+        path_probe = importlib.import_module(
+            "ost_visualizer.application.utils.path_probe"
+        )
 
         self.path_probe = path_probe
         path_probe._inaccessible_reasons.clear()
@@ -4130,7 +4190,11 @@ class CoverSheetDialogInaccessiblePathTests(_DialogCoverSheetPathFixture):
 def _relative_luminance(color):
     def channel(value):
         value = value / 255.0
-        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+        return (
+            value / 12.92
+            if value <= _SRGB_LINEAR_THRESHOLD
+            else ((value + 0.055) / 1.055) ** 2.4
+        )
 
     return (
         0.2126 * channel(color.red())

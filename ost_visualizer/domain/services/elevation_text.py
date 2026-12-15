@@ -1,10 +1,12 @@
 import re
 from math import isfinite
 
+_PRIME = "\u2032"
 IMPERIAL_FEET_INCHES = re.compile(
-    r"^-?\s*\d+\s*[\'′]\s*(?:-?\s*)?\s*\d+(?:\s+\d+/\d+)?\s*\"", re.IGNORECASE
+    r"^-?\s*\d+\s*[\'" + _PRIME + r"]\s*(?:-?\s*)?\s*\d+(?:\s+\d+/\d+)?\s*\"",
+    re.IGNORECASE,
 )
-IMPERIAL_FEET_ONLY = re.compile(r"^-?\s*\d+\s*[\'′]\b", re.IGNORECASE)
+IMPERIAL_FEET_ONLY = re.compile(r"^-?\s*\d+\s*[\'" + _PRIME + r"]\b", re.IGNORECASE)
 IMPERIAL_INCHES_ONLY = re.compile(
     r"^-?\s*(?:\d+(?:\s+\d+/\d+)?|\d+/\d+)\s*\"", re.IGNORECASE
 )
@@ -26,7 +28,7 @@ ELEVATION_TEXT_PATTERNS = (
     METRIC_METERS_ONLY,
     METRIC_CM_ONLY,
 )
-_FEET_ONLY_AT_END = re.compile(r"^-?\s*\d+\s*[\'′]\s*$")
+_FEET_ONLY_AT_END = re.compile(r"^-?\s*\d+\s*[\'" + _PRIME + r"]\s*$")
 _INCH_MARK_VARIANTS = str.maketrans({"″": '"', "”": '"'})
 
 
@@ -89,7 +91,9 @@ def _without_whitespace(text: str) -> str:
 def _parse_imperial_elevation(elevation_text: str) -> float:
     text = elevation_text.strip()
     m = re.search(
-        r"(?P<feet>-?\s*\d+)\s*[\'′]\s*(?:-?\s*)?(?P<inches>\d+(?:\s+\d+/\d+)?|\d+/\d+)\s*\"",
+        r"(?P<feet>-?\s*\d+)\s*[\'"
+        + _PRIME
+        + r"]\s*(?:-?\s*)?(?P<inches>\d+(?:\s+\d+/\d+)?|\d+/\d+)\s*\"",
         text,
     )
     if m:
@@ -100,7 +104,7 @@ def _parse_imperial_elevation(elevation_text: str) -> float:
         inches_val = _parse_fractional_inches_text(inches_str)
         total = feet_val * 12 + inches_val
         return -total if negative else total
-    m = re.search(r"(?P<feet>-?\s*\d+)\s*[\'′]\b", text)
+    m = re.search(r"(?P<feet>-?\s*\d+)\s*[\'" + _PRIME + r"]\b", text)
     if m:
         feet_str = _without_whitespace(m.group("feet"))
         feet_val = int(feet_str)
@@ -140,7 +144,9 @@ def elevation_text_inches(text: str) -> float | None:
         return None
     lowered = elevation_text.lower()
     has_imperial = (
-        ("'" in elevation_text) or ("′" in elevation_text) or ('"' in elevation_text)
+        ("'" in elevation_text)
+        or ("\u2032" in elevation_text)
+        or ('"' in elevation_text)
     )
     has_metric = "m" in lowered or "cm" in lowered
     try:

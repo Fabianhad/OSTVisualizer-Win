@@ -14,6 +14,19 @@ from ....visualization.core.geometry.takeoff_geometry import (
 )
 from . import ost_geom_utils as _native
 
+_POINT_COORDINATE_COUNT = 2
+_MIN_POLYGON_COORDINATES = 6
+_ZERO_DIRECTION_EPSILON = 1e-9
+_HORIZONTAL_CURSOR_MAX_DEG = 22.5
+_HORIZONTAL_CURSOR_MIN_DEG = 157.5
+_FDIAG_CURSOR_MAX_DEG = 67.5
+_VERTICAL_CURSOR_MAX_DEG = 112.5
+_CURVED_POSITION_LENGTH = 6
+_MIN_LINE_POINTS = 2
+_MIN_POLYGON_POINTS = 3
+_POSITION_WITH_CURVE_LENGTH = 7
+
+
 segments_intersect = _native.segments_intersect
 polygon_is_valid = _native.polygon_is_valid
 polyline_self_intersects = _native.polyline_self_intersects
@@ -27,7 +40,7 @@ def _attachment_footprint_path(
     position: list[float],
     rotation: float,
 ) -> QPainterPath:
-    if not condition.is_attachment or len(position) != 2:
+    if not condition.is_attachment or len(position) != _POINT_COORDINATE_COUNT:
         return QPainterPath()
     shape_id, width, depth = resolve_point_takeoff_shape(condition)
     vertices = compute_count_vertices(
@@ -65,7 +78,7 @@ def attachment_fits_area(
 
 
 def closed_polygon_path(points: list[float]) -> QPainterPath:
-    if len(points) < 6 or len(points) % 2:
+    if len(points) < _MIN_POLYGON_COORDINATES or len(points) % 2:
         return QPainterPath()
     path = QPainterPath()
     path.addPolygon(
@@ -81,7 +94,7 @@ def closed_polygon_path(points: list[float]) -> QPainterPath:
 
 
 def position_polygon_path(coordinate_system, position: list[float]) -> QPainterPath:
-    if len(position) < 6 or len(position) % 2:
+    if len(position) < _MIN_POLYGON_COORDINATES or len(position) % 2:
         return QPainterPath()
     transformed = coordinate_system.transform_vertices_to_2d(position)
     return closed_polygon_path(transformed)
@@ -123,27 +136,27 @@ class HandleInfo:
 
 
 def resize_cursor_for_edge(dx: float, dy: float) -> Qt.CursorShape:
-    if abs(dx) < 1e-9 and abs(dy) < 1e-9:
+    if abs(dx) < _ZERO_DIRECTION_EPSILON and abs(dy) < _ZERO_DIRECTION_EPSILON:
         return Qt.CursorShape.SizeAllCursor
     perp_deg = math.degrees(math.atan2(dy, dx) + math.pi / 2) % 180
-    if perp_deg < 22.5 or perp_deg >= 157.5:
+    if perp_deg < _HORIZONTAL_CURSOR_MAX_DEG or perp_deg >= _HORIZONTAL_CURSOR_MIN_DEG:
         return Qt.CursorShape.SizeHorCursor
-    if perp_deg < 67.5:
+    if perp_deg < _FDIAG_CURSOR_MAX_DEG:
         return Qt.CursorShape.SizeFDiagCursor
-    if perp_deg < 112.5:
+    if perp_deg < _VERTICAL_CURSOR_MAX_DEG:
         return Qt.CursorShape.SizeVerCursor
     return Qt.CursorShape.SizeBDiagCursor
 
 
 def cursor_for_direction(dx: float, dy: float) -> Qt.CursorShape:
-    if abs(dx) < 1e-9 and abs(dy) < 1e-9:
+    if abs(dx) < _ZERO_DIRECTION_EPSILON and abs(dy) < _ZERO_DIRECTION_EPSILON:
         return Qt.CursorShape.SizeAllCursor
     deg = math.degrees(math.atan2(dy, dx)) % 180
-    if deg < 22.5 or deg >= 157.5:
+    if deg < _HORIZONTAL_CURSOR_MAX_DEG or deg >= _HORIZONTAL_CURSOR_MIN_DEG:
         return Qt.CursorShape.SizeHorCursor
-    if deg < 67.5:
+    if deg < _FDIAG_CURSOR_MAX_DEG:
         return Qt.CursorShape.SizeFDiagCursor
-    if deg < 112.5:
+    if deg < _VERTICAL_CURSOR_MAX_DEG:
         return Qt.CursorShape.SizeVerCursor
     return Qt.CursorShape.SizeBDiagCursor
 
@@ -181,7 +194,7 @@ def rotate_position_coords(
     n = len(pos) // 2
     if n < 1:
         return list(pos)
-    if is_curved and len(pos) >= 6 and linear_geom is not None:
+    if is_curved and len(pos) >= _CURVED_POSITION_LENGTH and linear_geom is not None:
         rx = list(pos[:6])
         rx[0], rx[1], rx[2], rx[3], rx[4], rx[5] = linear_geom.proc_curved_pos(
             pos, rx[0], rx[1], rx[2], rx[3], rx[4], rx[5]
@@ -195,11 +208,11 @@ def rotate_position_coords(
             result[i * 2] = cx + dx * cos_r - dy * sin_r
             result[i * 2 + 1] = cy + dx * sin_r + dy * cos_r
         return result
-    if is_linear and n >= 2:
+    if is_linear and n >= _MIN_LINE_POINTS:
         rotate_n = 2
         cx = (pos[0] + pos[2]) / 2
         cy = (pos[1] + pos[3]) / 2
-    elif is_area and n >= 3:
+    elif is_area and n >= _MIN_POLYGON_POINTS:
         rotate_n = n
         cx, cy = polygon_centroid(pos, n)
     else:
@@ -259,6 +272,6 @@ def mirror_position_coords(
     is_curved: bool = False,
 ) -> list:
     result = mirror_points_around(pos, center_x, center_y, horizontal)
-    if is_curved and len(result) >= 7:
+    if is_curved and len(result) >= _POSITION_WITH_CURVE_LENGTH:
         result[6] = -pos[6]
     return result

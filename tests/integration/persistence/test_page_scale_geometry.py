@@ -1,6 +1,14 @@
 import unittest
 from types import SimpleNamespace
+from xml.etree.ElementTree import fromstring
 
+from ost_visualizer.infrastructure.mdb.components.legend_position import (
+    rescale_legend_position,
+)
+from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
+    parse_overlay_rect_storage,
+    serialize_overlay_rect_storage,
+)
 from ost_visualizer.infrastructure.mdb.components.serialization import (
     parse_position_storage,
 )
@@ -13,13 +21,11 @@ from tests.infrastructure.mdb.components.scale_position_support import (
 
 class PageScaleGeometryStorageTests(unittest.TestCase):
     def test_legend_transform_keeps_extensions_and_null_position(self):
-        from xml.etree.ElementTree import fromstring
 
-        from ost_visualizer.infrastructure.mdb.components.legend_position import (
-            rescale_legend_position,
+        payload = (
+            b'<Legends dX="1" dY="2" Custom="7"><!--keep--><Legend dX="3" dY="4" '
+            b'FontSize="12"/><Extension dX="9"/></Legends>'
         )
-
-        payload = b'<Legends dX="1" dY="2" Custom="7"><!--keep--><Legend dX="3" dY="4" FontSize="12"/><Extension dX="9"/></Legends>'
         scaled = rescale_legend_position(payload, 2.0)
         root = fromstring(scaled)
         self.assertEqual(root.attrib, {"dX": "2", "dY": "4", "Custom": "7"})
@@ -56,15 +62,6 @@ class PageScaleGeometryStorageTests(unittest.TestCase):
         )
 
     def test_repeated_round_trips_obey_storage_precision(self):
-        from xml.etree.ElementTree import fromstring
-
-        from ost_visualizer.infrastructure.mdb.components.legend_position import (
-            rescale_legend_position,
-        )
-        from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
-            parse_overlay_rect_storage,
-            serialize_overlay_rect_storage,
-        )
 
         numeric = b"1234.567;2345.678\n"
         # Hand-computed single step: 1234.567 * 0.3 = 370.3701 and
@@ -104,11 +101,6 @@ class PageScaleGeometryStorageTests(unittest.TestCase):
 
 class PageScaleLegendCharacterTests(unittest.TestCase):
     def test_a_legend_with_a_character_outside_latin1_keeps_it_through_a_rescale(self):
-        from xml.etree.ElementTree import fromstring
-
-        from ost_visualizer.infrastructure.mdb.components.legend_position import (
-            rescale_legend_position,
-        )
 
         payload = (
             b'<Legends dX="1" dY="2" Title="&#8364; 5 caf\xe9">'

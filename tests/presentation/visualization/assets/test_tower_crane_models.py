@@ -4,8 +4,14 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from PySide6 import QtWidgets
+
+from ost_visualizer.application.interfaces.i_window_icon_provider import (
+    IWindowIconProvider,
+)
+from ost_visualizer.presentation.dialogs.about_dialog import AboutDialog
 from ost_visualizer.presentation.visualization.assets import (
     tower_crane_models as models,
 )
@@ -102,14 +108,6 @@ class TowerCraneModelRegistryTests(unittest.TestCase):
                         load_tower_crane_kit(broken)
 
     def test_about_still_opens_when_a_kit_has_a_broken_credit(self):
-        from unittest.mock import Mock
-
-        from PySide6 import QtWidgets
-
-        from ost_visualizer.application.interfaces.i_window_icon_provider import (
-            IWindowIconProvider,
-        )
-        from ost_visualizer.presentation.dialogs.about_dialog import AboutDialog
 
         QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         data = (TOWER_CRANE_MODELS_DIR / "tower_crane_liebherr.glb").read_bytes()

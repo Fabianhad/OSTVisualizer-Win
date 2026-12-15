@@ -12,10 +12,19 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore
 from PySide6.QtTest import QTest
 
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    EditLeaseHandle,
+    EditLeaseResult,
+    ResourceRef,
+)
 from ost_visualizer.application.services.project_write_service import (
     WriteReloadResult,
 )
 from ost_visualizer.domain.entities.area import BidArea
+from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.presentation.services.modal_edit_lease_session import (
+    ModalEditLeaseSession,
+)
 from ost_visualizer.presentation.texts import (
     AREAS_DIALOG_BUTTON_CANCEL,
     AREAS_DIALOG_BUTTON_DELETE,
@@ -783,10 +792,14 @@ class AreaDialogEditingTests(unittest.TestCase):
     def test_bid_areas_async_rejection_never_falls_back_to_sync_save(self):
         sync_calls = []
         async_calls = []
+
+        def call_save_fn(changes):
+            return sync_calls.append(changes)
+
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[],
-            save_fn=lambda changes: sync_calls.append(changes),
+            save_fn=call_save_fn,
             save_async_fn=lambda changes, _completed: (
                 async_calls.append(changes) or False
             ),
@@ -819,15 +832,6 @@ class AreaDialogEditingTests(unittest.TestCase):
         # re-acquires the lease (synchronously here) and calls the dialog's
         # completion with failure from inside the controller's flush; the retry
         # marker that completion sets must survive the "started" success return.
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            EditLeaseHandle,
-            EditLeaseResult,
-            ResourceRef,
-        )
-        from ost_visualizer.infrastructure.events.event_bus import EventBus
-        from ost_visualizer.presentation.services.modal_edit_lease_session import (
-            ModalEditLeaseSession,
-        )
 
         def lease():
             return EditLeaseHandle(

@@ -11,6 +11,11 @@ from .annotation import (
 )
 from .annotation_style import AnnotationStyle
 
+_SIZE_DIMENSIONS = 2
+_MIN_COLUMN_WIDTH = 30
+_MAX_COLUMN_WIDTH = 2000
+
+
 WORKSPACE_ACTIVE_VIEW_2D = "2d"
 WORKSPACE_ACTIVE_VIEW_3D = "3d"
 WORKSPACE_VALID_ACTIVE_VIEWS = frozenset(
@@ -78,7 +83,7 @@ def _coerce_size_dict(value) -> dict[str, list[int]]:
     result: dict[str, list[int]] = {}
     for key, raw_size in value.items():
         size = _coerce_int_list(raw_size)
-        if len(size) >= 2 and size[0] > 0 and size[1] > 0:
+        if len(size) >= _SIZE_DIMENSIONS and size[0] > 0 and size[1] > 0:
             result[str(key)] = size[:2]
     return result
 
@@ -158,7 +163,7 @@ class HeaderLayoutState:
             "widths": {
                 key: width
                 for key, width in _coerce_positive_int_dict(self.widths).items()
-                if 30 <= width <= 2000
+                if _MIN_COLUMN_WIDTH <= width <= _MAX_COLUMN_WIDTH
             },
             "order": order,
             "sort_column": _coerce_optional_str(self.sort_column),
@@ -176,7 +181,7 @@ class HeaderLayoutState:
             widths={
                 key: width
                 for key, width in _coerce_positive_int_dict(data.get("widths")).items()
-                if 30 <= width <= 2000
+                if _MIN_COLUMN_WIDTH <= width <= _MAX_COLUMN_WIDTH
             },
             order=order,
             sort_column=_coerce_optional_str(data.get("sort_column")),

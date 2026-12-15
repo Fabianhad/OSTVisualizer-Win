@@ -89,7 +89,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             update_view=lambda _view: None,
         )
         manager.config_model = Config()
-        manager._coord_factory = SimpleNamespace(create=lambda: object())
+        manager._coord_factory = SimpleNamespace(create=object)
         manager._color_service = object()
         manager._infrastructure_provider = SimpleNamespace(
             create_plan_view_renderers=lambda _coord_system, _color_service: object()

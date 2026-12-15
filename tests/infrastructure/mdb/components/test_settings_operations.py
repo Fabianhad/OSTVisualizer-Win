@@ -31,6 +31,7 @@ from tests.helpers.mdb.real_write_contract import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import re as _re
 from types import SimpleNamespace
 
 from ost_visualizer.domain.entities.area import BidArea, BidAreaChangeset
@@ -47,6 +48,10 @@ from ost_visualizer.domain.services.uom_service import (
     UOM_M3,
     UOM_SQUARE_FEET,
 )
+from ost_visualizer.infrastructure.database.bid_owned_identity import (
+    CyclicBidOwnedReferenceError,
+    MissingBidOwnedUidError,
+)
 from ost_visualizer.infrastructure.mdb.components.constants import (
     PAGE_DELETE_CHILD_TABLES,
     TAKEOFF_REFERENCE_TABLES,
@@ -58,6 +63,9 @@ from tests.presentation.dialogs.cover_sheet.path_support import (
     _CoverSheetSettingsOps as _path_support__CoverSheetSettingsOps,
     _ScaleCoverSheetOps as _path_support__ScaleCoverSheetOps,
 )
+
+_FAILING_AREA_INSERT = 2
+_MAX_CHUNK_PARAMETERS = 51
 
 
 class _SettingsOperationsPersistenceFixture(unittest.TestCase):
@@ -2086,7 +2094,7 @@ class SettingsOperationsSaveBidAreasTests(_SettingsOperationsPersistenceFixture)
             ):
                 if table == "BidAreas":
                     self.area_insert_count += 1
-                    if self.area_insert_count == 2:
+                    if self.area_insert_count == _FAILING_AREA_INSERT:
                         raise RuntimeError("forced second area insert failure")
                 return super()._execute_insert_values(
                     cursor, schema, table, values, required, operation
@@ -3533,10 +3541,6 @@ class SettingsOperationsSparseSchemaTests(unittest.TestCase):
                 )
 
     def test_deleting_pages_skips_dependents_that_lack_the_referencing_columns(self):
-        from ost_visualizer.infrastructure.mdb.components.constants import (
-            PAGE_DELETE_CHILD_TABLES,
-            TAKEOFF_REFERENCE_TABLES,
-        )
 
         bare = sorted(
             {
@@ -3585,7 +3589,6 @@ class SettingsOperationsSparseSchemaTests(unittest.TestCase):
         )
 
     def test_deleting_areas_skips_dependents_that_lack_the_area_column(self):
-        from ost_visualizer.domain.entities.area import BidAreaChangeset
 
         bare = [
             "BidPageSettings",
@@ -4150,7 +4153,10 @@ class SettingsOperationsCoverSheetPathTests(unittest.TestCase):
         )
         # No statement binds more than one 50-UID chunk plus its owning Bid.
         self.assertTrue(
-            all(len(args) <= 51 for _query, args in ops.conn.cursor_obj.calls)
+            all(
+                len(args) <= _MAX_CHUNK_PARAMETERS
+                for _query, args in ops.conn.cursor_obj.calls
+            )
         )
 
 
@@ -7285,9 +7291,6 @@ class FolderValidatorCanonicalUidTests(unittest.TestCase, _ValidatorHarness):
         )
 
     def test_an_unknown_folder_is_still_refused(self):
-        from ost_visualizer.infrastructure.database.bid_owned_identity import (
-            MissingBidOwnedUidError,
-        )
 
         with self.assertRaises(MissingBidOwnedUidError):
             self.call_validator(
@@ -7318,9 +7321,6 @@ class AreaValidatorCanonicalUidTests(
     def test_an_updated_area_with_leading_zeros_closes_a_parent_cycle_by_integer_value(
         self,
     ):
-        from ost_visualizer.infrastructure.database.bid_owned_identity import (
-            CyclicBidOwnedReferenceError,
-        )
 
         with self.assertRaises(CyclicBidOwnedReferenceError):
             self.check(self.changes(updated=[self.area("010", "Root", parent=11)]))
@@ -7335,9 +7335,6 @@ class AreaValidatorCanonicalUidTests(
         self.check(self.changes(updated=[self.area("11", "Renamed")]), ddl=ddl)
 
     def test_a_parent_pointer_to_area_one_is_a_reference_that_can_dangle(self):
-        from ost_visualizer.infrastructure.database.bid_owned_identity import (
-            DanglingBidOwnedReferenceError,
-        )
 
         with self.assertRaisesRegex(
             DanglingBidOwnedReferenceError,
@@ -8113,7 +8110,12 @@ class SettingsValidatorEdgeContractTests(
 # exempt because they legitimately hold digit strings; the identifier columns of
 # the same statement (UID, PayClassUID) stay strict.
 # ---------------------------------------------------------------------------
-_ORIGINAL_CURSOR_EXECUTE = None
+
+
+class _StrictExecute:
+    original = None
+
+
 _EMPLOYEE_TEXT_COLUMNS = frozenset(
     {
         "EmployeeNo",
@@ -8132,7 +8134,6 @@ _EMPLOYEE_TEXT_COLUMNS = frozenset(
 
 
 def _bound_column_names(query):
-    import re as _re
 
     if query.lstrip().upper().startswith("UPDATE"):
         return _re.findall(r"\[(\w+)\]\s*=\s*\?", query)
@@ -8154,14 +8155,13 @@ def _strict_identifier_execute(self, query, *params):
             raise AssertionError(
                 f"numeric text bound as a parameter: {parameter!r} in {query[:80]}"
             )
-    return _ORIGINAL_CURSOR_EXECUTE(self, query, *params)
+    return _StrictExecute.original(self, query, *params)
 
 
 def setUpModule():
-    global _ORIGINAL_CURSOR_EXECUTE
-    _ORIGINAL_CURSOR_EXECUTE = _SqliteCursorWrapper.execute
+    _StrictExecute.original = _SqliteCursorWrapper.execute
     _SqliteCursorWrapper.execute = _strict_identifier_execute
 
 
 def tearDownModule():
-    _SqliteCursorWrapper.execute = _ORIGINAL_CURSOR_EXECUTE
+    _SqliteCursorWrapper.execute = _StrictExecute.original

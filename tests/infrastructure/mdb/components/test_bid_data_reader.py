@@ -1,14 +1,21 @@
+import datetime
 import logging
 import os
 import sqlite3
+import subprocess
+import sys
+import tempfile
 import unittest
 from collections import namedtuple
+from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
+from unittest import mock
 from unittest.mock import Mock
 
 import pyodbc
 
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
 from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.file_results import BidLoadResult
@@ -20,7 +27,7 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyPageInfo,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.layer import Layer
+from ost_visualizer.domain.entities.layer import BidLayer, Layer
 from ost_visualizer.domain.entities.page import build_pages_from_bid_data
 from ost_visualizer.domain.entities.project_factory import build_bid
 from ost_visualizer.domain.entities.takeoff import Takeoff
@@ -42,10 +49,12 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
     CyclicBidOwnedReferenceError,
     DanglingBidOwnedReferenceError,
     IncoherentBidOwnedScopeError,
+    MissingBidOwnedUidError,
 )
 from ost_visualizer.infrastructure.mdb.bid_settings_contract import (
     BidSettingsCardinalityError,
 )
+from ost_visualizer.infrastructure.mdb.components import bid_data_reader
 from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
     BidDataReaderMixin,
 )
@@ -56,7 +65,12 @@ from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
     EMPTY_OVERLAY_RECT,
     parse_overlay_rect_storage,
 )
+from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
+from ost_visualizer.infrastructure.mdb.schema_compatibility import (
+    MdbSchemaInspector,
+    UnsupportedMdbSchemaError,
+)
 from ost_visualizer.infrastructure.mdb.schema_contract import (
     PAGE_SECTIONS,
     RAW_BID_TABLES,
@@ -105,6 +119,7 @@ from tests.integration.quantities.uom_support import (
     _ReaderConnection as _uom_support__ReaderConnection,
     _ReaderSchema as _uom_support__ReaderSchema,
 )
+from tests.paths import REPO_ROOT
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -4135,9 +4150,6 @@ class ElevationRecoveryTests(unittest.TestCase):
         )
 
     def test_an_error_that_is_not_an_unreadable_elevation_is_not_swallowed(self):
-        from unittest import mock
-
-        from ost_visualizer.infrastructure.mdb.components import bid_data_reader
 
         with (
             mock.patch.object(
@@ -4504,9 +4516,6 @@ class RawReadErrorScopeTests(unittest.TestCase):
                 self.assertEqual(call(recovered), empty.get(name, []))
 
     def test_only_a_value_error_from_the_overlay_rect_parser_is_recovered(self):
-        from unittest import mock
-
-        from ost_visualizer.infrastructure.mdb.components import bid_data_reader
 
         conn = _db(f"CREATE TABLE BidPages ({BidPageReaderTests._COLUMNS})")
         _insert(conn, "BidPages", ("UID", "BidUID", "OverlayRect"), [(7, 1, "1,2,3,4")])
@@ -4673,9 +4682,6 @@ class RealAccessReaderScenarios:
 
     @staticmethod
     def _create(folder, name="reader.mdb"):
-        from pathlib import Path
-
-        import tests.helpers.mdb.schema_support as access
 
         path = Path(folder) / name
         if not access.DatabaseCreator().create_database(path, "Reader"):
@@ -4684,7 +4690,6 @@ class RealAccessReaderScenarios:
 
     @staticmethod
     def _execute(path, statements):
-        import tests.helpers.mdb.schema_support as access
 
         connection = access._connect_mdb(path)
         try:
@@ -4697,7 +4702,6 @@ class RealAccessReaderScenarios:
 
     @staticmethod
     def _query(path, sql, *params):
-        import tests.helpers.mdb.schema_support as access
 
         connection = access._connect_mdb(path)
         try:
@@ -4709,7 +4713,6 @@ class RealAccessReaderScenarios:
 
     @staticmethod
     def _columns(path, table):
-        import tests.helpers.mdb.schema_support as access
 
         connection = access._connect_mdb(path)
         try:
@@ -4729,7 +4732,6 @@ class RealAccessReaderScenarios:
 
     @classmethod
     def _seed_two_bids(cls, path):
-        import datetime
 
         ins = cls._insert
         statements = [
@@ -5097,24 +5099,6 @@ class RealAccessReaderScenarios:
 
     @classmethod
     def exercise_scoping_and_types(cls):
-        import tempfile
-
-        from ost_visualizer.domain.entities.layer import BidLayer
-        from ost_visualizer.infrastructure.database.bid_owned_identity import (
-            MissingBidOwnedUidError,
-        )
-        from ost_visualizer.infrastructure.mdb.bid_settings_contract import (
-            BidSettingsCardinalityError,
-        )
-        from ost_visualizer.infrastructure.mdb.connection_manager import (
-            MdbConnectionManager,
-        )
-        from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-        from ost_visualizer.infrastructure.mdb.schema_contract import (
-            PAGE_SECTIONS,
-            RAW_BID_TABLES,
-            RAW_GLOBAL_TABLES,
-        )
 
         expect = cls._expect
 
@@ -5943,16 +5927,6 @@ class RealAccessReaderScenarios:
 
     @classmethod
     def exercise_missing_optional_schema(cls):
-        import tempfile
-
-        import tests.helpers.mdb.schema_support as access
-        from ost_visualizer.infrastructure.mdb.connection_manager import (
-            MdbConnectionManager,
-        )
-        from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-        from ost_visualizer.infrastructure.mdb.schema_compatibility import (
-            MdbSchemaInspector,
-        )
 
         expect = cls._expect
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -6189,20 +6163,6 @@ class RealAccessReaderScenarios:
 
     @classmethod
     def exercise_access_rejections_and_read_policy(cls):
-        import logging
-        import tempfile
-
-        import pyodbc
-
-        import tests.helpers.mdb.schema_support as access
-        from ost_visualizer.infrastructure.mdb.connection_manager import (
-            MdbConnectionManager,
-        )
-        from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-        from ost_visualizer.infrastructure.mdb.schema_compatibility import (
-            MdbSchemaInspector,
-            UnsupportedMdbSchemaError,
-        )
 
         expect = cls._expect
 
@@ -6413,10 +6373,6 @@ class RealAccessReaderTests(unittest.TestCase):
 
     @skips.requires_access
     def _run_scenario(self, name):
-        import subprocess
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.components.test_bid_data_reader "

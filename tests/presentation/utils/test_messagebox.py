@@ -1,10 +1,15 @@
 import logging
 import os
+import types
 import unittest
 from typing import ClassVar
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import ast
+import re
+from pathlib import Path
+
 from PySide6 import QtCore, QtWidgets
 
 from ost_visualizer.presentation.texts import (
@@ -17,6 +22,7 @@ from ost_visualizer.presentation.texts import (
 from ost_visualizer.presentation.utils import messagebox
 from ost_visualizer.presentation.utils.messagebox import (
     application_shutting_down,
+    confirm_all_or_nothing_delete,
     confirm_delete_conditions,
     confirm_multi_delete,
     confirm_save_discard_cancel,
@@ -26,9 +32,99 @@ from ost_visualizer.presentation.utils.messagebox import (
     show_info,
     show_warning,
 )
+from tests.helpers.raised import fail_with
 from tests.presentation.utils.dialog_lifecycle_support import (
     _app as _dialog_lifecycle_support__app,
 )
+
+_MESSAGE_ARG_COUNT = 3
+_MESSAGE_ARG_INDEX = _MESSAGE_ARG_COUNT - 1
+_VALIDATION_VOCABULARY = re.compile(
+    r"_MESSAGE_[A-Z_]*(MUST_BE|CANNOT_BE_EMPTY|ALREADY_EXISTS|IS_NOT_A_VALID|"
+    r"PLEASE_ENTER|ENTER_A|ENTER_BOTH|SELECT_A_|MATCHES_MORE_THAN_ONE|"
+    r"WAS_NOT_FOUND|VALUE_IS_NOT|VALUES_CANNOT|VALUES_MUST)"
+)
+
+
+def _is_show_warning_call(node):
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "show_warning"
+        and len(node.args) >= _MESSAGE_ARG_COUNT
+    )
+
+
+def _marks_validation(call):
+    return any(
+        k.arg == "validation" and isinstance(k.value, ast.Constant) and k.value.value
+        for k in call.keywords
+    )
+
+
+def _positional_parameters(function):
+    names = [a.arg for a in function.args.posonlyargs + function.args.args]
+    return names[1:] if names[:1] in (["self"], ["cls"]) else names
+
+
+def _warning_wrappers(trees):
+    """Functions that pass one of their own parameters to show_warning as the
+    message, keyed by name: (that parameter's call position, whether the wrapper
+    marks the warning as input validation); and the forwarding calls themselves."""
+    wrappers, forwarding = {}, set()
+    for tree in trees:
+        for function in ast.walk(tree):
+            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            parameters = _positional_parameters(function)
+            for call in ast.walk(function):
+                message = (
+                    call.args[_MESSAGE_ARG_INDEX]
+                    if _is_show_warning_call(call)
+                    else None
+                )
+                if isinstance(message, ast.Name) and message.id in parameters:
+                    wrappers[function.name] = (
+                        parameters.index(message.id),
+                        _marks_validation(call),
+                    )
+                    forwarding.add(call)
+    return wrappers, forwarding
+
+
+def _called_name(call):
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return None
+
+
+def _warning_site(node, wrappers, forwarding):
+    """(message argument, argument count without an exception, marked) for a
+    show_warning call or a call of one of its wrappers, None otherwise. A
+    wrapper's own forwarding call is not a site; its callers are."""
+    if not isinstance(node, ast.Call) or node in forwarding:
+        return None
+    if _is_show_warning_call(node):
+        message = node.args[_MESSAGE_ARG_INDEX]
+        return message, _MESSAGE_ARG_COUNT, _marks_validation(node)
+    wrapper = wrappers.get(_called_name(node))
+    if wrapper is None or len(node.args) <= wrapper[0]:
+        return None
+    position, marked = wrapper
+    return node.args[position], position + 1, marked
+
+
+def _inside_plain_value_error_handler(node, parents):
+    current = node
+    while current in parents:
+        current = parents[current]
+        if isinstance(current, ast.ExceptHandler):
+            return ast.unparse(current.type or ast.Name("x")) == "ValueError"
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return False
+    return False
 
 
 class DialogLifecycleTests(unittest.TestCase):
@@ -250,9 +346,13 @@ CALLER_LOGGER = __name__
 logger = logging.getLogger(CALLER_LOGGER)
 
 
+def _paste_without_a_module_logger():
+    show_warning(None, "Paste", "Nothing to paste.")
+
+
 def _raised(text):
     try:
-        raise ValueError(text)
+        fail_with(ValueError(text))
     except ValueError as exc:
         return exc
 
@@ -349,46 +449,25 @@ class ShowErrorTests(unittest.TestCase):
         )
 
     def test_every_input_validation_warning_in_the_repository_logs_at_info(self):
-        import ast
-        import re
-        from pathlib import Path
-
-        vocabulary = re.compile(
-            r"_MESSAGE_[A-Z_]*(MUST_BE|CANNOT_BE_EMPTY|ALREADY_EXISTS|IS_NOT_A_VALID|"
-            r"PLEASE_ENTER|ENTER_A|ENTER_BOTH|SELECT_A_|MATCHES_MORE_THAN_ONE|"
-            r"WAS_NOT_FOUND|VALUE_IS_NOT|VALUES_CANNOT|VALUES_MUST)"
-        )
         root = Path(messagebox.__file__).resolve().parents[1]
+        trees = {
+            path: ast.parse(path.read_text(encoding="utf-8"))
+            for path in sorted(root.rglob("*.py"))
+        }
+        wrappers, forwarding = _warning_wrappers(trees.values())
         missing, flagged = [], 0
-        for path in sorted(root.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
+        for path, tree in trees.items():
             parents = {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
             for node in ast.walk(tree):
-                if not (
-                    isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Name)
-                    and node.func.id == "show_warning"
-                    and len(node.args) >= 3
-                ):
+                site = _warning_site(node, wrappers, forwarding)
+                if site is None:
                     continue
-                current, plain_value_error = node, False
-                while current in parents:
-                    current = parents[current]
-                    if isinstance(current, ast.ExceptHandler):
-                        plain_value_error = (
-                            ast.unparse(current.type or ast.Name("x")) == "ValueError"
-                        )
-                        break
-                    if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        break
+                message, count_without_exception, marked = site
                 looks_like_validation = bool(
-                    vocabulary.search(ast.unparse(node.args[2]))
-                ) or (plain_value_error and len(node.args) == 3)
-                marked = any(
-                    k.arg == "validation"
-                    and isinstance(k.value, ast.Constant)
-                    and k.value.value
-                    for k in node.keywords
+                    _VALIDATION_VOCABULARY.search(ast.unparse(message))
+                ) or (
+                    _inside_plain_value_error_handler(node, parents)
+                    and len(node.args) == count_without_exception
                 )
                 flagged += marked
                 if looks_like_validation and not marked:
@@ -631,13 +710,12 @@ class ShowErrorTests(unittest.TestCase):
         )
 
     def test_a_caller_without_a_logger_falls_back_to_the_messagebox_logger(self):
-        namespace = {
-            "show_warning": show_warning,
-            "__name__": "tests.error_dialogs.no_logger",
-        }
-        exec(
-            "def fail():\n    show_warning(None, 'Paste', 'Nothing to paste.')\n",
-            namespace,
+        fail = types.FunctionType(
+            _paste_without_a_module_logger.__code__,
+            {
+                "show_warning": show_warning,
+                "__name__": "tests.error_dialogs.no_logger",
+            },
         )
         with (
             patch.object(QtWidgets.QMessageBox, "warning"),
@@ -645,8 +723,10 @@ class ShowErrorTests(unittest.TestCase):
                 "ost_visualizer.presentation.utils.messagebox", "WARNING"
             ) as logs,
         ):
-            namespace["fail"]()
-        self.assertEqual(logs.records[0].funcName, "fail")
+            fail()
+        self.assertEqual(
+            logs.records[0].funcName, _paste_without_a_module_logger.__name__
+        )
 
     def test_every_reporting_helper_logs_each_call_exactly_once(self):
         statics = {
@@ -706,9 +786,6 @@ class ConfirmAllOrNothingDeleteTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def _run(self, items, blocked, reply=QtWidgets.QMessageBox.StandardButton.Yes):
-        from ost_visualizer.presentation.utils.messagebox import (
-            confirm_all_or_nothing_delete,
-        )
 
         with (
             patch.object(

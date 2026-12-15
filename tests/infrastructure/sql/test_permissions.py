@@ -23,6 +23,7 @@ from ost_visualizer.infrastructure.database.descriptor_registry import (
 from ost_visualizer.infrastructure.sql.client_permissions import (
     SQL_CLIENT_DIRECT_WRITE_TABLES,
 )
+from ost_visualizer.infrastructure.sql.connection_manager import SqlConnectionManager
 from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
     SqlErrorDetails,
@@ -378,9 +379,6 @@ class PermissionsProbeContractTests(unittest.TestCase):
         return registry, descriptor
 
     def test_probe_owns_a_real_connection_manager_unless_one_is_injected(self):
-        from ost_visualizer.infrastructure.sql.connection_manager import (
-            SqlConnectionManager,
-        )
 
         registry, _descriptor = self._registry()
         probe = SqlDatabasePermissionProbe(

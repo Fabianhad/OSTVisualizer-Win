@@ -44,13 +44,14 @@ class McpBridgeClient:
                 self.last_status = "malformed_bridge_payload"
                 return None
             self.last_status = "live_context"
-            return context
         except (ValueError, TypeError):
             self.last_status = "malformed_bridge_payload"
             return None
         except (OSError, RuntimeError):
             self.last_status = "bridge_unavailable"
             return None
+        else:
+            return context
 
     def _request_windows_pipe(self, payload: bytes) -> bytes:
         pipe_path = self._pipe_path()

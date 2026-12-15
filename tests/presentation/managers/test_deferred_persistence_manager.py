@@ -26,7 +26,17 @@ from tests.presentation.managers.deferred_persistence_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import gc
+import pathlib
+import weakref
+
 from PySide6.QtWidgets import QApplication
+
+from ost_visualizer.application.dtos.collaboration_dtos import MutationRejectionReason
+
+_ALL_LAYERS_VALUE_COUNT = 2
+_FAILED_ATTEMPTS = 2
+
 
 DEFAULT_CHAOS_SEEDS = (101, 202, 303, 404, 505)
 DEFAULT_CHAOS_STEPS = 35
@@ -2421,7 +2431,7 @@ class DeferredPersistenceManagerSqlLayerVisibilityConvergenceTests(
                 )
                 self.assertEqual(final, state(True, True, False))
 
-    def test_sql_layer_visibility_accepted_gap_rejected_layer_shows_original_while_older_bulk_covering_it_is_outstanding(
+    def test_sql_layer_visibility_gap_rejected_layer_shows_original_while_older_covering_bulk_is_outstanding(
         self,
     ):
         state = self._state
@@ -4146,8 +4156,6 @@ class DeferredPersistenceManagerShutdownContractTests(
         self.assertEqual(manager.pending_count, 1)
 
     def test_terminal_cleanup_is_idempotent_and_releases_dependencies(self):
-        import gc
-        import weakref
 
         service = FakeProjectWriteService()
         workspace = _workspace_service(service)
@@ -5090,9 +5098,6 @@ class DeferredPersistenceBidLockedRejectionTests(_DeferredPersistenceManagerFixt
 
     @staticmethod
     def _result(status, bid_locked=True):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            MutationRejectionReason,
-        )
 
         return QueuedMutationResult(
             database_id="sql-db",
@@ -5241,7 +5246,9 @@ class _StrictSqlPageSettingQueue:
         if setting_kind in {"bid_selected_page", "view_state"}:
             raise ValueError(f"client-local page setting {setting_kind}")
         if setting_kind == "all_layers_show":
-            if len(values) != 2 or not isinstance(values[1], (list, tuple)):
+            if len(values) != _ALL_LAYERS_VALUE_COUNT or not isinstance(
+                values[1], (list, tuple)
+            ):
                 raise ValueError("an all-Layers update needs a value and Layer UIDs")
         else:
             PageSettingsPayload.from_updates(setting_kind, [[str(page_uid), *values]])
@@ -5482,7 +5489,6 @@ class DeferredPersistenceManagerSecondPassContractTests(
         manager.cancel_pages(self.DB, "b1")
 
     def test_no_production_module_schedules_custom_items_on_the_manager(self):
-        import pathlib
 
         root = pathlib.Path(__file__).resolve().parents[3] / "ost_visualizer"
         own = root / "presentation" / "managers" / "deferred_persistence_manager.py"
@@ -6436,7 +6442,7 @@ class DeferredPersistenceManagerRaisingWriteTests(_DeferredPersistenceManagerFix
 
                 def flaky(*args, _succeed=succeed, _attempts=attempts, **kwargs):
                     _attempts.append("attempt")
-                    if len(_attempts) <= 2:
+                    if len(_attempts) <= _FAILED_ATTEMPTS:
                         raise RuntimeError("database unavailable")
                     return _succeed(*args, **kwargs)
 

@@ -13,6 +13,9 @@ from tools import (
     tower_crane_kit as kit,
 )
 
+_MAX_BRACE_THICKNESS = 0.06
+
+
 NEEDS_SOURCE = skips.unless(
     not prepare.missing_source("classic"), skips.TOWER_CRANE_SOURCE
 )
@@ -80,7 +83,11 @@ class TipBraceTests(unittest.TestCase):
         ]
         flipped = classic.flip_side_braces(chord + braces[0] + braces[1])
         pieces = kit.components(flipped)
-        moved = [p for p in pieces if kit.extent(p, 2)[1] - kit.extent(p, 2)[0] < 0.06]
+        moved = [
+            p
+            for p in pieces
+            if kit.extent(p, 2)[1] - kit.extent(p, 2)[0] < _MAX_BRACE_THICKNESS
+        ]
         self.assertEqual(len(moved), 2)
         for piece, original in zip(
             sorted(moved, key=lambda p: kit.extent(p, 2)[0]), braces, strict=False

@@ -45,6 +45,18 @@ from .geometry_utils import (
 from .graphics_items import ClippedTextGraphicsItem
 from .handle_style import apply_takeoff_handle_style
 
+_TWO_POINT_POSITION_LENGTH = 4
+_TEXT_BOX_POSITION_LENGTH = 4
+_BOX_CORNER_COUNT = 4
+_MIN_AREA_POSITION_LENGTH = 6
+_MIN_POLYGON_POINTS = 3
+_CURVED_POSITION_LENGTH = 6
+_MIN_LINE_POINTS = 2
+_POINT_COORDINATE_COUNT = 2
+_MIN_PATH_ELEMENTS = 2
+_QUAD_POSITION_LENGTH = 8
+
+
 _PENDING_MUTATION_ORIGINAL_OPACITY_ROLE = 20
 
 logger = logging.getLogger(__name__)
@@ -202,7 +214,7 @@ class SelectionManagerMixin:
             if ann.annotation_type not in ann.LINEAR_TYPES:
                 continue
             tx = cs.transform_vertices_to_2d(ann.position)
-            if len(tx) < 4:
+            if len(tx) < _TWO_POINT_POSITION_LENGTH:
                 continue
             segments = [(tx[0], tx[1], tx[2], tx[3])]
             if ann.is_dimension:
@@ -359,7 +371,7 @@ class SelectionManagerMixin:
         return h
 
     def _make_endpoint_handles(self, tx_pos) -> list:
-        if len(tx_pos) < 4:
+        if len(tx_pos) < _TWO_POINT_POSITION_LENGTH:
             return []
         p0 = self._pt_to_scene(tx_pos[0], tx_pos[1])
         p1 = self._pt_to_scene(tx_pos[2], tx_pos[3])
@@ -487,7 +499,11 @@ class SelectionManagerMixin:
                 return None
             position = annotation.position
         raw_pos = self._scene_builder.get_coordinate_system().parse_position(position)
-        if not raw_pos or len(raw_pos) < 6 or len(raw_pos) % 2 != 0:
+        if (
+            not raw_pos
+            or len(raw_pos) < _MIN_AREA_POSITION_LENGTH
+            or len(raw_pos) % 2 != 0
+        ):
             return None
         return raw_pos
 
@@ -553,7 +569,7 @@ class SelectionManagerMixin:
                 self._pt_to_scene(tx_pos[index], tx_pos[index + 1])
                 for index in range(0, len(tx_pos), 2)
             ]
-            if len(scene_points) >= 3:
+            if len(scene_points) >= _MIN_POLYGON_POINTS:
                 candidates.append((uid, raw_pos, scene_points))
         for uid, _raw_pos, scene_points in candidates:
             for index, point in enumerate(scene_points):
@@ -658,7 +674,7 @@ class SelectionManagerMixin:
             return []
         tx_pos = cs.transform_vertices_to_2d(raw_pos)
         if condition.is_linear:
-            if takeoff.curve >= 0 and len(raw_pos) >= 6:
+            if takeoff.curve >= 0 and len(raw_pos) >= _CURVED_POSITION_LENGTH:
                 rx1, ry1, rx2, ry2, rcx, rcy = raw_pos[:6]
                 rx1, ry1, rx2, ry2, rcx, rcy = self._linear_geom.proc_curved_pos(
                     raw_pos, rx1, ry1, rx2, ry2, rcx, rcy
@@ -685,7 +701,7 @@ class SelectionManagerMixin:
             raw_pts = [(tx_pos[i], tx_pos[i + 1]) for i in range(0, len(tx_pos) - 1, 2)]
             pts = [self._pt_to_scene(x, y) for x, y in raw_pts]
             n = len(pts)
-            if n < 2:
+            if n < _MIN_LINE_POINTS:
                 return []
             handles = []
             for i in range(n):
@@ -707,7 +723,7 @@ class SelectionManagerMixin:
                     self._make_selection_handle(mx, my, self._MID_HALF, mid_cursor)
                 )
             return handles
-        if len(tx_pos) < 2:
+        if len(tx_pos) < _POINT_COORDINATE_COUNT:
             return []
         sp = self._pt_to_scene(tx_pos[0], tx_pos[1])
         return [
@@ -738,7 +754,7 @@ class SelectionManagerMixin:
             for item in items:
                 if isinstance(item, QGraphicsPathItem):
                     path = item.path()
-                    if path.elementCount() >= 2:
+                    if path.elementCount() >= _MIN_PATH_ELEMENTS:
                         first = path.elementAt(0)
                         last = path.elementAt(path.elementCount() - 1)
                         p0 = item.mapToScene(first.x, first.y)
@@ -770,12 +786,15 @@ class SelectionManagerMixin:
             tx = cs.transform_vertices_to_2d(corners_ost)
             pts = [self._pt_to_scene(tx[i], tx[i + 1]) for i in range(0, len(tx), 2)]
             return self._make_bbox_handles(pts)
-        if atype in (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD) and len(pos) >= 4:
+        if (
+            atype in (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD)
+            and len(pos) >= _TWO_POINT_POSITION_LENGTH
+        ):
             tx = cs.transform_vertices_to_2d(pos)
             raw_pts = [(tx[i], tx[i + 1]) for i in range(0, len(tx) - 1, 2)]
             pts = [self._pt_to_scene(x, y) for x, y in raw_pts]
             n = len(pts)
-            if n < 2:
+            if n < _MIN_LINE_POINTS:
                 return []
             handles = []
             for i in range(n):
@@ -801,7 +820,7 @@ class SelectionManagerMixin:
 
     def _text_annotation_resize_box_points(self, ann, cs) -> list:
         pos = ann.position
-        if len(pos) < 4:
+        if len(pos) < _TEXT_BOX_POSITION_LENGTH:
             return []
         cx_o, cy_o, w_o, h_o = pos[0], pos[1], pos[2], pos[3]
         rot_rad = ann.stored_rotation_rad
@@ -825,10 +844,10 @@ class SelectionManagerMixin:
 
     def _make_text_annotation_selection_items(self, ann, uid: str, cs) -> list:
         pts = self._text_annotation_resize_box_points(ann, cs)
-        if len(pts) < 4:
+        if len(pts) < _BOX_CORNER_COUNT:
             return []
         polygon = QPolygonF(pts)
-        if polygon.count() < 4:
+        if polygon.count() < _BOX_CORNER_COUNT:
             return []
         outline = self._make_text_annotation_outline_item(uid, polygon)
         return [outline, *self._make_bbox_handles(pts)]
@@ -861,7 +880,7 @@ class SelectionManagerMixin:
         atype = ann.annotation_type
         if atype == ANNOTATION_TYPE_NAMED_VIEW:
             return named_view_edit_position(pos)
-        if atype == ANNOTATION_TYPE_HIGHLIGHT and len(pos) >= 8:
+        if atype == ANNOTATION_TYPE_HIGHLIGHT and len(pos) >= _QUAD_POSITION_LENGTH:
             coordinates = highlight_position_coordinates(pos)
             points = [
                 (coordinates[index], coordinates[index + 1])
@@ -876,9 +895,9 @@ class SelectionManagerMixin:
                     *bottom_right,
                     *bottom_left,
                 ]
-        if atype == ANNOTATION_TYPE_RECT and len(pos) >= 8:
+        if atype == ANNOTATION_TYPE_RECT and len(pos) >= _QUAD_POSITION_LENGTH:
             return [pos[0], pos[1], pos[6], pos[7], pos[2], pos[3], pos[4], pos[5]]
-        if atype == ANNOTATION_TYPE_OVAL and len(pos) >= 4:
+        if atype == ANNOTATION_TYPE_OVAL and len(pos) >= _TWO_POINT_POSITION_LENGTH:
             geometry = ann.get_oval_geometry_ost()
             if geometry is None:
                 return []
@@ -899,7 +918,7 @@ class SelectionManagerMixin:
 
     def _make_bbox_handles(self, pts) -> list:
         n = len(pts)
-        if n < 4:
+        if n < _BOX_CORNER_COUNT:
             return []
         handles = []
         for i in range(n):
@@ -932,7 +951,7 @@ class SelectionManagerMixin:
             ann = self._current_annotations.get(uid)
             if ann and ann.is_text:
                 pts = self._text_annotation_resize_box_points(ann, cs)
-                if len(pts) < 4:
+                if len(pts) < _BOX_CORNER_COUNT:
                     continue
                 polygon = QPolygonF(pts)
                 border = self._make_text_annotation_outline_item(uid, polygon)

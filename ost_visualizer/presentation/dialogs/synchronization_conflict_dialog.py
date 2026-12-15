@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from PySide6 import QtWidgets
 
 from ...application.dtos.conflict_resolution_dtos import ConflictResolutionAction
-from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ..config import RELAXED_MARGINS, RELAXED_SPACING
 from ..texts import (
     SYNCHRONIZATION_CONFLICT_DIALOG_BUTTON_CANCEL,
@@ -12,6 +13,9 @@ from ..texts import (
     SYNCHRONIZATION_CONFLICT_DIALOG_TITLE_SQL_EDIT_CONFLICT,
 )
 from ..utils.windows import remove_minimize_maximize
+
+if TYPE_CHECKING:
+    from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 
 _ACTION_LABELS = {
     ConflictResolutionAction.RELOAD: SYNCHRONIZATION_CONFLICT_DIALOG_BUTTON_RELOAD,

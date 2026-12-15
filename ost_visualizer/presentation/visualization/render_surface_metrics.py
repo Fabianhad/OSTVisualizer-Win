@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 
 def _round_physical_extent(value: float) -> int:
-    return int(math.floor(value + 0.5))
+    return math.floor(value + 0.5)
 
 
 @dataclass(frozen=True)

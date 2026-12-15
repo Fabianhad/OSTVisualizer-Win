@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from ...application.interfaces.i_credential_store import ICredentialStore
-from ...application.interfaces.i_database_descriptor_registry import (
-    IDatabaseDescriptorRegistry,
-)
+from typing import TYPE_CHECKING
+
 from ...domain.entities.database_descriptor import (
     DatabaseBackend,
     SqlAuthenticationMode,
@@ -15,6 +13,12 @@ from ...shared.texts import (
 )
 from .connection_manager import SqlConnectionRequest
 from .errors import SqlErrorCode, SqlErrorDetails, SqlInfrastructureError
+
+if TYPE_CHECKING:
+    from ...application.interfaces.i_credential_store import ICredentialStore
+    from ...application.interfaces.i_database_descriptor_registry import (
+        IDatabaseDescriptorRegistry,
+    )
 
 
 class SqlDescriptorConnectionFactory:

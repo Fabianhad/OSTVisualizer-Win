@@ -9,6 +9,10 @@ import argparse
 import sys
 from pathlib import Path
 
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.console import echo
+
 
 def inventory(folder):
     folder = Path(folder)
@@ -60,9 +64,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     for folder in (args.old, args.new):
         if not Path(folder).is_dir():
-            print(f"Not a folder: {folder}")
+            echo(f"Not a folder: {folder}")
             return 2
-    print("\n".join(report(inventory(args.old), inventory(args.new), args.top)))
+    echo("\n".join(report(inventory(args.old), inventory(args.new), args.top)))
     return 0
 
 

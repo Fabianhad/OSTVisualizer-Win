@@ -1,8 +1,8 @@
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 
-class ConflictResolutionAction(str, Enum):
+class ConflictResolutionAction(StrEnum):
     RELOAD = "reload"
     DISCARD_DRAFT = "discard_draft"
     CANCEL_READ_ONLY = "cancel_read_only"

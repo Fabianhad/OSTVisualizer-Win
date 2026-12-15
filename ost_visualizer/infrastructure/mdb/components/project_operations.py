@@ -10,6 +10,14 @@ from ...database.bid_owned_identity import (
 from .identity_allocation import AccessIdentityAllocationMixin
 
 
+def _require_no_system_project(uids) -> None:
+    if any(is_deleted_bids_project_uid(str(uid)) for uid in uids):
+        raise ValueError(
+            f"Cannot delete the system project {DELETED_BIDS_PROJECT_NAME!r} "
+            f"(UID {DELETED_BIDS_PROJECT_UID})"
+        )
+
+
 class ProjectOperationsMixin(AccessIdentityAllocationMixin):
     def move_bids_to_project(
         self,
@@ -166,11 +174,7 @@ class ProjectOperationsMixin(AccessIdentityAllocationMixin):
             )
             return False
         try:
-            if any(is_deleted_bids_project_uid(str(uid)) for uid in uids):
-                raise ValueError(
-                    f"Cannot delete the system project {DELETED_BIDS_PROJECT_NAME!r} "
-                    f"(UID {DELETED_BIDS_PROJECT_UID})"
-                )
+            _require_no_system_project(uids)
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
                 self._require_write_columns(schema, "BidProjects", ("UID",))

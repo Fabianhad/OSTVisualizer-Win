@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Generic, Protocol, TypeVar
+from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
 
 from PySide6 import QtCore
 
-from ...application.interfaces.i_thread_callback_bridge import IThreadCallbackBridge
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ...application.interfaces.i_thread_callback_bridge import IThreadCallbackBridge
 
 logger = logging.getLogger(__name__)
 RequestT = TypeVar("RequestT")
@@ -124,9 +126,10 @@ class RemotePlanUpdatePipeline(Generic[RequestT, PreparedT]):
                     self._on_prepared,
                 )
             )
-            return
         except Exception:
             logger.exception("Remote plan update worker could not be started")
+        else:
+            return
         next_submission: _Submission[RequestT] | None = None
         with self._lock:
             if self._in_flight is not submission:

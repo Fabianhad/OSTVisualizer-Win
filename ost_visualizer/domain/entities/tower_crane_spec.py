@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
 from ...shared.texts import (
     TOWER_CRANE_SPEC_MESSAGE_HOOK_AND_HOOKHEIGHT_ARE_BOTH_GIVEN,
@@ -25,6 +25,9 @@ from ..services.notes_tags import (
     TagSchema,
     parse_notes_tags,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 TOWER_CRANE_TAG = "crane"
 MODEL_KEY = "model"

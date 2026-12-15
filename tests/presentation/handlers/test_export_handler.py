@@ -43,7 +43,7 @@ from ost_visualizer.presentation.utils.image_show_mode import (
     SHOW_ORIGINAL,
     SHOW_OVERLAY,
 )
-from tests.helpers.raised import Raised
+from tests.helpers.raised import Raised, fail_with
 
 
 class _FakeProjectData:
@@ -138,9 +138,13 @@ class _FakeDeferredPersistence:
 
 def _make_export_handler(**overrides):
     default_bid = SimpleNamespace(name="Bid")
+
+    def call_snapshot():
+        return Config()
+
     constructor_options = {
         "window": None,
-        "config_model": SimpleNamespace(snapshot=lambda: Config()),
+        "config_model": SimpleNamespace(snapshot=call_snapshot),
         "export_service": SimpleNamespace(),
         "summary_csv_export_service": SimpleNamespace(),
         "pdf_exporter": SimpleNamespace(),
@@ -301,7 +305,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
     def test_a_worker_error_is_logged_once_with_its_traceback_and_shown(self):
         handler = _make_export_handler()
         try:
-            raise OSError("disk unplugged")
+            fail_with(OSError("disk unplugged"))
         except OSError as raised:
             worker_error = raised
         with (
@@ -1714,13 +1718,17 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 or ExportResultDto(success=True, format_name="HTML", page_count=1)
             ),
         )
+
+        def get_page(uid):
+            return pages.get(uid)
+
         handler = _make_export_handler(
             config_model=SimpleNamespace(snapshot=Config),
             export_service=service,
             project_data_service=SimpleNamespace(
                 get_current_bid_ref=lambda: bid_ref,
                 get_current_bid=lambda: bid,
-                get_page=lambda uid: pages.get(uid),
+                get_page=get_page,
             ),
         )
 
@@ -1763,13 +1771,17 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 or ExportResultDto(success=True, format_name="HTML", page_count=1)
             ),
         )
+
+        def get_page(uid):
+            return pages.get(uid)
+
         handler = _make_export_handler(
             config_model=SimpleNamespace(snapshot=Config),
             export_service=service,
             project_data_service=SimpleNamespace(
                 get_current_bid_ref=lambda: bid_ref,
                 get_current_bid=lambda: bid,
-                get_page=lambda uid: pages.get(uid),
+                get_page=get_page,
             ),
         )
 
@@ -1865,10 +1877,12 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                     )
                 ),
             )
+
+            def get_summary_grouping():
+                return ConditionSummaryGrouping()
+
             handler = _make_export_handler(
-                window=SimpleNamespace(
-                    get_summary_grouping=lambda: ConditionSummaryGrouping()
-                ),
+                window=SimpleNamespace(get_summary_grouping=get_summary_grouping),
                 project_data_service=SimpleNamespace(
                     get_current_bid_ref=lambda: BidRef("database-1", "bid-1"),
                     get_current_bid=lambda: bid,
@@ -1900,10 +1914,11 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             current_bid[0] = BidRef("database-1", "bid-2")
             return r"C:\tmp\summary.csv", ""
 
+        def get_summary_grouping():
+            return ConditionSummaryGrouping()
+
         handler = _make_export_handler(
-            window=SimpleNamespace(
-                get_summary_grouping=lambda: ConditionSummaryGrouping()
-            ),
+            window=SimpleNamespace(get_summary_grouping=get_summary_grouping),
             project_data_service=SimpleNamespace(
                 get_current_bid_ref=lambda: current_bid[0],
                 get_current_bid=lambda: bid,
@@ -1950,10 +1965,12 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             with self.subTest(label):
                 calls = []
                 bid = SimpleNamespace(name="Bid")
+
+                def get_summary_grouping():
+                    return ConditionSummaryGrouping()
+
                 handler = _make_export_handler(
-                    window=SimpleNamespace(
-                        get_summary_grouping=lambda: ConditionSummaryGrouping()
-                    ),
+                    window=SimpleNamespace(get_summary_grouping=get_summary_grouping),
                     project_data_service=SimpleNamespace(
                         get_current_bid_ref=lambda: BidRef("database-1", "bid-1"),
                         get_current_bid=lambda bid=bid: bid,
@@ -1982,10 +1999,11 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
         bid = SimpleNamespace(name="Bid")
 
         def make_handler(result, calls):
+            def get_summary_grouping():
+                return ConditionSummaryGrouping()
+
             return _make_export_handler(
-                window=SimpleNamespace(
-                    get_summary_grouping=lambda: ConditionSummaryGrouping()
-                ),
+                window=SimpleNamespace(get_summary_grouping=get_summary_grouping),
                 project_data_service=SimpleNamespace(
                     get_current_bid_ref=lambda: BidRef("database-1", "bid-1"),
                     get_current_bid=lambda: bid,

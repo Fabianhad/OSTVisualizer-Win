@@ -52,7 +52,8 @@ def _plan(path, frame, scale, k=None):
 def _decode(result):
     data = base64.b64decode(result["image"]["png_base64"])
     image = QtGui.QImage.fromData(data, "PNG")
-    assert not image.isNull()
+    if image.isNull():
+        raise AssertionError
     return image
 
 

@@ -8,6 +8,12 @@ from ...texts import (
 )
 from ...utils.condition_tree_style import apply_tree_indentation
 
+_LAST_TIME_OPTION_HOUR = 17
+_NOON_HOUR = 12
+_FOOT_SCALE_TOLERANCE = 0.01
+_SCALE_LABEL_TOLERANCE = 0.001
+
+
 logger = logging.getLogger(__name__)
 PAGE_SIZES = [
     ("E1", 42.0, 30.0),
@@ -52,23 +58,23 @@ PREF_PAGE_SIZES = [
 TIME_OPTIONS = []
 for _h in range(8, 18):
     for _m in (0, 30):
-        if _h == 17 and _m > 0:
+        if _h == _LAST_TIME_OPTION_HOUR and _m > 0:
             break
         _label = (
             COVER_SHEET_COMPONENTS_LABEL_TIME_AM
-            if _h < 12
+            if _h < _NOON_HOUR
             else COVER_SHEET_COMPONENTS_LABEL_TIME_PM
         )
-        _h12 = _h if _h <= 12 else _h - 12
+        _h12 = _h if _h <= _NOON_HOUR else _h - 12
         TIME_OPTIONS.append((_h, _m, _label.format(hour=_h12, minute=_m)))
 
 
 def format_scale(sf1: float, sf2: float) -> str:
     if not sf2:
         return ""
-    if abs(sf2 - 12.0) < 0.01:
+    if abs(sf2 - 12.0) < _FOOT_SCALE_TOLERANCE:
         for val, label in SCALE_LABELS:
-            if abs(sf1 - val) < 0.001:
+            if abs(sf1 - val) < _SCALE_LABEL_TOLERANCE:
                 return f"{label} = 1' 0\""
     ratio = sf1 / sf2
     if ratio > 0:
@@ -159,10 +165,11 @@ class PlanTreeWidget(QtWidgets.QTreeWidget):
                     insert_index = None
                 else:
                     new_parent = target.parent()
-                    if new_parent:
-                        target_idx = new_parent.indexOfChild(target)
-                    else:
-                        target_idx = self.indexOfTopLevelItem(target)
+                    target_idx = (
+                        new_parent.indexOfChild(target)
+                        if new_parent
+                        else self.indexOfTopLevelItem(target)
+                    )
                     insert_index = (
                         target_idx if drop_pos == _AboveItem else target_idx + 1
                     )

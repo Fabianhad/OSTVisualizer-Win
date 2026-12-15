@@ -17,10 +17,11 @@ def resource_path(*parts: str) -> str:
         frozen = bool(sys.frozen)
     except AttributeError:
         frozen = False
-    if frozen:
-        base = Path(sys.executable).resolve().parent / "ost_visualizer"
-    else:
-        base = Path(__file__).resolve().parents[2]
+    base = (
+        Path(sys.executable).resolve().parent / "ost_visualizer"
+        if frozen
+        else Path(__file__).resolve().parents[2]
+    )
     return str((base.joinpath(*parts)).resolve())
 
 

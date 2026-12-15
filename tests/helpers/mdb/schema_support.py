@@ -19,6 +19,9 @@ from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from tests.paths import FIXTURES_ROOT
 
+_FOREIGN_KEY_TYPE = 2
+
+
 pyodbc.pooling = False
 
 try:
@@ -159,7 +162,7 @@ def _extract_mdb_metadata(path: Path) -> dict:
                 relationships = []
                 for key_number in range(table.Keys.Count):
                     key = table.Keys(key_number)
-                    if int(key.Type) != 2:
+                    if int(key.Type) != _FOREIGN_KEY_TYPE:
                         continue
                     key_columns = [
                         key.Columns(column_number).Name

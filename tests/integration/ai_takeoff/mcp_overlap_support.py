@@ -219,7 +219,8 @@ def overlap_scenario(
                     )
                 ],
             )
-            assert result.write_success, result
+            if not result.write_success:
+                raise AssertionError(result)
             return str(result.value[0])
 
         outer = insert(

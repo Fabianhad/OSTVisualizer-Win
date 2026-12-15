@@ -10,6 +10,9 @@ from ost_visualizer.presentation.coordinators.remote_plan_update_pipeline import
     RemotePlanUpdatePipeline,
 )
 
+_PREPARED_VALUE = 6
+
+
 _PIPELINE_LOGGER = (
     "ost_visualizer.presentation.coordinators.remote_plan_update_pipeline"
 )
@@ -91,7 +94,8 @@ class RemotePlanUpdatePipelineTests(unittest.TestCase):
                 preparation_threads.append(threading.get_ident()) or value * 2
             ),
             apply=lambda value: (
-                application_threads.append(threading.get_ident()) or value == 6
+                application_threads.append(threading.get_ident())
+                or value == _PREPARED_VALUE
             ),
             is_current=lambda _request: True,
             coalesce=lambda previous, current: previous + current,

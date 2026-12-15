@@ -1,10 +1,17 @@
+import os
 import unittest
 
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseBackend,
     DatabaseDescriptor,
+    SqlServerDatabaseLocation,
 )
-from ost_visualizer.domain.entities.file_state import FileEntry, FileState
+from ost_visualizer.domain.entities.file_state import (
+    FileEntry,
+    FileState,
+    deduplicate_entries,
+    normalize_path,
+)
 
 
 class FileStateDatabaseDescriptorTests(unittest.TestCase):
@@ -53,9 +60,6 @@ class FileStateDatabaseDescriptorTests(unittest.TestCase):
 
 
 def _sql_descriptor(server="Srv", database="DB", guid=""):
-    from ost_visualizer.domain.entities.database_descriptor import (
-        SqlServerDatabaseLocation,
-    )
 
     return DatabaseDescriptor.for_sql_server(
         SqlServerDatabaseLocation(server=server, database=database, database_guid=guid),
@@ -65,7 +69,6 @@ def _sql_descriptor(server="Srv", database="DB", guid=""):
 
 class FileEntryIdentityTests(unittest.TestCase):
     def test_access_entry_exposes_path_identity_and_runtime_locator(self):
-        import os
 
         entry = FileEntry("C:/Data/../Jobs/Plan.MDB")
         self.assertIs(entry.is_checked, True)
@@ -262,9 +265,6 @@ class FileStateContainsAndDeduplicateTests(unittest.TestCase):
         self.assertIs(FileState().contains_path("C:/jobs/Plan.mdb"), False)
 
     def test_normalize_path_collapses_segments_and_case(self):
-        import os
-
-        from ost_visualizer.domain.entities.file_state import normalize_path
 
         self.assertEqual(
             normalize_path("C:/A/./B/../Plan.MDB"),
@@ -277,7 +277,6 @@ class FileStateContainsAndDeduplicateTests(unittest.TestCase):
     def test_deduplicate_keeps_first_position_and_checks_if_any_duplicate_is_checked(
         self,
     ):
-        from ost_visualizer.domain.entities.file_state import deduplicate_entries
 
         entries = [
             FileEntry("C:/a.mdb", is_checked=False),
@@ -294,7 +293,6 @@ class FileStateContainsAndDeduplicateTests(unittest.TestCase):
         self.assertEqual([e.is_checked for e in entries], [False, False, True, False])
 
     def test_deduplicate_never_unchecks_an_already_checked_first_entry(self):
-        from ost_visualizer.domain.entities.file_state import deduplicate_entries
 
         result = deduplicate_entries(
             [
@@ -310,7 +308,6 @@ class FileStateContainsAndDeduplicateTests(unittest.TestCase):
     def test_deduplicate_treats_sql_ids_case_insensitively_and_separately_from_paths(
         self,
     ):
-        from ost_visualizer.domain.entities.file_state import deduplicate_entries
 
         descriptor = _sql_descriptor()
         upper = DatabaseDescriptor(

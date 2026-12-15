@@ -75,6 +75,15 @@ from ..utils.qt_lifecycle import delete_later_if_valid
 logger = logging.getLogger(__name__)
 
 
+def _require_prepared_maintenance(prepared, error: BaseException | None) -> None:
+    if error is not None:
+        raise error
+    if prepared is None:
+        raise DatabaseMaintenanceError(
+            DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_DATABASE_DID_NOT_COMPLETE
+        )
+
+
 class FileOperationHandler:
     def __init__(
         self,
@@ -306,12 +315,7 @@ class FileOperationHandler:
                 )
             ):
                 return
-            if error is not None:
-                raise error
-            if prepared is None:
-                raise DatabaseMaintenanceError(
-                    DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_DATABASE_DID_NOT_COMPLETE
-                )
+            _require_prepared_maintenance(prepared, error)
             current_prepared, prepared = prepared, None
             result = self._database_maintenance.finish(
                 target, current_prepared, self._unload_file_fn
@@ -701,7 +705,8 @@ class FileOperationHandler:
         )
         try:
             progress.exec()
-            result = progress.result if progress.error is None else None
+            error = progress.error
+            result = progress.result if error is None else None
         finally:
             progress.cleanup()
             delete_later_if_valid(progress)
@@ -722,6 +727,7 @@ class FileOperationHandler:
             FILE_OPERATION_HANDLER_MESSAGE_THE_DATABASE_WAS_CREATED_AND_ITS.format(
                 detail=detail
             ),
+            error,
         )
         return False
 

@@ -1,4 +1,5 @@
 import functools
+import importlib
 import json
 import os
 import threading
@@ -265,7 +266,9 @@ class M1bGoldenEndToEndTests(unittest.TestCase):
             stack.enter_context(
                 patch.object(main_window_module, "TakeoffCommandBridge", bridge_class)
             )
-            from ost_visualizer.config.di_config import configure_application
+            configure_application = importlib.import_module(
+                "ost_visualizer.config.di_config"
+            ).configure_application
 
             try:
                 container = configure_application(log_dir=self.home / "logs")

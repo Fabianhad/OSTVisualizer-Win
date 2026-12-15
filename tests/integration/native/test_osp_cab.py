@@ -16,6 +16,9 @@ from tests.helpers.import_workflow import (
     _write_osp_page_xml_text as _import_workflow__write_osp_page_xml_text,
 )
 
+_LONG_PATH_LENGTH = 300
+
+
 _REAL_MKDIR = Path.mkdir
 _REAL_MKDTEMP = tempfile.mkdtemp
 _LONG_PATH_PREFIX = "\\\\?\\"
@@ -28,7 +31,7 @@ def _plain(path):
 
 class OspNativeCabImportTests(unittest.TestCase):
     def _import_unicode_package(self, tmp_path, temp_parents):
-        project_name = "26-061 412 – Corporate Lot K, KS"
+        project_name = "26-061 412 \u2013 Corporate Lot K, KS"
         ost_member = f"{project_name}.ost"
         image_member = (
             "TempImages!.tmp\\1 Estimates through 1-12-2015\\2026\\"
@@ -134,7 +137,7 @@ class OspNativeCabImportTests(unittest.TestCase):
 
     def test_invalid_osp_stops_before_mdb_or_sql_import_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:
-            osp_path = Path(tmp) / "invalid – package.osp"
+            osp_path = Path(tmp) / "invalid \u2013 package.osp"
             _import_workflow__write_legacy_ansi_cab(
                 osp_path, [("not-a-project.txt", b"invalid")]
             )
@@ -160,10 +163,10 @@ class OspNativeCabImportTests(unittest.TestCase):
     def test_native_cab_round_trip_preserves_utf8_paths_and_member_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            source_path = tmp_path / "source – drawing.pdf"
+            source_path = tmp_path / "source \u2013 drawing.pdf"
             source_path.write_bytes(b"%PDF-1.4 unicode")
-            osp_path = tmp_path / "export – project.osp"
-            member_name = "TempImages!.tmp\\source – drawing.pdf"
+            osp_path = tmp_path / "export \u2013 project.osp"
+            member_name = "TempImages!.tmp\\source \u2013 drawing.pdf"
             self.assertTrue(
                 osp_importer_module.ost_cab.create_cab_with_names(
                     [str(source_path)], [member_name], str(osp_path)
@@ -173,7 +176,7 @@ class OspNativeCabImportTests(unittest.TestCase):
                 list(osp_importer_module.ost_cab.list_cab(str(osp_path))),
                 [member_name],
             )
-            extract_path = tmp_path / "extracted – project"
+            extract_path = tmp_path / "extracted \u2013 project"
             (extract_path / "TempImages!.tmp").mkdir(parents=True)
             self.assertTrue(
                 osp_importer_module.ost_cab.extract_cab(
@@ -182,7 +185,7 @@ class OspNativeCabImportTests(unittest.TestCase):
             )
             self.assertEqual(
                 (
-                    extract_path / "TempImages!.tmp" / "source – drawing.pdf"
+                    extract_path / "TempImages!.tmp" / "source \u2013 drawing.pdf"
                 ).read_bytes(),
                 b"%PDF-1.4 unicode",
             )
@@ -199,7 +202,7 @@ class OspNativeCabImportTests(unittest.TestCase):
             )
             long_parent = tmp_path
             segment_index = 0
-            while len(str(long_parent / local_osp.name)) < 300:
+            while len(str(long_parent / local_osp.name)) < _LONG_PATH_LENGTH:
                 long_parent /= (
                     f"network-style segment {segment_index}; spaces (punctuation)"
                 )
@@ -238,7 +241,7 @@ class OspNativeCabImportTests(unittest.TestCase):
             )
             long_parent = tmp_path
             segment_index = 0
-            while len(str(long_parent / local_osp.name)) < 300:
+            while len(str(long_parent / local_osp.name)) < _LONG_PATH_LENGTH:
                 long_parent /= (
                     f"network-style segment {segment_index}; spaces (punctuation)"
                 )

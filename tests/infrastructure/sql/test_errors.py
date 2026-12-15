@@ -15,6 +15,8 @@ from ost_visualizer.shared.texts import (
 from tests.helpers.sql.strict_sql_fakes import sql_server_error
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import dataclasses
+
 from ost_visualizer.infrastructure.sql.errors import classify_pyodbc_error
 from tests.helpers.sql.database_foundation_support import (
     _app as _database_foundation_support__app,
@@ -423,7 +425,6 @@ class ErrorsNativeNumberAndTextMappingTests(unittest.TestCase):
         self.assertEqual(details.sql_state, "timeout using permission")
 
     def test_error_details_are_immutable(self):
-        import dataclasses
 
         details = classify_pyodbc_error(pyodbc.Error("08S01", "x"))
         with self.assertRaises(dataclasses.FrozenInstanceError):

@@ -34,6 +34,14 @@ from ost_visualizer.presentation.modes.cursor import (
 from ost_visualizer.presentation.texts import (
     ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_COLOR,
 )
+from ost_visualizer.presentation.utils.annotation_defaults import (
+    build_placed_annotation_spec,
+    get_annotation_style_for_tool,
+    set_annotation_style_for_tool,
+)
+from ost_visualizer.presentation.utils.annotation_style_controls import (
+    create_annotation_style_button,
+)
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
@@ -53,14 +61,6 @@ class PlanInlineTextToolbarWorkflowTests(unittest.TestCase):
             cls.app = QApplication.instance()
 
     def test_tool_dropdown_color_changes_default_without_mutating_annotations(self):
-        from ost_visualizer.presentation.utils.annotation_defaults import (
-            build_placed_annotation_spec,
-            get_annotation_style_for_tool,
-            set_annotation_style_for_tool,
-        )
-        from ost_visualizer.presentation.utils.annotation_style_controls import (
-            create_annotation_style_button,
-        )
 
         view = self._make_plan_view()
         selected = BidAnnotation(
@@ -80,7 +80,11 @@ class PlanInlineTextToolbarWorkflowTests(unittest.TestCase):
         view._current_annotations = {"a1": selected, "a2": other}
         view._selected_uids = {"a1"}
         emitted = []
-        view.annotation_styles_flushed.connect(lambda changes: emitted.extend(changes))
+
+        def extend(changes):
+            return emitted.extend(changes)
+
+        view.annotation_styles_flushed.connect(extend)
         original_style = get_annotation_style_for_tool("rect")
         set_annotation_style_for_tool("rect", color="#00aa00", line_width=6.0)
         button = create_annotation_style_button(
@@ -285,7 +289,11 @@ class PlanInlineTextToolbarWorkflowTests(unittest.TestCase):
         # Release test-owned windows before another test enters a native popup
         # loop. cleanup() releases services, but does not destroy the Qt widget.
         owned = [view]
-        view.destroyed.connect(lambda: owned.clear())
+
+        def clear():
+            return owned.clear()
+
+        view.destroyed.connect(clear)
 
         def release_view():
             if owned:

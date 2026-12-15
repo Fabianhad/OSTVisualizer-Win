@@ -12,6 +12,9 @@ from ..entities.config import Config
 from ..entities.font_definition import FontDefinition
 from ..repositories.i_config_repository import IConfigRepository
 
+_MAX_FONT_POINT_SIZE = 144
+_HEX_COLOR_LENGTH = 7
+
 
 class ConfigAggregate:
     VALID_DISPLAY_MODES = frozenset(
@@ -229,11 +232,17 @@ class ConfigAggregate:
         except FileNotFoundError:
             self._reset_to_defaults(save=True)
         except (TypeError, ValueError) as exc:
-            self.logger.error("%s; resetting to defaults", exc)
+            self._log_invalid_config(exc)
             self._reset_to_defaults(save=True)
         except OSError as exc:
-            self.logger.error("Error reading configuration: %s", exc)
+            self._log_unreadable_config(exc)
             self._reset_to_defaults(save=False)
+
+    def _log_invalid_config(self, error: Exception) -> None:
+        self.logger.error("%s; resetting to defaults", error)
+
+    def _log_unreadable_config(self, error: OSError) -> None:
+        self.logger.error("Error reading configuration: %s", error)
 
     def _apply_config(self, config: Config, *, save_corrections: bool = True) -> None:
         display_mode_3d, mode_3d_changed = self._validated_display_mode(
@@ -437,8 +446,11 @@ class ConfigAggregate:
         try:
             self.repository.save(self._config)
         except OSError as exc:
-            self.logger.error("Error saving configuration: %s", exc)
+            self._log_config_save_failure(exc)
             raise
+
+    def _log_config_save_failure(self, error: OSError) -> None:
+        self.logger.error("Error saving configuration: %s", error)
 
     def _reset_to_defaults(self, save: bool) -> None:
         self._config = Config()
@@ -446,10 +458,11 @@ class ConfigAggregate:
             try:
                 self.repository.save(self._config)
             except OSError as exc:
-                self.logger.exception(
+                self.logger.error(
                     "Failed to save default configuration to %s: %s",
                     self.repository.config_path,
                     exc,
+                    exc_info=True,
                 )
 
     def update_options(self, config: Config) -> list[str]:
@@ -631,7 +644,7 @@ class ConfigAggregate:
             and isinstance(value.style_name, str)
             and bool(value.style_name.strip())
             and type(value.point_size) is int
-            and 1 <= value.point_size <= 144
+            and 1 <= value.point_size <= _MAX_FONT_POINT_SIZE
             and type(value.weight) is int
             and value.weight in (400, 700)
             and type(value.italic) is bool
@@ -654,7 +667,7 @@ class ConfigAggregate:
     def _validated_hex_color(self, value: str, default: str, field_name: str) -> str:
         color = value.strip() if isinstance(value, str) else ""
         if (
-            len(color) == 7
+            len(color) == _HEX_COLOR_LENGTH
             and color[0] == "#"
             and all(ch in "0123456789abcdefABCDEF" for ch in color[1:])
         ):

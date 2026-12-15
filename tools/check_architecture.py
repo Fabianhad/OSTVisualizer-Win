@@ -8,12 +8,20 @@ Exit code 0 = clean, 1 = violations found.
 """
 
 import ast
+import functools
 import os
 import re
 import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
+
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.console import echo
+
+_SUBLAYER_DEPTH = 2
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OST_ROOT = REPO_ROOT / "ost_visualizer"
@@ -48,17 +56,16 @@ def _get_changed_py_files() -> set:
     return changed
 
 
-_changed_files_cache = None
+@functools.cache
+def _changed_py_files_once():
+    return _get_changed_py_files()
 
 
 def _is_file_in_scope(filepath: Path) -> bool:
     """In --changed-only mode, return True only for changed files."""
     if not CHANGED_ONLY:
         return True
-    global _changed_files_cache
-    if _changed_files_cache is None:
-        _changed_files_cache = _get_changed_py_files()
-    return filepath.resolve() in _changed_files_cache
+    return filepath.resolve() in _changed_py_files_once()
 
 
 def iter_py_files(directory: Path):
@@ -92,7 +99,7 @@ def sublayer_of(filepath: Path) -> str:
     """Return e.g. 'application/services' or 'application/interfaces'."""
     rel = filepath.relative_to(OST_ROOT)
     parts = rel.parts
-    if len(parts) >= 2:
+    if len(parts) >= _SUBLAYER_DEPTH:
         return f"{parts[0]}/{parts[1]}"
     return parts[0]
 
@@ -121,7 +128,7 @@ def add(category: str, filepath: Path, line: int, message: str):
 # Patterns to detect cross-layer imports via relative or absolute paths.
 # We check the raw import text against known layer names.
 LAYER_IMPORT_RE = re.compile(
-    r"^\s*(?:from|import)\s+" r"(?:\.*)?" r"(.*)",
+    r"^\s*(?:from|import)\s+(?:\.*)?(.*)",
     re.MULTILINE,
 )
 # Documented exceptions:
@@ -205,7 +212,7 @@ def _check_single_import(layer: str, filepath: Path, lineno: int, target: str):
     """Check a single resolved import target against layer rules."""
     parts = target.split(".")
     target_layer = parts[0] if parts else ""
-    target_sublayer = f"{parts[0]}/{parts[1]}" if len(parts) >= 2 else ""
+    target_sublayer = f"{parts[0]}/{parts[1]}" if len(parts) >= _SUBLAYER_DEPTH else ""
     stem = filepath.stem
     # --- DOMAIN: must not import application, infrastructure, presentation ---
     if layer == "domain":
@@ -633,7 +640,10 @@ def check_shared_module():
                     "shared module",
                     py_file,
                     node.lineno,
-                    "ost_visualizer/shared holds plain constants every layer may import; it must not import project code.",
+                    (
+                        "ost_visualizer/shared holds plain constants every layer "
+                        "may import; it must not import project code."
+                    ),
                 )
 
 
@@ -653,7 +663,7 @@ def check_package_layout():
 # ---------------------------------------------------------------------------
 def main():
     mode = "changed files only" if CHANGED_ONLY else "full scan"
-    print(f"Checking architecture in {OST_ROOT} ({mode}) ...\n")
+    echo(f"Checking architecture in {OST_ROOT} ({mode}) ...\n")
     checks = [
         ("Layer boundaries", check_layer_boundaries),
         ("EventBus rules", check_eventbus_publish),
@@ -671,20 +681,20 @@ def main():
         count_after = len(violations)
         found = count_after - count_before
         status = "PASS" if found == 0 else f"FAIL ({found})"
-        print(f"  {name}: {status}")
-    print()
+        echo(f"  {name}: {status}")
+    echo()
     if violations:
         by_category = defaultdict(list)
         for v in violations:
             by_category[v.category].append(v)
         for cat, items in sorted(by_category.items()):
-            print(f"--- {cat} ({len(items)}) ---")
+            echo(f"--- {cat} ({len(items)}) ---")
             for v in items:
-                print(f"  {v}")
-            print()
-        print(f"Total: {len(violations)} violation(s)")
+                echo(f"  {v}")
+            echo()
+        echo(f"Total: {len(violations)} violation(s)")
         return 1
-    print("No violations found.")
+    echo("No violations found.")
     return 0
 
 

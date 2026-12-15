@@ -38,12 +38,16 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from unittest.mock import patch
 
 import pyodbc
+
+from ost_visualizer.infrastructure.sql.connection_manager import SqlConnectionManager
+from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 
 MAX_PARAMETERS = 2100
 # The DatabaseMetadata identity predicate written out literally (an oracle that
@@ -166,7 +170,6 @@ _INSERT_COLUMNS = re.compile(
 
 
 def canonical_catalog() -> dict[tuple[str, str], frozenset[str]]:
-    from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 
     catalog: dict[tuple[str, str], frozenset[str]] = {}
     for table in SQL_SCHEMA_V1.core_schema.tables:
@@ -688,10 +691,11 @@ class StrictSqlServer:
         token = match.group(1)
         if token.upper() == "NULL":
             return
-        if token == "?":
-            value = params[count_parameter_markers(sql[: match.start(1)])]
-        else:
-            value = int(token)
+        value = (
+            params[count_parameter_markers(sql[: match.start(1)])]
+            if token == "?"
+            else int(token)
+        )
         if value is None:
             return
         minimum = int(self.change_tracking_minimum())
@@ -738,9 +742,6 @@ class StrictSqlServer:
             yield self
 
     def manager(self):
-        from ost_visualizer.infrastructure.sql.connection_manager import (
-            SqlConnectionManager,
-        )
 
         return SqlConnectionManager(drivers=["ODBC Driver 18 for SQL Server"])
 
@@ -1056,7 +1057,6 @@ class BidLockState:
     def violation_rows(self, call: Call) -> tuple:
         """Rows the ``bid_locked`` branch contributes to the Violations CTE, shaped
         like the final SELECT (Kind, Owner, ExpectedOrdinal, ActualToken)."""
-        import sqlite3
 
         match = _BID_LOCK_BRANCH.search(call.sql)
         if match is None:

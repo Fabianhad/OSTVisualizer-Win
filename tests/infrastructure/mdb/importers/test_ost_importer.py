@@ -12,6 +12,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     ResourceRef,
 )
+from ost_visualizer.application.dtos.import_result import ImportResult, ImportStatus
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
 from ost_visualizer.infrastructure.mdb.importers import (
     ost_importer as ost_importer_module,
@@ -22,6 +23,7 @@ from ost_visualizer.infrastructure.mdb.raw_bid_integrity import (
 )
 from ost_visualizer.shared.texts import (
     OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
+    OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
 )
@@ -2462,7 +2464,6 @@ class OstImportResultTests(unittest.TestCase):
         """
 
     def _local(self, xml, writer=None):
-        from ost_visualizer.application.dtos.import_result import ImportResult
 
         writer = writer or _RecordingImportWriter()
         with self.assertLogs(_OST_LOGGER, level="DEBUG"):
@@ -2481,10 +2482,6 @@ class OstImportResultTests(unittest.TestCase):
         return str(caught.exception)
 
     def test_each_refusal_has_its_status_and_the_queued_import_sentence(self):
-        from ost_visualizer.application.dtos.import_result import ImportStatus
-        from ost_visualizer.shared.texts import (
-            OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES,
-        )
 
         cases = (
             (
@@ -2522,7 +2519,6 @@ class OstImportResultTests(unittest.TestCase):
                 self.assertEqual(self._queued_message(xml), message)
 
     def test_an_unexpected_failure_has_no_sentence_of_its_own(self):
-        from ost_visualizer.application.dtos.import_result import ImportStatus
 
         source = '<XML_ROOT><Bid UID="1"/></XML_ROOT>'
         raised = self._local(
@@ -2537,10 +2533,6 @@ class OstImportResultTests(unittest.TestCase):
             )
 
     def test_a_successful_import_is_true(self):
-        from ost_visualizer.application.dtos.import_result import (
-            ImportResult,
-            ImportStatus,
-        )
 
         result = OstImporter(_RecordingImportWriter()).import_ost(
             self._write('<XML_ROOT><Bid UID="1"/></XML_ROOT>'), "target.mdb"

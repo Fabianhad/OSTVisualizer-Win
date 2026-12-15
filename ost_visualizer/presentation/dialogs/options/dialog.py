@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PySide6 import QtGui, QtWidgets
 
@@ -32,6 +32,9 @@ from .fonts_colors_tab import FontsColorsTab
 from .mcp_setup_tab import McpSetupTab
 from .options_tab import OptionsTab
 from .takeoff_toolbar_tab import TakeoffToolbarTab
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class OptionsDialog(QtWidgets.QDialog):

@@ -47,5 +47,7 @@ class LoadFilesFromConfigUseCase:
                 if success:
                     successfully_loaded.append(locator)
             except Exception as exc:
-                self.logger.exception("Error loading database %s: %s", locator, exc)
+                self.logger.error(
+                    "Error loading database %s: %s", locator, exc, exc_info=True
+                )
         return successfully_loaded

@@ -1,4 +1,6 @@
+import dataclasses
 import unittest
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -27,7 +29,10 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.services.project_data_service import ProjectDataService
+from ost_visualizer.domain.services.project_data_service import (
+    CollectedTakeoffsResult,
+    ProjectDataService,
+)
 from ost_visualizer.domain.services.uom_service import (
     CALC_LINEAR_BOTH_SIDES,
     CALC_LINEAR_LENGTH,
@@ -2099,9 +2104,6 @@ class ProjectDataServiceTakeoffUpdateTests(unittest.TestCase):
 
 class CollectedTakeoffsResultTests(unittest.TestCase):
     def test_counts_default_to_the_collected_lists_and_explicit_counts_are_kept(self):
-        from ost_visualizer.domain.services.project_data_service import (
-            CollectedTakeoffsResult,
-        )
 
         takeoffs = [
             Takeoff(uid="1", condition_uid="c"),
@@ -2121,9 +2123,6 @@ class CollectedTakeoffsResultTests(unittest.TestCase):
         self.assertIs(derived.is_empty(), False)
 
     def test_only_a_zero_count_means_derive_it_from_the_lists(self):
-        from ost_visualizer.domain.services.project_data_service import (
-            CollectedTakeoffsResult,
-        )
 
         takeoffs = [
             Takeoff(uid="1", condition_uid="c"),
@@ -4014,7 +4013,6 @@ class ProjectDataServiceRoundTwoBatchTests(unittest.TestCase):
     def test_characterisation_overlay_values_of_other_numeric_types_are_coerced_to_float(
         self,
     ):
-        from decimal import Decimal
 
         setup = ProjectDataServicePageMetadataTests(
             "test_scale_text_values_are_coerced_to_numbers"
@@ -4094,7 +4092,6 @@ class ProjectDataServiceRoundTwoBatchTests(unittest.TestCase):
         )
 
     def test_a_page_name_change_refuses_an_equal_copy_of_the_registered_page(self):
-        import dataclasses
 
         setup = ProjectDataServicePageMetadataTests(
             "test_scale_text_values_are_coerced_to_numbers"
@@ -4352,9 +4349,6 @@ class ProjectDataServiceRoundTwoBatchTests(unittest.TestCase):
         )
 
     def test_collected_takeoffs_emptiness_follows_the_takeoff_list_not_the_count(self):
-        from ost_visualizer.domain.services.project_data_service import (
-            CollectedTakeoffsResult,
-        )
 
         explicit_total = CollectedTakeoffsResult(takeoffs=[], total_takeoffs=5)
         self.assertEqual(explicit_total.total_takeoffs, 5)

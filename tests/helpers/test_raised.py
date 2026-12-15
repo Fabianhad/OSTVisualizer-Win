@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, call
 
-from tests.helpers.raised import Raised
+from tests.helpers.raised import Raised, fail_with
 
 
 class RaisedTests(unittest.TestCase):
@@ -35,3 +35,16 @@ class RaisedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FailWithTests(unittest.TestCase):
+    def test_the_given_error_object_is_raised_unchanged(self):
+        error = ValueError("planned")
+        with self.assertRaises(ValueError) as raised:
+            fail_with(error)
+        self.assertIs(raised.exception, error)
+        self.assertEqual(raised.exception.args, ("planned",))
+
+    def test_a_base_exception_is_raised_too(self):
+        with self.assertRaises(KeyboardInterrupt):
+            fail_with(KeyboardInterrupt())

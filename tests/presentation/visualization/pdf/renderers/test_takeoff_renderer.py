@@ -6,7 +6,7 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QApplication,
     QGraphicsItem,
@@ -19,9 +19,16 @@ from ost_visualizer.domain.entities import pattern as pattern_values, shape as s
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.presentation.components.plan_view.components.zoom_handler import (
+    ZoomHandlerMixin,
+)
 from ost_visualizer.presentation.visualization.pdf.renderers.takeoff_renderer import (
     TakeoffRenderer,
 )
+
+_LINE_ELEMENT_COUNT = 2
+_HORIZONTAL_EPSILON = 1e-9
+
 
 INACTIVE = Config.DEFAULT_INACTIVE_OBJECT_COLOR
 
@@ -76,7 +83,8 @@ class TakeoffRendererConditionBehaviorTests(unittest.TestCase):
         return [
             item
             for item in items
-            if isinstance(item, QGraphicsPathItem) and item.path().elementCount() >= 2
+            if isinstance(item, QGraphicsPathItem)
+            and item.path().elementCount() >= _LINE_ELEMENT_COUNT
         ]
 
     def _path_midpoint(self, item):
@@ -652,7 +660,7 @@ class TakeoffRendererConditionBehaviorTests(unittest.TestCase):
             for item in self._line_path_items(items[1:]):
                 path = item.path()
                 first, second = path.elementAt(0), path.elementAt(1)
-                if abs(first.y - second.y) < 1e-9:
+                if abs(first.y - second.y) < _HORIZONTAL_EPSILON:
                     horizontal.append(
                         (first.y, min(first.x, second.x), max(first.x, second.x))
                     )
@@ -1304,7 +1312,6 @@ class LabelStyleTests(_AppCase):
 
 
 def QtGuiFontFamily():
-    from PySide6.QtGui import QFont
 
     return QFont().family()
 
@@ -1580,9 +1587,6 @@ class NegativeIndicatorTests(_AppCase):
 
 class NegativeIndicatorPageTransformTests(_AppCase):
     def test_the_marker_follows_the_shape_on_rotated_and_flipped_pages(self):
-        from ost_visualizer.presentation.components.plan_view.components.zoom_handler import (
-            ZoomHandlerMixin,
-        )
 
         ignores = QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations
         for rotation, flip_x, flip_y in (

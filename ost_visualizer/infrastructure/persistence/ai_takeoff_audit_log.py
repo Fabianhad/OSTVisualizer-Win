@@ -1,3 +1,4 @@
+import importlib
 import json
 import re
 import threading
@@ -36,10 +37,10 @@ def _clean(value) -> str:
 
 
 def restrict_to_current_user(path: Path) -> None:
-    import ntsecuritycon
-    import win32api
-    import win32con
-    import win32security
+    ntsecuritycon = importlib.import_module("ntsecuritycon")
+    win32api = importlib.import_module("win32api")
+    win32con = importlib.import_module("win32con")
+    win32security = importlib.import_module("win32security")
 
     token = win32security.OpenProcessToken(
         win32api.GetCurrentProcess(), win32con.TOKEN_QUERY

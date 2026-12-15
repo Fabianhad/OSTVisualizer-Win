@@ -233,7 +233,6 @@ class WireContractLiteralsTests(unittest.TestCase):
     """The names a client and the app must agree on, written out literally."""
 
     def test_storage_and_pipe_names(self):
-        from ost_visualizer.application.dtos import ai_takeoff_dtos as dtos
 
         self.assertEqual(
             (
@@ -255,7 +254,6 @@ class WireContractLiteralsTests(unittest.TestCase):
         )
 
     def test_render_and_timeout_limits(self):
-        from ost_visualizer.application.dtos import ai_takeoff_dtos as dtos
 
         self.assertEqual(dtos.RENDER_DEFAULT_DPI, 100.0)
         self.assertEqual(dtos.RENDER_MAX_DPI, 200.0)
@@ -265,7 +263,6 @@ class WireContractLiteralsTests(unittest.TestCase):
         self.assertEqual((dtos.DEFAULT_LIMIT, dtos.MAX_LIMIT), (100, 500))
 
     def test_command_names_and_the_argument_each_command_accepts(self):
-        from ost_visualizer.application.dtos import ai_takeoff_dtos as dtos
 
         expected = {
             "list_sheets": {"bid_uid", "cursor", "limit", "text_hints"},
@@ -342,7 +339,6 @@ class WireContractLiteralsTests(unittest.TestCase):
         self.assertEqual(dtos.LINE_KIND_NAMES, ("wall", "dashed", "thin", "symbol"))
 
     def test_status_error_and_sidecar_codes(self):
-        from ost_visualizer.application.dtos import ai_takeoff_dtos as dtos
 
         self.assertEqual(
             (
@@ -398,7 +394,6 @@ class WireContractLiteralsTests(unittest.TestCase):
         )
 
     def test_coordinate_space_declarations(self):
-        from ost_visualizer.application.dtos import ai_takeoff_dtos as dtos
 
         down, up, inches = "page_pts_y_down", "pdf_pts_y_up", "ost_inches"
         self.assertEqual(dtos.COORDINATE_SPACE_KEY, "coordinate_space")
@@ -446,7 +441,6 @@ class WireContractLiteralsTests(unittest.TestCase):
         )
 
     def test_cursor_and_limit_text(self):
-        from ost_visualizer.application.dtos import ai_takeoff_dtos as dtos
 
         self.assertEqual(dtos.encode_cursor(25), "c:25")
         self.assertEqual(dtos.decode_cursor("c:25"), 25)
@@ -462,7 +456,6 @@ class WireContractLiteralsTests(unittest.TestCase):
     def test_invisible_formatting_characters_are_removed_and_whitespace_controls_spaced(
         self,
     ):
-        from ost_visualizer.application.dtos.ai_takeoff_dtos import UntrustedText
 
         bidi = (
             "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"

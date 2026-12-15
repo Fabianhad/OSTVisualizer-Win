@@ -60,12 +60,13 @@ class TransactionMonitor:
             self._sync_status_state()
             self._publish_stale_offline()
             self._handle_connection_established()
-            return True
         except Exception as e:
             logger.error("Exception connecting to the OST events: %s", e, exc_info=True)
             self._reset_events()
             self._handle_connection_failed()
             return False
+        else:
+            return True
 
     def _open_status_event(self) -> ost_winevent.WinEvent | None:
         evt = ost_winevent.WinEvent()

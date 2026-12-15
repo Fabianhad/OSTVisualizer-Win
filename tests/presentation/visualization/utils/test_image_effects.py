@@ -16,6 +16,8 @@ from tests.presentation.visualization.utils.image_op_spy import (
     recorded_image_operations,
 )
 
+_TINTED_COLUMN = 2
+
 
 def _app():
     app = QtWidgets.QApplication.instance()
@@ -49,7 +51,7 @@ class TintImageTests(unittest.TestCase):
         for y in range(2):
             for x in range(5):
                 pixel = tinted.pixelColor(x, y)
-                if x == 2:
+                if x == _TINTED_COLUMN:
                     self.assertEqual(pixel, QtGui.QColor(80, 80, 255, 255))
                 else:
                     self.assertEqual(pixel.alpha(), 0)

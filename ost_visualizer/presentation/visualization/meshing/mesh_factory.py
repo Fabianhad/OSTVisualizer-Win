@@ -15,6 +15,12 @@ from ..core.geometry.takeoff_geometry import (
 )
 from ..core.mesh_generator import MeshData, MeshGenerator
 
+_CURVED_POSITION_LENGTH = 6
+_MIN_POLYGON_COORDINATES = 6
+_MIN_POLYGON_VERTICES = 3
+_POINT_COORDINATE_COUNT = 2
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -46,7 +52,7 @@ class MeshFactory:
         position: list[float],
     ) -> MeshData | None:
         curve = takeoff.curve
-        if curve >= 0 and len(position) >= 6:
+        if curve >= 0 and len(position) >= _CURVED_POSITION_LENGTH:
             return self._create_curved_linear_mesh(takeoff, condition, position)
         if takeoff.has_valid_position:
             return self._create_straight_linear_mesh(takeoff, condition, position)
@@ -122,7 +128,7 @@ class MeshFactory:
         condition,
         position: list[float],
     ) -> MeshData | None:
-        if len(position) < 6:
+        if len(position) < _CURVED_POSITION_LENGTH:
             return None
         x1, y1, x2, y2, cx, cy = position[:6]
         height = max(condition.height or 1, 1)
@@ -175,7 +181,7 @@ class MeshFactory:
         holes: list[list[tuple]] | None = None,
     ) -> MeshData | None:
         thickness = max(condition.thickness or 1, 1)
-        if len(position) < 6:
+        if len(position) < _MIN_POLYGON_COORDINATES:
             return None
         z_offset = condition.z_value or 0
         is_top = condition.is_top or False
@@ -189,7 +195,7 @@ class MeshFactory:
             for j in range(0, len(position), 2)
             if j + 1 < len(position)
         ]
-        if len(vertices) < 3:
+        if len(vertices) < _MIN_POLYGON_VERTICES:
             return None
         return self.mesh_generator.generate_area_mesh(
             vertices,
@@ -207,7 +213,7 @@ class MeshFactory:
         condition: Condition,
         position: list[float],
     ) -> MeshData | None:
-        if len(position) < 2:
+        if len(position) < _POINT_COORDINATE_COUNT:
             return None
         x, y = position[:2]
         shape_id, width, depth = resolve_point_takeoff_shape(condition)

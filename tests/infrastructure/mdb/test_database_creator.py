@@ -1,15 +1,46 @@
+import datetime
 import json
 import logging
+import os
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
+import pyodbc
+
 from ost_visualizer.infrastructure.mdb import database_creator
 from ost_visualizer.infrastructure.mdb.schema_contract import DEFAULT_LAYER_ROWS
 from tests.helpers import skips
+from tests.paths import REPO_ROOT
+
+_SYSTEM_ROOT_VARIABLE = "SystemRoot"
+
+
+class SystemExecutableTests(unittest.TestCase):
+    def test_a_system_program_is_named_by_its_full_path_in_the_system_folder(self):
+        self.assertEqual(
+            os.path.normcase(database_creator._system_executable("cscript.exe")),
+            os.path.normcase(
+                os.path.join(
+                    os.environ[_SYSTEM_ROOT_VARIABLE], "System32", "cscript.exe"
+                )
+            ),
+        )
+
+    def test_a_failed_system_folder_lookup_raises_instead_of_using_a_bare_name(self):
+        kernel32 = SimpleNamespace(GetSystemDirectoryW=Mock(return_value=0))
+        with (
+            patch.object(
+                database_creator.ctypes, "windll", SimpleNamespace(kernel32=kernel32)
+            ),
+            self.assertRaises(OSError),
+        ):
+            database_creator._system_executable("cscript.exe")
 
 
 class DatabaseCreatorPersistenceTests(unittest.TestCase):
@@ -567,7 +598,15 @@ class DatabaseCreatorSequenceTests(unittest.TestCase):
             with patch.object(database_creator.subprocess, "run", side_effect=run):
                 database_creator.DatabaseCreator()._create_blank_mdb(target)
         command, options, script = calls[0]
-        self.assertEqual(command[:2], ["cscript", "//NoLogo"])
+        self.assertEqual(
+            os.path.normcase(command[0]),
+            os.path.normcase(
+                os.path.join(
+                    os.environ[_SYSTEM_ROOT_VARIABLE], "System32", "cscript.exe"
+                )
+            ),
+        )
+        self.assertEqual(command[1], "//NoLogo")
         self.assertEqual(command[3], str(target))
         self.assertEqual(
             options,
@@ -1523,7 +1562,7 @@ class DatabaseCreatorInterruptTests(unittest.TestCase):
                 creator = self.StubBlankCreator(
                     logging.getLogger("creator.interrupt.other")
                 )
-                with patch.object(creator._logger, "exception"):
+                with patch.object(creator._logger, "error"):
                     try:
                         creator.create_database(db_path, "Other", progress)
                     except KeyboardInterrupt:
@@ -1560,9 +1599,6 @@ class DatabaseCreatorRealAccessInterruptTests(unittest.TestCase):
 
     @skips.requires_access
     def test_interrupted_creations_remove_the_file_and_release_its_locks(self):
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.test_database_creator import "
@@ -1614,7 +1650,7 @@ class DatabaseCreatorCreationRaceTests(unittest.TestCase):
                 patch.object(
                     creator, "_create_schema", side_effect=schema_side_effect
                 ) as schema,
-                patch.object(creator._logger, "exception") as logged,
+                patch.object(creator._logger, "error") as logged,
             ):
                 outcome = creator.create_database(db_path, "Race", events.append)
             existing = db_path.read_bytes() if db_path.exists() else None
@@ -1665,12 +1701,13 @@ class DatabaseCreatorCreationRaceTests(unittest.TestCase):
             with (
                 patch.object(database_creator.subprocess, "run", side_effect=run),
                 patch.object(creator, "_create_schema") as schema,
-                patch.object(creator._logger, "exception") as logged,
+                patch.object(creator._logger, "error") as logged,
             ):
                 self.assertIs(creator.create_database(db_path, "None"), False)
             schema.assert_not_called()
             self.assertFalse(db_path.exists())
         logged.assert_called_once()
+        self.assertIs(logged.call_args.kwargs["exc_info"], True)
         self.assertEqual(
             str(logged.call_args.args[2]),
             "VBScript completed but MDB file was not created",
@@ -1771,10 +1808,6 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
 
     @classmethod
     def _concurrent_creations_keep_the_winner(cls, rounds):
-        import sys
-        import time
-
-        from tests.paths import REPO_ROOT
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             for index in range(rounds):
@@ -1824,9 +1857,6 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
 
     @skips.requires_access
     def _run_in_child(self, call, timeout):
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.test_database_creator import "
@@ -1858,9 +1888,6 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
 
     @staticmethod
     def _created_database_holds_exactly_the_seed_rows():
-        import datetime
-
-        import pyodbc
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             db_path = Path(folder) / "seeded.mdb"
@@ -2002,9 +2029,6 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
 
     @skips.requires_access
     def test_a_created_database_stores_exactly_the_documented_seed_rows(self):
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.test_database_creator import "
@@ -2649,7 +2673,6 @@ class DatabaseCreatorRealAccessClientTaskTests(unittest.TestCase):
 
     @classmethod
     def _create_and_read_many(cls):
-        import pyodbc
 
         driver = "DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};DBQ="
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -2668,9 +2691,6 @@ class DatabaseCreatorRealAccessClientTaskTests(unittest.TestCase):
 
     @skips.requires_access
     def test_many_creations_in_one_process_never_exhaust_client_tasks(self):
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.test_database_creator import "

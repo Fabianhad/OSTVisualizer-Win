@@ -56,6 +56,12 @@ from .annotation_renderer import (
     create_cloud_path_points,
 )
 
+_MIN_DIMENSION_LENGTH = 1e-9
+_MAX_UPRIGHT_TEXT_ANGLE = 90.0
+_TEXT_ALIGN_RIGHT = 2
+_MIN_LINE_POINTS = 2
+
+
 AnnotationItemResult = tuple[QGraphicsItem, HotlinkDto | None]
 AnnotationItemsResult = tuple[
     "list[AnnotationItemResult]", "dict[str, list[QGraphicsItem]]"
@@ -130,7 +136,7 @@ def update_dimension_text_item(
     dx = x2 - x1
     dy = y2 - y1
     length = math.hypot(dx, dy)
-    if length <= 1e-9:
+    if length <= _MIN_DIMENSION_LENGTH:
         return False
     font_size = float(dimension.get("font_size") or 10.0)
     scaled_font_size = max(
@@ -150,7 +156,7 @@ def update_dimension_text_item(
     center_x = (x1 + x2) / 2.0 - nx * offset
     center_y = (y1 + y2) / 2.0 - ny * offset
     angle = math.degrees(math.atan2(dy, dx))
-    if angle > 90.0 or angle < -90.0:
+    if angle > _MAX_UPRIGHT_TEXT_ANGLE or angle < -_MAX_UPRIGHT_TEXT_ANGLE:
         angle += 180.0
     text_item.setPlainText(label)
     text_item.document().setDocumentMargin(0.0)
@@ -284,7 +290,7 @@ class AnnotationItemRenderer:
         text_align = text_info.get("text_align", 0)
         if text_align == 1:
             option.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        elif text_align == 2:
+        elif text_align == _TEXT_ALIGN_RIGHT:
             option.setAlignment(Qt.AlignmentFlag.AlignRight)
         else:
             option.setAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -305,7 +311,7 @@ class AnnotationItemRenderer:
         color: str,
         width: float,
     ) -> list[AnnotationItemResult]:
-        if len(points) < 2:
+        if len(points) < _MIN_LINE_POINTS:
             return []
         path = QPainterPath()
         if anno_type == ANNOTATION_TYPE_CLOUD:

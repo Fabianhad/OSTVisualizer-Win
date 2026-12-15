@@ -457,8 +457,11 @@ class TestMeshViewLifecycle(unittest.TestCase):
                             if action.text() == "Assign to Current Area"
                         )
 
+                def globalPos():
+                    return QtCore.QPoint()
+
                 event = SimpleNamespace(
-                    globalPos=lambda: QtCore.QPoint(),
+                    globalPos=globalPos,
                     accept=lambda: None,
                 )
                 with patch(
@@ -501,8 +504,11 @@ class TestMeshViewLifecycle(unittest.TestCase):
                     if action.text() == "Assign to Current Area"
                 )
 
+        def globalPos():
+            return QtCore.QPoint()
+
         event = SimpleNamespace(
-            globalPos=lambda: QtCore.QPoint(),
+            globalPos=globalPos,
             accept=lambda: None,
         )
         with patch(

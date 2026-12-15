@@ -2,6 +2,7 @@ import unittest
 
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.page_selection_service import PageSelectionService
 
 
@@ -90,7 +91,6 @@ class PageSelectionAnnotationIdentityTests(unittest.TestCase):
 
 class PageSelectionQueryTests(unittest.TestCase):
     def setUp(self):
-        from ost_visualizer.domain.entities.takeoff import Takeoff
 
         self.t1 = Takeoff(uid="t1", condition_uid="c", page_uid="p1")
         self.t2 = Takeoff(uid="t2", condition_uid="c", page_uid="p1")

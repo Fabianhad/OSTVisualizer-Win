@@ -15,8 +15,7 @@ Source ``assets/models/tower_crane.source.glb``; kit
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from tools.tower_crane_kit import (
     CONCRETE_COLOUR,
@@ -45,6 +44,15 @@ from tools.tower_crane_kit import (
     split_along,
     texture_colours,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+_BRACE_MIN_Y_SPAN = 0.9
+_BRACE_MAX_Z_SPAN = 0.06
+_SIDE_BRACE_COUNT = 2
+
 
 MODEL_ID = "classic"
 LABEL = "Classic"
@@ -211,9 +219,13 @@ def flip_side_braces(triangles: Sequence[Triangle]) -> list[Triangle]:
     braces = []
     for piece in components(triangles):
         spans = [extent(piece, k)[1] - extent(piece, k)[0] for k in range(3)]
-        if spans[0] > 1.0 and spans[1] > 0.9 and spans[2] < 0.06:
+        if (
+            spans[0] > 1.0
+            and spans[1] > _BRACE_MIN_Y_SPAN
+            and spans[2] < _BRACE_MAX_Z_SPAN
+        ):
             braces.append(piece)
-    if len(braces) != 2:
+    if len(braces) != _SIDE_BRACE_COUNT:
         raise ValueError(
             f"expected two side braces in the jib tip, found {len(braces)}"
         )

@@ -1,17 +1,13 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Signal
 from shiboken6 import isValid
 
 from ...application.utils.quantity_display import format_quantity_with_uom
-from ...domain.entities.cdn_type import CdnType
-from ...domain.entities.condition import Condition
-from ...domain.entities.condition_folder import BidConditionFolder
-from ...domain.entities.layer import BidLayer
 from ...shared.texts import (
     CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED,
     CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS_PROJECT,
@@ -60,6 +56,14 @@ from ..utils.condition_tree_style import (
 from ..utils.messagebox import show_warning
 from ..utils.qt_lifecycle import exec_transient_menu
 from ..utils.theme import get_app_disabled_text_color
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    from ...domain.entities.cdn_type import CdnType
+    from ...domain.entities.condition import Condition
+    from ...domain.entities.condition_folder import BidConditionFolder
+    from ...domain.entities.layer import BidLayer
 
 _ITEM_ROLE = QtCore.Qt.ItemDataRole.UserRole
 _SORT_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1

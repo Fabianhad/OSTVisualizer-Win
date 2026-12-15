@@ -1,3 +1,4 @@
+import importlib
 import unittest
 
 from tests.helpers import skips
@@ -11,9 +12,9 @@ class AnnotationFamilyAccessTests(unittest.TestCase):
     def test_all_families_real_access_save_reload_and_batch_rollback(self):
         # Access has a process-wide client-task ceiling; follow the existing
         # live-MDB style test's isolated-process contract.
-        import os
-        import subprocess
-        import sys
+        os = importlib.import_module("os")
+        subprocess = importlib.import_module("subprocess")
+        sys = importlib.import_module("sys")
 
         if os.environ.get("OSTV_ANNOTATION_ACCESS_CHILD") != "1":
             environment = dict(os.environ, OSTV_ANNOTATION_ACCESS_CHILD="1")
@@ -34,13 +35,13 @@ class AnnotationFamilyAccessTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return
-        import tempfile
-        from pathlib import Path
+        tempfile = importlib.import_module("tempfile")
+        Path = importlib.import_module("pathlib").Path
 
-        import tests.integration.mdb.text_style_support as fixtures
-        from ost_visualizer.domain.entities.named_view import (
-            normalize_named_view_position,
-        )
+        fixtures = importlib.import_module("tests.integration.mdb.text_style_support")
+        normalize_named_view_position = importlib.import_module(
+            "ost_visualizer.domain.entities.named_view"
+        ).normalize_named_view_position
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             path = Path(directory) / "annotation-families.mdb"

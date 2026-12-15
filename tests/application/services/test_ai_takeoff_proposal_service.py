@@ -1,10 +1,13 @@
 import dataclasses
 import itertools
 import math
+import random
 import re
+import time
 import types
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import ClassVar
 from unittest import mock
 
@@ -54,9 +57,21 @@ from ost_visualizer.domain.entities.database_descriptor import (
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.services import ai_planar_regions as planar_module
-from ost_visualizer.domain.services.ai_dashed_outline import DashedAnalysisTimeout
-from ost_visualizer.domain.services.ai_linework import LineSegment
+from ost_visualizer.domain.services.ai_dashed_outline import (
+    DashedAnalysisTimeout,
+    DashedBoundary,
+)
+from ost_visualizer.domain.services.ai_linework import (
+    KIND_DASHED,
+    KIND_SYMBOL,
+    KIND_THIN,
+    KIND_WALL,
+    LineSegment,
+    SegmentGrid,
+)
 from ost_visualizer.domain.services.ai_planar_regions import (
+    PlanarRegion,
+    RegionGap,
     RegionSearchTimeout,
     RegionTooComplex,
 )
@@ -88,6 +103,13 @@ from tests.application.services.test_ai_takeoff_read_service import (
 )
 from tests.helpers import ai_mat_outline as mat, skips
 from tests.helpers.ai_wall_width_page import THIN_WIDTH, WALL_WIDTH, wall_width_page
+
+_EXPECTED_GAP_COUNT = 2
+_LATE_TIMEOUT_CALL = 2
+_AXIS_EPSILON = 1e-6
+_MATCHING_RADIUS = 20.0
+_DEADLINE_ARG_INDEX = 4
+
 
 PRESETS = [
     (0.125, 12.0, '1/8" = 1\' 0"'),
@@ -142,7 +164,6 @@ class ProposalTestCase(ServiceTestCase):
 
 class RegionHelperTests(unittest.TestCase):
     def test_an_opening_end_continues_a_wall_within_fifteen_degrees(self):
-        from ost_visualizer.domain.services.ai_linework import SegmentGrid
 
         wall = SegmentGrid([(0.0, 0.0, 10.0, 0.0)])
         end = (10.0, 0.0)
@@ -164,7 +185,6 @@ class RegionHelperTests(unittest.TestCase):
         self.assertFalse(continues(end, end, wall))
 
     def test_an_opening_end_continues_a_diagonal_wall_only_along_its_direction(self):
-        from ost_visualizer.domain.services.ai_linework import SegmentGrid
 
         wall = SegmentGrid([(0.0, 0.0, 10.0, 10.0)])
         continues = module._continues_a_line
@@ -175,7 +195,6 @@ class RegionHelperTests(unittest.TestCase):
         self.assertTrue(continues((0.0, 0.0), (-5.0, -5.0), wall))
 
     def test_an_opening_end_must_touch_the_wall_it_continues(self):
-        from ost_visualizer.domain.services.ai_linework import SegmentGrid
 
         wall = SegmentGrid([(0.0, 0.0, 10.0, 0.0)])
         continues = module._continues_a_line
@@ -193,7 +212,6 @@ class RegionHelperTests(unittest.TestCase):
     def test_snapping_prefers_the_end_nearest_the_seed_then_the_one_nearest_the_point(
         self,
     ):
-        from ost_visualizer.domain.services.ai_linework import SegmentGrid
 
         snap = module._snap_to_linework
         grid = SegmentGrid([(0.0, 0.0, 4.0, 0.0), (0.0, 1.0, 4.0, 1.0)])
@@ -208,7 +226,6 @@ class RegionHelperTests(unittest.TestCase):
         self.assertIsNone(snap((0.0, 0.0), SegmentGrid([]), 1.0, (0.0, 0.0)))
 
     def test_a_line_touches_a_box_unless_it_lies_wholly_outside_one_side(self):
-        from types import SimpleNamespace
 
         def line(x1, y1, x2, y2):
             return SimpleNamespace(x1=x1, y1=y1, x2=x2, y2=y2)
@@ -228,7 +245,6 @@ class RegionHelperTests(unittest.TestCase):
         self.assertFalse(touches(line(15, 40.1, 15, 60), box))
 
     def filter_lines(self, specs, pieces=frozenset(), **filter_options):
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         lines, kinds = [], []
         for index, (kind, extra) in enumerate(specs):
@@ -259,12 +275,6 @@ class RegionHelperTests(unittest.TestCase):
         )
 
     def test_linework_is_filtered_in_the_documented_order_and_counted(self):
-        from ost_visualizer.domain.services.ai_linework import (
-            KIND_DASHED,
-            KIND_SYMBOL,
-            KIND_THIN,
-            KIND_WALL,
-        )
 
         specs = [
             (KIND_SYMBOL, {}),
@@ -291,7 +301,6 @@ class RegionHelperTests(unittest.TestCase):
     def test_nothing_is_dropped_without_filters_and_unstroked_fills_ignore_the_width(
         self,
     ):
-        from ost_visualizer.domain.services.ai_linework import KIND_THIN, KIND_WALL
 
         specs = [
             (KIND_WALL, {"width": 0.1}),
@@ -310,7 +319,6 @@ class RegionHelperTests(unittest.TestCase):
         self.assertEqual(len(kept), 1)
 
     def test_a_suggested_minimum_width_never_drops_dashed_pieces(self):
-        from ost_visualizer.domain.services.ai_linework import KIND_DASHED
 
         specs = [(KIND_DASHED, {"width": 0.1, "dash": (3.0, 3.0)})]
         kept, excluded, _boxes = self.filter_lines(specs, min_width=1.0)
@@ -321,12 +329,6 @@ class RegionHelperTests(unittest.TestCase):
         self.assertEqual((len(kept), excluded["thin"]), (1, 0))
 
     def test_boundary_kinds_keep_only_the_chosen_kinds_and_count_the_rest_as_kind(self):
-        from ost_visualizer.domain.services.ai_linework import (
-            KIND_DASHED,
-            KIND_SYMBOL,
-            KIND_THIN,
-            KIND_WALL,
-        )
 
         specs = [
             (KIND_WALL, {"width": 2.0}),
@@ -350,12 +352,6 @@ class RegionHelperTests(unittest.TestCase):
         self.assertEqual(len(boxes), 1)
 
     def test_dashed_pieces_follow_the_boundary_kinds_and_the_skipped_analysis(self):
-        from ost_visualizer.domain.services.ai_linework import (
-            KIND_DASHED,
-            KIND_THIN,
-            KIND_WALL,
-            LineSegment,
-        )
 
         lines = [
             LineSegment(0.0, 0.0, 1.0, 0.0, width=0.1),
@@ -380,8 +376,6 @@ class RegionHelperTests(unittest.TestCase):
         self.assertEqual((kept, excluded["kind"]), ([], 2))
 
     def test_a_colored_boundary_keeps_only_bridges_between_kept_pieces(self):
-        from ost_visualizer.domain.services.ai_dashed_outline import DashedBoundary
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         lines = [
             LineSegment(0.0, 0.0, 1.0, 0.0, color="#111111"),
@@ -400,7 +394,6 @@ class RegionHelperTests(unittest.TestCase):
     def test_a_dashed_outline_is_ignored_only_when_it_matches_within_half_a_percent(
         self,
     ):
-        from types import SimpleNamespace
 
         def square(side):
             return [(0.0, 0.0), (side, 0.0), (side, side), (0.0, side)]
@@ -414,8 +407,6 @@ class RegionHelperTests(unittest.TestCase):
         self.assertAlmostEqual(ignored(outline, square(90.0), 2.0), 10000.0 * 4 / 144.0)
 
     def test_a_dashed_outline_is_found_around_the_seed_only(self):
-        from ost_visualizer.domain.services.ai_dashed_outline import DashedBoundary
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         sides = (
             (0.0, 0.0, 40.0, 0.0),
@@ -436,7 +427,6 @@ class RegionHelperTests(unittest.TestCase):
 class GapMatchingTests(unittest.TestCase):
     @staticmethod
     def gap(p1, p2):
-        from ost_visualizer.domain.services.ai_planar_regions import RegionGap
 
         return RegionGap(p1, p2, math.dist(p1, p2))
 
@@ -464,7 +454,6 @@ class GapMatchingTests(unittest.TestCase):
         self.assertEqual(module._gap_key(forward), module._gap_key(backward))
 
     def test_the_area_beyond_a_gap_sums_the_regions_joined_by_shared_gaps(self):
-        from ost_visualizer.domain.services.ai_planar_regions import PlanarRegion
 
         def region(area, *gaps):
             return PlanarRegion([], (), area, tuple(gaps))
@@ -2176,7 +2165,9 @@ class FindRegionFilterTests(ProposalTestCase):
         self.assertAlmostEqual(region["area_sf"], 300 * 200 * K * K / 144.0, places=3)
         self.assertEqual(len(region["gaps"]), 1)
         listed = self.find(max_gap_in=40.0)["data"]["regions"]
-        self.assertTrue(any(len(item["gaps"]) == 2 for item in listed))
+        self.assertTrue(
+            any(len(item["gaps"]) == _EXPECTED_GAP_COUNT for item in listed)
+        )
 
     def test_global_gap_closing_is_the_fallback_when_no_opening_is_found(self):
         self.pdf.segments = _door_room() + self.dimension_line()
@@ -2301,7 +2292,6 @@ class FindRegionFilterTests(ProposalTestCase):
         self.assertEqual(self.find(min_width=1.0)["data"]["regions"], [])
 
     def stipple_page(self, clusters, per_cluster):
-        import random
 
         rng = random.Random(7)
         page = _styled_rect(100, 100, 500, 500)
@@ -2328,7 +2318,6 @@ class FindRegionFilterTests(ProposalTestCase):
         self.assertEqual(self.find()["data"]["dashed_analysis"], "not_run")
 
     def test_a_slow_dashed_analysis_stops_at_its_time_budget(self):
-        import time
 
         self.pdf.segments = self.stipple_page(4, 2500)
         with mock.patch.object(module, "DASHED_ANALYSIS_BUDGET_S", 0.5):
@@ -2738,7 +2727,7 @@ def _diagonal_edges(polygon):
     return [
         (a, b)
         for a, b in zip(points, points[1:] + points[:1], strict=False)
-        if abs(a[0] - b[0]) > 1e-6 and abs(a[1] - b[1]) > 1e-6
+        if abs(a[0] - b[0]) > _AXIS_EPSILON and abs(a[1] - b[1]) > _AXIS_EPSILON
     ]
 
 
@@ -2946,7 +2935,7 @@ class DashedBoundaryTests(ProposalTestCase):
             self.assertAlmostEqual(region["area_sf"], _sf(square), delta=1e-3)
             found[radius] = region["dashed_outline"]
             share = (square - mat.outline_area(outline, radius)) / square
-            self.assertEqual(share > DASHED_MATCH_SHARE, radius == 20.0)
+            self.assertEqual(share > DASHED_MATCH_SHARE, radius == _MATCHING_RADIUS)
         self.assertIsNone(found[10.0])
         expected = _sf(mat.outline_area(outline, 20.0))
         self.assertAlmostEqual(found[20.0]["area_sf"], expected, delta=expected * 0.005)
@@ -3019,7 +3008,9 @@ class LeakGuardTests(ProposalTestCase):
         real_split = planar_module._split_segments
 
         def split(*args, **kwargs):
-            deadlines.append(args[4] if len(args) > 4 else kwargs.get("deadline"))
+            deadlines.append(
+                args[4] if len(args) > _DEADLINE_ARG_INDEX else kwargs.get("deadline")
+            )
             return real_split(*args, **kwargs)
 
         with mock.patch.object(planar_module, "_split_segments", split):
@@ -4615,7 +4606,6 @@ class OpeningGeometryTests(unittest.TestCase):
         # sin(15 degrees) is not exactly representable, so a drawing cannot hit the
         # limit to the last bit; with the limit at 90 degrees the sine is exactly 1
         # and a perpendicular other end sits exactly on it ("within" is inclusive).
-        from ost_visualizer.domain.services.ai_linework import SegmentGrid
 
         wall = SegmentGrid([(0.0, 0.0, 10.0, 0.0)])
         self.assertIs(module._continues_a_line((10.0, 0.0), (10.0, 7.0), wall), False)
@@ -4627,7 +4617,6 @@ class OpeningGeometryTests(unittest.TestCase):
     def test_a_line_continues_through_a_point_only_when_the_other_end_is_within_fifteen_degrees(
         self,
     ):
-        from ost_visualizer.domain.services.ai_linework import SegmentGrid
 
         wall = SegmentGrid([(0.0, 0.0, 10.0, 0.0)])
         self.assertIs(module._continues_a_line((10.0, 0.0), (15.0, 0.0), wall), True)
@@ -4643,7 +4632,6 @@ class OpeningGeometryTests(unittest.TestCase):
     @staticmethod
     def padded_grid(extra):
         """101+ segments over a 1100 x 1100 sheet: 11 grid cells of 100 per side."""
-        from ost_visualizer.domain.services.ai_linework import SegmentGrid
 
         fillers = [
             (i * 11.0, i * 11.0, i * 11.0 + 1.0, i * 11.0 + 1.0) for i in range(100)
@@ -4674,7 +4662,6 @@ class OpeningGeometryTests(unittest.TestCase):
     def test_a_point_snaps_to_the_nearest_line_end_in_reach_preferring_the_one_closest_to_the_seed(
         self,
     ):
-        from ost_visualizer.domain.services.ai_linework import SegmentGrid
 
         grid = SegmentGrid([(0.0, 0.0, 10.0, 0.0)])
         self.assertEqual(
@@ -4963,7 +4950,6 @@ class WaveSevenTieBoundaryTests(ProposalTestCase):
         # 0.5 pt is the snap tolerance, and "within reach" is inclusive: a point 0.5
         # above the end of the wall, with the other end straight ahead of it, is on
         # the wall's line; 0.5000001 is not.
-        from ost_visualizer.domain.services.ai_linework import SegmentGrid
 
         wall = SegmentGrid([(0.0, 0.0, 10.0, 0.0)])
         self.assertIs(module._continues_a_line((10.0, 0.5), (15.0, 0.5), wall), True)
@@ -5148,7 +5134,7 @@ class WaveSevenFindRegionsTests(ProposalTestCase):
 
         def outline(*args, **kwargs):
             calls.append(1)
-            if len(calls) == 2:
+            if len(calls) == _LATE_TIMEOUT_CALL:
                 raise DashedAnalysisTimeout("late")
             return real(*args, **kwargs)
 
@@ -5285,7 +5271,6 @@ class WaveSevenArgumentAndWordingTests(ProposalTestCase):
         self.assertTrue(region["leak_risk"])
 
     def test_an_ignored_dashed_outline_is_measured_against_a_clockwise_ring_too(self):
-        from types import SimpleNamespace
 
         outline = SimpleNamespace(
             outer=[(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]
@@ -5301,8 +5286,6 @@ class WaveSevenArgumentAndWordingTests(ProposalTestCase):
         )
 
     def test_a_colored_boundary_drops_a_bridge_when_only_its_second_end_is_kept(self):
-        from ost_visualizer.domain.services.ai_dashed_outline import DashedBoundary
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         lines = [
             LineSegment(0.0, 0.0, 1.0, 0.0, color="#111111"),
@@ -5569,7 +5552,7 @@ class WaveSevenLeakAndWordingTests(ProposalTestCase):
 
         def outline(*args, **kwargs):
             calls.append(1)
-            if len(calls) == 2:
+            if len(calls) == _LATE_TIMEOUT_CALL:
                 raise DashedAnalysisTimeout("late")
             return real(*args, **kwargs)
 
@@ -5755,7 +5738,6 @@ class WaveSevenRoundTwoTests(ProposalTestCase):
                 self.assertEqual(choice.closures_status, "complete")
 
     def test_a_line_touches_a_box_whichever_way_it_is_drawn_on_all_four_sides(self):
-        from types import SimpleNamespace
 
         box = (10.0, 20.0, 30.0, 40.0)
         touching = (
@@ -5867,7 +5849,6 @@ class WaveSevenRoundTwoTests(ProposalTestCase):
         self.assertEqual(data["scale"]["sf1_sf2"], [1.0, 7200.0])
 
     def test_a_line_end_14_5_degrees_off_the_wall_still_continues_it(self):
-        from ost_visualizer.domain.services.ai_linework import SegmentGrid
 
         wall = SegmentGrid([(0.0, 0.0, 10.0, 0.0)])
         end = (10.0, 0.0)
@@ -5971,7 +5952,9 @@ class WaveSevenRoundTwoListingTests(ProposalTestCase):
                 self.assertAlmostEqual(gap["length_in"], bridges[key], places=6)
                 seen.add(key)
         self.assertEqual(seen, set(bridges))
-        self.assertTrue(any(len(region["gaps"]) == 2 for region in listed))
+        self.assertTrue(
+            any(len(region["gaps"]) == _EXPECTED_GAP_COUNT for region in listed)
+        )
 
     dimension_line = FindRegionFilterTests.dimension_line
 

@@ -83,6 +83,11 @@ from ost_visualizer.infrastructure.sql.schema_validator import (
     SqlSchemaValidator,
 )
 
+from .console import echo
+
+_SUPPORTED_SQL_SERVER_MAJOR_VERSION = 17
+
+
 APPLICATION_VERSION = "container-server"
 CONTAINER_DEPLOYMENT_KIND = "container"
 RESTORE_DATABASE_NAME = re.compile(
@@ -459,7 +464,7 @@ def validate_environment(
             server_row = cursor.fetchone()
         finally:
             cursor.close()
-    if int(server_row[2]) != 17:
+    if int(server_row[2]) != _SUPPORTED_SQL_SERVER_MAJOR_VERSION:
         raise RuntimeError(
             "This deployment requires supported SQL Server 2025 (major version 17)."
         )
@@ -552,7 +557,7 @@ def validate_tls_connectivity(config: DeploymentConfig) -> dict[str, object]:
             row = cursor.fetchone()
         finally:
             cursor.close()
-    if int(row[1]) != 17:
+    if int(row[1]) != _SUPPORTED_SQL_SERVER_MAJOR_VERSION:
         raise RuntimeError(
             "This deployment requires supported SQL Server 2025 (major version 17)."
         )
@@ -605,6 +610,23 @@ def _validate_permission_inventory(value: dict[str, object]) -> None:
         raise RuntimeError("The application database-role membership is not canonical.")
     if tuple(value["elevated"]) != (0, 0, 0, 0):
         raise RuntimeError("The application login has forbidden elevated permissions.")
+
+
+def _require_database_absent(connection, database: str, message: str) -> None:
+    if scalar(connection, "SELECT DB_ID(?)", database) is not None:
+        raise RuntimeError(message)
+
+
+def _require_canonical(report, prefix: str) -> None:
+    if not report.is_valid:
+        raise RuntimeError(prefix + report.user_message)
+
+
+def _require_matching_fingerprint(actual: object, expected: object) -> None:
+    if actual != expected:
+        raise RuntimeError(
+            "The restored database fingerprint does not match the native source."
+        )
 
 
 def _require_owned_server(
@@ -751,10 +773,11 @@ def restore_verify(config: DeploymentConfig, path: Path) -> dict[str, object]:
             admin_master, database="master", app="OSTV SQL Restore Verification"
         ) as connection:
             _require_owned_server(connection, admin, config)
-            if scalar(connection, "SELECT DB_ID(?)", target) is not None:
-                raise RuntimeError(
-                    "The unique restore-validation database already exists."
-                )
+            _require_database_absent(
+                connection,
+                target,
+                "The unique restore-validation database already exists.",
+            )
             try:
                 _restore_database_files(
                     connection, sql_path, target, data_path, log_path
@@ -778,11 +801,9 @@ def restore_verify(config: DeploymentConfig, path: Path) -> dict[str, object]:
             _location(admin, target), admin.password
         )
         report = SqlSchemaValidator(SQL_SCHEMA_V1.core_schema).validate(inventory)
-        if not report.is_valid:
-            raise RuntimeError(
-                "The restored validation database is not canonical: "
-                + report.user_message
-            )
+        _require_canonical(
+            report, "The restored validation database is not canonical: "
+        )
         result = {
             "restore_verified": True,
             "restore_schema_valid": True,
@@ -1129,14 +1150,16 @@ def restore_migration(
             admin_master, database="master", app="OSTV Container Migration"
         ) as connection:
             _require_owned_server(connection, admin, config)
-            if scalar(connection, "SELECT DB_ID(?)", config.database) is not None:
-                raise RuntimeError(
-                    "The migration target database already exists; refusing overwrite."
-                )
-            if scalar(connection, "SELECT DB_ID(?)", staging) is not None:
-                raise RuntimeError(
-                    "The unique migration staging database already exists."
-                )
+            _require_database_absent(
+                connection,
+                config.database,
+                "The migration target database already exists; refusing overwrite.",
+            )
+            _require_database_absent(
+                connection,
+                staging,
+                "The unique migration staging database already exists.",
+            )
             client_login_existed = (
                 scalar(
                     connection,
@@ -1169,20 +1192,15 @@ def restore_migration(
                 database_marker(connection), source_marker, "source database"
             )
             actual_fingerprint = _fingerprint_connection(config.database, connection)
-            if actual_fingerprint != expected_fingerprint:
-                raise RuntimeError(
-                    "The restored database fingerprint does not match the native source."
-                )
+            _require_matching_fingerprint(actual_fingerprint, expected_fingerprint)
             _adopt_restored_database_identity(connection)
             inventory = SqlSchemaInspector().inspect(
                 _location(admin, staging), admin.password
             )
             report = SqlSchemaValidator(SQL_SCHEMA_V1.core_schema).validate(inventory)
-            if not report.is_valid:
-                raise RuntimeError(
-                    "The adopted migration database is not canonical: "
-                    + report.user_message
-                )
+            _require_canonical(
+                report, "The adopted migration database is not canonical: "
+            )
             cursor = connection.cursor()
             try:
                 set_extended_property(cursor, DATABASE_PROPERTY, admin.ownership_marker)
@@ -1192,10 +1210,11 @@ def restore_migration(
             admin_master, database="master", app="OSTV Migration Adoption"
         ) as connection:
             _require_owned_server(connection, admin, config)
-            if scalar(connection, "SELECT DB_ID(?)", config.database) is not None:
-                raise RuntimeError(
-                    "The migration target appeared during validation; refusing overwrite."
-                )
+            _require_database_absent(
+                connection,
+                config.database,
+                "The migration target appeared during validation; refusing overwrite.",
+            )
             cursor = connection.cursor()
             try:
                 cursor.execute(
@@ -1589,9 +1608,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             result = lifecycle_test(config)
     except Exception as exc:
-        print(_redacted_error(exc), file=sys.stderr)
+        echo(_redacted_error(exc), file=sys.stderr)
         return 1
-    print(json.dumps(result, indent=2, sort_keys=True))
+    echo(json.dumps(result, indent=2, sort_keys=True))
     return 0
 
 

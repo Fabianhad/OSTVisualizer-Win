@@ -41,6 +41,13 @@ from tests.integration.rendering.pdf_geometry_support import (
     _write_pdf as _pdf_geometry_support__write_pdf,
 )
 
+_QUARTER_TURN_DEGREES = 90
+_HALF_TURN_DEGREES = 180
+_THREE_QUARTER_TURN_DEGREES = 270
+_MAGENTA_CHANNEL_MIN = 150
+_MAGENTA_GREEN_MAX = 100
+
+
 # Sheet 00008 of bid 41 (A101D.pdf): an unrotated, unflipped 3024 x 2160 pt page at
 # 1/8" = 1'. Each rectangle is stored as four corners (x1 y1, x2 y2, x1 y2, x2 y1)
 # followed by its rotation, so nine values.
@@ -749,11 +756,11 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 x = width - x
             if flip_y:
                 y = height - y
-            if rotation == 90:
+            if rotation == _QUARTER_TURN_DEGREES:
                 x, y = y, width - x
-            elif rotation == 180:
+            elif rotation == _HALF_TURN_DEGREES:
                 x, y = width - x, height - y
-            elif rotation == 270:
+            elif rotation == _THREE_QUARTER_TURN_DEGREES:
                 x, y = height - y, x
             result.extend((x, output_height - y))
         return result
@@ -773,7 +780,11 @@ class NativePdfExportGeometryTests(unittest.TestCase):
         for y in range(image.height()):
             for x in range(image.width()):
                 color = image.pixelColor(x, y)
-                if color.red() > 150 and color.blue() > 150 and color.green() < 100:
+                if (
+                    color.red() > _MAGENTA_CHANNEL_MIN
+                    and color.blue() > _MAGENTA_CHANNEL_MIN
+                    and color.green() < _MAGENTA_GREEN_MAX
+                ):
                     points.append((x, y))
         if not points:
             raise AssertionError("Expected a visible magenta source annotation")

@@ -2,7 +2,13 @@ import math
 import unittest
 
 from PySide6 import QtCore
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtTest import QTest
 
+from ost_visualizer.presentation.components.plan_view.components.snap_index import GRID
+from ost_visualizer.presentation.utils.annotation_defaults import (
+    PLACEABLE_ANNOTATION_TYPES,
+)
 from tests.integration.annotations.family_support import (
     _PlanFixture as _family_support__PlanFixture,
 )
@@ -17,9 +23,6 @@ class DimensionLifecycleTests(_family_support__PlanFixture, unittest.TestCase):
             view.activate_annotation_placement("dimension")
             view._annotation_place_points = [(10.0, 10.0)]
             view._annotation_place_dragging = True
-            from ost_visualizer.presentation.components.plan_view.components.snap_index import (
-                GRID,
-            )
 
             view._placement_snap_from_scene = lambda _: (
                 10 + math.cos(0.3) / 64,
@@ -126,7 +129,6 @@ class BoxPlacementBoundaryTests(_family_support__PlanFixture, unittest.TestCase)
                     self.assertEqual(created, [(kind, position)] if expected else [])
 
     def test_polygon_box_release_accepts_minimum_fractional_box(self):
-        from PySide6.QtGui import QMouseEvent
 
         for kind in ("polygon", "cloud"):
             with self.subTest(kind=kind):
@@ -174,7 +176,6 @@ class BoxPlacementBoundaryTests(_family_support__PlanFixture, unittest.TestCase)
                 )
 
     def test_polygon_box_release_rejects_either_axis_below_minimum(self):
-        from PySide6.QtGui import QMouseEvent
 
         minimum = 1 / 25.4
         for kind in ("polygon", "cloud"):
@@ -215,11 +216,6 @@ class BoxPlacementBoundaryTests(_family_support__PlanFixture, unittest.TestCase)
 
 class AnnotationPlacementEventTests(_family_support__PlanFixture, unittest.TestCase):
     def test_real_qt_drag_preview_matches_release_for_linear_families(self):
-        from PySide6.QtTest import QTest
-
-        from ost_visualizer.presentation.components.plan_view.components.snap_index import (
-            GRID,
-        )
 
         for detached in (False, True):
             for kind in ("dimension", "line", "arrow"):
@@ -274,11 +270,6 @@ class AnnotationPlacementEventTests(_family_support__PlanFixture, unittest.TestC
                         )
 
     def test_escape_cancels_each_started_annotation_without_persistence(self):
-        from PySide6.QtTest import QTest
-
-        from ost_visualizer.presentation.utils.annotation_defaults import (
-            PLACEABLE_ANNOTATION_TYPES,
-        )
 
         # Positive control: without Escape the same gesture completes and emits,
         # so the empty result below is caused by the cancel, not by the harness.

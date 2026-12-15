@@ -3,6 +3,8 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..utils.condition_tree_style import apply_tree_indentation
 from .popup_frame import PopupFrame
 
+_POPUP_SIZE_DIMENSIONS = 2
+
 
 class TreePopupComboBoxBase(QtWidgets.QComboBox):
     popup_size_changed = QtCore.Signal()
@@ -105,7 +107,7 @@ class TreePopupComboBoxBase(QtWidgets.QComboBox):
         return self._model
 
     def set_popup_size(self, size: list[int]) -> None:
-        if self._popup is None or len(size) < 2:
+        if self._popup is None or len(size) < _POPUP_SIZE_DIMENSIONS:
             return
         width = max(self._POPUP_MIN_WIDTH, int(size[0]))
         height = max(self._POPUP_MIN_HEIGHT, int(size[1]))

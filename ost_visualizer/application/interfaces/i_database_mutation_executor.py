@@ -1,16 +1,18 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from typing import Protocol, TypeVar
+from typing import TYPE_CHECKING, Protocol, TypeVar
 
-from ..dtos.collaboration_dtos import (
-    ChangeOperation,
-    DatabaseMutationRequest,
-    DatabaseMutationResult,
-    PlanTakeoffOwnership,
-    ResourceRef,
-)
-from ..dtos.condition_takeoff_reassignment import ConditionTakeoffReassignment
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from ..dtos.collaboration_dtos import (
+        ChangeOperation,
+        DatabaseMutationRequest,
+        DatabaseMutationResult,
+        PlanTakeoffOwnership,
+        ResourceRef,
+    )
+    from ..dtos.condition_takeoff_reassignment import ConditionTakeoffReassignment
 
 T = TypeVar("T")
 

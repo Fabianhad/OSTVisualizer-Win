@@ -9,10 +9,10 @@ import random
 import threading
 import time
 import uuid
-from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ...domain.services.file_error_reasons import file_error_reason
@@ -124,21 +124,25 @@ from ..dtos.collaboration_resource_catalog import (
 from ..dtos.local_draft_dtos import LocalDraftState
 from ..dtos.remote_projection_dtos import RemoteProjectionBarrier
 from ..events.app_events import AppEvents
-from ..interfaces.i_collaboration_store import ICollaborationStore
 from ..interfaces.i_database_catalog import DatabaseCatalogError
-from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
-from ..interfaces.i_database_session_registry import IDatabaseSessionRegistry
-from ..interfaces.i_pending_sql_operation_repository import (
-    IPendingSqlOperationRepository,
-)
-from ..interfaces.i_remote_change_reader import IRemoteChangeReader
-from ..interfaces.i_thread_callback_bridge import IThreadCallbackBridge
 from ..utils.user_text import shared_user_text, user_error_message
-from .database_capability_service import DatabaseCapabilityService
-from .local_draft_registry import LocalDraftRegistry
-from .pending_mutation_registry import PendingMutationRegistry
-from .remote_change_reconciliation_service import RemoteChangeReconciliationService
 from .synchronization_conflict_publisher import publish_synchronization_conflict
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ..interfaces.i_collaboration_store import ICollaborationStore
+    from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
+    from ..interfaces.i_database_session_registry import IDatabaseSessionRegistry
+    from ..interfaces.i_pending_sql_operation_repository import (
+        IPendingSqlOperationRepository,
+    )
+    from ..interfaces.i_remote_change_reader import IRemoteChangeReader
+    from ..interfaces.i_thread_callback_bridge import IThreadCallbackBridge
+    from .database_capability_service import DatabaseCapabilityService
+    from .local_draft_registry import LocalDraftRegistry
+    from .pending_mutation_registry import PendingMutationRegistry
+    from .remote_change_reconciliation_service import RemoteChangeReconciliationService
 
 logger = logging.getLogger(__name__)
 CONTROLLED_RECOVERY_AUTOMATIC_RETRIES = 3
@@ -146,6 +150,13 @@ _LOCAL_DETACH_REASONS = frozenset({"closed", "unchecked", "connection-removed"})
 _DATABASE_DRAIN_GRACE_SECONDS = 5.0
 _MAX_QUEUED_MUTATIONS = 64
 _DEFAULT_POLLING_POLICY = CollaborationPollingPolicy()
+
+
+def _require_worker_stopped(thread: threading.Thread) -> None:
+    if thread.is_alive():
+        raise RuntimeError(
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_WORKER_DID_NOT
+        )
 
 
 def _os_error_message(error: OSError) -> str:
@@ -632,10 +643,7 @@ class SqlCollaborationCoordinator:
         try:
             if runtime.thread is not None:
                 runtime.thread.join(self._database_drain_timeout(runtime.database_id))
-                if runtime.thread.is_alive():
-                    raise RuntimeError(
-                        SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_WORKER_DID_NOT
-                    )
+                _require_worker_stopped(runtime.thread)
             cleanup_errors = tuple(runtime.cleanup_errors)
             payload = (
                 runtime.database_id,

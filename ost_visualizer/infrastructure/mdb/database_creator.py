@@ -1,4 +1,5 @@
 import contextlib
+import ctypes
 import logging
 import subprocess
 import tempfile
@@ -870,6 +871,15 @@ def get_reference_seed_data():
 
 
 _DEFAULT_LAYERS = DEFAULT_LAYER_ROWS
+_SYSTEM_DIRECTORY_BUFFER_LENGTH = 32767
+
+
+def _system_executable(file_name: str) -> str:
+    buffer = ctypes.create_unicode_buffer(_SYSTEM_DIRECTORY_BUFFER_LENGTH)
+    length = ctypes.windll.kernel32.GetSystemDirectoryW(buffer, len(buffer))
+    if length == 0:
+        raise ctypes.WinError()
+    return str(Path(buffer.value) / file_name)
 
 
 class _NotCreatedHere(Exception):
@@ -905,11 +915,12 @@ class DatabaseCreator:
             self._report_progress(
                 progress_callback, ACCESS_DATABASE_CREATOR_LABEL_FINALIZING_DATABASE
             )
-            return True
         except _NotCreatedHere:
             return False
         except Exception as exc:
-            self._logger.exception("Failed to create database %s: %s", db_path, exc)
+            self._logger.error(
+                "Failed to create database %s: %s", db_path, exc, exc_info=True
+            )
             if creation_started:
                 self._discard_partial_database(db_path)
             return False
@@ -917,6 +928,8 @@ class DatabaseCreator:
             if creation_started:
                 self._discard_partial_database(db_path)
             raise
+        else:
+            return True
 
     def _discard_partial_database(self, db_path: Path) -> None:
         if db_path.exists():
@@ -951,7 +964,12 @@ class DatabaseCreator:
                 vbs_path = Path(vbs_file.name)
                 vbs_file.write(vbs_script)
             result = subprocess.run(
-                ["cscript", "//NoLogo", str(vbs_path), str(db_path)],
+                [
+                    _system_executable("cscript.exe"),
+                    "//NoLogo",
+                    str(vbs_path),
+                    str(db_path),
+                ],
                 capture_output=True,
                 text=True,
                 timeout=15,

@@ -33,6 +33,7 @@ from ost_visualizer.infrastructure.sql.errors import SqlInfrastructureError
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.schema_inspector import SqlSchemaInspector
 from ost_visualizer.infrastructure.sql.schema_validator import SqlSchemaValidator
+from tools.console import echo
 
 SERVER_HOST = socket.gethostname()
 SERVER_PORT = 1433
@@ -235,7 +236,7 @@ def main() -> int:
         result = _prepare_teardown(secrets_path)
     else:
         result = _complete_teardown(secrets_path)
-    print(json.dumps(result, sort_keys=True))
+    echo(json.dumps(result, sort_keys=True))
     return 0
 
 

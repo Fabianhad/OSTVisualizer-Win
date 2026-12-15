@@ -1,4 +1,5 @@
 import dataclasses
+import importlib
 import inspect
 import logging
 import os
@@ -294,6 +295,23 @@ from tests.presentation.utils.dialog_lifecycle_support import (
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
+from ost_visualizer.application.services.base_write_service import BaseWriteService
+from ost_visualizer.application.services.project_write_service import (
+    ProjectWriteService,
+)
+from ost_visualizer.application.services.visualization_service import (
+    VisualizationService,
+)
+from ost_visualizer.domain.entities.named_view import build_named_view_from_annotation
+from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
+from ost_visualizer.presentation.handlers import condition_action_handler
+from ost_visualizer.presentation.handlers.cover_sheet_handler import CoverSheetHandler
+from tests.application.services.write_permission_support import (
+    _DatabaseCapability,
+    _EventBus,
+    _ProjectData,
+    _TransactionMonitor,
+)
 from tests.presentation.coordinators.ui_event_coordinator_support import (
     FakeMainWindow as CoordinatorFakeMainWindow,
     FakeMeshAccess as CoordinatorFakeMeshAccess,
@@ -310,6 +328,7 @@ from tests.presentation.coordinators.ui_event_coordinator_support import (
     FakeViewer as CoordinatorFakeViewer,
     FakeVisualization as CoordinatorFakeVisualization,
 )
+from tests.presentation.managers.permission_support import _License, _UiState
 
 DEFAULT_CHAOS_SEEDS = (101, 202, 303, 404, 505)
 DEFAULT_CHAOS_STEPS = 35
@@ -913,9 +932,13 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
     def test_rotate_takeoff_actions_dispatch_exact_left_and_right_quarter_turns(self):
         rotations = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+
+        def rotate_selected_takeoffs(degrees):
+            return rotations.append(degrees)
+
         coordinator.plan_view = SimpleNamespace(
             has_selected_takeoffs=True,
-            rotate_selected_takeoffs=lambda degrees: rotations.append(degrees),
+            rotate_selected_takeoffs=rotate_selected_takeoffs,
         )
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda feature: feature == Feature.EDIT_PLAN_ITEMS
@@ -927,9 +950,13 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
     def test_rotate_takeoff_actions_require_edit_access_and_a_selection(self):
         rotations = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+
+        def rotate_selected_takeoffs(degrees):
+            return rotations.append(degrees)
+
         coordinator.plan_view = SimpleNamespace(
             has_selected_takeoffs=True,
-            rotate_selected_takeoffs=lambda degrees: rotations.append(degrees),
+            rotate_selected_takeoffs=rotate_selected_takeoffs,
         )
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda _feature: False
@@ -1298,8 +1325,12 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             is_allowed=lambda _feature: True
         )
         hierarchy_entry = HierarchyFileEntry(file_path=bid_ref.file_path)
+
+        def call_get_page(uid):
+            return pages.get(uid)
+
         coordinator.project_data = SimpleNamespace(
-            get_page=lambda uid: pages.get(uid),
+            get_page=call_get_page,
             get_hierarchy=lambda: HierarchyData(loaded_files=[hierarchy_entry]),
         )
         coordinator.takeoff_sidebar = SimpleNamespace(
@@ -1308,7 +1339,9 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         coordinator._project_write_service = WriteService()
         coordinator._sql_collaboration = SqlCollaboration()
         coordinator._flush_deferred_for_file = lambda _database_id: True
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         def execute(dialog, _event_bus):
             self.assertEqual([page.uid for page in dialog.pages], ["page-1", "page-2"])
@@ -1449,7 +1482,9 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         )
         coordinator._prepare_for_modal_mutation_error = prepared.append
         coordinator.main_window = object()
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         with patch.object(ui_event_coordinator, "show_warning") as show_warning:
             coordinator._on_full_reconciliation_required("database", "gap")
@@ -1654,7 +1689,9 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
                 )
             },
         )()
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         with patch.object(
             ui_event_coordinator,
@@ -1690,7 +1727,9 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         coordinator._project_write_service = SimpleNamespace(
             save_condition_types_result=lambda _path, _changes: next(outcomes)
         )
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         with patch.object(ui_event_coordinator, "show_warning") as show_warning:
             clean = coordinator._save_master_condition_types("db.mdb", {})
@@ -2169,7 +2208,9 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             isVisible=lambda: True,
             reveal_deferred_page_visual=lambda: None,
         )
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         with patch.object(
             ui_event_coordinator,
@@ -2199,7 +2240,9 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             isVisible=lambda: True,
             reveal_deferred_page_visual=lambda: reveals.append(True),
         )
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         with patch.object(
             ui_event_coordinator,
@@ -2730,7 +2773,9 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         coordinator.main_window = object()
         coordinator._is_cleaning_up = False
         coordinator._prepare_for_modal_mutation_error = prepared.append
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         def outcome(status, message=""):
             return SimpleNamespace(
@@ -3155,8 +3200,12 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         current_bid = [original_bid]
         queued = {}
         pending_selections = []
+
+        def set_pending_selection(uid):
+            return pending_selections.append(uid)
+
         sidebar = SimpleNamespace(
-            set_pending_selection=lambda uid: pending_selections.append(uid),
+            set_pending_selection=set_pending_selection,
         )
 
         class WriteService:
@@ -3217,8 +3266,12 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         queued = {}
         pending_selections = []
         reloads = []
+
+        def set_pending_selection(uid):
+            return pending_selections.append(uid)
+
         sidebar = SimpleNamespace(
-            set_pending_selection=lambda uid: pending_selections.append(uid),
+            set_pending_selection=set_pending_selection,
         )
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda feature: feature == Feature.EDIT_PAGE_SETTINGS
@@ -4144,7 +4197,7 @@ class UIEventCoordinatorOnRemoteAreasChangedTests(
         )
         coordinator.project_data = SimpleNamespace(
             get_bid_area_snapshot=list,
-            get_area_uids_with_takeoff=lambda: set(),
+            get_area_uids_with_takeoff=set,
             get_selected_page_uids=lambda: ["page-1"],
         )
         coordinator._undo_service = None
@@ -4202,7 +4255,7 @@ class UIEventCoordinatorOnRemoteAreasChangedTests(
         )
         coordinator.project_data = SimpleNamespace(
             get_bid_area_snapshot=list,
-            get_area_uids_with_takeoff=lambda: set(),
+            get_area_uids_with_takeoff=set,
             get_selected_page_uids=lambda: ["page-1"],
         )
         coordinator._undo_service = None
@@ -5043,7 +5096,7 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
         coordinator._placement = FakePlacement()
         coordinator.project_data = SimpleNamespace(
             get_bid_layer_snapshot=list,
-            get_layer_uids_in_use=lambda: set(),
+            get_layer_uids_in_use=set,
             get_selected_page_uids=lambda: ["page-1"],
         )
         coordinator._deferred_persistence = SimpleNamespace(
@@ -5221,10 +5274,14 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
             get_selected_bid_ref=lambda: bid_ref,
             set_page_selection=lambda _pages: None,
         )
+
+        def select_pages(pages):
+            return list(pages)
+
         coordinator.project_data = SimpleNamespace(
             get_page=lambda uid: page if uid == "page-1" else None,
             get_all_pages=lambda: [page],
-            select_pages=lambda pages: list(pages),
+            select_pages=select_pages,
         )
         coordinator._deferred_persistence = SimpleNamespace(
             invalidate_page_visual_revisions=lambda *_args: None,
@@ -5278,13 +5335,17 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
             get_selected_bid_ref=lambda: bid_ref,
             set_page_selection=lambda _pages: None,
         )
+
+        def select_pages(pages):
+            return list(pages)
+
         coordinator.project_data = SimpleNamespace(
             get_page=lambda uid: page if uid == page.uid else None,
             get_all_pages=lambda: [page],
             get_selected_page_uids=lambda: [page.uid],
-            select_pages=lambda pages: list(pages),
+            select_pages=select_pages,
             has_takeoffs_for_pages=lambda _pages: True,
-            get_area_uids_with_takeoff=lambda: set(),
+            get_area_uids_with_takeoff=set,
         )
         coordinator._deferred_persistence = SimpleNamespace(
             invalidate_page_visual_revisions=lambda *_args: None,
@@ -5359,13 +5420,17 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
 
         ui_state.set_page_selection = set_page_selection
         coordinator.ui_state_manager = ui_state
+
+        def select_pages(pages):
+            return list(pages)
+
         coordinator.project_data = SimpleNamespace(
             get_page=lambda uid: remaining if uid == remaining.uid else None,
             get_all_pages=lambda: [remaining],
             get_selected_page_uids=lambda: [remaining.uid],
-            select_pages=lambda pages: list(pages),
+            select_pages=select_pages,
             has_takeoffs_for_pages=lambda _pages: True,
-            get_area_uids_with_takeoff=lambda: set(),
+            get_area_uids_with_takeoff=set,
         )
         coordinator._deferred_persistence = SimpleNamespace(
             invalidate_page_visual_revisions=lambda *_args: None,
@@ -5435,10 +5500,14 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
             get_selected_bid_ref=lambda: bid_ref,
             set_page_selection=lambda _pages: None,
         )
+
+        def select_pages(pages):
+            return list(pages)
+
         coordinator.project_data = SimpleNamespace(
             get_page=lambda uid: page if uid == "page-1" else None,
             get_all_pages=lambda: [page],
-            select_pages=lambda pages: list(pages),
+            select_pages=select_pages,
         )
         coordinator._deferred_persistence = SimpleNamespace(
             invalidate_page_visual_revisions=lambda *_args: None,
@@ -5541,10 +5610,14 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
             get_selected_bid_ref=lambda: bid_ref,
             set_page_selection=lambda pages: selected_pages.append(list(pages)),
         )
+
+        def select_pages(pages):
+            return list(pages)
+
         coordinator.project_data = SimpleNamespace(
             get_page=lambda uid: remaining_page if uid == "page-a" else None,
             get_all_pages=lambda: [remaining_page],
-            select_pages=lambda pages: list(pages),
+            select_pages=select_pages,
         )
         coordinator._deferred_persistence = SimpleNamespace(
             invalidate_page_visual_revisions=lambda *_args: None,
@@ -5615,10 +5688,14 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
 
         ui_state.set_page_selection = set_page_selection
         coordinator.ui_state_manager = ui_state
+
+        def select_pages(page_uids):
+            return list(page_uids)
+
         coordinator.project_data = SimpleNamespace(
             get_page=lambda uid: first_page if uid == first_page.uid else None,
             get_all_pages=lambda: [first_page],
-            select_pages=lambda page_uids: list(page_uids),
+            select_pages=select_pages,
         )
         coordinator._deferred_persistence = SimpleNamespace(
             invalidate_page_visual_revisions=lambda *_args: None,
@@ -5697,10 +5774,14 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
 
         ui_state.set_page_selection = set_page_selection
         coordinator.ui_state_manager = ui_state
+
+        def select_pages(selected):
+            return list(selected)
+
         coordinator.project_data = SimpleNamespace(
             get_page=pages.get,
             get_all_pages=lambda: list(pages.values()),
-            select_pages=lambda selected: list(selected),
+            select_pages=select_pages,
         )
         coordinator._deferred_persistence = SimpleNamespace(
             invalidate_page_visual_revisions=lambda *args: invalidated.append(args),
@@ -5773,10 +5854,14 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
 
         ui_state.set_page_selection = set_page_selection
         coordinator.ui_state_manager = ui_state
+
+        def select_pages(pages):
+            return list(pages)
+
         coordinator.project_data = SimpleNamespace(
             get_page=lambda _uid: None,
             get_all_pages=list,
-            select_pages=lambda pages: list(pages),
+            select_pages=select_pages,
         )
         coordinator._deferred_persistence = SimpleNamespace(
             invalidate_page_visual_revisions=lambda *_args: None,
@@ -5861,7 +5946,9 @@ class UIEventCoordinatorRequestCollaborationEditTests(
                 )
             },
         )()
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         with patch.object(
             ui_event_coordinator,
@@ -5931,7 +6018,9 @@ class UIEventCoordinatorRequestCollaborationEditTests(
                 "a current lease must not be released by the request boundary"
             ),
         )
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         with patch.object(ui_event_coordinator, "show_warning") as show_warning:
             for _ in range(3):
@@ -5987,7 +6076,9 @@ class UIEventCoordinatorRequestCollaborationEditTests(
                 ),
             },
         )()
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         with patch.object(
             ui_event_coordinator,
@@ -6048,7 +6139,9 @@ class UIEventCoordinatorRequestCollaborationEditTests(
                 ),
             },
         )()
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         with patch.object(
             ui_event_coordinator,
@@ -6559,12 +6652,6 @@ class UIEventCoordinatorHandlePageSelectionTests(
         self.assertTrue(coordinator._pending_dirty_mesh_refresh)
 
     def test_page_name_fallback_preserves_accepted_scene_without_mesh_generation(self):
-        from ost_visualizer.application.services.base_write_service import (
-            BaseWriteService,
-        )
-        from ost_visualizer.application.services.project_write_service import (
-            ProjectWriteService,
-        )
 
         coordinator, bid_ref, embedded, detached = (
             self._make_3d_page_selection_coordinator()
@@ -6607,12 +6694,12 @@ class UIEventCoordinatorHandlePageSelectionTests(
         self.assertEqual(detached.scene_refreshes, [])
 
     def test_ordinary_layer_rename_preserves_accepted_scene_without_generation(self):
-        from ost_visualizer.application.services.base_write_service import (
-            BaseWriteService,
-        )
-        from ost_visualizer.application.services.project_write_service import (
-            ProjectWriteService,
-        )
+        BaseWriteService = importlib.import_module(
+            "ost_visualizer.application.services.base_write_service"
+        ).BaseWriteService
+        ProjectWriteService = importlib.import_module(
+            "ost_visualizer.application.services.project_write_service"
+        ).ProjectWriteService
 
         coordinator, bid_ref, embedded, detached = (
             self._make_3d_page_selection_coordinator()
@@ -7124,7 +7211,9 @@ class UIEventCoordinatorSetMeshWindowVisibleTests(
         configure_mesh_state(coordinator, last_mesh_scene=last_mesh_scene)
         coordinator._mesh_scene_dirty = True
         coordinator._dirty_mesh_page_uids = {"page-1"}
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         original = ui_event_coordinator.MeshViewWindow
         ui_event_coordinator.MeshViewWindow = FakeConstructedMeshWindow
@@ -7165,7 +7254,9 @@ class UIEventCoordinatorSetMeshWindowVisibleTests(
         )
         coordinator.main_window = FakeMainWindow()
         configure_mesh_state(coordinator, last_mesh_scene=last_mesh_scene)
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         original = ui_event_coordinator.MeshViewWindow
         ui_event_coordinator.MeshViewWindow = FakeConstructedMeshWindow
@@ -7200,7 +7291,9 @@ class UIEventCoordinatorSetMeshWindowVisibleTests(
                 pending_mesh_scene_identity=scene_identity(active_ref, 8)
             ),
         )
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         original = ui_event_coordinator.MeshViewWindow
         ui_event_coordinator.MeshViewWindow = FakeConstructedMeshWindow
@@ -7236,7 +7329,9 @@ class UIEventCoordinatorSetMeshWindowVisibleTests(
                 {"other-page": 7.0},
             ),
         )
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         with (
             patch.object(
@@ -7267,7 +7362,9 @@ class UIEventCoordinatorSetMeshWindowVisibleTests(
         coordinator._mesh_window_action = None
         coordinator.main_window = FakeMainWindow()
         configure_mesh_state(coordinator)
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         original = ui_event_coordinator.MeshViewWindow
         ui_event_coordinator.MeshViewWindow = FakeConstructedMeshWindow
@@ -7307,7 +7404,9 @@ class UIEventCoordinatorSetMeshWindowVisibleTests(
         coordinator._mesh_scene_dirty = True
         coordinator._dirty_mesh_page_uids = {"page-1"}
         coordinator._pending_dirty_mesh_refresh = True
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         original = ui_event_coordinator.MeshViewWindow
         ui_event_coordinator.MeshViewWindow = FakeConstructedMeshWindow
@@ -7346,7 +7445,9 @@ class UIEventCoordinatorSetMeshWindowVisibleTests(
         )
         coordinator._mesh_scene_dirty = True
         coordinator._dirty_mesh_page_uids = {"page-1"}
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         with patch.object(
             ui_event_coordinator, "MeshViewWindow", FakeConstructedMeshWindow
@@ -7371,7 +7472,9 @@ class UIEventCoordinatorSetMeshWindowVisibleTests(
         coordinator.ui_access_manager = FakeMeshAccess()
         coordinator.main_window = FakeMainWindow()
         configure_mesh_state(coordinator)
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         original = ui_event_coordinator.MeshViewWindow
         ui_event_coordinator.MeshViewWindow = FakeConstructedMeshWindow
@@ -7414,7 +7517,9 @@ class UIEventCoordinatorSetMeshWindowVisibleTests(
         coordinator._pending_dirty_mesh_refresh = True
         coordinator._nav = FakeNav()
         coordinator._plan_view_signaler = FakeMeshPlanSignaler()
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         original = ui_event_coordinator.MeshViewWindow
         ui_event_coordinator.MeshViewWindow = FakeConstructedMeshWindow
@@ -9008,7 +9113,9 @@ class UIEventCoordinatorDeleteCurrentPageTests(
     """UIEventCoordinator.delete_current_page."""
 
     def test_failed_page_delete_clears_pending_page_restore(self):
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         bid_ref = BidRef("bid.mdb", "bid-1")
         staged_while_deleting = []
@@ -9856,9 +9963,11 @@ class UIEventCoordinatorFinishRefreshTests(_UIEventCoordinatorTakeoffsChangedFix
         coordinator._pending_takeoff_place_condition_uids = []
         coordinator._resolve_bid_lock_state = lambda _bid_ref: None
         coordinator._reset_takeoff_workspace_state = lambda **_options: None
-        coordinator._update_page_settings_bar = lambda page_uid: page_settings.append(
-            page_uid
-        )
+
+        def append(page_uid):
+            return page_settings.append(page_uid)
+
+        coordinator._update_page_settings_bar = append
         coordinator._load_condition_summary = lambda: None
         coordinator._nav = FakeRefreshNav(snapshot)
         coordinator._nav.compute_state_for = NavigationStateMachine().compute_state_for
@@ -9886,9 +9995,11 @@ class UIEventCoordinatorFinishRefreshTests(_UIEventCoordinatorTakeoffsChangedFix
         coordinator._toolbar = FakeToolbar()
         coordinator._tab_widget = FakeTabWidget(index=1)
         coordinator._sidebar = FakeSidebar()
-        coordinator._reset_takeoff_workspace_state = lambda: (
-            coordinator._sidebar.clear_sidebars()
-        )
+
+        def clear_sidebars():
+            return coordinator._sidebar.clear_sidebars()
+
+        coordinator._reset_takeoff_workspace_state = clear_sidebars
         coordinator._update_export_menu_state = lambda: None
         snapshot = FakeRefreshSnapshot(project_uid="deleted-project")
         coordinator._nav = FakeRefreshNav(snapshot)
@@ -9931,9 +10042,11 @@ class UIEventCoordinatorFinishRefreshTests(_UIEventCoordinatorTakeoffsChangedFix
         coordinator._viewer = FakeUnloadViewer()
         coordinator._tab_widget = FakeTabWidget(index=1)
         coordinator._sidebar = FakeSidebar()
-        coordinator._reset_takeoff_workspace_state = lambda: (
-            coordinator._sidebar.clear_sidebars()
-        )
+
+        def clear_sidebars():
+            return coordinator._sidebar.clear_sidebars()
+
+        coordinator._reset_takeoff_workspace_state = clear_sidebars
         undo_calls = []
         coordinator._sync_undo_bid = lambda: undo_calls.append(
             coordinator.ui_state_manager.get_selected_bid_ref()
@@ -10098,6 +10211,10 @@ class UIEventCoordinatorFinishRefreshTests(_UIEventCoordinatorTakeoffsChangedFix
         )
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator.main_window = FakeUnloadMainWindow()
+
+        def select_pages(page_uids):
+            return list(page_uids)
+
         coordinator.project_data = SimpleNamespace(
             get_current_file_path=lambda: bid_ref.file_path,
             get_current_bid_ref=lambda: bid_ref,
@@ -10110,7 +10227,7 @@ class UIEventCoordinatorFinishRefreshTests(_UIEventCoordinatorTakeoffsChangedFix
                 )
             },
             get_page=lambda uid: object() if uid == "page-1" else None,
-            select_pages=lambda page_uids: list(page_uids),
+            select_pages=select_pages,
         )
         coordinator.ui_state_manager = SimpleNamespace(
             selected_page_uids=["page-1"],
@@ -10130,7 +10247,11 @@ class UIEventCoordinatorFinishRefreshTests(_UIEventCoordinatorTakeoffsChangedFix
         coordinator._toolbar = FakeToolbar()
         coordinator._resolve_bid_lock_state = lambda _bid_ref: None
         coordinator._reset_takeoff_workspace_state = lambda **_options: None
-        coordinator._validate_condition_uids = lambda uids: set(uids)
+
+        def call_set(uids):
+            return set(uids)
+
+        coordinator._validate_condition_uids = call_set
         coordinator._is_condition_placeable = lambda _uid: True
         coordinator._set_plan_select_mode = lambda: select_resets.append(True)
         coordinator._stage_takeoff_restore = lambda **values: staged.append(values)
@@ -10539,11 +10660,17 @@ class SummaryTabCoordinatorTests(unittest.TestCase):
         coordinator._clear_staged_takeoff_restore = lambda: None
         coordinator._resolve_bid_lock_state = lambda _bid_ref: None
         coordinator._is_condition_placeable = lambda _condition_uid: True
-        coordinator._stage_takeoff_restore = (
-            lambda page_uids=None, active_page_uid=None, selected_area_uid="", place_condition_uid=None, place_condition_uids=None: (
-                None
-            )
-        )
+
+        def stage_takeoff_restore(
+            page_uids=None,
+            active_page_uid=None,
+            selected_area_uid="",
+            place_condition_uid=None,
+            place_condition_uids=None,
+        ):
+            pass
+
+        coordinator._stage_takeoff_restore = stage_takeoff_restore
         coordinator._activate_takeoff_workspace = lambda: None
         coordinator._set_takeoff_tab_visible = lambda _visible: None
         coordinator._sync_undo_bid = lambda: None
@@ -10563,6 +10690,10 @@ class SummaryTabCoordinatorTests(unittest.TestCase):
         coordinator._project_write_service = SimpleNamespace(
             uses_sql_collaboration_mutations=lambda _file_path: False
         )
+
+        def select_pages(page_uids):
+            return list(page_uids)
+
         coordinator.project_data = SimpleNamespace(
             get_current_file_path=lambda: "a.mdb",
             get_bid=lambda _bid_ref: object(),
@@ -10570,7 +10701,7 @@ class SummaryTabCoordinatorTests(unittest.TestCase):
             get_bid_conditions=lambda: conditions,
             get_page=lambda uid: pages[0] if uid == "p1" else None,
             get_all_pages=lambda: list(pages),
-            select_pages=lambda page_uids: list(page_uids),
+            select_pages=select_pages,
             deselect_pages=lambda: None,
         )
         coordinator.main_window = SimpleNamespace(
@@ -10588,7 +10719,6 @@ class SummaryTabCoordinatorTests(unittest.TestCase):
         tab.deleteLater()
 
     def test_delete_condition_flow_uses_shared_condition_event_projection(self):
-        from ost_visualizer.presentation.handlers import condition_action_handler
 
         conditions = {
             "c1": Condition(uid="c1", name="Fdn1"),
@@ -10743,8 +10873,12 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
             "p1": Page(uid="p1", name="P1"),
             "p2": Page(uid="p2", name="P2"),
         }
+
+        def call_get_page(page_uid):
+            return pages.get(page_uid)
+
         coordinator.project_data = SimpleNamespace(
-            get_page=lambda page_uid: pages.get(page_uid),
+            get_page=call_get_page,
         )
         coordinator.plan_view = SimpleNamespace(
             current_page_uid="p1",
@@ -11051,7 +11185,11 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         coordinator.main_window = SimpleNamespace(
             refresh_detached_plan_views=lambda: updates.append("detached")
         )
-        coordinator._update_plan_view = lambda page_uid: updates.append(page_uid)
+
+        def append(page_uid):
+            return updates.append(page_uid)
+
+        coordinator._update_plan_view = append
         coordinator._update_export_menu_state = lambda: updates.append("export")
         coordinator.toggle_page_invert(True)
         self.assertEqual(
@@ -11083,7 +11221,11 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         coordinator.main_window = SimpleNamespace(
             refresh_detached_plan_views=lambda: updates.append("detached")
         )
-        coordinator._update_plan_view = lambda page_uid: updates.append(page_uid)
+
+        def append(page_uid):
+            return updates.append(page_uid)
+
+        coordinator._update_plan_view = append
         coordinator._update_export_menu_state = lambda: updates.append("export")
         coordinator.toggle_page_bitonal(True)
         persistence = coordinator._deferred_persistence
@@ -11106,9 +11248,11 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         coordinator, pages = self._make_view_state_coordinator()
         page = pages["p1"]
         transitions = []
-        coordinator._on_overlay_display_mode_requested = lambda mode: (
-            transitions.append(mode)
-        )
+
+        def append(mode):
+            return transitions.append(mode)
+
+        coordinator._on_overlay_display_mode_requested = append
         coordinator._update_export_menu_state = lambda: None
         page.image_path = ""
         page.overlay_image_path = "overlay.pdf"
@@ -11150,7 +11294,11 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
             service, _workspace_service(service), logger_=logger
         )
         self.addCleanup(manager.cleanup)
-        self.addCleanup(lambda: service.fail_methods.clear())
+
+        def clear():
+            return service.fail_methods.clear()
+
+        self.addCleanup(clear)
         manager.schedule_page_view_state("a.mdb", "b1", "p1", 2.0, 10.0, 20.0)
         with self.assertNoLogs(logger, level="WARNING"):
             self.assertTrue(manager.flush())
@@ -11225,16 +11373,19 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
                 page.layer_visible = bool(show)
             return ["p1", "p2"]
 
+        def call_get_page(page_uid):
+            return pages.get(page_uid)
+
         coordinator.project_data = SimpleNamespace(
             is_image_layer_uid=is_page_layer_uid,
             update_layer_visibility=update_layer_visibility,
             update_all_layer_visibility=update_all_layer_visibility,
             set_bid_layer_visibility=lambda _layers: None,
-            get_hidden_layer_uids=lambda: set(),
+            get_hidden_layer_uids=set,
             is_annotation_layer_visible=lambda: True,
             get_selected_page_uids=lambda: list(selected_page_uids),
             get_bid=lambda _bid_ref: bid_owner,
-            get_page=lambda page_uid: pages.get(page_uid),
+            get_page=call_get_page,
             get_bid_layer_snapshot=lambda: list(layers),
             get_bid_conditions=lambda: conditions,
             get_annotation_layer_uid=lambda: annotation_layer_uid,
@@ -11283,9 +11434,11 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         )
         coordinator._viewer = SimpleNamespace()
         coordinator._update_plan_view_calls = []
-        coordinator._update_plan_view = lambda page_uid: (
-            coordinator._update_plan_view_calls.append(page_uid)
-        )
+
+        def append(page_uid):
+            return coordinator._update_plan_view_calls.append(page_uid)
+
+        coordinator._update_plan_view = append
         coordinator._update_export_menu_state = lambda: None
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda _feature: True
@@ -11347,7 +11500,7 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         coordinator.project_data = SimpleNamespace(
             update_all_layer_visibility=lambda _show: ["p1"],
             set_bid_layer_visibility=lambda _layers: None,
-            get_hidden_layer_uids=lambda: set(),
+            get_hidden_layer_uids=set,
             is_annotation_layer_visible=lambda: True,
             get_selected_page_uids=lambda: ["p1"],
             get_bid=lambda _bid_ref: bid_owner,
@@ -11763,7 +11916,7 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         self.assertFalse(bulk_callbacks["project_value"]())
 
     def test_layer_completion_does_not_touch_destroyed_sidebar(self):
-        from shiboken6 import delete
+        delete = importlib.import_module("shiboken6").delete
 
         for bulk in (False, True):
             with self.subTest(bulk=bulk):
@@ -12154,20 +12307,28 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         )
         plan_updates = []
         self._install_hidden_2d_mesh_state(coordinator)
+
+        def update_plan_view(page_uid):
+            return plan_updates.append(page_uid)
+
         coordinator._viewer = SimpleNamespace(
             update_page_area_selection=lambda _page_uid: False,
-            update_plan_view=lambda page_uid: plan_updates.append(page_uid),
+            update_plan_view=update_plan_view,
         )
         detached_updates = []
+
+        def refresh_detached_plan_area_selection(page_uid):
+            return detached_updates.append(page_uid)
+
         coordinator.main_window = SimpleNamespace(
-            refresh_detached_plan_area_selection=lambda page_uid: (
-                detached_updates.append(page_uid)
-            )
+            refresh_detached_plan_area_selection=refresh_detached_plan_area_selection
         )
         hotlink_updates = []
-        coordinator._apply_pending_hotlink_named_view_focus = lambda require_stable: (
-            hotlink_updates.append(require_stable)
-        )
+
+        def append(require_stable):
+            return hotlink_updates.append(require_stable)
+
+        coordinator._apply_pending_hotlink_named_view_focus = append
         coordinator._refresh_takeoff_dependent_page_controls = lambda page_uid: (
             self.fail(f"unexpected inactive page refresh {page_uid}")
         )
@@ -12236,10 +12397,14 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda _feature: True
         )
+
+        def call_get_page(page_uid):
+            return page_owners.get(page_uid)
+
         coordinator.project_data = SimpleNamespace(
             get_page_area_selections=lambda: area_selections,
             get_selected_page_uids=lambda: ["p1"],
-            get_page=lambda page_uid: page_owners.get(page_uid),
+            get_page=call_get_page,
         )
         coordinator.ui_state_manager = SimpleNamespace(
             active_page_uid="p1",
@@ -12249,16 +12414,20 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         coordinator._deferred_persistence = RecordingDeferredPersistence()
         coordinator.detached_area_updates = []
         coordinator.plan_area_updates = []
+
+        def update_plan_view(page_uid):
+            return coordinator.plan_area_updates.append(page_uid)
+
         coordinator._viewer = SimpleNamespace(
             update_page_area_selection=lambda _page_uid: False,
-            update_plan_view=lambda page_uid: coordinator.plan_area_updates.append(
-                page_uid
-            ),
+            update_plan_view=update_plan_view,
         )
+
+        def refresh_detached_plan_area_selection(page_uid):
+            return coordinator.detached_area_updates.append(page_uid)
+
         coordinator.main_window = SimpleNamespace(
-            refresh_detached_plan_area_selection=(
-                lambda page_uid: coordinator.detached_area_updates.append(page_uid)
-            )
+            refresh_detached_plan_area_selection=(refresh_detached_plan_area_selection)
         )
         coordinator._request_or_defer_mesh_refresh = lambda _page_uids: None
         coordinator._apply_pending_hotlink_named_view_focus = lambda require_stable: (
@@ -12374,7 +12543,11 @@ class UiEventCoordinatorPreferenceTests(unittest.TestCase):
         calls = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._toolbar = toolbar
-        coordinator._on_backout_toggled = lambda checked: calls.append(checked)
+
+        def append(checked):
+            return calls.append(checked)
+
+        coordinator._on_backout_toggled = append
         dimension_action = QtGui.QAction()
         dimension_action.setCheckable(True)
         UIEventCoordinator.set_annotation_tool_actions(coordinator, [dimension_action])
@@ -12450,7 +12623,7 @@ class UiEventCoordinatorPreferenceTests(unittest.TestCase):
         coordinator.ui_state_manager = SimpleNamespace(
             sync_from_config=lambda: calls.append("sync"),
             highlighted_condition_uids=["cond-1"],
-            get_selected_bid_ref=lambda: object(),
+            get_selected_bid_ref=object,
         )
         coordinator._app_config_presentation = FakeAppConfigPresentation()
         coordinator._sidebar = SimpleNamespace(
@@ -13603,10 +13776,9 @@ class SharedDoubleContractTests(unittest.TestCase):
                     self.assertGreaterEqual(fake_keyword_only, real_keyword_only)
 
     def test_native_mesh_surface_doubles_match_both_3d_surfaces(self):
-        from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
-        from ost_visualizer.presentation.windows.mesh_view_window import (
-            MeshViewWindow,
-        )
+        MeshViewWindow = importlib.import_module(
+            "ost_visualizer.presentation.windows.mesh_view_window"
+        ).MeshViewWindow
 
         methods = (
             "apply_mesh_data",
@@ -13640,18 +13812,6 @@ class SharedDoubleContractTests(unittest.TestCase):
                         self.assertGreaterEqual(fake_shape[2], real_shape[2])
 
     def test_coordinator_collaborator_doubles_match_production(self):
-        from ost_visualizer.application.services.visualization_service import (
-            VisualizationService,
-        )
-        from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
-            SidebarCoordinator,
-        )
-        from ost_visualizer.presentation.coordinators.toolbar_state_coordinator import (
-            ToolbarStateCoordinator,
-        )
-        from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
-            ViewerSyncCoordinator,
-        )
 
         for double_class, real_class in (
             (FakeVisualization, VisualizationService),
@@ -14296,9 +14456,11 @@ class UIEventCoordinatorLockedBidPageSettingTests(unittest.TestCase):
         )
         coordinator._flush_deferred_for_file = lambda _database_id: True
         coordinator._save_current_page_view_state = lambda **_kwargs: None
-        coordinator._update_page_settings_bar = lambda uid: record.bar_updates.append(
-            uid
-        )
+
+        def append(uid):
+            return record.bar_updates.append(uid)
+
+        coordinator._update_page_settings_bar = append
         coordinator._page_dialog_context_is_current = lambda *_args: True
         coordinator._page_setting_uids = lambda page_uid, _all: [page_uid]
         coordinator.present_queued_mutation_error = lambda *args: record.errors.append(
@@ -14457,31 +14619,62 @@ class UIEventCoordinatorLockedBidPageSettingTests(unittest.TestCase):
                 session, handle, ended = self._dialog_session(coordinator)
                 bid_ref = self.BID_REF
                 if title == "Set Scale":
+
+                    def save_async(
+                        settings,
+                        completed,
+                        *,
+                        session=session,
+                        bid_ref=bid_ref,
+                        coordinator=coordinator,
+                    ):
+                        return session.submit_mutation(
+                            lambda lease, done, *, bid_ref=bid_ref, coordinator=coordinator: (
+                                coordinator._save_scale_settings_async(
+                                    bid_ref,
+                                    "20",
+                                    settings,
+                                    lambda success: done(success, None),
+                                    edit_lease_handle=lease,
+                                )
+                            ),
+                            lambda success, _value: completed(success),
+                        )
+
                     dialog = SetScaleDialog(
                         _locked_bid_FakeIconProvider(),
                         None,
                         1.0,
                         1.0,
                         save_fn=lambda _settings: True,
-                        save_async_fn=lambda settings, completed, *, session=session, bid_ref=bid_ref, coordinator=coordinator: (
-                            session.submit_mutation(
-                                lambda lease, done, *, bid_ref=bid_ref, coordinator=coordinator: (
-                                    coordinator._save_scale_settings_async(
-                                        bid_ref,
-                                        "20",
-                                        settings,
-                                        lambda success: done(success, None),
-                                        edit_lease_handle=lease,
-                                    )
-                                ),
-                                lambda success, _value: completed(success),
-                            )
-                        ),
+                        save_async_fn=save_async,
                     )
                     dialog_module = (
                         "ost_visualizer.presentation.dialogs.set_scale_dialog"
                     )
                 elif title == "Adjust Images":
+
+                    def save_async(
+                        settings,
+                        completed,
+                        *,
+                        session=session,
+                        bid_ref=bid_ref,
+                        coordinator=coordinator,
+                    ):
+                        return session.submit_mutation(
+                            lambda lease, done, *, bid_ref=bid_ref, coordinator=coordinator: (
+                                coordinator._save_image_adjustments_async(
+                                    bid_ref,
+                                    "20",
+                                    settings,
+                                    lambda success: done(success, None),
+                                    edit_lease_handle=lease,
+                                )
+                            ),
+                            lambda success, _value: completed(success),
+                        )
+
                     dialog = AdjustImagesDialog(
                         _locked_bid_FakeIconProvider(),
                         None,
@@ -14491,45 +14684,42 @@ class UIEventCoordinatorLockedBidPageSettingTests(unittest.TestCase):
                         False,
                         False,
                         save_fn=lambda _settings: True,
-                        save_async_fn=lambda settings, completed, *, session=session, bid_ref=bid_ref, coordinator=coordinator: (
-                            session.submit_mutation(
-                                lambda lease, done, *, bid_ref=bid_ref, coordinator=coordinator: (
-                                    coordinator._save_image_adjustments_async(
-                                        bid_ref,
-                                        "20",
-                                        settings,
-                                        lambda success: done(success, None),
-                                        edit_lease_handle=lease,
-                                    )
-                                ),
-                                lambda success, _value: completed(success),
-                            )
-                        ),
+                        save_async_fn=save_async,
                     )
                     dialog_module = (
                         "ost_visualizer.presentation.dialogs.adjust_images_dialog"
                     )
                 else:
+
+                    def save_async(
+                        uid,
+                        name,
+                        completed,
+                        *,
+                        session=session,
+                        bid_ref=bid_ref,
+                        coordinator=coordinator,
+                    ):
+                        return session.submit_mutation(
+                            lambda lease, done, *, bid_ref=bid_ref, coordinator=coordinator: (
+                                coordinator._save_page_name_async(
+                                    bid_ref,
+                                    uid,
+                                    name,
+                                    lambda success: done(success, None),
+                                    edit_lease_handle=lease,
+                                )
+                            ),
+                            lambda success, _value: completed(success),
+                        )
+
                     dialog = RenamePageDialog(
                         _locked_bid_FakeIconProvider(),
                         None,
                         [PageRenameTarget(uid="20", name="Sheet 1")],
                         "20",
                         save_fn=lambda _uid, _name: True,
-                        save_async_fn=lambda uid, name, completed, *, session=session, bid_ref=bid_ref, coordinator=coordinator: (
-                            session.submit_mutation(
-                                lambda lease, done, *, bid_ref=bid_ref, coordinator=coordinator: (
-                                    coordinator._save_page_name_async(
-                                        bid_ref,
-                                        uid,
-                                        name,
-                                        lambda success: done(success, None),
-                                        edit_lease_handle=lease,
-                                    )
-                                ),
-                                lambda success, _value: completed(success),
-                            )
-                        ),
+                        save_async_fn=save_async,
                     )
                     dialog_module = (
                         "ost_visualizer.presentation.dialogs.rename_page_dialog"
@@ -15129,11 +15319,15 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
             queue_page_settings=lambda *args, **kwargs: callbacks.append(args[-1])
         )
         coordinator.ui_access_manager = SimpleNamespace(is_allowed=lambda _f: True)
+
+        def append(success):
+            return record.completed.append(success)
+
         started = coordinator._save_page_name_async(
             self.BID_REF,
             "p1",
             "New",
-            lambda success: record.completed.append(success),
+            append,
             edit_lease_handle=object(),
         )
         self.assertTrue(started)
@@ -15334,19 +15528,6 @@ class UIEventCoordinatorCoverSheetStatusFlipTests(unittest.TestCase):
     MODULE = "ost_visualizer.presentation.handlers.cover_sheet_handler"
 
     def test_the_flip_commits_and_the_reresolve_after_the_commit_locks_the_ui(self):
-        from ost_visualizer.presentation.handlers.cover_sheet_handler import (
-            CoverSheetHandler,
-        )
-        from tests.application.services.write_permission_support import (
-            _DatabaseCapability,
-            _EventBus,
-            _ProjectData,
-            _TransactionMonitor,
-        )
-        from tests.presentation.managers.permission_support import (
-            _License,
-            _UiState,
-        )
 
         bid_ref = BidRef(self.DATABASE, "7")
         resolves = []
@@ -17355,7 +17536,6 @@ class Sp3a5bMeshWindowHideAndActionTests(unittest.TestCase):
 
     def test_sync_with_real_action_suppresses_toggled_and_unblocks_afterwards(self):
         _app()
-        from PySide6 import QtGui
 
         action = QtGui.QAction("3D")
         action.setCheckable(True)
@@ -18768,9 +18948,6 @@ class Sp3a5bApplyPendingHotlinkFocusTests(unittest.TestCase):
         )
         coordinator.plan_view = _Sp3a5bPlanView(log, **plan_options)
         stale = _sp3a5b_named_annotation("nv-1", "Old")
-        from ost_visualizer.domain.entities.named_view import (
-            build_named_view_from_annotation,
-        )
 
         coordinator._pending_hotlink_page_uid = "page-1"
         coordinator._pending_hotlink_named_view = build_named_view_from_annotation(
@@ -19245,17 +19422,20 @@ class Sp3a5bRestoreSuspendedLayerToolTests(unittest.TestCase):
         self.assertEqual(log, [])
 
     def test_other_layer_keeps_the_suspended_tool_untouched(self):
-        coordinator, log = self._run(
-            lambda owner, conditions: self._place_tool(owner, conditions), "L2"
-        )
+        def place_tool(owner, conditions):
+            return self._place_tool(owner, conditions)
+
+        coordinator, log = self._run(place_tool, "L2")
         self.assertIsNotNone(coordinator._suspended_layer_tool)
         self.assertEqual(log, [])
 
     def test_matching_layer_or_no_layer_restores_and_clears_the_suspension(self):
         for layer in ("L1", None):
-            coordinator, log = self._run(
-                lambda owner, conditions: self._place_tool(owner, conditions), layer
-            )
+
+            def place_tool(owner, conditions):
+                return self._place_tool(owner, conditions)
+
+            coordinator, log = self._run(place_tool, layer)
             self.assertIsNone(coordinator._suspended_layer_tool, layer)
             self.assertEqual(
                 log, [("placement", "enter", ("c-1", ["c-1", "c-2"]), {})], layer
@@ -19266,16 +19446,23 @@ class Sp3a5bRestoreSuspendedLayerToolTests(unittest.TestCase):
             {"cursor_mode": CURSOR_MODE_PLACE},
             {"revision": 5},
         ):
+
+            def place_tool(owner, conditions):
+                return self._place_tool(owner, conditions)
+
             coordinator, log = self._run(
-                lambda owner, conditions: self._place_tool(owner, conditions),
+                place_tool,
                 **options,
             )
             self.assertIsNone(coordinator._suspended_layer_tool, options)
             self.assertEqual(log, [], options)
 
     def test_other_bid_or_replaced_bid_owner_drops_the_suspension(self):
+        def place_tool(owner, conditions):
+            return self._place_tool(owner, conditions)
+
         coordinator, log = self._run(
-            lambda owner, conditions: self._place_tool(owner, conditions),
+            place_tool,
             selected_bid=_SP3A5B_OTHER_BID,
         )
         self.assertIsNone(coordinator._suspended_layer_tool)
@@ -19424,8 +19611,12 @@ class Sp3a5bRestoreSuspendedLayerToolTests(unittest.TestCase):
             {"view_2d": False},
             {"allowed": (Feature.PLACE_ANNOTATIONS,)},
         ):
+
+            def place_tool(owner, conditions):
+                return self._place_tool(owner, conditions)
+
             coordinator, log = self._run(
-                lambda owner, conditions: self._place_tool(owner, conditions),
+                place_tool,
                 **options,
             )
             self.assertEqual(log, [], options)
@@ -22593,9 +22784,11 @@ class Sp3a5dMasterDataFilePathTests(unittest.TestCase):
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda feature: allowed and feature == Feature.EDIT_MASTER_DATA
         )
-        coordinator.project_data = SimpleNamespace(
-            set_current_file=lambda value: calls.append(value)
-        )
+
+        def set_current_file(value):
+            return calls.append(value)
+
+        coordinator.project_data = SimpleNamespace(set_current_file=set_current_file)
         return coordinator, calls
 
     def test_resolve_returns_the_selected_database_context_path(self):
@@ -22623,9 +22816,11 @@ class Sp3a5dMasterDataFilePathTests(unittest.TestCase):
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda feature: checked.append(feature) or True
         )
-        coordinator.project_data = SimpleNamespace(
-            set_current_file=lambda value: checked.append(value)
-        )
+
+        def set_current_file(value):
+            return checked.append(value)
+
+        coordinator.project_data = SimpleNamespace(set_current_file=set_current_file)
         self.assertIsNone(coordinator._editable_master_data_file_path())
         self.assertEqual(checked, [])
 
@@ -27969,15 +28164,6 @@ class Sp3a5FNativeSceneCacheTests(unittest.TestCase):
         has_embedded_viewer=True,
         has_detached_window=True,
     ):
-        from tests.presentation.coordinators.ui_event_coordinator_support import (
-            FakeMeshAccess,
-            FakeMeshPlanSignaler,
-            FakeMeshReceiver,
-            FakeNav,
-            FakeProjectData,
-            FakeUiState,
-            configure_mesh_state,
-        )
 
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._nav = FakeNav()
@@ -27998,16 +28184,15 @@ class Sp3a5FNativeSceneCacheTests(unittest.TestCase):
             last_mesh_scene=cached,
         )
         self.replays = []
-        coordinator._replay_mesh_if_current = lambda surface: self.replays.append(
-            surface
-        )
+
+        def append(surface):
+            return self.replays.append(surface)
+
+        coordinator._replay_mesh_if_current = append
         return coordinator
 
     @staticmethod
     def _cached(identity):
-        from tests.presentation.coordinators.ui_event_coordinator_support import (
-            mesh_publication,
-        )
 
         return mesh_publication(("v", "n", "i", "c"), identity, {})
 
@@ -28905,12 +29090,6 @@ class Sp3a5FActivePageChangedTests(unittest.TestCase):
 
 class Sp3a5FNavigationForActivePageWithoutBidTests(unittest.TestCase):
     def _coordinator(self, *, placement_active=False):
-        from ost_visualizer.presentation.coordinators.navigation_state_machine import (
-            NavigationStateMachine,
-        )
-        from tests.presentation.coordinators.ui_event_coordinator_support import (
-            FakePlacement,
-        )
 
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._nav = NavigationStateMachine()
@@ -28975,7 +29154,9 @@ class Sp3a5FPageInfoStatusTests(unittest.TestCase):
         self.assertEqual(log, [])
 
     def test_loading_bid_shows_the_loading_text(self):
-        from ost_visualizer.presentation.coordinators import ui_event_coordinator
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
 
         log = []
         coordinator = self._coordinator(log, loading=True)
@@ -29350,9 +29531,11 @@ class Sp3a5gSavePageViewStateTests(unittest.TestCase):
                 calls.append(("sql", path)) or uses_sql
             )
         )
-        coordinator.project_data = SimpleNamespace(
-            get_page=lambda uid: page_objects.get(uid)
-        )
+
+        def call_get_page(uid):
+            return page_objects.get(uid)
+
+        coordinator.project_data = SimpleNamespace(get_page=call_get_page)
         coordinator._deferred_persistence = SimpleNamespace(
             schedule_page_view_state=lambda *a: calls.append(("view", *a)),
             schedule_bid_selected_page=lambda *a: calls.append(("selected", *a)),
@@ -29797,8 +29980,12 @@ class Sp3a5gConditionSelectionTests(unittest.TestCase):
 class Sp3a5gTakeoffStateQueryTests(unittest.TestCase):
     def _make(self, takeoffs, conditions=None):
         coordinator = _sp3a5g_coordinator()
+
+        def get_takeoff(uid):
+            return takeoffs.get(uid)
+
         coordinator.project_data = SimpleNamespace(
-            get_takeoff=lambda uid: takeoffs.get(uid),
+            get_takeoff=get_takeoff,
             get_bid_conditions=lambda: conditions if conditions is not None else {},
         )
         return coordinator
@@ -29887,10 +30074,14 @@ class Sp3a5gBidLockStateTests(unittest.TestCase):
         calls = []
         coordinator = _sp3a5g_coordinator()
         bid = SimpleNamespace(status_uid=bid_status_uid)
+
+        def set_current_bid_locked(locked):
+            return calls.append(locked)
+
         coordinator.project_data = SimpleNamespace(
             get_bid=lambda ref: bid,
             get_job_status_snapshot=lambda path: statuses,
-            set_current_bid_locked=lambda locked: calls.append(locked),
+            set_current_bid_locked=set_current_bid_locked,
         )
         coordinator._project_write_service = SimpleNamespace(
             uses_sql_collaboration_mutations=lambda path: uses_sql
@@ -35951,7 +36142,11 @@ class Sp3a5jRenameDialogOwnersTests(unittest.TestCase):
         helper.setUp()
         log = []
         pages = {uid: Page(uid=uid, name=f"name-{uid}") for uid in ("p1", "p2")}
-        coordinator = helper._coordinator(log, get_page=lambda uid: pages.get(uid))
+
+        def call_get_page(uid):
+            return pages.get(uid)
+
+        coordinator = helper._coordinator(log, get_page=call_get_page)
         saved = []
         coordinator._save_page_name = lambda *args: saved.append(args) or True
         helper._open(coordinator, log)
@@ -36045,9 +36240,11 @@ class A3SecondPassMutationGapTests(unittest.TestCase):
         coordinator.ui_state_manager = SimpleNamespace(active_page_uid="p9")
         coordinator._viewer = FakeViewer()
         focus = []
-        coordinator._apply_pending_hotlink_named_view_focus = lambda require_stable: (
-            focus.append(require_stable)
-        )
+
+        def append(require_stable):
+            return focus.append(require_stable)
+
+        coordinator._apply_pending_hotlink_named_view_focus = append
         coordinator._update_plan_view_annotations(None, ["a1"], ["rect"])
         coordinator._update_plan_view_annotations("p9", ["a2"], None)
         coordinator._update_plan_view_annotations("other", ["a3"], ["text"])
@@ -36094,12 +36291,18 @@ class A1fUnexpectedQueueErrorTests(unittest.TestCase):
         def raising_submit(_finish):
             raise error
 
+        def start_master_data(env):
+            return helper._start_master_data(env)
+
+        def start_condition_types(env):
+            return helper._start_condition_types(env)
+
         starts = (
-            ("master data", lambda env: helper._start_master_data(env)),
+            ("master data", start_master_data),
             ("default layer", lambda env: helper._start_layer(env, raising_submit)),
             (
                 "condition types",
-                lambda env: helper._start_condition_types(env),
+                start_condition_types,
             ),
         )
         for name, start in starts:
@@ -37132,7 +37335,11 @@ class TowerCraneTagChangeTests(unittest.TestCase):
         coordinator.plan_view = None
         coordinator._undo_service = None
         coordinator._reconcile_active_placement = lambda **_kwargs: None
-        coordinator._validate_condition_uids = lambda uids: set(uids)
+
+        def call_set(uids):
+            return set(uids)
+
+        coordinator._validate_condition_uids = call_set
         coordinator._sidebar = SimpleNamespace(
             refresh_conditions_from_memory=lambda: None
         )
@@ -37145,9 +37352,11 @@ class TowerCraneTagChangeTests(unittest.TestCase):
         coordinator._update_plan_view_for_active = lambda **_kwargs: None
         coordinator._update_export_menu_state = lambda: None
         coordinator.project_data.get_selected_page_uids = lambda: ["page-1"]
-        coordinator._request_or_defer_mesh_refresh = lambda pages: refreshes.append(
-            pages
-        )
+
+        def append(pages):
+            return refreshes.append(pages)
+
+        coordinator._request_or_defer_mesh_refresh = append
         coordinator._on_conditions_changed(
             database_id=_CRANE_BID.file_path,
             bid_uid=_CRANE_BID.bid_uid,
@@ -37206,9 +37415,6 @@ class NativeViewOptionSyncTests(unittest.TestCase):
         self.assertEqual(updates, [("show_edges", True), ("show_tower_crane", False)])
 
     def test_an_edges_or_crane_change_reprojects_without_rebuilding_the_scene(self):
-        from ost_visualizer.presentation.managers.app_config_presentation_manager import (
-            AppConfigPresentationManager,
-        )
 
         class _Manager(AppConfigPresentationManager):
             def __init__(self):

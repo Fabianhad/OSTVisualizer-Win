@@ -26,6 +26,10 @@ from ost_visualizer.shared.texts import (
     FILE_PROJECT_REPOSITORY_MESSAGE_THE_DATABASE_IS_NO_LONGER_OPEN,
 )
 
+_BLOCKED_RELOAD_PARSE = 2
+_REPLACEMENT_PARSE = 3
+
+
 FileProjectRepository = file_project_repository.FileProjectRepository
 MdbFileParser = file_project_repository.MdbFileParser
 
@@ -68,12 +72,12 @@ class MdbFileParserTests(unittest.TestCase):
                 with self._parse_lock:
                     self._parse_count += 1
                     parse_count = self._parse_count
-                if parse_count == 2:
+                if parse_count == _BLOCKED_RELOAD_PARSE:
                     reload_started.set()
                     if not release_reload.wait(2.0):
                         raise TimeoutError("test did not release the blocked reload")
                     display_name = "Stale reload"
-                elif parse_count == 3:
+                elif parse_count == _REPLACEMENT_PARSE:
                     display_name = "Replacement"
                 else:
                     display_name = "Original"
@@ -125,12 +129,12 @@ class MdbFileParserTests(unittest.TestCase):
                 with self._parse_lock:
                     self._parse_count += 1
                     parse_count = self._parse_count
-                if parse_count == 2:
+                if parse_count == _BLOCKED_RELOAD_PARSE:
                     older_reload_started.set()
                     if not release_older_reload.wait(2.0):
                         raise TimeoutError("test did not release the older reload")
                     display_name = "Older refresh"
-                elif parse_count == 3:
+                elif parse_count == _REPLACEMENT_PARSE:
                     display_name = "Newer refresh"
                 else:
                     display_name = "Original"

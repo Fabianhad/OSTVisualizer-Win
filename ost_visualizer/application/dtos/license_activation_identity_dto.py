@@ -1,5 +1,8 @@
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
+
+_FIRST_PRINTABLE_CODEPOINT = 32
+
 
 LICENSE_ACTIVATION_IDENTITY_VERSION = "v1"
 LICENSE_ACTIVATION_IDENTITY_PAYLOAD_FIELD = "activation_identity"
@@ -12,7 +15,7 @@ class LicenseActivationIdentityError(RuntimeError):
     """The current Windows activation identity could not be obtained."""
 
 
-class WindowsJoinType(str, Enum):
+class WindowsJoinType(StrEnum):
     UNJOINED = "unjoined"
     WORKGROUP = "workgroup"
     DOMAIN = "domain"
@@ -64,5 +67,7 @@ class LicenseActivationIdentityDto:
 def _validate_required_value(value: str, maximum_length: int, label: str) -> None:
     if not isinstance(value, str) or not value or value != value.strip():
         raise ValueError(f"Invalid {label}")
-    if len(value) > maximum_length or any(ord(character) < 32 for character in value):
+    if len(value) > maximum_length or any(
+        ord(character) < _FIRST_PRINTABLE_CODEPOINT for character in value
+    ):
         raise ValueError(f"Invalid {label}")

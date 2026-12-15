@@ -33,6 +33,8 @@ from ost_visualizer.domain.services.project_data_service import (
     ProjectDataService,
 )
 
+_CANCEL_ACTION = 2
+
 
 class _TransactionMonitor:
     def __init__(self, *, monitoring: bool = False) -> None:
@@ -197,7 +199,11 @@ class VisualizationServiceLifecycleTests(unittest.TestCase):
         )
         data.get_bid_conditions.return_value = {"c1": Condition("c1", "Wall", 1)}
         data.get_page_area_selections.return_value = {"p1": "a1"}
-        data.get_page.side_effect = lambda uid: _page(uid)
+
+        def call_page(uid):
+            return _page(uid)
+
+        data.get_page.side_effect = call_page
         provider = Mock(spec=IVisualizationProvider)
         generator = Mock(spec=IMeshGenerator)
         generator.generate_meshes.return_value = ([], {}, None)
@@ -617,6 +623,10 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
         published = []
         current_bid = [BidRef("db.mdb", "bid-1")]
         service = VisualizationService.__new__(VisualizationService)
+
+        def get_page(uid):
+            return _page(uid)
+
         service.project_data = SimpleNamespace(
             get_current_bid_ref=lambda: current_bid[0],
             collect_takeoffs_for_pages=lambda _pages: SimpleNamespace(
@@ -624,7 +634,7 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
             ),
             get_bid_conditions=dict,
             get_page_area_selections=dict,
-            get_page=lambda uid: _page(uid),
+            get_page=get_page,
         )
         service.config_model = SimpleNamespace(
             display_mode_3d="condition",
@@ -661,6 +671,10 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
         published = []
         bid_ref = BidRef("db.mdb", "bid-1")
         service = VisualizationService.__new__(VisualizationService)
+
+        def get_page(uid):
+            return _page(uid)
+
         service.project_data = SimpleNamespace(
             get_current_bid_ref=lambda: bid_ref,
             collect_takeoffs_for_pages=lambda _pages: SimpleNamespace(
@@ -668,7 +682,7 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
             ),
             get_bid_conditions=dict,
             get_page_area_selections=dict,
-            get_page=lambda uid: _page(uid),
+            get_page=get_page,
         )
         service.config_model = SimpleNamespace(
             display_mode_3d="condition",
@@ -731,6 +745,10 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
                 return [], {}, None
 
         service = VisualizationService.__new__(VisualizationService)
+
+        def get_page(uid):
+            return _page(uid)
+
         service.project_data = SimpleNamespace(
             get_current_bid_ref=lambda: bid_ref,
             collect_takeoffs_for_pages=lambda _pages: SimpleNamespace(
@@ -738,7 +756,7 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
             ),
             get_bid_conditions=dict,
             get_page_area_selections=dict,
-            get_page=lambda uid: _page(uid),
+            get_page=get_page,
         )
         service.config_model = SimpleNamespace(
             display_mode_3d="condition",
@@ -795,6 +813,10 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
             published = []
             current_bid = [BidRef("db.mdb", "bid-a")]
             service = VisualizationService.__new__(VisualizationService)
+
+            def get_page(uid):
+                return _page(uid)
+
             service.project_data = SimpleNamespace(
                 get_current_bid_ref=lambda *, current_bid=current_bid: current_bid[0],
                 collect_takeoffs_for_pages=lambda _pages: SimpleNamespace(
@@ -802,7 +824,7 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
                 ),
                 get_bid_conditions=dict,
                 get_page_area_selections=dict,
-                get_page=lambda uid: _page(uid),
+                get_page=get_page,
             )
             service.config_model = SimpleNamespace(
                 display_mode_3d="condition",
@@ -843,7 +865,7 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
                     generations.append(expected_generation)
                     identity = service._mesh_generation_identity
                     self.assertEqual(identity, expected_identity)
-                elif action == 2:
+                elif action == _CANCEL_ACTION:
                     service.cancel_mesh_view_refresh()
                     expected_generation += 1
                     expected_identity = None

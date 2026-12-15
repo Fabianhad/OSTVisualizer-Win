@@ -494,7 +494,10 @@ class LowerLayerUserTextTests(unittest.TestCase):
                 ["Reload the database before retrying."],
             ),
             "returned reason": (
-                'def unavailable_reason(locator):\n    if not locator:\n        return "Select a database first."\n    return ""',
+                (
+                    "def unavailable_reason(locator):\n    if not locator:\n"
+                    '        return "Select a database first."\n    return ""'
+                ),
                 ["Select a database first."],
             ),
             "returned user message": (
@@ -507,11 +510,14 @@ class LowerLayerUserTextTests(unittest.TestCase):
                 self.assertEqual(self.found(source), expected)
 
     def test_a_notes_tag_warning_message_is_caught_even_when_it_quotes_syntax(self):
-        source = """
-        warnings.append(TagWarning("unexpected_text", "", f'{label}: "{token}" is not a key=value argument and is ignored.'))
+        source = (
+            """
+        warnings.append(TagWarning("unexpected_text", "", f'{label}: "{token}" is not a key=value """
+            """argument and is ignored.'))
         warnings.append(TagWarning(code, key.name, message=f"More than one [{name}] tag; the first one is used."))
         TagWarning(code, key.name, MESSAGE)
         """
+        )
         self.assertEqual(
             self.found(source),
             [
@@ -809,7 +815,10 @@ class LowerLayerTextPositionTests(unittest.TestCase):
                 ["The region runs through a {} in opening; check the outline."],
             ),
             "mapping value": (
-                'REASONS = {"pen": "No stroke width stands clearly above the lightest lines, so no filter was applied."}',
+                (
+                    'REASONS = {"pen": "No stroke width stands clearly above the '
+                    'lightest lines, so no filter was applied."}'
+                ),
                 [
                     "No stroke width stands clearly above the lightest lines, so no filter was applied."
                 ],
@@ -823,13 +832,20 @@ class LowerLayerTextPositionTests(unittest.TestCase):
                 ["SQL collaboration cleanup failed for {}."],
             ),
             "module constant": (
-                'SKIPPED_REASON = ("This region was not checked for openings, "\n    "so it may merge two areas; check the outline.")',
+                (
+                    'SKIPPED_REASON = ("This region was not checked for openings, '
+                    '"\n    "so it may merge two areas; check the outline.")'
+                ),
                 [
                     "This region was not checked for openings, so it may merge two areas; check the outline."
                 ],
             ),
             "parameter default": (
-                'class Conflict(Exception):\n    def __init__(self, *, message: str = "This item changed in another session. Reload it before saving."):\n        pass',
+                (
+                    "class Conflict(Exception):\n"
+                    '    def __init__(self, *, message: str = "This item changed '
+                    'in another session. Reload it before saving."):\n        pass'
+                ),
                 ["This item changed in another session. Reload it before saving."],
             ),
         }

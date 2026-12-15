@@ -210,9 +210,6 @@ class DialogLayoutContractCreationDialogIdentityTests(unittest.TestCase):
         return dialog
 
     def test_both_dialog_heights_follow_font_metrics(self):
-        from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
-            SqlConnectionDialog,
-        )
 
         original_font = self.app.font()
         larger_font = QtGui.QFont(original_font)

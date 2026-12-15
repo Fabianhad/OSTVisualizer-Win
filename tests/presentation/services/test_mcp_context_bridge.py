@@ -6,6 +6,10 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import win32api
+import win32con
+import win32file
+import win32security
 from PySide6 import QtWidgets
 
 from ost_visualizer.domain.entities.identity_refs import BidRef
@@ -255,10 +259,6 @@ class McpContextBridgePipeTests(unittest.TestCase):
             self.bridge.cleanup()
 
     def test_pipe_access_list_grants_only_the_current_user(self):
-        import win32api
-        import win32con
-        import win32file
-        import win32security
 
         process_token = win32security.OpenProcessToken(
             win32api.GetCurrentProcess(), win32con.TOKEN_QUERY

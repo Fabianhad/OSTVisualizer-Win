@@ -118,6 +118,23 @@ from .geometry_utils import (
     rotate_position_coords,
 )
 
+_TWO_POINT_POSITION_LENGTH = 4
+_TEXT_BOX_POSITION_LENGTH = 4
+_TEXT_POSITION_WITH_ROTATION_LENGTH = 5
+_SELECT_BAND_DRAG_THRESHOLD_PX = 5
+_ROTATION_EPSILON_DEG = 1e-9
+_MIN_SELECT_BAND_SIZE_PX = 2
+_MIN_ZOOM_BAND_SIZE_PX = 5
+_POINT_COORDINATE_COUNT = 2
+_MIN_BOX_EXTENT = 1e-9
+_BOTTOM_RIGHT_HANDLE = 2
+_BOTTOM_LEFT_HANDLE = 3
+_BOTTOM_EDGE = 2
+_LEFT_EDGE = 3
+_MIN_AREA_POSITION_LENGTH = 6
+_MIN_POLYGON_POINTS = 3
+_ROTATE_HANDLE_HIT_RADIUS_PX = 16
+
 
 def _ink_strip_prefix(pos: list[float]) -> list[float]:
     start = 1 if len(pos) % 2 == 1 else 0
@@ -146,7 +163,7 @@ def _rotate_compact_box_annotation(
     orig_pos: list[float], snapped_deg: float, cx: float, cy: float
 ) -> list[float] | None:
     n_coords = len(orig_pos) - 1 if len(orig_pos) % 2 == 1 else len(orig_pos)
-    if n_coords != 4:
+    if n_coords != _TWO_POINT_POSITION_LENGTH:
         return None
     x1, y1, x2, y2 = orig_pos[:4]
     corners = [x2, y2, x1, y1, x2, y1, x1, y2]
@@ -168,13 +185,15 @@ def _rotate_annotation(
 ) -> list[float]:
     if (ann.is_text or ann.annotation_type == ANNOTATION_TYPE_CALLOUT) and len(
         orig_pos
-    ) >= 4:
+    ) >= _TEXT_BOX_POSITION_LENGTH:
         new_pos = list(orig_pos)
         new_pos[0], new_pos[1] = rotate_points_around(
             orig_pos[:2], snapped_deg, cx, cy
         )[:2]
         delta_rad = math.radians(snapped_deg)
-        existing_rot = orig_pos[4] if len(orig_pos) >= 5 else 0.0
+        existing_rot = (
+            orig_pos[4] if len(orig_pos) >= _TEXT_POSITION_WITH_ROTATION_LENGTH else 0.0
+        )
         new_pos[4:5] = [existing_rot + delta_rad]
         return new_pos
     if ann.is_ink:
@@ -421,10 +440,11 @@ class InputHandlerMixin:
         advanced_mouse_controls = self._advanced_mouse_controls_active()
         mods = event.modifiers()
         pixel_delta = event.pixelDelta()
-        if not pixel_delta.isNull():
-            delta_y = pixel_delta.y()
-        else:
-            delta_y = event.angleDelta().y() / 120.0 * 80
+        delta_y = (
+            pixel_delta.y()
+            if not pixel_delta.isNull()
+            else event.angleDelta().y() / 120.0 * 80
+        )
         if self._cursor_mode == CURSOR_MODE_ZOOM:
             if not (mods & Qt.KeyboardModifier.ControlModifier):
                 self._apply_wheel_zoom(event, delta_y)
@@ -922,7 +942,8 @@ class InputHandlerMixin:
                                 ):
                                     if (
                                         atype != ANNOTATION_TYPE_TEXT
-                                        or len(ann.position) >= 4
+                                        or len(ann.position)
+                                        >= _TEXT_BOX_POSITION_LENGTH
                                     ):
                                         self._drag_handle_corner_count = 4
                                         if self._drag_handle_index >= 0:
@@ -1165,7 +1186,10 @@ class InputHandlerMixin:
         if self._select_band_origin is not None:
             vp_origin = self.mapFromScene(self._select_band_origin)
             delta = cur_vp - vp_origin
-            if abs(delta.x()) > 5 or abs(delta.y()) > 5:
+            if (
+                abs(delta.x()) > _SELECT_BAND_DRAG_THRESHOLD_PX
+                or abs(delta.y()) > _SELECT_BAND_DRAG_THRESHOLD_PX
+            ):
                 self._select_band_dragged = True
             if (
                 self._zoom_press_ctrl
@@ -1184,7 +1208,10 @@ class InputHandlerMixin:
                 return
             if (
                 not self._select_band_active
-                and (abs(delta.x()) > 5 or abs(delta.y()) > 5)
+                and (
+                    abs(delta.x()) > _SELECT_BAND_DRAG_THRESHOLD_PX
+                    or abs(delta.y()) > _SELECT_BAND_DRAG_THRESHOLD_PX
+                )
                 and not self._drag_plan_item_uid
                 and not self._drag_multi_orig_positions
             ):
@@ -1348,7 +1375,7 @@ class InputHandlerMixin:
             self._rotation_drag_snapped_deg = 0.0
             self._rotation_drag_preview_items = []
             self._rotation_drag_handle_origins = []
-            if abs(snapped_deg) > 1e-9:
+            if abs(snapped_deg) > _ROTATION_EPSILON_DEG:
                 if slope_mode:
                     self._apply_slope_rotation(rotation_drag_uid, snapped_deg)
                 elif single:
@@ -1393,7 +1420,10 @@ class InputHandlerMixin:
                 self._rubber_band.hide()
                 vp_origin = self.mapFromScene(origin)
                 rect = QRect(vp_origin, vp_pos).normalized()
-                if rect.width() > 2 and rect.height() > 2:
+                if (
+                    rect.width() > _MIN_SELECT_BAND_SIZE_PX
+                    and rect.height() > _MIN_SELECT_BAND_SIZE_PX
+                ):
                     scene_rect = self.mapToScene(rect).boundingRect()
                     new_uids = set()
                     for item in self._scene.items(
@@ -1682,7 +1712,10 @@ class InputHandlerMixin:
             self._rubber_band_origin = None
             self._zoom_press_ctrl = False
             rect = QRect(vp_origin, vp_pos).normalized()
-            if rect.width() > 5 and rect.height() > 5:
+            if (
+                rect.width() > _MIN_ZOOM_BAND_SIZE_PX
+                and rect.height() > _MIN_ZOOM_BAND_SIZE_PX
+            ):
                 scene_rect = self.mapToScene(rect).boundingRect()
                 if scene_rect.isValid():
                     self._mark_user_view_changed_during_load()
@@ -1721,7 +1754,10 @@ class InputHandlerMixin:
             return
         stored_deg = math.degrees(stored_rad)
         atype = ann.annotation_type
-        if atype == ANNOTATION_TYPE_TEXT and len(pos) >= 5:
+        if (
+            atype == ANNOTATION_TYPE_TEXT
+            and len(pos) >= _TEXT_POSITION_WITH_ROTATION_LENGTH
+        ):
             pos[4] = 0.0
         elif atype in (
             ANNOTATION_TYPE_RECT,
@@ -1747,7 +1783,7 @@ class InputHandlerMixin:
     ) -> list:
         pos = list(orig_pos)
         start = 1 if len(pos) % 2 == 1 else 0
-        if len(pos) - start < 2:
+        if len(pos) - start < _POINT_COORDINATE_COUNT:
             return pos
         snapped_dx, snapped_dy = self._snapped_anchor_move(
             pos[start], pos[start + 1], ost_dx, ost_dy
@@ -1770,7 +1806,7 @@ class InputHandlerMixin:
             return pos
         if ann and ann.is_text:
             pos = list(orig_pos)
-            if len(pos) >= 2:
+            if len(pos) >= _POINT_COORDINATE_COUNT:
                 pos[0] += ost_dx
                 pos[1] += ost_dy
             return pos
@@ -1795,7 +1831,10 @@ class InputHandlerMixin:
     ) -> QtCore.QPointF:
         ann = self._current_annotations.get(uid)
         start = 1 if ann and ann.is_ink and len(orig_pos) % 2 == 1 else 0
-        if len(orig_pos) - start < 2 or len(new_pos) - start < 2:
+        if (
+            len(orig_pos) - start < _POINT_COORDINATE_COUNT
+            or len(new_pos) - start < _POINT_COORDINATE_COUNT
+        ):
             return QtCore.QPointF(fallback_sdx, fallback_sdy)
         item_sdx, item_sdy = self.ost_to_scene_delta(
             new_pos[start] - orig_pos[start],
@@ -1874,8 +1913,8 @@ class InputHandlerMixin:
                 child_orig is None
                 or parent_orig is None
                 or parent_new is None
-                or len(parent_orig) < 2
-                or len(parent_new) < 2
+                or len(parent_orig) < _POINT_COORDINATE_COUNT
+                or len(parent_new) < _POINT_COORDINATE_COUNT
             ):
                 continue
             parent_dx = parent_new[0] - parent_orig[0]
@@ -2022,7 +2061,7 @@ class InputHandlerMixin:
             dy,
         )
         pos = list(orig_pos)
-        if atype == ANNOTATION_TYPE_TEXT and len(pos) >= 4:
+        if atype == ANNOTATION_TYPE_TEXT and len(pos) >= _TEXT_BOX_POSITION_LENGTH:
             pos[2] = abs(nx2 - nx1)
             pos[3] = abs(ny2 - ny1)
             pos[0] = (nx1 + nx2) / 2
@@ -2033,9 +2072,15 @@ class InputHandlerMixin:
         n_pairs = len(pos) // 2
         for i in range(n_pairs):
             px, py = pos[i * 2], pos[i * 2 + 1]
-            pos[i * 2] = nx1 + (px - ox1) / ow * (nx2 - nx1) if abs(ow) > 1e-9 else nx1
+            pos[i * 2] = (
+                nx1 + (px - ox1) / ow * (nx2 - nx1)
+                if abs(ow) > _MIN_BOX_EXTENT
+                else nx1
+            )
             pos[i * 2 + 1] = (
-                ny1 + (py - oy1) / oh * (ny2 - ny1) if abs(oh) > 1e-9 else ny1
+                ny1 + (py - oy1) / oh * (ny2 - ny1)
+                if abs(oh) > _MIN_BOX_EXTENT
+                else ny1
             )
         return pos
 
@@ -2048,10 +2093,10 @@ class InputHandlerMixin:
             elif handle_idx == 1:
                 x2 += dx
                 y1 += dy
-            elif handle_idx == 2:
+            elif handle_idx == _BOTTOM_RIGHT_HANDLE:
                 x2 += dx
                 y2 += dy
-            elif handle_idx == 3:
+            elif handle_idx == _BOTTOM_LEFT_HANDLE:
                 x1 += dx
                 y2 += dy
         else:
@@ -2060,9 +2105,9 @@ class InputHandlerMixin:
                 y1 += dy
             elif edge == 1:
                 x2 += dx
-            elif edge == 2:
+            elif edge == _BOTTOM_EDGE:
                 y2 += dy
-            elif edge == 3:
+            elif edge == _LEFT_EDGE:
                 x1 += dx
         return x1, y1, x2, y2
 
@@ -2096,7 +2141,11 @@ class InputHandlerMixin:
             return ""
         uid = next(iter(self._selected_uids))
         takeoff = self._current_takeoffs.get(uid)
-        if not takeoff or takeoff.is_hole or len(takeoff.position) < 6:
+        if (
+            not takeoff
+            or takeoff.is_hole
+            or len(takeoff.position) < _MIN_AREA_POSITION_LENGTH
+        ):
             return ""
         condition = self._current_conditions.get(takeoff.condition_uid)
         if (
@@ -2217,7 +2266,7 @@ class InputHandlerMixin:
         excluded_uids=None,
     ) -> None:
         n_parent = len(orig_pos) // 2
-        if n_parent < 3:
+        if n_parent < _MIN_POLYGON_POINTS:
             return
         excluded_uids = excluded_uids or set()
         pcx, pcy = polygon_centroid(orig_pos, n_parent)
@@ -2715,7 +2764,10 @@ class InputHandlerMixin:
         if self._rotate_handle_item is None or vp_pos is None:
             return False
         handle_vp = self.mapFromScene(self._rotate_handle_item.pos())
-        return math.hypot(vp_pos.x() - handle_vp.x(), vp_pos.y() - handle_vp.y()) <= 16
+        return (
+            math.hypot(vp_pos.x() - handle_vp.x(), vp_pos.y() - handle_vp.y())
+            <= _ROTATE_HANDLE_HIT_RADIUS_PX
+        )
 
     def _has_active_cursor_press(self) -> bool:
         return bool(
@@ -2914,7 +2966,7 @@ class InputHandlerMixin:
         if takeoff is None and annotation is None:
             return None
         point_count = len(raw_pos) // 2
-        if point_count < 3 or len(raw_pos) % 2 != 0:
+        if point_count < _MIN_POLYGON_POINTS or len(raw_pos) % 2 != 0:
             return None
         if target.kind == "edge":
             if target.insert_point is None or not (
@@ -2929,7 +2981,9 @@ class InputHandlerMixin:
                 *raw_pos[insert_at:],
             ]
         elif target.kind == "vertex":
-            if point_count <= 3 or not (0 <= target.vertex_index < point_count):
+            if point_count <= _MIN_POLYGON_POINTS or not (
+                0 <= target.vertex_index < point_count
+            ):
                 return None
             remove_at = target.vertex_index * 2
             new_pos = raw_pos[:remove_at] + raw_pos[remove_at + 2 :]
@@ -2940,7 +2994,7 @@ class InputHandlerMixin:
         area_pts = [
             (tx_pos[index], tx_pos[index + 1]) for index in range(0, len(tx_pos), 2)
         ]
-        if len(area_pts) < 3 or not polygon_is_valid(area_pts):
+        if len(area_pts) < _MIN_POLYGON_POINTS or not polygon_is_valid(area_pts):
             return None
         if (
             takeoff is not None

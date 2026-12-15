@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gc
+import importlib
 import json
 import logging
 import logging as _a3_logging
@@ -184,9 +185,15 @@ from tests.presentation.utils.dialog_lifecycle_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import getpass
+import re
+
+from ost_visualizer.application.dtos.ai_takeoff_audit_dtos import hash_arguments
+from ost_visualizer.domain.entities.area import UNASSIGNED_AREA_UID
 from ost_visualizer.domain.entities.workspace_state import (
     WorkspaceState,
 )
+from ost_visualizer.presentation import texts
 from tests.presentation.coordinators.workspace_restore_support import (
     FakeCheckAction as _detached_support_FakeCheckAction,
     FakeSplitterForSidebarSizes as _detached_support_FakeSplitterForSidebarSizes,
@@ -576,6 +583,10 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         # The worker body swallows exceptions, so a ``self.fail`` raised from the
         # emit hook would be logged and lost; record emissions and assert on them.
         emitted = []
+
+        def emit(info):
+            return emitted.append(info)
+
         window = SimpleNamespace(
             emitted=emitted,
             _update_service=SimpleNamespace(check_for_updates=check_for_updates),
@@ -583,9 +594,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             _collaboration_shutdown_complete=False,
             _application_shutdown_finalized=False,
             _shutdown_deferred_callbacks={},
-            update_dialog_requested=SimpleNamespace(
-                emit=lambda info: emitted.append(info)
-            ),
+            update_dialog_requested=SimpleNamespace(emit=emit),
         )
         window._application_shutdown_terminal = lambda: (
             MainWindow._application_shutdown_terminal(window)
@@ -783,8 +792,12 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         window._collaboration_shutdown_pending = False
         window._collaboration_shutdown_complete = False
         window._application_shutdown_finalized = False
+
+        def call_set_update_dialog_active(active):
+            return active_states.append(active)
+
         window._visualization_service = SimpleNamespace(
-            set_update_dialog_active=lambda active: active_states.append(active)
+            set_update_dialog_active=call_set_update_dialog_active
         )
         window.icon_provider = object()
 
@@ -812,8 +825,12 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         window._collaboration_shutdown_pending = False
         window._collaboration_shutdown_complete = False
         window._application_shutdown_finalized = False
+
+        def call_set_update_dialog_active(active):
+            return active_states.append(active)
+
         window._visualization_service = SimpleNamespace(
-            set_update_dialog_active=lambda active: active_states.append(active)
+            set_update_dialog_active=call_set_update_dialog_active
         )
         window.icon_provider = object()
         with (
@@ -858,7 +875,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         self.assertEqual(active_states, [True])
 
     def test_update_dialog_return_tolerates_parent_destroying_dialog(self):
-        from shiboken6 import delete
+        delete = importlib.import_module("shiboken6").delete
 
         active_states = []
         window = MainWindow.__new__(MainWindow)
@@ -927,10 +944,14 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             logger_=logging.getLogger("tests.close_pending_page_view"),
         )
         shutdown_requests = []
+
+        def request_shutdown(callback):
+            return shutdown_requests.append(callback)
+
         collaboration = SimpleNamespace(
             shutdown_state=CollaborationShutdownState.RUNNING,
             drain_all_mutations_async=lambda callback: callback(True, ""),
-            request_shutdown=lambda callback: shutdown_requests.append(callback),
+            request_shutdown=request_shutdown,
         )
         window = MainWindow.__new__(MainWindow)
         window._collaboration_shutdown_pending = True
@@ -1733,9 +1754,6 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
     def test_a_successful_drain_requests_the_collaboration_shutdown_unless_it_is_closed(
         self,
     ):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            CollaborationShutdownState,
-        )
 
         host = self.host(state=CollaborationShutdownState.CLOSED)
         MainWindow._on_shutdown_mutation_drain_complete(host, True, "")
@@ -2273,7 +2291,7 @@ class MainWindowPreferenceTests(unittest.TestCase):
         window._project_data_service = SimpleNamespace(
             is_current_bid_locked=lambda: False
         )
-        window.ui_state_manager = SimpleNamespace(get_selected_bid_ref=lambda: object())
+        window.ui_state_manager = SimpleNamespace(get_selected_bid_ref=object)
         window.handlers = SimpleNamespace(
             cover_sheet=SimpleNamespace(
                 add_blank_page_from_takeoff_tab=lambda: add_calls.append("add")
@@ -2298,7 +2316,7 @@ class MainWindowPreferenceTests(unittest.TestCase):
         window._project_data_service = SimpleNamespace(
             is_current_bid_locked=lambda: False
         )
-        window.ui_state_manager = SimpleNamespace(get_selected_bid_ref=lambda: object())
+        window.ui_state_manager = SimpleNamespace(get_selected_bid_ref=object)
         window.takeoff_sidebar = SimpleNamespace(
             get_page_order=lambda: ["p1"],
             get_active_page_uid=lambda: "p1",
@@ -2327,18 +2345,19 @@ class MainWindowPreferenceTests(unittest.TestCase):
         window._project_data_service = SimpleNamespace(
             is_current_bid_locked=lambda: False
         )
-        window.ui_state_manager = SimpleNamespace(get_selected_bid_ref=lambda: object())
+        window.ui_state_manager = SimpleNamespace(get_selected_bid_ref=object)
         window.takeoff_sidebar = FakePageCombo()
 
         def add_page():
             window.takeoff_sidebar.order.append("p3")
             return True
 
+        def navigate_to_takeoff_page(page_uid):
+            return navigations.append(page_uid)
+
         window.handlers = SimpleNamespace(
             cover_sheet=SimpleNamespace(add_blank_page_from_takeoff_tab=add_page),
-            ui_event=SimpleNamespace(
-                navigate_to_takeoff_page=lambda page_uid: navigations.append(page_uid)
-            ),
+            ui_event=SimpleNamespace(navigate_to_takeoff_page=navigate_to_takeoff_page),
         )
         MainWindow.go_next_takeoff_page(window)
         self.assertEqual(navigations, ["p3"])
@@ -2568,9 +2587,6 @@ class MainWindowCreationDialogIdentityTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def test_shutdown_cannot_destroy_creation_owner_while_setup_is_pending(self):
-        from PySide6 import QtGui
-
-        from ost_visualizer.presentation.main_window import MainWindow
 
         host = SimpleNamespace(
             handlers=SimpleNamespace(
@@ -3169,7 +3185,7 @@ class MainWindowStartupImportTests(unittest.TestCase):
         MainWindow._complete_create_database_prompt(window)
 
     def test_database_prompt_tolerates_parent_destroying_dialog(self):
-        from shiboken6 import delete
+        delete = importlib.import_module("shiboken6").delete
 
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         self.assertIsNotNone(app)
@@ -4464,7 +4480,6 @@ class MainWindowAiTakeoffTests(unittest.TestCase):
                 self.assertIs(window._ai_takeoff_layer_uid(), expected)
 
     def test_ai_takeoffs_use_the_page_area_or_unassigned(self):
-        from ost_visualizer.domain.entities.area import UNASSIGNED_AREA_UID
 
         window = MainWindow.__new__(MainWindow)
         window._project_data_service = SimpleNamespace(
@@ -4475,9 +4490,6 @@ class MainWindowAiTakeoffTests(unittest.TestCase):
         self.assertEqual(window._ai_takeoff_area_uid("p3"), UNASSIGNED_AREA_UID)
 
     def test_ai_tool_calls_are_audited_with_hashed_arguments(self):
-        from ost_visualizer.application.dtos.ai_takeoff_audit_dtos import (
-            hash_arguments,
-        )
 
         window = self.audited_window()
         window._record_ai_tool("apply_changeset", {"changeset_id": "c1"}, "ok")
@@ -4496,7 +4508,6 @@ class MainWindowAiTakeoffTests(unittest.TestCase):
         self.assertEqual(second["input_hash"], hash_arguments({"limit": 5}))
 
     def test_ai_events_name_the_approver_only_for_applied_and_undone(self):
-        import getpass
 
         window = self.audited_window()
         for event in ("applied", "undone", "proposed", "discarded"):
@@ -4522,7 +4533,6 @@ class MainWindowAiTakeoffTests(unittest.TestCase):
         )
 
     def test_ai_review_decisions_are_audited_with_the_approver(self):
-        import getpass
 
         key = "0123456789abcdef0123456789abcdef"
         window = self.audited_window(bid_key=key)
@@ -6046,7 +6056,11 @@ class MainWindowA3SplitterTests(unittest.TestCase):
         window = self._window()
         order = []
         window._ensure_sidebar_column_visible = lambda: order.append("column")
-        window._ensure_left_splitter_pane_visible = lambda index: order.append(index)
+
+        def append(index):
+            return order.append(index)
+
+        window._ensure_left_splitter_pane_visible = append
         window._ensure_sidebar_pane_visible(1)
         self.assertEqual(order, ["column", 1])
 
@@ -7191,7 +7205,11 @@ class MainWindowA3ShellLayoutTests(unittest.TestCase):
         self.ensured = []
         window._ensure_sidebar_column_visible = lambda: self.ensured.append("column")
         window._ensure_pan_pane_visible = lambda: self.ensured.append("pan")
-        window._ensure_sidebar_pane_visible = lambda index: self.ensured.append(index)
+
+        def append(index):
+            return self.ensured.append(index)
+
+        window._ensure_sidebar_pane_visible = append
         return window
 
     def test_the_left_column_is_shown_for_any_visible_left_sidebar_or_the_pan(self):
@@ -7526,9 +7544,13 @@ class MainWindowA3AnnotationStyleTests(unittest.TestCase):
         self.config = _A3Config()
         self.updates = []
         self.saves = []
+
+        def update_app_options(update):
+            return self.updates.append(update)
+
         window._config_service = SimpleNamespace(
             get_config_snapshot=lambda: self.config,
-            update_app_options=lambda update: self.updates.append(update),
+            update_app_options=update_app_options,
         )
         window._workspace_state_coordinator = SimpleNamespace(
             request_save=lambda: self.saves.append("save")
@@ -7773,7 +7795,11 @@ class MainWindowA3ShellAccessorTests(unittest.TestCase):
         QtWidgets.QMainWindow.__init__(window)
         self.addCleanup(window.deleteLater)
         finished = []
-        window.splash_screen = SimpleNamespace(finish=lambda w: finished.append(w))
+
+        def finish(w):
+            return finished.append(w)
+
+        window.splash_screen = SimpleNamespace(finish=finish)
         scheduled = []
         with patch.object(
             QtCore.QTimer,
@@ -7874,8 +7900,12 @@ class MainWindowA3ShellAccessorTests(unittest.TestCase):
             show_dialog=lambda: log.append("dialog")
         )
         window.show_license_dialog()
+
+        def apply_hidden_items(items):
+            return log.append(items)
+
         window._takeoff_toolbar_visibility = SimpleNamespace(
-            apply_hidden_items=lambda items: log.append(items)
+            apply_hidden_items=apply_hidden_items
         )
         window.apply_takeoff_toolbar_visibility(("a", "b"))
         self.assertEqual(log, ["dialog", ("a", "b")])
@@ -8347,7 +8377,6 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
         )
 
     def test_ai_takeoffs_are_filed_in_a_dated_session_folder(self):
-        import re
 
         self.assertRegex(
             self.window._ai_applier._session_folder_name,
@@ -8389,7 +8418,6 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
         )
 
     def test_the_overlay_tools_offer_align_and_reset_after_move(self):
-        from ost_visualizer.presentation import texts
 
         window = self.window
         toolbar = self._toolbar()
@@ -8873,20 +8901,24 @@ class MainWindowImportProgressRealDialogTests(unittest.TestCase):
         self.assertEqual(self.host.flushed, ["real-target.mdb"])
         self._assert_released(dialog)
 
-    def test_a_worker_exception_becomes_a_failure_result_with_the_error_logged(self):
+    def test_a_worker_exception_becomes_a_failure_result_with_the_error_logged_once(
+        self,
+    ):
         def execute_imports(args, target, refresh_after_import=True):
             raise RuntimeError("import boom")
 
         args = self._args("one.ost", "two.osp")
         with (
-            self.assertLogs(
-                "ost_visualizer.presentation.components.progress_dialog", level="ERROR"
+            self.assertNoLogs(
+                "ost_visualizer.presentation.components.progress_dialog",
+                level="DEBUG",
             ),
             self.assertLogs(
                 "ost_visualizer.presentation.main_window", level="ERROR"
             ) as captured,
         ):
             result, dialog = self._run(execute_imports, args)
+        self.assertEqual(len(captured.records), 1)
         self.assertIn("import boom", captured.output[0])
         self.assertIs(captured.records[0].exc_info[1], dialog.error)
         self.assertEqual(

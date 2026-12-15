@@ -6,9 +6,19 @@ from unittest.mock import Mock, patch
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import delete
 
+from ost_visualizer.application.dtos.update_condition_dto import (
+    UpdateConditionResultDto,
+)
+from ost_visualizer.application.services.project_read_service import ProjectReadService
 from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.pattern import SOLID
 from ost_visualizer.domain.services.dimension_format_service import mm_to_inches
+from ost_visualizer.infrastructure.parsers.position_parser import (
+    clear_caches,
+    extract_z_value_from_name,
+)
+from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.config import COMPACT_SPACING
 from ost_visualizer.presentation.dialogs.condition_types_dialog import (
     ConditionTypesDialog,
@@ -340,7 +350,7 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
         dialog = self._make_dialog(condition)
         reloads = []
         dialog._layer_reload_fn = lambda: reloads.append(True) or []
-        dialog._layer_used_uids_fn = lambda: set()
+        dialog._layer_used_uids_fn = set
 
         class DestroyingLayersDialog(QtWidgets.QDialog):
             def __init__(self, *_args, parent=None, **_kwargs):
@@ -590,7 +600,6 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
         self.assertNotIn("condition_type", dto.get_changes())
 
     def test_shared_fields_carry_over_and_type_specific_fields_get_defaults(self):
-        from ost_visualizer.domain.entities.pattern import SOLID
 
         dialog = self._notes_dialog(notes="keep me")
         dialog._name_edit.setText("Pier")
@@ -974,7 +983,6 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
         dialog.close()
 
     def test_the_drop_run_box_explains_what_it_adds_in_the_3d_view(self):
-        from ost_visualizer.presentation import texts
 
         condition = Condition(
             uid="c1",
@@ -1450,10 +1458,6 @@ class EditConditionTypeChangeAndElevationTests(unittest.TestCase):
                 )
 
     def test_an_accepted_elevation_reloads_to_the_value_the_dialog_saved(self):
-        from ost_visualizer.infrastructure.parsers.position_parser import (
-            clear_caches,
-            extract_z_value_from_name,
-        )
 
         self.addCleanup(clear_caches)
         for metric, text, inches in (
@@ -1489,7 +1493,7 @@ class EditConditionTypeChangeAndElevationTests(unittest.TestCase):
             (False, "10'6"),
             (False, "5'abc"),
             (False, "-2'3"),
-            (False, "5′6"),
+            (False, "5\u20326"),
             (True, "5'6"),
         ):
             with self.subTest(metric=metric, text=text):
@@ -1523,10 +1527,6 @@ class EditConditionTypeChangeAndElevationTests(unittest.TestCase):
                 self.assertAlmostEqual(changes["z_value"], inches)
 
     def test_the_loader_still_reads_a_stored_feet_digit_name_as_feet(self):
-        from ost_visualizer.infrastructure.parsers.position_parser import (
-            clear_caches,
-            extract_z_value_from_name,
-        )
 
         self.addCleanup(clear_caches)
         self.assertEqual(extract_z_value_from_name("Footing @T 5'6"), (60.0, True))
@@ -1549,9 +1549,6 @@ class EditConditionUnknownTypeTests(unittest.TestCase):
         cls.app = _app()
 
     def _dialog(self, condition_type, has_takeoffs=False):
-        from ost_visualizer.application.dtos.update_condition_dto import (
-            UpdateConditionResultDto,
-        )
 
         condition = Condition(
             uid="c1",
@@ -1679,12 +1676,6 @@ class EditConditionSaveFidelityTests(unittest.TestCase):
         cls.app = _app()
 
     def _dialog(self, condition):
-        from ost_visualizer.application.dtos.update_condition_dto import (
-            UpdateConditionResultDto,
-        )
-        from ost_visualizer.application.services.project_read_service import (
-            ProjectReadService,
-        )
 
         saved = []
         dialog = WorkspaceEditConditionDialog(
@@ -1895,9 +1886,9 @@ class EditConditionElevationRuleTests(unittest.TestCase):
             "5'é",
             "5'_",
             "5'٣",
-            "5'６",
-            "5'ſ",
-            "5'K",
+            "5'\uff16",
+            "5'\u017f",
+            "5'\u212a",
             "5'一",
             "5'_'x",
         ):

@@ -3,6 +3,7 @@ import os
 import threading
 import unittest
 from collections import OrderedDict
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -40,6 +41,12 @@ from tests.presentation.components.plan_view.visible_frame_support import (
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )
+
+_CANCELLED_ON_CHECK = 2
+_FULL_CHANNEL = 255
+_CANVAS_MARGIN = 4
+_CANVAS_INNER_LIMIT = 211
+
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -164,7 +171,6 @@ class CompositeRendererTests(unittest.TestCase):
             self.assertEqual(draw.call_count, 1)
 
     def test_pdf_frame_key_separates_viewport_resolution_and_composition_inputs(self):
-        from dataclasses import replace
 
         cache = _SignaturePageCache()
         renderer = CompositeRenderer(cache)
@@ -310,7 +316,6 @@ class CompositeRendererTests(unittest.TestCase):
         self.assertIs(results[0], results[1])
 
     def test_overlay_canvas_key_covers_placement_resolution_and_tint(self):
-        from dataclasses import replace
 
         renderer = CompositeRenderer(_SignaturePageCache())
         page = _page()
@@ -511,7 +516,6 @@ class CompositeRendererTests(unittest.TestCase):
                 self.assertEqual(len(cache._composite_cache), 1)
 
     def test_composite_key_covers_geometry_but_not_post_composite_effects(self):
-        from dataclasses import replace
 
         cache = _SignaturePageCache()
         renderer = CompositeRenderer(cache)
@@ -566,7 +570,6 @@ class CompositeRendererTests(unittest.TestCase):
         self.assertFalse(cache._composite_cache)
 
     def test_page_dimension_change_moves_overlay_instead_of_reusing_old_pixels(self):
-        from dataclasses import replace
 
         class ColoredCache(_FramePageCache):
             def get_tinted_page(self, file_path, *_args, **_kwargs):
@@ -678,7 +681,7 @@ class CompositeRendererTests(unittest.TestCase):
         def cancelled():
             nonlocal cancellation_checks
             cancellation_checks += 1
-            return cancellation_checks >= 2
+            return cancellation_checks >= _CANCELLED_ON_CHECK
 
         result = renderer.render_composite_frame(
             _page(),
@@ -778,7 +781,6 @@ class CompositeRendererTests(unittest.TestCase):
         self.assertTrue(_ExplodingPainter.last_instance.ended)
 
     def test_composite_key_separates_bid_source_identity_and_base_signature(self):
-        from dataclasses import replace
 
         cache = _SignaturePageCache()
         # The replacement paths carry the same signatures as the originals so
@@ -1744,7 +1746,11 @@ class CompositePixelTests(unittest.TestCase):
             ),
         ):
             row = [_rgb(image, x, 100) for x in range(60, 160)]
-            blended = [px for px in row if 0 < px[0] < 255 and 0 < px[2] < 255]
+            blended = [
+                px
+                for px in row
+                if 0 < px[0] < _FULL_CHANNEL and 0 < px[2] < _FULL_CHANNEL
+            ]
             self.assertGreater(len(blended), 20)
 
     def test_a_degenerate_rect_leaves_the_canvas_without_an_overlay(self):
@@ -2441,7 +2447,14 @@ class CompositeEdgeAndCachingTests(unittest.TestCase):
         )
         row = [_rgb(image, x, 100) for x in range(60, 160)]
         self.assertGreater(
-            len([px for px in row if 0 < px[0] < 255 and 0 < px[2] < 255]), 20
+            len(
+                [
+                    px
+                    for px in row
+                    if 0 < px[0] < _FULL_CHANNEL and 0 < px[2] < _FULL_CHANNEL
+                ]
+            ),
+            20,
         )
 
     def test_one_pixel_wide_or_tall_overlays_are_drawn_by_the_canvas_and_the_composite(
@@ -3807,7 +3820,6 @@ class CompositeRendererSecondPassTests(unittest.TestCase):
 
     # -- what the cache keys do and do not tell apart -------------------------------
     def test_overlay_only_entries_are_per_page_path_and_page_size(self):
-        from dataclasses import replace
 
         cache = _SignaturePageCache()
         cache.signatures["other.pdf"] = cache.signatures["overlay.pdf"]
@@ -3834,7 +3846,6 @@ class CompositeRendererSecondPassTests(unittest.TestCase):
         # Characterisation: the renderer itself never reads layer visibility, but
         # the shared composite key has always carried it, so a visibility toggle
         # gets its own entry instead of reusing the other state's image.
-        from dataclasses import replace
 
         renderer = CompositeRenderer(_SignaturePageCache())
         page = _page()
@@ -3884,7 +3895,10 @@ class CompositeRendererSecondPassTests(unittest.TestCase):
                 probed = 0
                 for colour, (u, v) in centres.items():
                     x, y = self._rotated_point(angle, u * 5.4, v * 5.4)
-                    if 4 <= x <= 211 and 4 <= y <= 211:
+                    if (
+                        _CANVAS_MARGIN <= x <= _CANVAS_INNER_LIMIT
+                        and _CANVAS_MARGIN <= y <= _CANVAS_INNER_LIMIT
+                    ):
                         probed += 1
                         self.assertEqual(
                             _rgb(canvas, int(x), int(y)), colour, (colour, x, y)

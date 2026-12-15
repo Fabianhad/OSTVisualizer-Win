@@ -6,6 +6,10 @@ import time
 import unittest
 from pathlib import Path
 
+import win32api
+import win32con
+import win32security
+
 from ost_visualizer.application.dtos.ai_takeoff_audit_dtos import (
     AuditEntry,
     hash_arguments,
@@ -277,9 +281,6 @@ class AuditRotationTests(AuditLogTestCase):
 
 class AuditAclTests(unittest.TestCase):
     def test_the_directory_access_list_grants_only_the_current_user(self):
-        import win32api
-        import win32con
-        import win32security
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "audit"

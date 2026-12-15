@@ -40,9 +40,7 @@ class JsonRepositoryBase:
                 os.fsync(handle.fileno())
             temp_path.replace(self._file_path)
         except OSError as exc:
-            self.logger.error(
-                "Failed to save %s %s: %s", self._entity_name, self._file_path, exc
-            )
+            self._log_save_failure(exc)
             raise
         finally:
             with contextlib.suppress(OSError):
@@ -60,18 +58,27 @@ class JsonRepositoryBase:
                 os.link(temp_path, self._file_path)
             except FileExistsError:
                 return False
-            return True
         except OSError as exc:
-            self.logger.error(
-                "Failed to initialize %s %s: %s",
-                self._entity_name,
-                self._file_path,
-                exc,
-            )
+            self._log_initialize_failure(exc)
             raise
+        else:
+            return True
         finally:
             with contextlib.suppress(OSError):
                 temp_path.unlink(missing_ok=True)
+
+    def _log_save_failure(self, error: OSError) -> None:
+        self.logger.error(
+            "Failed to save %s %s: %s", self._entity_name, self._file_path, error
+        )
+
+    def _log_initialize_failure(self, error: OSError) -> None:
+        self.logger.error(
+            "Failed to initialize %s %s: %s",
+            self._entity_name,
+            self._file_path,
+            error,
+        )
 
     def _new_temp_path(self) -> Path:
         return self._file_path.with_name(

@@ -30,6 +30,20 @@ from .identity_allocation import AccessIdentityAllocationMixin
 from .serialization import coerce_binary_column_value, encode_text_blob
 
 
+def _require_source_condition(source_row, condition_uid, source_bid_uid) -> None:
+    if source_row is None:
+        raise ValueError(
+            f"Condition {condition_uid} was not found in bid {source_bid_uid}"
+        )
+
+
+def _require_temporary_numbers_fit(temp_offset: int) -> None:
+    if temp_offset + 1 < MIN_ACCESS_LONG:
+        raise ConditionNumberOverflowError(
+            CONDITION_OPERATIONS_MESSAGE_CANNOT_RENUMBER_THE_CONDITIONS_NO_TEMPORARY
+        )
+
+
 class ConditionOperationsMixin(AccessIdentityAllocationMixin):
     _CONDITION_CROSS_BID_CLEAR_COLUMNS = frozenset(
         {
@@ -149,7 +163,6 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                         "duplicate_conditions",
                     )
                     new_uids.append(str(new_uid))
-            return new_uids
         except ConditionNumberOverflowError:
             raise
         except Exception as exc:
@@ -157,6 +170,8 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                 raise
             self.logger.exception("Failed to duplicate conditions in %s", db_path)
             return []
+        else:
+            return new_uids
 
     def duplicate_conditions_to_bid(
         self,
@@ -202,11 +217,7 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                 )
                 for condition_uid in ordered_uids:
                     source_row = source_rows.get(int(condition_uid))
-                    if source_row is None:
-                        raise ValueError(
-                            f"Condition {condition_uid} was not found in bid "
-                            f"{source_bid_uid}"
-                        )
+                    _require_source_condition(source_row, condition_uid, source_bid_uid)
                     row_data = dict(source_row)
                     old_uid = str(int(row_data["UID"]))
                     new_uid, new_guid, next_ref_no = next(allocated_identities)
@@ -249,7 +260,6 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                         "duplicate_conditions_to_bid",
                     )
                     uid_map[old_uid] = str(new_uid)
-            return uid_map
         except ConditionNumberOverflowError:
             raise
         except Exception as exc:
@@ -262,6 +272,8 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                 db_path,
             )
             return {}
+        else:
+            return uid_map
 
     def insert_condition(
         self, db_path: str, bid_uid: str, spec: CreateConditionSpec
@@ -792,10 +804,7 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                 temp_offset = int(max_ref_no or 0) + count + 1
                 if temp_offset + count > MAX_CONDITION_NUMBER:
                     temp_offset = min(int(min_ref_no or 0), 0) - count - 1
-                    if temp_offset + 1 < MIN_ACCESS_LONG:
-                        raise ConditionNumberOverflowError(
-                            CONDITION_OPERATIONS_MESSAGE_CANNOT_RENUMBER_THE_CONDITIONS_NO_TEMPORARY
-                        )
+                    _require_temporary_numbers_fit(temp_offset)
                 for ref_no, condition_uid in enumerate(uid_ints, start=1):
                     cursor.execute(
                         "UPDATE [BidConditions] SET [RefNo] = ? "

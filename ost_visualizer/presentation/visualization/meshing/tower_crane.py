@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
-from ....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
 from ....domain.dtos.tower_crane_placement_dto import TowerCranePlacement
-from ....domain.entities.condition import Condition
-from ....domain.entities.takeoff import Takeoff
 from ..assets.tower_crane_models import tower_crane_catalog
 from ..core.geometry.takeoff_geometry import point_takeoff_vertical_extent
+
+if TYPE_CHECKING:
+    from ....application.interfaces.i_coordinate_transformer import (
+        ICoordinateTransformer,
+    )
+    from ....domain.entities.condition import Condition
+    from ....domain.entities.takeoff import Takeoff
+
+_POINT_COORDINATE_COUNT = 2
 
 
 def _page_transform_active(coord_system: ICoordinateTransformer | None) -> bool:
@@ -33,7 +40,7 @@ def tower_crane_placement(
     if spec is None or takeoff.is_negative:
         return None
     position = takeoff.position
-    if not position or len(position) < 2:
+    if not position or len(position) < _POINT_COORDINATE_COUNT:
         return None
     x, y = coord_system.transform_to_3d(position[0], position[1])
     z_offset, height = point_takeoff_vertical_extent(condition)

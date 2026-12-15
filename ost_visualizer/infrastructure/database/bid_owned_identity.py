@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from typing import TYPE_CHECKING
 
-from ...application.dtos.collaboration_dtos import PlanTakeoffOwnership
 from ...shared.texts import (
     BID_OWNED_IDENTITY_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST,
     BID_OWNED_IDENTITY_MESSAGE_CONTAINS_DUPLICATE_UID_AUTHORITATIVE_BID_OWNED,
@@ -13,7 +12,12 @@ from ...shared.texts import (
     BID_OWNED_IDENTITY_MESSAGE_THE_PLAN_OWNERSHIP_SNAPSHOT_MUST_COVER,
     BID_OWNED_IDENTITY_MESSAGE_THE_TAKEOFF_OWNERSHIP_CHANGED_BEFORE_THE,
 )
-from .schema_inspector_contract import IDatabaseSchemaInspector
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator, Sequence
+
+    from ...application.dtos.collaboration_dtos import PlanTakeoffOwnership
+    from .schema_inspector_contract import IDatabaseSchemaInspector
 
 BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE = 50
 

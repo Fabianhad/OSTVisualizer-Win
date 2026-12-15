@@ -40,10 +40,11 @@ class UpdateCheckService:
                 ),
                 release_notes_markdown=self._release_notes_markdown(response),
             )
-            return is_newer, version_info
         except Exception as exc:
-            self.logger.exception("Error checking for updates: %s", exc)
+            self.logger.error("Error checking for updates: %s", exc, exc_info=True)
             return False, None
+        else:
+            return is_newer, version_info
 
     def _is_version_newer(self, server_version: str, current_version: str) -> bool:
         try:
@@ -61,7 +62,6 @@ class UpdateCheckService:
                     return True
                 if server_part < current_part:
                     return False
-            return False
         except (ValueError, AttributeError) as exc:
             self.logger.warning(
                 "Failed to parse version strings: %s vs %s (%s)",
@@ -69,6 +69,8 @@ class UpdateCheckService:
                 current_version,
                 exc,
             )
+            return False
+        else:
             return False
 
     def _release_notes_markdown(self, response: dict) -> str:

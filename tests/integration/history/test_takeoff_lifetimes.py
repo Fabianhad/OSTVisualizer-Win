@@ -1,4 +1,6 @@
+import importlib
 import unittest
+from copy import deepcopy
 from dataclasses import replace
 from itertools import product
 
@@ -8,6 +10,8 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     PlanItemsPastePayload,
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.takeoff import Takeoff
 
 
 class TakeoffLifecycleHistoryTests(unittest.TestCase):
@@ -25,7 +29,9 @@ class TakeoffLifecycleHistoryTests(unittest.TestCase):
         self.assertEqual(write.calls[-1][2][0].condition_uid, "new-c1")
 
     def test_queued_paste_completion_cannot_select_into_replacement_page(self):
-        import tests.integration.history.test_property_lifetimes as fixtures
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_property_lifetimes"
+        )
 
         fixture = fixtures.PlanPropertyHistoryIdentityTests()
         handler, data, write, undo = fixture.make_handler()
@@ -37,7 +43,6 @@ class TakeoffLifecycleHistoryTests(unittest.TestCase):
             takeoff_specs=(InsertTakeoffSpec("c1", "p1", "0", [3, 4]),),
         )
         handler._queue_sql_plan_items_paste_payload(bid_ref, "p1", payload, ())
-        from copy import deepcopy
 
         data.pages["p1"] = deepcopy(data.pages["p1"])
         callback = write.queued_pastes[-1][-1]
@@ -52,9 +57,9 @@ class TakeoffLifecycleHistoryTests(unittest.TestCase):
         self.assertFalse(undo.can_undo())
 
     def test_queued_paste_completion_selects_only_in_its_own_bid_and_page(self):
-        import tests.integration.history.test_property_lifetimes as fixtures
-        from ost_visualizer.domain.entities.identity_refs import BidRef
-        from ost_visualizer.domain.entities.takeoff import Takeoff
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_property_lifetimes"
+        )
 
         fixture = fixtures.PlanPropertyHistoryIdentityTests()
         # "same" is the positive control: with no switch the completion selects
@@ -92,7 +97,9 @@ class TakeoffLifecycleHistoryTests(unittest.TestCase):
                 self.assertEqual(handler._plan_view.selected, expected)
 
     def test_child_paste_redo_follows_restored_parent_and_current_scale(self):
-        import tests.integration.history.test_property_lifetimes as fixtures
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_property_lifetimes"
+        )
 
         fixture = fixtures.PlanPropertyHistoryIdentityTests()
         for queued, source_uid in product((False, True), ("source", "parent")):
@@ -172,7 +179,9 @@ class TakeoffLifecycleHistoryTests(unittest.TestCase):
         callback(fixture.committed())
 
     def test_geometry_history_follows_delete_restore_mapping_not_reused_uid(self):
-        import tests.integration.history.test_property_lifetimes as fixtures
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_property_lifetimes"
+        )
 
         fixture = fixtures.PlanPropertyHistoryIdentityTests()
         for queued in (False, True):
@@ -227,7 +236,9 @@ class TakeoffLifecycleHistoryTests(unittest.TestCase):
                     self.assertEqual(data.takeoffs["restored"].rotation, 0)
 
     def test_duplicate_sql_completion_delivery_pushes_history_once(self):
-        import tests.integration.history.test_property_lifetimes as fixtures
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_property_lifetimes"
+        )
 
         fixture = fixtures.PlanPropertyHistoryIdentityTests()
         handler, data, write, undo = fixture.make_handler()
@@ -251,7 +262,9 @@ class TakeoffLifecycleHistoryTests(unittest.TestCase):
         self.assertTrue(undo.can_redo())
 
     def test_sql_geometry_history_adapts_to_current_page_scale(self):
-        import tests.integration.history.test_property_lifetimes as fixtures
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_property_lifetimes"
+        )
 
         fixture = fixtures.PlanPropertyHistoryIdentityTests()
         handler, data, write, undo = fixture.make_handler()

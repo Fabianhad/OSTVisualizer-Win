@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from ...domain.entities.database_descriptor import SqlServerDatabaseLocation
 from .connection_manager import SqlConnectionManager, SqlConnectionRequest
 from .database_metadata_contract import DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
+
+if TYPE_CHECKING:
+    from ...domain.entities.database_descriptor import SqlServerDatabaseLocation
 
 
 @dataclass(frozen=True)

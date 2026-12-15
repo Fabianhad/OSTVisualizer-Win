@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import uuid
-from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import pyodbc
 
@@ -27,10 +27,6 @@ from ...application.dtos.collaboration_dtos import (
     session_identities_equal,
 )
 from ...application.interfaces.i_collaboration_store import ICollaborationStore
-from ...application.interfaces.i_credential_store import ICredentialStore
-from ...application.interfaces.i_database_descriptor_registry import (
-    IDatabaseDescriptorRegistry,
-)
 from ...shared.texts import (
     COLLABORATION_STORE_MESSAGE_A_COMMITTED_SQL_TRANSACTION_CONTAINS_DUPLICATE,
     COLLABORATION_STORE_MESSAGE_A_COMMITTED_SQL_TRANSACTION_MARKER_HAS,
@@ -54,10 +50,20 @@ from .connection_manager import SqlConnectionManager, begin_snapshot_transaction
 from .database_metadata_contract import DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
 from .descriptor_connection import SqlDescriptorConnectionFactory
 from .errors import SqlErrorCode, SqlErrorDetails, SqlInfrastructureError
-from .remote_change_reader import SqlRemoteChangeReader
 from .schema_lock import acquire_operation_transaction_lock
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ...application.interfaces.i_credential_store import ICredentialStore
+    from ...application.interfaces.i_database_descriptor_registry import (
+        IDatabaseDescriptorRegistry,
+    )
+    from .remote_change_reader import SqlRemoteChangeReader
+
 _MAX_CHANGE_BATCH = 500
+_LOCK_STATUS_SESSION_EXPIRED = -2
+_LOCK_STATUS_HELD_BY_OTHER_OWNER = -3
 
 
 def _canonical_uuid_text(value) -> str:
@@ -445,11 +451,11 @@ class SqlCollaborationStore(ICollaborationStore):
                                 COLLABORATION_STORE_MESSAGE_ANOTHER_SESSION_IS_CHANGING_THE_SAME,
                             )
                         )
-                    if status == -2:
+                    if status == _LOCK_STATUS_SESSION_EXPIRED:
                         raise _session_error(
                             COLLABORATION_STORE_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_RECONNECT
                         )
-                    if status == -3:
+                    if status == _LOCK_STATUS_HELD_BY_OTHER_OWNER:
                         raise SqlInfrastructureError(
                             SqlErrorDetails(
                                 SqlErrorCode.LOCKED,

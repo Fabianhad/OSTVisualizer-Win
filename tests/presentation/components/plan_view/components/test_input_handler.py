@@ -435,8 +435,6 @@ class PlanNativeContextMenuTests(unittest.TestCase):
             QtCore.QTimer.singleShot(0, delete_plan_then_trigger)
             return menu
 
-        from types import SimpleNamespace
-
         event = SimpleNamespace(
             globalPos=lambda: window.mapToGlobal(QtCore.QPoint(20, 20))
         )
@@ -496,7 +494,6 @@ class PlanNativeContextMenuTests(unittest.TestCase):
         self.assertEqual(view.commands, [])
 
     def test_top_level_owner_deletion_unwinds_native_menu(self):
-        from types import SimpleNamespace
 
         window = QtWidgets.QWidget()
         view = _OwnedPlanMenuHarness(window)
@@ -1036,9 +1033,21 @@ class _CtrlDragFixture(unittest.TestCase):
         view._hotlink_items = []
         view._current_page_transform = lambda: None
         view._pt_to_scene = lambda x, y: QtCore.QPointF(float(x), float(y))
-        view._scene_pos_to_ost = lambda point: QtCore.QPointF(point)
-        view.transform = lambda: QTransform()
-        view.mapToScene = lambda point: QtCore.QPointF(point)
+
+        def call_QPointF(point):
+            return QtCore.QPointF(point)
+
+        view._scene_pos_to_ost = call_QPointF
+
+        def call_QTransform():
+            return QTransform()
+
+        view.transform = call_QTransform
+
+        def QPointF_2(point):
+            return QtCore.QPointF(point)
+
+        view.mapToScene = QPointF_2
         view.mapFromScene = lambda point: QtCore.QPoint(int(point.x()), int(point.y()))
         del view.find_takeoff_at
         del view.find_takeoffs_at
@@ -1209,8 +1218,16 @@ class _CtrlDragFixture(unittest.TestCase):
         view._uid_to_items = {"a1": [item]}
         view._scene_builder = FakeSceneBuilder()
         view._current_page_transform = lambda: None
-        view.transform = lambda: QTransform()
-        view.mapToScene = lambda point: QtCore.QPointF(point)
+
+        def call_QTransform():
+            return QTransform()
+
+        view.transform = call_QTransform
+
+        def call_QPointF(point):
+            return QtCore.QPointF(point)
+
+        view.mapToScene = call_QPointF
         view.mapFromScene = lambda point: QtCore.QPoint(int(point.x()), int(point.y()))
         del view.find_takeoff_at
         del view.find_takeoffs_at
@@ -1275,9 +1292,17 @@ class _CtrlDragFixture(unittest.TestCase):
         item.setData(0, "t1")
         view._scene.addItem(item)
         view._uid_to_items = {"t1": [item]}
-        view.mapToScene = lambda point: QtCore.QPointF(point)
+
+        def call_QPointF(point):
+            return QtCore.QPointF(point)
+
+        view.mapToScene = call_QPointF
         view.mapFromScene = lambda point: QtCore.QPoint(int(point.x()), int(point.y()))
-        view.transform = lambda: QTransform()
+
+        def call_QTransform():
+            return QTransform()
+
+        view.transform = call_QTransform
         del view.find_takeoff_at
         del view.find_takeoffs_at
         return view
@@ -3118,7 +3143,11 @@ class InputHandlerMixinMousepresseventTests(_CtrlDragFixture):
 
     def test_selected_hotlink_drag_does_not_start_rubber_band(self):
         view = self._make_hotlink_view(selected=True)
-        view.mapToScene = lambda point: QtCore.QPointF(point)
+
+        def call_QPointF(point):
+            return QtCore.QPointF(point)
+
+        view.mapToScene = call_QPointF
         view._scene_builder = FakeSceneBuilder()
         view._snap_increments = 1.0
         view.scene_to_ost_delta = lambda dx, dy: (dx, dy)
@@ -3221,7 +3250,11 @@ class InputHandlerMixinMousepresseventTests(_CtrlDragFixture):
         border2 = FakeItem(400.0, 400.0, uid="t2")
         view._selection_items = [border1, border2]
         view._snap_increments = 10.0
-        view.mapToScene = lambda point: QtCore.QPointF(point)
+
+        def call_QPointF(point):
+            return QtCore.QPointF(point)
+
+        view.mapToScene = call_QPointF
         view.scene_to_ost_delta = lambda dx, dy: (dx, dy)
         view.ost_to_scene_delta = lambda dx, dy: (dx, dy)
         press = FakeMouseEvent(x=0, y=0)
@@ -3281,7 +3314,11 @@ class InputHandlerMixinMousepresseventTests(_CtrlDragFixture):
             "t2": [FakeItem(200.0, 200.0)],
         }
         view._snap_increments = 10.0
-        view.mapToScene = lambda point: QtCore.QPointF(point)
+
+        def call_QPointF(point):
+            return QtCore.QPointF(point)
+
+        view.mapToScene = call_QPointF
         view.scene_to_ost_delta = lambda dx, dy: (dx, dy)
         view.ost_to_scene_delta = lambda dx, dy: (dx, dy)
         view.find_takeoff_at = lambda _scene_pos: "parent"
@@ -4043,7 +4080,11 @@ class AttachmentMovementTests(unittest.TestCase):
         }
         view._uid_to_items = {"attachment": [FakeItem()]}
         view._handle_infos = [SimpleNamespace(item=FakeItem(5.0, 5.0))]
-        view._pt_to_scene = lambda x, y: QPointF(x, y)
+
+        def call_QPointF(x, y):
+            return QPointF(x, y)
+
+        view._pt_to_scene = call_QPointF
         return view
 
     def add_backout(self, view, position):
@@ -4111,7 +4152,11 @@ class AttachmentMovementTests(unittest.TestCase):
 
     def test_toolbar_backout_rotation_cannot_escape_parent_without_attachments(self):
         view = self.make_view()
-        view._scene_builder.cs.ost_to_screen_pixels = lambda value: float(value)
+
+        def call_float(value):
+            return float(value)
+
+        view._scene_builder.cs.ost_to_screen_pixels = call_float
         del view._current_takeoffs["attachment"]
         self.add_backout(view, [1, 1, 9, 1, 9, 2, 1, 2])
         view._selected_uids = {"backout"}
@@ -4219,7 +4264,11 @@ class AttachmentMovementTests(unittest.TestCase):
         view._rotation_drag_snapped_deg = 0
         view._rotate_center_scene = QPointF(5, 5)
         view._update_rotation_handle_preview = lambda _angle: None
-        view.mapToScene = lambda point: QPointF(point)
+
+        def call_QPointF(point):
+            return QPointF(point)
+
+        view.mapToScene = call_QPointF
         view.mouseMoveEvent(FakeMouseEvent(x=5, y=10))
         self.assertEqual(view._rotation_drag_snapped_deg, 90)
 
@@ -4238,7 +4287,11 @@ class AttachmentMovementTests(unittest.TestCase):
         view._rotation_drag_snapped_deg = 0
         view._rotate_center_scene = QPointF(5, 5)
         view._update_rotation_handle_preview = lambda _angle: None
-        view.mapToScene = lambda point: QPointF(point)
+
+        def call_QPointF(point):
+            return QPointF(point)
+
+        view.mapToScene = call_QPointF
         view.mouseMoveEvent(FakeMouseEvent(x=5, y=10))
         self.assertEqual(view._rotation_drag_snapped_deg, 90)
 
@@ -4294,7 +4347,11 @@ class AttachmentMovementTests(unittest.TestCase):
                 view._drag_handle_index = handle
                 view._drag_orig_position = [5.0, 5.0]
                 view._drag_last_valid_new_pos = [5.0, 5.0]
-                view.mapToScene = lambda point: QPointF(point)
+
+                def call_QPointF(point):
+                    return QPointF(point)
+
+                view.mapToScene = call_QPointF
                 view.scene_to_ost_delta = lambda dx, dy: (dx, dy)
                 view.update_drag_handle_positions([8.0, 5.0], "attachment")
                 view.update_drag_handle_positions([20.0, 5.0], "attachment")
@@ -4417,7 +4474,11 @@ class AttachmentMovementTests(unittest.TestCase):
         self.set_attachment_dimensions(view, 4.0, 2.0)
         attachment = view._current_takeoffs["attachment"]
         attachment.position = [5.0, 1.0]
-        view._scene_builder.cs.ost_to_screen_pixels = lambda value: float(value)
+
+        def call_float(value):
+            return float(value)
+
+        view._scene_builder.cs.ost_to_screen_pixels = call_float
         flushed = []
         view._flush_rotation_group = lambda: flushed.append(True)
         view.rotate_selected_takeoffs(90.0)
@@ -4465,7 +4526,11 @@ class AttachmentMovementTests(unittest.TestCase):
         original = [2.5, 2.0, 3.5, 2.0, 3.5, 8.0, 2.5, 8.0]
         self.add_backout(view, original)
         view._selected_uids = {"backout"}
-        view._scene_builder.cs.ost_to_screen_pixels = lambda value: float(value)
+
+        def call_float(value):
+            return float(value)
+
+        view._scene_builder.cs.ost_to_screen_pixels = call_float
         flushed = []
         view._flush_rotation_group = lambda: flushed.append(True)
         view.rotate_selected_takeoffs(90.0)
@@ -4483,7 +4548,11 @@ class AttachmentMovementTests(unittest.TestCase):
                 view._drag_handle_index = handle
                 view._drag_orig_position = [5.0, 5.0]
                 view._drag_last_valid_new_pos = []
-                view.mapToScene = lambda point: QPointF(point)
+
+                def call_QPointF(point):
+                    return QPointF(point)
+
+                view.mapToScene = call_QPointF
                 view.scene_to_ost_delta = lambda dx, dy: (dx, dy)
                 view.mouseReleaseEvent(
                     FakeMouseEvent(x=20, y=5, buttons=Qt.MouseButton.NoButton)
@@ -4530,7 +4599,11 @@ class SmallSnappedDragTests(unittest.TestCase):
             12.0,
         ]
         view._is_handle_info_at_viewport_pos = lambda _info, _pos: False
-        view._pt_to_scene = lambda x, y: QPointF(x, y)
+
+        def call_QPointF(x, y):
+            return QPointF(x, y)
+
+        view._pt_to_scene = call_QPointF
         view.ost_to_scene_delta = lambda dx, dy: DragHandlerMixin.ost_to_scene_delta(
             view, dx, dy
         )
@@ -4877,7 +4950,11 @@ class PlanViewInteractionTests(unittest.TestCase):
         }
         view._selected_uids = {"a1"}
         emitted = []
-        view.annotation_styles_flushed.connect(lambda changes: emitted.extend(changes))
+
+        def extend(changes):
+            return emitted.extend(changes)
+
+        view.annotation_styles_flushed.connect(extend)
 
         def change_selection(*_args, **_kwargs):
             view._selected_uids = {"a2"}
@@ -5271,7 +5348,11 @@ class PlanViewInteractionTests(unittest.TestCase):
         # Release test-owned windows before another test enters a native popup
         # loop. cleanup() releases services, but does not destroy the Qt widget.
         owned = [view]
-        view.destroyed.connect(lambda: owned.clear())
+
+        def clear():
+            return owned.clear()
+
+        view.destroyed.connect(clear)
 
         def release_view():
             if owned:
@@ -5632,7 +5713,11 @@ class InputHandlerMixinDragTrackingTests(_CtrlDragFixture):
         view._apply_zoom = view.zoom_calls.append
         view.publications = []
         view._publish_current_page_view_state = lambda: view.publications.append(True)
-        view.mapToScene = lambda point: QtCore.QPointF(point)
+
+        def call_QPointF(point):
+            return QtCore.QPointF(point)
+
+        view.mapToScene = call_QPointF
         view.mapFromScene = lambda point: QtCore.QPoint(
             int(point.x()) + 7, int(point.y()) + 3
         )
@@ -6416,7 +6501,11 @@ class InputHandlerMixinRotationDragTests(_CtrlDragFixture):
         view._rotation_drag_orig_positions = {}
         view._rotation_drag_orig_rotations = {}
         view._rotate_center_scene = QtCore.QPointF(0.0, 0.0)
-        view.mapToScene = lambda point: QtCore.QPointF(point)
+
+        def call_QPointF(point):
+            return QtCore.QPointF(point)
+
+        view.mapToScene = call_QPointF
         view.preview_updates = []
         view._update_rotation_handle_preview = view.preview_updates.append
         view.preview_item = QGraphicsPathItem()
@@ -7935,7 +8024,11 @@ class InputHandlerMixinKeyboardShortcutTests(_CtrlDragFixture):
         view._place_linear_dragging = True
         view._place_area_rect_dragging = True
         view._last_mouse_vp_pos = QtCore.QPoint(3, 4)
-        view.mapToScene = lambda point: QtCore.QPointF(point)
+
+        def call_QPointF(point):
+            return QtCore.QPointF(point)
+
+        view.mapToScene = call_QPointF
         view.finish_intelligent_paste_placement = lambda: view.calls.append("finish")
         view.clear_place_preview = lambda: view.calls.append("clear_preview")
         view.update_place_preview = lambda pos: view.calls.append(("preview", pos))
@@ -8342,7 +8435,11 @@ class InputHandlerMixinCursorResolutionTests(_CtrlDragFixture):
         view = self._cursor_view()
         view.viewport = lambda: None
         self.assertIsNone(view._current_viewport_cursor_pos())
-        view.viewport = lambda: FakeCursorViewport()
+
+        def call_FakeCursorViewport():
+            return FakeCursorViewport()
+
+        view.viewport = call_FakeCursorViewport
         for point, expected in (
             (QtCore.QPoint(50, 60), QtCore.QPoint(50, 60)),
             (QtCore.QPoint(250, 60), None),
@@ -9803,7 +9900,11 @@ class PressLabelRoutingTests(_RealViewGestureFixture):
         finished = []
         view.is_text_annotation_inline_edit_active = lambda: True
         view._active_inline_text_editor_contains_scene_point = lambda pos: False
-        view._finish_active_inline_text_edit = lambda commit: finished.append(commit)
+
+        def append(commit):
+            return finished.append(commit)
+
+        view._finish_active_inline_text_edit = append
         event = self._event(Qt.MouseButton.LeftButton)
         view.mousePressEvent(event)
         self.assertTrue(event.isAccepted())
@@ -11972,7 +12073,11 @@ class KeyboardRoutingTests(_RealViewGestureFixture):
         view = self._keyed_view()
         finished = []
         view.is_text_annotation_inline_edit_active = lambda: True
-        view._finish_active_inline_text_edit = lambda commit: finished.append(commit)
+
+        def append(commit):
+            return finished.append(commit)
+
+        view._finish_active_inline_text_edit = append
         event = self._press(view, Qt.Key.Key_Escape)
         self.assertTrue(event.isAccepted())
         self.assertEqual(finished, [False])
@@ -11981,7 +12086,11 @@ class KeyboardRoutingTests(_RealViewGestureFixture):
         view = self._keyed_view()
         view.is_text_annotation_inline_edit_active = lambda: True
         finished = []
-        view._finish_active_inline_text_edit = lambda commit: finished.append(commit)
+
+        def append(commit):
+            return finished.append(commit)
+
+        view._finish_active_inline_text_edit = append
         self._press(view, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
         self._press(view, Qt.Key.Key_Control)
         self.assertEqual(self.emitted, [])
@@ -12461,9 +12570,11 @@ class KeyboardRoutingTests(_RealViewGestureFixture):
         view._ctrl_held = True
         view._zoom_press_ctrl = True
         cancelled = []
-        view._cancel_active_drag_interaction = lambda restore_preview: cancelled.append(
-            restore_preview
-        )
+
+        def append(restore_preview):
+            return cancelled.append(restore_preview)
+
+        view._cancel_active_drag_interaction = append
         view.keyReleaseEvent(self._key(Qt.Key.Key_Control, press=False))
         self.assertIs(view._ctrl_held, False)
         self.assertEqual(cancelled, [True])
@@ -15680,9 +15791,11 @@ class InputHandlerWidgetEventSweepTests(_RealViewGestureFixture):
     def test_focus_loss_cancels_drag_interactions_and_restores_their_preview(self):
         view = self._real_view()
         cancelled = []
-        view._cancel_active_drag_interaction = lambda restore_preview: cancelled.append(
-            restore_preview
-        )
+
+        def append(restore_preview):
+            return cancelled.append(restore_preview)
+
+        view._cancel_active_drag_interaction = append
         view._cancel_rotation_drag_interaction = lambda: cancelled.append("rotation")
         view.reset_ctrl_held = lambda: cancelled.append("ctrl")
         view.focusOutEvent(QtGui.QFocusEvent(QtCore.QEvent.Type.FocusOut))

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
 
-from ....domain.entities.config import Config
-from ....domain.entities.font_definition import FontDefinition
 from ...config import COMPACT_SPACING, DIALOG_BUTTON_WIDTH, RELAXED_SPACING
 from ...texts import (
     FONTS_COLORS_TAB_BUTTON_CHANGE_COLOR,
@@ -31,6 +30,10 @@ from ...utils.font_catalog import (
 from ...utils.qt_lifecycle import delete_later_if_valid
 from ...utils.windows import remove_minimize_maximize
 from .font_dialog import FontDialog
+
+if TYPE_CHECKING:
+    from ....domain.entities.config import Config
+    from ....domain.entities.font_definition import FontDefinition
 
 FONT_CATEGORY_TEXT = "text"
 FONT_CATEGORY_AREA_LABEL = "area_label"

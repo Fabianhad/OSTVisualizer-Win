@@ -1,10 +1,12 @@
 import base64
+import logging
 import unittest
 from types import SimpleNamespace
 
 from ost_visualizer.application.builders.annotation_view_builder import (
     AnnotationViewBuilder,
 )
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.service_container import ServiceContainer
 from ost_visualizer.domain.entities.workspace_state import (
     WorkspaceState,
@@ -124,7 +126,6 @@ class AnnotationViewBuilderTests(unittest.TestCase):
 
 class AnnotationViewBuilderLoggingAndFallbackTests(unittest.TestCase):
     def build(self, with_main_window):
-        import logging
 
         services = {
             "project_data_service": object(),
@@ -197,7 +198,6 @@ class AnnotationViewBuilderHotlinkWiringTests(unittest.TestCase):
     def test_a_hotlink_click_resolves_the_registered_open_view_use_case_at_click_time(
         self,
     ):
-        from ost_visualizer.application.events.app_events import AppEvents
 
         container = ServiceContainer()
         bus = EventBus()

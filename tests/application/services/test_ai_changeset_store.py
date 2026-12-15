@@ -707,10 +707,19 @@ class StateMachineTests(StoreTestCase):
         )
 
     def review_actions(self):
+        def discard(uid):
+            return self.store.discard(uid)
+
+        def reject(uid):
+            return self.store.reject(uid)
+
+        def request_apply(uid):
+            return self.proposals.request_apply(uid)
+
         return {
-            "discard": lambda uid: self.store.discard(uid),
-            "reject": lambda uid: self.store.reject(uid),
-            "request_apply": lambda uid: self.proposals.request_apply(uid),
+            "discard": discard,
+            "reject": reject,
+            "request_apply": request_apply,
             "add_assumption": lambda uid: self.proposals.add_assumption(
                 uid, SUBJECT_OTHER, "c1", "flat", "ramp", "S-102"
             ),
@@ -748,9 +757,19 @@ class StateMachineTests(StoreTestCase):
                 continue
             with self.subTest(state=state):
                 self.setUp()
-                self.assert_refused(state, lambda uid: self.store.approve(uid))
+
+                def approve(uid):
+                    return self.store.approve(uid)
+
+                self.assert_refused(state, approve)
 
     def test_completion_marks_are_only_accepted_in_their_own_state(self):
+        def mark_failed(uid):
+            return self.store.mark_failed(uid)
+
+        def mark_undone(uid):
+            return self.store.mark_undone(uid)
+
         marks = {
             "mark_applied": (
                 lambda uid: self.store.mark_applied(
@@ -758,8 +777,8 @@ class StateMachineTests(StoreTestCase):
                 ),
                 STATUS_APPLYING,
             ),
-            "mark_failed": (lambda uid: self.store.mark_failed(uid), STATUS_APPLYING),
-            "mark_undone": (lambda uid: self.store.mark_undone(uid), STATUS_APPLIED),
+            "mark_failed": (mark_failed, STATUS_APPLYING),
+            "mark_undone": (mark_undone, STATUS_APPLIED),
         }
         for name, (action, only_state) in marks.items():
             for state in self.ALL_STATES:
@@ -1118,11 +1137,23 @@ class RoundTwoTests(StoreTestCase):
         self.assertEqual(self.tokens.calls, [self.CALL])
 
     def test_time_expiry_is_noticed_by_every_operation_that_looks_a_changeset_up(self):
+        def discard(uid):
+            return self.proposals.discard(uid)
+
+        def reject(uid):
+            return self.store.reject(uid)
+
+        def request_apply(uid):
+            return self.proposals.request_apply(uid)
+
+        def approve(uid):
+            return self.store.approve(uid)
+
         operations = {
-            "discard": lambda uid: self.proposals.discard(uid),
-            "reject": lambda uid: self.store.reject(uid),
-            "request_apply": lambda uid: self.proposals.request_apply(uid),
-            "approve": lambda uid: self.store.approve(uid),
+            "discard": discard,
+            "reject": reject,
+            "request_apply": request_apply,
+            "approve": approve,
             "accept": lambda uid: self.store.accept_assumption(uid, "a1"),
             "override": lambda uid: self.store.override_assumption(uid, "a1", "9"),
             "revise": lambda uid: self.proposals.revise_assumption(uid, "a1", "9", "x"),
@@ -1234,7 +1265,8 @@ class GuardedDict(dict):
         self.lock = lock
 
     def check(self):
-        assert self.lock.depth > 0, "state touched without the store lock"
+        if self.lock.depth <= 0:
+            raise AssertionError("state touched without the store lock")
 
     def __setitem__(self, key, value):
         self.check()
@@ -1279,7 +1311,8 @@ class GuardedList(list):
         self.lock = lock
 
     def check(self):
-        assert self.lock.depth > 0, "state touched without the store lock"
+        if self.lock.depth <= 0:
+            raise AssertionError("state touched without the store lock")
 
     def append(self, item):
         self.check()

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from ...application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
     SqlDatabaseCatalogEntry,
 )
-from ...domain.entities.database_descriptor import SqlServerDatabaseLocation
 from ...shared.texts import (
     CATALOG_MESSAGE_DATABASE_IS_NOT_AVAILABLE_TO_THIS,
     CATALOG_MESSAGE_THE_CURRENT_LOGIN_DOES_NOT_HAVE,
@@ -15,6 +16,9 @@ from .connection_manager import SqlConnectionManager, SqlConnectionRequest
 from .schema_definition import SQL_SCHEMA_V1
 from .schema_inspector import SqlSchemaInspector
 from .schema_validator import SqlSchemaValidator
+
+if TYPE_CHECKING:
+    from ...domain.entities.database_descriptor import SqlServerDatabaseLocation
 
 
 class SqlDatabaseCatalog:

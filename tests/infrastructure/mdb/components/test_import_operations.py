@@ -1,3 +1,4 @@
+import copy
 import datetime
 import sqlite3
 import unittest
@@ -21,6 +22,10 @@ from ost_visualizer.infrastructure.mdb.components import (
     import_operations as import_operations_module,
 )
 from ost_visualizer.infrastructure.mdb.raw_bid_integrity import RawBidRelationship
+from ost_visualizer.infrastructure.mdb.schema_contract import (
+    PAGE_SECTIONS,
+    RAW_BID_TABLES,
+)
 from tests.helpers.mdb.import_export_support import (
     _create_import_schema as _import_export_support__create_import_schema,
     _SqliteConnection as _import_export_support__SqliteConnection,
@@ -2538,10 +2543,6 @@ class ImportOperationsStoredValueContractTests(unittest.TestCase):
         )
 
     def test_the_uid_floor_scans_every_table_the_import_can_write(self):
-        from ost_visualizer.infrastructure.mdb.schema_contract import (
-            PAGE_SECTIONS,
-            RAW_BID_TABLES,
-        )
 
         tables = ["Bids", "CdnTypes", "JobStatuses", *RAW_BID_TABLES, *PAGE_SECTIONS]
         self.assertEqual(len(tables), len(set(tables)))
@@ -3034,7 +3035,6 @@ class ImportOperationsMasterIdentityEdgeTests(unittest.TestCase):
                 )
 
     def test_the_resolvers_leave_the_callers_incoming_rows_untouched(self):
-        import copy
 
         connection, writer = self._writer(*self._ACCESS_LEVELS_SCHEMA)
         raw_data = RawBidData(

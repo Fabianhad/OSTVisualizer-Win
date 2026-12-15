@@ -18,6 +18,8 @@ from ost_visualizer.domain.entities.database_descriptor import (
     SqlServerDatabaseLocation,
 )
 
+_MAX_JOIN_TIMEOUT = 0.5
+
 
 class _Registry:
     def __init__(self):
@@ -506,7 +508,7 @@ class SqlWorkspaceStateLifecycleBoundaryTests(_WorkspaceFixture):
         excepthook.assert_not_called()
         self.assertEqual(len(joins), 1)
         self.assertIsNotNone(joins[0])
-        self.assertTrue(0 < joins[0] <= 0.5)
+        self.assertTrue(0 < joins[0] <= _MAX_JOIN_TIMEOUT)
         self.assertFalse(service._thread.is_alive())
         self.assertTrue(service._thread.daemon)
         self.assertEqual(service._thread.name, "SqlWorkspaceState")

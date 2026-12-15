@@ -4,9 +4,14 @@ import argparse
 import ast
 import io
 import subprocess
+import sys
 import tarfile
 from collections import Counter
 from pathlib import Path
+
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.console import echo
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -59,13 +64,13 @@ def main():
         for path in (ROOT / "tests").rglob("test_*.py")
     )
     for kind, expected, actual in zip(("methods", "assertions"), old, new, strict=True):
-        print(f"{kind}: baseline={expected.total()}, current={actual.total()}")
+        echo(f"{kind}: baseline={expected.total()}, current={actual.total()}")
         missing, added = expected - actual, actual - expected
         if missing or added:
-            print(f"  missing: {dict(missing)}\n  added: {dict(added)}")
+            echo(f"  missing: {dict(missing)}\n  added: {dict(added)}")
             if missing or (added and not args.allow_additions):
                 raise SystemExit(1)
-    print(
+    echo(
         "All original test names and assertion counts retained. Run the suite to verify behavior."
     )
 

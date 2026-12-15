@@ -1,13 +1,19 @@
 import math
+import random
 import time
 import unittest
 from unittest import mock
 
-from ost_visualizer.domain.services import ai_dashed_outline as dashed_module
+from ost_visualizer.domain.services import (
+    ai_dashed_outline as dashed,
+    ai_dashed_outline as dashed_module,
+)
 from ost_visualizer.domain.services.ai_dashed_outline import (
     DASH_BRIDGE_TOLERANCE_PTS,
+    DASH_JOIN_PTS,
     DashedAnalysisTimeout,
     DashedBoundary,
+    _corner_chains,
     _pattern_gap,
     _touching_chains,
     bridge_limit,
@@ -29,6 +35,17 @@ from ost_visualizer.domain.services.ai_planar_regions import (
     ring_area,
 )
 from tests.helpers import ai_mat_outline as mat
+
+_MIDDLE_HATCH_X_MIN = 120.0
+_MIDDLE_HATCH_X_MAX = 170.0
+_MIDDLE_HATCH_Y_MIN = 150.0
+_MIDDLE_HATCH_Y_MAX = 220.0
+_INNER_HATCH_MIN = 40.0
+_INNER_HATCH_MAX = 80.0
+_AXIS_EPSILON = 1e-6
+_REVERSE_PROBABILITY = 0.5
+_DASHED_PROBABILITY = 0.25
+
 
 OUTLINE = {"width": mat.OUTLINE_WIDTH, "color": "#000000"}
 HATCH = {"width": 0.24, "color": "#ababab"}
@@ -106,7 +123,8 @@ class DashedPieceTests(unittest.TestCase):
         middle = [
             len(lines) + position
             for position, piece in enumerate(hatch)
-            if 120.0 < piece.x1 < 170.0 and 150.0 < piece.y1 < 220.0
+            if _MIDDLE_HATCH_X_MIN < piece.x1 < _MIDDLE_HATCH_X_MAX
+            and _MIDDLE_HATCH_Y_MIN < piece.y1 < _MIDDLE_HATCH_Y_MAX
         ]
         self.assertTrue(middle)
         self.assertFalse(set(middle) & set(pieces))
@@ -120,7 +138,8 @@ class DashedPieceTests(unittest.TestCase):
         middle = [
             position
             for position, piece in enumerate(hatch)
-            if 40.0 < piece.x1 < 80.0 and 40.0 < piece.y1 < 80.0
+            if _INNER_HATCH_MIN < piece.x1 < _INNER_HATCH_MAX
+            and _INNER_HATCH_MIN < piece.y1 < _INNER_HATCH_MAX
         ]
         self.assertTrue(middle)
         self.assertFalse(set(middle) & set(pieces))
@@ -276,7 +295,7 @@ class DashBridgeTests(unittest.TestCase):
             for a, b in zip(
                 region.outer, region.outer[1:] + region.outer[:1], strict=False
             )
-            if abs(a[0] - b[0]) > 1e-6 and abs(a[1] - b[1]) > 1e-6
+            if abs(a[0] - b[0]) > _AXIS_EPSILON and abs(a[1] - b[1]) > _AXIS_EPSILON
         ]
         self.assertGreaterEqual(len(diagonal), 4 * mat.CORNER_PIECES)
         for x1, y1, x2, y2 in boundary.bridges:
@@ -388,7 +407,6 @@ class DashedComponentTests(unittest.TestCase):
 
 
 def _reference_corner_chains(lines, members, pieces):
-    from ost_visualizer.domain.services import ai_dashed_outline as dashed
 
     chosen = [index for index in members if index in pieces]
     loose = [
@@ -439,7 +457,6 @@ def _reference_corner_chains(lines, members, pieces):
 
 class CornerChainScalingTests(unittest.TestCase):
     def random_page(self, rng):
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         anchors = [
             (rng.uniform(0, 60), rng.uniform(0, 60)) for _ in range(rng.randint(3, 12))
@@ -459,17 +476,14 @@ class CornerChainScalingTests(unittest.TestCase):
                 start[0] + length * math.cos(angle),
                 start[1] + length * math.sin(angle),
             )
-            if rng.random() < 0.5:
+            if rng.random() < _REVERSE_PROBABILITY:
                 start, end = end, start
             lines.append(LineSegment(start[0], start[1], end[0], end[1], width=0.5))
-            if rng.random() < 0.25:
+            if rng.random() < _DASHED_PROBABILITY:
                 pieces[len(lines) - 1] = rng.choice((3.0, 4.5, 6.0))
         return lines, list(range(len(lines))), pieces
 
     def test_corner_chains_match_a_brute_force_reference_on_random_pages(self):
-        import random
-
-        from ost_visualizer.domain.services.ai_dashed_outline import _corner_chains
 
         rng = random.Random(29)
         compared = 0
@@ -481,10 +495,6 @@ class CornerChainScalingTests(unittest.TestCase):
         self.assertGreater(compared, 100)
 
     def fan(self, count):
-        from ost_visualizer.domain.services.ai_linework import (
-            LineSegment,
-            classify_linework,
-        )
 
         lines = [
             LineSegment(
@@ -502,11 +512,6 @@ class CornerChainScalingTests(unittest.TestCase):
         return lines, classify_linework(lines)
 
     def test_an_expired_deadline_stops_the_analysis(self):
-        import time
-
-        from ost_visualizer.domain.services.ai_dashed_outline import (
-            DashedAnalysisTimeout,
-        )
 
         lines, kinds = self.fan(600)
         started = time.perf_counter()
@@ -519,11 +524,6 @@ class CornerChainScalingTests(unittest.TestCase):
         )
 
     def test_corner_pieces_exactly_at_the_join_distance_are_chained(self):
-        from ost_visualizer.domain.services.ai_dashed_outline import (
-            DASH_JOIN_PTS,
-            _corner_chains,
-        )
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         lines = [
             LineSegment(0.0, 0.0, 3.0, 0.0, width=0.5),
@@ -538,9 +538,6 @@ class CornerChainScalingTests(unittest.TestCase):
         self.assertEqual(_corner_chains(lines, [0, 1, 2, 3], {0: 3.0}), expected)
 
     def test_each_stage_honours_an_expired_deadline(self):
-        import time
-
-        from ost_visualizer.domain.services import ai_dashed_outline as dashed
 
         lines, _kinds = self.fan(50)
         expired = time.monotonic() - 1.0
@@ -560,10 +557,6 @@ class CornerChainScalingTests(unittest.TestCase):
                 stage()
 
     def test_thousands_of_ends_sharing_cells_join_in_near_linear_time(self):
-        import time
-
-        from ost_visualizer.domain.services.ai_dashed_outline import _corner_chains
-        from ost_visualizer.domain.services.ai_linework import LineSegment
 
         timings = {}
         for count in (2000, 8000):

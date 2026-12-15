@@ -10,6 +10,8 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 
+_TOKEN_LENGTH = 16
+
 
 class FakeProjectData:
     def __init__(self):
@@ -65,7 +67,7 @@ class ProjectDataTokenReaderTests(unittest.TestCase):
     def test_tokens_are_stable_while_nothing_changes(self):
         first = self.read()
         self.assertEqual(set(first), set(self.RESOURCES))
-        self.assertTrue(all(len(token) == 16 for token in first.values()))
+        self.assertTrue(all(len(token) == _TOKEN_LENGTH for token in first.values()))
         self.assertEqual(self.read(), first)
 
     def test_page_tokens_digest_the_scale_fields_as_canonical_key_sorted_json(self):

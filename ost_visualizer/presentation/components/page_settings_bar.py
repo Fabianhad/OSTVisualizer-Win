@@ -36,6 +36,9 @@ from ..utils.ost_blocking import exec_with_ost_blocking
 from ..utils.qt_lifecycle import delete_later_if_valid
 from ..utils.scales import ALL_SCALES, format_custom_scale
 
+_SCALE_MATCH_TOLERANCE = 1e-9
+
+
 logger = logging.getLogger(__name__)
 _DEFAULT_AREA_UID = "0"
 _CUSTOM_SCALE_DATA = "__custom_scale__"
@@ -211,8 +214,8 @@ class PageSettingsBar(QtWidgets.QWidget):
         for index in range(self._custom_scale_index):
             scale_sf1, scale_sf2 = self.scale_combo.itemData(index)
             if (
-                abs(scale_sf1 - target_sf1) < 1e-9
-                and abs(scale_sf2 - target_sf2) < 1e-9
+                abs(scale_sf1 - target_sf1) < _SCALE_MATCH_TOLERANCE
+                and abs(scale_sf2 - target_sf2) < _SCALE_MATCH_TOLERANCE
             ):
                 return index
         return -1

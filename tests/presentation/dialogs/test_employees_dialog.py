@@ -13,6 +13,7 @@ from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
 from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ost_visualizer.presentation.dtos.employee_edit_dtos import EmployeeRecord
 from ost_visualizer.presentation.texts import (
     EMPLOYEES_DIALOG_BUTTON_CANCEL,
     EMPLOYEES_DIALOG_BUTTON_CHANGE,
@@ -34,7 +35,6 @@ class EmployeeCreatedProjectionTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def test_newly_persisted_employee_can_receive_authoritative_updates(self):
-        from ost_visualizer.presentation.dtos.employee_edit_dtos import EmployeeRecord
 
         parent = EmployeesDialog(
             Mock(spec=IWindowIconProvider),

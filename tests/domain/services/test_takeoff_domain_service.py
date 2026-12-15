@@ -4,8 +4,14 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.takeoff_domain_service import (
     common_reassign_geometry_type,
+    condition_matches_reassign_geometry,
     condition_reassign_geometry_type,
+    expand_takeoff_uids_with_descendants,
+    group_area_takeoffs_with_holes,
+    group_takeoffs_by_type,
+    has_renderable_takeoff_position,
     is_takeoff_relevant_for_area_usage,
+    is_takeoff_visible,
     takeoffs_can_reassign_to_condition,
 )
 from ost_visualizer.domain.services.uom_service import (
@@ -156,9 +162,6 @@ def _cond(uid, condition_type, layer_visible=True):
 
 class TakeoffDescendantExpansionTests(unittest.TestCase):
     def test_selection_expands_to_every_descendant_but_not_siblings_or_ancestors(self):
-        from ost_visualizer.domain.services.takeoff_domain_service import (
-            expand_takeoff_uids_with_descendants,
-        )
 
         takeoffs = [
             _tk("root"),
@@ -181,9 +184,6 @@ class TakeoffDescendantExpansionTests(unittest.TestCase):
         self.assertEqual(expand_takeoff_uids_with_descendants(takeoffs, []), set())
 
     def test_unknown_selected_uids_are_kept_and_uids_are_compared_as_text(self):
-        from ost_visualizer.domain.services.takeoff_domain_service import (
-            expand_takeoff_uids_with_descendants,
-        )
 
         takeoffs = [_tk(2, parent_uid=1), _tk(3, parent_uid=2)]
         result = expand_takeoff_uids_with_descendants(
@@ -192,9 +192,6 @@ class TakeoffDescendantExpansionTests(unittest.TestCase):
         self.assertEqual(result, {"1", "2", "3", "ghost"})
 
     def test_cyclic_parentage_terminates_with_each_member_once(self):
-        from ost_visualizer.domain.services.takeoff_domain_service import (
-            expand_takeoff_uids_with_descendants,
-        )
 
         takeoffs = [
             _tk("a", parent_uid="b"),
@@ -206,9 +203,6 @@ class TakeoffDescendantExpansionTests(unittest.TestCase):
         )
 
     def test_the_input_collections_are_not_modified(self):
-        from ost_visualizer.domain.services.takeoff_domain_service import (
-            expand_takeoff_uids_with_descendants,
-        )
 
         selected = ["a"]
         takeoffs = [_tk("a"), _tk("b", parent_uid="a")]
@@ -219,9 +213,6 @@ class TakeoffDescendantExpansionTests(unittest.TestCase):
 
 class TakeoffRenderablePositionTests(unittest.TestCase):
     def test_minimum_coordinate_counts_per_condition_type(self):
-        from ost_visualizer.domain.services.takeoff_domain_service import (
-            has_renderable_takeoff_position,
-        )
 
         for condition_type, minimum in (
             (Condition.TYPE_COUNT, 2),
@@ -239,9 +230,6 @@ class TakeoffRenderablePositionTests(unittest.TestCase):
                     )
 
     def test_unknown_condition_types_and_missing_positions_are_never_renderable(self):
-        from ost_visualizer.domain.services.takeoff_domain_service import (
-            has_renderable_takeoff_position,
-        )
 
         self.assertIs(
             has_renderable_takeoff_position(
@@ -290,9 +278,6 @@ class TakeoffRenderablePositionTests(unittest.TestCase):
         self.assertIs(relevant(_tk("t", "missing", position=square), conditions), False)
 
     def test_is_takeoff_visible_delegates_to_the_entity(self):
-        from ost_visualizer.domain.services.takeoff_domain_service import (
-            is_takeoff_visible,
-        )
 
         conditions = {"c": _cond("c", 0, layer_visible=False)}
         self.assertIs(is_takeoff_visible(_tk("t"), conditions), False)
@@ -303,9 +288,6 @@ class TakeoffGroupingTests(unittest.TestCase):
     def test_takeoffs_group_by_condition_type_with_empty_buckets_and_unknowns_dropped(
         self,
     ):
-        from ost_visualizer.domain.services.takeoff_domain_service import (
-            group_takeoffs_by_type,
-        )
 
         conditions = {
             "l": _cond("l", 0),
@@ -333,9 +315,6 @@ class TakeoffGroupingTests(unittest.TestCase):
         self.assertIsNot(empty[0], empty[1])
 
     def test_area_holes_are_grouped_under_their_area_parent(self):
-        from ost_visualizer.domain.services.takeoff_domain_service import (
-            group_area_takeoffs_with_holes,
-        )
 
         conditions = {"area": _cond("area", 1), "line": _cond("line", 0)}
         parent = _tk("parent", "area")
@@ -359,9 +338,6 @@ class TakeoffGroupingTests(unittest.TestCase):
         )
 
     def test_without_any_area_takeoff_the_input_list_is_returned_unchanged(self):
-        from ost_visualizer.domain.services.takeoff_domain_service import (
-            group_area_takeoffs_with_holes,
-        )
 
         conditions = {"line": _cond("line", 0)}
         takeoffs = [_tk("1", "line"), _tk("2", "missing")]
@@ -371,9 +347,6 @@ class TakeoffGroupingTests(unittest.TestCase):
         self.assertEqual(group_area_takeoffs_with_holes([], conditions), ([], {}))
 
     def test_a_hole_under_a_non_area_parent_stays_a_top_level_takeoff(self):
-        from ost_visualizer.domain.services.takeoff_domain_service import (
-            group_area_takeoffs_with_holes,
-        )
 
         conditions = {"area": _cond("area", 1), "line": _cond("line", 0)}
         line = _tk("line1", "line")
@@ -428,9 +401,6 @@ class TakeoffReassignEdgeTests(unittest.TestCase):
         )
 
     def test_matching_and_can_reassign_return_real_booleans(self):
-        from ost_visualizer.domain.services.takeoff_domain_service import (
-            condition_matches_reassign_geometry,
-        )
 
         conditions = {
             "l": _cond("l", 0),

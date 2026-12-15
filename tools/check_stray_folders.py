@@ -44,6 +44,10 @@ import sys
 import tempfile
 from pathlib import Path
 
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.console import echo
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_VERSION = 1
 TEMP_FOLDER_PREFIX = "ostv_osp_"
@@ -368,7 +372,7 @@ def _same_place(left, right):
 
 
 def _error(message):
-    print(f"check_stray_folders: {message}", file=sys.stderr)
+    echo(f"check_stray_folders: {message}", file=sys.stderr)
     return 2
 
 
@@ -392,7 +396,7 @@ def _snapshot_command(args, root, temp, repo_root):
         if count is None
         else f"{count} {TEMP_FOLDER_PREFIX}* folders"
     )
-    print(
+    echo(
         f"snapshot written to {args.state}: {len(snap['entries'])} top-level "
         f"entries, {counted}"
     )
@@ -438,15 +442,15 @@ def _compare_command(args, root, temp, ignored):
         )
     warning = _truncation_warning(before, after)
     if warning:
-        print(f"check_stray_folders: {warning}", file=sys.stderr)
+        echo(f"check_stray_folders: {warning}", file=sys.stderr)
     explicit = frozenset(name.casefold() for name in args.ignore)
     findings = compare_snapshots(before, after, ignored, explicit)
     if not findings:
-        print("no stray folders")
+        echo("no stray folders")
         return 0
     for finding in findings:
-        print(finding)
-    print(f"{len(findings)} stray finding(s)")
+        echo(finding)
+    echo(f"{len(findings)} stray finding(s)")
     return 1
 
 

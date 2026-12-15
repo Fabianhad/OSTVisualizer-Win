@@ -1586,8 +1586,10 @@ class FakeRegistry:
 
     def CreateKeyEx(self, root, path, reserved, access):
         self.operations.append(("create", root, path, reserved, access))
-        assert root == self.HKEY_LOCAL_MACHINE, root
-        assert path == sql_development.REGISTRY_PATH, path
+        if root != self.HKEY_LOCAL_MACHINE:
+            raise AssertionError(root)
+        if path != sql_development.REGISTRY_PATH:
+            raise AssertionError(path)
         if self.machine is None:
             self.machine = {}
         return self._Key(root, self.machine)

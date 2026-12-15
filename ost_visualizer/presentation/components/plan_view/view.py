@@ -7,6 +7,7 @@ from collections.abc import Callable, Collection
 from copy import deepcopy
 from dataclasses import replace
 from typing import (
+    TYPE_CHECKING,
     NamedTuple,
     cast,
 )
@@ -46,7 +47,6 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from ....application.dtos.hotlink_dto import HotlinkDto
 from ....application.interfaces.i_color_service import IColorService
 from ....application.interfaces.i_linear_geometry import ILinearGeometry
 from ....application.interfaces.i_page_load_strategy_service import (
@@ -183,6 +183,21 @@ from .components.placement_mode import (
 )
 from .components.selection_manager import SelectionManagerMixin
 from .components.zoom_handler import ZoomHandlerMixin
+
+if TYPE_CHECKING:
+    from ....application.dtos.hotlink_dto import HotlinkDto
+
+_TEXT_BOX_POSITION_LENGTH = 4
+_TEXT_ALIGN_RIGHT = 2
+_QUAD_POSITION_LENGTH = 8
+_MIN_POLYGON_POINTS = 3
+_MIN_AREA_POSITION_LENGTH = 6
+_CURVED_POSITION_LENGTH = 6
+_RASTER_SCALE_TOLERANCE = 1e-6
+_POINT_COORDINATE_COUNT = 2
+_MIN_LINE_POINTS = 2
+_TWO_POINT_POSITION_LENGTH = 4
+_OVERLAY_MOVE_HANDLE_HIT_RADIUS_PX = 16
 
 
 class _MissingFileTexts(NamedTuple):
@@ -1105,7 +1120,7 @@ class TakeoffPlanView(
         self._selected_text_model_font_size = model_size
         font = QFont(self._condition_text_font_combo.currentFont())
         rendered_size = max(
-            1, int(round(model_size * self._selected_text_annotation_font_scale))
+            1, round(model_size * self._selected_text_annotation_font_scale)
         )
         font.setPointSize(rendered_size)
         font.setBold(self._condition_text_bold_btn.isChecked())
@@ -1170,7 +1185,7 @@ class TakeoffPlanView(
     def _apply_text_annotation_box_to_item(
         self, ann: BidAnnotation, item: QGraphicsTextItem
     ) -> None:
-        if len(ann.position) < 4:
+        if len(ann.position) < _TEXT_BOX_POSITION_LENGTH:
             return
         cx, cy, width, height = ann.position[:4]
         cs = self._scene_builder.get_coordinate_system()
@@ -1440,7 +1455,7 @@ class TakeoffPlanView(
         text_align = int(props.get("TextAlign", 0) or 0)
         if text_align == 1:
             option.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        elif text_align == 2:
+        elif text_align == _TEXT_ALIGN_RIGHT:
             option.setAlignment(Qt.AlignmentFlag.AlignRight)
         else:
             option.setAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -1450,7 +1465,7 @@ class TakeoffPlanView(
         return item
 
     def begin_text_annotation_draft(self, position: list, page_uid: str) -> bool:
-        if not page_uid or len(position) < 4:
+        if not page_uid or len(position) < _TEXT_BOX_POSITION_LENGTH:
             return False
         if not self._can_begin_text_annotation_inline_edit():
             return False
@@ -1566,7 +1581,7 @@ class TakeoffPlanView(
         self.clear_selection_items()
 
     def begin_named_view_draft(self, position: list, page_uid: str) -> bool:
-        if not page_uid or len(position) < 8:
+        if not page_uid or len(position) < _QUAD_POSITION_LENGTH:
             return False
         if not self._can_begin_text_annotation_inline_edit():
             return False
@@ -2212,7 +2227,7 @@ class TakeoffPlanView(
             elem = path.elementAt(i)
             if elem.type.value in (0, 1):
                 points.append((elem.x, elem.y))
-        if len(points) < 3:
+        if len(points) < _MIN_POLYGON_POINTS:
             return None
         flat_points = [coord for point in points for coord in point]
         return polygon_centroid(flat_points, len(points))
@@ -2449,7 +2464,7 @@ class TakeoffPlanView(
                 self._ost_to_scene_pos(float(x), float(y))
                 for x, y in zip(ring[0::2], ring[1::2], strict=False)
             ]
-            if len(points) < 3:
+            if len(points) < _MIN_POLYGON_POINTS:
                 continue
             path.moveTo(points[0])
             for point in points[1:]:
@@ -2728,10 +2743,11 @@ class TakeoffPlanView(
             not self._load_view_applied and not allow_pending_load
         ) or not self._scene.sceneRect().isValid():
             return
-        if self._owns_page_view_state:
-            state = (page.zoom_fac, page.current_x, page.current_y)
-        else:
-            state = self.get_view_state()
+        state = (
+            (page.zoom_fac, page.current_x, page.current_y)
+            if self._owns_page_view_state
+            else self.get_view_state()
+        )
         if state[0] <= 0:
             return
         self.page_view_state_changed.emit(page.uid, *state)
@@ -3328,7 +3344,7 @@ class TakeoffPlanView(
             return None
         cs = self._scene_builder.get_coordinate_system()
         parent_pos = cs.parse_position(takeoff.position)
-        if not parent_pos or len(parent_pos) < 6:
+        if not parent_pos or len(parent_pos) < _MIN_AREA_POSITION_LENGTH:
             return None
         return takeoff.uid
 
@@ -3597,7 +3613,8 @@ class TakeoffPlanView(
             if (
                 self._background_item is not None
                 and not self._is_composite_mode
-                and abs(self._base_raster_scale - INTERACTIVE_PDF_RENDER_SCALE) > 1e-6
+                and abs(self._base_raster_scale - INTERACTIVE_PDF_RENDER_SCALE)
+                > _RASTER_SCALE_TOLERANCE
             ):
                 self._request_optional_base_correction(
                     INTERACTIVE_PDF_RENDER_SCALE,
@@ -3732,7 +3749,7 @@ class TakeoffPlanView(
             return False
         for uid in self._intelligent_paste_pending_uids:
             pos = drag_positions.get(uid)
-            if not pos or len(pos) < 2:
+            if not pos or len(pos) < _POINT_COORDINATE_COUNT:
                 continue
             drag_start_positions[uid] = [float(value) for value in pos]
         if not drag_start_positions:
@@ -4084,12 +4101,12 @@ class TakeoffPlanView(
         takeoff = self._current_takeoffs.get(uid)
         if takeoff and takeoff.position:
             pos = cs.parse_position(takeoff.position)
-            if not pos or len(pos) < 2:
+            if not pos or len(pos) < _POINT_COORDINATE_COUNT:
                 return None
             tx = cs.transform_vertices_to_2d(pos) if mode == "screen" else pos
             condition = self._current_conditions.get(takeoff.condition_uid)
             if (
-                len(pos) >= 6
+                len(pos) >= _CURVED_POSITION_LENGTH
                 and condition
                 and condition.is_linear
                 and takeoff.curve >= 0
@@ -4103,15 +4120,19 @@ class TakeoffPlanView(
                 pts = cs.transform_vertices_to_2d(rx) if mode == "screen" else rx
                 return pts[4], pts[5]
             n = len(tx) // 2
-            if condition and condition.is_area and n >= 3:
+            if condition and condition.is_area and n >= _MIN_POLYGON_POINTS:
                 return polygon_centroid(tx, n)
-            if condition and condition.is_linear and len(tx) >= 4:
+            if (
+                condition
+                and condition.is_linear
+                and len(tx) >= _TWO_POINT_POSITION_LENGTH
+            ):
                 return (tx[0] + tx[2]) / 2, (tx[1] + tx[3]) / 2
             xs = [tx[i * 2] for i in range(n)]
             ys = [tx[i * 2 + 1] for i in range(n)]
             return (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
         ann = self._current_annotations.get(uid)
-        if ann and ann.is_interactive and len(ann.position) >= 2:
+        if ann and ann.is_interactive and len(ann.position) >= _POINT_COORDINATE_COUNT:
             pos = ann.position
             if ann.is_text:
                 tx = (
@@ -4127,7 +4148,7 @@ class TakeoffPlanView(
             else:
                 tx = cs.transform_vertices_to_2d(pos) if mode == "screen" else pos
             n = len(tx) // 2
-            if n >= 2:
+            if n >= _MIN_LINE_POINTS:
                 xs = [tx[i * 2] for i in range(n)]
                 ys = [tx[i * 2 + 1] for i in range(n)]
                 return (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
@@ -4682,7 +4703,10 @@ class TakeoffPlanView(
             self._overlay_move_handle_item = None
             return False
         handle_vp = self.mapFromScene(self._overlay_move_handle_item.pos())
-        return math.hypot(vp_pos.x() - handle_vp.x(), vp_pos.y() - handle_vp.y()) <= 16
+        return (
+            math.hypot(vp_pos.x() - handle_vp.x(), vp_pos.y() - handle_vp.y())
+            <= _OVERLAY_MOVE_HANDLE_HIT_RADIUS_PX
+        )
 
     def _begin_overlay_move(self, vp_pos) -> bool:
         if not self._editing_enabled:
@@ -6415,7 +6439,7 @@ class TakeoffPlanView(
             return False
         cs = self._scene_builder.get_coordinate_system()
         parent_pos = cs.parse_position(parent.position)
-        if not parent_pos or len(parent_pos) < 6:
+        if not parent_pos or len(parent_pos) < _MIN_AREA_POSITION_LENGTH:
             return False
         parent_tx = cs.transform_vertices_to_2d(parent_pos)
         parent_path = QPainterPath()
@@ -6453,14 +6477,14 @@ class TakeoffPlanView(
             if t
             and t.position
             and (
-                len(t.position) >= 6
+                len(t.position) >= _MIN_AREA_POSITION_LENGTH
                 or (
-                    len(t.position) >= 4
+                    len(t.position) >= _TWO_POINT_POSITION_LENGTH
                     and t.condition_uid in conditions
                     and conditions[t.condition_uid].is_linear
                 )
                 or (
-                    len(t.position) == 2
+                    len(t.position) == _POINT_COORDINATE_COUNT
                     and t.condition_uid in conditions
                     and (
                         conditions[t.condition_uid].is_attachment

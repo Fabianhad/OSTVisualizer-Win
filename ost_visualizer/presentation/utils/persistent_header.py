@@ -1,12 +1,19 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 
-from ...domain.aggregates.workspace_state_aggregate import WorkspaceStateAggregate
 from ...domain.entities.workspace_state import HeaderLayoutState
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from ...domain.aggregates.workspace_state_aggregate import WorkspaceStateAggregate
+
+_MIN_PERSISTED_COLUMN_WIDTH = 30
+_MAX_PERSISTED_COLUMN_WIDTH = 2000
 
 
 class PersistentHeaderController(QtCore.QObject):
@@ -76,7 +83,12 @@ class PersistentHeaderController(QtCore.QObject):
                 width = layout.widths.get(key)
                 if key not in self._persisted_width_keys:
                     continue
-                if not isinstance(width, int) or not 30 <= width <= 2000:
+                if (
+                    not isinstance(width, int)
+                    or not _MIN_PERSISTED_COLUMN_WIDTH
+                    <= width
+                    <= _MAX_PERSISTED_COLUMN_WIDTH
+                ):
                     width = self._default_widths[key]
                 self._header.resizeSection(logical, width)
             if self._movable:
@@ -220,7 +232,7 @@ class PersistentHeaderController(QtCore.QObject):
             for key, width in stored_layout.widths.items()
             if key in self._all_persisted_width_keys
             and isinstance(width, int)
-            and 30 <= width <= 2000
+            and _MIN_PERSISTED_COLUMN_WIDTH <= width <= _MAX_PERSISTED_COLUMN_WIDTH
         }
         widths.update(
             {

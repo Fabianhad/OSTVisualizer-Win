@@ -3,16 +3,16 @@ import subprocess
 import sys
 import unittest
 
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import delete
+
+from ost_visualizer.domain.entities.layer import BidLayer
+from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
 from tests.helpers import skips
 from tests.paths import REPO_ROOT
 
 
 def _check_native_layers(style, dark):
-    from PySide6 import QtCore, QtWidgets
-    from shiboken6 import delete
-
-    from ost_visualizer.domain.entities.layer import BidLayer
-    from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
 
     app = QtWidgets.QApplication(
         ["layers-theme", "-platform", "windows", "-style", style]

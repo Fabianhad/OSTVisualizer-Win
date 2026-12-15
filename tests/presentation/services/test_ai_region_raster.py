@@ -26,6 +26,8 @@ from tests.presentation.visualization.utils.image_op_spy import (
     recorded_image_operations,
 )
 
+_OPEN_MASK_VALUE = 255
+
 
 def _rect(x1, y1, x2, y2):
     return [(x1, y1, x2, y1), (x2, y1, x2, y2), (x2, y2, x1, y2), (x1, y2, x1, y1)]
@@ -205,7 +207,11 @@ class DrawWallsTests(unittest.TestCase):
         mask = _draw_walls([(2, 5, 12, 5)], 0, 0, 1.0, 16, 10, 16, 1.0)
         self.assertEqual(sorted(set(mask)), [0, 255])
         self.assertEqual(
-            [(i % 16, i // 16) for i, value in enumerate(mask) if value != 255],
+            [
+                (i % 16, i // 16)
+                for i, value in enumerate(mask)
+                if value != _OPEN_MASK_VALUE
+            ],
             [(x, 5) for x in range(2, 13)],
         )
 
@@ -230,7 +236,7 @@ def _reference_flood(mask, width, height, stride, sx, sy):
         x, y = pending.pop()
         if not (0 <= x < width and 0 <= y < height):
             continue
-        if filled[y * width + x] or mask[y * stride + x] != 255:
+        if filled[y * width + x] or mask[y * stride + x] != _OPEN_MASK_VALUE:
             continue
         filled[y * width + x] = 1
         pending.extend(((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))

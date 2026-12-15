@@ -4,19 +4,47 @@ import argparse
 import ast
 import json
 import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
+
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.console import echo
 
 ROOT = Path(__file__).resolve().parents[1]
 # Reviewed exceptions, not inferred execution coverage. These do not justify
 # empty primary test files or claim that operational entry points were run.
 REVIEWED_COVERAGE_NOTES = {
-    "ost_visualizer/presentation/managers/main_hotlink_view_manager.py": "Main-window navigation facade. Exact navigation ownership is exercised in the hotlink navigation/workspace integration tests; this facade has no isolated test.",
-    "ost_visualizer/presentation/utils/qt_window_icon_provider.py": "Single-call adapter to window_configurator.set_window_icon; no additional state or branching to isolate.",
-    "tools/audit_sql_integration_environment.py": "Operator-run SQL Server environment inspection. No direct unit suite; running it requires the configured local server and is not part of a layout migration.",
-    "tools/check_architecture.py": "Executed directly against the complete source tree and changed files during validation. Architecture tests also enforce production contracts; no isolated checker unit suite.",
-    "tools/profile_cover_sheet_dialog.py": "Manual timing harness, not application behavior. Cover Sheet construction, loading and lifetime have primary and integration tests; timing results are environment-dependent.",
-    "tools/provision_sql_integration.py": "Operator provisioning changes SQL logins, credentials and server state. Not run for this migration; underlying SQL development and safety boundaries retain their dedicated tests.",
+    "ost_visualizer/presentation/managers/main_hotlink_view_manager.py": (
+        "Main-window navigation facade. Exact navigation ownership is exercised in "
+        "the hotlink navigation/workspace integration tests; this facade has no "
+        "isolated test."
+    ),
+    "ost_visualizer/presentation/utils/qt_window_icon_provider.py": (
+        "Single-call adapter to window_configurator.set_window_icon; no additional "
+        "state or branching to isolate."
+    ),
+    "tools/audit_sql_integration_environment.py": (
+        "Operator-run SQL Server environment inspection. No direct unit suite; "
+        "running it requires the configured local server and is not part of a "
+        "layout migration."
+    ),
+    "tools/check_architecture.py": (
+        "Executed directly against the complete source tree and changed files "
+        "during validation. Architecture tests also enforce production contracts; "
+        "no isolated checker unit suite."
+    ),
+    "tools/profile_cover_sheet_dialog.py": (
+        "Manual timing harness, not application behavior. Cover Sheet "
+        "construction, loading and lifetime have primary and integration tests; "
+        "timing results are environment-dependent."
+    ),
+    "tools/provision_sql_integration.py": (
+        "Operator provisioning changes SQL logins, credentials and server state. "
+        "Not run for this migration; underlying SQL development and safety "
+        "boundaries retain their dedicated tests."
+    ),
 }
 
 
@@ -251,7 +279,13 @@ def inventory():
                 "no explicit direct test import; indirect coverage not inferred"
             )
     return {
-        "analysis_limits": "Static symbols/imports/calls plus an optional successful call-observation snapshot. Observed calls are not statement or branch coverage; references do not prove execution. Missing primaries and unobserved symbols are documented rather than populated with empty tests. Snapshots describe the recorded run, not future edits.",
+        "analysis_limits": (
+            "Static symbols/imports/calls plus an optional successful "
+            "call-observation snapshot. Observed calls are not statement or branch "
+            "coverage; references do not prove execution. Missing primaries and "
+            "unobserved symbols are documented rather than populated with empty "
+            "tests. Snapshots describe the recorded run, not future edits."
+        ),
         "execution_snapshot": {
             key: value
             for key, value in execution.items()
@@ -274,11 +308,11 @@ def main():
     for path, entry in result["tests"].items():
         if args.prefix and args.prefix not in path:
             continue
-        print(path)
+        echo(path)
         for group in entry["groups"]:
             refs = list(group["references"])[:5]
-            print(f"  {group['name']} ({len(group['tests'])}): {'; '.join(refs)}")
-    print(
+            echo(f"  {group['name']} ({len(group['tests'])}): {'; '.join(refs)}")
+    echo(
         f"Production modules: {len(result['production'])}; test modules: {len(result['tests'])}"
     )
 

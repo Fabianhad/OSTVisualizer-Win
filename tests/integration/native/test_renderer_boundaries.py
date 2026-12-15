@@ -1,6 +1,14 @@
 import unittest
 
+from ost_visualizer.domain.dtos.tower_crane_placement_dto import INCHES_PER_METRE
 from ost_visualizer.presentation.components.mesh_view import ost_renderer
+from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
+    tower_crane_kit,
+)
+from ost_visualizer.presentation.visualization.renderers.threejs.adapters.threejs_mesh_adapter import (
+    ThreejsMeshAdapter,
+)
+from tests.integration.native.glb_support import cube_glb
 
 
 class NativeRendererBoundaryTests(unittest.TestCase):
@@ -29,9 +37,6 @@ class NativeRendererBoundaryTests(unittest.TestCase):
         self.assertEqual(camera.fov, 38.0)
 
     def test_default_camera_frames_the_model_like_the_html_export(self):
-        from ost_visualizer.presentation.visualization.renderers.threejs.adapters.threejs_mesh_adapter import (
-            ThreejsMeshAdapter,
-        )
 
         # Native Z-up bounds of bid 2828: x, y, z min/max.
         x0, x1, y0, y1, z0, z1 = -3306.0, -528.0, 77.0, 2418.0, 0.0, 332.0
@@ -68,12 +73,6 @@ class NativeRendererBoundaryTests(unittest.TestCase):
         )
 
     def test_shipped_tower_crane_kit_parses_into_the_scene_frame(self):
-        from ost_visualizer.domain.dtos.tower_crane_placement_dto import (
-            INCHES_PER_METRE,
-        )
-        from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
-            tower_crane_kit,
-        )
 
         classic = tower_crane_kit("classic")
         summary = ost_renderer.parse_instanced_model_summary(
@@ -109,12 +108,6 @@ class NativeRendererBoundaryTests(unittest.TestCase):
         self.assertEqual([part["lines"] for part in components["rope"]["parts"]], [0])
 
     def test_liebherr_kit_parses_with_one_mast_bay_and_its_base_on_the_footing(self):
-        from ost_visualizer.domain.dtos.tower_crane_placement_dto import (
-            INCHES_PER_METRE,
-        )
-        from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
-            tower_crane_kit,
-        )
 
         liebherr = tower_crane_kit("liebherr")
         summary = ost_renderer.parse_instanced_model_summary(
@@ -141,7 +134,6 @@ class NativeRendererBoundaryTests(unittest.TestCase):
         self.assertEqual([part["lines"] for part in components["rope"]["parts"]], [0])
 
     def test_model_nodes_parse_into_named_components_with_their_own_parts(self):
-        from tests.integration.native.glb_support import cube_glb
 
         red = (1.0, 0.0, 0.0, 1.0)
         blue = (0.0, 0.0, 1.0, 1.0)
@@ -188,7 +180,6 @@ class NativeRendererBoundaryTests(unittest.TestCase):
         self.assertEqual(sum(part["triangles"] for part in summary["parts"]), 60)
 
     def test_a_single_unnamed_node_is_one_component_as_before(self):
-        from tests.integration.native.glb_support import cube_glb
 
         parts = [
             ("a", 0.5, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 1.0), False),
@@ -201,7 +192,6 @@ class NativeRendererBoundaryTests(unittest.TestCase):
         self.assertEqual(component["parts"], summary["parts"])
 
     def test_baked_line_primitives_become_the_parts_edges(self):
-        from tests.integration.native.glb_support import cube_glb
 
         red = (1.0, 0.0, 0.0, 1.0)
         parts = [
@@ -275,9 +265,6 @@ class NativeRendererBoundaryTests(unittest.TestCase):
         for data in (b"", b"not a glb", b"glTF" + bytes(16)):
             with self.subTest(data=data[:8]), self.assertRaises(ValueError):
                 ost_renderer.parse_instanced_model_summary(data, 39.37)
-        from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
-            tower_crane_kit,
-        )
 
         for units in (0.0, -1.0, float("nan")):
             with self.subTest(units=units), self.assertRaises(ValueError):

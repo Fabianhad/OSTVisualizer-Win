@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from ...shared.texts import (
     DATABASE_DESCRIPTOR_MESSAGE_A_SQL_SERVER_SYSTEM_DATABASE_CANNOT,
@@ -15,17 +15,25 @@ from ...shared.texts import (
     DATABASE_DESCRIPTOR_MESSAGE_SQL_SERVER_CONNECTION_DETAILS_CANNOT_CONTAIN,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+_MAX_SQL_NAME_LENGTH = 128
+_FIRST_PRINTABLE_CODEPOINT = 32
+_MAX_NEW_DATABASE_NAME_BYTES = 150
+
+
 _ACCESS_DATABASE_NAMESPACE = uuid.UUID("c6e62f04-915a-4b50-bf67-80bdb299f9b5")
 _SQL_DATABASE_NAMESPACE = uuid.UUID("be25d43e-289f-41ad-958e-ad0f7950b00a")
 _IDENTITY_SEPARATOR = "|"
 
 
-class DatabaseBackend(str, Enum):
+class DatabaseBackend(StrEnum):
     ACCESS = "access"
     SQL_SERVER = "sql_server"
 
 
-class SqlAuthenticationMode(str, Enum):
+class SqlAuthenticationMode(StrEnum):
     WINDOWS = "windows"
     SQL_SERVER = "sql_server"
 
@@ -282,9 +290,9 @@ def credential_target_for(database_id: str) -> str:
 
 
 def validate_sql_database_name(name: str) -> None:
-    if not name or len(name) > 128 or name != name.strip():
+    if not name or len(name) > _MAX_SQL_NAME_LENGTH or name != name.strip():
         raise ValueError(DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAMES_MUST_BE_1_TO)
-    if any(ord(character) < 32 for character in name):
+    if any(ord(character) < _FIRST_PRINTABLE_CODEPOINT for character in name):
         raise ValueError(
             DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAME_CONTAINS_A_CONTROL_CHARACTER
         )
@@ -302,7 +310,7 @@ def validate_sql_database_name(name: str) -> None:
 
 def validate_sql_database_creation_name(name: str) -> None:
     validate_sql_database_name(name)
-    if len(name.encode("utf-16-le")) > 150:
+    if len(name.encode("utf-16-le")) > _MAX_NEW_DATABASE_NAME_BYTES:
         raise ValueError(DATABASE_DESCRIPTOR_MESSAGE_NEW_DATABASE_NAMES_MUST_FIT_WITHIN)
 
 

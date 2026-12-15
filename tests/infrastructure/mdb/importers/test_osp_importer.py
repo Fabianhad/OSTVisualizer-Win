@@ -1,3 +1,4 @@
+import _winapi
 import dataclasses
 import hashlib
 import os
@@ -8,6 +9,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from ost_visualizer.application.dtos.import_result import ImportStatus
 from ost_visualizer.infrastructure.mdb.importers import (
     osp_importer as osp_importer_module,
 )
@@ -24,6 +26,11 @@ from tests.helpers.import_workflow import (
     _write_packaged_image as _import_workflow__write_packaged_image,
     hostile_cab_member_names as _import_workflow_hostile_cab_member_names,
 )
+
+_FAILING_COPY_CALL = 2
+
+
+_SYSTEM_DRIVE_VARIABLE = "SystemDrive"
 
 
 class _StagedOstRecorder(_import_workflow_FakeImporter):
@@ -66,7 +73,7 @@ class OspImporterHelperTests(unittest.TestCase):
                 with self.subTest(path=resolved):
                     self.assertEqual(output(resolved), expected)
         with patch.object(osp_importer_module.os, "name", "posix"):
-            self.assertEqual(output("/tmp/osp"), "/tmp/osp")
+            self.assertEqual(output("/home/estimator/osp"), "/home/estimator/osp")
 
     def test_only_non_empty_relative_cab_member_names_are_safe(self):
         safe = osp_importer_module._is_safe_cab_member_name
@@ -1124,7 +1131,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
 
         def flaky_copy(source, destination):
             calls.append(destination)
-            if len(calls) == 2:
+            if len(calls) == _FAILING_COPY_CALL:
                 raise OSError("disk full")
 
         with (
@@ -1346,12 +1353,12 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
             patch.object(osp_importer_module.os, "name", "posix"),
             patch.object(osp_importer_module, "Path", PurePosixPath),
             patch.object(
-                osp_importer_module.tempfile, "gettempdir", return_value="/var/tmp"
+                osp_importer_module.tempfile, "gettempdir", return_value="/srv/scratch"
             ),
         ):
             self.assertEqual(
                 osp_importer_module._extract_temp_parent_candidates(),
-                [PurePosixPath("/var/tmp")],
+                [PurePosixPath("/srv/scratch")],
             )
 
     def test_package_inspection_normalizes_member_names_and_indexes_images(self):
@@ -1969,7 +1976,7 @@ class OspImporterSecondPassContractTests(unittest.TestCase):
         ):
             first = osp_importer_module._extract_temp_parent_candidates()
             second = osp_importer_module._extract_temp_parent_candidates()
-            self.assertEqual(os.environ.get("SystemDrive"), "E:")
+            self.assertEqual(os.environ.get(_SYSTEM_DRIVE_VARIABLE), "E:")
         expected = [Path("relative\\temp"), Path("E:\\OSTVTemp")]
         self.assertEqual((first, second), (expected, expected))
 
@@ -2623,7 +2630,6 @@ class OspImporterTrailingDotAndContainmentTests(unittest.TestCase):
 
     @skips.requires_windows
     def test_a_junction_that_leads_outside_the_extraction_folder_is_refused(self):
-        import _winapi
 
         folder, extract_root, outside = self._sandbox()
         sibling = folder / "extract-sibling"
@@ -2724,7 +2730,6 @@ class OspImportResultTests(unittest.TestCase):
             )
 
     def test_a_damaged_package_or_embedded_ost_is_damaged(self):
-        from ost_visualizer.application.dtos.import_result import ImportStatus
 
         for label, fake_cab in (
             ("archive", _FailingExtractCab()),
@@ -2742,7 +2747,6 @@ class OspImportResultTests(unittest.TestCase):
                 )
 
     def test_an_unexpected_failure_has_no_sentence_of_its_own(self):
-        from ost_visualizer.application.dtos.import_result import ImportStatus
 
         class RaisingImporter(_import_workflow_FakeImporter):
             def import_ost(self, source_path, target_path, project_uid=None):

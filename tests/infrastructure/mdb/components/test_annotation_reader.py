@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from ost_visualizer.domain.entities.layer import Layer
 from ost_visualizer.infrastructure.mdb.components.annotation_reader import (
     AnnotationReaderMixin,
+    _resolve_color,
 )
 from ost_visualizer.infrastructure.mdb.components.serialization import (
     encode_position,
@@ -1517,9 +1518,6 @@ class ResolveColorTests(unittest.TestCase):
     def test_integers_become_hex_strings_text_is_kept_and_anything_else_is_the_default(
         self,
     ):
-        from ost_visualizer.infrastructure.mdb.components.annotation_reader import (
-            _resolve_color,
-        )
 
         self.assertEqual(_resolve_color(0x0000FF), "#ff0000")
         self.assertEqual(_resolve_color(0x00FF00), "#00ff00")

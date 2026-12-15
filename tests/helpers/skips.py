@@ -10,11 +10,14 @@ enforces both rules and the wording below.
 from __future__ import annotations
 
 import functools
+import importlib
 import os
 import shutil
 import sys
 import unittest
 from pathlib import Path
+
+from PySide6 import QtGui, QtWidgets
 
 SLOW_TESTS = (
     "Requires OSTV_SLOW_TESTS=1: the full-size scenarios take about 20 seconds "
@@ -183,20 +186,23 @@ def _environment_flag(name: str) -> bool:
 
 
 def _native_windows_qt() -> bool:
-    from PySide6 import QtGui, QtWidgets
 
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     return QtGui.QGuiApplication.platformName() == "windows"
 
 
 def _access() -> bool:
-    from tests.helpers.mdb.schema_support import _access_available
+    _access_available = importlib.import_module(
+        "tests.helpers.mdb.schema_support"
+    )._access_available
 
     return _access_available()
 
 
 def _access_driver() -> bool:
-    from tests.helpers.mdb.import_export_support import _access_driver_available
+    _access_driver_available = importlib.import_module(
+        "tests.helpers.mdb.import_export_support"
+    )._access_driver_available
 
     return _access_driver_available()
 

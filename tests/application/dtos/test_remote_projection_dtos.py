@@ -10,6 +10,9 @@ from ost_visualizer.application.dtos.remote_projection_dtos import (
 )
 from tests.helpers.lock_guard import guard_mapping
 
+_RUNTIME_GENERATION = 4
+_FAILING_SURFACE_INDEX = 3
+
 
 class RemoteProjectionBarrierTests(unittest.TestCase):
     def test_reused_surface_id_does_not_let_old_token_complete_new_work(self):
@@ -35,13 +38,17 @@ class RemoteProjectionBarrierTests(unittest.TestCase):
 
     def test_completion_waits_for_every_registered_surface(self) -> None:
         results = []
+
+        def call_on_complete(success):
+            return results.append(success)
+
         barrier = RemoteProjectionBarrier(
             database_id="sql-db",
             runtime_generation=4,
             is_runtime_current=lambda database_id, generation: (
-                database_id == "sql-db" and generation == 4
+                database_id == "sql-db" and generation == _RUNTIME_GENERATION
             ),
-            on_complete=lambda success: results.append(success),
+            on_complete=call_on_complete,
         )
         main = barrier.register("main")
         detached = barrier.register("detached:page-1")
@@ -62,11 +69,14 @@ class RemoteProjectionBarrierTests(unittest.TestCase):
             checked.append((database, generation))
             return database == "sql-db" and generation == current_generation
 
+        def call_on_complete(success):
+            return results.append(success)
+
         barrier = RemoteProjectionBarrier(
             database_id="sql-db",
             runtime_generation=4,
             is_runtime_current=is_current,
-            on_complete=lambda success: results.append(success),
+            on_complete=call_on_complete,
         )
         main = barrier.register("main")
         self.assertTrue(barrier.is_current())
@@ -331,7 +341,8 @@ class RemoteProjectionBarrierContractTests(unittest.TestCase):
 
                 threads = [
                     threading.Thread(
-                        target=finish, args=(surface, success or index != 3)
+                        target=finish,
+                        args=(surface, success or index != _FAILING_SURFACE_INDEX),
                     )
                     for index, surface in enumerate(surfaces)
                 ]

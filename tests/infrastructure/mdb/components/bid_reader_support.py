@@ -7,6 +7,8 @@ from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
     BidDataReaderMixin,
 )
 
+_CONTENT_SCAN_QUERY = 2
+
 
 class _Schema:
     @staticmethod
@@ -128,7 +130,7 @@ class _FailingContentConnection:
         self.query_count += 1
         if self.query_count == 1:
             self.rows = [(1,), (2,)]
-        elif self.query_count == 2:
+        elif self.query_count == _CONTENT_SCAN_QUERY:
             self.rows = [(1,)]
         else:
             raise RuntimeError(f"content scan failed: {query}")

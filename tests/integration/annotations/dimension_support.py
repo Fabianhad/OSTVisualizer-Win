@@ -66,8 +66,12 @@ class _SelectionHarness(SelectionManagerMixin):
     def __init__(self, annotation, items):
         self._current_annotations = {annotation.uid: annotation}
         self._uid_to_items = {annotation.uid: items}
+
+        def get_coordinate_system():
+            return OSTCoordinateSystem()
+
         self._scene_builder = SimpleNamespace(
-            get_coordinate_system=lambda: OSTCoordinateSystem()
+            get_coordinate_system=get_coordinate_system
         )
 
 

@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from PySide6 import QtCore
 
-from .row_model import PdfPageSize
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .row_model import PdfPageSize
 
 
 class IRunnablePool(Protocol):
@@ -153,7 +155,8 @@ class PdfMetadataLoader(QtCore.QObject):
     def _load_result(self, path: str, request_key: PdfMetadataKey) -> _LoadResult:
         path_identity, requested_signature = request_key
         provider = self._provider
-        assert provider is not None
+        if provider is None:
+            raise AssertionError
         try:
             signature = self.file_signature(path)
             if signature != requested_signature:

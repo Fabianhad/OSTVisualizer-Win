@@ -118,6 +118,12 @@ from ..utils.named_view_validation import (
 )
 from ..utils.qt_lifecycle import delete_later_if_valid
 
+_BOLD_FONT_WEIGHT = 700
+_LINE_POSITION_LENGTH = 4
+_CURVED_POSITION_LENGTH = 6
+_POINT_COORDINATE_COUNT = 2
+
+
 if TYPE_CHECKING:
     from ..components.plan_view.view import TakeoffPlanView
 logger = logging.getLogger(__name__)
@@ -1477,10 +1483,13 @@ class PlanViewActionHandler:
             annotation_positions: list,
             takeoff_rotations: list,
         ) -> None:
+            def call_done(result):
+                return done(result)
+
             self._write_svc.queue_plan_geometry(
                 bid_ref.file_path,
                 bid_ref.bid_uid,
-                lambda result: done(result),
+                call_done,
                 takeoff_positions=self._takeoff_history_positions(
                     takeoff_positions, takeoff_targets, takeoff_scales
                 ),
@@ -1712,6 +1721,9 @@ class PlanViewActionHandler:
         )
 
         def submit(done, updates: list) -> None:
+            def call_done(result):
+                return done(result)
+
             self._write_svc.queue_plan_properties(
                 bid_ref.file_path,
                 bid_ref.bid_uid,
@@ -1719,7 +1731,7 @@ class PlanViewActionHandler:
                 self._annotation_history_updates(
                     self._property_history_updates(updates, targets), annotation_targets
                 ),
-                lambda result: done(result),
+                call_done,
                 page_uids=page_uids,
                 dependency_resources=dependency_resources,
             )
@@ -2146,13 +2158,13 @@ class PlanViewActionHandler:
             "FontName": area.family,
             "FontColor": hex_color_to_int(config.default_area_label_color),
             "FontSize": area.point_size,
-            "FontBold": area.weight == 700,
+            "FontBold": area.weight == _BOLD_FONT_WEIGHT,
             "FontItalic": area.italic,
             "FontUnderline": area.underline,
             "NameFontName": style.family,
             "NameFontColor": hex_color_to_int(config.default_style_label_color),
             "NameFontSize": style.point_size,
-            "NameFontBold": style.weight == 700,
+            "NameFontBold": style.weight == _BOLD_FONT_WEIGHT,
             "NameFontItalic": style.italic,
             "NameFontUnderline": style.underline,
         }
@@ -2403,7 +2415,7 @@ class PlanViewActionHandler:
             if not takeoff:
                 continue
             pos = cs.parse_position(takeoff.position)
-            if not pos or len(pos) < 4:
+            if not pos or len(pos) < _LINE_POSITION_LENGTH:
                 continue
             old_updates.append((str(uid), list(pos), int(takeoff.curve)))
             if make_curved:
@@ -2847,7 +2859,7 @@ class PlanViewActionHandler:
                 condition is not None
                 and condition.is_linear
                 and condition.is_curved_segment
-                and len(position) >= 6
+                and len(position) >= _CURVED_POSITION_LENGTH
             ):
                 curve = Takeoff.CURVE_ENABLED
             specs = [
@@ -3481,7 +3493,7 @@ class PlanViewActionHandler:
         if not self._is_allowed(Feature.PLACE_ANNOTATIONS):
             return
         bid_ref = self._ui_state.get_selected_bid_ref()
-        if not bid_ref or not page_uid or len(position) < 2:
+        if not bid_ref or not page_uid or len(position) < _POINT_COORDINATE_COUNT:
             return
         page_identities = self._capture_page_identities((str(page_uid),))
         self._plan_view.cancel_place_mode()
@@ -5697,7 +5709,7 @@ class PlanViewActionHandler:
 
     def _paste_source_anchor(self, regulars: list, annotations: list) -> tuple | None:
         for takeoff in regulars:
-            if len(takeoff.position) >= 2:
+            if len(takeoff.position) >= _POINT_COORDINATE_COUNT:
                 return float(takeoff.position[0]), float(takeoff.position[1])
         for annotation in annotations:
             anchor = annotation_paste_anchor(annotation)

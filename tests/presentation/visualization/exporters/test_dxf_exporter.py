@@ -1,12 +1,23 @@
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from ost_visualizer.application.services.export_service import (
+    export_write_failure_message,
+)
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
 from ost_visualizer.presentation.visualization.exporters.dxf_exporter import DXFExporter
+from ost_visualizer.shared.texts import (
+    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
+    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
+    FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED,
+    FILE_ERROR_REASONS_MESSAGE_THE_DESTINATION_FOLDER_WAS_NOT_FOUND,
+)
 from tests.presentation.visualization.exporters.boolean_rule_support import (
     POSITIVE_SPAN,
     SAME_TYPE_CUT_SPAN,
@@ -96,17 +107,10 @@ class DXFExporterWriteFailureMessageTests(unittest.TestCase):
     sentence."""
 
     def _message(self, error):
-        from ost_visualizer.application.services.export_service import (
-            export_write_failure_message,
-        )
 
         return export_write_failure_message(error)
 
     def test_a_save_into_a_missing_folder_names_the_missing_folder(self):
-        from ost_visualizer.shared.texts import (
-            EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
-            FILE_ERROR_REASONS_MESSAGE_THE_DESTINATION_FOLDER_WAS_NOT_FOUND,
-        )
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "missing" / "model.dxf"
@@ -120,9 +124,6 @@ class DXFExporterWriteFailureMessageTests(unittest.TestCase):
         )
 
     def test_a_save_failure_without_a_known_cause_shows_the_write_sentence(self):
-        from ost_visualizer.shared.texts import (
-            EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
-        )
 
         module = "ost_visualizer.presentation.visualization.exporters.dxf_exporter"
         with patch(module + ".ost_dxf.DXFWriter") as factory:
@@ -147,16 +148,6 @@ class DXFExporterWriteFailureMessageTests(unittest.TestCase):
 
 class DXFExporterReadOnlyTargetTests(unittest.TestCase):
     def test_a_read_only_target_names_the_denied_access(self):
-        import os
-        import stat
-
-        from ost_visualizer.application.services.export_service import (
-            export_write_failure_message,
-        )
-        from ost_visualizer.shared.texts import (
-            EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
-            FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED,
-        )
 
         module = "ost_visualizer.presentation.visualization.exporters.dxf_exporter"
         with patch(module + ".ost_dxf.DXFWriter") as factory:

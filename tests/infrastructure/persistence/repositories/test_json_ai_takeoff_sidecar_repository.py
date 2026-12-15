@@ -1,3 +1,4 @@
+import importlib
 import json
 import os
 import tempfile
@@ -216,7 +217,7 @@ class JsonAiTakeoffSidecarSaveTests(unittest.TestCase):
         )
 
     def test_invalid_keys_and_oversized_sidecars_are_refused(self):
-        from dataclasses import replace
+        replace = importlib.import_module("dataclasses").replace
 
         with self.assertRaises(ValueError):
             self.repository.save(replace(self.sidecar, bid_key="../x"))

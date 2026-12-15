@@ -12,6 +12,10 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.console import echo
+
 _SKIPPED = re.compile(r"""(?:^|\s)skipped (?P<reason>'.*'|".*")\s*$""")
 _TEST = re.compile(r"^(?P<name>\S+) \((?P<where>[^)]*)\)")
 
@@ -53,10 +57,10 @@ def main(argv=None):
     parser.add_argument("--names", action="store_true")
     args = parser.parse_args(argv)
     if not args.log.is_file():
-        print(f"Not a file: {args.log}")
+        echo(f"Not a file: {args.log}")
         return 2
     text = args.log.read_text(encoding="utf-8", errors="replace")
-    print("\n".join(report(skipped_tests(text.splitlines()), args.names)))
+    echo("\n".join(report(skipped_tests(text.splitlines()), args.names)))
     return 0
 
 

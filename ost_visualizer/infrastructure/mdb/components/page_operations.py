@@ -34,6 +34,31 @@ from .overlay_rect import (
 from .serialization import parse_position_storage, serialize_position_for_table
 
 
+def _require_page_name_length(name: str) -> None:
+    if len(name) > PAGE_NAME_MAX_LENGTH:
+        raise ValueError(f"Page name is longer than {PAGE_NAME_MAX_LENGTH} characters")
+
+
+def _require_page_row(row, page_uid) -> None:
+    if row is None:
+        raise ValueError(f"Page {page_uid} does not exist")
+
+
+def _require_finite_rotations(rotation: float, deskew: float) -> None:
+    if not math.isfinite(rotation) or not math.isfinite(deskew):
+        raise ValueError("Overlay rotation must be finite")
+
+
+def _require_positive_overlay_size(rect_w: float, rect_h: float) -> None:
+    if rect_w <= 0.0 or rect_h <= 0.0:
+        raise ValueError("Overlay placement needs a positive size")
+
+
+def _require_page_settings_table(schema) -> None:
+    if schema.optional_table_missing("BidPageSettings"):
+        raise RuntimeError(PAGE_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT)
+
+
 class PageOperationsMixin:
     _POSITION_TABLES = (*PAGE_CONTENT_TABLES, "BidTypGroupViews")
 
@@ -146,10 +171,7 @@ class PageOperationsMixin:
 
     def save_page_name(self, db_path: str, page_uid: str, name: str) -> bool:
         try:
-            if len(name) > PAGE_NAME_MAX_LENGTH:
-                raise ValueError(
-                    f"Page name is longer than {PAGE_NAME_MAX_LENGTH} characters"
-                )
+            _require_page_name_length(name)
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
                 cursor = conn.cursor()
@@ -313,8 +335,7 @@ class PageOperationsMixin:
                     int(page_uid),
                 )
                 row = cursor.fetchone()
-                if row is None:
-                    raise ValueError(f"Page {page_uid} does not exist")
+                _require_page_row(row, page_uid)
                 new_path = overlay_image_path or ""
                 if overlay_path_storage_identity(
                     row.OverlayImagePath
@@ -383,11 +404,9 @@ class PageOperationsMixin:
             values = self._overlay_rect_values(overlay_rect)
             rotation = float(overlay_rotation)
             deskew = float(deskew_rotation)
-            if not math.isfinite(rotation) or not math.isfinite(deskew):
-                raise ValueError("Overlay rotation must be finite")
+            _require_finite_rotations(rotation, deskew)
             _, _, rect_w, rect_h = parse_overlay_rect_storage(values["OverlayRect"])
-            if rect_w <= 0.0 or rect_h <= 0.0:
-                raise ValueError("Overlay placement needs a positive size")
+            _require_positive_overlay_size(rect_w, rect_h)
             values["OverlayRotation"] = rotation
             values["OverlayResized"] = -1 if overlay_resized else 0
             values["DeskewRotationOverlay"] = deskew
@@ -557,10 +576,7 @@ class PageOperationsMixin:
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
-                if schema.optional_table_missing("BidPageSettings"):
-                    raise RuntimeError(
-                        PAGE_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT
-                    )
+                _require_page_settings_table(schema)
                 self._require_write_columns(
                     schema,
                     "BidPageSettings",

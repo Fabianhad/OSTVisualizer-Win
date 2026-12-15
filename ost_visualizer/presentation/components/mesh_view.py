@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import math
-from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import QTimer, Signal
@@ -17,7 +17,6 @@ from ...domain.dtos.tower_crane_placement_dto import (
     TowerCranePlacement,
 )
 from ...domain.entities.file_state import normalize_path
-from ...domain.entities.identity_refs import BidRef
 from ..actions.action_ids import (
     ACTION_DELETE,
     ACTION_SHOW_ORIGINAL_IMAGE,
@@ -51,9 +50,21 @@ from ..visualization.assets.tower_crane_models import (
     tower_crane_kit,
     tower_crane_layout,
 )
-from ..visualization.native_page_plane import NativePageImagePlaneData
 from ..visualization.render_surface_metrics import RenderSurfaceMetrics
 from . import ost_renderer
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+
+    from ...domain.entities.identity_refs import BidRef
+    from ..visualization.native_page_plane import NativePageImagePlaneData
+
+_ZOOM_EPSILON = 1e-6
+_ZOOM_PERCENT_EPSILON = 1e-6
+_RGBA_COMPONENT_COUNT = 4
+_MIN_CAMERA_DISTANCE_SQUARED = 1e-12
+_MAX_CAMERA_FOV_DEGREES = 179.0
+
 
 logger = logging.getLogger(__name__)
 _CLICK_DRAG_THRESHOLD_PX = 3
@@ -67,6 +78,17 @@ MODEL_UNITS_PER_FOOT = 12.0
 
 def tower_crane_part_prefix(model_id: str) -> str:
     return f"{model_id}/"
+
+
+def _require_tower_crane_kit(kit, model_id: str):
+    if kit is None:
+        raise ValueError(f"there is no tower crane kit for {model_id!r}")
+    return kit
+
+
+def _require_no_missing_kit_parts(missing: list[str]) -> None:
+    if missing:
+        raise ValueError(f"the renderer did not load kit parts: {', '.join(missing)}")
 
 
 class OpenGLViewer(QtWidgets.QWidget):
@@ -217,7 +239,6 @@ class OpenGLViewer(QtWidgets.QWidget):
             if self._pending_camera_reset:
                 self._renderer.camera.reset()
                 self._pending_camera_reset = False
-            return True
         except Exception:
             renderer = self._renderer
             self._renderer = None
@@ -230,6 +251,8 @@ class OpenGLViewer(QtWidgets.QWidget):
                     logger.exception("Failed to release an incomplete ost_renderer")
             logger.exception("Failed to initialize ost_renderer")
             return False
+        else:
+            return True
 
     def paintEvent(self, event: QtGui.QPaintEvent | None = None) -> None:
         if self._ensure_renderer():
@@ -344,7 +367,7 @@ class OpenGLViewer(QtWidgets.QWidget):
                     else -_ZOOM_CLICK_WHEEL_DELTA
                 )
                 self._renderer.camera.zoom(delta)
-                if self._zoom_reference_distance > 1e-6:
+                if self._zoom_reference_distance > _ZOOM_EPSILON:
                     dist = self._get_camera_distance()
                     self.zoom_changed.emit(self._zoom_reference_distance / dist)
                 self.update()
@@ -831,10 +854,10 @@ class OpenGLViewer(QtWidgets.QWidget):
         return math.sqrt(dx * dx + dy * dy + dz * dz)
 
     def get_zoom_percent(self) -> float:
-        if not self._renderer or self._zoom_reference_distance < 1e-6:
+        if not self._renderer or self._zoom_reference_distance < _ZOOM_EPSILON:
             return 100.0
         dist = self._get_camera_distance()
-        if dist < 1e-6:
+        if dist < _ZOOM_EPSILON:
             return 100.0
         return self._zoom_reference_distance / dist * 100.0
 
@@ -850,11 +873,15 @@ class OpenGLViewer(QtWidgets.QWidget):
         self.update()
 
     def set_zoom_percent(self, percent: float) -> None:
-        if not self._renderer or self._zoom_reference_distance < 1e-6 or percent < 1e-6:
+        if (
+            not self._renderer
+            or self._zoom_reference_distance < _ZOOM_EPSILON
+            or percent < _ZOOM_PERCENT_EPSILON
+        ):
             return
         target_dist = self._zoom_reference_distance / (percent / 100.0)
         current_dist = self._get_camera_distance()
-        if current_dist < 1e-6:
+        if current_dist < _ZOOM_EPSILON:
             return
         pos = self._renderer.camera.position
         tgt = self._renderer.camera.target
@@ -873,7 +900,7 @@ class OpenGLViewer(QtWidgets.QWidget):
             event.ignore()
             return
         self._renderer.camera.zoom(event.angleDelta().y())
-        if self._zoom_reference_distance > 1e-6:
+        if self._zoom_reference_distance > _ZOOM_EPSILON:
             dist = self._get_camera_distance()
             self.zoom_changed.emit(self._zoom_reference_distance / dist)
         self.update()
@@ -924,9 +951,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         loaded = self._tower_crane_kits_loaded.get(model_id)
         if loaded is None:
             try:
-                kit = tower_crane_kit(model_id)
-                if kit is None:
-                    raise ValueError(f"there is no tower crane kit for {model_id!r}")
+                kit = _require_tower_crane_kit(tower_crane_kit(model_id), model_id)
                 prefix = tower_crane_part_prefix(model_id)
                 self._renderer.add_instanced_model(
                     kit.read_bytes(),
@@ -940,10 +965,7 @@ class OpenGLViewer(QtWidgets.QWidget):
                     for part in tower_crane_kit_parts(kit.metadata)
                     if prefix + part not in components
                 ]
-                if missing:
-                    raise ValueError(
-                        f"the renderer did not load kit parts: {', '.join(missing)}"
-                    )
+                _require_no_missing_kit_parts(missing)
                 loaded = True
             except (OSError, ValueError):
                 logger.warning(
@@ -1047,7 +1069,9 @@ class OpenGLViewer(QtWidgets.QWidget):
             r, g, b, a = color.getRgbF()
         else:
             vals = list(color)
-            r, g, b, a = vals[:4] if len(vals) >= 4 else (*vals[:3], 1.0)
+            r, g, b, a = (
+                vals[:4] if len(vals) >= _RGBA_COMPONENT_COUNT else (*vals[:3], 1.0)
+            )
         if self._renderer:
             self._renderer.set_background_color(r, g, b, a)
             if self._render_suspended:
@@ -1431,7 +1455,10 @@ class OpenGLViewer(QtWidgets.QWidget):
         dx = state[0] - state[3]
         dy = state[1] - state[4]
         dz = state[2] - state[5]
-        return dx * dx + dy * dy + dz * dz > 1e-12 and 1.0 < state[6] < 179.0
+        return (
+            dx * dx + dy * dy + dz * dz > _MIN_CAMERA_DISTANCE_SQUARED
+            and 1.0 < state[6] < _MAX_CAMERA_FOV_DEGREES
+        )
 
     def _restore_saved_camera(self, bid_ref: BidRef | None, bounds) -> bool:
         if bid_ref is None:
@@ -1672,7 +1699,10 @@ class OpenGLViewer(QtWidgets.QWidget):
         super().destroy(destroyWindow, destroySubWindows)
 
     def _set_palette_background(self) -> None:
-        set_palette_background(self, lambda c: self.set_background_color(c))
+        def set_background_color(c):
+            return self.set_background_color(c)
+
+        set_palette_background(self, set_background_color)
 
     def changeEvent(self, event: QtCore.QEvent) -> None:
         super().changeEvent(event)

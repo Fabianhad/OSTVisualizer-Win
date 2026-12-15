@@ -1,7 +1,8 @@
 import unittest
-from dataclasses import fields
+from dataclasses import FrozenInstanceError, fields
 
 from ost_visualizer.domain.entities.elevation_callout import (
+    DEFAULT_ELEVATION_CALLOUT_SETTINGS,
     ElevationCallout,
     ElevationCalloutSettings,
 )
@@ -24,9 +25,6 @@ class ElevationCalloutSettingsTests(unittest.TestCase):
     )
 
     def test_default_settings_include_everything_and_the_module_default_matches(self):
-        from ost_visualizer.domain.entities.elevation_callout import (
-            DEFAULT_ELEVATION_CALLOUT_SETTINGS,
-        )
 
         settings = ElevationCalloutSettings()
         self.assertEqual([getattr(settings, name) for name in self.FLAGS], [True] * 4)
@@ -47,7 +45,6 @@ class ElevationCalloutSettingsTests(unittest.TestCase):
                 self.assertIs(settings.has_content, True)
 
     def test_settings_and_resolved_callout_are_immutable_value_objects(self):
-        from dataclasses import FrozenInstanceError
 
         settings = ElevationCalloutSettings()
         with self.assertRaises(FrozenInstanceError):

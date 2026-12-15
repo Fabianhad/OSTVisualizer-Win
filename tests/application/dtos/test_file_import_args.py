@@ -4,12 +4,17 @@ import contextlib
 import os
 import tempfile
 import unittest
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 from unittest import mock
 
 from ost_visualizer.application.dtos.file_import_args import (
     PROJECT_IMPORT_EXTENSION_OSP,
     PROJECT_IMPORT_EXTENSION_OST,
+    SUPPORTED_PROJECT_IMPORT_EXTENSIONS,
+    ParsedProjectFileArg,
+    ProjectFileArgs,
+    RejectedProjectFileArg,
     parse_project_file_args,
 )
 from ost_visualizer.shared.texts import (
@@ -168,13 +173,6 @@ class ProjectFileArgumentNormalizationTests(unittest.TestCase):
 
 class ProjectFileArgumentValueTests(unittest.TestCase):
     def test_rejection_text_and_immutability_of_the_parsed_values(self):
-        from dataclasses import FrozenInstanceError
-
-        from ost_visualizer.application.dtos.file_import_args import (
-            ParsedProjectFileArg,
-            ProjectFileArgs,
-            RejectedProjectFileArg,
-        )
 
         result = parse_project_file_args(["plan.txt", "--flag", "-x"])
         self.assertEqual(
@@ -199,9 +197,6 @@ class ProjectFileArgumentValueTests(unittest.TestCase):
 
 class ProjectFileArgumentContractTests(unittest.TestCase):
     def test_supported_extensions_are_exactly_ost_and_osp(self):
-        from ost_visualizer.application.dtos.file_import_args import (
-            SUPPORTED_PROJECT_IMPORT_EXTENSIONS,
-        )
 
         self.assertEqual(SUPPORTED_PROJECT_IMPORT_EXTENSIONS, {".ost", ".osp"})
         self.assertIs(type(SUPPORTED_PROJECT_IMPORT_EXTENSIONS), frozenset)
@@ -219,11 +214,6 @@ class ProjectFileArgumentContractTests(unittest.TestCase):
             )
 
     def test_args_container_defaults_are_independent_and_report_what_they_hold(self):
-        from ost_visualizer.application.dtos.file_import_args import (
-            ParsedProjectFileArg,
-            ProjectFileArgs,
-            RejectedProjectFileArg,
-        )
 
         empty = ProjectFileArgs()
         self.assertIs(type(empty.rejected), list)

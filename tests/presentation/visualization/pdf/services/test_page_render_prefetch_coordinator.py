@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 
 from ost_visualizer.application.dtos.render_result_dto import RenderResult
 from ost_visualizer.application.render_quality import (
@@ -584,7 +585,6 @@ class PrefetchWithScriptedStrategyTests(unittest.TestCase):
             self.values.update(flags)
 
         def determine_load_strategy(self, _page):
-            from types import SimpleNamespace
 
             return SimpleNamespace(**self.values)
 

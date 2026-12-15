@@ -76,6 +76,9 @@ from tests.helpers.sql.strict_sql_fakes import (
     strict_manager,
 )
 
+_MASTER_REQUEST_COUNT = 3
+
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
@@ -1112,7 +1115,7 @@ class DatabaseCreatorCreationServerBoundaryTests(unittest.TestCase):
                         )
                         self.assertEqual(
                             request.database_override,
-                            "master" if index < 3 else None,
+                            "master" if index < _MASTER_REQUEST_COUNT else None,
                         )
                         self.assertEqual(
                             (
@@ -1458,9 +1461,6 @@ class DatabaseCreatorSweepSurvivorTests(unittest.TestCase):
         return creator
 
     def test_creator_owns_a_real_connection_manager_unless_one_is_injected(self):
-        from ost_visualizer.infrastructure.sql.connection_manager import (
-            SqlConnectionManager,
-        )
 
         self.assertIsInstance(SqlDatabaseCreator()._connections, SqlConnectionManager)
         manager = SqlConnectionManager(drivers=["ODBC Driver 18 for SQL Server"])

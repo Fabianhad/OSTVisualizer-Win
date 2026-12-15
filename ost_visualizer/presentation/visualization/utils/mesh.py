@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from ....application.dtos.mesh_geometry_dto import MeshGeometry
-from ....application.interfaces.i_color_service import IColorService
 from ....domain.dtos.tower_crane_placement_dto import TowerCranePlacement
 
 if TYPE_CHECKING:
-    from ..core.mesh_generator import MeshData
+    from collections.abc import Sequence
+
+    from ....application.interfaces.i_color_service import IColorService
+    from ....application.interfaces.i_mesh_generator import MeshData
+
+_TRIANGLE_VERTEX_COUNT = 3
 
 
 def get_box_edges() -> list[list[int]]:
@@ -111,7 +114,7 @@ def _compute_face_normals(
 ) -> list[tuple[float, float, float]]:
     normals: list[tuple[float, float, float]] = []
     for face in faces:
-        if len(face) < 3:
+        if len(face) < _TRIANGLE_VERTEX_COUNT:
             normals.append((0.0, 1.0, 0.0))
             continue
         a, b, c = face[:3]
@@ -234,7 +237,11 @@ def meshes_to_geometries(
         if not mesh or not mesh.vertices or not mesh.faces:
             continue
         vertices_raw = [tuple(v) for v in mesh.vertices]
-        faces_raw = [tuple(face[:3]) for face in mesh.faces if len(face) >= 3]
+        faces_raw = [
+            tuple(face[:3])
+            for face in mesh.faces
+            if len(face) >= _TRIANGLE_VERTEX_COUNT
+        ]
         vertices, normals, faces = prepare_vertices_for_shading(vertices_raw, faces_raw)
         vertex_buffer: list[float] = []
         normal_buffer: list[float] = []

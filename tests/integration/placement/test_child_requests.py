@@ -4,6 +4,7 @@ from dataclasses import replace
 import tests.integration.history.test_property_lifetimes as history_fixtures
 import tests.presentation.components.plan_view.components.test_placement_mode as placement_fixtures
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    MutationExecutionResult,
     MutationOutcomeStatus,
     ResourceRef,
 )
@@ -16,9 +17,6 @@ from ost_visualizer.presentation.services.selection_clipboard_service import (
 
 class TakeoffLifecycleRequestTests(unittest.TestCase):
     def test_cross_bid_child_paste_uses_one_atomic_mutation(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            MutationExecutionResult,
-        )
 
         handler, _data, write, undo = (
             history_fixtures.PlanPropertyHistoryIdentityTests().make_handler()
@@ -135,9 +133,11 @@ class TakeoffLifecycleRequestTests(unittest.TestCase):
         data.conditions[condition.uid] = condition
         handler._clipboard_svc = SelectionClipboardService()
         handler._clipboard_svc.copy([], source_bid_uid="7", source_file_path="bid.mdb")
-        handler._plan_view.resolve_pasted_child_parents = lambda *args: (
-            view.resolve_pasted_child_parents(*args)
-        )
+
+        def resolve_pasted_child_parents(*args):
+            return view.resolve_pasted_child_parents(*args)
+
+        handler._plan_view.resolve_pasted_child_parents = resolve_pasted_child_parents
         handler._paste_translation = lambda *_: (0, 0, None)
         count = Takeoff(
             uid="count", condition_uid="c1", page_uid="p1", position=[20, 20]

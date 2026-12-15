@@ -1,13 +1,44 @@
+import importlib
 import math
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from PySide6 import QtWidgets
+
 import tests.presentation.handlers.test_plan_view_action_handler as action_fixtures
+from ost_visualizer.application.dtos.collaboration_dtos import PlanItemsPastePayload
+from ost_visualizer.application.dtos.collaboration_resource_catalog import (
+    annotation_resource_id,
+)
+from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
+    InsertAnnotationSpec,
+)
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.annotation import BidAnnotation
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.handlers import (
     plan_view_action_handler as handler_module,
 )
-from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
+from ost_visualizer.presentation.services.annotation_history import (
+    AnnotationHistoryDependencyError,
+    capture_hotlink_view_dependencies,
+    resolve_hotlink_view_targets,
+    retained_hotlink_view_targets,
+)
+from ost_visualizer.presentation.services.annotation_write_coordinator import (
+    AnnotationWriteCoordinator,
+)
+from ost_visualizer.presentation.services.selection_clipboard_service import (
+    SelectionClipboardService,
+)
+from ost_visualizer.presentation.services.selection_commands import (
+    DeleteAnnotationsCommand,
+)
+from ost_visualizer.presentation.services.undo_redo_service import (
+    AnnotationHistoryTarget,
+    UndoRedoService,
+)
 
 
 class TextAnnotationHistoryTests(unittest.TestCase):
@@ -248,7 +279,9 @@ class TextAnnotationHistoryTests(unittest.TestCase):
 
 class DetachedTextHistoryTests(unittest.TestCase):
     def setUp(self):
-        import tests.integration.surfaces.test_presentation as surfaces
+        surfaces = importlib.import_module(
+            "tests.integration.surfaces.test_presentation"
+        )
 
         surfaces.CrossSurfacePresentationTests.setUpClass()
         self.fixture = surfaces.CrossSurfacePresentationTests()
@@ -332,9 +365,6 @@ class DetachedTextHistoryTests(unittest.TestCase):
             [("text", "text", [20, 10, 80, 24])],
             (f.data.page.uid,),
         )
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            AnnotationHistoryTarget,
-        )
 
         suspended = self.history.suspend_deleted_annotations(
             f.bid_ref,
@@ -366,9 +396,6 @@ class DetachedTextHistoryTests(unittest.TestCase):
         writer = action_fixtures.FakeAnnotationWriteService()
         self.window._ann_write_svc = writer
         self.write.annotation_write_service = writer
-        from ost_visualizer.presentation.services.annotation_write_coordinator import (
-            AnnotationWriteCoordinator,
-        )
 
         self.window._annotation_write_coordinator = AnnotationWriteCoordinator(
             writer, f.data, f.bus
@@ -405,7 +432,6 @@ class DetachedTextHistoryTests(unittest.TestCase):
         main_history.set_active_bid(f.bid_ref)
         self.handler._undo_svc = main_history
         f.coordinator._undo_service = main_history
-        from ost_visualizer.application.events.app_events import AppEvents
 
         f.bus.subscribe(
             AppEvents.ANNOTATION_LIFETIMES_DELETED,
@@ -439,7 +465,6 @@ class DetachedTextHistoryTests(unittest.TestCase):
         main_history.set_active_bid(f.bid_ref)
         self.handler._undo_svc = main_history
         f.coordinator._undo_service = main_history
-        from ost_visualizer.application.events.app_events import AppEvents
 
         f.bus.subscribe(
             AppEvents.ANNOTATION_LIFETIMES_DELETED,
@@ -476,9 +501,6 @@ class AnnotationDeletionScopeTests(unittest.TestCase):
     def test_shared_delete_command_keeps_source_reference_map_across_repeated_restores(
         self,
     ):
-        from ost_visualizer.presentation.services.selection_commands import (
-            DeleteAnnotationsCommand,
-        )
 
         handler, data, writer, _write, undo = (
             TextAnnotationHistoryTests().make_handler()
@@ -704,15 +726,6 @@ class HotlinkViewLifetimeHistoryTests(unittest.TestCase):
         self.warning.assert_not_called()
 
     def test_sql_paste_history_redo_hotlink_follows_restored_named_view(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            PlanItemsPastePayload,
-        )
-        from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-            annotation_resource_id,
-        )
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
 
         handler, data, _writer, write, undo = self.make(sql=True)
         source = annotation_resource_id("hotlink", "placed")
@@ -759,8 +772,8 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
 
     def setUp(self):
         DetachedTextHistoryTests.setUp(self)
-        from ost_visualizer.presentation.windows.components import (
-            window as window_module,
+        window_module = importlib.import_module(
+            "ost_visualizer.presentation.windows.components.window"
         )
 
         # A refused restore reports through this dialog; it must not block the run.
@@ -771,9 +784,6 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
         self.writer = action_fixtures.FakeAnnotationWriteService()
         self.window._ann_write_svc = self.writer
         self.write.annotation_write_service = self.writer
-        from ost_visualizer.presentation.services.annotation_write_coordinator import (
-            AnnotationWriteCoordinator,
-        )
 
         self.window._annotation_write_coordinator = AnnotationWriteCoordinator(
             self.writer, f.data, f.bus
@@ -849,12 +859,9 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
         self.assertTrue(self.history.can_undo())
 
     def place_link_through_dialog(self, target):
-        from types import SimpleNamespace
 
-        from PySide6 import QtWidgets
-
-        from ost_visualizer.presentation.windows.components import (
-            window as window_module,
+        window_module = importlib.import_module(
+            "ost_visualizer.presentation.windows.components.window"
         )
 
         class AcceptingDialog:
@@ -878,8 +885,8 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
     def test_local_placement_redo_hotlink_follows_named_view_restored_by_cascade(
         self,
     ):
-        from ost_visualizer.presentation.windows.components import (
-            window as window_module,
+        window_module = importlib.import_module(
+            "ost_visualizer.presentation.windows.components.window"
         )
 
         data = self.fixture.data
@@ -957,15 +964,6 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
         self.warning.assert_not_called()
 
     def test_sql_insert_history_redo_hotlink_follows_restored_named_view(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            PlanItemsPastePayload,
-        )
-        from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-            annotation_resource_id,
-        )
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
 
         data = self.fixture.data
         bid = self.fixture.bid_ref
@@ -1011,11 +1009,8 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
         self.warning.assert_not_called()
 
     def test_local_paste_redo_hotlink_follows_named_view_restored_by_cascade(self):
-        from ost_visualizer.presentation.services.selection_clipboard_service import (
-            SelectionClipboardService,
-        )
-        from ost_visualizer.presentation.windows.components import (
-            window as window_module,
+        window_module = importlib.import_module(
+            "ost_visualizer.presentation.windows.components.window"
         )
 
         data = self.fixture.data
@@ -1071,7 +1066,6 @@ class HotlinkViewDependencyHelperTests(unittest.TestCase):
     BID = action_fixtures.FakeUiState().get_selected_bid_ref()
 
     def data(self, *annotations, bid=None):
-        from types import SimpleNamespace
 
         return SimpleNamespace(
             get_all_annotations=lambda: list(annotations),
@@ -1098,9 +1092,6 @@ class HotlinkViewDependencyHelperTests(unittest.TestCase):
         )
 
     def capture(self, data, items, batch=()):
-        from ost_visualizer.presentation.services.annotation_history import (
-            capture_hotlink_view_dependencies,
-        )
 
         return capture_hotlink_view_dependencies(data, self.BID, items, batch)
 
@@ -1117,9 +1108,6 @@ class HotlinkViewDependencyHelperTests(unittest.TestCase):
         self.assertEqual(
             (third.page_uid, third.annotation_type, third.uid),
             ("p2", "namedview", "6"),
-        )
-        from ost_visualizer.presentation.services.annotation_history import (
-            retained_hotlink_view_targets,
         )
 
         self.assertEqual(
@@ -1139,9 +1127,6 @@ class HotlinkViewDependencyHelperTests(unittest.TestCase):
         self.assertEqual(self.capture(data, items, batch={"7"}), (None,) * 6)
 
     def test_resolve_points_links_at_the_current_uid_without_mutating_the_spec(self):
-        from ost_visualizer.presentation.services.annotation_history import (
-            resolve_hotlink_view_targets,
-        )
 
         data = self.data(self.view("5"))
         original = self.link("a", "5")
@@ -1158,11 +1143,6 @@ class HotlinkViewDependencyHelperTests(unittest.TestCase):
         self.assertEqual(resolve_hotlink_view_targets(data, [original], ()), [original])
 
     def test_resolve_refuses_instead_of_guessing(self):
-        from ost_visualizer.domain.entities.identity_refs import BidRef
-        from ost_visualizer.presentation.services.annotation_history import (
-            AnnotationHistoryDependencyError,
-            resolve_hotlink_view_targets,
-        )
 
         item = self.link("a", "5")
         (target,) = self.capture(self.data(self.view("5")), [item])
@@ -1183,15 +1163,6 @@ class HotlinkViewDependencyHelperTests(unittest.TestCase):
             resolve(self.data(self.view("5")))
 
     def test_binding_from_specs_excludes_named_views_of_its_own_batch(self):
-        from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-            annotation_resource_id,
-        )
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
-        from ost_visualizer.presentation.services.annotation_write_coordinator import (
-            AnnotationWriteCoordinator,
-        )
 
         coordinator = AnnotationWriteCoordinator(None, self.data(self.view("5")), None)
         specs = [

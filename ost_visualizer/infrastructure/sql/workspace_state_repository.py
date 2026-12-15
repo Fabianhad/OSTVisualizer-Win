@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 from ...application.dtos.user_workspace_state_dtos import (
     UserBidWorkspaceState,
     UserPageViewState,
-)
-from ...application.interfaces.i_credential_store import ICredentialStore
-from ...application.interfaces.i_database_descriptor_registry import (
-    IDatabaseDescriptorRegistry,
 )
 from ...application.interfaces.i_sql_workspace_state_repository import (
     ISqlWorkspaceStateRepository,
@@ -16,6 +13,12 @@ from ...application.interfaces.i_sql_workspace_state_repository import (
 from .connection_manager import SqlConnectionManager
 from .database_metadata_contract import DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
 from .descriptor_connection import SqlDescriptorConnectionFactory
+
+if TYPE_CHECKING:
+    from ...application.interfaces.i_credential_store import ICredentialStore
+    from ...application.interfaces.i_database_descriptor_registry import (
+        IDatabaseDescriptorRegistry,
+    )
 
 
 class SqlWorkspaceStateRepository(ISqlWorkspaceStateRepository):

@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
+import pyodbc
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     ConcurrencyToken,
@@ -18,8 +20,21 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.dtos.condition_takeoff_reassignment import (
     ConditionTakeoffReassignment,
 )
+from ost_visualizer.application.dtos.update_condition_dto import (
+    UpdateConditionResultDto,
+)
+from ost_visualizer.application.services.database_concurrency_token_service import (
+    DatabaseConcurrencyTokenService,
+)
+from ost_visualizer.application.services.database_session_registry import (
+    DatabaseSessionRegistry,
+)
+from ost_visualizer.application.services.local_draft_registry import LocalDraftRegistry
 from ost_visualizer.application.services.project_write_service import (
     ProjectWriteService,
+)
+from ost_visualizer.application.services.sql_collaboration_coordinator import (
+    SqlCollaborationCoordinator,
 )
 from ost_visualizer.application.use_cases.project.duplicate_conditions_use_case import (
     DuplicateConditionsUseCase,
@@ -71,7 +86,8 @@ class _Connections:
 
     @contextmanager
     def connection(self, _path, *, autocommit):
-        assert not autocommit
+        if autocommit:
+            raise AssertionError
         yield self.value
 
     def use_committed_writer_for_reads(self, _path):
@@ -101,15 +117,6 @@ class _TransactionWriter(MdbWriter):
 
 class ConditionDuplicateTransactionTests(unittest.TestCase):
     def setUp(self):
-        from ost_visualizer.application.services.database_concurrency_token_service import (
-            DatabaseConcurrencyTokenService,
-        )
-        from ost_visualizer.application.services.database_session_registry import (
-            DatabaseSessionRegistry,
-        )
-        from ost_visualizer.application.services.local_draft_registry import (
-            LocalDraftRegistry,
-        )
 
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
@@ -123,7 +130,8 @@ class ConditionDuplicateTransactionTests(unittest.TestCase):
                 Height REAL, BidLayerUID INTEGER, BidConditionFolderUID INTEGER, Type INTEGER);
             INSERT INTO BidConditions VALUES (20, 7, 'source-guid', 1, 'Source', 12.5, 8, 9, 0),
                 (21, 7, 'other-guid', 2, 'Other', 0, 8, 9, 0);
-            CREATE TABLE BidTakeoffs (UID INTEGER PRIMARY KEY, BidUID INTEGER, BidPageUID INTEGER, BidConditionUID INTEGER);
+            CREATE TABLE BidTakeoffs (UID INTEGER PRIMARY KEY, BidUID INTEGER, BidPageUID INTEGER, """
+            """BidConditionUID INTEGER);
             INSERT INTO BidTakeoffs VALUES (1, 7, 10, 20), (2, 7, 10, 20), (3, 7, 11, 20), (4, 7, 10, 21);
             CREATE TABLE BidTexts (UID INTEGER PRIMARY KEY, BidUID INTEGER, BidPageUID INTEGER, Text TEXT);
             INSERT INTO BidTexts VALUES (1, 7, 10, 'Same raw UID');
@@ -444,7 +452,6 @@ class ConditionDuplicateTransactionTests(unittest.TestCase):
         self.assertEqual(self.writer.connection.commits, 1)
 
     def test_driver_reassignment_failure_rolls_back_and_returns_failure(self):
-        import pyodbc
 
         with patch.object(
             self.writer,
@@ -477,11 +484,6 @@ class ConditionDuplicateTransactionTests(unittest.TestCase):
         self.assertEqual(self.writer.connection.rollbacks, 1)
 
     def test_durable_recovery_retains_both_families_and_original_page(self):
-        import json
-
-        from ost_visualizer.application.services.sql_collaboration_coordinator import (
-            SqlCollaborationCoordinator,
-        )
 
         result = self.run_duplicate(sql=True)
         request = self.provider.requests[0][0]
@@ -589,9 +591,6 @@ class ConditionDuplicateTransactionTests(unittest.TestCase):
         return self.provider.requests[-1], calls
 
     def test_target_changes_are_applied_to_the_duplicate_in_the_same_transaction(self):
-        from ost_visualizer.application.dtos.update_condition_dto import (
-            UpdateConditionResultDto,
-        )
 
         (request, execute, _callback), calls = self.queue_with_target_changes(
             UpdateConditionResultDto(success=True)
@@ -622,9 +621,6 @@ class ConditionDuplicateTransactionTests(unittest.TestCase):
         self.assertEqual(self.writer.connection.commits, 1)
 
     def test_a_target_change_that_fails_rolls_the_duplicate_back(self):
-        from ost_visualizer.application.dtos.update_condition_dto import (
-            UpdateConditionResultDto,
-        )
 
         for error, expected in (
             ("Folder is locked.", "Folder is locked."),

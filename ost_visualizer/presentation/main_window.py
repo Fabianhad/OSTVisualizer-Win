@@ -170,6 +170,9 @@ from .utils.qt_window_icon_provider import QtWindowIconProvider
 from .utils.themed_icon import rebuild_all_icons
 from .utils.window_title import format_main_window_title
 
+_SPLITTER_PANE_COUNT = 2
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -1455,7 +1458,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 ):
                     self.update_dialog_requested.emit(version_info)
             except Exception as exc:
-                logger.exception("Error checking for updates: %s", exc)
+                logger.error("Error checking for updates: %s", exc, exc_info=True)
 
         threading.Thread(target=check_updates, daemon=True).start()
 
@@ -2283,7 +2286,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def get_left_splitter_sizes(self) -> list[int]:
         sizes = [max(0, int(size)) for size in self._left_splitter.sizes()]
-        if len(sizes) >= 2 and sizes[0] > 0 and sizes[1] > 0:
+        if len(sizes) >= _SPLITTER_PANE_COUNT and sizes[0] > 0 and sizes[1] > 0:
             self._last_left_splitter_sizes = sizes
         return sizes
 
@@ -2293,19 +2296,19 @@ class MainWindow(QtWidgets.QMainWindow):
         cleaned = [max(0, int(size)) for size in sizes]
         if sum(cleaned) <= 0:
             return
-        if len(cleaned) >= 2 and cleaned[0] > 0 and cleaned[1] > 0:
+        if len(cleaned) >= _SPLITTER_PANE_COUNT and cleaned[0] > 0 and cleaned[1] > 0:
             self._last_left_splitter_sizes = cleaned
         self._left_splitter.setSizes(cleaned)
 
     def get_left_column_splitter_sizes(self) -> list[int]:
         sizes = [max(0, int(size)) for size in self._left_column_splitter.sizes()]
-        if len(sizes) >= 2 and sizes[0] > 0 and sizes[1] > 0:
+        if len(sizes) >= _SPLITTER_PANE_COUNT and sizes[0] > 0 and sizes[1] > 0:
             self._last_left_column_splitter_sizes = sizes
         return sizes
 
     def set_left_column_splitter_sizes(self, sizes: list[int]) -> None:
         cleaned = [max(0, int(size)) for size in sizes]
-        if len(cleaned) != 2 or sum(cleaned) <= 0:
+        if len(cleaned) != _SPLITTER_PANE_COUNT or sum(cleaned) <= 0:
             return
         if cleaned[0] > 0 and cleaned[1] > 0:
             self._last_left_column_splitter_sizes = cleaned
@@ -2393,11 +2396,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _ensure_pan_pane_visible(self) -> None:
         sizes = self.get_left_column_splitter_sizes()
-        if len(sizes) < 2 or sizes[0] > 0:
+        if len(sizes) < _SPLITTER_PANE_COUNT or sizes[0] > 0:
             return
         total = max(sum(sizes), self._left_column_splitter.height(), 2)
         saved = self._last_left_column_splitter_sizes
-        if len(saved) >= 2 and saved[0] > 0 and saved[1] > 0:
+        if len(saved) >= _SPLITTER_PANE_COUNT and saved[0] > 0 and saved[1] > 0:
             pan = round(total * saved[0] / (saved[0] + saved[1]))
         else:
             pan = PAN_SIDEBAR_DEFAULT_HEIGHT
@@ -2406,7 +2409,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @staticmethod
     def _has_valid_left_splitter_sizes(sizes: list[int]) -> bool:
-        return len(sizes) >= 2 and sizes[0] > 0 and sizes[1] > 0
+        return len(sizes) >= _SPLITTER_PANE_COUNT and sizes[0] > 0 and sizes[1] > 0
 
     @staticmethod
     def _scale_left_splitter_sizes(sizes: list[int], total: int) -> list[int]:
@@ -2424,10 +2427,11 @@ class MainWindow(QtWidgets.QMainWindow):
         saved_sidebar_width = 0
         if self._last_takeoff_splitter_sizes:
             saved_sidebar_width = max(0, int(self._last_takeoff_splitter_sizes[0]))
-        if saved_sidebar_width > 0:
-            restored = saved_sidebar_width
-        else:
-            restored = max(SIDEBAR_MIN_WIDTH, total // 4)
+        restored = (
+            saved_sidebar_width
+            if saved_sidebar_width > 0
+            else max(SIDEBAR_MIN_WIDTH, total // 4)
+        )
         restored = min(restored, max(1, total - 1))
         sizes[0] = restored
         sizes[1] = max(1, total - restored)

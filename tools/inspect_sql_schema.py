@@ -22,6 +22,7 @@ from ost_visualizer.infrastructure.sql.errors import SqlInfrastructureError
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.schema_inspector import SqlSchemaInspector
 from ost_visualizer.infrastructure.sql.schema_validator import SqlSchemaValidator
+from tools.console import echo
 
 
 def _parse_args() -> argparse.Namespace:
@@ -46,11 +47,11 @@ def main() -> int:
         else SqlAuthenticationMode.WINDOWS
     )
     if auth == SqlAuthenticationMode.SQL_SERVER and not args.username:
-        print("--username is required with --sql-auth.", file=sys.stderr)
+        echo("--username is required with --sql-auth.", file=sys.stderr)
         return 2
     password = os.environ.get("OSTV_SQL_PASSWORD", "")
     if auth == SqlAuthenticationMode.SQL_SERVER and not password:
-        print("OSTV_SQL_PASSWORD is required with --sql-auth.", file=sys.stderr)
+        echo("OSTV_SQL_PASSWORD is required with --sql-auth.", file=sys.stderr)
         return 2
     location = SqlServerDatabaseLocation(
         server=args.server,
@@ -63,7 +64,7 @@ def main() -> int:
         inventory = SqlSchemaInspector().inspect(location, password)
         validation = SqlSchemaValidator(SQL_SCHEMA_V1.core_schema).validate(inventory)
     except SqlInfrastructureError as exc:
-        print(str(exc), file=sys.stderr)
+        echo(str(exc), file=sys.stderr)
         return 1
     output = {
         "database_guid": inventory.database_guid,
@@ -82,7 +83,7 @@ def main() -> int:
         "procedures": [dataclasses.asdict(item) for item in inventory.procedures],
         "functions": [dataclasses.asdict(item) for item in inventory.functions],
     }
-    print(json.dumps(output, indent=2, sort_keys=True))
+    echo(json.dumps(output, indent=2, sort_keys=True))
     return 0
 
 

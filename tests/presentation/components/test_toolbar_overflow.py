@@ -155,13 +155,17 @@ class ToolbarOverflowTests(unittest.TestCase):
         source = QtWidgets.QComboBox()
         source.addItems(["One", "Two"])
         visibility_action = QtGui.QAction("Page", host)
+
+        def set_current_index(index):
+            return source.setCurrentIndex(index)
+
         add_overflow_widget(
             toolbar,
             source,
             overflow_factory=lambda parent: SyncedComboOverflowWidget(
                 source,
                 "Page",
-                lambda index: source.setCurrentIndex(index),
+                set_current_index,
                 parent,
             ),
             text="Page",

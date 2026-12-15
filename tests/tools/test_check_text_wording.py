@@ -308,7 +308,7 @@ class MechanicalRuleTests(unittest.TestCase):
                 "Loading…",
                 "ellipsis character instead of three periods",
             ),
-            "en dash": ("Cut north–south", "en or em dash instead of a hyphen"),
+            "en dash": ("Cut north\u2013south", "en or em dash instead of a hyphen"),
             "em dash": ("Saved—reopen it.", "en or em dash instead of a hyphen"),
             "HTML dash entity": (
                 "Cut north&ndash;south",

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
 
 
 class FakeDetachedPlanView:
@@ -388,9 +389,6 @@ class FakeEventBus:
 
 class FakeUndoService:
     def __init__(self):
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            UndoRedoService,
-        )
 
         self.history = UndoRedoService()
         self.history.set_active_bid(BidRef("bid.mdb", "7"))

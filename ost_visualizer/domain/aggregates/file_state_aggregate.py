@@ -21,18 +21,27 @@ class FileStateAggregate:
         except FileNotFoundError:
             return
         except ValueError as exc:
-            self.logger.error("%s; keeping current file state", exc)
+            self._log_invalid_state(exc)
             return
         except OSError as exc:
-            self.logger.error("Error reading file state: %s", exc)
+            self._log_unreadable_state(exc)
             return
         self._state = state
+
+    def _log_invalid_state(self, error: ValueError) -> None:
+        self.logger.error("%s; keeping current file state", error)
+
+    def _log_unreadable_state(self, error: OSError) -> None:
+        self.logger.error("Error reading file state: %s", error)
+
+    def _log_state_save_failure(self, error: OSError) -> None:
+        self.logger.error("Error saving file state: %s", error)
 
     def _save_state(self, state: FileState) -> None:
         try:
             self.repository.save(state)
         except OSError as exc:
-            self.logger.error("Error saving file state: %s", exc)
+            self._log_state_save_failure(exc)
             raise
 
     @property

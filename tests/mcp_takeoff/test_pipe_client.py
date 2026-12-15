@@ -1,10 +1,21 @@
 import contextlib
+import ctypes
 import json
 import tempfile
+import threading
+import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
+import pywintypes
+import win32con
+import win32file
+import win32pipe
+import winerror
+
+from ost_visualizer.application.dtos.ai_takeoff_dtos import PIPE_READ_TIMEOUT_SECONDS
 from ost_visualizer.mcp_takeoff import pipe_client
 from ost_visualizer.mcp_takeoff.pipe_client import (
     BUSY_RETRY_SECONDS,
@@ -133,7 +144,6 @@ class PipeClientTests(unittest.TestCase):
 
 class HungAppTests(unittest.TestCase):
     def setUp(self):
-        import uuid
 
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -142,11 +152,6 @@ class HungAppTests(unittest.TestCase):
         self.server_name = f"OstvTakeoffHungTest-{uuid.uuid4().hex[:12]}"
 
     def serve(self, reply=None, reply_after_s=0.0):
-        import threading
-        import time
-
-        import win32file
-        import win32pipe
 
         handle = win32pipe.CreateNamedPipe(
             "\\\\.\\pipe\\" + self.server_name,
@@ -178,7 +183,6 @@ class HungAppTests(unittest.TestCase):
         return received
 
     def test_an_app_that_never_answers_times_out_with_a_clear_error(self):
-        import time
 
         received = self.serve()
         client = TakeoffPipeClient(
@@ -205,9 +209,6 @@ class HungAppTests(unittest.TestCase):
         self.assertEqual(client.call("list_sheets", {})["data"], {"n": 1})
 
     def test_the_default_timeout_is_the_configurable_constant(self):
-        from ost_visualizer.application.dtos.ai_takeoff_dtos import (
-            PIPE_READ_TIMEOUT_SECONDS,
-        )
 
         self.assertEqual(PIPE_READ_TIMEOUT_SECONDS, 120.0)
         client = TakeoffPipeClient(self.token_path)
@@ -216,7 +217,6 @@ class HungAppTests(unittest.TestCase):
 
 class RealPipeTests(unittest.TestCase):
     def setUp(self):
-        import uuid
 
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -225,7 +225,6 @@ class RealPipeTests(unittest.TestCase):
         self.server_name = f"OstvTakeoffPipeTest-{uuid.uuid4().hex[:12]}"
 
     def create_pipe(self, access=None, in_buffer=65536):
-        import win32pipe
 
         handle = win32pipe.CreateNamedPipe(
             "\\\\.\\pipe\\" + self.server_name,
@@ -243,10 +242,6 @@ class RealPipeTests(unittest.TestCase):
         return handle
 
     def serve(self, script, read_request=True, in_buffer=65536):
-        import threading
-
-        import win32file
-        import win32pipe
 
         handle = self.create_pipe(in_buffer=in_buffer)
         events = []
@@ -265,7 +260,6 @@ class RealPipeTests(unittest.TestCase):
         return handle, events, finished
 
     def call(self):
-        import threading
 
         client = TakeoffPipeClient(
             self.token_path, server_name=self.server_name, read_timeout_s=5.0
@@ -281,7 +275,6 @@ class RealPipeTests(unittest.TestCase):
         return results[0]
 
     def test_a_reply_longer_than_one_read_chunk_is_read_whole(self):
-        import win32file
 
         text = "x" * 200000
 
@@ -299,7 +292,6 @@ class RealPipeTests(unittest.TestCase):
         self.assertTrue(finished.wait(5))
 
     def test_a_reply_written_in_pieces_is_joined(self):
-        import win32file
 
         def reply(handle, events):
             for piece in (b"{", b'"success": true, "status": "ok", "data": 7}\n'):
@@ -313,7 +305,6 @@ class RealPipeTests(unittest.TestCase):
         self.assertEqual(len(events), 3)
 
     def test_a_reply_without_a_newline_is_used_when_the_app_closes_the_pipe(self):
-        import win32file
 
         def reply(handle, _events):
             win32file.WriteFile(handle, b'{"success": true, "status": "ok", "data": 3}')
@@ -331,7 +322,6 @@ class RealPipeTests(unittest.TestCase):
         self.assertTrue(finished.wait(5))
 
     def test_a_request_the_app_never_accepts_is_not_running(self):
-        import win32file
 
         def reply_and_close(handle, _events):
             win32file.WriteFile(
@@ -347,9 +337,6 @@ class RealPipeTests(unittest.TestCase):
         self.assertTrue(finished.wait(5))
 
     def test_the_client_closes_its_end_of_the_pipe_after_each_call(self):
-        import pywintypes
-        import win32file
-        import win32pipe
 
         def reply(handle, _events):
             win32file.WriteFile(
@@ -364,10 +351,6 @@ class RealPipeTests(unittest.TestCase):
         self.assertEqual(raised.exception.winerror, 109)
 
     def hold_the_only_instance(self):
-        import threading
-
-        import win32file
-        import win32pipe
 
         handle = self.create_pipe()
         connected = threading.Event()
@@ -399,7 +382,6 @@ class RealPipeTests(unittest.TestCase):
         )
 
     def test_a_pipe_whose_instances_are_all_in_use_is_busy_not_missing(self):
-        import time
 
         _handle, holder = self.hold_the_only_instance()
         self.addCleanup(holder.Close)
@@ -416,10 +398,6 @@ class RealPipeTests(unittest.TestCase):
         self.assertLess(elapsed, 2.0)
 
     def test_a_busy_pipe_that_frees_up_during_the_retry_is_answered(self):
-        import threading
-
-        import win32file
-        import win32pipe
 
         handle, holder = self.hold_the_only_instance()
         answered = threading.Event()
@@ -454,9 +432,6 @@ class RealPipeTests(unittest.TestCase):
         self.assertEqual(BUSY_RETRY_SECONDS, 2.0)
 
     def test_an_instance_taken_between_wait_and_open_is_retried(self):
-        import ctypes
-
-        import win32pipe
 
         server = self.create_pipe()
         real = pipe_client._kernel32()
@@ -472,11 +447,6 @@ class RealPipeTests(unittest.TestCase):
                     ctypes.set_last_error(231)
                     return pipe_client._INVALID_HANDLE_VALUE
                 return real.CreateFileW(*arguments)
-
-        import threading
-
-        import pywintypes
-        import win32file
 
         finished = threading.Event()
 
@@ -516,7 +486,6 @@ class RealPipeTests(unittest.TestCase):
         self.assertEqual(len(attempts), 2)
 
     def test_an_instance_that_stays_taken_after_every_wait_is_busy(self):
-        import ctypes
 
         self.create_pipe()
         real = pipe_client._kernel32()
@@ -534,7 +503,6 @@ class RealPipeTests(unittest.TestCase):
         self.assertEqual(result["status"], "busy")
 
     def call_in_thread(self, client):
-        import threading
 
         results = []
         caller = threading.Thread(
@@ -546,7 +514,6 @@ class RealPipeTests(unittest.TestCase):
         return results[0]
 
     def test_no_server_is_still_app_not_running_without_waiting_for_busy(self):
-        import time
 
         client = self.busy_client(5.0)
         started = time.monotonic()
@@ -554,7 +521,6 @@ class RealPipeTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 1.0)
 
     def test_a_pipe_the_client_may_not_open_is_app_not_running(self):
-        import win32pipe
 
         self.create_pipe(access=win32pipe.PIPE_ACCESS_INBOUND)
         self.assertEqual(self.call()["status"], "app_not_running")
@@ -595,7 +561,6 @@ class ScriptedKernel32:
         self.peek_arguments = []
 
     def WaitNamedPipeW(self, path, timeout_ms):
-        import ctypes
 
         self.wait_calls.append((path, timeout_ms))
         ok, error = self.waits.pop(0) if self.waits else (True, 0)
@@ -603,7 +568,6 @@ class ScriptedKernel32:
         return ok
 
     def CreateFileW(self, *arguments):
-        import ctypes
 
         self.open_calls.append(arguments)
         handle, error = self.opens.pop(0)
@@ -611,7 +575,6 @@ class ScriptedKernel32:
         return handle
 
     def WriteFile(self, handle, buffer, length, written, overlapped):
-        import ctypes
 
         ok, count, error = self.writes.pop(0)
         self.write_calls.append((handle, buffer.raw[:length], length, overlapped))
@@ -620,7 +583,6 @@ class ScriptedKernel32:
         return ok
 
     def ReadFile(self, handle, buffer, size, read, overlapped):
-        import ctypes
 
         ok, data, error = self.reads.pop(0)
         self.read_calls.append((handle, len(buffer), size, overlapped))
@@ -646,10 +608,6 @@ class Win32WrapperTests(unittest.TestCase):
         )
 
     def test_win32_constants_match_the_platform_definitions(self):
-        import ctypes
-
-        import win32con
-        import winerror
 
         expected = {
             "_GENERIC_READ": win32con.GENERIC_READ & 0xFFFFFFFF,
@@ -667,7 +625,6 @@ class Win32WrapperTests(unittest.TestCase):
                 self.assertEqual(getattr(pipe_client, name), value)
 
     def test_the_pipe_is_opened_for_read_write_without_sharing(self):
-        import win32con
 
         kernel32 = ScriptedKernel32(opens=[(77, 0)])
         handle = self.client()._open(kernel32, self.PIPE)

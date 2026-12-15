@@ -1,4 +1,5 @@
 import os
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -124,15 +125,26 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
 
     def setUp(self):
         self.view = ProjectView(None, _project_tree_support__EventBus())
+
+        def can_delete_bids(refs):
+            return bool(refs)
+
+        def can_edit_bid_structure(refs):
+            return bool(refs)
+
         self.view.set_ui_access_manager(
             SimpleNamespace(
                 is_allowed=lambda _feature: True,
                 can_edit_project=lambda _file_path, _project_uid: True,
-                can_delete_bids=lambda refs: bool(refs),
-                can_edit_bid_structure=lambda refs: bool(refs),
+                can_delete_bids=can_delete_bids,
+                can_edit_bid_structure=can_edit_bid_structure,
             )
         )
-        self.view.on_can_delete_bids = lambda refs: bool(refs)
+
+        def call_bool(refs):
+            return bool(refs)
+
+        self.view.on_can_delete_bids = call_bool
         self.view.on_can_delete_projects = lambda _file_path, project_uids: bool(
             project_uids
         )
@@ -645,7 +657,11 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
     def test_multi_select_bids_does_not_switch_active_bid(self):
         bid_selections = []
         multi_selections = []
-        self.view.on_bid_selection = lambda bid_ref: bid_selections.append(bid_ref)
+
+        def append(bid_ref):
+            return bid_selections.append(bid_ref)
+
+        self.view.on_bid_selection = append
         self.view.on_multi_selection = lambda bids, projects, file_path: (
             multi_selections.append((list(bids), list(projects), file_path))
         )
@@ -1009,9 +1025,11 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
         self.assertIs(self.view.top_tree.currentItem(), bid_2)
         emitted_positions = []
         self.view.top_tree.customContextMenuRequested.disconnect()
-        self.view.top_tree.customContextMenuRequested.connect(
-            lambda pos: emitted_positions.append(pos)
-        )
+
+        def append(pos):
+            return emitted_positions.append(pos)
+
+        self.view.top_tree.customContextMenuRequested.connect(append)
         self.view.top_tree.scrollToItem(bid_1)
         self.app.processEvents()
         pos = self.view.top_tree.visualItemRect(bid_1).center()
@@ -1359,9 +1377,11 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
         bid_item.setSelected(True)
         emitted_positions = []
         self.view.top_tree.customContextMenuRequested.disconnect()
-        self.view.top_tree.customContextMenuRequested.connect(
-            lambda pos: emitted_positions.append(pos)
-        )
+
+        def append(pos):
+            return emitted_positions.append(pos)
+
+        self.view.top_tree.customContextMenuRequested.connect(append)
         pos = self.view.top_tree.viewport().rect().bottomRight() - QtCore.QPoint(4, 4)
         QtTest.QTest.mouseClick(
             self.view.top_tree.viewport(),
@@ -1387,9 +1407,11 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
         pos = self.view.top_tree.visualItemRect(old_item).center()
         emitted_positions = []
         self.view.top_tree.customContextMenuRequested.disconnect()
-        self.view.top_tree.customContextMenuRequested.connect(
-            lambda emitted_pos: emitted_positions.append(emitted_pos)
-        )
+
+        def append(emitted_pos):
+            return emitted_positions.append(emitted_pos)
+
+        self.view.top_tree.customContextMenuRequested.connect(append)
         QtTest.QTest.mousePress(
             self.view.top_tree.viewport(),
             QtCore.Qt.MouseButton.RightButton,
@@ -1603,8 +1625,12 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
         tree.itemAt = lambda _position: target
         accepted = []
         ignored = []
+
+        def position():
+            return QtCore.QPointF()
+
         event = SimpleNamespace(
-            position=lambda: QtCore.QPointF(),
+            position=position,
             acceptProposedAction=lambda: accepted.append(True),
             ignore=lambda: ignored.append(True),
         )
@@ -1663,8 +1689,12 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
                 tree.itemAt = lambda _position, item=target: item
                 accepted = []
                 ignored = []
+
+                def position_2():
+                    return QtCore.QPointF()
+
                 event = SimpleNamespace(
-                    position=lambda: QtCore.QPointF(),
+                    position=position_2,
                     acceptProposedAction=lambda *, accepted=accepted: accepted.append(
                         True
                     ),
@@ -1685,9 +1715,13 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
         moved.clear()
         ignored = []
         tree.itemAt = lambda _position: targets["other folder"][0]
+
+        def position():
+            return QtCore.QPointF()
+
         tree.dropEvent(
             SimpleNamespace(
-                position=lambda: QtCore.QPointF(),
+                position=position,
                 acceptProposedAction=lambda: self.fail("unauthorized drop accepted"),
                 ignore=lambda: ignored.append(True),
             )
@@ -2299,7 +2333,6 @@ class ProjectTreeFilterTests(unittest.TestCase):
         self.assertEqual(sorted(self.visible_bids()), ["b1", "b3", "b4"])
 
     def test_thousands_of_projects_filter_quickly_in_memory(self):
-        import time
 
         bids = [
             Bid(

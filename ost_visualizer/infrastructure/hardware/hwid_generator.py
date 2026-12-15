@@ -67,13 +67,15 @@ class HWIDGenerator:
             else:
                 self._verify_pinned_identity(identity)
             self._cached_hwid = build_hwid(identity)
-            return self._cached_hwid
+            result = self._cached_hwid
         except HardwareIdentityError:
             raise
         except (OSError, ValueError) as exc:
             raise HardwareIdentityError(
                 HWID_GENERATOR_MESSAGE_THE_PINNED_MACHINE_IDENTITY_IS_UNAVAILABLE
             ) from exc
+        else:
+            return result
 
     def _create_identity(self) -> MachineIdentity:
         system_uuid = self._get_system_uuid_reader().read_system_uuid()

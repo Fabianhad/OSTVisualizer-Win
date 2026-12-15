@@ -127,6 +127,10 @@ from ...utils.plan_tool_registry import PlanToolSpec
 from ...utils.qt_lifecycle import delete_later_if_valid
 from ...utils.scales import ALL_SCALES, format_custom_scale
 
+_SCALE_MATCH_TOLERANCE = 1e-9
+_POINT_COORDINATE_COUNT = 2
+
+
 NamedViewEntry = tuple[str, str, str, str]
 _PAGE_LOAD_TIMEOUT_MS = 5000
 
@@ -911,7 +915,11 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         idx = -1
         for i in range(self._scale_combo.count()):
             data = self._scale_combo.itemData(i)
-            if data and abs(data[0] - sf1) < 1e-9 and abs(data[1] - sf2) < 1e-9:
+            if (
+                data
+                and abs(data[0] - sf1) < _SCALE_MATCH_TOLERANCE
+                and abs(data[1] - sf2) < _SCALE_MATCH_TOLERANCE
+            ):
                 idx = i
                 break
         if idx < 0:
@@ -1795,10 +1803,14 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
         def submit(done, updates: list) -> None:
             updates = history.positions(updates)
+
+            def call_done(result):
+                return done(result)
+
             self._project_write_svc.queue_plan_geometry(
                 bid_ref.file_path,
                 bid_ref.bid_uid,
-                lambda result: done(result),
+                call_done,
                 annotation_positions=updates,
                 page_uids=page_uids,
                 owning_surface="detached-plan",
@@ -1944,12 +1956,16 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
         def submit(done, updates: list) -> None:
             updates = history.updates(updates)
+
+            def call_done(result):
+                return done(result)
+
             self._project_write_svc.queue_plan_properties(
                 bid_ref.file_path,
                 bid_ref.bid_uid,
                 property_kind,
                 updates,
-                lambda result: done(result),
+                call_done,
                 page_uids=page_uids,
                 owning_surface="detached-plan",
             )
@@ -2947,7 +2963,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             or self._ann_write_svc is None
             or self.plan_view is None
             or not page_uid
-            or len(position) < 2
+            or len(position) < _POINT_COORDINATE_COUNT
         ):
             return
         bid_ref = self.view.bid_ref if self.view else None

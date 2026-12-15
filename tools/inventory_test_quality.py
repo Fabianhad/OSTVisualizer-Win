@@ -9,6 +9,10 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.console import echo
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -92,7 +96,11 @@ def inventory():
             ],
         }
     return {
-        "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
+        "scope": (
+            "Every test module and method; fixture and runtime review recorded "
+            "separately. Static flags are triage only, never proof of review or "
+            "weakness."
+        ),
         "module_count": len(modules),
         "method_count": sum(len(item["methods"]) for item in modules.values()),
         "second_pass_decisions": campaign.get("decisions", []),
@@ -137,10 +145,10 @@ def main():
             "discovered_without_local_definition": sorted(set(identities) - defined),
             "errors": list(unittest.defaultTestLoader.errors),
         }
-        print(json.dumps(result["discovery"], indent=2))
+        echo(json.dumps(result["discovery"], indent=2))
     args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(f"{result['module_count']} modules; {result['method_count']} defined tests")
-    print(
+    echo(f"{result['module_count']} modules; {result['method_count']} defined tests")
+    echo(
         "Reviewed tests:",
         sum(
             method["review_status"] != "pending"
@@ -148,7 +156,7 @@ def main():
             for method in entry["methods"]
         ),
     )
-    print(
+    echo(
         "Second-pass tests:",
         sum(
             method["second_pass_status"] == "second pass reviewed"
@@ -158,7 +166,7 @@ def main():
     )
     for name, entry in result["modules"].items():
         if entry["duplicate_method_names"]:
-            print("DUPLICATE DEFINITIONS", name, entry["duplicate_method_names"])
+            echo("DUPLICATE DEFINITIONS", name, entry["duplicate_method_names"])
 
 
 if __name__ == "__main__":

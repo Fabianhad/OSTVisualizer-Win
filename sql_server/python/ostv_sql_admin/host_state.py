@@ -22,6 +22,7 @@ from .common import (
     require_private_file,
     write_secret,
 )
+from .console import echo
 
 SAFE_PEER_NAME = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,62}\Z", re.ASCII)
 WIREGUARD_KEY = re.compile(r"\A[A-Za-z0-9+/]{43}=\Z", re.ASCII)
@@ -445,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, RuntimeError) as exc:
         print(f"Host-state error: {exc}", file=os.sys.stderr)
         return 1
-    print(json.dumps(result, sort_keys=True))
+    echo(json.dumps(result, sort_keys=True))
     return 0
 
 

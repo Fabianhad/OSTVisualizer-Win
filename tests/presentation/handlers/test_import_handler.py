@@ -1,3 +1,4 @@
+import importlib
 import unittest
 import uuid
 from types import SimpleNamespace
@@ -19,11 +20,17 @@ from ost_visualizer.domain.entities.hierarchy_data import (
 from ost_visualizer.presentation.handlers import import_handler as import_handler_module
 from ost_visualizer.presentation.handlers.import_handler import ImportHandler
 from ost_visualizer.presentation.texts import (
+    IMPORT_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_IMPORT,
     IMPORT_HANDLER_TITLE_IMPORT_CANCELLED,
     IMPORT_HANDLER_TITLE_IMPORT_COMPLETE,
     IMPORT_HANDLER_TITLE_IMPORT_ERROR,
     IMPORT_HANDLER_TITLE_NO_DATABASE,
     IMPORT_HANDLER_TITLE_REFRESH_ERROR,
+)
+from ost_visualizer.shared.texts import (
+    OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
+    OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
+    OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
 )
 from tests.helpers.import_workflow import (
     FakeAccess as _import_workflow_FakeAccess,
@@ -1175,9 +1182,9 @@ class ImportHandlerOutcomeFromResultTests(unittest.TestCase):
                         self.assertIs(critical.call_args.args[3], error)
 
     def _escaping_dialog_class(self, escape_after_result):
-        from ost_visualizer.presentation.components.progress_dialog import (
-            ProgressDialog as RealProgressDialog,
-        )
+        RealProgressDialog = importlib.import_module(
+            "ost_visualizer.presentation.components.progress_dialog"
+        ).ProgressDialog
 
         class EscapeBetweenResultAndFinishedSlot(RealProgressDialog):
             def __init__(self, *args, **kwargs):
@@ -1319,15 +1326,6 @@ class ImportHandlerLocalImportResultTextTests(unittest.TestCase):
         return critical
 
     def test_each_refusal_shows_its_own_sentence(self):
-        from ost_visualizer.application.dtos.import_result import (
-            ImportResult,
-            ImportStatus,
-        )
-        from ost_visualizer.shared.texts import (
-            OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
-            OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
-            OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
-        )
 
         for status, message in (
             (ImportStatus.NO_BID, OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID),
@@ -1345,13 +1343,6 @@ class ImportHandlerLocalImportResultTextTests(unittest.TestCase):
                 )
 
     def test_an_unexpected_failure_shows_the_unexpected_import_sentence(self):
-        from ost_visualizer.application.dtos.import_result import (
-            ImportResult,
-            ImportStatus,
-        )
-        from ost_visualizer.presentation.texts import (
-            IMPORT_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_IMPORT,
-        )
 
         expected = IMPORT_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_IMPORT.format(
             format_name="OST"

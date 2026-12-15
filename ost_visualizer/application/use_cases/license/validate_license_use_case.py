@@ -82,9 +82,7 @@ class ValidateLicenseUseCase:
                     signed_expiry_date=signed_response.expiry_date_text,
                 )
             except (OSError, ValueError) as exc:
-                self.logger.error(
-                    "License validation local verification failed: %s", exc
-                )
+                self._log_local_verification_failure(exc)
                 return create_error_result(
                     operation_status=LicenseOperationStatus.FAILED,
                     message=(
@@ -96,6 +94,9 @@ class ValidateLicenseUseCase:
                 success_message=VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_IS_VALID_UNTIL,
             )
         return self._failure_result(response)
+
+    def _log_local_verification_failure(self, error: Exception) -> None:
+        self.logger.error("License validation local verification failed: %s", error)
 
     def _failure_result(self, response: dict | None) -> LicenseOperationResultDto:
         failure = parse_failure_response(

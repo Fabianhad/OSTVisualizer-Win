@@ -32,6 +32,7 @@ from ost_visualizer.domain.services.ai_linework import (
     classify_linework,
     heavy_width_threshold,
     is_symbol_box,
+    point_segment_distance,
     rgba_hex,
     suggested_min_width,
     symbol_groups,
@@ -44,6 +45,8 @@ from tests.helpers.ai_wall_width_page import (
     WALL_WIDTH,
     wall_width_page,
 )
+
+_EXTRA_PEN_PROBABILITY = 0.5
 
 
 def _line(x1, y1, x2, y2, **kwargs):
@@ -409,7 +412,7 @@ def _pens(widths_and_lengths, per_line=50.0):
     segments = []
     y = 0.0
     for width, total in widths_and_lengths:
-        count = max(1, int(round(total / per_line)))
+        count = max(1, round(total / per_line))
         for _ in range(count):
             segments.append(_line(0.0, y, total / count, y, width=width))
             y += 2.0
@@ -436,7 +439,7 @@ class WidthSuggestionTests(unittest.TestCase):
             pens = [(thin, thin_length), (wall, wall_length)]
             if heavy_length > 0.0:
                 pens.append((heavy, heavy_length))
-            if rng.random() < 0.5:
+            if rng.random() < _EXTRA_PEN_PROBABILITY:
                 pens.append((thin * rng.uniform(1.05, 1.3), thin_length * 0.05))
             suggestion = width_suggestion(_pens(pens))
             with self.subTest(page=page, pens=pens):
@@ -556,7 +559,6 @@ class SegmentGridTests(unittest.TestCase):
         ]
         segments.append((0.0, 0.0, 1000.0, 1000.0))
         grid = SegmentGrid(segments)
-        from ost_visualizer.domain.services.ai_linework import point_segment_distance
 
         self.assertIn(5000, grid.query(400.0, 400.0, 401.0, 401.0))
         for point in ((600.0, 590.0), (250.0, 262.0), (900.0, 880.0)):
@@ -566,7 +568,6 @@ class SegmentGridTests(unittest.TestCase):
             self.assertAlmostEqual(grid.distance(point, 20.0), nearest, places=9)
 
     def test_point_distance_to_a_degenerate_segment(self):
-        from ost_visualizer.domain.services.ai_linework import point_segment_distance
 
         self.assertEqual(point_segment_distance(3.0, 4.0, 0.0, 0.0, 0.0, 0.0), 5.0)
         self.assertEqual(point_segment_distance(5.0, 1.0, 0.0, 0.0, 10.0, 0.0), 1.0)

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from PySide6 import QtGui
 
@@ -17,6 +17,9 @@ from ..utils.image_show_mode import mode_to_flags
 from .pdf.page_cache import PageCache
 from .pdf.services.composite_renderer import CompositeRenderer
 from .utils.image_effects import apply_page_image_effects
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
 
 NATIVE_PLAN_TEXTURE_MAX_DIMENSION = 4096
 NATIVE_PLAN_TEXTURE_MAX_PIXELS = min(

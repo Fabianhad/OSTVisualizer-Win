@@ -5,14 +5,67 @@ import os
 import queue
 import uuid
 from dataclasses import dataclass
-from enum import Enum
-from multiprocessing.process import BaseProcess
-from multiprocessing.queues import Queue
+from enum import StrEnum
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QCoreApplication
+
+from ost_visualizer.application.services.conflict_resolution_service import (
+    ConflictResolutionService,
+)
+from ost_visualizer.application.services.database_capability_service import (
+    DatabaseCapabilityService,
+)
+from ost_visualizer.application.services.database_concurrency_token_service import (
+    DatabaseConcurrencyTokenService,
+)
+from ost_visualizer.application.services.database_session_registry import (
+    DatabaseSessionRegistry,
+)
+from ost_visualizer.application.services.local_draft_registry import LocalDraftRegistry
+from ost_visualizer.application.services.pending_mutation_registry import (
+    PendingMutationRegistry,
+)
+from ost_visualizer.application.services.remote_change_reconciliation_service import (
+    RemoteChangeReconciliationService,
+)
+from ost_visualizer.application.services.sql_collaboration_coordinator import (
+    SqlCollaborationCoordinator,
+)
+from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
+from ost_visualizer.domain.entities.database_descriptor import (
+    DatabaseDescriptor,
+    SqlServerDatabaseLocation,
+)
+from ost_visualizer.domain.services.file_manager_service import FileManager
+from ost_visualizer.domain.services.project_data_service import ProjectDataService
+from ost_visualizer.infrastructure.database.descriptor_registry import (
+    DatabaseDescriptorRegistry,
+)
+from ost_visualizer.infrastructure.database.entity_version_reader import (
+    DatabaseEntityVersionReader,
+)
+from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.infrastructure.sql.collaboration_store import SqlCollaborationStore
+from ost_visualizer.infrastructure.sql.connection_manager import SqlConnectionManager
+from ost_visualizer.infrastructure.sql.permissions import SqlDatabasePermissionProbe
+from ost_visualizer.infrastructure.sql.remote_change_reader import SqlRemoteChangeReader
+from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
+from ost_visualizer.presentation.utils.qt_callback_bridge import QtCallbackBridge
+from tests.helpers.raised import fail_with
+
+if TYPE_CHECKING:
+    from multiprocessing.process import BaseProcess
+    from multiprocessing.queues import Queue
+
+_MAX_RESULT_VALUES = 64
+_MAX_TIMEOUT_SECONDS = 120
+
 
 _MAX_TEXT_LENGTH = 512
 
 
-class ClientScenario(str, Enum):
+class ClientScenario(StrEnum):
     FOUNDATION_PROBE = "foundation_probe"
     FAIL = "fail"
     FAIL_BEFORE_BARRIER = "fail_before_barrier"
@@ -47,7 +100,7 @@ class ClientProcessResult:
 
     @staticmethod
     def _validate_values(values: tuple[str, ...], name: str) -> None:
-        if len(values) > 64:
+        if len(values) > _MAX_RESULT_VALUES:
             raise ValueError(f"{name} exceeds its bounded result size")
         for value in values:
             _bounded_text(value, name)
@@ -98,7 +151,7 @@ class TwoClientRunResult:
 
 class TwoClientProcessHarness:
     def __init__(self, *, timeout_seconds: float = 10.0) -> None:
-        if timeout_seconds <= 0 or timeout_seconds > 120:
+        if timeout_seconds <= 0 or timeout_seconds > _MAX_TIMEOUT_SECONDS:
             raise ValueError("timeout_seconds must be between 0 and 120")
         self._timeout_seconds = timeout_seconds
         self._context = multiprocessing.get_context("spawn")
@@ -185,10 +238,10 @@ def _client_process_entry(
     try:
         if configuration.scenario == ClientScenario.FAIL_BEFORE_BARRIER:
             barrier.abort()
-            raise RuntimeError("deliberate pre-barrier failure")
+            fail_with(RuntimeError("deliberate pre-barrier failure"))
         barrier.wait()
         if configuration.scenario == ClientScenario.FAIL:
-            raise RuntimeError("deliberate child failure")
+            fail_with(RuntimeError("deliberate child failure"))
         if configuration.scenario == ClientScenario.FOUNDATION_PROBE:
             _construct_independent_application_stack()
         result = ClientProcessResult(
@@ -240,58 +293,6 @@ class _PendingOperationJournal:
 
 
 def _construct_independent_application_stack() -> None:
-    from PySide6.QtCore import QCoreApplication
-
-    from ost_visualizer.application.services.conflict_resolution_service import (
-        ConflictResolutionService,
-    )
-    from ost_visualizer.application.services.database_capability_service import (
-        DatabaseCapabilityService,
-    )
-    from ost_visualizer.application.services.database_concurrency_token_service import (
-        DatabaseConcurrencyTokenService,
-    )
-    from ost_visualizer.application.services.database_session_registry import (
-        DatabaseSessionRegistry,
-    )
-    from ost_visualizer.application.services.local_draft_registry import (
-        LocalDraftRegistry,
-    )
-    from ost_visualizer.application.services.pending_mutation_registry import (
-        PendingMutationRegistry,
-    )
-    from ost_visualizer.application.services.remote_change_reconciliation_service import (
-        RemoteChangeReconciliationService,
-    )
-    from ost_visualizer.application.services.sql_collaboration_coordinator import (
-        SqlCollaborationCoordinator,
-    )
-    from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
-    from ost_visualizer.domain.entities.database_descriptor import (
-        DatabaseDescriptor,
-        SqlServerDatabaseLocation,
-    )
-    from ost_visualizer.domain.services.file_manager_service import FileManager
-    from ost_visualizer.domain.services.project_data_service import ProjectDataService
-    from ost_visualizer.infrastructure.database.descriptor_registry import (
-        DatabaseDescriptorRegistry,
-    )
-    from ost_visualizer.infrastructure.database.entity_version_reader import (
-        DatabaseEntityVersionReader,
-    )
-    from ost_visualizer.infrastructure.events.event_bus import EventBus
-    from ost_visualizer.infrastructure.sql.collaboration_store import (
-        SqlCollaborationStore,
-    )
-    from ost_visualizer.infrastructure.sql.connection_manager import (
-        SqlConnectionManager,
-    )
-    from ost_visualizer.infrastructure.sql.permissions import SqlDatabasePermissionProbe
-    from ost_visualizer.infrastructure.sql.remote_change_reader import (
-        SqlRemoteChangeReader,
-    )
-    from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
-    from ost_visualizer.presentation.utils.qt_callback_bridge import QtCallbackBridge
 
     application = QCoreApplication.instance() or QCoreApplication([])
     credentials = _InMemoryCredentialAdapter()

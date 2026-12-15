@@ -1699,7 +1699,7 @@ class ResolveTakeoffGraphTests(unittest.TestCase):
             ("00", False),
             ("-1", False),
             ("+1", False),
-            ("١", False),
+            ("\u0661", False),
             ("1_0", False),
             ("", False),
         ):

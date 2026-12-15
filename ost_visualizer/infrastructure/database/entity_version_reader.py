@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from ...application.dtos.collaboration_dtos import ConcurrencyToken, ResourceRef
-from ...application.interfaces.i_credential_store import ICredentialStore
-from ...application.interfaces.i_database_descriptor_registry import (
-    IDatabaseDescriptorRegistry,
-)
 from ...application.interfaces.i_entity_version_reader import IEntityVersionReader
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ..sql.connection_manager import SqlConnectionManager
 from ..sql.descriptor_connection import SqlDescriptorConnectionFactory
 from ..sql.schema_definition import SQL_SCHEMA_V1
+
+if TYPE_CHECKING:
+    from ...application.interfaces.i_credential_store import ICredentialStore
+    from ...application.interfaces.i_database_descriptor_registry import (
+        IDatabaseDescriptorRegistry,
+    )
 
 
 class DatabaseEntityVersionReader(IEntityVersionReader):

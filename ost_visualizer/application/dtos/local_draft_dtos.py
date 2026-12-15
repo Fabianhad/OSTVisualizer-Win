@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
+from typing import TYPE_CHECKING
 
-from .collaboration_dtos import ConcurrencyToken, ResourceLock, ResourceRef
+if TYPE_CHECKING:
+    from .collaboration_dtos import ConcurrencyToken, ResourceLock, ResourceRef
 
 
-class LocalDraftState(str, Enum):
+class LocalDraftState(StrEnum):
     PENDING = "pending"
     ACTIVE = "active"
     CONFLICTED = "conflicted"

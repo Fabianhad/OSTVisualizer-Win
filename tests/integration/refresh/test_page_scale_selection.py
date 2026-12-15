@@ -64,17 +64,24 @@ class PageScaleSurfaceSyncRegressionTests(unittest.TestCase):
                 self.selected_page_uids = list(page_uids)
 
         ui_state = UiState()
+
+        def get_page(uid):
+            return pages_by_uid.get(uid)
+
+        def select_pages(page_uids):
+            return list(page_uids)
+
         project_data = SimpleNamespace(
             get_current_file_path=lambda: bid_ref.file_path,
             get_bid=lambda ref: refreshed_bid if ref == bid_ref else None,
             get_current_bid_ref=lambda: bid_ref,
             get_bid_conditions=dict,
-            get_area_uids_with_takeoff=lambda: set(),
-            get_page=lambda uid: pages_by_uid.get(uid),
+            get_area_uids_with_takeoff=set,
+            get_page=get_page,
             get_all_pages=lambda: list(refreshed_pages),
             get_selected_page_uids=lambda: list(ui_state.selected_page_uids),
             get_last_selected_page_uid=lambda: active_page_uid,
-            select_pages=lambda page_uids: list(page_uids),
+            select_pages=select_pages,
         )
         snapshot = SimpleNamespace(
             bid_ref=bid_ref,

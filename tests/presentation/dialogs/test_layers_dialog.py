@@ -1109,16 +1109,19 @@ class LayersDialogAllOrNothingDeleteTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def test_a_layer_in_use_refuses_the_whole_selection(self):
-        from ost_visualizer.domain.entities.layer import BidLayer
 
         deletes = []
+
+        def delete_many_fn(uids):
+            return deletes.append(uids)
+
         dialog = _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=[
                 BidLayer("layer-1", "bid-1", "Layer 1", True, 1),
                 BidLayer("layer-2", "bid-1", "Layer 2", True, 2),
             ],
-            delete_many_fn=lambda uids: deletes.append(uids),
+            delete_many_fn=delete_many_fn,
             used_uids_fn=lambda: {"layer-2"},
         )
         try:

@@ -125,6 +125,16 @@ from ..interfaces.i_pdf_metadata_provider import IPdfMetadataProvider
 from ..use_cases.project.condition_summary_service import ConditionSummaryService
 from .bid_comparison_service import BidComparisonResult, BidComparisonService
 
+_ZERO_LENGTH_EPSILON = 1e-6
+_HORIZONTAL_MAX_DEGREES = 10
+_HORIZONTAL_REVERSED_MIN_DEGREES = 170
+_VERTICAL_MIN_DEGREES = 80
+_VERTICAL_MAX_DEGREES = 100
+_DIAGONAL_MIN_DEGREES = 35
+_DIAGONAL_MAX_DEGREES = 55
+_ANTI_DIAGONAL_MIN_DEGREES = 125
+_ANTI_DIAGONAL_MAX_DEGREES = 145
+
 
 class McpReadError(ValueError):
     """Raised when an MCP read request violates the bounded read contract."""
@@ -1801,14 +1811,20 @@ class McpReadService:
     def _orientation_bucket(x1: float, y1: float, x2: float, y2: float) -> str:
         dx = x2 - x1
         dy = y2 - y1
-        if abs(dx) < 1e-6 and abs(dy) < 1e-6:
+        if abs(dx) < _ZERO_LENGTH_EPSILON and abs(dy) < _ZERO_LENGTH_EPSILON:
             return "point"
         angle = abs(math.degrees(math.atan2(dy, dx))) % 180
-        if angle <= 10 or angle >= 170:
+        if (
+            angle <= _HORIZONTAL_MAX_DEGREES
+            or angle >= _HORIZONTAL_REVERSED_MIN_DEGREES
+        ):
             return "horizontal"
-        if 80 <= angle <= 100:
+        if _VERTICAL_MIN_DEGREES <= angle <= _VERTICAL_MAX_DEGREES:
             return "vertical"
-        if 35 <= angle <= 55 or 125 <= angle <= 145:
+        if (
+            _DIAGONAL_MIN_DEGREES <= angle <= _DIAGONAL_MAX_DEGREES
+            or _ANTI_DIAGONAL_MIN_DEGREES <= angle <= _ANTI_DIAGONAL_MAX_DEGREES
+        ):
             return "diagonal"
         return "other"
 

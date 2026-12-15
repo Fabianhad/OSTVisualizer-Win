@@ -3,6 +3,10 @@ from collections.abc import Iterable
 from ..entities.condition import Condition
 from ..entities.takeoff import Takeoff
 
+_MIN_POINT_POSITION_LENGTH = 2
+_MIN_LINEAR_POSITION_LENGTH = 4
+_MIN_AREA_POSITION_LENGTH = 6
+
 
 def expand_takeoff_uids_with_descendants(
     takeoffs: Iterable[Takeoff], selected_uids: Iterable[str]
@@ -27,11 +31,11 @@ def is_takeoff_visible(takeoff: Takeoff, bid_conditions: dict[str, Condition]) -
 def has_renderable_takeoff_position(takeoff: Takeoff, condition: Condition) -> bool:
     position_len = len(takeoff.position or [])
     if condition.is_count or condition.is_attachment:
-        return position_len >= 2
+        return position_len >= _MIN_POINT_POSITION_LENGTH
     if condition.is_linear:
-        return position_len >= 4
+        return position_len >= _MIN_LINEAR_POSITION_LENGTH
     if condition.is_area:
-        return position_len >= 6
+        return position_len >= _MIN_AREA_POSITION_LENGTH
     return False
 
 

@@ -11,6 +11,7 @@ the sheet number and the sheet title only.
 """
 
 import ctypes
+import importlib
 import json
 import math
 import os
@@ -32,6 +33,10 @@ from tools.ai_takeoff_corpus import (
     text_lines,
     width_bucket,
 )
+
+_MIN_POLYGON_POINTS = 3
+_VISIBLE_OFFSET_THRESHOLD = 0.01
+
 
 DEFAULT_SCALE = (0.125, 12.0)
 MAX_GAP_IN = 36.0
@@ -80,8 +85,10 @@ def peak_mb() -> float:
 
 
 def prepare(pdf: Path, work: Path, out: Path) -> int:
-    import tests.helpers.mdb.schema_support as access
-    from ost_visualizer.presentation.visualization.pdf import ost_pdf
+    access = importlib.import_module("tests.helpers.mdb.schema_support")
+    ost_pdf = importlib.import_module(
+        "ost_visualizer.presentation.visualization.pdf.ost_pdf"
+    )
 
     renderer = ost_pdf.PDFRenderer()
     if not renderer.open(str(pdf)):
@@ -137,20 +144,28 @@ def prepare(pdf: Path, work: Path, out: Path) -> int:
 
 
 def _scratch_read_service(prepared: dict, sidecar_dir: str, source, pages=None):
-    from ost_visualizer.application.services.ai_takeoff_read_service import (
-        AiTakeoffReadService,
-    )
-    from ost_visualizer.domain.entities.bid import Bid
-    from ost_visualizer.domain.entities.database_descriptor import DatabaseDescriptor
-    from ost_visualizer.domain.entities.identity_refs import BidRef
-    from ost_visualizer.domain.entities.page import build_pages_from_bid_data
-    from ost_visualizer.infrastructure.mdb.connection_manager import (
-        MdbConnectionManager,
-    )
-    from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-    from ost_visualizer.infrastructure.persistence.repositories.json_ai_takeoff_sidecar_repository import (
-        JsonAiTakeoffSidecarRepository,
-    )
+    AiTakeoffReadService = importlib.import_module(
+        "ost_visualizer.application.services.ai_takeoff_read_service"
+    ).AiTakeoffReadService
+    Bid = importlib.import_module("ost_visualizer.domain.entities.bid").Bid
+    DatabaseDescriptor = importlib.import_module(
+        "ost_visualizer.domain.entities.database_descriptor"
+    ).DatabaseDescriptor
+    BidRef = importlib.import_module(
+        "ost_visualizer.domain.entities.identity_refs"
+    ).BidRef
+    build_pages_from_bid_data = importlib.import_module(
+        "ost_visualizer.domain.entities.page"
+    ).build_pages_from_bid_data
+    MdbConnectionManager = importlib.import_module(
+        "ost_visualizer.infrastructure.mdb.connection_manager"
+    ).MdbConnectionManager
+    MdbReader = importlib.import_module(
+        "ost_visualizer.infrastructure.mdb.mdb_reader"
+    ).MdbReader
+    JsonAiTakeoffSidecarRepository = importlib.import_module(
+        "ost_visualizer.infrastructure.persistence.repositories.json_ai_takeoff_sidecar_repository"
+    ).JsonAiTakeoffSidecarRepository
 
     db = prepared["db"]
     if pages is None:
@@ -212,12 +227,14 @@ def sheet_hint_row(index: int, hints: dict) -> dict:
 
 
 def sheets(prepared: dict, out: Path) -> int:
-    from PySide6 import QtWidgets
+    QtWidgets = importlib.import_module("PySide6.QtWidgets")
 
-    from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
-        PageCachePdfSource,
-    )
-    from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
+    PageCachePdfSource = importlib.import_module(
+        "ost_visualizer.presentation.services.ai_takeoff_pdf_source"
+    ).PageCachePdfSource
+    PageCache = importlib.import_module(
+        "ost_visualizer.presentation.visualization.pdf.page_cache"
+    ).PageCache
 
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     cache = PageCache()
@@ -249,7 +266,9 @@ def sheets(prepared: dict, out: Path) -> int:
 
 
 def wall_profile(lines) -> dict:
-    from ost_visualizer.domain.services.ai_linework import heavy_width_threshold
+    heavy_width_threshold = importlib.import_module(
+        "ost_visualizer.domain.services.ai_linework"
+    ).heavy_width_threshold
 
     heavy = heavy_width_threshold(lines) if lines else 0.0
     lengths: dict = {}
@@ -297,7 +316,7 @@ def region_shape(polygon_ost, k: float, width: float, height: float) -> tuple:
         (polygon_ost[i] / k, polygon_ost[i + 1] / k)
         for i in range(0, len(polygon_ost) - 1, 2)
     ]
-    if len(points) < 3 or width <= 0.0 or height <= 0.0:
+    if len(points) < _MIN_POLYGON_POINTS or width <= 0.0 or height <= 0.0:
         return False, 0.0
     xs = [x for x, _y in points]
     ys = [y for _x, y in points]
@@ -416,7 +435,9 @@ def _timed(call):
 
 
 def _error_code(exc) -> str:
-    from ost_visualizer.application.dtos.ai_takeoff_dtos import AiTakeoffRequestError
+    AiTakeoffRequestError = importlib.import_module(
+        "ost_visualizer.application.dtos.ai_takeoff_dtos"
+    ).AiTakeoffRequestError
 
     if isinstance(exc, AiTakeoffRequestError):
         return exc.code
@@ -438,7 +459,9 @@ def _region_summary(prefix: str, timing: dict, result) -> dict:
 
 
 def _interior_point(polygon_ost, k):
-    from ost_visualizer.domain.services.ai_planar_regions import point_in_ring
+    point_in_ring = importlib.import_module(
+        "ost_visualizer.domain.services.ai_planar_regions"
+    ).point_in_ring
 
     ring = [
         (polygon_ost[i] / k, polygon_ost[i + 1] / k)
@@ -460,33 +483,47 @@ def _interior_point(polygon_ost, k):
 
 
 def measure_page(prepared: dict, page_uid: str, seeds: list) -> dict:
-    from PySide6 import QtWidgets
+    QtWidgets = importlib.import_module("PySide6.QtWidgets")
 
-    from ost_visualizer.application.services.ai_changeset_store import (
-        AiChangesetProposals,
-        AiChangesetStore,
+    AiChangesetProposals = importlib.import_module(
+        "ost_visualizer.application.services.ai_changeset_store"
+    ).AiChangesetProposals
+    AiChangesetStore = importlib.import_module(
+        "ost_visualizer.application.services.ai_changeset_store"
+    ).AiChangesetStore
+    AiTakeoffProposalService = importlib.import_module(
+        "ost_visualizer.application.services.ai_takeoff_proposal_service"
+    ).AiTakeoffProposalService
+    classify_linework = importlib.import_module(
+        "ost_visualizer.domain.services.ai_linework"
+    ).classify_linework
+    heavy_width_threshold = importlib.import_module(
+        "ost_visualizer.domain.services.ai_linework"
+    ).heavy_width_threshold
+    suggested_min_width = importlib.import_module(
+        "ost_visualizer.domain.services.ai_linework"
+    ).suggested_min_width
+    plan_scale = importlib.import_module(
+        "ost_visualizer.domain.services.ai_sheet_text"
+    ).plan_scale
+    scale_candidates = importlib.import_module(
+        "ost_visualizer.domain.services.ai_sheet_text"
+    ).scale_candidates
+    raster_fill_region = importlib.import_module(
+        "ost_visualizer.presentation.services.ai_region_raster"
+    ).raster_fill_region
+    PageCachePdfSource = importlib.import_module(
+        "ost_visualizer.presentation.services.ai_takeoff_pdf_source"
+    ).PageCachePdfSource
+    ost_pdf_writer = importlib.import_module(
+        "ost_visualizer.presentation.visualization.exporters.ost_pdf_writer"
     )
-    from ost_visualizer.application.services.ai_takeoff_proposal_service import (
-        AiTakeoffProposalService,
-    )
-    from ost_visualizer.domain.services.ai_linework import (
-        classify_linework,
-        heavy_width_threshold,
-        suggested_min_width,
-    )
-    from ost_visualizer.domain.services.ai_sheet_text import (
-        plan_scale,
-        scale_candidates,
-    )
-    from ost_visualizer.presentation.services.ai_region_raster import raster_fill_region
-    from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
-        PageCachePdfSource,
-    )
-    from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
-    from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
-    from ost_visualizer.presentation.visualization.pdf.pdf_visible_origin import (
-        read_visible_box_origin,
-    )
+    PageCache = importlib.import_module(
+        "ost_visualizer.presentation.visualization.pdf.page_cache"
+    ).PageCache
+    read_visible_box_origin = importlib.import_module(
+        "ost_visualizer.presentation.visualization.pdf.pdf_visible_origin"
+    ).read_visible_box_origin
 
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     row = {"status": "ok"}
@@ -510,7 +547,9 @@ def measure_page(prepared: dict, page_uid: str, seeds: list) -> dict:
             height_pts=round(height, 1),
             rotation=info.intrinsic_rotation,
             visible_offset=(
-                "yes" if any(abs(value) > 0.01 for value in origin) else "no"
+                "yes"
+                if any(abs(value) > _VISIBLE_OFFSET_THRESHOLD for value in origin)
+                else "no"
             ),
             page_size_class=_size_class(width, height),
         )

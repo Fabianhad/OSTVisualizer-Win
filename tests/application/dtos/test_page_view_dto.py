@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import fields
 
 from ost_visualizer.application.dtos.page_view_dto import PageViewDto
 
@@ -31,7 +32,6 @@ class PageViewLayerVisibilityTests(unittest.TestCase):
     def test_a_layer_literally_named_none_is_not_confused_with_an_unassigned_layer(
         self,
     ):
-        from ost_visualizer.application.dtos.page_view_dto import PageViewDto
 
         view = PageViewDto(page=None, hidden_layer_uids={"None", 5})
         self.assertIs(view.is_layer_visible(None), True)
@@ -45,7 +45,6 @@ class PageViewLayerVisibilityTests(unittest.TestCase):
 
 class PageViewDtoDefaultTests(unittest.TestCase):
     def test_page_is_required_and_every_other_field_has_its_documented_default(self):
-        from dataclasses import fields
 
         with self.assertRaises(TypeError):
             PageViewDto()

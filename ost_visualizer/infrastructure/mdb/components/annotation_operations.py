@@ -28,6 +28,18 @@ from .identity_allocation import AccessIdentityAllocationMixin
 from .serialization import encode_annotation_text, serialize_position_for_table
 
 
+def _require_annotation_table(table: str | None, annotation_type) -> None:
+    if not table:
+        raise ValueError(f"Unsupported annotation type: {annotation_type}")
+
+
+def _require_dependent_hotlinks_requested(dependent_uids, requested_uids) -> None:
+    if any(uid not in requested_uids for uid in dependent_uids):
+        raise ValueError(
+            ANNOTATION_OPERATIONS_MESSAGE_NAMED_VIEW_DELETION_MUST_INCLUDE_EVERY
+        )
+
+
 class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
     _TEXT_PROPERTY_COLUMNS = (
         "UID",
@@ -331,10 +343,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                 namedview_remap = ref_remap.namedview_uids if ref_remap else {}
                 for spec in specs:
                     table = self._ANNOTATION_TABLE.get(spec.annotation_type)
-                    if not table:
-                        raise ValueError(
-                            f"Unsupported annotation type: {spec.annotation_type}"
-                        )
+                    _require_annotation_table(table, spec.annotation_type)
                     annotation_tables.append(table)
                     page_uids.append(spec.page_uid)
                     if spec.layer_uid and schema.column_exists(table, "BidLayerUID"):
@@ -634,8 +643,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
             by_table: dict = {}
             for uid, annotation_type in annotations:
                 table = self._ANNOTATION_TABLE.get(annotation_type)
-                if not table:
-                    raise ValueError(f"Unsupported annotation type: {annotation_type}")
+                _require_annotation_table(table, annotation_type)
                 by_table.setdefault(table, []).append(int(uid))
             for table, uids in tuple(by_table.items()):
                 by_table[table] = self._normalize_int_uids(uids, table)
@@ -659,10 +667,9 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                         )
                         dependent_uids.extend(int(row[0]) for row in cursor.fetchall())
                     requested_hotlink_uids = set(by_table.get("BidHotLinks", ()))
-                    if any(uid not in requested_hotlink_uids for uid in dependent_uids):
-                        raise ValueError(
-                            ANNOTATION_OPERATIONS_MESSAGE_NAMED_VIEW_DELETION_MUST_INCLUDE_EVERY
-                        )
+                    _require_dependent_hotlinks_requested(
+                        dependent_uids, requested_hotlink_uids
+                    )
                 for table in sorted(
                     by_table,
                     key=lambda value: 1 if value == "BidNamedViews" else 0,

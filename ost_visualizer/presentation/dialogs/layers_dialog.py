@@ -60,6 +60,9 @@ from ..utils.persistent_header import PersistentHeaderController
 from ..utils.tree_widget import set_tree_item_row_height
 from ..utils.windows import PersistentDialogWindowState
 
+_LAYER_NAME_COLUMN = 2
+
+
 _DIALOG_WINDOW_STATE_KEY = "layers"
 
 
@@ -428,7 +431,7 @@ class LayersDialog(QtWidgets.QDialog):
             self._update_button_states()
 
     def _on_item_changed(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
-        if self._building or column != 2:
+        if self._building or column != _LAYER_NAME_COLUMN:
             return
         if not self._is_interactive:
             if item is self._pending_new_item:
@@ -693,10 +696,14 @@ class LayersDialog(QtWidgets.QDialog):
         if not self._is_interactive:
             return
         if self._update_all_show_async_fn is not None:
+
+            def reload_items():
+                return self._reload_items()
+
             self._run_async_operation(
                 lambda completed: self._update_all_show_async_fn(show, completed),
                 lambda _value=None: self._reload_items(),
-                lambda: self._reload_items(),
+                reload_items,
             )
             return
         failure_message = LAYERS_DIALOG_MESSAGE_FAILED_TO_UPDATE_LAYER_VISIBILITY

@@ -16,6 +16,10 @@ from .schema_definition import (
     schema_record_is_canonical,
 )
 
+_PERMISSION_SNAPSHOT_COLUMNS = 23
+_METADATA_COLUMN_COUNT = 10
+
+
 SQL_CLIENT_DATABASE_ROLES = ("db_datareader", "db_datawriter")
 SQL_CLIENT_SCHEMA_VISIBILITY = ("dbo", "ostv")
 SQL_CLIENT_COLLABORATION_WRITE_TABLES = (
@@ -140,7 +144,7 @@ def require_sql_client_editability(
         *SQL_CLIENT_PROTECTED_OSTV_TABLES,
     )
     snapshot = cursor.fetchone()
-    if snapshot is None or len(snapshot) != 23:
+    if snapshot is None or len(snapshot) != _PERMISSION_SNAPSHOT_COLUMNS:
         raise SqlInfrastructureError(
             SqlErrorDetails(
                 SqlErrorCode.SCHEMA_MISMATCH,
@@ -156,7 +160,9 @@ def require_sql_client_editability(
             )
         )
     metadata_row = snapshot[5:15]
-    metadata_complete = metadata_row is not None and len(metadata_row) == 10
+    metadata_complete = (
+        metadata_row is not None and len(metadata_row) == _METADATA_COLUMN_COUNT
+    )
     writer_mode_valid = bool(
         metadata_complete
         and (

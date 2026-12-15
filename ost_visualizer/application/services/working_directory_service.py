@@ -6,6 +6,9 @@ from pathlib import Path
 from ...domain.entities.file_state import FileEntry, normalize_path
 from ..interfaces.i_database_creator import IDatabaseCreator
 
+_FIRST_PRINTABLE_CODEPOINT = 32
+
+
 _INVALID_DATABASE_NAME_CHARS = frozenset('<>:"/\\|?*')
 _WINDOWS_RESERVED_NAMES = frozenset(
     {
@@ -24,7 +27,11 @@ def _validated_database_name(name: str) -> str | None:
     if (
         not value
         or value.endswith(".")
-        or any(char in _INVALID_DATABASE_NAME_CHARS or ord(char) < 32 for char in value)
+        or any(
+            char in _INVALID_DATABASE_NAME_CHARS
+            or ord(char) < _FIRST_PRINTABLE_CODEPOINT
+            for char in value
+        )
         or value.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES
     ):
         return None

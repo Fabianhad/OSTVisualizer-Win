@@ -1,3 +1,6 @@
+from typing import NoReturn
+
+
 class Raised:
     def __init__(self, error_type, message):
         self.error_type = error_type
@@ -26,3 +29,8 @@ class Raised:
             else self.error_type.__name__
         )
         return f"Raised({name}, {self.message!r})"
+
+
+def fail_with(error: BaseException) -> NoReturn:
+    """Raise ``error`` from inside the block under test, to drive its failure path."""
+    raise error

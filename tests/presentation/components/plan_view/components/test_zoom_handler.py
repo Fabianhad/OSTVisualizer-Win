@@ -310,7 +310,11 @@ class PlanViewInteractionTests(unittest.TestCase):
         # Release test-owned windows before another test enters a native popup
         # loop. cleanup() releases services, but does not destroy the Qt widget.
         owned = [view]
-        view.destroyed.connect(lambda: owned.clear())
+
+        def clear():
+            return owned.clear()
+
+        view.destroyed.connect(clear)
 
         def release_view():
             if owned:
@@ -351,10 +355,22 @@ class PlanViewInteractionTests(unittest.TestCase):
         view._scene_scale = 1.0
         view._zoom_debouncer = FakeDebouncer(calls)
         view.zoom_changed = FakeSignal(calls)
-        view.transform = lambda: FakeTransform()
+
+        def call_FakeTransform():
+            return FakeTransform()
+
+        view.transform = call_FakeTransform
         view.fitInView = lambda rect, _mode: calls.append(("fit", rect))
-        view.horizontalScrollBar = lambda: FakeScrollBar()
-        view.verticalScrollBar = lambda: FakeScrollBar()
+
+        def call_FakeScrollBar():
+            return FakeScrollBar()
+
+        view.horizontalScrollBar = call_FakeScrollBar
+
+        def FakeScrollBar_2():
+            return FakeScrollBar()
+
+        view.verticalScrollBar = FakeScrollBar_2
         view.horizontalScrollBarPolicy = lambda: (
             QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
@@ -383,10 +399,22 @@ class PlanViewInteractionTests(unittest.TestCase):
         view._scene_scale = 1.0
         view._zoom_debouncer = FakeDebouncer(calls)
         view.zoom_changed = FakeSignal(calls)
-        view.transform = lambda: FakeTransform()
+
+        def call_FakeTransform():
+            return FakeTransform()
+
+        view.transform = call_FakeTransform
         view.fitInView = lambda rect, _mode: calls.append(("fit", rect))
-        view.horizontalScrollBar = lambda: FakeScrollBar()
-        view.verticalScrollBar = lambda: FakeScrollBar()
+
+        def call_FakeScrollBar():
+            return FakeScrollBar()
+
+        view.horizontalScrollBar = call_FakeScrollBar
+
+        def FakeScrollBar_2():
+            return FakeScrollBar()
+
+        view.verticalScrollBar = FakeScrollBar_2
         view.horizontalScrollBarPolicy = lambda: (
             QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )

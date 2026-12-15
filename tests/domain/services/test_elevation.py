@@ -1,8 +1,11 @@
 import unittest
+from dataclasses import FrozenInstanceError
 
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.services.elevation import (
+    ConditionElevationBounds,
+    ElevationParts,
     elevation_name_collisions,
     format_structural_elevation,
     parse_elevation,
@@ -150,7 +153,7 @@ class StripElevationSuffixTests(unittest.TestCase):
             '1/2"',
             '3 1/2"',
             "-4' 2\"",
-            '410′ 3"',
+            '410\u2032 3"',
         ):
             with self.subTest(value=value):
                 self.assertEqual(strip_elevation_suffix("Wall @T " + value), "Wall")
@@ -418,7 +421,6 @@ class ParseElevationTableTests(unittest.TestCase):
                 )
 
     def test_elevation_parts_default_to_an_empty_top_elevation(self):
-        from ost_visualizer.domain.services.elevation import ElevationParts
 
         parts = ElevationParts()
         self.assertEqual((parts.base_name, parts.type, parts.value), ("", 0, ""))
@@ -566,9 +568,6 @@ class StripElevationEscapeDepthTests(unittest.TestCase):
 
 class ElevationBoundsValueTests(unittest.TestCase):
     def test_bounds_are_immutable_values(self):
-        from dataclasses import FrozenInstanceError
-
-        from ost_visualizer.domain.services.elevation import ConditionElevationBounds
 
         bounds = ConditionElevationBounds("Wall", 10.0, 2.0)
         with self.assertRaises(FrozenInstanceError):
@@ -646,7 +645,6 @@ class ElevationMissingNameAndFlagTests(unittest.TestCase):
         return Condition(**base)
 
     def test_a_missing_name_has_no_elevation_and_is_not_an_error(self):
-        from ost_visualizer.domain.services.elevation import ElevationParts
 
         self.assertEqual(parse_elevation(None), ElevationParts())
         self.assertEqual(parse_elevation(""), ElevationParts())

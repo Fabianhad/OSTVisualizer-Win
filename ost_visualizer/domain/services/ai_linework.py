@@ -4,6 +4,9 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+_MIN_RING_POINTS = 3
+
+
 KIND_WALL = "wall"
 KIND_DASHED = "dashed"
 KIND_THIN = "thin"
@@ -325,8 +328,8 @@ def _exploded_dashes(segments: Sequence[LineSegment]) -> set:
 
 def _density_cell(segment: LineSegment, size: float) -> tuple[int, int]:
     return (
-        int(math.floor((segment.x1 + segment.x2) / 2.0 / size)),
-        int(math.floor((segment.y1 + segment.y2) / 2.0 / size)),
+        math.floor((segment.x1 + segment.x2) / 2.0 / size),
+        math.floor((segment.y1 + segment.y2) / 2.0 / size),
     )
 
 
@@ -359,8 +362,8 @@ class SegmentGrid:
 
     def _cell_of(self, x: float, y: float) -> tuple[int, int]:
         return (
-            int(math.floor((x - self._origin[0]) / self._cell)),
-            int(math.floor((y - self._origin[1]) / self._cell)),
+            math.floor((x - self._origin[0]) / self._cell),
+            math.floor((y - self._origin[1]) / self._cell),
         )
 
     def query(self, left: float, top: float, right: float, bottom: float) -> list[int]:
@@ -410,7 +413,7 @@ def _ring_samples(ring: Sequence[Point], step: float) -> list[Point]:
     for index in range(count):
         start = ring[index]
         end = ring[(index + 1) % count]
-        pieces = max(1, int(math.ceil(math.dist(start, end) / step)))
+        pieces = max(1, math.ceil(math.dist(start, end) / step))
         for piece in range(pieces):
             t = piece / pieces
             samples.append(
@@ -422,7 +425,7 @@ def _ring_samples(ring: Sequence[Point], step: float) -> list[Point]:
 def uncovered_runs(
     ring: Sequence[Point], grid: SegmentGrid, tolerance: float, max_chord: float
 ) -> list[tuple[Point, Point, float]]:
-    if len(ring) < 3 or tolerance <= 0.0:
+    if len(ring) < _MIN_RING_POINTS or tolerance <= 0.0:
         return []
     samples = _ring_samples(ring, tolerance / 2.0)
     covered = [grid.distance(sample, tolerance) <= tolerance for sample in samples]

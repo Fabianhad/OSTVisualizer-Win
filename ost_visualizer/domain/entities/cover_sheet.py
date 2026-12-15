@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
-from .employee import Employee, PayClass
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from .employee import Employee, PayClass
 
 
 @dataclass

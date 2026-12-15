@@ -1,3 +1,4 @@
+import importlib
 import logging
 import os
 import tempfile
@@ -10,10 +11,19 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from shiboken6 import delete, isValid
 
+from ost_visualizer.application.app_controller import AppController
+from ost_visualizer.application.services.working_directory_service import (
+    WorkingDirectoryService,
+)
+from ost_visualizer.config.di_config import configure_application
+from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
 from ost_visualizer.presentation.actions.action_ids import ACTION_KEYBOARD_SHORTCUTS
+from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
+from ost_visualizer.presentation.dialogs.about_dialog import AboutDialog
 from ost_visualizer.presentation.dialogs.keyboard_shortcuts_dialog import (
     KeyboardShortcutsDialog,
 )
+from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers import shortcut_registry as registry
 from ost_visualizer.presentation.managers.shortcut_manager import ShortcutManager
 from ost_visualizer.presentation.texts import (
@@ -24,7 +34,9 @@ from ost_visualizer.presentation.texts import (
     MENU_BUILDER_ACTION_ABOUT_OST_VISUALIZER,
     MENU_BUILDER_ACTION_KEYBOARD_SHORTCUTS,
 )
+from ost_visualizer.presentation.windows.mesh_view_window import MeshViewWindow
 from tests.helpers.qt_leaks import flush_deferred_deletes
+from tests.presentation.windows.detached_controls_support import FakeWindowIconProvider
 
 _NATIVE = QtGui.QKeySequence.SequenceFormat.NativeText
 
@@ -204,13 +216,6 @@ class RealWindowShortcutTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        from ost_visualizer.application.app_controller import AppController
-        from ost_visualizer.application.services.working_directory_service import (
-            WorkingDirectoryService,
-        )
-        from ost_visualizer.config.di_config import configure_application
-        from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
-        from ost_visualizer.presentation.main_window import MainWindow
 
         cls._temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         home = Path(cls._temporary.name)
@@ -287,17 +292,12 @@ class RealWindowShortcutTests(unittest.TestCase):
         self.assertEqual(live - declared, set())
 
     def test_every_registry_action_shortcut_has_a_live_action_or_shortcut(self):
-        from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
-        from ost_visualizer.presentation.windows.mesh_view_window import (
-            MeshViewWindow,
-        )
-        from tests.integration.surfaces.test_presentation import FakeColorService
-        from tests.presentation.windows.detached_controls_support import (
-            FakeWindowIconProvider,
-        )
-        from tests.presentation.windows.test_mesh_view_window import (
-            _native_renderer_off,
-        )
+        FakeColorService = importlib.import_module(
+            "tests.integration.surfaces.test_presentation"
+        ).FakeColorService
+        _native_renderer_off = importlib.import_module(
+            "tests.presentation.windows.test_mesh_view_window"
+        )._native_renderer_off
 
         renderer = patch.object(OpenGLViewer, "_ensure_renderer", _native_renderer_off)
         renderer.start()
@@ -380,7 +380,6 @@ class RealWindowShortcutTests(unittest.TestCase):
             self.window.tab_widget.currentChanged.disconnect, tab_changes.append
         )
         before = self._window_state()
-        from ost_visualizer.presentation.dialogs.about_dialog import AboutDialog
 
         with (
             patch.object(KeyboardShortcutsDialog, "exec", fake_exec),

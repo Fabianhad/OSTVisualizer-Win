@@ -7,6 +7,8 @@ from ...application.render_quality import baseline_render_scale
 from ...domain.entities.file_extensions import is_pdf_suffix
 from ...domain.entities.page import Page
 
+_SHOW_MODE_BOTH = 2
+
 
 @dataclass
 class LoadStrategy:
@@ -53,7 +55,10 @@ class PageLoadStrategyService:
             main_scale,
         )
         load_composite = (
-            has_image_file and show_original and show_mode == 2 and page.has_overlay
+            has_image_file
+            and show_original
+            and show_mode == _SHOW_MODE_BOTH
+            and page.has_overlay
         )
         load_main = has_image_file and show_original and not load_composite
         load_overlay = (

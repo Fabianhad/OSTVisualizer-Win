@@ -1,8 +1,9 @@
 import random
 import unittest
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, fields, replace
 
 from ost_visualizer.application.dtos.mesh_geometry_dto import (
+    MeshGeometry,
     MeshSceneIdentity,
     normalize_scene_page_uids,
 )
@@ -68,9 +69,6 @@ class NormalizeScenePageUidsTests(unittest.TestCase):
 
 class MeshGeometryValueTests(unittest.TestCase):
     def test_mesh_geometry_is_an_immutable_value(self):
-        from dataclasses import FrozenInstanceError
-
-        from ost_visualizer.application.dtos.mesh_geometry_dto import MeshGeometry
 
         mesh = MeshGeometry([0.0], [1.0], [0], "#fff", 1.0, "p", "c", "t")
         with self.assertRaises(FrozenInstanceError):
@@ -82,9 +80,6 @@ class MeshGeometryValueTests(unittest.TestCase):
 
 class MeshGeometryFieldTests(unittest.TestCase):
     def test_mesh_geometry_fields_are_keyed_by_name_and_kept_by_identity(self):
-        from dataclasses import fields
-
-        from ost_visualizer.application.dtos.mesh_geometry_dto import MeshGeometry
 
         vertices, normals, indices = [0.0, 1.0, 2.0], [0.0, 0.0, 1.0], [0, 1, 2]
         mesh = MeshGeometry(
@@ -129,7 +124,6 @@ class MeshGeometryFieldTests(unittest.TestCase):
         self.assertNotEqual(mesh, replace(mesh, vertices=[9.0]))
 
     def test_scene_identity_is_frozen_and_normalizes_to_a_plain_tuple_and_int(self):
-        from dataclasses import FrozenInstanceError
 
         identity = MeshSceneIdentity(BidRef("a.mdb", "b"), ["p2", "p1"], "3")
         self.assertIs(type(identity.page_uids), tuple)

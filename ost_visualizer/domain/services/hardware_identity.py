@@ -2,7 +2,7 @@ import hashlib
 import re
 import uuid
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 HWID_VERSION = "v1"
 HWID_DIGEST_LENGTH = 64
@@ -22,7 +22,7 @@ class HardwareIdentityError(RuntimeError):
     """The pinned machine identity could not be established or verified."""
 
 
-class HardwareIdentitySource(str, Enum):
+class HardwareIdentitySource(StrEnum):
     SMBIOS_SYSTEM_UUID = "smbios_system_uuid"
     INSTALLATION_UUID = "installation_uuid"
 

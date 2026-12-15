@@ -1,12 +1,19 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from ....domain.entities.tower_crane_spec import TowerCraneSpec
 from ....domain.services.notes_tags import FEET_PER_METRE
-from .tower_crane_asset import Bounds3
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from ....domain.entities.tower_crane_spec import TowerCraneSpec
+    from .tower_crane_asset import Bounds3
+
+_NEAR_VERTICAL_THRESHOLD = 0.9
+
 
 Matrix = tuple[float, ...]
 Point = tuple[float, float, float]
@@ -37,7 +44,9 @@ def _rope(start: Point, end: Point, thickness: float = 1.0) -> Matrix:
     direction = [end[k] - start[k] for k in range(3)]
     length = math.sqrt(sum(c * c for c in direction))
     along = [c / length for c in direction]
-    reference = (0.0, 0.0, 1.0) if abs(along[2]) < 0.9 else (1.0, 0.0, 0.0)
+    reference = (
+        (0.0, 0.0, 1.0) if abs(along[2]) < _NEAR_VERTICAL_THRESHOLD else (1.0, 0.0, 0.0)
+    )
     side = [
         along[1] * reference[2] - along[2] * reference[1],
         along[2] * reference[0] - along[0] * reference[2],

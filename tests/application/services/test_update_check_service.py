@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
+from ost_visualizer.application.dtos.application_info import APPLICATION_VERSION
 from ost_visualizer.application.services.update_check_service import UpdateCheckService
 from ost_visualizer.domain.entities.version_info import VersionInfo
 
@@ -109,6 +110,10 @@ class UpdateCheckServiceVersionAndLogTests(unittest.TestCase):
         def exception(self, message, *args):
             self.records.append(("exception", message % args))
 
+        def error(self, message, *args, exc_info=False):
+            level = "exception" if exc_info is True else "error"
+            self.records.append((level, message % args))
+
     class _Client:
         def __init__(self, result=None, error=None):
             self.result, self.error = result, error
@@ -119,9 +124,6 @@ class UpdateCheckServiceVersionAndLogTests(unittest.TestCase):
             return self.result
 
     def service(self, result=None, error=None):
-        from ost_visualizer.application.services.update_check_service import (
-            UpdateCheckService,
-        )
 
         logger = self._Logger()
         return UpdateCheckService(self._Client(result, error), logger), logger
@@ -244,10 +246,6 @@ class UpdateCheckServiceVersionAndLogTests(unittest.TestCase):
         self.assertEqual(logger.records, [])
 
     def test_the_current_version_is_the_application_version(self):
-        from ost_visualizer.application.dtos.application_info import APPLICATION_VERSION
-        from ost_visualizer.application.services.update_check_service import (
-            UpdateCheckService,
-        )
 
         self.assertEqual(UpdateCheckService.CURRENT_VERSION, APPLICATION_VERSION)
         self.assertTrue(APPLICATION_VERSION)
@@ -263,6 +261,9 @@ class UpdateCheckServiceStrictnessTests(unittest.TestCase):
 
         def exception(self, message, *args):
             raise AssertionError("unexpected exception log")
+
+        def error(self, message, *args, exc_info=False):
+            raise AssertionError("unexpected error log")
 
     def test_components_must_be_plain_integers_not_any_float_spelling(self):
         logger = self._Logger()

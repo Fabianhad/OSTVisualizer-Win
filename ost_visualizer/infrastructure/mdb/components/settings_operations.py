@@ -65,6 +65,28 @@ def _require_unique_master_data_row(cursor, table: str, uid: int) -> None:
     )
 
 
+def _require_supported_table(schema, table: str, message: str) -> None:
+    if schema.optional_table_missing(table):
+        raise RuntimeError(message)
+
+
+def _require_no_reference(uid: int | None, message: str) -> None:
+    if uid is not None:
+        raise RuntimeError(message)
+
+
+def _require_folder_not_in_chain(folder_uid: str, chain_uids: set) -> None:
+    if folder_uid in chain_uids:
+        raise ValueError(
+            SETTINGS_OPERATIONS_MESSAGE_NEW_PAGE_FOLDER_PARENT_GRAPH_CONTAINS
+        )
+
+
+def _require_page_row(row, page_uid) -> None:
+    if row is None:
+        raise ValueError(f"Page {page_uid} does not exist")
+
+
 class SettingsOperationsMixin(AccessIdentityAllocationMixin):
     def _require_unique_master_data_targets(
         self, cursor, table: str, uid_ints: list[int]
@@ -159,10 +181,10 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 master_reference_values: dict[str, object] = {}
                 if schema.column_exists("Bids", "JobStatusUID"):
                     if schema.optional_table_missing("JobStatuses"):
-                        if job_status_uid is not None:
-                            raise RuntimeError(
-                                SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_10
-                            )
+                        _require_no_reference(
+                            job_status_uid,
+                            SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_10,
+                        )
                     else:
                         if job_status_uid is not None:
                             require_existing_unique_master_data_uid(
@@ -171,10 +193,10 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                         master_reference_values["JobStatusUID"] = job_status_uid
                 if schema.column_exists("Bids", "EstimatorUID"):
                     if schema.optional_table_missing("Employees"):
-                        if estimator_uid is not None:
-                            raise RuntimeError(
-                                SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_11
-                            )
+                        _require_no_reference(
+                            estimator_uid,
+                            SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_11,
+                        )
                     else:
                         if estimator_uid is not None:
                             require_existing_unique_master_data_uid(
@@ -279,10 +301,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     current_uid = local_uid
                     current_folder = new_folder
                     while current_uid not in appended_folder_uids:
-                        if current_uid in chain_uids:
-                            raise ValueError(
-                                SETTINGS_OPERATIONS_MESSAGE_NEW_PAGE_FOLDER_PARENT_GRAPH_CONTAINS
-                            )
+                        _require_folder_not_in_chain(current_uid, chain_uids)
                         chain.append((current_uid, current_folder))
                         chain_uids.add(current_uid)
                         parent_uid = str(current_folder.get("parent_uid") or "")
@@ -408,8 +427,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                             page_uid,
                         )
                         overlay_row = cursor.fetchone()
-                        if overlay_row is None:
-                            raise ValueError(f"Page {page_uid} does not exist")
+                        _require_page_row(overlay_row, page_uid)
                         overlay_replaced = overlay_path_storage_identity(
                             overlay_row[0]
                         ) != overlay_path_storage_identity(overlay_path)
@@ -487,10 +505,11 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             and not page_folder_uids
         ):
             return
-        if schema.optional_table_missing("BidPageFolders"):
-            raise RuntimeError(
-                SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT
-            )
+        _require_supported_table(
+            schema,
+            "BidPageFolders",
+            SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
+        )
         has_parent_column = schema.column_exists("BidPageFolders", "ParentUID")
         if not has_parent_column and any(
             folder.get("parent_uid") not in (None, "", 0, "0")
@@ -627,7 +646,6 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     [bid_uid_int],
                     "update_bid_job_status",
                 )
-            return True
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
                 raise
@@ -635,6 +653,8 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 "Failed to update job status for bid %s in %s", bid_uid, db_path
             )
             return False
+        else:
+            return True
 
     def _normalize_conditions_for_system(
         self, cursor, bid_uid_int: int, metric: bool
@@ -919,10 +939,11 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
-                if schema.optional_table_missing("JobStatuses"):
-                    raise RuntimeError(
-                        SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_4
-                    )
+                _require_supported_table(
+                    schema,
+                    "JobStatuses",
+                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_4,
+                )
                 cursor = conn.cursor()
                 self._require_write_columns(schema, "JobStatuses", ("UID",))
                 new_statuses = list(changes.get("new", []))
@@ -1011,10 +1032,11 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
-                if schema.optional_table_missing("Employees"):
-                    raise RuntimeError(
-                        SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_5
-                    )
+                _require_supported_table(
+                    schema,
+                    "Employees",
+                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_5,
+                )
                 cursor = conn.cursor()
                 self._require_write_columns(schema, "Employees", ("UID",))
                 new_employees = list(changes.get("new", []))
@@ -1208,10 +1230,11 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
-                if schema.optional_table_missing("PayClasses"):
-                    raise RuntimeError(
-                        SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_6
-                    )
+                _require_supported_table(
+                    schema,
+                    "PayClasses",
+                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_6,
+                )
                 cursor = conn.cursor()
                 self._require_write_columns(schema, "PayClasses", ("UID",))
                 new_pay_classes = list(changes.get("new", []))
@@ -1307,10 +1330,11 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
-                if schema.optional_table_missing("CdnTypes"):
-                    raise RuntimeError(
-                        SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_7
-                    )
+                _require_supported_table(
+                    schema,
+                    "CdnTypes",
+                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_7,
+                )
                 cursor = conn.cursor()
                 self._require_write_columns(schema, "CdnTypes", ("UID",))
                 new_condition_types = list(changes.get("new", []))
@@ -1541,10 +1565,11 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
-                if schema.optional_table_missing("BidAreas"):
-                    raise RuntimeError(
-                        SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_8
-                    )
+                _require_supported_table(
+                    schema,
+                    "BidAreas",
+                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_8,
+                )
                 cursor = conn.cursor()
                 require_existing_unique_bid_owned_uid_matches(
                     cursor, "Bids", (bid_uid,)
@@ -1717,10 +1742,11 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
-                if schema.optional_table_missing("BidSettings"):
-                    raise RuntimeError(
-                        SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_9
-                    )
+                _require_supported_table(
+                    schema,
+                    "BidSettings",
+                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_9,
+                )
                 self._require_write_columns(
                     schema, "BidSettings", ("BidUID", "BidPageSelectedUID")
                 )

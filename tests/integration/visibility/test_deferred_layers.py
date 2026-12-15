@@ -118,16 +118,19 @@ class DeferredLayerVisibilityWorkflowTests(unittest.TestCase):
                 page.layer_visible = bool(show)
             return ["p1", "p2"]
 
+        def get_page(page_uid):
+            return pages.get(page_uid)
+
         coordinator.project_data = SimpleNamespace(
             is_image_layer_uid=is_page_layer_uid,
             update_layer_visibility=update_layer_visibility,
             update_all_layer_visibility=update_all_layer_visibility,
             set_bid_layer_visibility=lambda _layers: None,
-            get_hidden_layer_uids=lambda: set(),
+            get_hidden_layer_uids=set,
             is_annotation_layer_visible=lambda: True,
             get_selected_page_uids=lambda: list(selected_page_uids),
             get_bid=lambda _bid_ref: bid_owner,
-            get_page=lambda page_uid: pages.get(page_uid),
+            get_page=get_page,
             get_bid_layer_snapshot=lambda: list(layers),
             get_bid_conditions=lambda: conditions,
             get_annotation_layer_uid=lambda: annotation_layer_uid,
@@ -169,9 +172,11 @@ class DeferredLayerVisibilityWorkflowTests(unittest.TestCase):
         )
         coordinator._viewer = SimpleNamespace(update_viewers=lambda page_uids: None)
         coordinator._update_plan_view_calls = []
-        coordinator._update_plan_view = lambda page_uid: (
-            coordinator._update_plan_view_calls.append(page_uid)
-        )
+
+        def append(page_uid):
+            return coordinator._update_plan_view_calls.append(page_uid)
+
+        coordinator._update_plan_view = append
         coordinator._update_export_menu_state = lambda: None
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda _feature: True

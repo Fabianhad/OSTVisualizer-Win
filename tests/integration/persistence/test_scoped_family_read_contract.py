@@ -32,7 +32,8 @@ class RefreshScopeTests(unittest.TestCase):
                     side_effect=AssertionError("Page graph read")
                 )
                 with patch(
-                    "ost_visualizer.infrastructure.mdb.components.bid_data_reader.require_existing_unique_bid_owned_uid_matches"
+                    "ost_visualizer.infrastructure.mdb.components.bid_data_read"
+                    "er.require_existing_unique_bid_owned_uid_matches"
                 ) as validate:
                     conditions, folders = reader.get_condition_family("test.mdb", "7")
                 self.assertEqual(list(conditions), ["12"])
@@ -67,7 +68,8 @@ class AreaProjectionFailureTests(unittest.TestCase):
                 with (
                     self.subTest(reader=reader_type, read=read.__name__),
                     patch(
-                        "ost_visualizer.infrastructure.mdb.components.bid_data_reader.require_existing_unique_bid_owned_uid_matches"
+                        "ost_visualizer.infrastructure.mdb.components.bid_data_"
+                        "reader.require_existing_unique_bid_owned_uid_matches"
                     ),
                     self.assertRaisesRegex(pyodbc.Error, "Read failed"),
                 ):

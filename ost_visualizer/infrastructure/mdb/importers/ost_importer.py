@@ -110,6 +110,10 @@ class OstDamagedError(OstImportRefusedError):
     status = ImportStatus.DAMAGED
 
 
+def _log_invalid_ost_xml(ost_path: str, error: ET.ParseError) -> None:
+    logger.error("OST file %s is not valid XML: %s", ost_path, error)
+
+
 class OstImporter:
     def __init__(self, mdb_writer) -> None:
         self._mdb_writer = mdb_writer
@@ -466,7 +470,7 @@ class OstImporter:
         try:
             tree = ET.parse(ost_path)
         except ET.ParseError as exc:
-            logger.error("OST file %s is not valid XML: %s", ost_path, exc)
+            _log_invalid_ost_xml(ost_path, exc)
             raise OstDamagedError(OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED) from exc
         root = tree.getroot()
         bid_elem = root.find("Bid")

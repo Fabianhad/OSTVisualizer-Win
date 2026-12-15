@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import pyodbc
 
@@ -16,10 +17,12 @@ from .client_permissions import (
     apply_sql_client_permissions,
     require_sql_client_editability,
 )
-from .connection_manager import SqlConnectionManager, SqlConnectionRequest
 from .database_metadata_contract import DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
 from .errors import SqlErrorCode, SqlErrorDetails, SqlInfrastructureError
 from .schema_lock import acquire_schema_transaction_lock
+
+if TYPE_CHECKING:
+    from .connection_manager import SqlConnectionManager, SqlConnectionRequest
 
 
 @dataclass(frozen=True)

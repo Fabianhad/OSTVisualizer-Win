@@ -1,3 +1,4 @@
+import importlib
 import os
 import random
 import traceback
@@ -7,8 +8,23 @@ from dataclasses import dataclass
 from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import logging
+import sqlite3
+import uuid
+
 from PySide6.QtWidgets import QApplication
 
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    DatabaseMutationResult,
+    MutationOutcomeStatus,
+    PlanItemsPastePayload,
+)
+from ost_visualizer.application.dtos.collaboration_resource_catalog import (
+    annotation_resource_id,
+)
+from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
+    InsertAnnotationSpec,
+)
 from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_HOTLINK,
     ANNOTATION_TYPE_NAMED_VIEW,
@@ -26,6 +42,7 @@ from ost_visualizer.presentation.handlers.plan_view_action_handler import (
 from ost_visualizer.presentation.managers.ui_access_manager import (
     Feature,
 )
+from tests.integration.annotations.dimension_support import _DimensionWriteOps
 from tests.presentation.handlers.test_plan_view_action_handler import (
     FakeAccess,
     FakeAnnotationWriteService,
@@ -95,7 +112,7 @@ class HandlerChaosAnnotationWriteService(FakeAnnotationWriteService):
         # Returns the Named View uids currently persisted; the harness points it
         # at its model so inserts can mirror the MDB writer's dangling-target
         # validation (AnnotationOperationsMixin.insert_annotations).
-        self.named_view_uids = lambda: set()
+        self.named_view_uids = set
 
     def _has_dangling_hotlink_target(self, specs, ref_remap):
         remap = dict(ref_remap.namedview_uids) if ref_remap is not None else {}
@@ -867,24 +884,13 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
     PAGE = "9"
 
     def setUp(self):
-        import logging
-        import sqlite3
-        import uuid
 
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            DatabaseMutationResult,
-            MutationOutcomeStatus,
-        )
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
-        from tests.application.services.test_project_write_service import (
-            MdbSqlBehaviorParityTests,
-            _Recorder,
-        )
-        from tests.integration.annotations.dimension_support import (
-            _DimensionWriteOps,
-        )
+        MdbSqlBehaviorParityTests = importlib.import_module(
+            "tests.application.services.test_project_write_service"
+        ).MdbSqlBehaviorParityTests
+        _Recorder = importlib.import_module(
+            "tests.application.services.test_project_write_service"
+        )._Recorder
 
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
@@ -1081,9 +1087,6 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
 
     def add_unrelated_named_view(self, uid):
         # An unrelated Named View that merely reuses a deleted Named View's UID.
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
 
         self.ops.insert_annotations(
             "bid.mdb",
@@ -1231,9 +1234,6 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
         self.assert_hotlink_restore_refused(warning, before)
 
     def hotlink_spec(self, target):
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
 
         return InsertAnnotationSpec(
             page_uid=self.PAGE,
@@ -1279,12 +1279,6 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
         self.warning.assert_not_called()
 
     def test_hotlink_paste_redo_follows_named_view_restored_by_cascade_delete(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            PlanItemsPastePayload,
-        )
-        from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-            annotation_resource_id,
-        )
 
         payload = PlanItemsPastePayload(
             source_bid_uid="7",
@@ -1309,15 +1303,6 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
         self.warning.assert_not_called()
 
     def test_paste_redo_of_named_view_with_its_hotlink_keeps_same_batch_remap(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            PlanItemsPastePayload,
-        )
-        from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-            annotation_resource_id,
-        )
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
 
         view_copy = InsertAnnotationSpec(
             page_uid=self.PAGE,

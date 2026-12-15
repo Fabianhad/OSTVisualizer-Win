@@ -1,6 +1,8 @@
 import datetime
 from decimal import Decimal
 
+_DATETIME_PART_COUNT = 6
+
 
 def format_ost_datetime(value: datetime.date) -> str:
     if not isinstance(value, datetime.datetime):
@@ -14,7 +16,7 @@ def format_ost_datetime(value: datetime.date) -> str:
 def parse_ost_datetime(text: str | None) -> datetime.datetime | None:
     try:
         parts = text.split()
-        if len(parts) == 6:
+        if len(parts) == _DATETIME_PART_COUNT:
             return datetime.datetime(*(int(part) for part in parts))
     except (AttributeError, ValueError, TypeError, OverflowError):
         pass

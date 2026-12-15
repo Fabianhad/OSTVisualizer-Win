@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from enum import Enum
+from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from PySide6 import QtWidgets
 from shiboken6 import isValid
@@ -18,7 +18,6 @@ from ...application.interfaces.i_sql_database_creator import (
     ISqlDatabaseCreator,
     SqlDatabaseRuntimeCredentials,
 )
-from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ...application.utils.user_text import user_error_message
 from ...domain.entities.database_descriptor import (
     SqlServerDatabaseLocation,
@@ -54,8 +53,13 @@ from .sql_connection_dialog import (
     SqlConnectionFormMixin,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
-class SqlDatabasePropertiesMode(str, Enum):
+    from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
+
+
+class SqlDatabasePropertiesMode(StrEnum):
     OPEN = "open"
     CREATE = "create"
 

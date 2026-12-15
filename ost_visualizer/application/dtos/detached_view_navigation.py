@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class DetachedViewNavigationSource(str, Enum):
+class DetachedViewNavigationSource(StrEnum):
     HOTLINK = "hotlink"
     PAGE_COMBO = "combobox"
     NAMED_VIEW_COMBO = "named_view_combo"

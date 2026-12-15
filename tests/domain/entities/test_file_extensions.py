@@ -1,10 +1,13 @@
 import unittest
+from pathlib import PurePath
 
+from ost_visualizer.domain.entities import file_extensions as fx
 from ost_visualizer.domain.entities.file_extensions import (
     CSV_EXTENSION,
     OSP_IMAGE_EXTENSIONS,
     is_csv_suffix,
     is_pdf_suffix,
+    normalized_suffix,
 )
 
 
@@ -29,7 +32,6 @@ class FileExtensionsTest(unittest.TestCase):
 
 class FileExtensionHelperTests(unittest.TestCase):
     def test_constants_are_exact_lowercase_dotted_suffixes(self):
-        from ost_visualizer.domain.entities import file_extensions as fx
 
         self.assertEqual(
             (fx.PDF_EXTENSION, fx.CSV_EXTENSION, fx.TIF_EXTENSION, fx.TIFF_EXTENSION),
@@ -39,7 +41,6 @@ class FileExtensionHelperTests(unittest.TestCase):
         self.assertIsInstance(fx.TIFF_EXTENSIONS, frozenset)
 
     def test_normalized_suffix_lowercases_only_the_last_suffix_of_a_path(self):
-        from ost_visualizer.domain.entities.file_extensions import normalized_suffix
 
         self.assertEqual(normalized_suffix("a/b/Plan.TIFF"), ".tiff")
         self.assertEqual(normalized_suffix("archive.tar.GZ"), ".gz")
@@ -69,7 +70,6 @@ class FileExtensionHelperTests(unittest.TestCase):
                 self.assertIs(is_csv_suffix(value), False)
 
     def test_path_objects_are_accepted(self):
-        from pathlib import PurePath
 
         self.assertIs(is_pdf_suffix(PurePath("plans") / "A1.PDF"), True)
         self.assertIs(is_csv_suffix(PurePath("out") / "s.csv"), True)

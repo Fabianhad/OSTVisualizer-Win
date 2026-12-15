@@ -19,6 +19,7 @@ from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
     BidDataReaderMixin,
 )
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
+from ost_visualizer.infrastructure.sql.connection_manager import SqlConnectionManager
 from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
     SqlInfrastructureError,
@@ -585,9 +586,6 @@ class ReaderConstructionAndContractTests(unittest.TestCase):
     def test_logger_and_connection_manager_default_or_use_the_injected_collaborators(
         self,
     ):
-        from ost_visualizer.infrastructure.sql.connection_manager import (
-            SqlConnectionManager,
-        )
 
         reader, _descriptor = self._reader()
         self.assertEqual(reader.logger.name, "ost_visualizer.infrastructure.sql.reader")

@@ -28,6 +28,10 @@ from ..services.elevation import (
 )
 from .database_descriptor import DatabaseBackend
 
+_MIN_RING_COORDINATES = 6
+_MIN_POLYGON_AREA = 1e-9
+
+
 MAX_CHANGESET_TAKEOFFS = 200
 MAX_CHANGESET_NEW_CONDITIONS = 25
 MAX_POLYGON_VERTICES = 2000
@@ -251,7 +255,7 @@ def ring_within(inner: tuple[float, ...], outer: tuple[float, ...]) -> bool:
 
 
 def _validate_ring(ring: tuple[float, ...]) -> None:
-    if len(ring) % 2 or len(ring) < 6:
+    if len(ring) % 2 or len(ring) < _MIN_RING_COORDINATES:
         raise ChangesetError(
             ERROR_INVALID_GEOMETRY, AI_CHANGESET_MESSAGE_A_POLYGON_NEEDS_AT_LEAST_THREE
         )
@@ -267,7 +271,7 @@ def _validate_ring(ring: tuple[float, ...]) -> None:
         raise ChangesetError(
             ERROR_INVALID_GEOMETRY, AI_CHANGESET_MESSAGE_THE_POLYGON_AREA_IS_TOO_LARGE
         )
-    if area <= 1e-9:
+    if area <= _MIN_POLYGON_AREA:
         raise ChangesetError(
             ERROR_INVALID_GEOMETRY, AI_CHANGESET_MESSAGE_A_POLYGON_MUST_ENCLOSE_AN_AREA
         )

@@ -271,11 +271,12 @@ class SettingsReaderMixin:
                         all_folders[folder_uid].pages.append(page)
                     else:
                         pages_without_folder.append(page)
-            return root_folders, pages_without_folder
         except pyodbc.Error as exc:
             if self._record_caught_read_error(exc):
                 raise
             return {}, []
+        else:
+            return root_folders, pages_without_folder
 
     def get_settings_defaults(self, file_path: str) -> dict:
         try:

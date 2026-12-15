@@ -22,17 +22,26 @@ class WorkspaceStateAggregate:
         except FileNotFoundError:
             self._state = WorkspaceState()
         except ValueError as exc:
-            self.logger.error("%s; starting with default workspace state", exc)
+            self._log_invalid_state(exc)
             self._state = WorkspaceState()
         except OSError as exc:
-            self.logger.error("Error reading workspace state: %s", exc)
+            self._log_unreadable_state(exc)
             self._state = WorkspaceState()
+
+    def _log_invalid_state(self, error: ValueError) -> None:
+        self.logger.error("%s; starting with default workspace state", error)
+
+    def _log_unreadable_state(self, error: OSError) -> None:
+        self.logger.error("Error reading workspace state: %s", error)
+
+    def _log_state_save_failure(self, error: OSError) -> None:
+        self.logger.error("Error saving workspace state: %s", error)
 
     def _save_state(self) -> None:
         try:
             self.repository.save(self._state)
         except OSError as exc:
-            self.logger.error("Error saving workspace state: %s", exc)
+            self._log_state_save_failure(exc)
             raise
 
     @property

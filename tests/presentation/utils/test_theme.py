@@ -7,7 +7,11 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ost_visualizer.presentation.utils.theme import (
     ActiveIndicatorStyle,
     configure_application_style,
+    get_app_error_text_color,
 )
+
+_SRGB_LINEAR_THRESHOLD = 0.03928
+
 
 Element = QtWidgets.QStyle.PrimitiveElement
 Group = QtGui.QPalette.ColorGroup
@@ -105,7 +109,11 @@ if __name__ == "__main__":
 def _relative_luminance(color):
     def channel(value):
         value = value / 255.0
-        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+        return (
+            value / 12.92
+            if value <= _SRGB_LINEAR_THRESHOLD
+            else ((value + 0.055) / 1.055) ** 2.4
+        )
 
     return (
         0.2126 * channel(color.red())
@@ -162,7 +170,6 @@ class ErrorTextColorTests(unittest.TestCase):
         self.addCleanup(lambda: self.app.setPalette(original))
 
     def test_the_color_contrasts_with_the_base_in_both_themes(self):
-        from ost_visualizer.presentation.utils.theme import get_app_error_text_color
 
         for name, palette in (("light", _light_palette()), ("dark", _dark_palette())):
             with self.subTest(theme=name):
@@ -173,7 +180,6 @@ class ErrorTextColorTests(unittest.TestCase):
                 self.assertGreater(color.red(), max(color.green(), color.blue()))
 
     def test_the_color_follows_a_theme_switch(self):
-        from ost_visualizer.presentation.utils.theme import get_app_error_text_color
 
         self.app.setPalette(_light_palette())
         light = get_app_error_text_color().name()
@@ -184,7 +190,6 @@ class ErrorTextColorTests(unittest.TestCase):
         self.assertEqual(get_app_error_text_color().name(), light)
 
     def test_an_explicit_background_chooses_the_matching_color(self):
-        from ost_visualizer.presentation.utils.theme import get_app_error_text_color
 
         for background in ("#ffffff", "#1e1e1e", "#3c3c3c", "#e0e0e0"):
             with self.subTest(background=background):

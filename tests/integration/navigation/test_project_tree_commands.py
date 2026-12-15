@@ -37,15 +37,26 @@ class ProjectTreeCommandWorkflowTests(unittest.TestCase):
 
     def setUp(self):
         self.view = ProjectView(None, _project_tree_support__EventBus())
+
+        def can_delete_bids(refs):
+            return bool(refs)
+
+        def can_edit_bid_structure(refs):
+            return bool(refs)
+
         self.view.set_ui_access_manager(
             SimpleNamespace(
                 is_allowed=lambda _feature: True,
                 can_edit_project=lambda _file_path, _project_uid: True,
-                can_delete_bids=lambda refs: bool(refs),
-                can_edit_bid_structure=lambda refs: bool(refs),
+                can_delete_bids=can_delete_bids,
+                can_edit_bid_structure=can_edit_bid_structure,
             )
         )
-        self.view.on_can_delete_bids = lambda refs: bool(refs)
+
+        def call_bool(refs):
+            return bool(refs)
+
+        self.view.on_can_delete_bids = call_bool
         self.view.on_can_delete_projects = lambda _file_path, project_uids: bool(
             project_uids
         )

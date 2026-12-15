@@ -1,11 +1,16 @@
 import datetime
 import logging
 import sqlite3
+import subprocess
+import sys
+import tempfile
 import unittest
 from contextlib import contextmanager
+from pathlib import Path
 
 import pyodbc
 
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     CyclicBidOwnedReferenceError,
     DanglingBidOwnedReferenceError,
@@ -16,6 +21,7 @@ from ost_visualizer.infrastructure.database.settings_cardinality import (
 from ost_visualizer.infrastructure.mdb.bid_settings_contract import (
     BidSettingsCardinalityError,
 )
+from ost_visualizer.infrastructure.mdb.components import bid_operations as module
 from ost_visualizer.infrastructure.mdb.components.bid_operations import (
     BidOperationsMixin,
 )
@@ -25,6 +31,7 @@ from ost_visualizer.infrastructure.mdb.components.constants import (
     PAGE_DELETE_CHILD_TABLES,
 )
 from ost_visualizer.infrastructure.mdb.components.serialization import encode_text_blob
+from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from ost_visualizer.infrastructure.mdb.raw_bid_integrity import (
     BID_RELATIONSHIPS as _BID_RELATIONSHIPS,
@@ -46,6 +53,10 @@ from tests.helpers.mdb.real_write_contract import (
     RealContractOps,
     contract_db,
 )
+from tests.paths import REPO_ROOT
+
+_EXPECTED_DUPLICATE_COUNT = 3
+_EXPECTED_PAGES_PER_BID = 2
 
 
 class BidOperationsPersistenceTests(unittest.TestCase):
@@ -1489,9 +1500,6 @@ class BidOperationsCascadeAndDefaultsTests(unittest.TestCase):
 
     @staticmethod
     def cascade_tables():
-        from ost_visualizer.infrastructure.mdb.components import (
-            bid_operations as module,
-        )
 
         generic = {
             table
@@ -3054,10 +3062,11 @@ class BidDeleteCascadeCompletenessTests(unittest.TestCase):
         )
         for index, table in enumerate(tables):
             conn.execute(f"CREATE TABLE {table} (UID INTEGER, BidUID INTEGER)")
-            if table in parent_tables:
-                rows = [(101, 1), (201, 2)]
-            else:
-                rows = [(1000 + index * 2, 1), (1001 + index * 2, 2)]
+            rows = (
+                [(101, 1), (201, 2)]
+                if table in parent_tables
+                else [(1000 + index * 2, 1), (1001 + index * 2, 2)]
+            )
             conn.executemany(f"INSERT INTO {table} VALUES (?, ?)", rows)
         child_specs = {
             "BidPercents": ("BidLaborCostCodeUID", "BidTimeCardStateUID"),
@@ -4597,7 +4606,10 @@ class DuplicateHelperContractTests(unittest.TestCase):
             "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
             "INSERT INTO BidPages VALUES (10, 5)",
             "INSERT INTO BidPages VALUES (20, 6)",
-            "CREATE TABLE BidTexts (UID INTEGER, BidPageUID INTEGER, BidUID INTEGER, GUID TEXT, Name TEXT, Position BLOB)",
+            (
+                "CREATE TABLE BidTexts (UID INTEGER, BidPageUID INTEGER, BidUID "
+                "INTEGER, GUID TEXT, Name TEXT, Position BLOB)"
+            ),
             "INSERT INTO BidTexts VALUES (1, 10, 5, '{T}', 'a', 'pos')",
             "INSERT INTO BidTexts VALUES (2, 20, 6, '{U}', 'b', 'pos')",
             "CREATE TABLE BidMarkedPages (BidPageUID INTEGER, Mark TEXT)",
@@ -5225,7 +5237,8 @@ class CreateBidFolderSpellingTests(unittest.TestCase):
     def test_template_layers_ignore_a_missing_table_name_in_optional_selects(self):
         conn = self._db()
         conn.execute(
-            "CREATE TABLE BidLayers (UID INTEGER, BidUID INTEGER, Name TEXT, IsTemplate INTEGER, Show INTEGER, Sequence INTEGER)"
+            "CREATE TABLE BidLayers (UID INTEGER, BidUID INTEGER, Name TEXT, "
+            "IsTemplate INTEGER, Show INTEGER, Sequence INTEGER)"
         )
         conn.execute("INSERT INTO BidLayers VALUES (1, NULL, 'T', -1, 1, 4)")
         RealContractOps(conn).create_bid("x.mdb", None, {})
@@ -6030,16 +6043,6 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
 
     @staticmethod
     def _duplicate_through_real_access():
-        import tempfile
-        from pathlib import Path
-
-        import pyodbc
-
-        import tests.helpers.mdb.schema_support as access
-        from ost_visualizer.infrastructure.mdb.connection_manager import (
-            MdbConnectionManager,
-        )
-        from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             db_path = Path(folder) / "numeric_text.mdb"
@@ -6103,7 +6106,7 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
                 ]
             finally:
                 manager.close()
-            if None in duplicated or len(set(duplicated)) != 3:
+            if None in duplicated or len(set(duplicated)) != _EXPECTED_DUPLICATE_COUNT:
                 raise AssertionError(f"duplicates: {duplicated}")
             if refused != [None, None, None]:
                 raise AssertionError(f"refused: {refused}")
@@ -6118,15 +6121,11 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
                 cursor.close()
                 connection.close()
             for uid in [source] + [int(value) for value in duplicated]:
-                if pages.get(uid) != 2:
+                if pages.get(uid) != _EXPECTED_PAGES_PER_BID:
                     raise AssertionError(f"pages per bid: {pages}")
 
     @skips.requires_access
     def test_duplicate_bid_accepts_numeric_text_identifiers_on_real_access(self):
-        import subprocess
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.components.test_bid_operations import "

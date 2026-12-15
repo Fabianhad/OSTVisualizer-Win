@@ -15,8 +15,8 @@ class FirstUnstorableAnnotationCharacterTests(unittest.TestCase):
     def test_the_first_character_outside_latin_1_is_named(self):
         cases = (
             ("Cost 5 €", "€"),
-            ("‘quoted’", "‘"),
-            ("aα€", "α"),
+            ("\u2018quoted\u2019", "\u2018"),
+            ("a\u03b1€", "\u03b1"),
             ("pin \U0001f4cd", "\U0001f4cd"),
         )
         for text, expected in cases:

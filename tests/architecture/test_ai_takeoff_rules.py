@@ -19,6 +19,8 @@ from ost_visualizer.application.dtos.ai_takeoff_dtos import (
 from ost_visualizer.application.services.ai_changeset_store import (
     AiChangesetProposals,
 )
+from ost_visualizer.mcp_server.registry import DatabaseRegistry
+from ost_visualizer.mcp_server.server import build_mcp_server
 from tests.paths import REPO_ROOT
 
 PACKAGE = REPO_ROOT / "ost_visualizer"
@@ -236,8 +238,6 @@ class AiTakeoffReadOnlySliceTests(unittest.TestCase):
         self.assertLessEqual(len(M1A_COMMANDS), MAX_EXPOSED_TOOLS)
 
     def test_the_read_server_is_untouched_by_the_takeoff_slice(self):
-        from ost_visualizer.mcp_server.registry import DatabaseRegistry
-        from ost_visualizer.mcp_server.server import build_mcp_server
 
         for path in sorted((PACKAGE / "mcp_server").glob("*.py")):
             text = path.read_text(encoding="utf-8").lower()

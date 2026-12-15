@@ -2,29 +2,33 @@ from __future__ import annotations
 
 import base64
 import logging
-from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
-from .....application.dtos.scene_data_dto import (
-    SceneTowerCraneKit,
-    SceneTowerCraneLayout,
-    SceneTowerCranePlacement,
-    SceneTowerCranes,
-)
-from .....domain.dtos.mesh_metadata_dto import MeshMetadata
 from .....domain.dtos.tower_crane_placement_dto import (
     INCHES_PER_METRE,
     TowerCranePlacement,
 )
-from .....domain.entities.tower_crane_spec import TowerCraneSpec
 from ....texts import (
     TOWER_CRANE_SCENE_LOG_TOWER_CRANE_COULD_NOT_BE_LAID,
     TOWER_CRANE_SCENE_LOG_TOWER_CRANE_KIT_IS_MISSING_OR,
 )
 from ...assets.tower_crane_asset import native_instance_corners
 from ...assets.tower_crane_models import tower_crane_kit, tower_crane_layout
-from ...core.mesh_generator import MeshData
 from ...services.color_service import parse_hex_color
 from .hover_text import hover_name
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from .....application.dtos.scene_data_dto import (
+        SceneTowerCraneKit,
+        SceneTowerCraneLayout,
+        SceneTowerCranePlacement,
+        SceneTowerCranes,
+    )
+    from .....domain.dtos.mesh_metadata_dto import MeshMetadata
+    from .....domain.entities.tower_crane_spec import TowerCraneSpec
+    from ...core.mesh_generator import MeshData
 
 logger = logging.getLogger(__name__)
 
@@ -34,12 +38,16 @@ def _to_export(point: tuple[float, float, float]) -> list[float]:
     return [float(x), float(z), float(-y)]
 
 
+def _require_tower_crane_kit(kit, model_id: str):
+    if kit is None:
+        raise ValueError(f"there is no tower crane kit for {model_id!r}")
+    return kit
+
+
 def _embed_kit(model_id: str, kits: list[SceneTowerCraneKit]) -> int | None:
     kit = tower_crane_kit(model_id)
     try:
-        if kit is None:
-            raise ValueError(f"there is no tower crane kit for {model_id!r}")
-        data = kit.read_bytes()
+        data = _require_tower_crane_kit(kit, model_id).read_bytes()
     except (OSError, ValueError):
         logger.warning(
             TOWER_CRANE_SCENE_LOG_TOWER_CRANE_KIT_IS_MISSING_OR.format(

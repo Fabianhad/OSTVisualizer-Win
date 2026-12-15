@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 import pyodbc
 
@@ -24,10 +25,6 @@ from ...application.dtos.collaboration_resource_catalog import (
     CollaborationResourceType,
     coalesced_resource_type,
 )
-from ...application.interfaces.i_credential_store import ICredentialStore
-from ...application.interfaces.i_database_descriptor_registry import (
-    IDatabaseDescriptorRegistry,
-)
 from ...application.interfaces.i_remote_change_reader import IRemoteChangeReader
 from ...domain.entities.file_results import BidLoadResult
 from ...domain.entities.page import build_pages_from_bid_data
@@ -43,6 +40,12 @@ from ...shared.texts import (
 from .connection_manager import SqlConnectionManager, begin_snapshot_transaction
 from .descriptor_connection import SqlDescriptorConnectionFactory
 from .reader import SqlProjectReader
+
+if TYPE_CHECKING:
+    from ...application.interfaces.i_credential_store import ICredentialStore
+    from ...application.interfaces.i_database_descriptor_registry import (
+        IDatabaseDescriptorRegistry,
+    )
 
 _MAX_HYDRATION_BATCH_PARAMETERS = 2000
 _MAX_HYDRATION_BATCH_QUERIES = 400

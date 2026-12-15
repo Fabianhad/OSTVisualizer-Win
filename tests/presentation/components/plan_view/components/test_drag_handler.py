@@ -78,6 +78,11 @@ from tests.presentation.components.plan_view.overlay_support import (
     FakeTakeoffRenderer,
 )
 
+_HANDLES_WITH_CONTROL = 3
+_RECT_DELTA_VALUES = 2
+_MIN_SEGMENT_VALUES = 4
+
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -142,7 +147,11 @@ class CtrlDragTests(unittest.TestCase):
         view._drag_uid_orig_items = {}
         view._drag_multi_orig_positions = {}
         view._selection_items = []
-        view._pt_to_scene = lambda x, y: QtCore.QPointF(x, y)
+
+        def call_QPointF(x, y):
+            return QtCore.QPointF(x, y)
+
+        view._pt_to_scene = call_QPointF
         view._current_page_transform = lambda: None
         view._validate_hole_position = lambda *_args: True
         view._validate_parent_contains_holes = lambda *_args: True
@@ -212,7 +221,11 @@ class CtrlDragTests(unittest.TestCase):
         view._drag_uid_orig_items = {}
         view._drag_multi_orig_positions = {}
         view._selection_items = []
-        view._pt_to_scene = lambda x, y: QtCore.QPointF(x, y)
+
+        def call_QPointF(x, y):
+            return QtCore.QPointF(x, y)
+
+        view._pt_to_scene = call_QPointF
         view._current_page_transform = lambda: None
         view._validate_hole_position = lambda *_args: True
         view._validate_parent_contains_holes = lambda *_args: True
@@ -231,7 +244,11 @@ class CtrlDragTests(unittest.TestCase):
         view._selection_items = []
         view._drag_multi_orig_positions = {}
         view._drag_last_valid_new_pos = []
-        view._pt_to_scene = lambda x, y: QtCore.QPointF(x, y)
+
+        def call_QPointF(x, y):
+            return QtCore.QPointF(x, y)
+
+        view._pt_to_scene = call_QPointF
         view._current_page_transform = lambda: None
         ann = BidAnnotation(
             uid="d1",
@@ -287,7 +304,11 @@ class CtrlDragTests(unittest.TestCase):
         view._selection_items = []
         view._drag_multi_orig_positions = {}
         view._drag_last_valid_new_pos = []
-        view._pt_to_scene = lambda x, y: QtCore.QPointF(x, y)
+
+        def call_QPointF(x, y):
+            return QtCore.QPointF(x, y)
+
+        view._pt_to_scene = call_QPointF
         view._current_page_transform = lambda: None
         ann = BidAnnotation(
             uid="a1",
@@ -967,7 +988,11 @@ class AttachmentMovementTests(unittest.TestCase):
         }
         view._uid_to_items = {"attachment": [fixtures.FakeItem()]}
         view._handle_infos = [SimpleNamespace(item=fixtures.FakeItem(5.0, 5.0))]
-        view._pt_to_scene = lambda x, y: QPointF(x, y)
+
+        def call_QPointF(x, y):
+            return QPointF(x, y)
+
+        view._pt_to_scene = call_QPointF
         return view
 
     def add_backout(self, view, position):
@@ -1125,7 +1150,11 @@ class PlanViewInteractionTests(unittest.TestCase):
         # Release test-owned windows before another test enters a native popup
         # loop. cleanup() releases services, but does not destroy the Qt widget.
         owned = [view]
-        view.destroyed.connect(lambda: owned.clear())
+
+        def clear():
+            return owned.clear()
+
+        view.destroyed.connect(clear)
 
         def release_view():
             if owned:
@@ -2254,7 +2283,11 @@ class UpdateDragHandlePositionsTests(unittest.TestCase):
         view._drag_item_orig_positions = {}
         view._drag_orig_position = []
         view._selection_items = []
-        view._pt_to_scene = lambda x, y: QtCore.QPointF(x, y)
+
+        def call_QPointF(x, y):
+            return QtCore.QPointF(x, y)
+
+        view._pt_to_scene = call_QPointF
         view._current_page_transform = lambda: None
         view.calls = []
         view.hole_valid = True
@@ -2511,7 +2544,7 @@ class UpdateDragHandlePositionsTests(unittest.TestCase):
                 self.assertEqual(geometry.proc_calls, [])
                 self.assertEqual(geometry.curve_calls, [])
                 self.assertFalse(path_item.path().isEmpty())
-                if n_handles == 3:
+                if n_handles == _HANDLES_WITH_CONTROL:
                     self.assertEqual(self._handle_positions(view)[2], (0.0, 0.0))
 
     def test_curved_linear_takeoff_with_too_few_curve_points_falls_back_to_a_straight_segment(
@@ -3264,7 +3297,7 @@ class AnnotationDragTests(unittest.TestCase):
                 view, item, _other, _outline, _stray = self._body_items(
                     annotation, orig
                 )
-                if len(new_pos) == 2:
+                if len(new_pos) == _RECT_DELTA_VALUES:
                     # Two values are enough for a rectangle delta: it is not a fallback.
                     view.update_drag_handle_positions(new_pos, "t1", 5.0, 7.0)
                     self.assertEqual(
@@ -4091,7 +4124,7 @@ class UpdateDragGapTests(unittest.TestCase):
                 view._scene_builder.cs.truncate_to = truncate_to
                 view.update_drag_handle_positions([1.0, 2.0, 7.0, 10.0], "t1")
                 self.assertEqual(self._handles(view), [(0.0, 0.0)] * n_handles)
-                if truncate_to < 4:
+                if truncate_to < _MIN_SEGMENT_VALUES:
                     self.assertTrue(path_item.path().isEmpty())
 
     def test_curved_linear_drag_transforms_only_six_values_of_the_control_geometry(

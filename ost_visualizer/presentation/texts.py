@@ -1371,7 +1371,10 @@ PROJECT_TREE_VIEW_ACTION_PASTE = "Paste"
 TOOLBAR_OVERFLOW_LABEL_SCALE = "Scale"
 TOOLBAR_OVERFLOW_LABEL_AREA = "Area"
 # Utils, module utils.combo_identity
-COMBO_IDENTITY_MESSAGE_MATCHES_MORE_THAN_ONE_ITEM = '"{entered_name}" matches more than one item. Select the intended item from the list.'
+COMBO_IDENTITY_MESSAGE_MATCHES_MORE_THAN_ONE_ITEM = (
+    '"{entered_name}" matches more than one item. Select the intended item from '
+    "the list."
+)
 # Utils, module utils.annotation_style_controls
 ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_COLOR = "Select Color..."
 ANNOTATION_STYLE_CONTROLS_TOOLTIP_FONT_FAMILY = "Font family"
@@ -1929,7 +1932,10 @@ PROJECT_WRITE_HANDLER_MESSAGE_SOME_BIDS_WERE_PASTED_BUT_THE_2 = (
 PROJECT_WRITE_HANDLER_MESSAGE_MOVE_THIS_BID_TO_DELETED_BIDS = (
     "Move this bid to Deleted Bids?\nYou can permanently delete it from there."
 )
-PROJECT_WRITE_HANDLER_MESSAGE_MOVE_BIDS_TO_DELETED_BIDS_YOU = "Move {bid_count} bids to Deleted Bids?\nYou can permanently delete them from there."
+PROJECT_WRITE_HANDLER_MESSAGE_MOVE_BIDS_TO_DELETED_BIDS_YOU = (
+    "Move {bid_count} bids to Deleted Bids?\n"
+    "You can permanently delete them from there."
+)
 PROJECT_WRITE_HANDLER_MESSAGE_PERMANENTLY_DELETE_THIS_BID_AND_ALL = (
     "Permanently delete this bid and all its data?\nThis cannot be undone."
 )
@@ -2611,12 +2617,21 @@ MESH_VIEW_LOG_TOWER_CRANE_MODEL_COULD_NOT_BE = (
 PAGE_LOADER_LOG_OVERLAY_RENDER_HAS_NO_VALID_CALIBRATED = (
     "Overlay render has no valid calibrated placement geometry."
 )
-PLAN_VIEW_ACTION_HANDLER_LOG_SQL_TAKEOFF_PLACEMENT_RETURNED_IDENTITIES_FOR = "SQL takeoff placement returned {new_uid_count} identities for {spec_count} takeoffs."
+PLAN_VIEW_ACTION_HANDLER_LOG_SQL_TAKEOFF_PLACEMENT_RETURNED_IDENTITIES_FOR = (
+    "SQL takeoff placement returned {new_uid_count} identities for {spec_count} "
+    "takeoffs."
+)
 TOWER_CRANE_SCENE_LOG_TOWER_CRANE_COULD_NOT_BE_LAID = (
     "Tower crane {spec} could not be laid out; the export omits it"
 )
 TOWER_CRANE_SCENE_LOG_TOWER_CRANE_KIT_IS_MISSING_OR = (
     "Tower crane kit {model_id} is missing or unreadable; the export omits its cranes"
 )
-UI_EVENT_COORDINATOR_LOG_DISCARDING_STALE_MESH_REPLAY_FOR_ACTIVE = "Discarding stale mesh replay for {scene_identity}; active scene is {active_bid_ref}/{active_pages}"
-UI_EVENT_COORDINATOR_LOG_RESETTING_STALE_PLACEMENT_STATE_AFTER_PAGE = "Resetting stale placement state after page change because plan view cursor is {cursor_mode!r}"
+UI_EVENT_COORDINATOR_LOG_DISCARDING_STALE_MESH_REPLAY_FOR_ACTIVE = (
+    "Discarding stale mesh replay for {scene_identity}; active scene is "
+    "{active_bid_ref}/{active_pages}"
+)
+UI_EVENT_COORDINATOR_LOG_RESETTING_STALE_PLACEMENT_STATE_AFTER_PAGE = (
+    "Resetting stale placement state after page change because plan view cursor is "
+    "{cursor_mode!r}"
+)

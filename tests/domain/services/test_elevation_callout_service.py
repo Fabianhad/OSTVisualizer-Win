@@ -1,4 +1,6 @@
 import unittest
+from dataclasses import FrozenInstanceError
+from decimal import Decimal
 from unittest import mock
 
 from ost_visualizer.domain.entities.condition import Condition
@@ -308,7 +310,6 @@ class ElevationCalloutQuantityFailureTests(unittest.TestCase):
         self.assertEqual(quantity.call_args.args[2], [])
 
     def test_ring_coordinates_are_coerced_to_float_characterisation(self):
-        from decimal import Decimal
 
         result = resolve_elevation_callout(
             _elevation_support__area_condition(
@@ -331,7 +332,6 @@ class ElevationCalloutQuantityFailureTests(unittest.TestCase):
 
 class ElevationCalloutValueTests(unittest.TestCase):
     def test_settings_and_callouts_are_immutable_values(self):
-        from dataclasses import FrozenInstanceError
 
         settings = ElevationCalloutSettings()
         with self.assertRaises(FrozenInstanceError):

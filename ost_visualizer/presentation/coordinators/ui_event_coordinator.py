@@ -5177,10 +5177,11 @@ class UIEventCoordinator:
                 self.ensure_select_mode()
             self._toolbar.refresh()
             return
-        if self.conditions_sidebar:
-            selected = self.conditions_sidebar.get_selected_condition_uids()
-        else:
-            selected = [condition_uid]
+        selected = (
+            self.conditions_sidebar.get_selected_condition_uids()
+            if self.conditions_sidebar
+            else [condition_uid]
+        )
         self.ui_state_manager.set_highlighted_conditions(set(selected))
         if not self._is_takeoff_2d_view_active() or not self._is_condition_placeable(
             condition_uid

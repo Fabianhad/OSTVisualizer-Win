@@ -33,7 +33,8 @@ class _Connections:
 
     @contextmanager
     def connection(self, _path, *, autocommit):
-        assert not autocommit
+        if autocommit:
+            raise AssertionError
         yield _TransactionConnection(self.connection_ref)
 
     def use_committed_writer_for_reads(self, path):

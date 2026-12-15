@@ -1,7 +1,6 @@
 import contextlib
 import logging
-from collections.abc import Callable
-from typing import ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from PySide6 import QtCore, QtWidgets
 
@@ -14,8 +13,15 @@ from ...domain.entities.workspace_state import (
     ProjectTreeSelectionState,
     WorkspaceState,
 )
-from ..interfaces.i_workspace_shell import IWorkspaceShell
 from ..utils.qt_state import decode_byte_array, encode_byte_array
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ..interfaces.i_workspace_shell import IWorkspaceShell
+
+_POPUP_SIZE_DIMENSIONS = 2
+_SPLITTER_PANE_COUNT = 2
 
 
 class WorkspaceStateCoordinator(QtCore.QObject):
@@ -711,7 +717,9 @@ class WorkspaceStateCoordinator(QtCore.QObject):
             self.workspace_state_model.update_state(current_state)
             self._state = current_state
         except Exception as exc:
-            self.logger.exception("Failed to persist workspace state: %s", exc)
+            self.logger.error(
+                "Failed to persist workspace state: %s", exc, exc_info=True
+            )
 
     def _capture_current_state(self) -> WorkspaceState:
         previous = self._state
@@ -857,12 +865,12 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         merged = {
             str(key): list(value)
             for key, value in (previous or {}).items()
-            if key in self._DROPDOWN_POPUP_KEYS and len(value) >= 2
+            if key in self._DROPDOWN_POPUP_KEYS and len(value) >= _POPUP_SIZE_DIMENSIONS
         }
         for key, value in (current or {}).items():
             if (
                 key in self._DROPDOWN_POPUP_KEYS
-                and len(value) >= 2
+                and len(value) >= _POPUP_SIZE_DIMENSIONS
                 and value[0] > 0
                 and value[1] > 0
             ):
@@ -874,7 +882,7 @@ class WorkspaceStateCoordinator(QtCore.QObject):
     ) -> list[int]:
         sizes = [max(0, int(size)) for size in current_sizes]
         previous = [max(0, int(size)) for size in previous_sizes]
-        if len(previous) < 2 or previous[0] <= 0 or previous[1] <= 0:
+        if len(previous) < _SPLITTER_PANE_COUNT or previous[0] <= 0 or previous[1] <= 0:
             return sizes
         if (
             not self._shell.is_conditions_sidebar_visible()
@@ -888,7 +896,7 @@ class WorkspaceStateCoordinator(QtCore.QObject):
     ) -> list[int]:
         sizes = [max(0, int(size)) for size in current_sizes]
         previous = [max(0, int(size)) for size in previous_sizes]
-        if len(previous) < 2 or previous[0] <= 0 or previous[1] <= 0:
+        if len(previous) < _SPLITTER_PANE_COUNT or previous[0] <= 0 or previous[1] <= 0:
             return sizes
         if not self._shell.is_pan_sidebar_visible():
             return previous[:2]
@@ -899,7 +907,7 @@ class WorkspaceStateCoordinator(QtCore.QObject):
     ) -> list[int]:
         sizes = [max(0, int(size)) for size in current_sizes]
         previous = [max(0, int(size)) for size in previous_sizes]
-        if len(previous) < 2:
+        if len(previous) < _SPLITTER_PANE_COUNT:
             return sizes
         if (
             not self._shell.is_conditions_sidebar_visible()

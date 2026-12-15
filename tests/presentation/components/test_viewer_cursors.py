@@ -10,6 +10,8 @@ from ost_visualizer.presentation.components.viewer_cursors import (
     recolor_pixmap,
 )
 
+_OPAQUE_ALPHA = 255
+
 
 def _app():
     app = QtWidgets.QApplication.instance()
@@ -112,7 +114,7 @@ class ImageTintTests(unittest.TestCase):
                         for x in range(image.width())
                         for y in range(image.height())
                     )
-                    if c.alpha() == 255
+                    if c.alpha() == _OPAQUE_ALPHA
                 }
                 self.assertIn((255, 255, 255), colors)
                 self.assertIn((0, 0, 0), colors)

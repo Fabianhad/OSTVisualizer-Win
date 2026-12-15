@@ -6,7 +6,19 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+from PySide6.QtGui import QColor, QImage
+
 from tools import tower_crane_kit as kit
+
+_X_CAP_NORMAL_MAX = 0.5
+_CLIPPED_MATERIAL = 3
+_RAIL_RUNG_DIVIDE = 1.5
+_NUDGED_BAY = 4
+_DRUM_MATERIAL = 4
+_ROPE_MATERIAL = 5
+_PLATE_MATERIAL = 7
+
 
 # One triangle, counter-clockwise seen from +Z, normal +Z.
 _POSITIONS = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
@@ -86,7 +98,7 @@ def _quad(x0, x1, y0=0.0, y1=1.0, z=0.0):
 def _box(low, high, *, without_x_caps=False):
     triangles = kit.box_triangles(low, high, 0)
     if without_x_caps:
-        triangles = [t for t in triangles if abs(t[0][1][0]) < 0.5]
+        triangles = [t for t in triangles if abs(t[0][1][0]) < _X_CAP_NORMAL_MAX]
     return triangles
 
 
@@ -211,8 +223,6 @@ class CollectionTests(unittest.TestCase):
         )
 
     def test_texels_sample_the_base_texture_at_each_triangle_centre(self):
-        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
-        from PySide6.QtGui import QColor, QImage
 
         image = QImage(2, 1, QImage.Format_RGB32)
         image.setPixelColor(0, 0, QColor(255, 0, 0))
@@ -299,7 +309,7 @@ class ClippingTests(unittest.TestCase):
         self.assertAlmostEqual(_area(clipped), 2.5)
         xs = [p[0] for p in _points(clipped)]
         self.assertEqual((min(xs), max(xs)), (1.0, 2.0))
-        self.assertTrue(all(t[3] == 3 for t in clipped))
+        self.assertTrue(all(t[3] == _CLIPPED_MATERIAL for t in clipped))
         for triangle in clipped:
             for _position, normal in triangle[:3]:
                 self.assertEqual(normal, UP)
@@ -339,9 +349,11 @@ class SplitTests(unittest.TestCase):
         slabs = kit.split_along(rail + rung, 0, [1.0, 2.0], 0.5)
         self.assertEqual(len(slabs), 3)
         for slab in slabs:
-            rail_part = [t for t in slab if t[0][0][1] < 1.5]
+            rail_part = [t for t in slab if t[0][0][1] < _RAIL_RUNG_DIVIDE]
             self.assertAlmostEqual(_area(rail_part), 1.0)
-        rung_slabs = [[t for t in slab if t[0][0][1] > 1.5] for slab in slabs]
+        rung_slabs = [
+            [t for t in slab if t[0][0][1] > _RAIL_RUNG_DIVIDE] for slab in slabs
+        ]
         self.assertEqual([len(part) for part in rung_slabs], [2, 0, 0])
         self.assertEqual(max(p[0] for p in _points(rung_slabs[0])), 1.1)
 
@@ -365,7 +377,7 @@ class PeriodicityTests(unittest.TestCase):
         for bay in range(6):
             offset = bay * 2.0
             x = 0.5 if bay % cycle == 0 else 1.5
-            x += nudge if bay == 4 else 0.0
+            x += nudge if bay == _NUDGED_BAY else 0.0
             bays.append(
                 [
                     _triangle(
@@ -464,7 +476,7 @@ class GeneratedShapeTests(unittest.TestCase):
             with self.subTest(axis=axis):
                 drum = kit.drum_triangles(axis, (1.0, 2.0), 0.1, -0.5, 0.5, 4, sides=12)
                 self.assertEqual(len(drum), 4 * 12)
-                self.assertTrue(all(t[3] == 4 for t in drum))
+                self.assertTrue(all(t[3] == _DRUM_MATERIAL for t in drum))
                 self.assertTrue(_outward(drum))
                 low, high = kit.bounds(drum)
                 self.assertAlmostEqual(low[axis], -0.5)
@@ -515,7 +527,7 @@ class RopeAndPlateTests(unittest.TestCase):
         )
         radius = max((p[0] ** 2 + p[2] ** 2) ** 0.5 for p in points)
         self.assertAlmostEqual(radius, kit.ROPE_RADIUS)
-        self.assertTrue(all(t[3] == 5 for t in rope))
+        self.assertTrue(all(t[3] == _ROPE_MATERIAL for t in rope))
         self.assertEqual(len(rope), 4 * kit.ROPE_SIDES)
 
     def test_a_dense_flat_node_becomes_a_thin_box(self):
@@ -530,7 +542,7 @@ class RopeAndPlateTests(unittest.TestCase):
             kit.PLATE_MIN_THICKNESS,
         )
         self.assertAlmostEqual(max(p[0] for p in points), 5.0)
-        self.assertTrue(all(t[3] == 7 for t in box))
+        self.assertTrue(all(t[3] == _PLATE_MATERIAL for t in box))
 
     def test_kits_are_named_after_their_model(self):
         self.assertEqual(

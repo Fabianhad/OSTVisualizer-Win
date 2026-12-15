@@ -20,6 +20,9 @@ from tests.sql_server.python.ostv_sql_admin.environment_support import (
     windows_safe_replace,
 )
 
+_FAILING_WRITE = 2
+
+
 KEY_A = "A" * 43 + "="
 KEY_B = "B" * 43 + "="
 KEY_C = "C" * 43 + "="
@@ -101,7 +104,7 @@ class SqlAdminHostStateTests(unittest.TestCase):
                 def fail_second(path: Path, secret: common.ConnectionSecret) -> None:
                     nonlocal writes
                     writes += 1
-                    if writes == 2:
+                    if writes == _FAILING_WRITE:
                         raise OSError("second endpoint write failed")
                     common.write_secret(path, secret)
 
@@ -153,7 +156,7 @@ class SqlAdminHostStateTests(unittest.TestCase):
             def fail_second(path: Path, content: str) -> None:
                 nonlocal calls
                 calls += 1
-                if calls == 2:
+                if calls == _FAILING_WRITE:
                     raise OSError("second write failed")
                 original_write(path, content)
 
@@ -719,7 +722,7 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
 
         def fail_second(path, content):
             calls.append(path.name)
-            if len(calls) == 2:
+            if len(calls) == _FAILING_WRITE:
                 path.write_text("partial client configuration", encoding="utf-8")
                 raise OSError("second write failed")
             original_write(path, content)
@@ -800,7 +803,7 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
 
         def fail_second(path, secret):
             writes.append(path.name)
-            if len(writes) == 2:
+            if len(writes) == _FAILING_WRITE:
                 raise OSError("second endpoint write failed")
             common.write_secret(path, secret)
 

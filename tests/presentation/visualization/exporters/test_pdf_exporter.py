@@ -116,6 +116,10 @@ from tests.integration.annotations.dimension_support import (
     _page_info as _dimension_support__page_info,
 )
 
+_SHORT_HOLE_POINT_COUNT = 3
+_FULL_CHANNEL = 255
+
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
@@ -2250,7 +2254,7 @@ class PdfExportQuantityDataTests(unittest.TestCase):
                 points = [
                     (position[i], position[i + 1]) for i in range(0, len(position), 2)
                 ]
-                return points[:2] if len(points) == 3 else points
+                return points[:2] if len(points) == _SHORT_HOLE_POINT_COUNT else points
 
         self.exporter._coord_system = ShortHoles()
         parent = Takeoff(uid="a", condition_uid="c", position=self.square(120.0))
@@ -3621,7 +3625,11 @@ class PdfPositionedOverlayPixelTests(unittest.TestCase):
         overlay.setPixelColor(1, 0, QColor(*_BLUE))
         image = self.render(overlay, overlay_rect=(0.0, 0.0, 64.0, 64.0))
         row = [_rgb(image, x, 100) for x in range(60, 160)]
-        blended = [(r, g, b) for r, g, b in row if 0 < r < 255 and 0 < b < 255]
+        blended = [
+            (r, g, b)
+            for r, g, b in row
+            if 0 < r < _FULL_CHANNEL and 0 < b < _FULL_CHANNEL
+        ]
         self.assertGreater(len(blended), 20)
         reds = [r for r, _g, _b in row]
         self.assertEqual(reds, sorted(reds, reverse=True))

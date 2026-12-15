@@ -9,6 +9,10 @@ from PySide6.QtWidgets import (
 )
 
 from ost_visualizer.domain.entities.annotation import BidAnnotation
+from ost_visualizer.presentation.utils.annotation_defaults import (
+    get_annotation_style_for_tool,
+    set_annotation_style_for_tool,
+)
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
     CLOUD_SCALLOP_SIZE_SCALE,
     _arc_to_bezier,
@@ -29,6 +33,9 @@ from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer
     format_dimension_distance,
     highlight_position_coordinates,
 )
+
+_SIDE_EPSILON = 1e-6
+_OUTLINE_EPSILON = 1e-9
 
 
 class BidDimensionAnnotationTests(unittest.TestCase):
@@ -68,10 +75,6 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         self.assertEqual(closed, segments)
 
     def test_renderer_uses_annotation_color_not_global_default_style(self):
-        from ost_visualizer.presentation.utils.annotation_defaults import (
-            get_annotation_style_for_tool,
-            set_annotation_style_for_tool,
-        )
 
         annotation = BidAnnotation(
             uid="a1",
@@ -88,9 +91,13 @@ class BidDimensionAnnotationTests(unittest.TestCase):
             color=previous_style.color,
             line_width=previous_style.line_width,
         )
+
+        def call_list(position):
+            return list(position)
+
         geometry = calculate_annotation_geometry(
             annotation,
-            lambda position: list(position),
+            call_list,
         )
         self.assertEqual(get_annotation_style_for_tool("rect").line_width, 9.0)
         self.assertEqual(geometry["color"], "#336699")
@@ -102,9 +109,13 @@ class BidDimensionAnnotationTests(unittest.TestCase):
             annotation_type="polygon",
             position=[0.0, 0.0, 10.0, 0.0, 5.0],
         )
+
+        def call_list(position):
+            return list(position)
+
         geometry = calculate_annotation_geometry(
             annotation,
-            lambda position: list(position),
+            call_list,
         )
         self.assertEqual(geometry["type"], "polygon")
         self.assertEqual(geometry["points"], [(0.0, 0.0), (10.0, 0.0)])
@@ -167,11 +178,11 @@ def _distance_to_polygon(point, polygon):
 
 def _perimeter_position(point, side):
     x, y = point
-    if abs(y) < 1e-6:
+    if abs(y) < _SIDE_EPSILON:
         return x
-    if abs(x - side) < 1e-6:
+    if abs(x - side) < _SIDE_EPSILON:
         return side + y
-    if abs(y - side) < 1e-6:
+    if abs(y - side) < _SIDE_EPSILON:
         return 3 * side - x
     return 4 * side - y
 
@@ -733,7 +744,7 @@ class CloudPathGeometryTests(unittest.TestCase):
         on_outline = [
             segment
             for segment in segments
-            if _distance_to_polygon(segment[3], triangle) < 1e-9
+            if _distance_to_polygon(segment[3], triangle) < _OUTLINE_EPSILON
         ]
         self.assertEqual(expected_samples, 6)
         self.assertEqual(len(on_outline), expected_samples)

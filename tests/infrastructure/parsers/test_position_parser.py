@@ -137,12 +137,12 @@ class FractionalInchesParsingTests(unittest.TestCase):
     def test_any_unicode_whitespace_separates_a_mixed_number_like_a_space(self):
         separators = {
             "space": " ",
-            "no-break space": " ",
-            "narrow no-break space": " ",
-            "thin space": " ",
+            "no-break space": "\u00a0",
+            "narrow no-break space": "\u202f",
+            "thin space": "\u2009",
             "ideographic space": "　",
             "tab": "\t",
-            "mixed": "   ",
+            "mixed": " \u00a0\u202f",
         }
         for label, separator in separators.items():
             with self.subTest(separator=label):
@@ -152,7 +152,7 @@ class FractionalInchesParsingTests(unittest.TestCase):
                 self.assertEqual(self.parse(f"-{separator}3{separator}1/2"), -3.5)
 
     def test_unicode_whitespace_does_not_make_a_malformed_fraction_readable(self):
-        for text in ("1 /2/3", "abc ", "1 1/0x", " "):
+        for text in ("1\u00a0/2/3", "abc\u00a0", "1\u00a01/0x", "\u00a0"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 self.parse(text)
 
@@ -163,7 +163,7 @@ class ZeroDenominatorElevationTests(unittest.TestCase):
         self.addCleanup(position_parser.clear_caches)
 
     def test_the_fraction_helper_refuses_a_zero_denominator_with_a_value_error(self):
-        for text in ("1/0", "-1/0", "3 1/0", "-3 1/0", "3 1/00", "0/0", "3 1/0"):
+        for text in ("1/0", "-1/0", "3 1/0", "-3 1/0", "3 1/00", "0/0", "3\u00a01/0"):
             with self.subTest(text=text):
                 with self.assertRaises(ValueError) as caught:
                     elevation_text._parse_fractional_inches_text(text)
@@ -198,8 +198,8 @@ class UnicodeWhitespaceInElevationNameTests(unittest.TestCase):
 
     def test_a_non_ascii_space_in_a_mixed_inch_value_reads_like_a_plain_space(self):
         for label, separator in (
-            ("nbsp", " "),
-            ("narrow nbsp", " "),
+            ("nbsp", "\u00a0"),
+            ("narrow nbsp", "\u202f"),
             ("tab", "\t"),
         ):
             with self.subTest(separator=label):
@@ -219,7 +219,7 @@ class UnicodeWhitespaceInElevationNameTests(unittest.TestCase):
 
     def test_a_non_ascii_space_does_not_change_the_converted_name(self):
         plain = convert_elevation_in_name('Wall @B 6 1/2"', True)
-        for separator in (" ", " "):
+        for separator in ("\u00a0", "\u202f"):
             with self.subTest(separator=repr(separator)):
                 self.assertEqual(
                     convert_elevation_in_name(f'Wall @B 6{separator}1/2"', True), plain
@@ -377,7 +377,7 @@ class MixedUnitAndCacheTests(unittest.TestCase):
     ):
         # The prefix-matching validity gate accepts these (a quote or an m starts a valid
         # elevation), so only the unit check rejects them.
-        for tail in ("5'cm", "5′cm", "5'm", '6"m', "5m'", "3 meters'"):
+        for tail in ("5'cm", "5\u2032cm", "5'm", '6"m', "5m'", "3 meters'"):
             with self.subTest(tail=tail):
                 self.assertTrue(elevation_text.is_elevation_text(tail))
                 self.assertEqual(
@@ -795,7 +795,7 @@ class DetachedMinusTests(unittest.TestCase):
             ("- 5'-6\"", -66.0),
             ("- 5' - 6\"", -66.0),
             ("- 0' 6\"", -6.0),
-            ('- 5′ 6"', -66.0),
+            ('- 5\u2032 6"', -66.0),
             ("- 5'x", -60.0),
             ("- 4' 2\"", -50.0),
         )

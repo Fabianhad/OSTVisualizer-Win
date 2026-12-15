@@ -1,4 +1,5 @@
 import math
+from dataclasses import dataclass
 
 from ...shared.texts import (
     UOM_SERVICE_LABEL_AREA,
@@ -32,6 +33,30 @@ from ...shared.texts import (
 )
 from ..entities.condition import Condition
 from .dimension_format_service import MM_PER_INCH
+
+CALC_SEGMENT_COUNT = 2
+CALC_LINEAR_SINGLE_SIDE = 3
+CALC_LINEAR_SINGLE_END = 7
+CALC_LINEAR_ALL_SIDES_DUCT = 9
+CALC_AREA_MINUS_ATTACHMENTS = 12
+CALC_COUNT_PERIMETER = 13
+CALC_PERIMETER_WITHOUT_BACKOUTS = 14
+CALC_GRID_LENGTH_VISIBLE = 16
+CALC_TILE_COUNT_AVERAGE = 17
+CALC_TILE_COUNT_VISIBLE = 18
+CALC_AREA_COUNTS = 19
+CALC_VOLUME_MINUS_ATTACHMENTS = 22
+CALC_PERIMETER_PLUS_ATTACHMENTS = 33
+CALC_AREA_IGNORE_BACKOUTS = 34
+CALC_VOLUME_IGNORE_BACKOUTS = 35
+_MIN_POLYGON_VERTICES = 3
+_MIN_PERIMETER_VERTICES = 2
+_CURVED_POSITION_WITH_OFFSET_LENGTH = 7
+_PARALLEL_SLOPE_EPSILON = 1e-10
+_ARC_RADIUS_TOLERANCE = 0.1
+_MIN_LINEAR_POSITION_LENGTH = 4
+_CURVED_POSITION_LENGTH = 6
+
 
 UOM_EACH = 0
 UOM_INCHES = 1
@@ -258,7 +283,7 @@ def vertices_from_position(position: list[float]) -> list[tuple[float, float]]:
 
 def calculate_polygon_area(vertices: list[tuple[float, float]]) -> float:
     n = len(vertices)
-    if n < 3:
+    if n < _MIN_POLYGON_VERTICES:
         return 0.0
     area = 0.0
     origin_x, origin_y = vertices[0]
@@ -360,37 +385,34 @@ def convert_and_round_quantity(
     return value
 
 
+_COUNT_CALCULATIONS = {
+    CALC_COUNT_PERIMETER: lambda width, height, depth: 2.0 * (width + depth),
+    CALC_COUNT: lambda width, height, depth: 1.0,
+    CALC_HEIGHT_OR_LENGTH: lambda width, height, depth: height,
+    CALC_TOP_BOTTOM: lambda width, height, depth: width * depth,
+    CALC_TOP_AND_BOTTOM: lambda width, height, depth: 2.0 * width * depth,
+    CALC_VOLUME: lambda width, height, depth: width * depth * height,
+    CALC_WIDTH_SIDE: lambda width, height, depth: width * height,
+    CALC_BOTH_WIDTH_SIDES: lambda width, height, depth: 2.0 * width * height,
+    CALC_DEPTH_SIDE: lambda width, height, depth: depth * height,
+    CALC_BOTH_DEPTH_SIDES: lambda width, height, depth: 2.0 * depth * height,
+    CALC_ALL_SIDES: lambda width, height, depth: (
+        2.0 * (width * height + depth * height)
+    ),
+    CALC_ALL_SIDES_PLUS_TB: lambda width, height, depth: (
+        2.0 * (width * height + depth * height + width * depth)
+    ),
+}
+
+
 def _calc_raw_for_count(
     calc_type: int,
     width: float,
     height: float,
     depth: float,
 ) -> float:
-    if calc_type == 13:
-        return 2.0 * (width + depth)
-    if calc_type == CALC_COUNT:
-        return 1.0
-    if calc_type == CALC_HEIGHT_OR_LENGTH:
-        return height
-    if calc_type == CALC_TOP_BOTTOM:
-        return width * depth
-    if calc_type == CALC_TOP_AND_BOTTOM:
-        return 2.0 * width * depth
-    if calc_type == CALC_VOLUME:
-        return width * depth * height
-    if calc_type == CALC_WIDTH_SIDE:
-        return width * height
-    if calc_type == CALC_BOTH_WIDTH_SIDES:
-        return 2.0 * width * height
-    if calc_type == CALC_DEPTH_SIDE:
-        return depth * height
-    if calc_type == CALC_BOTH_DEPTH_SIDES:
-        return 2.0 * depth * height
-    if calc_type == CALC_ALL_SIDES:
-        return 2.0 * (width * height + depth * height)
-    if calc_type == CALC_ALL_SIDES_PLUS_TB:
-        return 2.0 * (width * height + depth * height + width * depth)
-    return 0.0
+    calculation = _COUNT_CALCULATIONS.get(calc_type)
+    return 0.0 if calculation is None else calculation(width, height, depth)
 
 
 def _perp_slope(dx: float, dy: float) -> float:
@@ -425,7 +447,7 @@ def _quadratic_curve_points(
 
 def _process_curved_position(position: list[float]) -> tuple[float, ...]:
     x1, y1, x2, y2, cx, cy = position[:6]
-    if len(position) >= 7:
+    if len(position) >= _CURVED_POSITION_WITH_OFFSET_LENGTH:
         offset = -position[6]
         mid_x = (x1 + x2) * 0.5
         mid_y = (y1 + y2) * 0.5
@@ -511,7 +533,7 @@ def _advanced_curve_points(
         center_x = mid2_x
         center_y = mid1_y + slope1 * (mid2_x - mid1_x)
         found = True
-    elif abs(slope1 - slope2) > 1e-10:
+    elif abs(slope1 - slope2) > _PARALLEL_SLOPE_EPSILON:
         center_x = (mid2_y - mid1_y + slope1 * mid1_x - slope2 * mid2_x) / (
             slope1 - slope2
         )
@@ -521,16 +543,20 @@ def _advanced_curve_points(
         radius1 = math.hypot(center_x - x1, center_y - y1)
         radius2 = math.hypot(center_x - x2, center_y - y2)
         radius_c = math.hypot(center_x - cx, center_y - cy)
-        if abs(radius1 - radius2) < 0.1 and abs(radius1 - radius_c) < 0.1:
+        if (
+            abs(radius1 - radius2) < _ARC_RADIUS_TOLERANCE
+            and abs(radius1 - radius_c) < _ARC_RADIUS_TOLERANCE
+        ):
             start_angle = math.atan2(y1 - center_y, x1 - center_x)
             end_angle = math.atan2(y2 - center_y, x2 - center_x)
             control_angle = math.atan2(cy - center_y, cx - center_x)
             ccw_to_end = (end_angle - start_angle) % (2.0 * math.pi)
             ccw_to_control = (control_angle - start_angle) % (2.0 * math.pi)
-            if ccw_to_control <= ccw_to_end:
-                angle_diff = ccw_to_end
-            else:
-                angle_diff = ccw_to_end - 2.0 * math.pi
+            angle_diff = (
+                ccw_to_end
+                if ccw_to_control <= ccw_to_end
+                else ccw_to_end - 2.0 * math.pi
+            )
             return [
                 (
                     center_x
@@ -561,9 +587,9 @@ def _calc_curved_linear_length(position: list[float]) -> float:
 
 
 def _calc_linear_length(position: list[float], curve: int = -1) -> float:
-    if len(position) < 4:
+    if len(position) < _MIN_LINEAR_POSITION_LENGTH:
         return 0.0
-    if curve >= 0 and len(position) >= 6:
+    if curve >= 0 and len(position) >= _CURVED_POSITION_LENGTH:
         return _calc_curved_linear_length(position)
     total_length = 0.0
     segment_stride = 7
@@ -578,40 +604,45 @@ def _calc_linear_length(position: list[float], curve: int = -1) -> float:
     return total_length
 
 
+_LINEAR_CALCULATIONS = {
+    CALC_LINEAR_LENGTH: lambda height, thickness, length_inches: length_inches,
+    CALC_SEGMENT_COUNT: lambda height, thickness, length_inches: 1.0,
+    CALC_LINEAR_SINGLE_SIDE: lambda height, thickness, length_inches: (
+        length_inches * height
+    ),
+    CALC_LINEAR_BOTH_SIDES: lambda height, thickness, length_inches: (
+        2.0 * length_inches * height
+    ),
+    CALC_TOP_BOTTOM: lambda height, thickness, length_inches: length_inches * thickness,
+    CALC_TOP_AND_BOTTOM: lambda height, thickness, length_inches: (
+        2.0 * length_inches * thickness
+    ),
+    CALC_LINEAR_SINGLE_END: lambda height, thickness, length_inches: thickness * height,
+    CALC_LINEAR_BOTH_ENDS: lambda height, thickness, length_inches: (
+        2.0 * thickness * height
+    ),
+    CALC_LINEAR_ALL_SIDES_DUCT: lambda height, thickness, length_inches: (
+        2.0 * length_inches * (height + thickness)
+    ),
+    CALC_VOLUME: lambda height, thickness, length_inches: (
+        length_inches * height * thickness
+    ),
+}
+
+
 def _calc_raw_for_linear(
     calc_type: int,
     height: float,
     thickness: float,
     length_inches: float,
 ) -> float:
-    if calc_type == 0:
-        return 0.0
-    if calc_type == CALC_LINEAR_LENGTH:
-        return length_inches
-    if calc_type == 2:
-        return 1.0
-    if calc_type == 3:
-        return length_inches * height
-    if calc_type == CALC_LINEAR_BOTH_SIDES:
-        return 2.0 * length_inches * height
-    if calc_type == 5:
-        return length_inches * thickness
-    if calc_type == 6:
-        return 2.0 * length_inches * thickness
-    if calc_type == 7:
-        return thickness * height
-    if calc_type == CALC_LINEAR_BOTH_ENDS:
-        return 2.0 * thickness * height
-    if calc_type == 9:
-        return 2.0 * length_inches * (height + thickness)
-    if calc_type == 20:
-        return length_inches * height * thickness
-    return 0.0
+    calculation = _LINEAR_CALCULATIONS.get(calc_type)
+    return 0.0 if calculation is None else calculation(height, thickness, length_inches)
 
 
 def _calc_polygon_area_sq_inches(position: list[float]) -> float:
     vertices = vertices_from_position(position)
-    if len(vertices) < 3:
+    if len(vertices) < _MIN_POLYGON_VERTICES:
         return 0.0
     return calculate_polygon_area(vertices)
 
@@ -619,7 +650,7 @@ def _calc_polygon_area_sq_inches(position: list[float]) -> float:
 def _calc_polygon_perimeter(position: list[float]) -> float:
     vertices = vertices_from_position(position)
     n = len(vertices)
-    if n < 2:
+    if n < _MIN_PERIMETER_VERTICES:
         return 0.0
     perimeter = 0.0
     for i in range(n):
@@ -639,65 +670,91 @@ def calculate_bounding_box_inches(position: list[float]) -> tuple[float, float]:
     return (max(xs) - min(xs), max(ys) - min(ys))
 
 
-def _calc_raw_for_area(
-    calc_type: int,
-    thickness: float,
-    polygon_area: float,
-    hole_area: float,
-    polygon_perimeter: float,
-    hole_perimeter: float,
-    attachment_footprint: float,
-    attachment_perimeter: float,
-    grid_size1: float = 0.0,
-    grid_size2: float = 0.0,
-    gap: float = 0.0,
-    bbox_w: float = 0.0,
-    bbox_h: float = 0.0,
-) -> float:
-    net_area = polygon_area - hole_area
+@dataclass(frozen=True)
+class _AreaMeasures:
+    thickness: float
+    polygon_area: float
+    hole_area: float
+    polygon_perimeter: float
+    hole_perimeter: float
+    attachment_footprint: float
+    attachment_perimeter: float
+    grid_size1: float = 0.0
+    grid_size2: float = 0.0
+    gap: float = 0.0
+    bbox_w: float = 0.0
+    bbox_h: float = 0.0
+
+    @property
+    def net_area(self) -> float:
+        return self.polygon_area - self.hole_area
+
+
+def _grid_units(m: _AreaMeasures) -> tuple[float, float] | None:
+    unit1 = m.grid_size1 + m.gap
+    unit2 = m.grid_size2 + m.gap
+    if unit1 <= 0 or unit2 <= 0:
+        return None
+    return unit1, unit2
+
+
+def _grid_length_visible(m: _AreaMeasures) -> float:
+    units = _grid_units(m)
+    if units is None:
+        return 0.0
+    unit1, unit2 = units
+    return (
+        math.ceil(m.bbox_w / unit1) * m.bbox_h + math.ceil(m.bbox_h / unit2) * m.bbox_w
+    )
+
+
+def _tile_count_average(m: _AreaMeasures) -> float:
+    units = _grid_units(m)
+    if units is None:
+        return 0.0
+    unit1, unit2 = units
+    return m.net_area / (unit1 * unit2)
+
+
+def _tile_count_visible(m: _AreaMeasures) -> float:
+    units = _grid_units(m)
+    if units is None:
+        return 0.0
+    unit1, unit2 = units
+    return math.floor(m.bbox_w / unit1) * math.floor(m.bbox_h / unit2)
+
+
+def _one(_m: _AreaMeasures) -> float:
+    return 1.0
+
+
+_AREA_CALCULATIONS = {
+    CALC_AREA: lambda m: m.net_area,
+    CALC_AREA_MINUS_ATTACHMENTS: lambda m: m.net_area - m.attachment_footprint,
+    CALC_PERIMETER_WITHOUT_BACKOUTS: lambda m: m.polygon_perimeter,
+    CALC_AREA_PERIMETER: lambda m: m.polygon_perimeter + m.hole_perimeter,
+    CALC_GRID_LENGTH_VISIBLE: _grid_length_visible,
+    CALC_TILE_COUNT_AVERAGE: _tile_count_average,
+    CALC_TILE_COUNT_VISIBLE: _tile_count_visible,
+    CALC_AREA_COUNTS: _one,
+    CALC_AREA_VOLUME: lambda m: m.net_area * m.thickness,
+    CALC_VOLUME_MINUS_ATTACHMENTS: lambda m: (
+        (m.net_area - m.attachment_footprint) * m.thickness
+    ),
+    CALC_COUNT: _one,
+    CALC_PERIMETER_PLUS_ATTACHMENTS: lambda m: (
+        m.polygon_perimeter + m.hole_perimeter + m.attachment_perimeter
+    ),
+    CALC_AREA_IGNORE_BACKOUTS: lambda m: m.polygon_area,
+    CALC_VOLUME_IGNORE_BACKOUTS: lambda m: m.polygon_area * m.thickness,
+}
+
+
+def _calc_raw_for_area(calc_type: int, measures: _AreaMeasures) -> float:
     if calc_type == 0:
         return 0.0
-    if calc_type == CALC_AREA:
-        return net_area
-    if calc_type == 12:
-        return net_area - attachment_footprint
-    if calc_type == 14:
-        return polygon_perimeter
-    if calc_type == CALC_AREA_PERIMETER:
-        return polygon_perimeter + hole_perimeter
-    if calc_type == 16:
-        unit1 = grid_size1 + gap
-        unit2 = grid_size2 + gap
-        if unit1 <= 0 or unit2 <= 0:
-            return 0.0
-        return math.ceil(bbox_w / unit1) * bbox_h + math.ceil(bbox_h / unit2) * bbox_w
-    if calc_type == 17:
-        unit1 = grid_size1 + gap
-        unit2 = grid_size2 + gap
-        if unit1 <= 0 or unit2 <= 0:
-            return 0.0
-        return net_area / (unit1 * unit2)
-    if calc_type == 18:
-        unit1 = grid_size1 + gap
-        unit2 = grid_size2 + gap
-        if unit1 <= 0 or unit2 <= 0:
-            return 0.0
-        return math.floor(bbox_w / unit1) * math.floor(bbox_h / unit2)
-    if calc_type == 19:
-        return 1.0
-    if calc_type == CALC_AREA_VOLUME:
-        return net_area * thickness
-    if calc_type == 22:
-        return (net_area - attachment_footprint) * thickness
-    if calc_type == 23:
-        return 1.0
-    if calc_type == 33:
-        return polygon_perimeter + hole_perimeter + attachment_perimeter
-    if calc_type == 34:
-        return polygon_area
-    if calc_type == 35:
-        return polygon_area * thickness
-    return 0.0
+    calculation = _AREA_CALCULATIONS.get(calc_type)
+    return 0.0 if calculation is None else calculation(measures)
 
 
 def _calc_slope_factor(rise: float, run: float, use_absolute: bool = False) -> float:
@@ -781,18 +838,20 @@ def calculate_condition_quantities(
         else:
             raw = _calc_raw_for_area(
                 calc_type,
-                thickness,
-                polygon_area,
-                hole_area,
-                polygon_perimeter,
-                hole_perim,
-                attachment_footprint,
-                attachment_perimeter,
-                grid_size1,
-                grid_size2,
-                gap,
-                bbox_w,
-                bbox_h,
+                _AreaMeasures(
+                    thickness=thickness,
+                    polygon_area=polygon_area,
+                    hole_area=hole_area,
+                    polygon_perimeter=polygon_perimeter,
+                    hole_perimeter=hole_perim,
+                    attachment_footprint=attachment_footprint,
+                    attachment_perimeter=attachment_perimeter,
+                    grid_size1=grid_size1,
+                    grid_size2=grid_size2,
+                    gap=gap,
+                    bbox_w=bbox_w,
+                    bbox_h=bbox_h,
+                ),
             )
         results.append(
             convert_and_round_quantity(

@@ -1,19 +1,31 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
-from ....application.interfaces.i_color_service import IColorService
-from ....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
-from ....application.interfaces.i_takeoff_domain_service import ITakeoffDomainService
-from ....domain.dtos.mesh_metadata_dto import MeshMetadata
-from ....domain.dtos.tower_crane_placement_dto import TowerCranePlacement
-from ....domain.entities.condition import Condition
 from ....domain.entities.config import Config
-from ....domain.entities.takeoff import Takeoff
 from ..core.boolean_operations import apply_boolean_operations
-from ..core.mesh_generator import MeshData
 from .mesh_factory import MeshFactory
 from .tower_crane import tower_crane_placement
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from ....application.interfaces.i_color_service import IColorService
+    from ....application.interfaces.i_coordinate_transformer import (
+        ICoordinateTransformer,
+    )
+    from ....application.interfaces.i_takeoff_domain_service import (
+        ITakeoffDomainService,
+    )
+    from ....domain.dtos.mesh_metadata_dto import MeshMetadata
+    from ....domain.dtos.tower_crane_placement_dto import TowerCranePlacement
+    from ....domain.entities.condition import Condition
+    from ....domain.entities.takeoff import Takeoff
+    from ..core.mesh_generator import MeshData
+
+_MIN_POLYGON_COORDINATES = 6
+_MIN_POLYGON_VERTICES = 3
+
 
 Bounds = tuple[float, float, float, float, float, float]
 
@@ -47,14 +59,14 @@ def get_holes_for_takeoff(
     holes = []
     for child_takeoff in child_takeoffs:
         child_position = child_takeoff.position
-        if len(child_position) < 6:
+        if len(child_position) < _MIN_POLYGON_COORDINATES:
             continue
         hole_vertices = [
             (child_position[i], child_position[i + 1])
             for i in range(0, len(child_position), 2)
             if i + 1 < len(child_position)
         ]
-        if len(hole_vertices) >= 3:
+        if len(hole_vertices) >= _MIN_POLYGON_VERTICES:
             holes.append(hole_vertices)
     return holes or None
 

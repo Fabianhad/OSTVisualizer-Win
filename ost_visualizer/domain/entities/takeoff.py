@@ -5,6 +5,9 @@ from dataclasses import dataclass, field, fields
 from .area import UNASSIGNED_AREA_UID
 from .condition import Condition
 
+_MIN_POSITION_COORDINATES = 4
+
+
 _ROOT_TAKEOFF_PARENT_UIDS = frozenset({"", "0"})
 
 
@@ -139,4 +142,4 @@ class Takeoff:
 
     @property
     def has_valid_position(self) -> bool:
-        return len(self.position) >= 4
+        return len(self.position) >= _MIN_POSITION_COORDINATES

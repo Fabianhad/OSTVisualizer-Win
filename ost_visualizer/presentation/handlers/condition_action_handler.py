@@ -274,6 +274,13 @@ class ConditionActionHandler:
 
     def _layer_dialog_callbacks(self, bid_ref, write_service) -> dict:
         uses_sql_queue = self._uses_sql_queue(bid_ref)
+
+        def update_layer_visibility_deferred(layer_uid, show):
+            return self._coordinator.update_layer_visibility_deferred(layer_uid, show)
+
+        def update_all_layers_visibility_deferred(show):
+            return self._coordinator.update_all_layers_visibility_deferred(show)
+
         callbacks = {
             "layer_reload_fn": (
                 self._project_data.get_bid_layer_snapshot
@@ -297,12 +304,8 @@ class ConditionActionHandler:
             "layer_delete_many_fn": lambda layer_uids: write_service.delete_layers(
                 bid_ref.file_path, layer_uids
             ),
-            "layer_update_show_fn": lambda layer_uid, show: (
-                self._coordinator.update_layer_visibility_deferred(layer_uid, show)
-            ),
-            "layer_update_all_show_fn": lambda show: (
-                self._coordinator.update_all_layers_visibility_deferred(show)
-            ),
+            "layer_update_show_fn": update_layer_visibility_deferred,
+            "layer_update_all_show_fn": update_all_layers_visibility_deferred,
             "layer_update_name_fn": lambda layer_uid, name: (
                 write_service.update_layer_name_result(
                     bid_ref.file_path, layer_uid, name

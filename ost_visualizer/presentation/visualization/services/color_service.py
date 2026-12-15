@@ -1,15 +1,21 @@
 from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING
 
 from ....application.dtos.color_dtos import ColorMappingResult, ColorWithOpacity
 from ....application.interfaces.i_color_service import ColorRGBA
 from ....domain.entities import pattern as pt
-from ....domain.entities.condition import Condition
 from ....domain.entities.config import Config
+
+if TYPE_CHECKING:
+    from ....domain.entities.condition import Condition
+
+_HEX_RGB_LENGTH = 6
+_RGB_COMPONENT_COUNT = 3
 
 
 def parse_hex_color(color: str) -> tuple[float, float, float]:
     hex_value = color.lstrip("#")
-    if len(hex_value) != 6:
+    if len(hex_value) != _HEX_RGB_LENGTH:
         return 0.5, 0.5, 0.5
     r = int(hex_value[0:2], 16) / 255.0
     g = int(hex_value[2:4], 16) / 255.0
@@ -20,7 +26,7 @@ def parse_hex_color(color: str) -> tuple[float, float, float]:
 def _parse_rgba_string(color: str) -> ColorRGBA:
     values = color[color.index("(") + 1 : color.rindex(")")].split(",")
     r, g, b = (float(values[i].strip()) for i in range(3))
-    a = float(values[3].strip()) if len(values) > 3 else 1.0
+    a = float(values[3].strip()) if len(values) > _RGB_COMPONENT_COUNT else 1.0
     if max(r, g, b) > 1.0:
         r /= 255.0
         g /= 255.0
@@ -150,11 +156,11 @@ class ColorService:
             color_value = color_entry.get("color", "#808080")
             opacity = color_entry.get("opacity", 1.0)
         elif isinstance(color_entry, (list, tuple)):
-            if len(color_entry) >= 3 and all(
+            if len(color_entry) >= _RGB_COMPONENT_COUNT and all(
                 isinstance(component, (int, float)) for component in color_entry[:3]
             ):
                 color_value = color_entry[:3]
-                if len(color_entry) > 3:
+                if len(color_entry) > _RGB_COMPONENT_COUNT:
                     opacity = color_entry[3]
             elif color_entry:
                 color_value = color_entry[0]
@@ -169,7 +175,10 @@ class ColorService:
                 r, g, b, a = _parse_rgba_string(color_value)
                 return r, g, b, max(0.0, min(1.0, opacity_float * a))
             r, g, b = parse_hex_color(color_value)
-        elif isinstance(color_value, (list, tuple)) and len(color_value) >= 3:
+        elif (
+            isinstance(color_value, (list, tuple))
+            and len(color_value) >= _RGB_COMPONENT_COUNT
+        ):
             r = float(color_value[0])
             g = float(color_value[1])
             b = float(color_value[2])
@@ -193,7 +202,7 @@ class ColorService:
             color = str(color_entry.get("color", color))
             opacity = color_entry.get("opacity", opacity)
         elif isinstance(color_entry, (tuple, list)):
-            if len(color_entry) >= 3 and all(
+            if len(color_entry) >= _RGB_COMPONENT_COUNT and all(
                 isinstance(component, (int, float)) for component in color_entry[:3]
             ):
                 r, g, b, opacity = self.convert_to_rgba(color_entry)

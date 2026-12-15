@@ -16,11 +16,23 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     DatabaseMutationResult,
     ExpectedResourceVersion,
     MutationOutcomeStatus,
+    PlanItemsPastePayload,
     ResourceRef,
 )
+from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ost_visualizer.application.services.active_bid_write_guard import (
     ActiveBidWriteGuard,
 )
+from ost_visualizer.application.services.base_write_service import (
+    DatabaseMutationWriteService,
+)
+from ost_visualizer.application.services.database_concurrency_token_service import (
+    DatabaseConcurrencyTokenService,
+)
+from ost_visualizer.application.services.database_session_registry import (
+    DatabaseSessionRegistry,
+)
+from ost_visualizer.application.services.local_draft_registry import LocalDraftRegistry
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
@@ -110,15 +122,13 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
         return self.conn.execute("SELECT * FROM BidTakeoffs ORDER BY UID").fetchall()
 
     def test_mdb_composite_restore_validates_external_parent_before_insert(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            PlanItemsPastePayload,
-        )
-        from ost_visualizer.application.dtos.insert_takeoff_spec_dto import (
-            InsertTakeoffSpec,
-        )
 
         self.conn.executescript(
-            "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER); INSERT INTO BidConditions VALUES (30,7); CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER); INSERT INTO BidPages VALUES (20,7); INSERT INTO Bids VALUES (8); INSERT INTO BidTakeoffs VALUES (90,8,20,30,1,NULL,'foreign');"
+            "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER); INSERT "
+            "INTO BidConditions VALUES (30,7); CREATE TABLE BidPages (UID "
+            "INTEGER, BidUID INTEGER); INSERT INTO BidPages VALUES (20,7); "
+            "INSERT INTO Bids VALUES (8); INSERT INTO BidTakeoffs VALUES "
+            "(90,8,20,30,1,NULL,'foreign');"
         )
         self.service._insert_takeoffs = SimpleNamespace(
             execute=self.ops.insert_takeoffs
@@ -363,19 +373,6 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_queued_resource_replacement_cannot_adopt_new_concurrency_version(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import ConcurrencyToken
-        from ost_visualizer.application.services.base_write_service import (
-            DatabaseMutationWriteService,
-        )
-        from ost_visualizer.application.services.database_concurrency_token_service import (
-            DatabaseConcurrencyTokenService,
-        )
-        from ost_visualizer.application.services.database_session_registry import (
-            DatabaseSessionRegistry,
-        )
-        from ost_visualizer.application.services.local_draft_registry import (
-            LocalDraftRegistry,
-        )
 
         queued = []
         self.service._sql_collaboration_provider = lambda: SimpleNamespace(
@@ -573,7 +570,8 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
 
     def test_later_condition_failure_rolls_back_earlier_group(self):
         self.conn.executescript(
-            "CREATE TABLE BidConditions (UID INTEGER PRIMARY KEY, BidUID INTEGER); INSERT INTO BidConditions VALUES (30,7),(31,7),(32,8);"
+            "CREATE TABLE BidConditions (UID INTEGER PRIMARY KEY, BidUID "
+            "INTEGER); INSERT INTO BidConditions VALUES (30,7),(31,7),(32,8);"
         )
         self.service._save_takeoffs_condition = SimpleNamespace(
             execute=self.ops.save_takeoffs_condition

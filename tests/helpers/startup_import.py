@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from typing import ClassVar
 
 from PySide6 import QtWidgets
+from PySide6.QtNetwork import QLocalSocket
 
 from ost_visualizer.application.dtos.file_import_args import (
     PROJECT_IMPORT_EXTENSION_OSP,
@@ -170,7 +171,6 @@ class FragmentedLocalSocket:
         return FakeSocketBytes(data)
 
     def state(self):
-        from PySide6.QtNetwork import QLocalSocket
 
         if self._connected:
             return QLocalSocket.LocalSocketState.ConnectedState

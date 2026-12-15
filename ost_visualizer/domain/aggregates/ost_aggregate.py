@@ -1,22 +1,24 @@
 import logging
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..entities.annotation import BidAnnotation
-from ..entities.area import BidArea
-from ..entities.bid import Bid
-from ..entities.cdn_type import CdnType
-from ..entities.condition import Condition
-from ..entities.condition_folder import BidConditionFolder
 from ..entities.hierarchy_data import HierarchyBidInfo, HierarchyData
 from ..entities.hierarchy_manager import HierarchyManager
-from ..entities.identity_refs import BidRef
-from ..entities.layer import BidLayer
 from ..entities.page import Page
-from ..entities.project import Project
 from ..entities.takeoff import Takeoff
 from ..services.file_manager_service import FileManager
 from ..services.page_selection_service import PageSelectionService
+
+if TYPE_CHECKING:
+    from ..entities.area import BidArea
+    from ..entities.bid import Bid
+    from ..entities.cdn_type import CdnType
+    from ..entities.condition import Condition
+    from ..entities.condition_folder import BidConditionFolder
+    from ..entities.identity_refs import BidRef
+    from ..entities.layer import BidLayer
+    from ..entities.project import Project
 
 
 class OstAggregate:

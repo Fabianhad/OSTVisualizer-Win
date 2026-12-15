@@ -1,9 +1,15 @@
 import math
 import unittest
 
-from ost_visualizer.domain.entities.annotation import BidAnnotation
+from ost_visualizer.domain.entities.annotation import (
+    BidAnnotation,
+    annotation_rotation_index,
+)
 from ost_visualizer.domain.services.page_scale_transform import (
     rescale_annotation_position_between_page_scales,
+)
+from ost_visualizer.presentation.utils.annotation_paste import (
+    translate_annotation_position,
 )
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
     calculate_dimension_geometry,
@@ -97,10 +103,6 @@ class AnnotationFamilyGeometryTests(
     _family_support_AnnotationFamilyGeometry, unittest.TestCase
 ):
     def test_copy_translation_and_scale_preserve_angles_and_dimensions(self):
-        from ost_visualizer.domain.entities.annotation import annotation_rotation_index
-        from ost_visualizer.presentation.utils.annotation_paste import (
-            translate_annotation_position,
-        )
 
         for kind, position in self.POSITIONS.items():
             with self.subTest(kind=kind):

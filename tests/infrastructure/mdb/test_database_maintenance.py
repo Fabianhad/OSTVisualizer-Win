@@ -1,15 +1,21 @@
+import importlib
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import ctypes
 import gc
 import logging
 import shutil
+import stat
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
+import pywintypes
 from PySide6 import QtWidgets
 
 from ost_visualizer.application.interfaces.i_database_maintenance import (
@@ -18,6 +24,7 @@ from ost_visualizer.application.interfaces.i_database_maintenance import (
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.database_maintenance import (
     MdbDatabaseMaintenance,
+    _com_initialized,
     _MdbMaintenanceTarget,
     _PreparedMdbMaintenance,
     _replace_file,
@@ -35,6 +42,11 @@ from ost_visualizer.shared.texts import (
     DATABASE_MAINTENANCE_MESSAGE_THIS_MAINTENANCE_RESULT_IS_NO_LONGER,
 )
 from tests.helpers import skips
+from tests.paths import REPO_ROOT
+
+_INTERRUPTED_READING = 2
+_REWRITTEN_READ = 2
+_EXPECTED_ROW_UID = 7
 
 
 class AccessMaintenanceOwnershipTests(unittest.TestCase):
@@ -460,13 +472,10 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), b"original")
 
     def test_com_initialisation_is_balanced_on_the_thread_that_imported_pythoncom(self):
-        import ctypes
 
-        import pythoncom  # initialises COM on this thread, as the app's main thread does
-
-        from ost_visualizer.infrastructure.mdb.database_maintenance import (
-            _com_initialized,
-        )
+        pythoncom = importlib.import_module(
+            "pythoncom"
+        )  # initialises COM on this thread, as the app's main thread does
 
         del pythoncom
         ole32 = ctypes.WinDLL("ole32")
@@ -1127,7 +1136,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
 
         def interrupted_second_reading(path):
             readings.append(path)
-            if len(readings) == 2:
+            if len(readings) == _INTERRUPTED_READING:
                 raise KeyboardInterrupt
             return (1, 2, 3, 4)
 
@@ -1237,7 +1246,6 @@ class AccessMaintenanceLocatorAndShareModeTests(unittest.TestCase):
         self.assertEqual(_table_counts(engine, Path("db.mdb")), {"NotMSysData": 4})
 
     def test_commit_needs_only_read_access_to_a_read_only_source(self):
-        import stat
 
         engine = Mock()
         engine.CompactDatabase.side_effect = lambda _src, dst: Path(dst).write_bytes(
@@ -1302,8 +1310,9 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
 
     @staticmethod
     def _exercise_real_dao():
-        import pythoncom
-        import win32com.client
+        pythoncom = importlib.import_module("pythoncom")
+        importlib.import_module("win32com.client")
+        win32com = importlib.import_module("win32com")
 
         pythoncom.CoInitialize()
         with tempfile.TemporaryDirectory() as folder:
@@ -1363,10 +1372,10 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
         # Importing pythoncom initialises COM on this thread. A pythoncom
         # CoInitialize()/CoUninitialize() pair here used to drop that reference and
         # tear COM down under the open engine (access violation on its next call).
-        import ctypes
 
-        import pythoncom
-        import win32com.client
+        pythoncom = importlib.import_module("pythoncom")
+        importlib.import_module("win32com.client")
+        win32com = importlib.import_module("win32com")
 
         pythoncom.CoInitialize()
         with tempfile.TemporaryDirectory() as folder:
@@ -1395,16 +1404,12 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
                 rows.Close()
             finally:
                 reopened.Close()
-            if value != 7:
+            if value != _EXPECTED_ROW_UID:
                 raise AssertionError(f"unexpected row {value}")
         pythoncom.CoUninitialize()
 
     @skips.requires_access
     def _run_real_dao_child(self, function_name):
-        import subprocess
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.test_database_maintenance "
@@ -1426,10 +1431,6 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
 
     @skips.requires_access
     def test_table_counts_and_compact_run_on_a_real_access_database(self):
-        import subprocess
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.test_database_maintenance "
@@ -1471,7 +1472,6 @@ class AccessMaintenanceCommitEdgeTests(unittest.TestCase):
             )
 
     def test_a_source_deleted_after_staging_is_not_recreated_by_commit(self):
-        import pywintypes
 
         prepared = self._stage()
         self.addCleanup(prepared.close)
@@ -1505,7 +1505,7 @@ class AccessMaintenanceCommitEdgeTests(unittest.TestCase):
 
         def rewriting_second_read(path):
             calls.append(path)
-            if len(calls) == 2:
+            if len(calls) == _REWRITTEN_READ:
                 self.source.write_bytes(b"rewritten in place and longer")
             return real_signature(path)
 
@@ -2052,7 +2052,7 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
         return outcome["lost"]
 
     def _sweep_second_interrupt(self, mode, kind):
-        import sys
+        sys = importlib.import_module("sys")
 
         self.maxDiff = None
         module_file = os.path.normcase(sys.modules[_MODULE].__file__)

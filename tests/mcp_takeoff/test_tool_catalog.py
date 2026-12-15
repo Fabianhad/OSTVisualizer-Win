@@ -13,6 +13,7 @@ from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     RENDER_MAX_DPI,
 )
 from ost_visualizer.mcp_takeoff.tool_catalog import TOOLS, tool_items
+from tools.console import echo
 
 FORBIDDEN_PARAMETER_FRAGMENTS = (
     "path",
@@ -405,7 +406,7 @@ def regenerate_golden():
         item["name"] for item in current if old_by_name.get(item["name"]) != item
     ]
     removed = sorted(set(old_by_name) - {item["name"] for item in current})
-    print(f"wrote {GOLDEN_PATH}; changed or new tools: {changed}; removed: {removed}")
+    echo(f"wrote {GOLDEN_PATH}; changed or new tools: {changed}; removed: {removed}")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,11 @@
 import json
 import struct
 
+_TRIANGLES_MODE = 4
+_MIN_UP_SPAN = 0.9
+_MAX_ACROSS_SPAN = 0.06
+
+
 _FORMATS = {5120: "b", 5121: "B", 5122: "h", 5123: "H", 5125: "I", 5126: "f"}
 _IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
@@ -49,7 +54,7 @@ def glb_triangles(data: bytes, node_name: str):
             continue
         m = node.get("matrix", _IDENTITY)
         for primitive in document["meshes"][node["mesh"]]["primitives"]:
-            if primitive.get("mode", 4) != 4:
+            if primitive.get("mode", 4) != _TRIANGLES_MODE:
                 continue
             accessor = document["accessors"][primitive["attributes"]["POSITION"]]
             view = document["bufferViews"][accessor["bufferView"]]
@@ -146,7 +151,11 @@ def brace_slopes(triangles, along=0, up=1, across=2):
     for piece in pieces(triangles):
         points = [p for t in piece for p in t]
         span = [max(p[k] for p in points) - min(p[k] for p in points) for k in range(3)]
-        if span[along] > 1.0 and span[up] > 0.9 and span[across] < 0.06:
+        if (
+            span[along] > 1.0
+            and span[up] > _MIN_UP_SPAN
+            and span[across] < _MAX_ACROSS_SPAN
+        ):
             ma = sum(p[along] for p in points) / len(points)
             mu = sum(p[up] for p in points) / len(points)
             covariance = sum((p[along] - ma) * (p[up] - mu) for p in points)

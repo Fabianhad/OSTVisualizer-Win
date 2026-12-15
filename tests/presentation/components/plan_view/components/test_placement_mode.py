@@ -1,5 +1,6 @@
 import math
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,6 +42,7 @@ from ost_visualizer.presentation.utils.annotation_defaults import (
     get_annotation_style_for_tool,
     set_annotation_style_for_tool,
 )
+from ost_visualizer.presentation.visualization.core.geometry import ost_linear_geom
 from tests.presentation.components.plan_view.components.interaction_support import (
     AnnotationPlacementHarness as _interaction_support_AnnotationPlacementHarness,
     AreaPlacementHarness as _interaction_support_AreaPlacementHarness,
@@ -72,6 +74,13 @@ from tests.presentation.components.plan_view.overlay_support import (
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )
+from tests.presentation.services.ai_takeoff_pdf_support import (
+    write_content_pdf,
+    write_takeoff_pdf,
+)
+
+_PARENT_SIZE = 10
+
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -774,7 +783,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(lock.exited, 2)
 
     def test_grid_fallback_still_rounds_when_snap_index_is_empty(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PlacementHarness()
         harness._current_page.image_path = None
@@ -785,7 +793,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(snap_kind, placement_mode.GRID)
 
     def test_snap_priority_uses_takeoffs_before_pdf_and_grid(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PlacementHarness()
         harness._query_takeoff_snap = lambda *_args: (
@@ -805,7 +812,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(snap_kind, placement_mode.ENDPOINT)
 
     def test_snap_priority_uses_pdf_before_grid_when_takeoff_misses(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PlacementHarness()
         harness._query_takeoff_snap = lambda *_args: None
@@ -823,7 +829,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(snap_kind, placement_mode.PERPENDICULAR)
 
     def test_disabling_snap_sources_returns_unsnapped_cursor_position(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PlacementHarness()
         harness._snap_to_takeoffs_enabled = False
@@ -836,7 +841,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(snap_kind, placement_mode.NONE)
 
     def test_zero_grid_threshold_disables_grid_snap(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PlacementHarness()
         harness._current_page.image_path = None
@@ -850,7 +854,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(snap_kind, placement_mode.NONE)
 
     def test_non_positive_snap_increment_disables_grid_snap(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PlacementHarness()
         harness._current_page.image_path = None
@@ -864,7 +867,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(snap_kind, placement_mode.NONE)
 
     def test_grid_snap_is_skipped_when_snapped_point_is_beyond_pixel_threshold(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PlacementHarness()
         harness._current_page.image_path = None
@@ -887,7 +889,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(snap_kind, placement_mode.GRID)
 
     def test_disabled_or_zero_threshold_snap_sources_are_never_queried(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PlacementHarness()
         harness._snap_to_takeoffs_enabled = False
@@ -897,7 +898,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(_snap_support_FakePDFRenderer.open_calls, 0)
 
     def test_takeoff_snap_threshold_is_screen_pixel_based(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PlacementHarness()
         harness._snap_to_takeoffs_threshold_px = 16
@@ -906,7 +906,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(takeoff_snap_index.query_calls[-1], (10.4, 20.6, 2.0, True))
 
     def test_native_line_hit_returns_exact_hit_without_increment_quantizing(self):
-        from PySide6 import QtCore
 
         _snap_support_FakeSnapIndex.query_result = (
             10.4,
@@ -956,7 +955,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         )
 
     def test_default_mouse_snap_angles_are_15_unpressed_and_off_when_pressed(self):
-        from PySide6.QtCore import Qt
 
         harness = _snap_support_PlacementHarness()
         x, y = harness._snap_angle(0.0, 0.0, 10.0, 3.0)
@@ -987,7 +985,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(harness._snap_angle(0.0, 0.0, 10.0, 3.0), (10.0, 3.0))
 
     def test_configured_pressed_mouse_snap_angle_uses_shift_state(self):
-        from PySide6.QtCore import Qt
 
         harness = _snap_support_PlacementHarness()
         harness._mouse_pressed_snap_angle = 90
@@ -1043,7 +1040,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual((x, y), (10.5, 20.0))
 
     def test_right_angle_snap_disabled_uses_area_angle_snap(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PreviewHarness()
         harness._current_conditions["area"] = Condition(
@@ -1063,7 +1059,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertNotEqual(endpoint_handle[:2], (10.0, 20.0))
 
     def test_snap_to_right_angle_can_snap_area_point_to_first_point_axis(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PreviewHarness()
         harness._current_conditions["area"] = Condition(
@@ -1083,7 +1078,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
     def test_snap_to_right_angle_hides_indicator_when_final_endpoint_is_not_right_angle(
         self,
     ):
-        from PySide6 import QtCore
 
         harness = _snap_support__area_preview_harness(
             points=[(10.0, 10.0), (20.0, 10.0)],
@@ -1098,7 +1092,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(_snap_support__indicator_lines(harness), [])
 
     def test_snap_to_right_angle_indicator_shows_for_final_x_axis_alignment(self):
-        from PySide6 import QtCore
 
         harness = _snap_support__area_preview_harness(
             points=[(10.0, 10.0), (20.0, 10.0)],
@@ -1114,7 +1107,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertAlmostEqual(indicator.y2(), endpoint_handle[1])
 
     def test_snap_to_right_angle_indicator_shows_for_final_y_axis_alignment(self):
-        from PySide6 import QtCore
 
         harness = _snap_support__area_preview_harness(
             points=[(10.0, 10.0), (10.0, 20.0)],
@@ -1131,7 +1123,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertAlmostEqual(indicator.y2(), endpoint_handle[1])
 
     def test_snap_to_right_angle_disabled_hides_indicator(self):
-        from PySide6 import QtCore
 
         harness = _snap_support__area_preview_harness(
             points=[(10.0, 10.0), (20.0, 10.0)],
@@ -1159,7 +1150,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         )
 
     def test_snap_to_right_angle_respects_zero_pressed_mouse_snap_angle(self):
-        from PySide6.QtCore import Qt
 
         harness = _snap_support_PlacementHarness()
         harness._place_points = [(10.0, 10.0), (20.0, 10.0)]
@@ -1367,7 +1357,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(_snap_support_FakePDFRenderer.open_calls, 0)
 
     def test_linear_preview_adds_start_and_current_endpoint_handles(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PreviewHarness()
         harness._place_points = [(0.0, 0.0)]
@@ -1378,7 +1367,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(harness.pattern_angles, [0.0])
 
     def test_diagonal_linear_preview_passes_line_direction_to_pattern(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PreviewHarness()
         harness._place_points = [(0.0, 0.0)]
@@ -1388,7 +1376,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertAlmostEqual(harness.pattern_angles[0], math.pi / 4.0)
 
     def test_area_preview_adds_current_endpoint_handle(self):
-        from PySide6 import QtCore
 
         harness = _snap_support_PreviewHarness()
         harness._current_conditions["area"] = Condition(
@@ -1509,9 +1496,6 @@ class SnapSegmentCacheTests(unittest.TestCase):
 
 class TakeoffLifecyclePlacementTests(unittest.TestCase):
     def test_legacy_parented_point_and_linear_paste_use_their_own_geometry(self):
-        from ost_visualizer.presentation.visualization.core.geometry import (
-            ost_linear_geom,
-        )
 
         for family, position, curve in (
             (Condition.TYPE_COUNT, [5, 5], -1),
@@ -1569,7 +1553,11 @@ class TakeoffLifecyclePlacementTests(unittest.TestCase):
             calc_chord_length=lambda x1, y1, x2, y2: math.hypot(x2 - x1, y2 - y1)
         )
         view.snap_result = (*end, *end, placement_mode.GRID)
-        view.mapToScene = lambda point: QPointF(point)
+
+        def call_QPointF(point):
+            return QPointF(point)
+
+        view.mapToScene = call_QPointF
         view._snap_angle_for_placement = lambda _x, _y, x, y, _kind: (x, y)
         view.created = []
         view.takeoff_created = SimpleNamespace(
@@ -1585,11 +1573,16 @@ class TakeoffLifecyclePlacementTests(unittest.TestCase):
                 page_uid=view._current_bid_page_uid,
                 position=[0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0],
             )
-            view.is_inside_parent = lambda x, y: 0 <= x <= 10 and 0 <= y <= 10
+            view.is_inside_parent = lambda x, y: (
+                0 <= x <= _PARENT_SIZE and 0 <= y <= _PARENT_SIZE
+            )
         return view
 
     def release(self, view, family):
-        event = SimpleNamespace(position=lambda: QPointF(), accept=lambda: None)
+        def call_position():
+            return QPointF()
+
+        event = SimpleNamespace(position=call_position, accept=lambda: None)
         if family == Condition.TYPE_AREA:
             view.handle_place_release_area(event)
         else:
@@ -2328,7 +2321,11 @@ class AttachmentMovementTests(unittest.TestCase):
         }
         view._uid_to_items = {"attachment": [fixtures.FakeItem()]}
         view._handle_infos = [SimpleNamespace(item=fixtures.FakeItem(5.0, 5.0))]
-        view._pt_to_scene = lambda x, y: QPointF(x, y)
+
+        def call_QPointF(x, y):
+            return QPointF(x, y)
+
+        view._pt_to_scene = call_QPointF
         return view
 
     def add_backout(self, view, position):
@@ -2351,7 +2348,11 @@ class AttachmentMovementTests(unittest.TestCase):
         placement._current_conditions = state._current_conditions
         placement._current_takeoffs = state._current_takeoffs
         placement._backout_parent_uid = "parent"
-        placement._scene_builder._cs.parse_position = lambda position: list(position)
+
+        def call_list(position):
+            return list(position)
+
+        placement._scene_builder._cs.parse_position = call_list
         self.set_attachment_dimensions(state, 2.0, 2.0)
         self.assertTrue(
             placement._check_hole_overlap([4.0, 4.0, 6.0, 4.0, 6.0, 6.0, 4.0, 6.0])
@@ -2363,7 +2364,11 @@ class AttachmentMovementTests(unittest.TestCase):
         placement._current_conditions = state._current_conditions
         placement._current_takeoffs = state._current_takeoffs
         placement._backout_parent_uid = "parent"
-        placement._scene_builder._cs.parse_position = lambda position: list(position)
+
+        def call_list(position):
+            return list(position)
+
+        placement._scene_builder._cs.parse_position = call_list
         self.set_attachment_dimensions(state, 2.0, 2.0)
         self.assertFalse(
             placement._check_hole_overlap([7.0, 7.0, 9.0, 7.0, 9.0, 9.0, 7.0, 9.0])
@@ -2378,7 +2383,11 @@ class AttachmentMovementTests(unittest.TestCase):
         placement = fixtures.AnnotationPlacementHarness()
         placement._current_conditions = state._current_conditions
         placement._current_takeoffs = state._current_takeoffs
-        placement._scene_builder._cs.parse_position = lambda position: list(position)
+
+        def call_list(position):
+            return list(position)
+
+        placement._scene_builder._cs.parse_position = call_list
         self.assertTrue(
             placement._check_hole_overlap(
                 [4.0, 4.0, 6.0, 4.0, 6.0, 6.0, 4.0, 6.0],
@@ -2397,7 +2406,11 @@ class AttachmentMovementTests(unittest.TestCase):
             position=[0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0],
         )
         placement = fixtures.AnnotationPlacementHarness()
-        placement._scene_builder._cs.parse_position = lambda position: list(position)
+
+        def call_list(position):
+            return list(position)
+
+        placement._scene_builder._cs.parse_position = call_list
         placement._current_conditions = state._current_conditions
         placement._current_takeoffs = state._current_takeoffs
         self.assertEqual(
@@ -2483,7 +2496,11 @@ class PlanViewInteractionTests(unittest.TestCase):
         # Release test-owned windows before another test enters a native popup
         # loop. cleanup() releases services, but does not destroy the Qt widget.
         owned = [view]
-        view.destroyed.connect(lambda: owned.clear())
+
+        def clear():
+            return owned.clear()
+
+        view.destroyed.connect(clear)
 
         def release_view():
             if owned:
@@ -2520,9 +2537,6 @@ class PdfSnapVisibleBoxOriginTests(unittest.TestCase):
     }
 
     def setUp(self):
-        import tempfile
-
-        from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -2536,7 +2550,6 @@ class PdfSnapVisibleBoxOriginTests(unittest.TestCase):
         _snap_support_FakeSnapIndex.instances.clear()
 
     def test_lines_inside_form_xobjects_are_snap_targets(self):
-        from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 
         pdf = write_content_pdf(
             self.directory / "forms.pdf",

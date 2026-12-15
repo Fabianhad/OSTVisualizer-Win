@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import inspect as _second_pass_inspect
 import logging
 import tempfile
@@ -16,6 +17,11 @@ from ost_visualizer.application.dtos.file_import_args import (
     PROJECT_IMPORT_EXTENSION_OSP,
     PROJECT_IMPORT_EXTENSION_OST,
     parse_project_file_args,
+)
+from ost_visualizer.application.dtos.import_result import (
+    IMPORT_FAILED_UNEXPECTEDLY,
+    ImportResult,
+    ImportStatus,
 )
 from ost_visualizer.application.services.import_service import (
     ImportService as _SecondPassImportService,
@@ -47,6 +53,11 @@ from ost_visualizer.domain.entities.workspace_state import (
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.shared.texts import (
     FILE_IMPORT_ARGS_MESSAGE_FILE_DOES_NOT_EXIST,
+    IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED,
+    OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED,
+    OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
+    OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
+    OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
 )
 from tests.helpers.startup_import import (
     FakeImportService as _startup_import_FakeImportService,
@@ -642,13 +653,6 @@ class ImportProjectFilesFromArgsTests(unittest.TestCase):
 
             class RefusingService(_startup_import_FakeImportService):
                 def import_osp(self, source, target_db, project_uid, refresh=True):
-                    from ost_visualizer.application.dtos.import_result import (
-                        ImportResult,
-                        ImportStatus,
-                    )
-                    from ost_visualizer.shared.texts import (
-                        OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED,
-                    )
 
                     super().import_osp(source, target_db, project_uid, refresh)
                     return ImportResult(
@@ -1547,7 +1551,6 @@ class ImportProjectFilesFromArgsSecondPassTests(unittest.TestCase):
             self.assertIsNone(batch.results[0].outcome_status)
 
     def test_the_result_value_objects_are_immutable_and_default_to_empty(self):
-        import dataclasses
 
         values = (
             import_args_use_case.ProjectImportCurrentTarget(),
@@ -1722,7 +1725,6 @@ class ImportProjectFilesFromArgsImportResultTextTests(unittest.TestCase):
     unexpected failure shows the unexpected-import sentence."""
 
     def _message(self, import_result, extension="ost"):
-        from ost_visualizer.application.dtos.import_result import ImportResult
 
         self.assertIsInstance(import_result, ImportResult)
         with tempfile.TemporaryDirectory() as tmp:
@@ -1760,16 +1762,6 @@ class ImportProjectFilesFromArgsImportResultTextTests(unittest.TestCase):
         return result.results[0].message
 
     def test_each_reason_shows_its_own_sentence(self):
-        from ost_visualizer.application.dtos.import_result import (
-            ImportResult,
-            ImportStatus,
-        )
-        from ost_visualizer.shared.texts import (
-            OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED,
-            OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
-            OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
-            OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
-        )
 
         for status, message, extension in (
             (
@@ -1791,12 +1783,6 @@ class ImportProjectFilesFromArgsImportResultTextTests(unittest.TestCase):
                 )
 
     def test_an_unexpected_failure_shows_the_unexpected_import_sentence(self):
-        from ost_visualizer.application.dtos.import_result import (
-            IMPORT_FAILED_UNEXPECTEDLY,
-        )
-        from ost_visualizer.shared.texts import (
-            IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED,
-        )
 
         self.assertEqual(
             self._message(IMPORT_FAILED_UNEXPECTEDLY),

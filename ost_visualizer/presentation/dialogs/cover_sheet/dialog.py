@@ -5,6 +5,7 @@ import logging
 import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import QDate
@@ -18,7 +19,6 @@ from ....application.utils.path_probe import (
 )
 from ....domain.entities.config import Config
 from ....domain.entities.cover_sheet import CoverSheetData
-from ....domain.entities.employee import Employee
 from ....domain.entities.file_extensions import is_pdf_suffix
 from ....domain.entities.identity_refs import BidRef
 from ....domain.services.imported_page_names import imported_page_name
@@ -139,6 +139,22 @@ from .pdf_metadata_loader import (
     PdfMetadataSnapshot,
 )
 from .row_model import CoverSheetPageRow, PdfPageSize
+
+if TYPE_CHECKING:
+    from ....domain.entities.employee import Employee
+
+_PAGE_SIZE_TUPLE_LENGTH = 2
+_SCALE_TUPLE_LENGTH = 2
+_PAGE_INDEX_TUPLE_LENGTH = 3
+_SF1_MATCH_TOLERANCE = 0.001
+_SF2_MATCH_TOLERANCE = 0.01
+_MIN_METRIC_PAGE_DIMENSION = 100
+_PREF_SCALE_MATCH_TOLERANCE = 0.0001
+_PAGE_SIZE_MATCH_TOLERANCE = 0.1
+_METRIC_SCALE_STYLE = 3
+_BID_DATE_PART_COUNT = 6
+_MIN_VALID_BID_YEAR = 1900
+
 
 logger = logging.getLogger(__name__)
 PdfPageIndexData = tuple[int, float | None, float | None]
@@ -729,7 +745,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         )
 
     def _commit_page_size(self, page_uid: str, value: object) -> None:
-        if not isinstance(value, tuple) or len(value) != 2:
+        if not isinstance(value, tuple) or len(value) != _PAGE_SIZE_TUPLE_LENGTH:
             return
         row = self._page_rows[page_uid]
         row.width, row.height = float(value[0]), float(value[1])
@@ -785,7 +801,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         )
 
     def _commit_scale(self, page_uid: str, value: object) -> None:
-        if not isinstance(value, tuple) or len(value) != 2:
+        if not isinstance(value, tuple) or len(value) != _SCALE_TUPLE_LENGTH:
             return
         row = self._page_rows[page_uid]
         row.scale_factor1, row.scale_factor2 = float(value[0]), float(value[1])
@@ -881,7 +897,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         return row.page_index, None, None
 
     def _commit_page_index(self, page_uid: str, value: object) -> None:
-        if not isinstance(value, tuple) or len(value) != 3:
+        if not isinstance(value, tuple) or len(value) != _PAGE_INDEX_TUPLE_LENGTH:
             return
         page_index, width, height = value
         row = self._page_rows[page_uid]
@@ -916,8 +932,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
         option_sf2: float,
     ) -> bool:
         return (
-            abs(current_sf1 - option_sf1) < 0.001
-            and abs(current_sf2 - option_sf2) < 0.01
+            abs(current_sf1 - option_sf1) < _SF1_MATCH_TOLERANCE
+            and abs(current_sf2 - option_sf2) < _SF2_MATCH_TOLERANCE
         )
 
     def done(self, result: int) -> None:
@@ -1006,7 +1022,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self.combo_pref_page_size = QtWidgets.QComboBox()
         for name, pw, ph in PREF_PAGE_SIZES:
             lw, lh = max(pw, ph), min(pw, ph)
-            if lw >= 100:
+            if lw >= _MIN_METRIC_PAGE_DIMENSION:
                 label = COVER_SHEET_DIALOG_ITEM_X_2.format(name=name, lh=lh, lw=lw)
             else:
                 label = COVER_SHEET_DIALOG_ITEM_X.format(name=name, lh=lh, lw=lw)
@@ -1524,7 +1540,10 @@ class CoverSheetDialog(QtWidgets.QDialog):
     def _select_pref_scale(self, sf1: float, sf2: float) -> None:
         for i in range(self.combo_pref_scale.count()):
             val_sf1, val_sf2 = self.combo_pref_scale.itemData(i)
-            if abs(val_sf1 - sf1) < 0.0001 and abs(val_sf2 - sf2) < 0.0001:
+            if (
+                abs(val_sf1 - sf1) < _PREF_SCALE_MATCH_TOLERANCE
+                and abs(val_sf2 - sf2) < _PREF_SCALE_MATCH_TOLERANCE
+            ):
                 self.combo_pref_scale.setCurrentIndex(i)
                 return
 
@@ -1722,7 +1741,10 @@ class CoverSheetDialog(QtWidgets.QDialog):
             self.edit_takeoff_increments.setText("1")
             for i in range(self.combo_pref_page_size.count()):
                 pw, ph = self.combo_pref_page_size.itemData(i)
-                if abs(pw - 42.0) < 0.1 and abs(ph - 30.0) < 0.1:
+                if (
+                    abs(pw - 42.0) < _PAGE_SIZE_MATCH_TOLERANCE
+                    and abs(ph - 30.0) < _PAGE_SIZE_MATCH_TOLERANCE
+                ):
                     self.combo_pref_page_size.setCurrentIndex(i)
                     break
             for i in range(self.combo_pref_scale_style.count()):
@@ -1735,11 +1757,14 @@ class CoverSheetDialog(QtWidgets.QDialog):
             self.edit_takeoff_increments.setText("10")
             for i in range(self.combo_pref_page_size.count()):
                 pw, ph = self.combo_pref_page_size.itemData(i)
-                if abs(pw - 1189.0) < 0.1 and abs(ph - 841.0) < 0.1:
+                if (
+                    abs(pw - 1189.0) < _PAGE_SIZE_MATCH_TOLERANCE
+                    and abs(ph - 841.0) < _PAGE_SIZE_MATCH_TOLERANCE
+                ):
                     self.combo_pref_page_size.setCurrentIndex(i)
                     break
             for i in range(self.combo_pref_scale_style.count()):
-                if self.combo_pref_scale_style.itemData(i) == 3:
+                if self.combo_pref_scale_style.itemData(i) == _METRIC_SCALE_STYLE:
                     self.combo_pref_scale_style.setCurrentIndex(i)
                     break
             self._select_pref_scale(1.0, 100.0)
@@ -1973,9 +1998,14 @@ class CoverSheetDialog(QtWidgets.QDialog):
         try:
             progress.exec()
             file_sizes = progress.result
+            error = progress.error
         finally:
             progress.cleanup()
             delete_later_if_valid(progress)
+        if error is not None:
+            logger.error(
+                "Cover sheet page-size read worker raised: %s", error, exc_info=error
+            )
         if not isValid(self):
             return
         if not file_sizes:
@@ -2443,10 +2473,10 @@ class CoverSheetDialog(QtWidgets.QDialog):
     ) -> tuple[QDate, tuple[int, int] | None]:
         try:
             parts = bid_date_str.split()
-            if len(parts) == 6:
+            if len(parts) == _BID_DATE_PART_COUNT:
                 year, month, day = int(parts[0]), int(parts[1]), int(parts[2])
                 hour, minute = int(parts[3]), int(parts[4])
-                if year >= 1900 and month >= 1 and day >= 1:
+                if year >= _MIN_VALID_BID_YEAR and month >= 1 and day >= 1:
                     qdate = QDate(year, month, day)
                     if qdate.isValid():
                         return qdate, (hour, minute)
@@ -2461,7 +2491,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         time_data = self.combo_time.currentData()
         h, m = time_data or (8, 0)
         bid_date: datetime.datetime | None = None
-        if qdate.isValid() and qdate.year() >= 1900:
+        if qdate.isValid() and qdate.year() >= _MIN_VALID_BID_YEAR:
             bid_date = datetime.datetime(
                 qdate.year(), qdate.month(), qdate.day(), h, m, 0
             )

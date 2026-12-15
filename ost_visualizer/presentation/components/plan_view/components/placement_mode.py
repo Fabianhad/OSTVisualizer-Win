@@ -95,6 +95,21 @@ from .snap_index import (
     SnapIndex,
 )
 
+_ROTATION_QUARTER_TURN = 90
+_ROTATION_HALF_TURN = 180
+_ROTATION_THREE_QUARTER_TURN = 270
+_ZERO_ROTATION_EPSILON = 1e-12
+_COINCIDENT_POINT_TOLERANCE = 1e-9
+_MIN_SEGMENT_POINTS = 2
+_POINT_COORDINATE_COUNT = 2
+_TWO_POINT_POSITION_LENGTH = 4
+_MIN_SELF_INTERSECTING_POINTS = 4
+_MIN_AREA_POSITION_LENGTH = 6
+_MIN_POLYGON_POINTS = 3
+_ANNOTATION_CLOSE_SNAP_PX = 12.0
+_POLYGON_CLOSE_SNAP_PX = 12
+_MIN_LINE_LENGTH = 0.001
+
 
 def _meets_placement_minimum(length: float, minimum: float) -> bool:
     return length >= minimum or math.isclose(length, minimum)
@@ -147,11 +162,11 @@ def pdf_raw_point_to_page_point(
     intrinsic_rotation: int,
 ) -> tuple[float, float]:
     rotation = int(intrinsic_rotation or 0) % 360
-    if rotation == 90:
+    if rotation == _ROTATION_QUARTER_TURN:
         return y, x
-    if rotation == 180:
+    if rotation == _ROTATION_HALF_TURN:
         return raw_width_pts - x, y
-    if rotation == 270:
+    if rotation == _ROTATION_THREE_QUARTER_TURN:
         return raw_height_pts - y, raw_width_pts - x
     return x, raw_height_pts - y
 
@@ -173,7 +188,7 @@ def overlay_source_point_to_page_point(
     scale_y = rect_h / source_height_pts
     scaled_x = x * scale_x
     scaled_y = y * scale_y
-    if abs(total_rotation) <= 1e-12:
+    if abs(total_rotation) <= _ZERO_ROTATION_EPSILON:
         return rect_x + scaled_x, rect_y + scaled_y
     cos_a = math.cos(total_rotation)
     sin_a = math.sin(total_rotation)
@@ -267,10 +282,11 @@ def extract_pdf_snap_segments(source: PdfSnapSource) -> list | None:
                     py2 * point_to_ost,
                 )
             )
-        return segments
     except Exception:
         logger.exception("Failed to extract PDF snap vectors")
         return None
+    else:
+        return segments
     finally:
         with pdfium_lock:
             renderer.close()
@@ -304,7 +320,7 @@ class PlacementModeMixin:
         dx = target_x - origin_x
         dy = target_y - origin_y
         length = math.hypot(dx, dy)
-        if length < 1e-9:
+        if length < _COINCIDENT_POINT_TOLERANCE:
             return target_x, target_y
         angle = math.atan2(dy, dx)
         snap_angle_rad = math.radians(snap_angle_deg)
@@ -412,7 +428,7 @@ class PlacementModeMixin:
         dx = target_x - origin_x
         dy = target_y - origin_y
         length = math.hypot(dx, dy)
-        if length < 1e-9:
+        if length < _COINCIDENT_POINT_TOLERANCE:
             return target_x, target_y
         snapped_length = round(length / snap_increment) * snap_increment
         if snapped_length <= 0.0:
@@ -523,12 +539,12 @@ class PlacementModeMixin:
         segments = []
 
         def add_polygon_segments(points: list[tuple[float, float]]) -> None:
-            if len(points) < 2:
+            if len(points) < _MIN_SEGMENT_POINTS:
                 return
             for i in range(len(points)):
                 x1, y1 = points[i]
                 x2, y2 = points[(i + 1) % len(points)]
-                if math.hypot(x2 - x1, y2 - y1) < 1e-9:
+                if math.hypot(x2 - x1, y2 - y1) < _COINCIDENT_POINT_TOLERANCE:
                     continue
                 segments.append((float(x1), float(y1), float(x2), float(y2)))
 
@@ -542,7 +558,7 @@ class PlacementModeMixin:
             dx = x2 - x1
             dy = y2 - y1
             length = math.hypot(dx, dy)
-            if length < 1e-9:
+            if length < _COINCIDENT_POINT_TOLERANCE:
                 return
             half_thickness = float(thickness_ost) / 2.0
             if half_thickness <= 0.0:
@@ -556,7 +572,7 @@ class PlacementModeMixin:
             segments.append((x1 - ox, y1 - oy, x2 - ox, y2 - oy))
 
         def add_count_border_segments(takeoff, condition) -> None:
-            if len(takeoff.position) < 2:
+            if len(takeoff.position) < _POINT_COORDINATE_COUNT:
                 return
             cx = float(takeoff.position[0])
             cy = float(takeoff.position[1])
@@ -577,7 +593,7 @@ class PlacementModeMixin:
                 continue
             pos = takeoff.position
             if condition.condition_type == Condition.TYPE_LINEAR:
-                if condition.is_curved_segment or len(pos) < 4:
+                if condition.is_curved_segment or len(pos) < _TWO_POINT_POSITION_LENGTH:
                     continue
                 thickness_ost = float(condition.thickness or 1.0)
                 usable_len = len(pos) - (len(pos) % 2)
@@ -590,7 +606,7 @@ class PlacementModeMixin:
                         thickness_ost,
                     )
             elif condition.condition_type == Condition.TYPE_AREA:
-                if len(pos) < 6:
+                if len(pos) < _MIN_AREA_POSITION_LENGTH:
                     continue
                 usable_len = len(pos) - (len(pos) % 2)
                 points = [
@@ -944,7 +960,7 @@ class PlacementModeMixin:
     ) -> None:
         cs = self._scene_builder.get_coordinate_system()
         tx = cs.transform_vertices_to_2d(position)
-        if len(tx) < 4:
+        if len(tx) < _TWO_POINT_POSITION_LENGTH:
             return
         x1, y1, x2, y2 = tx[:4]
         path = QPainterPath()
@@ -973,7 +989,7 @@ class PlacementModeMixin:
     ) -> None:
         cs = self._scene_builder.get_coordinate_system()
         tx = cs.transform_vertices_to_2d(position)
-        if len(tx) < 4:
+        if len(tx) < _TWO_POINT_POSITION_LENGTH:
             return
         x1, y1, x2, y2 = tx[:4]
         rect = QtCore.QRectF(
@@ -1026,7 +1042,7 @@ class PlacementModeMixin:
         width: float,
         page_transform,
     ) -> None:
-        if len(points) < 2:
+        if len(points) < _MIN_SEGMENT_POINTS:
             return
         cs = self._scene_builder.get_coordinate_system()
         flat_ost = [v for point in points for v in point]
@@ -1034,10 +1050,13 @@ class PlacementModeMixin:
         scene_points = [
             (flat_scene[i], flat_scene[i + 1]) for i in range(0, len(flat_scene) - 1, 2)
         ]
-        if len(scene_points) < 2:
+        if len(scene_points) < _MIN_SEGMENT_POINTS:
             return
         path = QPainterPath()
-        if annotation_type == ANNOTATION_TYPE_CLOUD and len(scene_points) >= 3:
+        if (
+            annotation_type == ANNOTATION_TYPE_CLOUD
+            and len(scene_points) >= _MIN_POLYGON_POINTS
+        ):
             segments = create_cloud_path_points(scene_points)
             for idx, (_start, cp1, cp2, end) in enumerate(segments):
                 if idx == 0:
@@ -1048,7 +1067,7 @@ class PlacementModeMixin:
             path.moveTo(scene_points[0][0], scene_points[0][1])
             for x, y in scene_points[1:]:
                 path.lineTo(x, y)
-            if len(scene_points) >= 3:
+            if len(scene_points) >= _MIN_POLYGON_POINTS:
                 path.closeSubpath()
         self._add_annotation_path_preview(path, color, width, page_transform)
         for hx, hy in scene_points:
@@ -1061,12 +1080,12 @@ class PlacementModeMixin:
         width: float,
         page_transform,
     ) -> None:
-        if len(points) < 2:
+        if len(points) < _MIN_SEGMENT_POINTS:
             return
         cs = self._scene_builder.get_coordinate_system()
         flat_ost = [v for point in points for v in point]
         flat_scene = cs.transform_vertices_to_2d(flat_ost)
-        if len(flat_scene) < 4:
+        if len(flat_scene) < _TWO_POINT_POSITION_LENGTH:
             return
         path = QPainterPath()
         path.moveTo(flat_scene[0], flat_scene[1])
@@ -1106,7 +1125,10 @@ class PlacementModeMixin:
             position, _snap_kind = self._drag_annotation_placement_position(
                 cursor_scene
             )
-            if math.hypot(position[2] - position[0], position[3] - position[1]) <= 1e-9:
+            if (
+                math.hypot(position[2] - position[0], position[3] - position[1])
+                <= _COINCIDENT_POINT_TOLERANCE
+            ):
                 return
             if annotation_type == ANNOTATION_TYPE_DIMENSION:
                 color_hex, width = annotation_default_style(ANNOTATION_TYPE_DIMENSION)
@@ -1245,7 +1267,9 @@ class PlacementModeMixin:
             last_x, last_y, ost_x, ost_y, snap_kind
         )
         candidate = [*self._annotation_place_points, (ost_x, ost_y)]
-        if len(candidate) < 4 or not polyline_self_intersects(candidate):
+        if len(
+            candidate
+        ) < _MIN_SELF_INTERSECTING_POINTS or not polyline_self_intersects(candidate):
             self._annotation_place_points.append((ost_x, ost_y))
         self.update_annotation_place_preview(scene_pos)
         event.accept()
@@ -1314,7 +1338,7 @@ class PlacementModeMixin:
         return True
 
     def _is_annotation_close_to_first(self, scene_pos: QtCore.QPointF) -> bool:
-        if len(self._annotation_place_points) < 3:
+        if len(self._annotation_place_points) < _MIN_POLYGON_POINTS:
             return False
         first_x, first_y = self._annotation_place_points[0]
         first_scene = self._ost_to_scene_pos(first_x, first_y)
@@ -1322,7 +1346,7 @@ class PlacementModeMixin:
         current_vp = self.mapFromScene(scene_pos)
         dx = current_vp.x() - first_vp.x()
         dy = current_vp.y() - first_vp.y()
-        return math.hypot(dx, dy) <= 12.0
+        return math.hypot(dx, dy) <= _ANNOTATION_CLOSE_SNAP_PX
 
     def _ink_annotation_point_from_scene(
         self, scene_pos: QtCore.QPointF
@@ -1336,7 +1360,10 @@ class PlacementModeMixin:
             self._annotation_place_points.append(point)
             return
         last_x, last_y = self._annotation_place_points[-1]
-        if math.hypot(point[0] - last_x, point[1] - last_y) > 1e-9:
+        if (
+            math.hypot(point[0] - last_x, point[1] - last_y)
+            > _COINCIDENT_POINT_TOLERANCE
+        ):
             self._annotation_place_points.append(point)
 
     def _commit_annotation_placement(
@@ -1364,7 +1391,7 @@ class PlacementModeMixin:
                 position = named_view_position_from_bounds(*position[:4])
         elif annotation_type in _INK_ANNOTATION_TYPES:
             points = self._points_from_position(position)
-            if len(points) < 2:
+            if len(points) < _MIN_SEGMENT_POINTS:
                 return False
             distance = sum(
                 math.hypot(bx - ax, by - ay)
@@ -1374,7 +1401,7 @@ class PlacementModeMixin:
                 return False
         elif annotation_type in _AREA_ANNOTATION_TYPES:
             points = self._points_from_position(position)
-            if len(points) < 3 or not polygon_is_valid(points):
+            if len(points) < _MIN_POLYGON_POINTS or not polygon_is_valid(points):
                 return False
         else:
             return False
@@ -1706,7 +1733,10 @@ class PlacementModeMixin:
                 dist = (
                     (cur_vp.x() - first_vp.x()) ** 2 + (cur_vp.y() - first_vp.y()) ** 2
                 ) ** 0.5
-                if dist <= 12 and len(self._place_points) >= 3:
+                if (
+                    dist <= _POLYGON_CLOSE_SNAP_PX
+                    and len(self._place_points) >= _MIN_POLYGON_POINTS
+                ):
                     if polygon_is_valid(self._place_points):
                         pos_flat = [v for pt in self._place_points for v in pt]
                         if self._backout_parent_uid:
@@ -1976,7 +2006,7 @@ class PlacementModeMixin:
         thickness_px = max(thickness_px, MINIMUM_RENDERED_LINEAR_THICKNESS)
         dx, dy = x2 - x1, y2 - y1
         length = math.sqrt(dx * dx + dy * dy)
-        if length < 0.001:
+        if length < _MIN_LINE_LENGTH:
             return QPainterPath()
         dx_n, dy_n = dx / length, dy / length
         px, py = -dy_n * thickness_px / 2, dx_n * thickness_px / 2
@@ -2008,7 +2038,7 @@ class PlacementModeMixin:
             if sibling.parent_uid != self._backout_parent_uid:
                 continue
             sib_pos = cs.parse_position(sibling.position)
-            if not sib_pos or len(sib_pos) < 6:
+            if not sib_pos or len(sib_pos) < _MIN_AREA_POSITION_LENGTH:
                 continue
             sib_tx = cs.transform_vertices_to_2d(sib_pos)
             sib_path = closed_polygon_path(sib_tx)
@@ -2031,7 +2061,7 @@ class PlacementModeMixin:
         if parent is None:
             return True
         parent_pos = cs.parse_position(parent.position)
-        if parent_pos and len(parent_pos) >= 6:
+        if parent_pos and len(parent_pos) >= _MIN_AREA_POSITION_LENGTH:
             parent_path = position_polygon_path(cs, parent_pos)
             if not path_is_inside(new_path, parent_path):
                 return True
@@ -2045,7 +2075,7 @@ class PlacementModeMixin:
             if sibling_condition is None or not sibling_condition.is_area:
                 continue
             sib_pos = cs.parse_position(sibling.position)
-            if not sib_pos or len(sib_pos) < 6:
+            if not sib_pos or len(sib_pos) < _MIN_AREA_POSITION_LENGTH:
                 continue
             sibling_paths.append(position_polygon_path(cs, sib_pos))
         if path_intersects_any(new_path, sibling_paths):
@@ -2093,7 +2123,7 @@ class PlacementModeMixin:
             if parent_condition is None or not parent_condition.is_area:
                 continue
             parent_position = cs.parse_position(parent.position)
-            if not parent_position or len(parent_position) < 6:
+            if not parent_position or len(parent_position) < _MIN_AREA_POSITION_LENGTH:
                 continue
             backout_positions = (
                 child.position
@@ -2122,7 +2152,7 @@ class PlacementModeMixin:
         if not parent:
             return
         parent_pos = cs.parse_position(parent.position)
-        if not parent_pos or len(parent_pos) < 6:
+        if not parent_pos or len(parent_pos) < _MIN_AREA_POSITION_LENGTH:
             return
         parent_tx = cs.transform_vertices_to_2d(parent_pos)
         combined = closed_polygon_path(parent_tx)
@@ -2130,7 +2160,7 @@ class PlacementModeMixin:
             if child.parent_uid != self._backout_parent_uid:
                 continue
             child_pos = cs.parse_position(child.position)
-            if not child_pos or len(child_pos) < 6:
+            if not child_pos or len(child_pos) < _MIN_AREA_POSITION_LENGTH:
                 continue
             child_tx = cs.transform_vertices_to_2d(child_pos)
             child_path = closed_polygon_path(child_tx)
@@ -2324,7 +2354,7 @@ class PlacementModeMixin:
         ):
             pos = self._pasted_child_polygon(source, translated)
             tx = cs.transform_vertices_to_2d(pos)
-            if len(tx) < 4:
+            if len(tx) < _TWO_POINT_POSITION_LENGTH:
                 continue
             path = closed_polygon_path(tx)
             color = QColor(30, 160, 70) if is_valid else QColor(200, 0, 0)

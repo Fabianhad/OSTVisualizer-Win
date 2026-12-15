@@ -1,3 +1,4 @@
+import importlib
 import logging
 import os
 import tempfile
@@ -9,11 +10,15 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from contextlib import ExitStack
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtTest import QTest
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    AuthoritativeMutationResult,
     MutationOutcomeStatus,
+    PlanItemsPastePayload,
     QueuedMutationResult,
 )
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
@@ -22,12 +27,22 @@ from ost_visualizer.application.dtos.collaboration_resource_catalog import (
 from ost_visualizer.application.dtos.detached_view_navigation import (
     DetachedViewNavigationSource,
 )
+from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
+    InsertAnnotationSpec,
+)
 from ost_visualizer.application.dtos.mesh_geometry_dto import MeshSceneIdentity
 from ost_visualizer.application.dtos.page_view_dto import PageViewDto
+from ost_visualizer.application.dtos.remote_projection_dtos import (
+    RemoteProjectionBarrier,
+)
 from ost_visualizer.application.dtos.render_result_dto import RenderResult
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.services.base_write_service import BaseWriteService
 from ost_visualizer.application.services.page_load_strategy_service import (
     PageLoadStrategyService,
+)
+from ost_visualizer.application.services.page_visualization_metadata_service import (
+    PageVisualizationMetadataService,
 )
 from ost_visualizer.application.services.project_write_service import (
     ProjectWriteService,
@@ -36,10 +51,17 @@ from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.annotation_style import AnnotationStyle
 from ost_visualizer.domain.entities.annotation_view import AnnotationView
 from ost_visualizer.domain.entities.area import BidArea
+from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.entities.workspace_state import WorkspaceState
 from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.infrastructure.persistence.repositories.json_workspace_state_repository import (
+    JsonWorkspaceStateRepository,
+)
 from ost_visualizer.presentation.actions.action_ids import (
+    ACTION_ANNOTATION_WINDOW,
     ACTION_RESET_VIEW,
     ACTION_SHOW_OVERLAY_IMAGE,
     ACTION_ZOOM_IN,
@@ -49,6 +71,11 @@ from ost_visualizer.presentation.builders.component_builder import ComponentBuil
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
 from ost_visualizer.presentation.components.page_combo import PageComboBox
 from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
+from ost_visualizer.presentation.components.plan_view.components import input_handler
+from ost_visualizer.presentation.components.plan_view.components.pdf_text import (
+    PdfTextRect,
+    PdfTextSelection,
+)
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.components.popup_tracking_combo import (
     PopupTrackingComboBox,
@@ -56,9 +83,13 @@ from ost_visualizer.presentation.components.popup_tracking_combo import (
 from ost_visualizer.presentation.components.scene_navigation_controls import (
     SceneNavigationControls,
 )
+from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
 from ost_visualizer.presentation.controllers.menu_controller import MenuController
 from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
     SidebarCoordinator,
+)
+from ost_visualizer.presentation.coordinators.toolbar_state_coordinator import (
+    ToolbarStateCoordinator,
 )
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
@@ -66,13 +97,21 @@ from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
 from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
     ViewerSyncCoordinator,
 )
+from ost_visualizer.presentation.coordinators.workspace_state_coordinator import (
+    WorkspaceStateCoordinator,
+)
 from ost_visualizer.presentation.handlers.cover_sheet_handler import CoverSheetHandler
+from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers.deferred_persistence_manager import (
     DeferredPersistenceManager,
 )
 from ost_visualizer.presentation.managers.detached_page_view_manager import (
     DetachedPageViewManager,
 )
+from ost_visualizer.presentation.managers.ui_access_manager import (
+    PlanSurfaceAccessState,
+)
+from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
 from ost_visualizer.presentation.texts import (
     VIEW_CONTEXT_MENU_ACTION_PX,
 )
@@ -83,6 +122,12 @@ from ost_visualizer.presentation.visualization.native_page_plane import (
     NativePageImagePlaneProvider,
 )
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
+from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
+    PageRenderer,
+)
+from ost_visualizer.presentation.visualization.pdf.services.composite_renderer import (
+    CompositeRenderer,
+)
 from ost_visualizer.presentation.visualization.pdf.services.pdf_rendering_service import (
     PDFRenderingService,
 )
@@ -102,6 +147,7 @@ from tests.presentation.components.plan_view.overlay_support import (
     FakeRenderingService,
     FakeTakeoffRenderer,
     FakeUiState,
+    RecordingPathTakeoffRenderer,
 )
 from tests.presentation.controllers.test_menu_controller import (
     _controller as export_menu_controller,
@@ -121,11 +167,17 @@ from tests.presentation.managers.deferred_persistence_support import (
     FakeProjectWriteService,
     FakeSqlWorkspaceService,
 )
+from tests.presentation.visualization.native_plane_support import (
+    FakeProjectData as PlaneProjectData,
+)
 from tests.presentation.windows.detached_access_support import (
     FakePlanSurfaceAccessManager,
     _full_plan_surface_access,
 )
 from tests.presentation.windows.detached_controls_support import FakeWindowIconProvider
+
+_SHOW_BOTH_MODE = 2
+_EDIT_ZOOM_GENERATION = 4
 
 
 class PresentationUiState(FakeUiState):
@@ -264,7 +316,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             Config(),
             object(),
             FakeColorService(),
-            SimpleNamespace(get_thread_callback_bridge=lambda: object()),
+            SimpleNamespace(get_thread_callback_bridge=object),
             FakePlanSurfaceAccessManager(_full_plan_surface_access()),
             window_factory=AnnotationViewWindow,
         )
@@ -374,9 +426,6 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         )
 
     def test_database_unload_clears_open_detached_plan_without_navigation(self):
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            UndoRedoService,
-        )
 
         history = UndoRedoService()
         history.set_active_bid(self.bid_ref)
@@ -436,9 +485,6 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self.assertFalse(self.detached.plan_view.get_selected_uids())
 
     def test_annotation_width_context_rejects_changed_targets_on_both_plans(self):
-        from ost_visualizer.presentation.components.plan_view.components import (
-            input_handler,
-        )
 
         for surface in (self.main_plan, self.detached.plan_view):
             for transition in (
@@ -528,10 +574,6 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     self.assertEqual(other.width, 1.0)
 
     def test_pdf_text_context_copy_rejects_replaced_page_or_selection(self):
-        from ost_visualizer.presentation.components.plan_view.components.pdf_text import (
-            PdfTextRect,
-            PdfTextSelection,
-        )
 
         clipboard = self.app.clipboard()
         previous_text = clipboard.text()
@@ -584,10 +626,6 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     surface._clear_pdf_text_selection()
 
     def test_detached_plan_action_tracks_empty_page_and_open_window_recovery(self):
-        from ost_visualizer.presentation.actions.action_ids import (
-            ACTION_ANNOTATION_WINDOW,
-        )
-        from ost_visualizer.presentation.main_window import MainWindow
 
         page = self.data.page
         pages = {page.uid: page}
@@ -674,13 +712,12 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self._assert_first_page_restores_detached_plan(remote=False)
 
     def _assert_first_page_restores_detached_plan(self, *, remote):
-        from ost_visualizer.application.dtos.remote_projection_dtos import (
-            RemoteProjectionBarrier,
-        )
-        from tests.presentation.coordinators.test_remote_plan_update_pipeline import (
-            _ManualThreadPool,
-            _QueuedBridge,
-        )
+        _ManualThreadPool = importlib.import_module(
+            "tests.presentation.coordinators.test_remote_plan_update_pipeline"
+        )._ManualThreadPool
+        _QueuedBridge = importlib.import_module(
+            "tests.presentation.coordinators.test_remote_plan_update_pipeline"
+        )._QueuedBridge
 
         page = self.data.page
         pages = {page.uid: page}
@@ -766,13 +803,12 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         )
 
     def test_remote_page_projection_cannot_rewind_reopened_detached_plan(self):
-        from ost_visualizer.application.dtos.remote_projection_dtos import (
-            RemoteProjectionBarrier,
-        )
-        from tests.presentation.coordinators.test_remote_plan_update_pipeline import (
-            _ManualThreadPool,
-            _QueuedBridge,
-        )
+        _ManualThreadPool = importlib.import_module(
+            "tests.presentation.coordinators.test_remote_plan_update_pipeline"
+        )._ManualThreadPool
+        _QueuedBridge = importlib.import_module(
+            "tests.presentation.coordinators.test_remote_plan_update_pipeline"
+        )._QueuedBridge
 
         active = [self.detached.view]
 
@@ -791,7 +827,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             create_view=create_view,
             update_view=lambda _view: None,
         )
-        self.manager._coord_factory = SimpleNamespace(create=lambda: object())
+        self.manager._coord_factory = SimpleNamespace(create=object)
         self.manager._infrastructure_provider = SimpleNamespace(
             create_plan_view_renderers=lambda *_args: renderers()
         )
@@ -861,9 +897,6 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 self.assertFalse(pool.runnables)
 
     def test_deleted_page_restore_target_does_not_resurrect_detached_plan(self):
-        from ost_visualizer.presentation.managers.ui_access_manager import (
-            PlanSurfaceAccessState,
-        )
 
         page = self.data.page
         pages = {page.uid: page}
@@ -886,7 +919,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             create_view=create_view,
             update_view=lambda _view: None,
         )
-        self.manager._coord_factory = SimpleNamespace(create=lambda: object())
+        self.manager._coord_factory = SimpleNamespace(create=object)
         self.manager._infrastructure_provider = SimpleNamespace(
             create_plan_view_renderers=lambda *_args: renderers()
         )
@@ -1059,17 +1092,12 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self._assert_same_path_replacement(preserve_timestamp=False)
 
     def test_delayed_paste_does_not_replace_newer_plan_selection(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            AuthoritativeMutationResult,
-            PlanItemsPastePayload,
-        )
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
-        from tests.presentation.handlers.test_plan_view_action_handler import (
-            FakeWriteService,
-            PlanViewActionHandlerTests,
-        )
+        FakeWriteService = importlib.import_module(
+            "tests.presentation.handlers.test_plan_view_action_handler"
+        ).FakeWriteService
+        PlanViewActionHandlerTests = importlib.import_module(
+            "tests.presentation.handlers.test_plan_view_action_handler"
+        ).PlanViewActionHandlerTests
 
         write = FakeWriteService()
         handler = PlanViewActionHandlerTests._paste_handler(
@@ -1224,16 +1252,12 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                         self.assertEqual(bool(surface._selection_items), bool(expected))
 
     def test_annotation_insert_completion_respects_newer_selection_and_tool(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            AuthoritativeMutationResult,
-        )
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
-        from tests.presentation.handlers.test_plan_view_action_handler import (
-            FakeWriteService,
-            PlanViewActionHandlerTests,
-        )
+        FakeWriteService = importlib.import_module(
+            "tests.presentation.handlers.test_plan_view_action_handler"
+        ).FakeWriteService
+        PlanViewActionHandlerTests = importlib.import_module(
+            "tests.presentation.handlers.test_plan_view_action_handler"
+        ).PlanViewActionHandlerTests
 
         write = FakeWriteService()
         handler = PlanViewActionHandlerTests._paste_handler(
@@ -1333,20 +1357,12 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     self.assertEqual(other.get_selected_uids(), ["other-surface"])
 
     def test_tool_only_change_supersedes_pending_annotation_reactivation(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            AuthoritativeMutationResult,
-        )
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
-        from ost_visualizer.domain.entities.condition import Condition
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            UndoRedoService,
-        )
-        from tests.presentation.handlers.test_plan_view_action_handler import (
-            FakeWriteService,
-            PlanViewActionHandlerTests,
-        )
+        FakeWriteService = importlib.import_module(
+            "tests.presentation.handlers.test_plan_view_action_handler"
+        ).FakeWriteService
+        PlanViewActionHandlerTests = importlib.import_module(
+            "tests.presentation.handlers.test_plan_view_action_handler"
+        ).PlanViewActionHandlerTests
 
         write = FakeWriteService()
         handler = PlanViewActionHandlerTests._paste_handler(
@@ -1551,15 +1567,15 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                         self.assertEqual(other.get_selected_uids(), ["other-surface"])
 
     def _main_edit_action_projection(self):
-        from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
-        from ost_visualizer.presentation.coordinators.toolbar_state_coordinator import (
-            ToolbarStateCoordinator,
-        )
-        from tests.presentation.coordinators.test_toolbar_state_coordinator import (
-            _Access,
-            _IndexWidget,
-            _UiState,
-        )
+        _Access = importlib.import_module(
+            "tests.presentation.coordinators.test_toolbar_state_coordinator"
+        )._Access
+        _IndexWidget = importlib.import_module(
+            "tests.presentation.coordinators.test_toolbar_state_coordinator"
+        )._IndexWidget
+        _UiState = importlib.import_module(
+            "tests.presentation.coordinators.test_toolbar_state_coordinator"
+        )._UiState
 
         toolbar = ToolbarStateCoordinator(
             _UiState(selected_bid_ref=self.bid_ref, active_page_uid=self.data.page.uid),
@@ -1605,7 +1621,6 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         return toolbar, (copy, delete, duplicate), coordinator
 
     def test_queued_plan_reload_restores_annotation_and_page_settings_controls(self):
-        from ost_visualizer.presentation.utils.qt_callback_bridge import QtVoidCallback
 
         toolbar, _actions, coordinator = self._main_edit_action_projection()
         annotation = QtGui.QAction(self.main_plan)
@@ -1719,14 +1734,6 @@ class CrossSurfacePresentationTests(unittest.TestCase):
     def test_takeoff_delete_history_and_recovery_keep_actions_with_current_selection(
         self,
     ):
-        from ost_visualizer.domain.entities.condition import Condition
-        from ost_visualizer.domain.entities.takeoff import Takeoff
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            UndoRedoService,
-        )
-        from tests.presentation.components.plan_view.overlay_support import (
-            RecordingPathTakeoffRenderer,
-        )
 
         toolbar, actions, coordinator = self._main_edit_action_projection()
         coordinator._nav = SimpleNamespace(is_refreshing=False)
@@ -1791,20 +1798,12 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self.assertFalse(any(a.isEnabled() for a in actions))
 
     def test_paste_history_projection_does_not_replay_old_result_selection(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            AuthoritativeMutationResult,
-            PlanItemsPastePayload,
-        )
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            UndoRedoService,
-        )
-        from tests.presentation.handlers.test_plan_view_action_handler import (
-            FakeWriteService,
-            PlanViewActionHandlerTests,
-        )
+        FakeWriteService = importlib.import_module(
+            "tests.presentation.handlers.test_plan_view_action_handler"
+        ).FakeWriteService
+        PlanViewActionHandlerTests = importlib.import_module(
+            "tests.presentation.handlers.test_plan_view_action_handler"
+        ).PlanViewActionHandlerTests
 
         write = FakeWriteService()
         handler = PlanViewActionHandlerTests._paste_handler(
@@ -1930,13 +1929,12 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     self.assertEqual(other.get_selected_uids(), ["other-surface"])
 
     def test_late_edit_results_do_not_replace_selection_after_history_moves(self):
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            UndoRedoService,
-        )
-        from tests.presentation.handlers.test_plan_view_action_handler import (
-            FakeWriteService,
-            PlanViewActionHandlerTests,
-        )
+        FakeWriteService = importlib.import_module(
+            "tests.presentation.handlers.test_plan_view_action_handler"
+        ).FakeWriteService
+        PlanViewActionHandlerTests = importlib.import_module(
+            "tests.presentation.handlers.test_plan_view_action_handler"
+        ).PlanViewActionHandlerTests
 
         write = FakeWriteService()
         handler = PlanViewActionHandlerTests._paste_handler(
@@ -2136,11 +2134,6 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                 self.assertFalse(history.can_redo())
 
     def test_deleted_layer_relationship_stays_cleared_across_four_surface_reopen(self):
-        from ost_visualizer.domain.entities.condition import Condition
-        from ost_visualizer.domain.entities.takeoff import Takeoff
-        from tests.presentation.components.plan_view.overlay_support import (
-            RecordingPathTakeoffRenderer,
-        )
 
         page = self.data.page
         condition = Condition(uid="condition-1", layer_uid="deleted-layer")
@@ -2180,7 +2173,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             create_view=create_view,
             update_view=lambda _view: None,
         )
-        self.manager._coord_factory = SimpleNamespace(create=lambda: object())
+        self.manager._coord_factory = SimpleNamespace(create=object)
         self.manager._infrastructure_provider = SimpleNamespace(
             create_plan_view_renderers=plan_renderers
         )
@@ -2335,14 +2328,6 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                         coordinator.set_mesh_window_visible(False)
 
     def test_persisted_detached_preference_waits_for_current_page_after_deletion(self):
-        from ost_visualizer.domain.entities.workspace_state import WorkspaceState
-        from ost_visualizer.infrastructure.persistence.repositories.json_workspace_state_repository import (
-            JsonWorkspaceStateRepository,
-        )
-        from ost_visualizer.presentation.coordinators.workspace_state_coordinator import (
-            WorkspaceStateCoordinator,
-        )
-        from ost_visualizer.presentation.main_window import MainWindow
 
         saved = WorkspaceState()
         saved.detached_windows.annotation_view.open = True
@@ -2363,7 +2348,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             create_view=create_view,
             update_view=lambda _view: None,
         )
-        self.manager._coord_factory = SimpleNamespace(create=lambda: object())
+        self.manager._coord_factory = SimpleNamespace(create=object)
         self.manager._infrastructure_provider = SimpleNamespace(
             create_plan_view_renderers=lambda *_args: renderers()
         )
@@ -2581,17 +2566,33 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 if remote:
                     page.image_show_mode = mode
                     if texture_only:
-                        from tests.helpers.sql.collaboration import (
-                            BidLoadResult,
-                            ConflictResolutionService,
-                            HydratedDatabaseChangeBatch,
-                            RemoteChangeReconciliationService,
-                            ResourceRef,
-                            _batch,
-                            _change,
-                            _ProjectData,
-                            _token_service,
-                        )
+                        BidLoadResult = importlib.import_module(
+                            "tests.helpers.sql.collaboration"
+                        ).BidLoadResult
+                        ConflictResolutionService = importlib.import_module(
+                            "tests.helpers.sql.collaboration"
+                        ).ConflictResolutionService
+                        HydratedDatabaseChangeBatch = importlib.import_module(
+                            "tests.helpers.sql.collaboration"
+                        ).HydratedDatabaseChangeBatch
+                        RemoteChangeReconciliationService = importlib.import_module(
+                            "tests.helpers.sql.collaboration"
+                        ).RemoteChangeReconciliationService
+                        ResourceRef = importlib.import_module(
+                            "tests.helpers.sql.collaboration"
+                        ).ResourceRef
+                        _batch = importlib.import_module(
+                            "tests.helpers.sql.collaboration"
+                        )._batch
+                        _change = importlib.import_module(
+                            "tests.helpers.sql.collaboration"
+                        )._change
+                        _ProjectData = importlib.import_module(
+                            "tests.helpers.sql.collaboration"
+                        )._ProjectData
+                        _token_service = importlib.import_module(
+                            "tests.helpers.sql.collaboration"
+                        )._token_service
 
                         data = _ProjectData(self.bid_ref.file_path)
                         data.bid_ref = self.bid_ref
@@ -3091,9 +3092,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     page_floor_elevations={page.uid: 0.0},
                     takeoff_uids=[],
                 )
-            from tests.presentation.coordinators.ui_event_coordinator_support import (
-                mesh_publication,
-            )
+            mesh_publication = importlib.import_module(
+                "tests.presentation.coordinators.ui_event_coordinator_support"
+            ).mesh_publication
 
             active = [self.detached.view]
 
@@ -3122,7 +3123,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 create_view=create_view,
                 update_view=lambda _view: None,
             )
-            self.manager._coord_factory = SimpleNamespace(create=lambda: object())
+            self.manager._coord_factory = SimpleNamespace(create=object)
             self.manager._infrastructure_provider = SimpleNamespace(
                 create_plan_view_renderers=plan_renderers
             )
@@ -3162,14 +3163,18 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             )
             patcher.start()
             self.addCleanup(patcher.stop)
-            from ost_visualizer.domain.entities.workspace_state import WorkspaceState
-            from ost_visualizer.infrastructure.persistence.repositories.json_workspace_state_repository import (
-                JsonWorkspaceStateRepository,
-            )
-            from ost_visualizer.presentation.coordinators.workspace_state_coordinator import (
-                WorkspaceStateCoordinator,
-            )
-            from ost_visualizer.presentation.main_window import MainWindow
+            WorkspaceState = importlib.import_module(
+                "ost_visualizer.domain.entities.workspace_state"
+            ).WorkspaceState
+            JsonWorkspaceStateRepository = importlib.import_module(
+                "ost_visualizer.infrastructure.persistence.repositories.json_workspace_state_repository"
+            ).JsonWorkspaceStateRepository
+            WorkspaceStateCoordinator = importlib.import_module(
+                "ost_visualizer.presentation.coordinators.workspace_state_coordinator"
+            ).WorkspaceStateCoordinator
+            MainWindow = importlib.import_module(
+                "ost_visualizer.presentation.main_window"
+            ).MainWindow
 
             saved_workspace = WorkspaceState()
             saved_workspace.detached_windows.annotation_view.open = True
@@ -3290,8 +3295,13 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                     "workspace-replace-page",
                                     "workspace-replace-bid-page",
                                 }:
-                                    saved_workspace.detached_windows.annotation_view.geometry_b64 = WorkspaceStateCoordinator._encode_byte_array(
-                                        self.detached.saveGeometry()
+                                    annotation_view = (
+                                        saved_workspace.detached_windows.annotation_view
+                                    )
+                                    annotation_view.geometry_b64 = (
+                                        WorkspaceStateCoordinator._encode_byte_array(
+                                            self.detached.saveGeometry()
+                                        )
                                     )
                                     workspace_repository.save(saved_workspace)
                                 data = _cover_sheet_data(image_path=page.image_path)
@@ -3356,7 +3366,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                 expected_color = QtGui.QColor(
                                     *texture.pixels_rgba[offset : offset + 4]
                                 )
-                                if mode != 2:
+                                if mode != _SHOW_BOTH_MODE:
                                     self.assertEqual(
                                         expected_color,
                                         QtGui.QColor(
@@ -3729,26 +3739,6 @@ class CrossSurfacePresentationTests(unittest.TestCase):
     def _assert_overlay_placement_refresh(
         self, *, remote, setting_kind="overlay_rect", raster_overlay=False
     ):
-        from contextlib import ExitStack
-
-        from ost_visualizer.application.services.base_write_service import (
-            BaseWriteService,
-        )
-        from ost_visualizer.application.services.page_visualization_metadata_service import (
-            PageVisualizationMetadataService,
-        )
-        from ost_visualizer.application.services.project_write_service import (
-            ProjectWriteService,
-        )
-        from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
-            PageRenderer,
-        )
-        from ost_visualizer.presentation.visualization.pdf.services.composite_renderer import (
-            CompositeRenderer,
-        )
-        from tests.presentation.visualization.native_plane_support import (
-            FakeProjectData as PlaneProjectData,
-        )
 
         with tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:
             paths = []
@@ -3852,17 +3842,33 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                         AppEvents.REMOTE_BID_CONTENT_CHANGED,
                         self.coordinator._invalidate_refreshed_image_sources,
                     )
-                    from tests.helpers.sql.collaboration import (
-                        BidLoadResult,
-                        ConflictResolutionService,
-                        HydratedDatabaseChangeBatch,
-                        RemoteChangeReconciliationService,
-                        ResourceRef,
-                        _batch,
-                        _change,
-                        _ProjectData,
-                        _token_service,
-                    )
+                    BidLoadResult = importlib.import_module(
+                        "tests.helpers.sql.collaboration"
+                    ).BidLoadResult
+                    ConflictResolutionService = importlib.import_module(
+                        "tests.helpers.sql.collaboration"
+                    ).ConflictResolutionService
+                    HydratedDatabaseChangeBatch = importlib.import_module(
+                        "tests.helpers.sql.collaboration"
+                    ).HydratedDatabaseChangeBatch
+                    RemoteChangeReconciliationService = importlib.import_module(
+                        "tests.helpers.sql.collaboration"
+                    ).RemoteChangeReconciliationService
+                    ResourceRef = importlib.import_module(
+                        "tests.helpers.sql.collaboration"
+                    ).ResourceRef
+                    _batch = importlib.import_module(
+                        "tests.helpers.sql.collaboration"
+                    )._batch
+                    _change = importlib.import_module(
+                        "tests.helpers.sql.collaboration"
+                    )._change
+                    _ProjectData = importlib.import_module(
+                        "tests.helpers.sql.collaboration"
+                    )._ProjectData
+                    _token_service = importlib.import_module(
+                        "tests.helpers.sql.collaboration"
+                    )._token_service
 
                     projection_data = _ProjectData(self.bid_ref.file_path)
                     projection_data.bid_ref = self.bid_ref
@@ -3988,23 +3994,6 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         local_completion=False,
         setting_kind="scale",
     ):
-        from contextlib import ExitStack
-
-        from ost_visualizer.application.services.base_write_service import (
-            BaseWriteService,
-        )
-        from ost_visualizer.application.services.page_visualization_metadata_service import (
-            PageVisualizationMetadataService,
-        )
-        from ost_visualizer.application.services.project_write_service import (
-            ProjectWriteService,
-        )
-        from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
-            PageRenderer,
-        )
-        from tests.presentation.visualization.native_plane_support import (
-            FakeProjectData as PlaneProjectData,
-        )
 
         with tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:
             path = str(Path(directory) / "scale.pdf")
@@ -4118,7 +4107,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                             lambda _path, _resources, _operation, save, _fields: save()
                         )
                         if setting_kind == "layer_name":
-                            from ost_visualizer.domain.entities.layer import BidLayer
+                            BidLayer = importlib.import_module(
+                                "ost_visualizer.domain.entities.layer"
+                            ).BidLayer
 
                             layers = [
                                 BidLayer(
@@ -4210,9 +4201,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     self.assertIs(cache._cache[key], image)
                 # Calibrated OverlayRect is rescaled by normal scale persistence.
                 # Its physical placement and composed pixels therefore survive.
-                from ost_visualizer.presentation.visualization.pdf.services.composite_renderer import (
-                    CompositeRenderer,
-                )
+                CompositeRenderer = importlib.import_module(
+                    "ost_visualizer.presentation.visualization.pdf.services.composite_renderer"
+                ).CompositeRenderer
 
                 overlay = QtGui.QImage(16, 16, QtGui.QImage.Format.Format_RGB32)
                 overlay.fill(QtGui.QColor("blue"))
@@ -4325,7 +4316,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             self.coordinator._invalidate_refreshed_image_sources(
                 file_path=self.bid_ref.file_path
             )
-            self.manager._coord_factory = SimpleNamespace(create=lambda: object())
+            self.manager._coord_factory = SimpleNamespace(create=object)
             self.manager._infrastructure_provider = SimpleNamespace(
                 create_plan_view_renderers=real_renderers
             )
@@ -4348,13 +4339,12 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self._assert_sql_image_rejection(source_save=False)
 
     def test_deferred_remote_page_replacement_cannot_overwrite_newer_pixels(self):
-        from ost_visualizer.application.dtos.remote_projection_dtos import (
-            RemoteProjectionBarrier,
-        )
-        from tests.presentation.coordinators.test_remote_plan_update_pipeline import (
-            _ManualThreadPool,
-            _QueuedBridge,
-        )
+        _ManualThreadPool = importlib.import_module(
+            "tests.presentation.coordinators.test_remote_plan_update_pipeline"
+        )._ManualThreadPool
+        _QueuedBridge = importlib.import_module(
+            "tests.presentation.coordinators.test_remote_plan_update_pipeline"
+        )._QueuedBridge
 
         pool, bridge = _ManualThreadPool(), _QueuedBridge()
         viewer = ViewerSyncCoordinator(
@@ -4814,7 +4804,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             )
             return bundle
 
-        self.manager._coord_factory = SimpleNamespace(create=lambda: object())
+        self.manager._coord_factory = SimpleNamespace(create=object)
         self.manager._infrastructure_provider = SimpleNamespace(
             create_plan_view_renderers=real_renderers
         )
@@ -6245,7 +6235,7 @@ class SceneControlPresentationTests(unittest.TestCase):
                     self.assertTrue(combo.isEnabled())
                     self.assertTrue(all(action.isEnabled() for action in actions))
                     self.assertAlmostEqual(viewer.get_zoom_percent(), 175.0, places=5)
-                if generation == 4:
+                if generation == _EDIT_ZOOM_GENERATION:
                     combo.setEditText("180")
                     viewer.update_plan_texture()
                     self.assertEqual(combo.currentText(), "180")

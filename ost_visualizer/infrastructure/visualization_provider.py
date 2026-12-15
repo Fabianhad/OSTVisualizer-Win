@@ -46,6 +46,10 @@ from ..shared.texts import (
 )
 from .utils.filename import sanitize_filename
 
+_PAGE_PAIR_COUNT = 2
+_MIN_TRUNCATED_PROJECT_LENGTH = 10
+
+
 _MAX_EXPORT_FILENAME_LENGTH = 255
 _EXPORTABLE_CONDITION_TYPES = frozenset(
     {
@@ -80,7 +84,7 @@ def _prepare_export_filename(
             page_name=clean_names[0],
             extension=format_extension,
         )
-    elif len(clean_names) == 2:
+    elif len(clean_names) == _PAGE_PAIR_COUNT:
         filename = VISUALIZATION_PROVIDER_LABEL_TWO_PAGES_FILE_NAME.format(
             bid_name=clean_bid_name,
             first_page_name=clean_names[0],
@@ -99,7 +103,7 @@ def _prepare_export_filename(
         return filename
     overflow = len(filename) - _MAX_EXPORT_FILENAME_LENGTH
     max_project_length = len(clean_bid_name) - overflow - 3
-    if max_project_length > 10:
+    if max_project_length > _MIN_TRUNCATED_PROJECT_LENGTH:
         truncated_project = clean_bid_name[:max_project_length] + "..."
         return filename.replace(clean_bid_name, truncated_project, 1)
     if len(clean_names) == 1:

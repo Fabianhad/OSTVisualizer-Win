@@ -26,6 +26,9 @@ from ....services.color_service import ColorService
 from ....utils.mesh import prepare_vertices_for_shading
 from ..hover_text import hover_elevations, hover_name
 
+_TRIANGLE_VERTEX_COUNT = 3
+
+
 Bounds = tuple[float, float, float, float, float, float]
 
 
@@ -171,7 +174,9 @@ class ThreejsMeshAdapter:
         if not mesh_data or not mesh_data.vertices or not mesh_data.faces:
             return None
         raw_vertices = [tuple(v) for v in mesh_data.vertices]
-        raw_faces = [tuple(f[:3]) for f in mesh_data.faces if len(f) >= 3]
+        raw_faces = [
+            tuple(f[:3]) for f in mesh_data.faces if len(f) >= _TRIANGLE_VERTEX_COUNT
+        ]
         vertices, normals, faces = prepare_vertices_for_shading(raw_vertices, raw_faces)
         vertex_buffer = []
         normal_buffer = []

@@ -50,6 +50,8 @@ from tests.application.services.reconciliation_support import (
     _TokenReader,
 )
 
+_FOREIGN_BID_UID = 9
+
 
 class RemoteChangeReconciliationServiceCollaborationTests(unittest.TestCase):
     @staticmethod
@@ -114,7 +116,9 @@ class RemoteChangeReconciliationServiceCollaborationTests(unittest.TestCase):
                     tokens.expected_versions(database_id, (resource,))[0].expected,
                     change.resulting_version,
                 )
-                other_scope = ResourceRef("condition", "42", 8 if bid_uid == 9 else 9)
+                other_scope = ResourceRef(
+                    "condition", "42", 8 if bid_uid == _FOREIGN_BID_UID else 9
+                )
                 self.assertEqual(
                     tokens.expected_versions(database_id, (other_scope,)), ()
                 )
@@ -2235,7 +2239,8 @@ class RemoteReconciliationBoundaryTests(unittest.TestCase):
     @staticmethod
     def _payload(events, event_type):
         payloads = [p for event, p in events.published if event is event_type]
-        assert len(payloads) == 1, payloads
+        if len(payloads) != 1:
+            raise AssertionError(payloads)
         return payloads[0]
 
     MALFORMED = ReconciliationResult(

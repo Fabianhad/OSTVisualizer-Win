@@ -244,7 +244,8 @@ class _CapturingLogger:
         self.records.append((level, message % args if args else message))
 
     def error(self, message, *args, **kwargs):
-        self._add("error", message, args)
+        level = "exception" if kwargs.get("exc_info") is True else "error"
+        self._add(level, message, args)
 
     def warning(self, message, *args, **kwargs):
         self._add("warning", message, args)

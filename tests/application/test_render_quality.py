@@ -1,5 +1,6 @@
 import unittest
 
+from ost_visualizer.application import render_quality as rq
 from ost_visualizer.application.render_quality import (
     CONSTRAINED_RENDER_SCALE_FLOOR,
     INTERACTIVE_PDF_RENDER_SCALE,
@@ -69,7 +70,6 @@ class RenderQualityNumericCoercionTests(unittest.TestCase):
 
 class RenderFrameAlignmentTests(unittest.TestCase):
     def test_frame_origins_snap_to_the_render_pixel_grid_for_any_positive_scale(self):
-        from ost_visualizer.application import render_quality as rq
 
         self.assertEqual(rq.align_rendered_frame_origin(3.0, 0.5), 4.0)
         self.assertEqual(rq.align_rendered_frame_origin(2.9, 0.5), 2.0)
@@ -78,7 +78,6 @@ class RenderFrameAlignmentTests(unittest.TestCase):
         self.assertEqual(rq.align_rendered_frame_origin(-3.0, 0.5), -2.0)
 
     def test_a_non_positive_scale_leaves_the_origin_untouched(self):
-        from ost_visualizer.application import render_quality as rq
 
         for scale in (0.0, -1.0, -0.5):
             self.assertEqual(rq.align_rendered_frame_origin(3.3, scale), 3.3)

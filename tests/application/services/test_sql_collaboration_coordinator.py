@@ -1,7 +1,9 @@
 import contextlib
+import importlib
 import json
 import os
 import queue
+import tempfile
 import threading
 import time
 import unittest
@@ -9,11 +11,13 @@ import uuid
 from dataclasses import (
     FrozenInstanceError,
     replace,
+    replace as dataclass_replace,
 )
 from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import Mock, patch
 
+import ost_visualizer.application.services.sql_collaboration_coordinator as module
 from ost_visualizer.application.dtos.collaboration_dtos import (
     COLLABORATION_LOCK_SECONDS,
     COLLABORATION_STALE_SECONDS,
@@ -55,6 +59,9 @@ from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
 )
+from ost_visualizer.application.services.conflict_resolution_service import (
+    ConflictResolutionService,
+)
 from ost_visualizer.application.services.database_capability_service import (
     DatabaseCapabilityService,
 )
@@ -65,8 +72,14 @@ from ost_visualizer.application.services.database_session_registry import (
     DatabaseSessionRegistry,
 )
 from ost_visualizer.application.services.local_draft_registry import LocalDraftRegistry
+from ost_visualizer.application.services.page_load_strategy_service import (
+    PageLoadStrategyService,
+)
 from ost_visualizer.application.services.pending_mutation_registry import (
     PendingMutationRegistry,
+)
+from ost_visualizer.application.services.remote_change_reconciliation_service import (
+    RemoteChangeReconciliationService,
 )
 from ost_visualizer.application.services.sql_collaboration_coordinator import (
     CONTROLLED_RECOVERY_AUTOMATIC_RETRIES,
@@ -77,11 +90,14 @@ from ost_visualizer.application.services.sql_collaboration_coordinator import (
     _QueuedMutation,
     _WorkerEndReason,
 )
+from ost_visualizer.domain.entities.area import BidArea
+from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
     SqlServerDatabaseLocation,
     SqlServerDatabaseLocation as _ConflictPinLocation,
 )
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
 )
@@ -99,12 +115,19 @@ from ost_visualizer.infrastructure.sql.errors import (
     classify_pyodbc_error as _conflict_pin_classify,
 )
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
+from ost_visualizer.presentation.visualization.pdf import (
+    page_cache as page_cache_module,
+)
+from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
     COLLABORATION_STORE_MESSAGE_THE_EDIT_LOCK_EXPIRED_AND_CAN,
+    FILE_ERROR_REASONS_MESSAGE_THE_NETWORK_LOCATION_IS_NOT_AVAILABLE,
     LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_DURABLE_SQL_OPERATION_DOES_NOT,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_LIFECYCLE_CRITICAL_SQL_MUTATION_DID,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_PENDING_REMOTE_TRANSACTION_OVERLAPS_AN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_RECOVERED_SQL_OPERATION_RESULT_WAS,
@@ -149,6 +172,7 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_RUNTIME_CHANGED_BEFORE_THE,
     SQL_ERRORS_MESSAGE_SQL_SERVER_RETURNED_AN_UNEXPECTED_ERROR,
 )
+from tests.application.services import reconciliation_support
 from tests.helpers.sql.collaboration import (
     _AlwaysUnavailableStore,
     _batch,
@@ -199,6 +223,16 @@ from tests.helpers.sql.strict_sql_fakes import (
     applock_rules as _conflict_pin_applock_rules,
     sql_server_error as _conflict_pin_error,
 )
+
+_EXPECTED_RESULT_COUNT = 2
+_RESTARTED_SESSION_COUNT = 2
+_SECOND_RESTART_SESSION_COUNT = 3
+_EXPECTED_STATUS_COUNT = 2
+_GATED_CALL = 2
+_EXPECTED_DELAY_COUNT = 7
+_QUIET_POLLS_REQUIRED = 3
+_RESTART_ATTEMPTS = 2
+_EXPECTED_HELD_LOOKUPS = 2
 
 
 class _CheckpointAwareStore(_CollaborationStore):
@@ -695,6 +729,10 @@ class SqlCollaborationCoordinatorCollaborationTests(
             payload={"condition_uid": "42"},
             edit_lease_handle=handle,
         )
+
+        def call_operation():
+            return _committed_execution()
+
         queued = _QueuedMutation(
             database_id="database",
             runtime_generation=4,
@@ -702,7 +740,7 @@ class SqlCollaborationCoordinatorCollaborationTests(
             owning_surface="condition-sidebar",
             resources=request.resources,
             dependency_resources=(),
-            operation=lambda: _committed_execution(),
+            operation=call_operation,
             callback=lambda _result: None,
             typed_request=request,
             edit_lease_handle=handle,
@@ -3444,7 +3482,7 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
 
         def complete(result):
             results.append(result)
-            if len(results) == 2:
+            if len(results) == _EXPECTED_RESULT_COUNT:
                 completed.set()
 
         for index in (1, 2):
@@ -3636,7 +3674,7 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
 
         def complete(result):
             results.append(result)
-            if len(results) == 2:
+            if len(results) == _EXPECTED_RESULT_COUNT:
                 completed.set()
 
         resource = ResourceRef("takeoffs_collection", "8", 8)
@@ -3788,7 +3826,7 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
 
         def complete(result):
             results.append(result)
-            if len(results) == 2:
+            if len(results) == _EXPECTED_RESULT_COUNT:
                 completed.set()
 
         resource = ResourceRef("takeoffs_collection", "8", 8)
@@ -5237,7 +5275,7 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
         def record(label):
             return lambda success, message: (
                 results.append((label, success, message)),
-                completed.set() if len(results) == 2 else None,
+                completed.set() if len(results) == _EXPECTED_RESULT_COUNT else None,
             )
 
         with patch.object(store, "close_session", wraps=store.close_session) as close:
@@ -6131,11 +6169,15 @@ class SqlCollaborationCoordinatorResumeControlledRecoveryTests(
             ),
         )
         results = []
+
+        def committed_execution():
+            return _committed_execution()
+
         _queue_test_mutation(
             coordinator,
             descriptor.database_id,
             (ResourceRef("page", "8", 8),),
-            lambda: _committed_execution(),
+            committed_execution,
             results.append,
             expected_id_count=0,
             operation_id="noncritical-page-view",
@@ -8266,7 +8308,8 @@ class SqlCollaborationLeaseExpiryTests(_SecondPassBase):
             AppEvents.COLLABORATION_STATE_CHANGED,
             lambda database_id="", state="", **_payload: (
                 restored.set()
-                if state == "healthy" and run.store.start_count == 2
+                if state == "healthy"
+                and run.store.start_count == _RESTARTED_SESSION_COUNT
                 else None
             ),
         )
@@ -8525,7 +8568,9 @@ class SqlCollaborationUiBridgeLifecycleTests(_SecondPassBase):
         first_session = coordinator._sessions.get(database_id)
         store.fail_once["heartbeat"] = DatabaseCatalogError("lost", retryable=True)
         self.assertTrue(
-            dispatcher.pump_until(lambda: store.calls["start_session"] >= 2, 5)
+            dispatcher.pump_until(
+                lambda: store.calls["start_session"] >= _RESTARTED_SESSION_COUNT, 5
+            )
         )
         self.assertTrue(
             dispatcher.pump_until(
@@ -8563,7 +8608,7 @@ class SqlCollaborationUiBridgeLifecycleTests(_SecondPassBase):
         self.assertTrue(
             dispatcher.pump_until(
                 lambda: (
-                    store.calls["start_session"] >= 3
+                    store.calls["start_session"] >= _SECOND_RESTART_SESSION_COUNT
                     and state() == SynchronizationState.HEALTHY
                 ),
                 5,
@@ -8598,7 +8643,9 @@ class SqlCollaborationUiBridgeLifecycleTests(_SecondPassBase):
         )
         request = coordinator._pending_mutations.for_database(database_id)[0].request
         store.durable_results[request.operation_id] = _durable_result(request, "501")
-        self.assertTrue(dispatcher.pump_until(lambda: len(statuses) >= 2, 5))
+        self.assertTrue(
+            dispatcher.pump_until(lambda: len(statuses) >= _EXPECTED_STATUS_COUNT, 5)
+        )
         self.assertTrue(
             dispatcher.pump_until(lambda: state() == SynchronizationState.HEALTHY, 5)
         )
@@ -8875,7 +8922,7 @@ class SqlCollaborationUncertainCommitTests(_SecondPassBase):
             lambda: writes.append("write") or _unknown_commit(),
             lambda result: (
                 results.append(result),
-                done.set() if len(results) == 2 else None,
+                done.set() if len(results) == _EXPECTED_RESULT_COUNT else None,
             ),
             operation_id="uncertain-worker",
         )
@@ -11177,6 +11224,10 @@ class SqlCollaborationRuntimeStateTests(unittest.TestCase):
 
     def test_a_queued_mutation_is_an_immutable_snapshot(self):
         request = _placement_request("database", "frozen")
+
+        def call_operation():
+            return _committed_execution()
+
         queued = _QueuedMutation(
             database_id="database",
             runtime_generation=1,
@@ -11184,7 +11235,7 @@ class SqlCollaborationRuntimeStateTests(unittest.TestCase):
             owning_surface=request.owning_surface,
             resources=request.resources,
             dependency_resources=(),
-            operation=lambda: _committed_execution(),
+            operation=call_operation,
             callback=lambda _result: None,
             typed_request=request,
         )
@@ -11776,7 +11827,7 @@ class SqlCollaborationWorkerStopGateTests(_SecondPassBase):
 
         def gated(runtime):
             calls.append(runtime)
-            if len(calls) == 2:
+            if len(calls) == _GATED_CALL:
                 gate.entered.set()
                 gate.release.wait(5)
             return original(runtime)
@@ -11830,7 +11881,8 @@ class SqlCollaborationWorkerRecoveryLoopTests(_SecondPassBase):
             AppEvents.COLLABORATION_STATE_CHANGED,
             lambda database_id="", state="", **_payload: (
                 recovered.set()
-                if state == "healthy" and store.calls["start_session"] == 2
+                if state == "healthy"
+                and store.calls["start_session"] == _RESTARTED_SESSION_COUNT
                 else None
             ),
         )
@@ -11859,7 +11911,10 @@ class SqlCollaborationWorkerRecoveryLoopTests(_SecondPassBase):
         )
         self.assertTrue(coordinator.resume_controlled_recovery(database_id))
         deadline = time.monotonic() + 3
-        while store.calls["start_session"] < 3 and time.monotonic() < deadline:
+        while (
+            store.calls["start_session"] < _SECOND_RESTART_SESSION_COUNT
+            and time.monotonic() < deadline
+        ):
             time.sleep(0.01)
         self.assertEqual(store.calls["start_session"], 3)
         _stop_database(coordinator, database_id)
@@ -12348,7 +12403,9 @@ class SqlCollaborationWorkerRetryTests(_SecondPassBase):
                 )
                 self.assertTrue(recovered.wait(3))
                 deadline = time.monotonic() + 3
-                while len(delays) < 7 and time.monotonic() < deadline:
+                while (
+                    len(delays) < _EXPECTED_DELAY_COUNT and time.monotonic() < deadline
+                ):
                     time.sleep(0.01)
                 self.assertEqual(delays[6], 0)
                 self.addCleanup(
@@ -12387,7 +12444,7 @@ class SqlCollaborationWorkerRetryTests(_SecondPassBase):
                 store.fail_once["heartbeat"] = factory()
                 deadline = time.monotonic() + 3
                 while (
-                    store.calls.get("start_session", 0) < 2
+                    store.calls.get("start_session", 0) < _RESTARTED_SESSION_COUNT
                     and time.monotonic() < deadline
                 ):
                     time.sleep(0.01)
@@ -12665,7 +12722,6 @@ class SqlCollaborationWorkerClockTests(_SecondPassBase):
 
 class SqlCollaborationWorkerPollingCadenceTests(_SecondPassBase):
     def test_poll_interval_follows_edit_selection_and_idle_state_with_jitter(self):
-        import ost_visualizer.application.services.sql_collaboration_coordinator as module
 
         policy = CollaborationPollingPolicy(
             selected_database_seconds=2.0,
@@ -12704,7 +12760,6 @@ class SqlCollaborationWorkerPollingCadenceTests(_SecondPassBase):
         self.assertEqual(coordinator._next_poll_interval(runtime), 0.05)
 
     def test_reconnect_delay_uses_the_attempt_step_with_jitter_and_a_floor(self):
-        import ost_visualizer.application.services.sql_collaboration_coordinator as module
 
         policy = CollaborationPollingPolicy(
             jitter_ratio=0.5, reconnect_backoff_seconds=(0.01, 2.0, 6.0)
@@ -13168,6 +13223,10 @@ class SqlCollaborationMutationProcessingTests(_SecondPassBase):
             payload={},
             edit_lease_handle=handle,
         )
+
+        def call_operation():
+            return _committed_execution()
+
         queued = _QueuedMutation(
             database_id="database",
             runtime_generation=4,
@@ -13175,7 +13234,7 @@ class SqlCollaborationMutationProcessingTests(_SecondPassBase):
             owning_surface="condition-sidebar",
             resources=request.resources,
             dependency_resources=(),
-            operation=lambda: _committed_execution(),
+            operation=call_operation,
             callback=lambda _result: None,
             typed_request=request,
             edit_lease_handle=handle,
@@ -15370,7 +15429,10 @@ class SqlCollaborationCoordinatorTransactionConflictPinTests(_SecondPassBase):
                 store.commit_marker(_durable_result(request, "501"))
                 self.assertTrue(
                     dispatcher.pump_until(
-                        lambda *, statuses=statuses: len(statuses) >= 2, 5
+                        lambda *, statuses=statuses: (
+                            len(statuses) >= _EXPECTED_STATUS_COUNT
+                        ),
+                        5,
                     )
                 )
                 self.assertTrue(
@@ -15939,7 +16001,7 @@ class SqlCollaborationRefreshReprobeTests(_SecondPassBase):
             return
         deadline = time.monotonic() + 10
         quiet = 0
-        while quiet < 3:
+        while quiet < _QUIET_POLLS_REQUIRED:
             quiet = 0 if self.collaboration_threads_alive() else quiet + 1
             self.assertLess(time.monotonic(), deadline, "collaboration never idled")
             time.sleep(0.02)
@@ -16156,7 +16218,9 @@ class SqlCollaborationRefreshReprobeTests(_SecondPassBase):
         self.assertEqual(store.attempts, 1)
         self.assertFalse(coordinator._runtime(database_id).thread.is_alive())
         events.publish(AppEvents.DATABASE_REFRESHED, file_path=database_id)
-        self.assertTrue(dispatcher.pump_until(lambda: store.attempts >= 2, 5))
+        self.assertTrue(
+            dispatcher.pump_until(lambda: store.attempts >= _RESTART_ATTEMPTS, 5)
+        )
         # The restart is a normal start (retry_initial_failure defaults to True):
         # the replacement worker stays alive and retries at the reconnect backoff.
         replacement = coordinator._runtime(database_id)
@@ -16210,7 +16274,8 @@ class SqlCollaborationRefreshReprobeTests(_SecondPassBase):
                 events.publish(AppEvents.DATABASE_REFRESHED, file_path=database_id)
                 self.assertTrue(
                     self.wait_until(
-                        dispatcher, lambda *, store=store: store.attempts >= 2
+                        dispatcher,
+                        lambda *, store=store: store.attempts >= _RESTART_ATTEMPTS,
                     )
                 )
                 replacement = coordinator._runtime(database_id)
@@ -16258,7 +16323,10 @@ class SqlCollaborationRefreshReprobeTests(_SecondPassBase):
                     events.publish(AppEvents.DATABASE_REFRESHED, file_path=database_id)
                     self.assertTrue(
                         self.wait_until(
-                            dispatcher, lambda *, results=results: len(results) >= 2
+                            dispatcher,
+                            lambda *, results=results: (
+                                len(results) >= _EXPECTED_RESULT_COUNT
+                            ),
                         )
                     )
                     self.assertEqual(log, ["dml"])
@@ -16977,7 +17045,10 @@ class SqlCollaborationMarkerQueryBlockedPinTests(_SecondPassBase):
                 events.publish(AppEvents.DATABASE_REFRESHED, file_path=database_id)
                 self.assertTrue(
                     dispatcher.pump_until(
-                        lambda *, results=results: len(results) >= 2, 5
+                        lambda *, results=results: (
+                            len(results) >= _EXPECTED_RESULT_COUNT
+                        ),
+                        5,
                     )
                 )
                 self.assertEqual(log, [self.DML])
@@ -17193,9 +17264,10 @@ class SqlCollaborationCoordinatorBidLockedRejectionTests(
         # Chain: executor DatabaseMutationResult(REJECTED, bid_locked) -> the real
         # ProjectWriteService result builder -> the real coordinator work loop ->
         # the QueuedMutationResult the caller's callback receives.
-        from dataclasses import replace as dataclass_replace
 
-        from tests.application.services.test_project_write_service import _Harness
+        _Harness = importlib.import_module(
+            "tests.application.services.test_project_write_service"
+        )._Harness
 
         harness = _Harness()
         harness.executor.status = MutationOutcomeStatus.REJECTED
@@ -17879,7 +17951,9 @@ class SqlCollaborationOperationTerminalStatusContractTests(_SecondPassBase):
         request = coordinator._pending_mutations.for_database(database_id)[0].request
         self.assertTrue(unknown_seen.wait(3))
         deadline = time.monotonic() + 3
-        while store.held_lookups < 2 and time.monotonic() < deadline:
+        while (
+            store.held_lookups < _EXPECTED_HELD_LOOKUPS and time.monotonic() < deadline
+        ):
             time.sleep(0.01)
         self.assertGreaterEqual(store.held_lookups, 2)
         _stop_database(coordinator, database_id)
@@ -17980,9 +18054,10 @@ class SqlCollaborationReconciliationPdfProbeTests(
     PROBE_LOGGER = "ost_visualizer.application.utils.path_probe"
 
     def setUp(self):
-        import tempfile
 
-        from ost_visualizer.application.utils import path_probe
+        path_probe = importlib.import_module(
+            "ost_visualizer.application.utils.path_probe"
+        )
 
         self.path_probe = path_probe
         path_probe._inaccessible_reasons.clear()
@@ -17992,18 +18067,6 @@ class SqlCollaborationReconciliationPdfProbeTests(
         self.pdf = os.path.join(folder.name, "S-100.pdf")
 
     def _reconciling_coordinator(self):
-        from ost_visualizer.application.services.conflict_resolution_service import (
-            ConflictResolutionService,
-        )
-        from ost_visualizer.application.services.page_load_strategy_service import (
-            PageLoadStrategyService,
-        )
-        from ost_visualizer.application.services.remote_change_reconciliation_service import (
-            RemoteChangeReconciliationService,
-        )
-        from ost_visualizer.domain.entities.page import Page
-        from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
-        from tests.application.services import reconciliation_support
 
         database_id = self.ready_coordinator()[1].database_id
         data = reconciliation_support._ProjectData(database_id)
@@ -18035,9 +18098,6 @@ class SqlCollaborationReconciliationPdfProbeTests(
 
     @staticmethod
     def _condition_and_area_change(database_id):
-        from ost_visualizer.domain.entities.area import BidArea
-        from ost_visualizer.domain.entities.condition import Condition
-        from tests.application.services import reconciliation_support
 
         condition = ResourceRef("condition", "42", 8)
         area = ResourceRef("area", "6", 8)
@@ -18072,9 +18132,6 @@ class SqlCollaborationReconciliationPdfProbeTests(
         return hydrated, area, area_change
 
     def _outage(self, winerror):
-        from ost_visualizer.presentation.visualization.pdf import (
-            page_cache as page_cache_module,
-        )
 
         stat = patch.object(
             self.path_probe,
@@ -18645,9 +18702,6 @@ class SqlCollaborationUserFacingFailureTextTests(_SecondPassBase):
         return results
 
     def test_a_developer_error_before_commit_shows_the_generic_sentence(self):
-        from ost_visualizer.shared.texts import (
-            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
-        )
 
         def operation():
             raise ValueError("SQL paste must use the collaboration queue")
@@ -18669,9 +18723,6 @@ class SqlCollaborationUserFacingFailureTextTests(_SecondPassBase):
         )
 
     def test_a_shared_refusal_before_commit_is_shown_as_it_is(self):
-        from ost_visualizer.shared.texts import (
-            PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
-        )
 
         def operation():
             raise RuntimeError(
@@ -18686,9 +18737,6 @@ class SqlCollaborationUserFacingFailureTextTests(_SecondPassBase):
         )
 
     def test_a_raw_submission_rejection_shows_the_generic_sentence(self):
-        from ost_visualizer.shared.texts import (
-            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
-        )
 
         coordinator, runtime = self.ready_coordinator()
         results = []
@@ -18748,10 +18796,6 @@ class SqlCollaborationWorkerFailureTextTests(_SecondPassBase):
     def test_a_network_error_shows_its_known_cause_and_an_unknown_one_the_generic_sentence(
         self,
     ):
-        from ost_visualizer.shared.texts import (
-            FILE_ERROR_REASONS_MESSAGE_THE_NETWORK_LOCATION_IS_NOT_AVAILABLE,
-            SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED,
-        )
 
         for error, expected in (
             (
@@ -18779,9 +18823,6 @@ class SqlCollaborationWorkerFailureTextTests(_SecondPassBase):
         )
 
     def test_a_shared_refusal_value_error_is_kept(self):
-        from ost_visualizer.shared.texts import (
-            PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
-        )
 
         coordinator, runtime = self._fresh()
         failures = []

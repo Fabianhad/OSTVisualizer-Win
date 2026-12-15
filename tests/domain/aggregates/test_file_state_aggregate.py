@@ -35,8 +35,12 @@ class FileStateOwnershipTests(unittest.TestCase):
 
     def test_file_state_update_does_not_retain_caller_owned_entries(self):
         persisted = []
+
+        def load():
+            return FileState()
+
         repository = SimpleNamespace(
-            load=lambda: FileState(),
+            load=load,
             save=lambda state: persisted.append(FileState.from_dict(state.to_dict())),
         )
         aggregate = FileStateAggregate(repository)

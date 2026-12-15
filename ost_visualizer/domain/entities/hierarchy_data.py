@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .file_state import normalize_path
-from .identity_refs import BidRef
+
+if TYPE_CHECKING:
+    from .identity_refs import BidRef
 
 
 @dataclass

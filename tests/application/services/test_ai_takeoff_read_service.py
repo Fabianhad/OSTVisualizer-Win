@@ -15,6 +15,8 @@ from ost_visualizer.application.dtos.pdf_metadata_dtos import (
 from ost_visualizer.application.services.ai_takeoff_read_service import (
     AiTakeoffReadService,
     AiTakeoffRequestError,
+    _page_box_to_raw,
+    _page_to_raw,
 )
 from ost_visualizer.domain.entities.ai_takeoff import ai_takeoff_bid_key
 from ost_visualizer.domain.entities.bid import Bid
@@ -41,6 +43,14 @@ from ost_visualizer.domain.services.uom_service import (
 from ost_visualizer.infrastructure.persistence.repositories.json_ai_takeoff_sidecar_repository import (
     JsonAiTakeoffSidecarRepository,
 )
+
+_TITLE_BLOCK_LEFT = 520
+_TITLE_BLOCK_TOP = 740
+_TITLE_BLOCK_RIGHT = 580
+_TITLE_BLOCK_BOTTOM = 770
+_HINT_TEXT_LEFT = 700.0
+_HINT_TEXT_RIGHT = 760.0
+
 
 ACCESS_PATH = "C:/jobs/tower.mdb"
 
@@ -304,7 +314,12 @@ class ListSheetsTests(ServiceTestCase):
             {"status": "resolved", "label": '1/8"=1\'-0"', "sf1_sf2": [0.125, 12.0]},
         )
         x, y, w, h = hints["title_block_crop_pts"]
-        self.assertTrue(x <= 520 and y <= 740 and x + w >= 580 and y + h >= 770)
+        self.assertTrue(
+            x <= _TITLE_BLOCK_LEFT
+            and y <= _TITLE_BLOCK_TOP
+            and x + w >= _TITLE_BLOCK_RIGHT
+            and y + h >= _TITLE_BLOCK_BOTTOM
+        )
         self.assertEqual(
             data["coordinate_space"],
             {
@@ -364,9 +379,6 @@ class ListSheetsTests(ServiceTestCase):
         )
 
     def test_page_size_comes_from_the_pdf_frame(self):
-        from ost_visualizer.application.services.ai_takeoff_read_service import (
-            _page_to_raw,
-        )
 
         self.pdf.info = PdfPageInfoDto(
             status="ok",
@@ -399,7 +411,7 @@ class ListSheetsTests(ServiceTestCase):
         self.assertTrue(
             x >= 0 and y >= 0 and x + w <= 792.0 + 1e-9 and y + h <= 612.0 + 1e-9
         )
-        self.assertTrue(x <= 700.0 and x + w >= 760.0)
+        self.assertTrue(x <= _HINT_TEXT_LEFT and x + w >= _HINT_TEXT_RIGHT)
         self.pdf.runs = []
         empty = self.hinted()["data"]["sheets"][0]["text_hints"]
         self.assertEqual(
@@ -891,9 +903,6 @@ class SegmentAttributeTests(ServiceTestCase):
         self.assertEqual((data["extraction_scope"], self.pdf.boxes), ("page", []))
 
     def test_page_boxes_map_back_to_raw_pdf_boxes_on_rotated_pages(self):
-        from ost_visualizer.application.services.ai_takeoff_read_service import (
-            _page_box_to_raw,
-        )
 
         frame = (612.0, 792.0, 0)
         self.assertEqual(_page_box_to_raw((10, 20, 30, 40), frame), (10, 752, 30, 772))

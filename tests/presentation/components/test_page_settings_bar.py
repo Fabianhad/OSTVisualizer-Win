@@ -1,3 +1,4 @@
+import importlib
 import os
 import unittest
 from types import SimpleNamespace
@@ -574,7 +575,9 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar.load_page("page-1", 1.0, 1.0, "")
         bar.set_interactive(True)
         try:
-            from ost_visualizer.presentation.components import page_settings_bar
+            page_settings_bar = importlib.import_module(
+                "ost_visualizer.presentation.components.page_settings_bar"
+            )
 
             old_dialog = page_settings_bar.BidAreaPickerDialog
             old_exec = page_settings_bar.exec_with_ost_blocking
@@ -657,7 +660,9 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
             return QtWidgets.QDialog.DialogCode.Accepted
 
         try:
-            from ost_visualizer.presentation.components import page_settings_bar
+            page_settings_bar = importlib.import_module(
+                "ost_visualizer.presentation.components.page_settings_bar"
+            )
 
             old_dialog = page_settings_bar.BidAreaPickerDialog
             old_exec = page_settings_bar.exec_with_ost_blocking
@@ -697,7 +702,9 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
             bar.load_bid_areas(BidRef("db.mdb", "bid-1"))
             bar.load_page("page-1", 1.0, 1.0, "")
             bar.set_interactive(True)
-            from ost_visualizer.presentation.components import page_settings_bar
+            page_settings_bar = importlib.import_module(
+                "ost_visualizer.presentation.components.page_settings_bar"
+            )
 
             with (
                 patch.object(page_settings_bar, "show_warning") as warning,
@@ -832,7 +839,9 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar.load_page("page-1", 1.0, 1.0, "")
         bar.set_interactive(True)
         try:
-            from ost_visualizer.presentation.components import page_settings_bar
+            page_settings_bar = importlib.import_module(
+                "ost_visualizer.presentation.components.page_settings_bar"
+            )
 
             old_dialog = page_settings_bar.BidAreaPickerDialog
             old_exec = page_settings_bar.exec_with_ost_blocking

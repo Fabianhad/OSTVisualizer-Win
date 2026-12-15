@@ -191,11 +191,14 @@ class FileProjectRepository(IProjectRepository):
             error_message = (
                 FILE_PROJECT_REPOSITORY_MESSAGE_IF_THIS_IS_AN_OLDER_OST.format(exc=exc)
             )
-            self.logger.error("Unsupported MDB schema for %s: %s", file_path, exc)
+            self._log_unsupported_schema(file_path, exc)
             return FileLoadResult(success=False, error_message=error_message)
         except Exception as exc:
-            self.logger.exception(
-                "Load failed for %s: %s", file_path, str(exc) or type(exc).__name__
+            self.logger.error(
+                "Load failed for %s: %s",
+                file_path,
+                str(exc) or type(exc).__name__,
+                exc_info=True,
             )
             return FileLoadResult(
                 success=False,
@@ -228,6 +231,9 @@ class FileProjectRepository(IProjectRepository):
                 self._rebuild_merged_hierarchy()
                 result.hierarchy = self._current_hierarchy.data
         return result
+
+    def _log_unsupported_schema(self, file_path: str, error: Exception) -> None:
+        self.logger.error("Unsupported MDB schema for %s: %s", file_path, error)
 
     def _rebuild_merged_hierarchy(self) -> None:
         sorted_caches = sorted(
@@ -345,7 +351,9 @@ class FileProjectRepository(IProjectRepository):
                     or FILE_PROJECT_REPOSITORY_MESSAGE_THE_FILE_COULD_NOT_BE_READ
                 )
             )
-            self.logger.exception("Error refreshing database %s: %s", file_path, exc)
+            self.logger.error(
+                "Error refreshing database %s: %s", file_path, exc, exc_info=True
+            )
             return FileLoadResult(success=False, error_message=error_message)
         if result.success:
             with self._state_lock:

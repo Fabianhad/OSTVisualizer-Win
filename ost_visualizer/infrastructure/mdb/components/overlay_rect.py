@@ -7,6 +7,9 @@ from ....domain.entities.overlay import (
     initial_overlay_placement,
 )
 
+_OVERLAY_RECT_VALUE_COUNT = 4
+
+
 EMPTY_OVERLAY_RECT = (0.0, 0.0, 0.0, 0.0)
 EMPTY_OVERLAY_RECT_STORAGE_MARKER = "*"
 
@@ -21,7 +24,7 @@ def overlay_path_storage_identity(path: object) -> str:
 def _validated_overlay_rect(
     values: Sequence[object],
 ) -> tuple[float, float, float, float]:
-    if len(values) != 4:
+    if len(values) != _OVERLAY_RECT_VALUE_COUNT:
         raise ValueError("OverlayRect must contain exactly four values")
     try:
         rect = tuple(float(value) for value in values)

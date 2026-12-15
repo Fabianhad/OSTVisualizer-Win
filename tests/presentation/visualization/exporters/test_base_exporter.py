@@ -7,6 +7,9 @@ from ost_visualizer.presentation.visualization.exporters.base_exporter import (
     BaseExporter,
 )
 
+_FIRST_PRINTABLE_CODE = 0x20
+_DELETE_CODE = 0x7F
+
 
 class _ResultExporter(BaseExporter):
     def __init__(self, write_result):
@@ -132,7 +135,12 @@ class MaterialNameControlCharacterTests(unittest.TestCase):
             "Slab\r\nnewmtl evil\rKd 1 0 0\nv 1 2 3\x00"
         )
         self.assertEqual(sanitized, "Slab__newmtl_evil_Kd_1_0_0_v_1_2_3_")
-        self.assertFalse(any(ord(c) < 0x20 or ord(c) == 0x7F for c in sanitized))
+        self.assertFalse(
+            any(
+                ord(c) < _FIRST_PRINTABLE_CODE or ord(c) == _DELETE_CODE
+                for c in sanitized
+            )
+        )
 
     def test_printable_text_is_unchanged_by_the_control_character_rule(self):
         self.assertEqual(BaseExporter._sanitize_material_name("Área_Ω"), "Área_Ω")

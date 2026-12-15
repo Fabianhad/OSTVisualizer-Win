@@ -257,7 +257,11 @@ class PdfRenderingRequestLifecycleTests(unittest.TestCase):
     def test_cancel_after_worker_posts_result_suppresses_gui_callback(self):
         app = QApplication.instance() or QApplication([])
         cache = PageCache()
-        cache._get_renderer = lambda: FakeImageRenderer()
+
+        def call_FakeImageRenderer():
+            return FakeImageRenderer()
+
+        cache._get_renderer = call_FakeImageRenderer
         service = PDFRenderingService(cache, num_workers=1)
         posted = threading.Event()
         callbacks = []

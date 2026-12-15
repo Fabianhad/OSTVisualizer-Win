@@ -1,3 +1,4 @@
+import importlib
 import sqlite3
 import tempfile
 import unittest
@@ -367,8 +368,9 @@ class AnnotationLayerOwnershipTests(unittest.TestCase):
         self.assertEqual(annotation.layer_uid, "")
 
     def test_native_access_global_template_and_owned_layer_creation(self):
-        import pythoncom
-        import win32com.client
+        pythoncom = importlib.import_module("pythoncom")
+        importlib.import_module("win32com.client")
+        win32com = importlib.import_module("win32com")
 
         pythoncom.CoInitialize()
         self.addCleanup(pythoncom.CoUninitialize)

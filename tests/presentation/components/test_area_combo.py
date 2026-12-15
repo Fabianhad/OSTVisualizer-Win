@@ -2,10 +2,12 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+from shiboken6 import delete, isValid
 
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.presentation.components.area_combo import AreaComboBox
+from ost_visualizer.presentation.components.page_combo import PageComboBox
 
 
 def _app():
@@ -84,7 +86,6 @@ class AreaComboOpeningTests(unittest.TestCase):
         cls.app = _app()
 
     def setUp(self):
-        from shiboken6 import delete, isValid
 
         self.combo = AreaComboBox()
         self.combo.resize(260, 28)
@@ -110,7 +111,6 @@ class AreaComboOpeningTests(unittest.TestCase):
         self.assertTrue(self.combo._popup.isVisible())
 
     def test_a_left_click_on_the_area_name_opens_the_list(self):
-        from PySide6 import QtTest
 
         self.assert_opens(
             lambda: QtTest.QTest.mouseClick(
@@ -120,7 +120,6 @@ class AreaComboOpeningTests(unittest.TestCase):
         self.assertEqual(self.combo.lineEdit().text(), "Area 1")
 
     def test_the_arrow_f4_and_alt_down_still_open_the_list(self):
-        from PySide6 import QtTest
 
         self.assert_opens(
             lambda: QtTest.QTest.mouseClick(
@@ -142,7 +141,6 @@ class AreaComboOpeningTests(unittest.TestCase):
         )
 
     def test_a_right_click_on_the_area_name_does_not_open_the_list(self):
-        from PySide6 import QtTest
 
         self.combo.hidePopup()
         QtTest.QTest.mouseClick(
@@ -152,8 +150,6 @@ class AreaComboOpeningTests(unittest.TestCase):
         self.assertFalse(self.combo._popup.isVisible())
 
     def test_cleanup_removes_the_line_edit_filter(self):
-        from PySide6 import QtTest
-        from shiboken6 import delete
 
         combo = AreaComboBox()
         self.addCleanup(delete, combo)
@@ -182,10 +178,6 @@ class AreaComboOpeningTests(unittest.TestCase):
         self.assertTrue(self.combo._popup.isVisible())
 
     def test_the_main_page_combo_still_does_not_open_from_its_text(self):
-        from PySide6 import QtTest
-        from shiboken6 import delete
-
-        from ost_visualizer.presentation.components.page_combo import PageComboBox
 
         combo = PageComboBox()
         self.addCleanup(delete, combo)

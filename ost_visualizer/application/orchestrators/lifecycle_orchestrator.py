@@ -38,7 +38,9 @@ class LifecycleOrchestrator:
             participants = self._container.get_by_interface(IShutdownAware)
         except Exception as exc:
             participants = []
-            self.logger.exception("Error discovering shutdown participants: %s", exc)
+            self.logger.error(
+                "Error discovering shutdown participants: %s", exc, exc_info=True
+            )
         except BaseException as exc:
             participants = []
             interrupts.append(exc)
@@ -46,15 +48,17 @@ class LifecycleOrchestrator:
             try:
                 participant.shutdown()
             except Exception as exc:
-                self.logger.exception("Error shutting down %s: %s", participant, exc)
+                self.logger.error(
+                    "Error shutting down %s: %s", participant, exc, exc_info=True
+                )
             except BaseException as exc:
                 self._note_interrupt(interrupts, exc, f"shutting down {participant}")
         if self._app_controller:
             try:
                 self._app_controller.cleanup()
             except Exception as exc:
-                self.logger.exception(
-                    "Error cleaning up application controller: %s", exc
+                self.logger.error(
+                    "Error cleaning up application controller: %s", exc, exc_info=True
                 )
             except BaseException as exc:
                 self._note_interrupt(

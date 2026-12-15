@@ -70,6 +70,9 @@ from .condition_icon import make_condition_color_icon
 from .overlay_context_menu import add_overlay_submenu_with_select
 from .plan_tool_registry import PLAN_ANNOTATION_TOOL_SPECS, PLAN_TOOL_CONTEXT_ACTIONS
 
+_MAX_LINE_WIDTH = 16
+
+
 CONTEXT_TOOLS_ACTIONS = (
     *PLAN_TOOL_CONTEXT_ACTIONS,
     None,
@@ -301,8 +304,8 @@ def add_selected_annotation_style_actions(
         width_group.setExclusive(True)
         checked_width = None
         if state.current_line_width is not None:
-            rounded_width = int(round(state.current_line_width))
-            if 1 <= rounded_width <= 16 and math.isclose(
+            rounded_width = round(state.current_line_width)
+            if 1 <= rounded_width <= _MAX_LINE_WIDTH and math.isclose(
                 state.current_line_width,
                 float(rounded_width),
                 rel_tol=0.0,

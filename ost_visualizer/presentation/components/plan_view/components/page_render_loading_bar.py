@@ -2,6 +2,8 @@ from PySide6 import QtCore
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QWidget
 
+_PROGRESS_RESTART_THRESHOLD = 0.82
+
 
 class _ViewportOverlayBar(QWidget):
     _HEIGHT = 3
@@ -121,7 +123,7 @@ class PageRenderLoadingBar(_ViewportOverlayBar):
         if self._active_token is None:
             self.reset()
             return
-        if self._progress < 0.82:
+        if self._progress < _PROGRESS_RESTART_THRESHOLD:
             self._progress += 0.08
         else:
             self._progress = 0.28

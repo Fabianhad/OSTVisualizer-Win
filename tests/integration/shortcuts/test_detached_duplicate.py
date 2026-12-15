@@ -17,13 +17,15 @@ _CTRL = QtCore.Qt.KeyboardModifier.ControlModifier
 
 def _annotation_key(plan):
     keys = sorted(plan._current_annotations)
-    assert len(keys) == 1, keys
+    if len(keys) != 1:
+        raise AssertionError(keys)
     return keys[0]
 
 
 def _new_annotation(plan, existing):
     added = [key for key in plan._current_annotations if key not in existing]
-    assert len(added) == 1, added
+    if len(added) != 1:
+        raise AssertionError(added)
     annotation = plan._current_annotations[added[0]]
     xs, ys = annotation.position[0::2], annotation.position[1::2]
     shape = (

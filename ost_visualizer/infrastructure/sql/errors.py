@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 from ...application.interfaces.i_database_catalog import DatabaseCatalogError
 from ...shared.texts import (
@@ -16,8 +16,11 @@ from ...shared.texts import (
     SQL_ERRORS_MESSAGE_THE_SQL_SERVER_IS_AVAILABLE_BUT,
 )
 
+_SQL_LOGIN_FAILED = 18456
+_SQL_CANNOT_OPEN_DATABASE = 4060
 
-class SqlErrorCode(str, Enum):
+
+class SqlErrorCode(StrEnum):
     CONNECTION_FAILED = "connection_failed"
     CERTIFICATE_FAILED = "certificate_failed"
     AUTHENTICATION_FAILED = "authentication_failed"
@@ -85,14 +88,14 @@ def classify_pyodbc_error(exc: BaseException) -> SqlErrorDetails:
             sql_state,
             native_code,
         )
-    if sql_state == "28000" or native_code == 18456:
+    if sql_state == "28000" or native_code == _SQL_LOGIN_FAILED:
         return SqlErrorDetails(
             SqlErrorCode.AUTHENTICATION_FAILED,
             SQL_ERRORS_MESSAGE_SQL_SERVER_REJECTED_THE_SUPPLIED_AUTHENTICATION,
             sql_state,
             native_code,
         )
-    if native_code == 4060:
+    if native_code == _SQL_CANNOT_OPEN_DATABASE:
         return _database_missing(sql_state, native_code)
     if native_code in {229, 262, 297}:
         return _permission_denied(sql_state, native_code)

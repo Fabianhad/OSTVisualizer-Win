@@ -1,4 +1,7 @@
-import threading
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import threading
 
 _DICT_ACCESS = (
     "__getitem__",

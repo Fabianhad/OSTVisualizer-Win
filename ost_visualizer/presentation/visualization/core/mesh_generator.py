@@ -32,6 +32,10 @@ from .geometry.radial import (
     calc_rhombus_mesh_verts,
 )
 
+_MIN_POLYGON_VERTICES = 3
+_MIN_SEGMENT_LENGTH = 0.001
+_MIN_CURVE_POINTS = 2
+
 
 class MeshData:
     def __init__(
@@ -68,7 +72,7 @@ class MeshGenerator:
         run: float | None = None,
         rotation: float = 0.0,
     ) -> MeshData | None:
-        if not vertices or len(vertices) < 3:
+        if not vertices or len(vertices) < _MIN_POLYGON_VERTICES:
             return None
         verts_3d = self._cs.transform_vertices_to_3d(vertices)
         holes_3d = self._cs.transform_holes_to_3d(holes)
@@ -174,7 +178,7 @@ class MeshGenerator:
         half = real_thickness / 2
         dx, dy = x2_3d - x_from_3d, y2_3d - y_from_3d
         seg_len = math.sqrt(dx * dx + dy * dy)
-        if seg_len < 0.001:
+        if seg_len < _MIN_SEGMENT_LENGTH:
             return None
         dx_n, dy_n = dx / seg_len, dy / seg_len
         if slope_from_x is not None and slope_from_y is not None:
@@ -264,7 +268,7 @@ class MeshGenerator:
         segs = calc_curve_segs(x1_3d, y1_3d, x2_3d, y2_3d, cx_3d, cy_3d)
         all_pts = gen_adv_curve_pts(x1_3d, y1_3d, x2_3d, y2_3d, cx_3d, cy_3d, segs)
         n_full = len(all_pts)
-        if n_full < 2:
+        if n_full < _MIN_CURVE_POINTS:
             return None
         ib_full, ob_full, it_full, ot_full = gen_curved_wall_pts(
             all_pts,
@@ -285,7 +289,7 @@ class MeshGenerator:
                 k = i
                 break
         n = n_full - k
-        if n < 2:
+        if n < _MIN_CURVE_POINTS:
             return None
         stub_ib, stub_ob, stub_it, stub_ot = [], [], [], []
         for j in range(n):
@@ -345,7 +349,7 @@ class MeshGenerator:
         real_run = self._cs.ost_to_real_units(run) if run is not None else None
         segs = calc_curve_segs(x1_3d, y1_3d, x2_3d, y2_3d, cx_3d, cy_3d, segments)
         curve_pts = gen_adv_curve_pts(x1_3d, y1_3d, x2_3d, y2_3d, cx_3d, cy_3d, segs)
-        if len(curve_pts) < 2:
+        if len(curve_pts) < _MIN_CURVE_POINTS:
             return None
         h_len = calc_chord_length(x1_3d, y1_3d, x2_3d, y2_3d)
         has_slope, v_chg, slope_up = proc_slope_params(real_rise, real_run, h_len)

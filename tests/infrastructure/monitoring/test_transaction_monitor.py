@@ -1,3 +1,4 @@
+import importlib
 import threading
 import unittest
 from typing import ClassVar
@@ -13,6 +14,10 @@ from ost_visualizer.shared.texts import (
     TRANSACTION_MONITOR_LABEL_REALTIME_MONITORING_STOPPED,
     TRANSACTION_MONITOR_LABEL_REALTIME_SERVICE_NOT_INSTALLED,
 )
+
+_MAX_WAITS_AFTER_STOP = 100
+_RECONNECT_BACKOFF_SECONDS = 2.0
+
 
 _WINEVENT = "ost_visualizer.infrastructure.monitoring.transaction_monitor.ost_winevent"
 
@@ -317,7 +322,7 @@ class _BlockingCommit(_ScriptedEvent):
             self.entered.set()
         if self.monitor._stop_flag.is_set():
             self.waits_after_stop += 1
-            if self.waits_after_stop > 100:
+            if self.waits_after_stop > _MAX_WAITS_AFTER_STOP:
                 raise _RunawayLoop
         self.monitor._stop_flag.wait(timeout=10.0)
         return _TIMEOUT
@@ -1257,7 +1262,9 @@ class TransactionMonitorThreadAffinityTests(unittest.TestCase):
         self.assertIsNot(worker, threading.current_thread())
 
     def test_monitor_never_references_the_event_bus_or_publication(self):
-        from ost_visualizer.infrastructure.monitoring import transaction_monitor
+        transaction_monitor = importlib.import_module(
+            "ost_visualizer.infrastructure.monitoring.transaction_monitor"
+        )
 
         names = set(vars(transaction_monitor))
         for member in vars(TransactionMonitor).values():
@@ -1423,7 +1430,7 @@ class _FastBackoffStopFlag(threading.Event):
     # Real Event (stop still interrupts waits) whose 2 s reconnect backoff is
     # shortened so a real-thread test can watch the worker reconnect.
     def wait(self, timeout=None) -> bool:
-        return super().wait(0.01 if timeout == 2.0 else timeout)
+        return super().wait(0.01 if timeout == _RECONNECT_BACKOFF_SECONDS else timeout)
 
 
 class TransactionMonitorCallbackFailureTests(unittest.TestCase):

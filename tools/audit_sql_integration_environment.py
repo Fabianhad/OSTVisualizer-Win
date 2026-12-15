@@ -7,6 +7,12 @@ from pathlib import Path
 
 import pyodbc
 
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.console import echo
+
+_PROGRAM_DATA_VARIABLE = "ProgramData"
+
 
 def main() -> int:
     connection = pyodbc.connect(
@@ -81,12 +87,12 @@ def main() -> int:
     finally:
         connection.close()
     backup_root = (
-        Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+        Path(os.environ.get(_PROGRAM_DATA_VARIABLE, r"C:\ProgramData"))
         / "OSTVisualizer"
         / "SqlIntegrationBackups"
     )
     if not backup_root.is_dir():
-        print(
+        echo(
             f"The SQL integration backup directory {backup_root} is missing or "
             "is not a directory; run scripts/setup-sql-development.ps1 to create "
             "it. The audit does not create directories.",
@@ -119,7 +125,7 @@ def main() -> int:
         "client_lock_rows": int(row[21]),
         "backup_files": backup_count,
     }
-    print(json.dumps(result, sort_keys=True))
+    echo(json.dumps(result, sort_keys=True))
     return (
         0
         if all(

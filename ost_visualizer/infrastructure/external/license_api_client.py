@@ -13,6 +13,9 @@ from ...application.interfaces.i_license_activation_identity_provider import (
     ILicenseActivationIdentityProvider,
 )
 
+_HTTP_SERVER_ERROR_MIN = 500
+
+
 _TRANSIENT_ERRORS = (urllib.error.URLError, TimeoutError, OSError)
 
 
@@ -96,17 +99,18 @@ class LicenseApiClient:
                         else (False, None)
                     )
             except urllib.error.HTTPError as exc:
-                if exc.code >= 500:
+                if exc.code >= _HTTP_SERVER_ERROR_MIN:
                     self.logger.warning("License API server error %s", exc.code)
                     return False, None
                 try:
                     error_data = self._decode_json_object(exc.read(), endpoint)
-                    return False, error_data
                 except (json.JSONDecodeError, OSError, UnicodeDecodeError):
                     self.logger.warning(
                         "License API error %s (no response body)", exc.code
                     )
                     return False, None
+                else:
+                    return False, error_data
             except _TRANSIENT_ERRORS:
                 if attempt == 0:
                     time.sleep(1)

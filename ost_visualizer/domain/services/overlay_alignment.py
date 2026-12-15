@@ -7,6 +7,12 @@ from typing import NamedTuple
 from ..entities.overlay import InitialOverlayPlacement, initial_overlay_placement
 from ..entities.page import Page
 
+_RECT_VALUE_COUNT = 4
+_SIMILARITY_PAIR_COUNT = 2
+_TRIANGLE_POINT_COUNT = 3
+_GOLDEN_SEARCH_TOLERANCE = 1e-13
+
+
 Point = tuple[float, float]
 PointPair = tuple[Point, Point]
 MAX_ALIGNMENT_POINTS = 3
@@ -132,7 +138,7 @@ def overlay_is_at_initial_placement(page: Page) -> bool:
     except (TypeError, ValueError):
         return False
     return (
-        len(rect) == 4
+        len(rect) == _RECT_VALUE_COUNT
         and all(
             math.isclose(value, target, rel_tol=0.0, abs_tol=1e-6)
             for value, target in zip(rect, initial.rect, strict=False)
@@ -200,7 +206,7 @@ def solve_overlay_alignment(
     _require_spread(page_points)
     if len(pairs) == 1:
         placement = _translate(current, overlay_points[0], page_points[0])
-    elif len(pairs) == 2:
+    elif len(pairs) == _SIMILARITY_PAIR_COUNT:
         placement = _similarity(current, overlay_points, page_points)
     else:
         if _orientation(overlay_points) * _orientation(page_points) < 0.0:
@@ -254,7 +260,7 @@ def _require_spread(points: Sequence[Point]) -> None:
         for second in points[index + 1 :]:
             if math.dist(first, second) < MIN_POINT_DISTANCE_PTS:
                 raise OverlayAlignmentError(AlignmentRejection.POINTS_TOO_CLOSE)
-    if len(points) == 3:
+    if len(points) == _TRIANGLE_POINT_COUNT:
         longest = max(
             math.dist(points[0], points[1]),
             math.dist(points[1], points[2]),
@@ -317,7 +323,7 @@ def _fit_scaled_rotation(
     inner_high = low + _GOLDEN * (high - low)
     cost_low = _fit_at(inner_low, normalized, targets)[0]
     cost_high = _fit_at(inner_high, normalized, targets)[0]
-    while high - low > 1e-13:
+    while high - low > _GOLDEN_SEARCH_TOLERANCE:
         if cost_low <= cost_high:
             high, inner_high, cost_high = inner_high, inner_low, cost_low
             inner_low = high - _GOLDEN * (high - low)

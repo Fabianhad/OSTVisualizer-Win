@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 from ..entities.annotation import ANNOTATION_TYPE_TEXT, annotation_rotation_index
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 PageScale = tuple[float, float]
 SCALE_EPSILON = 1e-9

@@ -106,6 +106,17 @@ from .overlay_composite import (
     overlay_placement_matrix,
 )
 
+_MIN_AREA_POSITION_LENGTH = 6
+_CURVED_POSITION_LENGTH = 6
+_MIN_POLYGON_POINTS = 3
+_POINT_COORDINATE_COUNT = 2
+_TWO_POINT_POSITION_LENGTH = 4
+_QUAD_CORNER_COUNT = 4
+_MIN_SEGMENT_POINTS = 2
+_QUAD_POSITION_LENGTH = 8
+_MIN_DIMENSION_DISTANCE = 1e-9
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -137,6 +148,10 @@ class _PDFExportPageInfo(TypedDict):
     view_scale: float
     export_width: float
     export_height: float
+
+
+def _log_stopped_export(error: _SourcePageUnavailable) -> None:
+    logger.error("PDF export stopped: %s", error)
 
 
 class PDFExporter:
@@ -292,7 +307,7 @@ class PDFExporter:
                     warnings=warnings,
                 )
         except _SourcePageUnavailable as exc:
-            logger.error("PDF export stopped: %s", exc)
+            _log_stopped_export(exc)
             return ExportResultDto(
                 success=False,
                 format_name="PDF",
@@ -300,7 +315,7 @@ class PDFExporter:
                 error_code=ExportErrorCode.UNEXPECTED,
             )
         except OSError as exc:
-            logger.exception("Error during PDF export: %s", exc)
+            logger.error("Error during PDF export: %s", exc, exc_info=True)
             return ExportResultDto(
                 success=False,
                 format_name="PDF",
@@ -312,7 +327,7 @@ class PDFExporter:
                 error_code=ExportErrorCode.WRITE_FAILED,
             )
         except Exception as e:
-            logger.exception("Error during PDF export: %s", e)
+            logger.error("Error during PDF export: %s", e, exc_info=True)
             return ExportResultDto(
                 success=False,
                 format_name="PDF",
@@ -630,11 +645,11 @@ class PDFExporter:
         export_page = self._page_with_export_geometry(page, page_info)
         canvas_w = max(
             1,
-            int(round(export_page.effective_width_pts * INTERACTIVE_PDF_RENDER_SCALE)),
+            round(export_page.effective_width_pts * INTERACTIVE_PDF_RENDER_SCALE),
         )
         canvas_h = max(
             1,
-            int(round(export_page.effective_height_pts * INTERACTIVE_PDF_RENDER_SCALE)),
+            round(export_page.effective_height_pts * INTERACTIVE_PDF_RENDER_SCALE),
         )
         result = QImage(canvas_w, canvas_h, QImage.Format.Format_ARGB32)
         result.fill(0xFFFFFFFF)
@@ -898,23 +913,23 @@ class PDFExporter:
             if condition_type != Condition.TYPE_AREA:
                 continue
             position = self._coord_system.parse_position(takeoff.position)
-            if not position or len(position) < 6:
+            if not position or len(position) < _MIN_AREA_POSITION_LENGTH:
                 continue
             pdf_vertices = self._coord_system.ost_to_pdf_coordinates(
                 position, page_info
             )
-            if not pdf_vertices or len(pdf_vertices) < 3:
+            if not pdf_vertices or len(pdf_vertices) < _MIN_POLYGON_POINTS:
                 continue
             hole_takeoff_list = holes_map.get(takeoff.uid, [])
             pdf_holes = []
             for hole_takeoff in hole_takeoff_list:
                 hole_position = self._coord_system.parse_position(hole_takeoff.position)
-                if not hole_position or len(hole_position) < 6:
+                if not hole_position or len(hole_position) < _MIN_AREA_POSITION_LENGTH:
                     continue
                 hole_vertices = self._coord_system.ost_to_pdf_coordinates(
                     hole_position, page_info
                 )
-                if hole_vertices and len(hole_vertices) >= 3:
+                if hole_vertices and len(hole_vertices) >= _MIN_POLYGON_POINTS:
                     pdf_holes.append(hole_vertices)
             color_entry = self._resolved_takeoff_color(
                 takeoff,
@@ -974,19 +989,19 @@ class PDFExporter:
             if cond_type == Condition.TYPE_AREA:
                 continue
             position = self._coord_system.parse_position(takeoff.position)
-            if not position or len(position) < 2:
+            if not position or len(position) < _POINT_COORDINATE_COUNT:
                 continue
             verts = None
             area_sf = 0.0
             depth_inches = 0.0
             if cond_type == Condition.TYPE_LINEAR:
-                if len(position) < 4:
+                if len(position) < _TWO_POINT_POSITION_LENGTH:
                     continue
                 thickness = condition.thickness or 1.0
                 if thickness <= 0:
                     thickness = 1.0
                 x1, y1, x2, y2 = position[0], position[1], position[2], position[3]
-                if takeoff.curve >= 0 and len(position) >= 6:
+                if takeoff.curve >= 0 and len(position) >= _CURVED_POSITION_LENGTH:
                     rx = list(position[:6])
                     rx[0], rx[1], rx[2], rx[3], rx[4], rx[5] = proc_curved_pos(
                         position, rx[0], rx[1], rx[2], rx[3], rx[4], rx[5]
@@ -1028,7 +1043,7 @@ class PDFExporter:
             pdf_vertices = self._coord_system.ost_to_pdf_coordinates(
                 flat_pos, page_info
             )
-            if not pdf_vertices or len(pdf_vertices) < 3:
+            if not pdf_vertices or len(pdf_vertices) < _MIN_POLYGON_POINTS:
                 continue
             color_entry = self._resolved_takeoff_color(
                 takeoff,
@@ -1176,7 +1191,7 @@ class PDFExporter:
             pdf_coords = self._coord_system.ost_to_pdf_coordinates(
                 [x1, y1, x2, y2], page_info
             )
-            if len(pdf_coords) < 2:
+            if len(pdf_coords) < _MIN_SEGMENT_POINTS:
                 continue
             pdf_x1, pdf_y1 = pdf_coords[0]
             pdf_x2, pdf_y2 = pdf_coords[1]
@@ -1208,9 +1223,9 @@ class PDFExporter:
             )
             if rotation_index is not None:
                 position = position[:rotation_index]
-            if len(position) < 4:
+            if len(position) < _TWO_POINT_POSITION_LENGTH:
                 continue
-            if len(position) >= 8:
+            if len(position) >= _QUAD_POSITION_LENGTH:
                 xs = position[0::2]
                 ys = position[1::2]
                 min_x, max_x = min(xs), max(xs)
@@ -1225,7 +1240,7 @@ class PDFExporter:
             pdf_coords = self._coord_system.ost_to_pdf_coordinates(
                 [min_x, min_y, max_x, max_y], page_info
             )
-            if len(pdf_coords) < 2:
+            if len(pdf_coords) < _MIN_SEGMENT_POINTS:
                 continue
             pdf_x1, pdf_y1 = pdf_coords[0]
             pdf_x2, pdf_y2 = pdf_coords[1]
@@ -1258,7 +1273,7 @@ class PDFExporter:
             pdf_coords = self._coord_system.ost_to_pdf_coordinates(
                 [x1, y1, x2, y2], page_info
             )
-            if len(pdf_coords) < 2:
+            if len(pdf_coords) < _MIN_SEGMENT_POINTS:
                 continue
             pdf_x1, pdf_y1 = pdf_coords[0]
             pdf_x2, pdf_y2 = pdf_coords[1]
@@ -1291,7 +1306,7 @@ class PDFExporter:
                 continue
             x1, y1, x2, y2 = line_coords
             distance = math.hypot(x2 - x1, y2 - y1)
-            if distance <= 1e-9:
+            if distance <= _MIN_DIMENSION_DISTANCE:
                 continue
             label = format_dimension_distance(distance)
             if not label:
@@ -1299,7 +1314,7 @@ class PDFExporter:
             pdf_coords = self._coord_system.ost_to_pdf_coordinates(
                 [x1, y1, x2, y2], page_info
             )
-            if len(pdf_coords) < 2:
+            if len(pdf_coords) < _MIN_SEGMENT_POINTS:
                 continue
             pdf_x1, pdf_y1 = pdf_coords[0]
             pdf_x2, pdf_y2 = pdf_coords[1]
@@ -1355,7 +1370,7 @@ class PDFExporter:
                 ],
                 page_info,
             )
-            if len(pdf_coords) < 3:
+            if len(pdf_coords) < _MIN_POLYGON_POINTS:
                 continue
             pdf_center, pdf_x_axis, pdf_y_axis = pdf_coords[:3]
             oval_data = ost_pdf_writer.OvalAnnotationData()
@@ -1385,10 +1400,10 @@ class PDFExporter:
             ):
                 continue
             position = annotation.position
-            if len(position) < 6:
+            if len(position) < _MIN_AREA_POSITION_LENGTH:
                 continue
             vertices = self._coord_system.ost_to_pdf_coordinates(position, page_info)
-            if len(vertices) < 3:
+            if len(vertices) < _MIN_POLYGON_POINTS:
                 continue
             poly_data = ost_pdf_writer.PolygonAnnotationAnnotData()
             poly_data.vertices = vertices
@@ -1411,13 +1426,13 @@ class PDFExporter:
             ):
                 continue
             position = annotation.position
-            if len(position) < 4:
+            if len(position) < _TWO_POINT_POSITION_LENGTH:
                 continue
             start = 1 if len(position) % 2 else 0
             stroke_points = self._coord_system.ost_to_pdf_coordinates(
                 position[start:], page_info
             )
-            if len(stroke_points) < 2:
+            if len(stroke_points) < _MIN_SEGMENT_POINTS:
                 continue
             ink_data = ost_pdf_writer.InkAnnotationData()
             ink_data.strokes = [stroke_points]
@@ -1448,7 +1463,7 @@ class PDFExporter:
                 pdf_quad = self._coord_system.ost_to_pdf_coordinates(
                     flat_quad, page_info
                 )
-                if len(pdf_quad) != 4:
+                if len(pdf_quad) != _QUAD_CORNER_COUNT:
                     continue
                 paths.append(calculate_highlight_quad_path(tuple(pdf_quad)))
             if not paths:
@@ -1474,7 +1489,7 @@ class PDFExporter:
             ):
                 continue
             position = annotation.position
-            if len(position) < 4:
+            if len(position) < _TWO_POINT_POSITION_LENGTH:
                 continue
             center_x = position[0]
             center_y = position[1]
@@ -1487,7 +1502,7 @@ class PDFExporter:
             pdf_coords = self._coord_system.ost_to_pdf_coordinates(
                 [min_x_ost, min_y_ost, max_x_ost, max_y_ost], page_info
             )
-            if len(pdf_coords) < 2:
+            if len(pdf_coords) < _MIN_SEGMENT_POINTS:
                 continue
             pdf_x1, pdf_y1 = pdf_coords[0]
             pdf_x2, pdf_y2 = pdf_coords[1]

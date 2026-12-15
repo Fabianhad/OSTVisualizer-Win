@@ -34,7 +34,7 @@ line-ending = "auto"
 # ARG (2173, 2108 in tests): Qt virtual overrides, interface implementations and test doubles keep the full signature.
 # CPY (1570): no copyright header convention.
 # EM (1566): exception messages are text constants passed directly (see TRY003).
-# C90 (868): complexity limits, same reason as PLR0912.
+# C90 (868 at the default complexity 10): overlaps PLR0912, whose branch limit is set in [lint.pylint].
 # N (686): Qt camelCase overrides and Access column names.
 # INP (685): ost_visualizer packages are namespace packages by design (check_architecture "Package layout").
 # PTH (447): os.path on string paths shared with Access, Qt and native APIs.
@@ -67,75 +67,73 @@ select = [
     "W",
 ]
 ignore = [
-    # E501 (3732): the formatter owns line length; what remains is long strings and URLs.
-    "E501",
-    # ISC001 (3): conflicts with the formatter, which joins implicit concatenations.
-    "ISC001",
-    # PLR0911/0912/0913/0915/0917 (1661): branch, argument and statement counts; meeting them is a redesign.
+    # PLR0911/0912/0913/0915/0917: the limits in [lint.pylint] are the p99 measured over the production functions
+    # (ost_visualizer, tools, sql_server) that have at least one counted item; see there. At those limits 299 functions in 151 files failed (442 findings: ost_visualizer 308, tests 118, tools
+    # 10, sql_server 3); nine were refactored (Config.from_dict, annotation_reader, EditConditionDialog validation,
+    # build_mcp_server, display_to_inches, the remote-change completeness check, three uom dispatchers), leaving 290 functions
+    # in 148 files (423 findings: PLR0911 57, PLR0912 56, PLR0913 91, PLR0915 127, PLR0917 92). The rest are Qt builders and event handlers that share widget locals through closures
+    # (ComponentBuilder.build_components 622 statements, InputHandler.mousePressEvent 97 branches) and constructors that
+    # receive injected services (ProjectWriteService.__init__ 68 arguments); splitting them is a redesign.
     "PLR0911",
     "PLR0912",
     "PLR0913",
     "PLR0915",
     "PLR0917",
-    # PLR2004 (912): tests compare literal expected values; format limits (65535, 0x7F) read best as literals.
-    "PLR2004",
-    # PLC0415 (1400): imports inside functions are deliberate (startup time, optional native modules, Qt ordering, per-test isolation).
-    "PLC0415",
-    # PLW0603 (10): module-level singletons by design (crash log stream, theme, ole32 handle, check caches).
-    "PLW0603",
-    # PLW0108 (377): lambda: obj.method() resolves the method at call time; passing the bound method would capture it at wiring time.
-    "PLW0108",
-    # TRY003 (1439): messages are constants from the texts modules (AGENTS.md); one exception class per message would add nothing.
+    # TRY003 (1436: ost_visualizer 447, tests 803, sql_server 117, tools 69): developer diagnostics naming fields, tables and values
+    # stay inline by the AGENTS.md text rule ("Contracts stay where they are"), so they cannot move to the texts modules; one class
+    # per message would rename the raised types that callers catch and tests/helpers/raised.py compares by class name.
+    # Example: raise ValueError(f"Page {page_uid} does not exist") (settings_operations.py:87).
     "TRY003",
-    # TRY004 (27): switching ValueError to TypeError changes the exception callers and tests catch.
+    # TRY004 (27): every site rejects a malformed stored or parsed payload with ValueError, and the callers recover on ValueError;
+    # TypeError would escape them. Example: License.from_dict (license.py:55) raises ValueError for a non-object cache and
+    # LicenseAggregate.load (license_aggregate.py:51) catches ValueError to clear it, so a corrupt cache would stop startup.
     "TRY004",
-    # TRY300 (28): moving the return to else lets an exception raised by the return expression escape the handler.
-    "TRY300",
-    # TRY301 (59): raising inside try is how these handlers route validation failures to one cleanup path.
-    "TRY301",
-    # TRY400 (30): these errors are logged on purpose without a traceback (tools/log_text_baseline.json pins log texts).
-    "TRY400",
-    # TRY401 (27): removing the exception from logger.exception changes pinned log texts.
-    "TRY401",
-    # UP042 (28): StrEnum changes str() and format() of members from "Cls.MEMBER" to the value.
-    "UP042",
-    # RUF001 (85): user-facing texts use typographic characters (x, en dash, ellipsis) on purpose.
-    "RUF001",
-    # RUF046 (48): round() of a numpy scalar returns a numpy float, so int() is not redundant.
-    "RUF046",
-    # S101 (18): assert is the failure signal inside unittest doubles; two production asserts narrow types.
-    "S101",
-    # S102/S307 (3): tests compile and run instrumented source on purpose.
-    "S102",
-    "S307",
-    # S105/S106 (96): test fixture passwords and constant names such as TOKEN_CLOSED, not secrets.
+    # S105/S106 (96: tests 82, ost_visualizer 11, tools 2, sql_server 1): the rule matches names containing token, pass or
+    # password; every value is a name, label or fixture, none a secret. Examples: TOKEN_CLOSED = "closed"
+    # (ai_takeoff_tokens.py:6), SQL_CONNECTION_DIALOG_LABEL_PASSWORD = "Password:" (texts.py:759), lock_token="new-lock" in
+    # tests. Passing would mean renaming public constants and fixture fields.
     "S105",
     "S106",
-    # S108 (4): POSIX path literals in path-handling test data, no temp file is created.
-    "S108",
-    # S110/S112 (5): best-effort fallbacks inside the message box and Qt teardown that must not log or raise.
-    "S110",
-    "S112",
-    # S310 (4): urlopen on the fixed HTTPS license and update endpoints.
+    # S310 (4): LicenseApiClient opens Request(f"{base_url}/...") and the only base_url built (providers.py:388) is the
+    # https default; the rule reports every URL that is not a literal, and 22 tests patch urlopen as their seam.
     "S310",
-    # S311 (48): random for test data and sampling, not for security.
+    # S311 (48): 46 are seeded random.Random(seed) generators for reproducible test data and the corpus tool, which the rule
+    # reports by name; 2 are the polling jitter (random.uniform) in sql_collaboration_coordinator.py. None is for security.
     "S311",
-    # S314 (48): XML parsing of files the app or the test generated.
+    # S314 (48: tests 44, ost_visualizer 4): measured on Python 3.11.4 with expat 2.5.0, a nested-entity document fails in
+    # 0.05 s ("limit on input amplification factor ... breached") and an external entity fails as "undefined entity", so the
+    # OST/OSP parsers already reject both; defusedxml is not a dependency.
     "S314",
-    # S603/S607 (62): subprocess with fixed argument lists for known executables, never shell=True.
+    # S603 (52: tests 47, tools 3, ost_visualizer 1, sql_server 1): the rule reports every subprocess call. All pass an
+    # argument list without shell; 38 re-run sys.executable, the rest run git, powershell, node, ruff, cscript (from the
+    # system folder) or a command tuple built in code.
     "S603",
+    # S607 (8: tests 6, tools 2): git and powershell.exe in developer tools and tests, run inside the repository; git has no
+    # fixed install folder. The production cscript call now uses the system folder path (database_creator.py).
     "S607",
-    # S608 (336): SQL text from schema identifiers in code; values are always bound parameters.
+    # S608 (336: tests 188, ost_visualizer 145, tools 2, sql_server 1): all 148 non-test sites reviewed; each interpolates a
+    # table or column name from code or the schema reader, a placeholder list, a clause built in code, a clamped int
+    # (TOP (batch_limit)) or an enum value, and bracket-quotes names from files ("]" doubled); values are bound parameters.
     "S608",
-    # TC001/TC002/TC003 (266): typing.get_type_hints must resolve every annotation (test_interface_contracts compares hints); moving these imports under TYPE_CHECKING left 89 of 99 modules unresolvable.
-    "TC001",
-    "TC002",
-    "TC003",
-    # SIM112 (6): Windows variable names (ProgramData, SystemDrive) as Windows spells them; os.environ is case-insensitive there.
-    "SIM112",
-    # T201 (74): tools and the SQL admin CLI print their output by design.
-    "T201",
 ]
+
+[lint.pycodestyle]
+# E501 is enforced at 120 while the formatter wraps at 88. Of the 3731 lines over 88 measured before, 2668 were long string
+# literals (now split by implicit concatenation; the AST is unchanged) and 1063 could not be shortened without renaming or
+# changing a value: 478 test method names (p99 108), 340 lines with long identifiers (p99 130), 127 comments (p99 114) and
+# 118 lines inside triple-quoted strings (p99 125). Above 120 only 13 of those remained and were restructured by hand;
+# at 110 there would have been 58, at 100 there would have been 191.
+max-line-length = 120
+
+[lint.pylint]
+# Measured before this round over the production functions that have at least one of the counted items (a function with
+# no branch says nothing about a branch limit), as p95 / p97 / p99 / max: returns 4 / 6 / 8 / 34, branches 10 / 12 / 18 / 97,
+# arguments 6 / 7 / 10 / 68, positional arguments 5 / 6 / 9 / 68, statements 29 / 37 / 61 / 622. Each limit is the p99.
+max-returns = 8
+max-branches = 18
+max-args = 10
+max-positional-args = 9
+max-statements = 61
 
 [lint.isort]
 known-first-party = ["ost_visualizer", "tests", "tools", "ostv_sql_admin"]

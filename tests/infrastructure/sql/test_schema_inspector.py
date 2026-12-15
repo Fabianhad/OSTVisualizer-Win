@@ -19,14 +19,18 @@ from tests.helpers.sql.strict_sql_fakes import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import dataclasses
+
 from ost_visualizer.domain.entities.database_descriptor import (
     SqlServerDatabaseLocation,
 )
+from ost_visualizer.infrastructure.sql.connection_manager import SqlConnectionManager
 from ost_visualizer.infrastructure.sql.database_metadata_contract import (
     DATABASE_METADATA_CURRENT_DATABASE_PREDICATE,
 )
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.schema_inspector import (
+    SqlCheckConstraintInventory,
     SqlColumnInventory,
     SqlForeignKeyInventory,
     SqlIndexInventory,
@@ -459,7 +463,6 @@ class SchemaInspectorRowMappingTests(unittest.TestCase):
     def test_inventory_values_are_immutable_and_default_to_an_unconfigured_database(
         self,
     ):
-        import dataclasses
 
         empty = SqlSchemaInventory(
             database_guid="",
@@ -480,9 +483,6 @@ class SchemaInspectorRowMappingTests(unittest.TestCase):
         self.assertIs(empty.snapshot_isolation_enabled, False)
         self.assertEqual(empty.change_tracking_retention_days, 0)
         self.assertIs(empty.change_tracking_auto_cleanup, False)
-        from ost_visualizer.infrastructure.sql.schema_inspector import (
-            SqlCheckConstraintInventory,
-        )
 
         for value in (
             empty,
@@ -510,9 +510,6 @@ class SchemaInspectorRowMappingTests(unittest.TestCase):
         )
 
     def test_default_connection_manager_is_created_when_none_is_injected(self):
-        from ost_visualizer.infrastructure.sql.connection_manager import (
-            SqlConnectionManager,
-        )
 
         self.assertIsInstance(SqlSchemaInspector()._connections, SqlConnectionManager)
 

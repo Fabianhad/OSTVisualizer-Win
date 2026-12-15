@@ -339,9 +339,7 @@ class CoverSheetHandler:
                 else None
             ),
             reload_bid_areas_fn=(
-                (lambda: self._project_data.get_bid_area_snapshot())
-                if uses_sql_queue
-                else None
+                self._reload_bid_area_snapshot if uses_sql_queue else None
             ),
             save_cover_sheet_async_fn=(
                 (
@@ -605,6 +603,9 @@ class CoverSheetHandler:
             )
             return False
         return True
+
+    def _reload_bid_area_snapshot(self):
+        return self._project_data.get_bid_area_snapshot()
 
     def _save_locked_bid_status_async(
         self,

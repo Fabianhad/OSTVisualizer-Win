@@ -2,6 +2,9 @@
 
 import contextlib
 import csv
+import csv as csv_module
+import dataclasses
+import importlib
 import io
 import itertools
 import json
@@ -17,6 +20,9 @@ from typing import ClassVar
 from unittest import mock
 
 from tests.helpers import skips
+from tests.integration.ai_takeoff import s101_fixture as fx
+from tests.paths import REPO_ROOT
+from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 from tools import ai_takeoff_corpus as corpus
 from tools.ai_takeoff_corpus import (
     KIND_DETAIL,
@@ -33,6 +39,12 @@ from tools.ai_takeoff_corpus import (
     sheet_number,
     text_lines,
 )
+
+_LARGE_FILE_BYTES = 50_000_000
+_MAX_SAMPLE_BYTES = 1_000_000
+_MAX_SELECTION_ROUNDS = 4
+_TABLE_CELL_COUNT = 3
+
 
 NATIVE_CRASH = (
     "import ctypes; from ctypes import wintypes; k = ctypes.WinDLL('kernel32'); "
@@ -304,11 +316,11 @@ class SamplingTests(unittest.TestCase):
 
     def test_large_sets_come_from_different_projects_and_size_is_capped(self):
         chosen = corpus.stratified_sample(self.rows(), 12)
-        large = [row for row in chosen if int(row["size"]) >= 50_000_000]
+        large = [row for row in chosen if int(row["size"]) >= _LARGE_FILE_BYTES]
         self.assertGreaterEqual(len(large), 2)
         self.assertEqual(len({Path(row["rel"]).parts[1] for row in large}), len(large))
         capped = corpus.stratified_sample(self.rows(), 12, max_bytes=1_000_000)
-        self.assertTrue(all(int(row["size"]) < 1_000_000 for row in capped))
+        self.assertTrue(all(int(row["size"]) < _MAX_SAMPLE_BYTES for row in capped))
         self.assertEqual(corpus.stratified_sample([], 5), [])
 
     def test_copy_skips_unreadable_files_and_keeps_only_the_sample(self):
@@ -382,8 +394,6 @@ class CommandLineTests(unittest.TestCase):
         return {str(p): p.read_bytes() for p in source.rglob("*") if p.is_file()}
 
     def test_inventory_sample_report_and_compare_from_the_command_line(self):
-        import contextlib
-        import io
 
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / "share", Path(directory) / "out"
@@ -551,8 +561,8 @@ class OutputFolderTests(unittest.TestCase):
                 sorted(p.name for p in source.iterdir()), ["corpus_run_1.csv"]
             )
             self.assertFalse((corpus.REPO_ROOT / "corpus_summary_9.md").exists())
-            import contextlib
-            import io
+            contextlib = importlib.import_module("contextlib")
+            io = importlib.import_module("io")
 
             for argv, message in (
                 (
@@ -602,7 +612,6 @@ class OutputFolderTests(unittest.TestCase):
                     self.assertEqual(raised.exception.code, 2)
 
     def test_outputs_are_ignored_by_git(self):
-        import subprocess
 
         names = [
             "x/corpus_run_1.csv",
@@ -623,7 +632,6 @@ class OutputFolderTests(unittest.TestCase):
         self.assertEqual(sorted(checked.stdout.split()), sorted(names))
 
     def test_children_run_from_the_repository_whatever_the_working_folder(self):
-        import os
 
         with tempfile.TemporaryDirectory() as directory:
             previous = os.getcwd()
@@ -857,8 +865,6 @@ class CompareTests(unittest.TestCase):
 
 class RunOrchestrationTests(unittest.TestCase):
     def test_a_hand_value_on_a_page_that_hangs_is_still_listed(self):
-        import json
-        from unittest import mock
 
         def fake_child(command, timeout):
             step = command[3]
@@ -921,9 +927,6 @@ class RunOrchestrationTests(unittest.TestCase):
 
 class RunFailureTests(unittest.TestCase):
     def test_a_pdf_that_cannot_be_prepared_is_one_failed_row_and_main_runs(self):
-        import contextlib
-        import io
-        from unittest import mock
 
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)
@@ -958,8 +961,6 @@ class RunFailureTests(unittest.TestCase):
 
 class PlanPageCapTests(unittest.TestCase):
     def run_with(self, cap):
-        import json
-        from unittest import mock
 
         measured = []
 
@@ -1025,8 +1026,6 @@ class PlanPageCapTests(unittest.TestCase):
 class RunEndToEndTests(unittest.TestCase):
     @skips.requires_access
     def test_a_synthetic_sample_runs_end_to_end_with_a_hand_value(self):
-        from tests.integration.ai_takeoff import s101_fixture as fx
-        from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 
         title = (
             "BT /F1 14 Tf 450 60 Td (FOUNDATION PLAN) Tj ET\n"
@@ -1605,8 +1604,6 @@ class ReportPredicateTests(unittest.TestCase):
 
 class CommandLineDefaultsTests(unittest.TestCase):
     def run_main(self, arguments, **patches):
-        import contextlib
-        import io
 
         error = io.StringIO()
         with (
@@ -1622,7 +1619,6 @@ class CommandLineDefaultsTests(unittest.TestCase):
                 return exit_request.code, error.getvalue()
 
     def test_sampling_defaults_to_thirty_pdfs_of_at_most_150_megabytes(self):
-        import csv as csv_module
 
         calls = []
         with tempfile.TemporaryDirectory() as folder:
@@ -1642,7 +1638,6 @@ class CommandLineDefaultsTests(unittest.TestCase):
         self.assertEqual(calls, [(30, 150 * 1024 * 1024)])
 
     def test_the_size_cap_and_count_come_from_the_command_line(self):
-        import csv as csv_module
 
         calls = []
         with tempfile.TemporaryDirectory() as folder:
@@ -1713,9 +1708,6 @@ class CommandLineDefaultsTests(unittest.TestCase):
             self.assertTrue(target.is_dir())
 
     def test_sampling_prints_the_chosen_files_one_per_line(self):
-        import contextlib
-        import csv as csv_module
-        import io
 
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder) / "out"
@@ -2158,10 +2150,6 @@ class HarnessConstantTests(unittest.TestCase):
         self.assertEqual(corpus.WIDTH_BUCKETS, (0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0))
 
     def test_the_default_root_is_under_local_app_data_or_the_home_folder(self):
-        import os
-        import subprocess
-
-        from tests.paths import REPO_ROOT
 
         def root_with(local_app_data):
             environment = dict(os.environ, PYTHONUTF8="1")
@@ -2189,7 +2177,6 @@ class HarnessConstantTests(unittest.TestCase):
         self.assertEqual(root_with(None), Path.home() / "ostv_corpus")
 
     def test_values_are_immutable(self):
-        import dataclasses
 
         for value, field in (
             (TextRun("a", 0, 0, 1, 1), "text"),
@@ -2817,7 +2804,7 @@ class CopySampleContractTests(unittest.TestCase):
 
         def counted(rows, count, **kwargs):
             rounds.append([row["rel"] for row in rows])
-            if len(rounds) > 4:
+            if len(rounds) > _MAX_SELECTION_ROUNDS:
                 raise AssertionError("copy_sample keeps selecting")
             return real(rows, count, **kwargs)
 
@@ -3255,7 +3242,9 @@ class CompareContractTests(unittest.TestCase):
         self.assertEqual(lines[4], "| Metric | Before | After |")
         self.assertEqual(lines[5], "| --- | --- | --- |")
         self.assertEqual(len(lines[6:-1]), 11)
-        self.assertTrue(all(len(line.split(" | ")) == 3 for line in lines[6:-1]))
+        self.assertTrue(
+            all(len(line.split(" | ")) == _TABLE_CELL_COUNT for line in lines[6:-1])
+        )
         self.assertTrue(text.endswith("|\n") and not text.endswith("\n\n"))
 
     def test_quarter_page_truncation_counts_any_positive_quadrant_count(self):

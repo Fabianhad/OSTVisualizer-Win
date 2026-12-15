@@ -39,6 +39,13 @@ Release-facing changes to OST Visualizer, newest first.
 
 ### Fixed
 
+- **Passwords stay out of the log.** When creating a SQL Server database fails
+  unexpectedly, the log no longer contains the passwords typed in the dialog.
+  A task that fails behind a progress window is now written to the log once
+  instead of twice.
+- **New databases use the system's script host.** Creating a database now
+  starts the Windows script host from the Windows system folder, never a
+  program of the same name in the current folder.
 - **Overlay pages stay fast zoomed in.** With an overlay showing, panning,
   zooming and redrawing a page zoomed in far no longer slow down, most
   noticeably on high-resolution screens. Moving or aligning an overlay on a

@@ -28,11 +28,15 @@ from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
 )
+from ost_visualizer.presentation.components.plan_view.components import input_handler
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     DIMENSION_LABEL_ITEM_KIND,
     NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND,
     NAMED_VIEW_LABEL_ITEM_KIND,
     ClippedTextGraphicsItem,
+)
+from ost_visualizer.presentation.components.plan_view.components.selection_manager import (
+    SelectionManagerMixin,
 )
 from ost_visualizer.presentation.scene.plan_view_z_order import (
     ANNOTATION_BODY_Z,
@@ -53,6 +57,9 @@ from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_ren
     create_named_view_label_font,
     update_dimension_text_item,
 )
+from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
+    create_cloud_path_points,
+)
 from tests.integration.annotations.dimension_support import (
     _page_info as _dimension_support__page_info,
 )
@@ -60,6 +67,9 @@ from tests.presentation.visualization.exporters.oval_support import (
     _page_info as _oval_support__page_info,
     _rotated_oval_position as _oval_support__rotated_oval_position,
 )
+
+_FULL_CHANNEL = 255
+
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -820,9 +830,6 @@ class PathItemPixelTests(_AppCase):
         self.assertAlmostEqual(bounds.bottom(), 320.0, delta=0.5)
 
     def test_a_cloud_item_follows_the_scallop_curves_of_an_uneven_outline(self):
-        from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
-            create_cloud_path_points,
-        )
 
         points = [(130.0, 40.0), (330.0, 90.0), (280.0, 250.0), (90.0, 180.0)]
         position = [value for point in points for value in point]
@@ -1266,12 +1273,6 @@ class RotatedShapeAndBoundsTests(_AppCase):
         self.assertEqual(item.brush().color().alpha(), 0)
 
     def test_a_rectangle_rotated_by_the_app_is_drawn_as_the_same_rectangle(self):
-        from ost_visualizer.presentation.components.plan_view.components import (
-            input_handler,
-        )
-        from ost_visualizer.presentation.components.plan_view.components.selection_manager import (
-            SelectionManagerMixin,
-        )
 
         x1, y1, x2, y2 = 20.0, 30.0, 120.0, 90.0
         width, height = abs(x2 - x1), abs(y2 - y1)
@@ -1359,9 +1360,6 @@ class RotatedShapeAndBoundsTests(_AppCase):
                 )
 
     def test_axis_rotations_swap_or_keep_the_rectangle_extent(self):
-        from ost_visualizer.presentation.components.plan_view.components import (
-            input_handler,
-        )
 
         for degrees, extent in (
             (0.0, (100.0, 60.0)),
@@ -1413,7 +1411,6 @@ class RotatedShapeAndBoundsTests(_AppCase):
         ((rect, _),) = renderer._create_items_from_geometry(
             {"type": "rect", "color": "#ff0000", "width": 1.0, "bounds": bounds}, None
         )
-        from PySide6.QtCore import QPointF
 
         self.assertEqual(oval.path().boundingRect(), QRectF(10.0, 20.0, 100.0, 50.0))
         self.assertTrue(oval.path().contains(QPointF(60.0, 45.0)))
@@ -1795,7 +1792,7 @@ class HighlightPaintTests(_AppCase):
         )
         image, _b, _a = self._paint(slanted)
         blues = {image.pixelColor(x, y).blue() for x in range(120) for y in range(80)}
-        self.assertTrue(any(0 < value < 255 for value in blues))
+        self.assertTrue(any(0 < value < _FULL_CHANNEL for value in blues))
 
     def test_highlight_colour_is_made_opaque(self):
         item = self._highlight(color="#80ffff00")

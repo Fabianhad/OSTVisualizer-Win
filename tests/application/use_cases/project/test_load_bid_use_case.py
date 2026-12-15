@@ -52,9 +52,13 @@ class LoadBidUseCaseTests(unittest.TestCase):
     @staticmethod
     def _apply_with_workspace_state(workspace_state):
         loaded_pages = {}
+
+        def set_pages(pages):
+            return loaded_pages.update(pages)
+
         model = SimpleNamespace(
             find_bid_info=lambda _bid_ref: None,
-            set_pages=lambda pages: loaded_pages.update(pages),
+            set_pages=set_pages,
             set_annotations=lambda _annotations: None,
             deselect_pages=lambda: None,
         )
@@ -381,11 +385,13 @@ class LoadBidUseCaseTests(unittest.TestCase):
             BidLayer(uid="", bid_uid="42", name="No UID", show=True, sequence=3),
             BidLayer(uid="4", bid_uid="42", name="  ", show=True, sequence=4),
         ]
+
+        def set_bid_layer_visibility(value):
+            return projected_layers.append(value)
+
         use_case = LoadBidUseCase(
             model,
-            SimpleNamespace(
-                set_bid_layer_visibility=lambda value: projected_layers.append(value)
-            ),
+            SimpleNamespace(set_bid_layer_visibility=set_bid_layer_visibility),
             SimpleNamespace(apply_bid_load=lambda _database_id: None),
             SimpleNamespace(load_bid=lambda *_args: None),
             SimpleNamespace(uses_sql_workspace=lambda *_args: False),
@@ -407,9 +413,13 @@ class LoadBidUseCaseTests(unittest.TestCase):
 
     def test_pages_are_built_from_bid_page_info_when_no_pages_are_prepared(self):
         loaded = {}
+
+        def set_pages(pages):
+            return loaded.update(pages)
+
         model = SimpleNamespace(
             find_bid_info=lambda _bid_ref: None,
-            set_pages=lambda pages: loaded.update(pages),
+            set_pages=set_pages,
             set_annotations=lambda _annotations: None,
             deselect_pages=lambda: None,
         )

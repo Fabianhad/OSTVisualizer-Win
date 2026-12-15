@@ -1,5 +1,7 @@
 import ast
+import importlib
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -124,7 +126,9 @@ class ShortcutKeyScanTests(unittest.TestCase):
                 self.assertIn((entry["file"], entry["key"]), found)
 
     def test_handler_keys_and_registry_declarations_match_both_ways(self):
-        from ost_visualizer.presentation.managers import shortcut_registry
+        shortcut_registry = importlib.import_module(
+            "ost_visualizer.presentation.managers.shortcut_registry"
+        )
 
         imported = set()
         for path in sorted(_PACKAGE.rglob("*.py")):
@@ -151,7 +155,6 @@ class ShortcutKeyScanTests(unittest.TestCase):
                     self.assertEqual(getattr(shortcut_registry, name), entry.key)
 
     def test_the_scan_finds_literal_keys_and_undeclared_names(self):
-        import tempfile
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             sample = Path(folder) / "ost_visualizer" / "widget.py"

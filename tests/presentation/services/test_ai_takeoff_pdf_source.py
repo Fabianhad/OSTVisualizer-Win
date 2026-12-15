@@ -21,6 +21,10 @@ from tests.presentation.services.ai_takeoff_pdf_support import (
     write_takeoff_pdf,
 )
 
+_MAX_RUN_HEIGHT = 20.0
+_MAX_RUN_WIDTH = 60.0
+
+
 OFFSET_BOXES = {
     "crop box offset": "/MediaBox [0 0 612 792] /CropBox [100 100 512 692]",
     "media box origin": "/MediaBox [100 100 712 892]",
@@ -147,8 +151,8 @@ class PageCachePdfSourceTests(unittest.TestCase):
                 run = self.source.get_text_runs(str(pdf), 0)[0]
                 self.assertAlmostEqual(run.left, 50.0, delta=2.0)
                 self.assertAlmostEqual(run.bottom, 400.0, delta=4.0)
-                self.assertTrue(0.0 < run.top - run.bottom < 20.0)
-                self.assertTrue(0.0 < run.right - run.left < 60.0)
+                self.assertTrue(0.0 < run.top - run.bottom < _MAX_RUN_HEIGHT)
+                self.assertTrue(0.0 < run.right - run.left < _MAX_RUN_WIDTH)
 
     def test_path_segments_carry_widths_dashes_colors_ids_and_groups(self):
         pdf = write_content_pdf(

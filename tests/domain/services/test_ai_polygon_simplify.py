@@ -1,13 +1,17 @@
 import math
+import random
 import unittest
 
-from ost_visualizer.domain.entities.ai_changeset import polygon_area
+from ost_visualizer.domain.entities.ai_changeset import polygon_area, ring_within
 from ost_visualizer.domain.services.ai_polygon_simplify import (
     AREA_TOLERANCE,
     SIMPLIFY_TOLERANCE_IN,
+    has_contacts,
     simplify_ring,
     simplify_slab,
 )
+
+_COLLINEAR_EPSILON = 1e-12
 
 
 def flat(points):
@@ -35,7 +39,7 @@ def _edges(ring):
 def _touch(a, b, c, d):
     def orient(p, q, r):
         value = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
-        return 0 if abs(value) < 1e-12 else (1 if value > 0 else -1)
+        return 0 if abs(value) < _COLLINEAR_EPSILON else (1 if value > 0 else -1)
 
     def on(p, q, r):
         return (
@@ -108,7 +112,6 @@ class SimplifyRingTests(unittest.TestCase):
         self.assertEqual(simplify_ring(triangle), triangle)
 
     def test_repeated_and_self_touching_vertices_never_divide_by_zero(self):
-        import random
 
         rng = random.Random(11)
         for _ in range(300):
@@ -223,7 +226,6 @@ class SimplifySlabTests(unittest.TestCase):
         self.assertLessEqual(change, AREA_TOLERANCE)
 
     def test_a_tiny_hole_in_a_shallow_bulge_stays_inside(self):
-        from ost_visualizer.domain.entities.ai_changeset import ring_within
 
         outline = flat([(0, 0), (50, -0.2), (100, 0), (100, 100), (0, 100)])
         hole = flat([(49.9, -0.15), (50.1, -0.15), (50.0, -0.12)])
@@ -238,7 +240,6 @@ class SimplifySlabTests(unittest.TestCase):
         self.assertEqual((result.holes, result.holes_dropped), ((), 1))
 
     def test_edges_two_apart_that_touch_are_contacts(self):
-        from ost_visualizer.domain.services.ai_polygon_simplify import has_contacts
 
         pinched = flat([(0, 0), (10, 0), (10, 10), (5, 0), (0, 10)])
         self.assertTrue(has_contacts([pinched]))

@@ -43,6 +43,11 @@ from .connection_manager import MdbConnectionManager
 from .schema_compatibility import MdbSchemaInspector, UnsupportedMdbSchemaError
 
 
+def _raise_recorded_error(error: BaseException | None) -> None:
+    if error is not None:
+        raise error
+
+
 def _schema_refusal(detail: str) -> UnsupportedMdbSchemaError:
     error = UnsupportedMdbSchemaError(MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE)
     error.add_note(detail)
@@ -91,9 +96,7 @@ class MdbWriter(
                 try:
                     yield conn
                     if depth == 0:
-                        transaction_error = self._access_transaction_error.get()
-                        if transaction_error is not None:
-                            raise transaction_error
+                        _raise_recorded_error(self._access_transaction_error.get())
                         conn.commit()
                         committed = True
                 except Exception as exc:

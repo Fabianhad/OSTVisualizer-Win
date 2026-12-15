@@ -163,10 +163,14 @@ class ColorButtonConditionBehaviorTests(unittest.TestCase):
         button = ColorButton(QtGui.QColor(0, 0, 0), notify_on_unchanged=True)
         real_color_dialog = QtWidgets.QColorDialog
         try:
+
+            def side_effect(color, parent):
+                return real_color_dialog(color, parent)
+
             with (
                 patch(
                     "ost_visualizer.presentation.components.color_button.QtWidgets.QColorDialog",
-                    side_effect=lambda color, parent: real_color_dialog(color, parent),
+                    side_effect=side_effect,
                 ),
                 patch.object(
                     real_color_dialog,

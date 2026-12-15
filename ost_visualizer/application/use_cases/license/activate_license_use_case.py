@@ -51,7 +51,7 @@ class ActivateLicenseUseCase:
         try:
             success, response = self.api_client.activate(cleaned_key, hwid)
         except LicenseActivationIdentityError as exc:
-            self.logger.error("License activation identity unavailable: %s", exc)
+            self._log_identity_unavailable(exc)
             return create_error_result(
                 operation_status=LicenseOperationStatus.FAILED,
                 message=(
@@ -90,9 +90,7 @@ class ActivateLicenseUseCase:
                     signed_expiry_date=signed_response.expiry_date_text,
                 )
             except (OSError, ValueError) as exc:
-                self.logger.error(
-                    "License activation local verification failed: %s", exc
-                )
+                self._log_local_verification_failure(exc)
                 return create_error_result(
                     operation_status=LicenseOperationStatus.FAILED,
                     message=(
@@ -104,6 +102,12 @@ class ActivateLicenseUseCase:
                 success_message=ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATED_VALID_UNTIL,
             )
         return self._failure_result(response)
+
+    def _log_identity_unavailable(self, error: Exception) -> None:
+        self.logger.error("License activation identity unavailable: %s", error)
+
+    def _log_local_verification_failure(self, error: Exception) -> None:
+        self.logger.error("License activation local verification failed: %s", error)
 
     def _failure_result(self, response: dict | None) -> LicenseOperationResultDto:
         failure = parse_failure_response(

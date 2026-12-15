@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import FrozenInstanceError
 from itertools import permutations
 
 from ost_visualizer.application.dtos.mesh_geometry_dto import (
@@ -117,7 +118,6 @@ class PagePlaneEdgeTests(unittest.TestCase):
                     self.assertEqual(plane.plane_x, -width / 2.0)
 
     def test_planes_are_frozen_and_floor_elevation_accepts_numeric_text(self):
-        from dataclasses import FrozenInstanceError
 
         plane = native_page_plane_transform(2.0, 4.0, "1.5")
         self.assertAlmostEqual(plane.plane_z, 1.5 - PAGE_PLANE_FLOOR_OFFSET)

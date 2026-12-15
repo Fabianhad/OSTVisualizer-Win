@@ -146,8 +146,14 @@ class DependencyCheckRuleTests(unittest.TestCase):
             findings,
             [
                 "ost_visualizer/main.py:8: 'win32ui' is imported but has no entry in IMPORT_DISTRIBUTIONS",
-                "ost_visualizer/main.py:7: 'sqlite3' is imported but build.ps1 excludes 'sqlite3' with --nofollow-import-to",
-                "ost_visualizer/main.py:8: 'win32ui' is imported but build.ps1 excludes 'win32ui' with --nofollow-import-to",
+                (
+                    "ost_visualizer/main.py:7: 'sqlite3' is imported but build.ps1 "
+                    "excludes 'sqlite3' with --nofollow-import-to"
+                ),
+                (
+                    "ost_visualizer/main.py:8: 'win32ui' is imported but build.ps1 "
+                    "excludes 'win32ui' with --nofollow-import-to"
+                ),
             ],
         )
 

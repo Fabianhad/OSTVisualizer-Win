@@ -1,6 +1,9 @@
 import os
 import unittest
 
+from ost_visualizer.application.dtos.collaboration_resource_catalog import (
+    COLLABORATION_RESOURCE_CATALOG_CHECKSUM,
+)
 from ost_visualizer.infrastructure.sql.client_permissions import (
     SQL_CLIENT_DATABASE_ROLES,
     SQL_CLIENT_DIRECT_WRITE_TABLES,
@@ -255,9 +258,6 @@ class ClientPermissionsWriterModeTests(unittest.TestCase):
     def test_writer_mode_must_be_exactly_the_ost_only_mode_or_a_fully_validated_mixed_mode(
         self,
     ):
-        from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-            COLLABORATION_RESOURCE_CATALOG_CHECKSUM,
-        )
 
         # indexes 8/9/10 of the snapshot are WriterMode / AdapterState / catalog checksum
         accepted = (

@@ -1,12 +1,15 @@
 import unittest
 import uuid
+from dataclasses import FrozenInstanceError
 
+from ost_visualizer.domain.services import hardware_identity as hw
 from ost_visualizer.domain.services.hardware_identity import (
     HWID_VERSION,
     HardwareIdentitySource,
     MachineIdentity,
     build_hwid,
     is_canonical_hwid,
+    is_usable_identity_uuid,
 )
 
 SYSTEM_UUID = uuid.UUID("00112233-4455-6677-8899-AABBCCDDEEFF")
@@ -60,7 +63,6 @@ class MachineIdentityContractTests(unittest.TestCase):
         return MachineIdentity.create(source, SYSTEM_UUID)
 
     def test_constants_and_source_values_are_the_wire_format(self):
-        from ost_visualizer.domain.services import hardware_identity as hw
 
         self.assertEqual(HWID_VERSION, "v1")
         self.assertEqual(hw.HWID_DIGEST_LENGTH, 64)
@@ -157,9 +159,6 @@ class MachineIdentityContractTests(unittest.TestCase):
                 MachineIdentity.create(
                     HardwareIdentitySource.SMBIOS_SYSTEM_UUID, uuid.UUID(generic)
                 )
-        from ost_visualizer.domain.services.hardware_identity import (
-            is_usable_identity_uuid,
-        )
 
         self.assertTrue(is_usable_identity_uuid(SYSTEM_UUID))
         self.assertFalse(is_usable_identity_uuid(uuid.UUID(int=0)))
@@ -200,7 +199,6 @@ class MachineIdentityContractTests(unittest.TestCase):
         self.assertIsInstance(raised.exception.__cause__, ValueError)
 
     def test_identity_is_frozen_and_round_trips_through_its_dict(self):
-        from dataclasses import FrozenInstanceError
 
         identity = self.identity(HardwareIdentitySource.INSTALLATION_UUID)
         payload = identity.to_dict()

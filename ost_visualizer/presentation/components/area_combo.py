@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from PySide6 import QtCore, QtGui
 
-from ...domain.entities.area import BidArea
 from ..texts import AREA_COMBO_LABEL_ALL_AREAS, AREA_COMBO_LABEL_UNASSIGNED
 from .tree_popup_combo import TreePopupComboBoxBase
+
+if TYPE_CHECKING:
+    from ...domain.entities.area import BidArea
 
 _ITEM_ROLE_UID = QtCore.Qt.ItemDataRole.UserRole
 

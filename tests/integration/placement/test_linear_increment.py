@@ -29,6 +29,9 @@ from ost_visualizer.presentation.components.plan_view.components.placement_mode 
 from ost_visualizer.presentation.components.plan_view.components.selection_manager import (
     SelectionManagerMixin,
 )
+from ost_visualizer.presentation.components.plan_view.components.snap_index import (
+    ENDPOINT,
+)
 from ost_visualizer.presentation.components.plan_view.components.zoom_handler import (
     ZoomHandlerMixin,
 )
@@ -283,9 +286,6 @@ class LinearPlacementIncrementTests(unittest.TestCase):
                     )
 
     def test_line_snap_commits_the_exact_snapped_point_without_distance_rounding(self):
-        from ost_visualizer.presentation.components.plan_view.components.snap_index import (
-            ENDPOINT,
-        )
 
         class EndpointSnapHarness(LinearPlacementHarness):
             def _query_takeoff_snap(self, *args):

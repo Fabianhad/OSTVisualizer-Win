@@ -1,14 +1,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from ....domain.entities.area import UNASSIGNED_AREA_UID, BidArea, normalize_area_uid
-from ....domain.entities.condition import Condition
-from ....domain.entities.condition_folder import BidConditionFolder
-from ....domain.entities.page import Page
-from ....domain.entities.takeoff import Takeoff
 from ....domain.services.condition_quantity_service import compute_page_quantities
 from ....domain.services.dimension_format_service import inches_to_display
 from ....shared.texts import (
@@ -35,6 +31,14 @@ from ...dtos.condition_summary_dtos import (
     ConditionSummaryNode,
     ConditionSummaryValues,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from ....domain.entities.condition import Condition
+    from ....domain.entities.condition_folder import BidConditionFolder
+    from ....domain.entities.page import Page
+    from ....domain.entities.takeoff import Takeoff
 
 _ROOT_FOLDER_UID: str | None = None
 _PRIMARY_PARENT_VALUES = {"", "0", "None"}

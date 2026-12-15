@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from typing import TYPE_CHECKING
 
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ..dtos.collaboration_dtos import (
@@ -10,8 +11,10 @@ from ..dtos.collaboration_dtos import (
 )
 from ..dtos.collaboration_resource_catalog import CollaborationResourceType
 from ..interfaces.i_database_catalog import DatabaseCatalogError
-from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
-from ..interfaces.i_database_permission_probe import IDatabasePermissionProbe
+
+if TYPE_CHECKING:
+    from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
+    from ..interfaces.i_database_permission_probe import IDatabasePermissionProbe
 
 
 class DatabaseCapabilityService:

@@ -1,5 +1,7 @@
 import unittest
+from typing import get_type_hints
 
+from ost_visualizer.application.dtos import scene_data_dto as module
 from ost_visualizer.application.dtos.scene_data_dto import SceneData, ScenePageEntry
 
 
@@ -59,9 +61,6 @@ class SceneDataDtoTests(unittest.TestCase):
 
 class SceneDataContractTests(unittest.TestCase):
     def test_every_scene_typed_dict_pins_its_exact_keys_and_value_types(self):
-        from typing import get_type_hints
-
-        from ost_visualizer.application.dtos import scene_data_dto as module
 
         expected = {
             "SceneCameraConfig": {"position": list[float], "target": list[float]},
@@ -218,7 +217,6 @@ class SceneDataContractTests(unittest.TestCase):
         self.assertEqual(len(expected), 18)
 
     def test_required_and_optional_key_sets_are_exact(self):
-        from ost_visualizer.application.dtos import scene_data_dto as module
 
         plane_keys = {
             "plane_x",

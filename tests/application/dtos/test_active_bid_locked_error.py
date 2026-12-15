@@ -11,6 +11,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationRejectionReason,
     rejection_reason_message,
 )
+from ost_visualizer.shared import texts
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
 )
@@ -26,7 +27,6 @@ class ActiveBidLockedErrorTests(unittest.TestCase):
         self.assertEqual(str(ActiveBidLockedError("custom")), "custom")
 
     def test_the_locked_bid_reason_is_a_sentence_with_its_final_period(self):
-        from ost_visualizer.shared import texts
 
         self.assertEqual(BID_LOCKED_MESSAGE, "The active bid is locked.")
         self.assertIs(

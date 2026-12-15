@@ -1,7 +1,10 @@
 import asyncio
 import contextlib
+import datetime
 import hashlib
+import importlib
 import json
+import logging
 import os
 import random
 import re
@@ -27,6 +30,10 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     PlanTakeoffOwnership,
     ResourceRef,
     SynchronizationConflictKind,
+)
+from ost_visualizer.application.dtos.collaboration_resource_catalog import (
+    COLLABORATION_RESOURCE_CATALOG,
+    coalesced_resource_type,
 )
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
@@ -61,9 +68,17 @@ from ost_visualizer.infrastructure.mdb.components.constants import (
     TAKEOFF_REFERENCE_TABLES,
     TAKEOFF_SELF_REFERENCE_COLUMNS,
 )
+from ost_visualizer.infrastructure.mdb.components.layer_operations import (
+    _default_layer_update_matched,
+)
+from ost_visualizer.infrastructure.mdb.components.serialization import (
+    encode_annotation_text,
+    encode_text_blob,
+)
 from ost_visualizer.infrastructure.sql.client_permissions import (
     SQL_CLIENT_DIRECT_WRITE_TABLES,
 )
+from ost_visualizer.infrastructure.sql.connection_manager import SqlConnectionManager
 from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
     SqlErrorDetails,
@@ -89,7 +104,9 @@ from ost_visualizer.shared.texts import (
     WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_BEFORE,
     WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
     WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
+    WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE,
 )
+from tests.helpers.raised import fail_with
 from tests.helpers.sql.cleanup_support import (
     DatabaseMutationRequest as _cleanup_support_DatabaseMutationRequest,
     _canonical_writer_permission_snapshot as _cleanup_support__canonical_writer_permission_snapshot,
@@ -101,6 +118,7 @@ from tests.helpers.sql.cleanup_support import (
 )
 from tests.helpers.sql.sqlite_lock_validation import LockDatabase
 from tests.helpers.sql.strict_sql_fakes import (
+    EXPECTED_DATABASE_METADATA_PREDICATE,
     MAX_PARAMETERS,
     BidLockState,
     Reply,
@@ -114,6 +132,19 @@ from tests.helpers.sql.strict_sql_fakes import (
     strict_manager,
 )
 from tests.paths import REPO_ROOT
+
+_ANNOTATION_CHANGED_STATUS = 3
+_EXISTING_PARENT_UID = 10
+_REJECTED_INSERT_INDEX = 2
+_DISCONNECTED_PROBABILITY = 0.2
+_LOCK_PROBABILITY = 0.45
+_COIN_FLIP_PROBABILITY = 0.5
+_VERSION_PROBABILITY = 0.6
+_WANTED_TOKEN_PROBABILITY = 0.4
+_FOREIGN_TOKEN_PROBABILITY = 0.2
+_EXPECTED_VERSION_PROBABILITY = 0.4
+_LOCK_EXEMPT_PROBABILITY = 0.3
+
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -642,7 +673,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
                         ResourceRef(
                             (
                                 "annotations_collection"
-                                if status == 3
+                                if status == _ANNOTATION_CHANGED_STATUS
                                 else "takeoffs_collection"
                             ),
                             "8",
@@ -667,9 +698,6 @@ class WriterSqlCleanupTests(unittest.TestCase):
         )
 
     def test_sql_property_preflight_checks_captured_ownership_after_graph_lock(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            PlanTakeoffOwnership,
-        )
 
         class Cursor:
             def __init__(self, rows):
@@ -708,7 +736,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
                     )
 
                 writer._connection = connection
-                if parent_uid == 10:
+                if parent_uid == _EXISTING_PARENT_UID:
                     writer.verify_plan_items_exist(
                         "database", "7", ("10", "11"), (), takeoff_ownership=baseline
                     )
@@ -791,9 +819,6 @@ class WriterSqlCleanupTests(unittest.TestCase):
                 )
 
     def test_sql_takeoff_snapshot_conflict_does_not_block_database_session(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            PlanTakeoffOwnership,
-        )
 
         class Cursor:
             def __init__(self, status):
@@ -1179,7 +1204,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
         def shared_mdb_style_operation(_recorder):
             try:
                 with writer._connection(descriptor.database_id):
-                    raise RuntimeError("original shared-operation failure")
+                    fail_with(RuntimeError("original shared-operation failure"))
             except RuntimeError:
                 return False
 
@@ -3357,9 +3382,6 @@ class WriterStrictStatementContractTests(unittest.TestCase):
     def test_marker_and_feed_rows_take_the_database_guid_from_the_single_row_identity(
         self,
     ):
-        from tests.helpers.sql.strict_sql_fakes import (
-            EXPECTED_DATABASE_METADATA_PREDICATE,
-        )
 
         writer, descriptor, server = _strict_writer()
         resource, mutate = _record_database_update(descriptor)
@@ -3492,7 +3514,7 @@ class WriterStrictImportTests(unittest.TestCase):
 
         def reject_second_insert(call):
             index = next(rows)
-            if index == 2:
+            if index == _REJECTED_INSERT_INDEX:
                 raise sql_server_error(
                     "23000", "The INSERT statement conflicted with the FOREIGN KEY", 547
                 )
@@ -3532,9 +3554,6 @@ class WriterStrictImportTests(unittest.TestCase):
 
 class WriterDefaultLayerMatchProbeTests(unittest.TestCase):
     def test_reported_row_counts_are_trusted_and_only_negative_counts_read_back(self):
-        from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-            _default_layer_update_matched,
-        )
 
         class _Cursor:
             def __init__(self, rowcount, stored):
@@ -4709,7 +4728,6 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
         self.assertEqual(server.validation_calls, [])
 
     def test_no_statement_binds_a_client_clock_value(self):
-        import datetime
 
         database = self._database().add_lock(
             "takeoff", "10", self.ME, self.TOKEN, bid_uid=8
@@ -5533,11 +5551,6 @@ class WriterCaughtMutationErrorTests(unittest.TestCase):
 
 class WriterConstructionTests(unittest.TestCase):
     def test_defaults_and_injected_collaborators(self):
-        import logging
-
-        from ost_visualizer.infrastructure.sql.connection_manager import (
-            SqlConnectionManager,
-        )
 
         writer = _plain_writer()
         self.assertIs(
@@ -5557,7 +5570,6 @@ class WriterConstructionTests(unittest.TestCase):
         self.assertIs(writer._sql_connections, manager)
 
     def test_the_injected_logger_receives_the_bid_lock_refusal(self):
-        import logging
 
         server = _StrictMutationServer(
             bid_locks=BidLockState().set_status(1, 1).set_bid(8, 1)
@@ -5636,12 +5648,7 @@ class WriterConstructionTests(unittest.TestCase):
 
 class WriterImportConversionTests(unittest.TestCase):
     def test_values_convert_by_the_target_column_type(self):
-        from datetime import datetime
-
-        from ost_visualizer.infrastructure.mdb.components.serialization import (
-            encode_annotation_text,
-            encode_text_blob,
-        )
+        datetime = importlib.import_module("datetime").datetime
 
         writer = _plain_writer()
         convert = writer._convert_sql_import_value
@@ -7582,10 +7589,6 @@ class WriterSchemaContractTests(unittest.TestCase):
         self.assertEqual(
             self._type("ChangeTransactions", "ResourceFamilySummary"), "nvarchar(1024)"
         )
-        from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-            COLLABORATION_RESOURCE_CATALOG,
-            coalesced_resource_type,
-        )
 
         families = sorted(
             {coalesced_resource_type(kind) for kind in COLLABORATION_RESOURCE_CATALOG}
@@ -7769,11 +7772,11 @@ class WriterLockRulesOracleTests(unittest.TestCase):
                 session_id,
                 name,
                 heartbeat_age=rng.choice((0, 44, 45, 46, 300)),
-                disconnected=rng.random() < 0.2,
+                disconnected=rng.random() < _DISCONNECTED_PROBABILITY,
             )
         tokens = []
         for resource in [*self.UNIVERSE, ResourceRef("takeoff", "99", 8)]:
-            if rng.random() < 0.45:
+            if rng.random() < _LOCK_PROBABILITY:
                 token = str(uuid.UUID(int=rng.getrandbits(128)))
                 tokens.append(token)
                 database.add_lock(
@@ -7785,14 +7788,14 @@ class WriterLockRulesOracleTests(unittest.TestCase):
                     expires_in=rng.choice((-5, 0, 5)),
                 )
         for session_id in self.SESSIONS:
-            if rng.random() < 0.5:
+            if rng.random() < _COIN_FLIP_PROBABILITY:
                 database.add_presence(
                     session_id,
                     rng.choice((8, 9, None)),
                     rng.choice(("editing", "viewing")),
                 )
         for resource in self.UNIVERSE:
-            if rng.random() < 0.6:
+            if rng.random() < _VERSION_PROBABILITY:
                 database.add_version(
                     resource.resource_type,
                     resource.resource_id,
@@ -7802,19 +7805,21 @@ class WriterLockRulesOracleTests(unittest.TestCase):
             database.set_status(uid, rng.choice((None, 0, 1)))
         database.set_bid(8, rng.choice((1, 2, 3, 77, None)))
         database.set_bid(9, rng.choice((1, 2, 3, 77, None)))
-        resources = [r for r in self.UNIVERSE if rng.random() < 0.5] or [
-            self.UNIVERSE[2]
-        ]
-        wanted = [t for t in tokens if rng.random() < 0.4]
-        if rng.random() < 0.2:
+        resources = [
+            r for r in self.UNIVERSE if rng.random() < _COIN_FLIP_PROBABILITY
+        ] or [self.UNIVERSE[2]]
+        wanted = [t for t in tokens if rng.random() < _WANTED_TOKEN_PROBABILITY]
+        if rng.random() < _FOREIGN_TOKEN_PROBABILITY:
             wanted.append(str(uuid.UUID(int=rng.getrandbits(128))))
-        wanted = [t.upper() if rng.random() < 0.5 else t for t in wanted]
+        wanted = [
+            t.upper() if rng.random() < _COIN_FLIP_PROBABILITY else t for t in wanted
+        ]
         expected = tuple(
             ExpectedResourceVersion(
                 r, ConcurrencyToken(bytes([rng.randrange(1, 4)]) * 8)
             )
             for r in resources
-            if rng.random() < 0.4
+            if rng.random() < _EXPECTED_VERSION_PROBABILITY
         )
         request = _DatabaseMutationRequest(
             database_id="d",
@@ -7825,9 +7830,9 @@ class WriterLockRulesOracleTests(unittest.TestCase):
             resources=tuple(resources),
             expected_versions=expected,
             required_lock_tokens=tuple(wanted),
-            block_bid_child_locks=rng.random() < 0.5,
-            block_bid_active_editors=rng.random() < 0.5,
-            bid_lock_exempt=rng.random() < 0.3,
+            block_bid_child_locks=rng.random() < _COIN_FLIP_PROBABILITY,
+            block_bid_active_editors=rng.random() < _COIN_FLIP_PROBABILITY,
+            bid_lock_exempt=rng.random() < _LOCK_EXEMPT_PROBABILITY,
         )
         return database, request, set(resources)
 
@@ -8028,9 +8033,6 @@ class WriterSecondPassSurvivorTests(unittest.TestCase):
                 ("UID", "BidUID", "Name"),
                 "insert_layer",
             )
-        from ost_visualizer.shared.texts import (
-            WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE,
-        )
 
         self.assertEqual(
             str(raised.exception), WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE
@@ -8353,7 +8355,9 @@ class WriterVerifierReworkTests(unittest.TestCase):
                 self.assertIn("@value=NULL", " ".join(server.statements(raw.number)))
 
     def test_resource_locks_are_requested_bids_first_then_by_type_and_id(self):
-        from ost_visualizer.infrastructure.sql import writer as writer_module
+        writer_module = importlib.import_module(
+            "ost_visualizer.infrastructure.sql.writer"
+        )
 
         writer, descriptor, server = _strict_writer()
         annotation = ResourceRef("annotation", "1", 8)
@@ -8391,10 +8395,6 @@ class WriterVerifierReworkTests(unittest.TestCase):
         )
 
     def test_blob_values_use_the_encoding_of_their_own_table_and_column(self):
-        from ost_visualizer.infrastructure.mdb.components.serialization import (
-            encode_annotation_text,
-            encode_text_blob,
-        )
 
         word = "café"
         self.assertNotEqual(encode_annotation_text(word), encode_text_blob(word))
@@ -8532,10 +8532,6 @@ class WriterVerifierReworkTests(unittest.TestCase):
                 self.assertEqual(cursor.executed, [])
 
     def test_session_failures_carry_the_session_expired_code_and_flag(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            BID_LOCKED_MESSAGE,
-        )
-        from ost_visualizer.infrastructure.sql.writer import _BidLockedRefusal
 
         refusal = _BidLockedRefusal()
         self.assertEqual(refusal.details.code, SqlErrorCode.LOCKED)
@@ -8624,11 +8620,11 @@ class WriterA1eGapTests(unittest.TestCase):
 
         def operation(recorder):
             for failure in (first, second):
-                try:
-                    with writer._connection(descriptor.database_id):
-                        raise failure
-                except Exception:
-                    pass
+                with (
+                    contextlib.suppress(Exception),
+                    writer._connection(descriptor.database_id),
+                ):
+                    fail_with(failure)
             recorder.record(resource, ChangeOperation.UPDATE)
             return True
 

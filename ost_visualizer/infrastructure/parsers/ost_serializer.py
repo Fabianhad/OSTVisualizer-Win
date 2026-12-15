@@ -9,9 +9,11 @@ from ..mdb.components.serialization import (
     TEXT_BLOB_ENCODING,
 )
 
+_MAX_INTEGER_FORMATTED_FLOAT = 1e15
+
 
 def _format_float(value: float) -> str:
-    if value == int(value) and abs(value) < 1e15:
+    if value == int(value) and abs(value) < _MAX_INTEGER_FORMATTED_FLOAT:
         return str(int(value))
     return f"{value:.15f}".rstrip("0").rstrip(".")
 

@@ -15,6 +15,97 @@ def _config_bool(data: dict, key: str) -> bool:
     return value
 
 
+def _read_bool(_owner: type, data: dict, key: str) -> bool:
+    return _config_bool(data, key)
+
+
+def _read_str(_owner: type, data: dict, key: str) -> str:
+    return str(data[key])
+
+
+def _read_int(_owner: type, data: dict, key: str) -> int:
+    return int(data[key])
+
+
+def _read_value(_owner: type, data: dict, key: str) -> object:
+    return data[key]
+
+
+def _read_font(_owner: type, data: dict, key: str) -> FontDefinition:
+    return FontDefinition.from_dict(data[key])
+
+
+def _read_hidden_toolbar_items(owner: type, data: dict, key: str) -> object:
+    return owner.normalize_hidden_toolbar_items(data[key])
+
+
+def _read_caption_ids(_owner: type, data: dict, key: str) -> tuple[str, ...]:
+    caption_ids = data[key]
+    if not isinstance(caption_ids, (list, tuple)):
+        raise TypeError("pdf_annotation_caption_ids must be a list")
+    return tuple(str(value) for value in caption_ids)
+
+
+_CONFIG_FIELD_READERS = (
+    ("display_modes_synced", _read_bool),
+    ("display_mode_3d", _read_str),
+    ("display_mode_2d", _read_str),
+    ("grayscale_enabled", _read_bool),
+    ("roping_selection_method", _read_str),
+    ("display_page_index_with_sheet_name", _read_bool),
+    ("display_sheet_number_with_sheet_name", _read_bool),
+    ("hotlink_target", _read_str),
+    ("show_toolbar_text", _read_bool),
+    ("hidden_takeoff_toolbar_items", _read_hidden_toolbar_items),
+    ("disable_high_resolution_images", _read_bool),
+    ("enable_intelligent_paste", _read_bool),
+    ("enable_advanced_mouse_controls", _read_bool),
+    ("show_edges", _read_bool),
+    ("show_tower_crane", _read_bool),
+    ("default_auto_zoom_level", _read_int),
+    ("use_full_window_crosshairs", _read_bool),
+    ("crosshair_color", _read_str),
+    ("crosshair_line_thickness", _read_int),
+    ("allow_add_page_from_takeoff_tab", _read_bool),
+    ("mouse_unpressed_snap_angle", _read_int),
+    ("mouse_pressed_snap_angle", _read_int),
+    ("snap_to_grid_enabled", _read_bool),
+    ("snap_to_grid_threshold_px", _read_int),
+    ("snap_to_pdf_lines_enabled", _read_bool),
+    ("snap_to_pdf_lines_threshold_px", _read_int),
+    ("snap_to_takeoffs_enabled", _read_bool),
+    ("snap_to_takeoffs_threshold_px", _read_int),
+    ("snap_to_right_angle_enabled", _read_bool),
+    ("snap_to_right_angle_threshold_px", _read_int),
+    ("pdf_annotation_captions_enabled", _read_bool),
+    ("pdf_annotation_caption_ids", _read_caption_ids),
+    ("html_elevation_callouts_enabled", _read_bool),
+    ("pdf_elevation_callouts_enabled", _read_bool),
+    ("elevation_callout_include_condition", _read_bool),
+    ("elevation_callout_include_top", _read_bool),
+    ("elevation_callout_include_bottom", _read_bool),
+    ("elevation_callout_include_cubic_yards", _read_bool),
+    ("html_elevation_callout_color", _read_str),
+    ("pdf_elevation_callout_color", _read_str),
+    ("ost_osp_export_drop_condition_elevation", _read_bool),
+    ("csv_export_drop_condition_elevation", _read_bool),
+    ("ai_takeoff_enabled", _read_bool),
+    ("default_text_font", _read_font),
+    ("default_area_label_font", _read_font),
+    ("default_dimension_annotation_font", _read_font),
+    ("default_style_label_font", _read_font),
+    ("default_text_color", _read_value),
+    ("default_area_label_color", _read_value),
+    ("default_dimension_annotation_color", _read_value),
+    ("default_style_label_color", _read_value),
+    ("default_highlight_color", _read_value),
+    ("default_hotlink_color", _read_value),
+    ("inactive_object_color", _read_value),
+    ("theme", _read_str),
+    ("pdf_page_naming", _read_str),
+)
+
+
 @dataclass
 class Config:
     DISPLAY_MODE_SOLID: ClassVar[str] = "Solid"
@@ -214,184 +305,11 @@ class Config:
 
     @classmethod
     def from_dict(cls, data: dict) -> Config:
-        config = cls()
         if not data:
-            return config
-        if "display_modes_synced" in data:
-            config.display_modes_synced = _config_bool(data, "display_modes_synced")
-        if "display_mode_3d" in data:
-            config.display_mode_3d = str(data["display_mode_3d"])
-        if "display_mode_2d" in data:
-            config.display_mode_2d = str(data["display_mode_2d"])
-        if "grayscale_enabled" in data:
-            config.grayscale_enabled = _config_bool(data, "grayscale_enabled")
-        if "roping_selection_method" in data:
-            config.roping_selection_method = str(data["roping_selection_method"])
-        if "display_page_index_with_sheet_name" in data:
-            config.display_page_index_with_sheet_name = _config_bool(
-                data, "display_page_index_with_sheet_name"
-            )
-        if "display_sheet_number_with_sheet_name" in data:
-            config.display_sheet_number_with_sheet_name = _config_bool(
-                data, "display_sheet_number_with_sheet_name"
-            )
-        if "hotlink_target" in data:
-            config.hotlink_target = str(data["hotlink_target"])
-        if "show_toolbar_text" in data:
-            config.show_toolbar_text = _config_bool(data, "show_toolbar_text")
-        if "hidden_takeoff_toolbar_items" in data:
-            config.hidden_takeoff_toolbar_items = cls.normalize_hidden_toolbar_items(
-                data["hidden_takeoff_toolbar_items"]
-            )
-        if "disable_high_resolution_images" in data:
-            config.disable_high_resolution_images = _config_bool(
-                data, "disable_high_resolution_images"
-            )
-        if "enable_intelligent_paste" in data:
-            config.enable_intelligent_paste = _config_bool(
-                data, "enable_intelligent_paste"
-            )
-        if "enable_advanced_mouse_controls" in data:
-            config.enable_advanced_mouse_controls = _config_bool(
-                data, "enable_advanced_mouse_controls"
-            )
-        if "show_edges" in data:
-            config.show_edges = _config_bool(data, "show_edges")
-        if "show_tower_crane" in data:
-            config.show_tower_crane = _config_bool(data, "show_tower_crane")
-        if "default_auto_zoom_level" in data:
-            config.default_auto_zoom_level = int(data["default_auto_zoom_level"])
-        if "use_full_window_crosshairs" in data:
-            config.use_full_window_crosshairs = _config_bool(
-                data, "use_full_window_crosshairs"
-            )
-        if "crosshair_color" in data:
-            config.crosshair_color = str(data["crosshair_color"])
-        if "crosshair_line_thickness" in data:
-            config.crosshair_line_thickness = int(data["crosshair_line_thickness"])
-        if "allow_add_page_from_takeoff_tab" in data:
-            config.allow_add_page_from_takeoff_tab = _config_bool(
-                data, "allow_add_page_from_takeoff_tab"
-            )
-        if "mouse_unpressed_snap_angle" in data:
-            config.mouse_unpressed_snap_angle = int(data["mouse_unpressed_snap_angle"])
-        if "mouse_pressed_snap_angle" in data:
-            config.mouse_pressed_snap_angle = int(data["mouse_pressed_snap_angle"])
-        if "snap_to_grid_enabled" in data:
-            config.snap_to_grid_enabled = _config_bool(data, "snap_to_grid_enabled")
-        if "snap_to_grid_threshold_px" in data:
-            config.snap_to_grid_threshold_px = int(data["snap_to_grid_threshold_px"])
-        if "snap_to_pdf_lines_enabled" in data:
-            config.snap_to_pdf_lines_enabled = _config_bool(
-                data, "snap_to_pdf_lines_enabled"
-            )
-        if "snap_to_pdf_lines_threshold_px" in data:
-            config.snap_to_pdf_lines_threshold_px = int(
-                data["snap_to_pdf_lines_threshold_px"]
-            )
-        if "snap_to_takeoffs_enabled" in data:
-            config.snap_to_takeoffs_enabled = _config_bool(
-                data, "snap_to_takeoffs_enabled"
-            )
-        if "snap_to_takeoffs_threshold_px" in data:
-            config.snap_to_takeoffs_threshold_px = int(
-                data["snap_to_takeoffs_threshold_px"]
-            )
-        if "snap_to_right_angle_enabled" in data:
-            config.snap_to_right_angle_enabled = _config_bool(
-                data, "snap_to_right_angle_enabled"
-            )
-        if "snap_to_right_angle_threshold_px" in data:
-            config.snap_to_right_angle_threshold_px = int(
-                data["snap_to_right_angle_threshold_px"]
-            )
-        if "pdf_annotation_captions_enabled" in data:
-            config.pdf_annotation_captions_enabled = _config_bool(
-                data, "pdf_annotation_captions_enabled"
-            )
-        if "pdf_annotation_caption_ids" in data:
-            caption_ids = data["pdf_annotation_caption_ids"]
-            if not isinstance(caption_ids, (list, tuple)):
-                raise TypeError("pdf_annotation_caption_ids must be a list")
-            config.pdf_annotation_caption_ids = tuple(
-                str(value) for value in caption_ids
-            )
-        if "html_elevation_callouts_enabled" in data:
-            config.html_elevation_callouts_enabled = _config_bool(
-                data, "html_elevation_callouts_enabled"
-            )
-        if "pdf_elevation_callouts_enabled" in data:
-            config.pdf_elevation_callouts_enabled = _config_bool(
-                data, "pdf_elevation_callouts_enabled"
-            )
-        if "elevation_callout_include_condition" in data:
-            config.elevation_callout_include_condition = _config_bool(
-                data, "elevation_callout_include_condition"
-            )
-        if "elevation_callout_include_top" in data:
-            config.elevation_callout_include_top = _config_bool(
-                data, "elevation_callout_include_top"
-            )
-        if "elevation_callout_include_bottom" in data:
-            config.elevation_callout_include_bottom = _config_bool(
-                data, "elevation_callout_include_bottom"
-            )
-        if "elevation_callout_include_cubic_yards" in data:
-            config.elevation_callout_include_cubic_yards = _config_bool(
-                data, "elevation_callout_include_cubic_yards"
-            )
-        if "html_elevation_callout_color" in data:
-            config.html_elevation_callout_color = str(
-                data["html_elevation_callout_color"]
-            )
-        if "pdf_elevation_callout_color" in data:
-            config.pdf_elevation_callout_color = str(
-                data["pdf_elevation_callout_color"]
-            )
-        if "ost_osp_export_drop_condition_elevation" in data:
-            config.ost_osp_export_drop_condition_elevation = _config_bool(
-                data, "ost_osp_export_drop_condition_elevation"
-            )
-        if "csv_export_drop_condition_elevation" in data:
-            config.csv_export_drop_condition_elevation = _config_bool(
-                data, "csv_export_drop_condition_elevation"
-            )
-        if "ai_takeoff_enabled" in data:
-            config.ai_takeoff_enabled = _config_bool(data, "ai_takeoff_enabled")
-        if "default_text_font" in data:
-            config.default_text_font = FontDefinition.from_dict(
-                data["default_text_font"]
-            )
-        if "default_area_label_font" in data:
-            config.default_area_label_font = FontDefinition.from_dict(
-                data["default_area_label_font"]
-            )
-        if "default_dimension_annotation_font" in data:
-            config.default_dimension_annotation_font = FontDefinition.from_dict(
-                data["default_dimension_annotation_font"]
-            )
-        if "default_style_label_font" in data:
-            config.default_style_label_font = FontDefinition.from_dict(
-                data["default_style_label_font"]
-            )
-        if "default_text_color" in data:
-            config.default_text_color = data["default_text_color"]
-        if "default_area_label_color" in data:
-            config.default_area_label_color = data["default_area_label_color"]
-        if "default_dimension_annotation_color" in data:
-            config.default_dimension_annotation_color = data[
-                "default_dimension_annotation_color"
-            ]
-        if "default_style_label_color" in data:
-            config.default_style_label_color = data["default_style_label_color"]
-        if "default_highlight_color" in data:
-            config.default_highlight_color = data["default_highlight_color"]
-        if "default_hotlink_color" in data:
-            config.default_hotlink_color = data["default_hotlink_color"]
-        if "inactive_object_color" in data:
-            config.inactive_object_color = data["inactive_object_color"]
-        if "theme" in data:
-            config.theme = str(data["theme"])
-        if "pdf_page_naming" in data:
-            config.pdf_page_naming = str(data["pdf_page_naming"])
-        return config
+            return cls()
+        values = {
+            key: read(cls, data, key)
+            for key, read in _CONFIG_FIELD_READERS
+            if key in data
+        }
+        return cls(**values)

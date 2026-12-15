@@ -1,5 +1,6 @@
 import contextlib
 import gc
+import importlib
 import unittest
 import weakref
 from types import SimpleNamespace
@@ -9,11 +10,13 @@ from PySide6 import QtCore, QtWidgets
 from shiboken6 import delete
 
 from ost_visualizer.application.dtos.active_bid_locked_error import (
+    ActiveBidLockedError,
     ActiveBidLockedError as _SecondPassActiveBidLockedError,
 )
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult as _SecondPassAuthoritativeMutationResult,
     MutationOutcomeStatus,
+    MutationRejectionReason,
     QueuedMutationResult,
 )
 from ost_visualizer.application.services.project_write_service import (
@@ -27,6 +30,12 @@ from ost_visualizer.domain.entities.hierarchy_data import (
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.services.project_data_service import ProjectDataService
+from ost_visualizer.presentation.components.progress_dialog import (
+    ProgressDialog as RealProgressDialog,
+)
+from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
+    UIEventCoordinator,
+)
 from ost_visualizer.presentation.handlers.project_write_handler import (
     ProjectWriteHandler,
     _PasteBidsResult,
@@ -53,6 +62,7 @@ from ost_visualizer.presentation.texts import (
 from ost_visualizer.presentation.utils.messagebox import DB_LOCKED_HINT
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
 )
 from tests.application.services import (
@@ -61,7 +71,7 @@ from tests.application.services import (
 from tests.helpers.raised import Raised
 from tests.presentation.handlers.project_command_support import (
     _DeferredPersistenceRequiringBidCancel as _permissions__DeferredPersistenceRequiringBidCancel,
-    _DeferredPersistenceRequiringSelectedPageFileCancel as _permissions__DeferredPersistenceRequiringSelectedPageFileCancel,
+    _DeferredPersistenceRequiringSelectedPageFileCancel,
     _DeleteBidUiState as _permissions__DeleteBidUiState,
     _FakeDeferredPersistence as _permissions__FakeDeferredPersistence,
     _MoveToDeletedWriteService as _permissions__MoveToDeletedWriteService,
@@ -225,7 +235,9 @@ class BidLockPermissionTests(unittest.TestCase):
         handler._run_progress_dialog = run_progress
         warnings = []
         criticals = []
-        from ost_visualizer.presentation.handlers import project_write_handler
+        project_write_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.project_write_handler"
+        )
 
         old_warning = project_write_handler.show_warning
         old_critical = project_write_handler.show_error
@@ -609,7 +621,9 @@ class BidLockPermissionTests(unittest.TestCase):
             ui_state_manager=ui_state,
             deferred_persistence_manager=_permissions__FakeDeferredPersistence(),
         )
-        from ost_visualizer.presentation.handlers import project_write_handler
+        project_write_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.project_write_handler"
+        )
 
         def confirm_yes(_window, _title, _message):
             return True
@@ -673,7 +687,7 @@ class BidLockPermissionTests(unittest.TestCase):
                 delete_calls.append((file_path, list(uids))) or True
             ),
         )
-        deferred = _permissions__DeferredPersistenceRequiringSelectedPageFileCancel(
+        deferred = _DeferredPersistenceRequiringSelectedPageFileCancel(
             "C:/jobs/test.mdb"
         )
         handler = ProjectWriteHandler(
@@ -683,7 +697,9 @@ class BidLockPermissionTests(unittest.TestCase):
             ui_state_manager=ui_state,
             deferred_persistence_manager=deferred,
         )
-        from ost_visualizer.presentation.handlers import project_write_handler
+        project_write_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.project_write_handler"
+        )
 
         old_confirm = project_write_handler.confirm
         project_write_handler.confirm = lambda _window, _title, _message: True
@@ -710,7 +726,9 @@ class BidLockPermissionTests(unittest.TestCase):
             ui_state_manager=ui_state,
             deferred_persistence_manager=_permissions__FakeDeferredPersistence(),
         )
-        from ost_visualizer.presentation.handlers import project_write_handler
+        project_write_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.project_write_handler"
+        )
 
         old_confirm = project_write_handler.confirm
         project_write_handler.confirm = lambda _window, _title, _message: True
@@ -811,7 +829,9 @@ class BidLockPermissionTests(unittest.TestCase):
             ui_state_manager=ui_state,
             deferred_persistence_manager=deferred,
         )
-        from ost_visualizer.presentation.handlers import project_write_handler
+        project_write_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.project_write_handler"
+        )
 
         old_confirm = project_write_handler.confirm
         project_write_handler.confirm = lambda _window, _title, _message: True
@@ -1315,7 +1335,9 @@ class BidLockPermissionTests(unittest.TestCase):
             ui_state_manager=ui_state,
             deferred_persistence_manager=_permissions__FakeDeferredPersistence(),
         )
-        from ost_visualizer.presentation.handlers import project_write_handler
+        project_write_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.project_write_handler"
+        )
 
         old_confirm = project_write_handler.confirm
         project_write_handler.confirm = lambda _window, _title, _message: True
@@ -1361,7 +1383,9 @@ class BidLockPermissionTests(unittest.TestCase):
             ui_state_manager=ui_state,
             deferred_persistence_manager=deferred,
         )
-        from ost_visualizer.presentation.handlers import project_write_handler
+        project_write_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.project_write_handler"
+        )
 
         old_confirm = project_write_handler.confirm
         project_write_handler.confirm = lambda _window, _title, _message: True
@@ -1393,7 +1417,9 @@ class BidLockPermissionTests(unittest.TestCase):
             ui_state_manager=ui_state,
             deferred_persistence_manager=_permissions__FakeDeferredPersistence(),
         )
-        from ost_visualizer.presentation.handlers import project_write_handler
+        project_write_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.project_write_handler"
+        )
 
         old_confirm = project_write_handler.confirm
         project_write_handler.confirm = lambda _window, _title, _message: True
@@ -1451,11 +1477,15 @@ class ProjectWriteHandlerStaleTerminalDeliveryTests(unittest.TestCase):
 
     def _submit(self, handler, callbacks, label):
         events = []
+
+        def append(callback):
+            return callbacks.append(callback)
+
         submitted = handler._submit_sql_hierarchy_operation(
             "database-a",
             ("duplicate_bid", "7"),
             "Duplicate Bid",
-            lambda callback: callbacks.append(callback),
+            append,
             lambda _result: events.append((label, "committed")),
             lambda _result: events.append((label, "failed")),
         )
@@ -1736,9 +1766,6 @@ class ProjectWriteHandlerLockedActiveBidRefusalTests(unittest.TestCase):
         return handler, result, warning, critical
 
     def test_locked_active_bid_refusal_is_silent_and_frees_the_pending_key(self):
-        from ost_visualizer.application.dtos.active_bid_locked_error import (
-            ActiveBidLockedError,
-        )
 
         for name in (
             "drag move",
@@ -1777,9 +1804,6 @@ class ProjectWriteHandlerLockedActiveBidRefusalTests(unittest.TestCase):
         self.assertEqual(handler._pending_sql_operations, set())
 
     def test_refused_move_can_be_resubmitted_once_the_lock_is_gone(self):
-        from ost_visualizer.application.dtos.active_bid_locked_error import (
-            ActiveBidLockedError,
-        )
 
         handler, _result, _warning, _critical = self._run(
             "drag move", ActiveBidLockedError()
@@ -1811,9 +1835,6 @@ class ProjectWriteHandlerBidLockedRejectionTests(unittest.TestCase):
     COORDINATOR = "ost_visualizer.presentation.coordinators.ui_event_coordinator"
 
     def _handler(self):
-        from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
-            UIEventCoordinator,
-        )
 
         self.callbacks, self.refreshes, self.prepared = [], [], []
 
@@ -1869,10 +1890,6 @@ class ProjectWriteHandlerBidLockedRejectionTests(unittest.TestCase):
 
     @staticmethod
     def _rejection(bid_locked=True):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            MutationRejectionReason,
-            QueuedMutationResult,
-        )
 
         return QueuedMutationResult(
             database_id="C:/jobs/test.mdb",
@@ -1939,10 +1956,12 @@ class ProjectWriteHandlerLockedBidDuplicateTests(unittest.TestCase):
     MODULE = "ost_visualizer.presentation.handlers.project_write_handler"
 
     def test_a_locked_active_bid_can_be_duplicated(self):
-        from tests.application.services.test_project_write_service import (
-            _Harness,
-            _Seq,
-        )
+        _Harness = importlib.import_module(
+            "tests.application.services.test_project_write_service"
+        )._Harness
+        _Seq = importlib.import_module(
+            "tests.application.services.test_project_write_service"
+        )._Seq
 
         harness = _Harness({"duplicate_bid": _Seq("12")})
         harness.data.locked = True
@@ -4406,9 +4425,6 @@ class ProjectWriteHandlerPasteOutcomeFromResultTests(unittest.TestCase):
                     harness.warning.assert_not_called()
 
     def _escaping_dialog_class(self, escape_after_result, late_slot_runs):
-        from ost_visualizer.presentation.components.progress_dialog import (
-            ProgressDialog as RealProgressDialog,
-        )
 
         class EscapeBetweenResultAndFinishedSlot(RealProgressDialog):
             def __init__(self, *args, **kwargs):
@@ -4513,11 +4529,6 @@ class ProjectWriteHandlerSubmitFailureTextTests(unittest.TestCase):
     MODULE = "ost_visualizer.presentation.handlers.project_write_handler"
 
     def _submit(self, error):
-        from types import SimpleNamespace
-
-        from ost_visualizer.presentation.handlers.project_write_handler import (
-            ProjectWriteHandler,
-        )
 
         handler = ProjectWriteHandler.__new__(ProjectWriteHandler)
         handler.window = "window"
@@ -4535,9 +4546,6 @@ class ProjectWriteHandlerSubmitFailureTextTests(unittest.TestCase):
         return warning
 
     def test_a_developer_guard_shows_the_change_sentence_with_the_exception(self):
-        from ost_visualizer.shared.texts import (
-            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
-        )
 
         error = ValueError("A queued bid move requires at least one bid")
         warning = self._submit(error)
@@ -4552,9 +4560,6 @@ class ProjectWriteHandlerSubmitFailureTextTests(unittest.TestCase):
         )
 
     def test_a_shared_refusal_is_shown_as_it_is(self):
-        from ost_visualizer.shared.texts import (
-            PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
-        )
 
         error = RuntimeError(
             PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE

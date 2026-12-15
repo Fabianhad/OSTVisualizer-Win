@@ -1,18 +1,18 @@
 import unittest
 
-from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.presentation.services.undo_redo_service import (
+    AnnotationHistoryTarget,
+    UndoRedoService,
+)
 
 
 class AnnotationDeletionScopeTests(unittest.TestCase):
     def test_late_successful_replay_delete_notifies_peers_after_origin_history_clear(
         self,
     ):
-        from ost_visualizer.application.events.app_events import AppEvents
-        from ost_visualizer.domain.entities.identity_refs import BidRef
-        from ost_visualizer.infrastructure.events.event_bus import EventBus
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            AnnotationHistoryTarget,
-        )
 
         bid = BidRef("one.mdb", "7")
         bus = EventBus()
@@ -37,10 +37,6 @@ class AnnotationDeletionScopeTests(unittest.TestCase):
         self.assertFalse(origin.can_undo())
 
     def test_rebind_after_history_clear_does_not_resurrect_cleared_targets(self):
-        from ost_visualizer.domain.entities.identity_refs import BidRef
-        from ost_visualizer.presentation.services.undo_redo_service import (
-            AnnotationHistoryTarget,
-        )
 
         bid = BidRef("one.mdb", "7")
         history = UndoRedoService()

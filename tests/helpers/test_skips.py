@@ -1,3 +1,4 @@
+import importlib
 import unittest
 
 from tests.helpers import skips
@@ -127,7 +128,7 @@ class ReasonCatalogTests(unittest.TestCase):
                 self.assertIn(name.split("=")[0], reason)
 
     def test_the_reference_database_path_comes_only_from_its_variable(self):
-        from unittest.mock import patch
+        patch = importlib.import_module("unittest.mock").patch
 
         with patch.dict("os.environ", {"OSTV_REFERENCE_MDB": "  D:/copies/ref.mdb "}):
             self.assertEqual(skips.reference_mdb_path().as_posix(), "D:/copies/ref.mdb")

@@ -50,7 +50,8 @@ def _decode(result):
     image = QtGui.QImage.fromData(
         base64.b64decode(result["image"]["png_base64"]), "PNG"
     )
-    assert not image.isNull()
+    if image.isNull():
+        raise AssertionError
     return image
 
 

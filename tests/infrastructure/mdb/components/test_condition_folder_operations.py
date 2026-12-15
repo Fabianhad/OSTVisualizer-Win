@@ -1,6 +1,11 @@
 import sqlite3
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     IncoherentBidOwnedScopeError,
     MissingBidOwnedUidError,
@@ -8,6 +13,8 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
 from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
     ACCESS_BULK_CHUNK_SIZE,
 )
+from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
+from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from tests.helpers import skips
 from tests.helpers.mdb.operations import (
     _SqliteDuplicateOps,
@@ -19,6 +26,9 @@ from tests.helpers.mdb.real_write_contract import (
     RealContractOps,
     contract_db,
 )
+from tests.paths import REPO_ROOT
+
+_FIRST_BULK_FOLDER_UID = 5000
 
 
 class ConditionFolderOperationsPersistenceTests(unittest.TestCase):
@@ -828,14 +838,6 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
 
     @staticmethod
     def _exercise_real_access():
-        import tempfile
-        from pathlib import Path
-
-        import tests.helpers.mdb.schema_support as access
-        from ost_visualizer.infrastructure.mdb.connection_manager import (
-            MdbConnectionManager,
-        )
-        from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 
         class FailingDeleteWriter(MdbWriter):
             def _execute_uid_in_delete_chunks(self, *args, **kwargs):
@@ -1055,7 +1057,7 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
                     )
                     kept = read()[0]
                     expect(
-                        sorted(u for u in kept if u >= 5000),
+                        sorted(u for u in kept if u >= _FIRST_BULK_FOLDER_UID),
                         [*bulk, 6000, 6001],
                         f"bulk kept in use at {position}",
                     )
@@ -1082,10 +1084,6 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
 
     @skips.requires_access
     def test_folder_writes_scope_their_rows_and_roll_back_on_real_access(self):
-        import subprocess
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.components.test_condition_folder_operations "

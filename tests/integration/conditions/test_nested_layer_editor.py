@@ -8,9 +8,11 @@ from PySide6 import QtWidgets
 from shiboken6 import delete
 
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
     EditConditionDialog,
 )
+from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialog
 from ost_visualizer.presentation.texts import (
     LAYERS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_LAYER_USAGE,
     LAYERS_DIALOG_TITLE_DELETE_LAYER,
@@ -77,8 +79,6 @@ class NestedLayerEditorConditionBehaviorTests(unittest.TestCase):
         )
 
     def test_nested_layer_delete_uses_action_time_usage_without_rebuild(self):
-        from ost_visualizer.domain.entities.layer import BidLayer
-        from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialog
 
         parent = self._make_dialog(Condition(uid="c1", name="Condition", ref_no=1))
         parent._icon_provider = SimpleNamespace(set_window_icon=lambda widget: None)
@@ -92,7 +92,11 @@ class NestedLayerEditorConditionBehaviorTests(unittest.TestCase):
         used = {"layer-1"}
         queries = []
         deletes = []
-        parent._layer_delete_many_fn = lambda uids: deletes.append(uids)
+
+        def append(uids):
+            return deletes.append(uids)
+
+        parent._layer_delete_many_fn = append
         reloads = []
         parent._layer_reload_fn = lambda: reloads.append(True) or list(layers)
 

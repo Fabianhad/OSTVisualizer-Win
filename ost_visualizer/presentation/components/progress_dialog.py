@@ -42,7 +42,6 @@ class _WorkerThread(QThread):
         try:
             result = self._fn()
         except Exception as exc:
-            logger.exception("Worker error")
             result = None
             error = exc
         finally:

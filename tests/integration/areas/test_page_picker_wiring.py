@@ -9,6 +9,7 @@ from PySide6 import QtWidgets
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.presentation.components import page_settings_bar
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     MasterPageSettingsBar as _master_data_support_MasterPageSettingsBar,
@@ -60,8 +61,6 @@ class PageAreaPickerBackendContractTests(unittest.TestCase):
             else:
                 self.assertTrue(dialog._save_async_fn(changes, completed))
             return QtWidgets.QDialog.DialogCode.Rejected
-
-        from ost_visualizer.presentation.components import page_settings_bar
 
         with patch.object(page_settings_bar, "exec_with_ost_blocking", inspect_dialog):
             for database_id, uses_async in (

@@ -23,6 +23,7 @@ from ost_visualizer.main import (
     _project_file_args_to_payload,
 )
 from ost_visualizer.presentation.utils.theme import ActiveIndicatorStyle
+from tests.helpers.raised import fail_with
 from tests.helpers.startup_import import (
     FakeLocalServer as _startup_import_FakeLocalServer,
     FragmentedLocalSocket as _startup_import_FragmentedLocalSocket,
@@ -578,24 +579,18 @@ class CrashReportingTests(unittest.TestCase):
                     "unraisable": lambda o=original: setattr(sys, "unraisablehook", o),
                 }[name]
             )
-        self.addCleanup(
-            setattr,
-            application_main,
-            "_crash_log_stream",
-            application_main._crash_log_stream,
-        )
-        self.addCleanup(
-            setattr, application_main, "_app_version", application_main._app_version
-        )
+        crash_report = application_main._CrashReport
+        self.addCleanup(setattr, crash_report, "stream", crash_report.stream)
+        self.addCleanup(setattr, crash_report, "app_version", crash_report.app_version)
 
     def test_crash_reports_are_skipped_until_a_log_stream_exists(self):
-        application_main._crash_log_stream = None
+        application_main._CrashReport.stream = None
         application_main._write_crash_report("Anything", "details")
 
     def test_crash_report_has_a_header_with_runtime_identity_and_the_details(self):
         stream = io.StringIO()
-        application_main._crash_log_stream = stream
-        application_main._app_version = "9.8.7"
+        application_main._CrashReport.stream = stream
+        application_main._CrashReport.app_version = "9.8.7"
         application_main._write_crash_report(
             "Unhandled Python exception", "Traceback body"
         )
@@ -629,7 +624,7 @@ class CrashReportingTests(unittest.TestCase):
                 Stream.flushes += 1
                 super().flush()
 
-        application_main._crash_log_stream = Stream()
+        application_main._CrashReport.stream = Stream()
         application_main._write_crash_report("Kind", "details")
         self.assertEqual(Stream.flushes, 1)
 
@@ -639,7 +634,7 @@ class CrashReportingTests(unittest.TestCase):
             crash_log.write_text("previous crash\n", encoding="utf-8")
             with patch.object(application_main.faulthandler, "enable"):
                 application_main._enable_faulthandler(Path(tmp), FakeLogger())
-            stream = application_main._crash_log_stream
+            stream = application_main._CrashReport.stream
             try:
                 stream.write("new crash\n")
             finally:
@@ -654,7 +649,7 @@ class CrashReportingTests(unittest.TestCase):
             logger = FakeLogger()
             with patch.object(application_main.faulthandler, "enable") as enable:
                 application_main._enable_faulthandler(log_dir, logger)
-                stream = application_main._crash_log_stream
+                stream = application_main._CrashReport.stream
             try:
                 enable.assert_called_once_with(file=stream, all_threads=True)
                 self.assertEqual(Path(stream.name), log_dir / "crash.log")
@@ -683,7 +678,7 @@ class CrashReportingTests(unittest.TestCase):
 
     def test_unhandled_exceptions_are_logged_reported_and_forwarded(self):
         stream = io.StringIO()
-        application_main._crash_log_stream = stream
+        application_main._CrashReport.stream = stream
         logger = FakeLogger()
         forwarded = []
         with (
@@ -694,7 +689,7 @@ class CrashReportingTests(unittest.TestCase):
         ):
             application_main._install_exception_hooks(logger)
             try:
-                raise ValueError("boom")
+                fail_with(ValueError("boom"))
             except ValueError:
                 sys.excepthook(*sys.exc_info())
             sys.excepthook(KeyboardInterrupt, KeyboardInterrupt(), None)
@@ -708,7 +703,7 @@ class CrashReportingTests(unittest.TestCase):
 
     def test_thread_exceptions_name_the_thread_and_ignore_keyboard_interrupts(self):
         stream = io.StringIO()
-        application_main._crash_log_stream = stream
+        application_main._CrashReport.stream = stream
         logger = FakeLogger()
         forwarded = []
         with (
@@ -748,7 +743,7 @@ class CrashReportingTests(unittest.TestCase):
 
     def test_unraisable_exceptions_are_logged_reported_and_forwarded(self):
         stream = io.StringIO()
-        application_main._crash_log_stream = stream
+        application_main._CrashReport.stream = stream
         logger = FakeLogger()
         forwarded = []
         marker = object()
@@ -820,7 +815,7 @@ class CrashReportingTests(unittest.TestCase):
                 "qt",
             ],
         )
-        self.assertEqual(application_main._app_version, "4.5.6")
+        self.assertEqual(application_main._CrashReport.app_version, "4.5.6")
 
     def test_bootstrap_logging_configures_the_factory_with_the_app_data_dir(self):
         with (

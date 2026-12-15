@@ -35,6 +35,9 @@ from ....visualization.pdf.page_cache import PageCache
 from ....visualization.pdf.render_priority import RenderPriority
 from .graphics_items import CoverablePixmapItem, ImageBackgroundItem, TileGraphicsItem
 
+_RASTER_SCALE_TOLERANCE = 1e-6
+
+
 logger = logging.getLogger(__name__)
 _FRAME_SCALE_LOG_STEP = 0.125
 _VISIBLE_FRAME_OVERSCAN_RATIO = 0.25
@@ -1263,13 +1266,13 @@ class PageLoaderMixin:
         active_request_scale = self._base_raster_request_scale
         if (
             active_request_scale
-            and abs(active_request_scale - target_scale) < 1e-6
+            and abs(active_request_scale - target_scale) < _RASTER_SCALE_TOLERANCE
             and self._base_correction_request_generation_id == generation_id
         ):
             return
         if (
             self._base_raster_scale
-            and abs(self._base_raster_scale - target_scale) < 1e-6
+            and abs(self._base_raster_scale - target_scale) < _RASTER_SCALE_TOLERANCE
         ):
             return
         self._request_optional_base_correction(target_scale, generation_id)
@@ -1292,13 +1295,13 @@ class PageLoaderMixin:
         active_request_scale = self._base_raster_request_scale
         if (
             active_request_scale
-            and abs(active_request_scale - target_scale) < 1e-6
+            and abs(active_request_scale - target_scale) < _RASTER_SCALE_TOLERANCE
             and self._base_correction_request_generation_id == generation_id
         ):
             return
         if (
             self._base_raster_scale
-            and abs(self._base_raster_scale - target_scale) < 1e-6
+            and abs(self._base_raster_scale - target_scale) < _RASTER_SCALE_TOLERANCE
         ):
             return
         self._request_optional_overlay_base_correction(target_scale, generation_id)
@@ -1321,7 +1324,7 @@ class PageLoaderMixin:
             if (
                 self._primary_tiles_use_overlay_pdf()
                 and abs((self._base_raster_scale or 0.0) - INTERACTIVE_PDF_RENDER_SCALE)
-                > 1e-6
+                > _RASTER_SCALE_TOLERANCE
             ):
                 self._request_optional_overlay_base_correction(
                     INTERACTIVE_PDF_RENDER_SCALE,
@@ -1332,7 +1335,7 @@ class PageLoaderMixin:
                 and self._background_item is not None
                 and not self._is_composite_mode
                 and abs((self._base_raster_scale or 0.0) - INTERACTIVE_PDF_RENDER_SCALE)
-                > 1e-6
+                > _RASTER_SCALE_TOLERANCE
             ):
                 self._request_optional_base_correction(
                     INTERACTIVE_PDF_RENDER_SCALE,

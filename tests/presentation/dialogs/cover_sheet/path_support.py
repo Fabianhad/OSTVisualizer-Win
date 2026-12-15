@@ -29,6 +29,9 @@ from tests.helpers.workspace_state import (
     with_workspace_state,
 )
 
+_INDEX_COLUMN = 6
+
+
 CoverSheetDialog = with_workspace_state(CoverSheetDialog)
 
 
@@ -593,7 +596,7 @@ def _combo_editor(dialog, item, column):
     page_uid = str(page_data[1]) if len(page_data) > 1 else ""
     while (
         editor is None
-        and column == 6
+        and column == _INDEX_COLUMN
         and page_uid in dialog._page_rows
         and dialog._page_rows[page_uid].pending_metadata_request is not None
         and time.monotonic() < deadline

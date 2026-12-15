@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from typing import ClassVar
 
+from PySide6 import QtCore
 from PySide6.QtGui import QPainterPath
 from PySide6.QtWidgets import QGraphicsLineItem, QGraphicsPathItem
 
@@ -180,7 +181,6 @@ class PlacementHarness(placement_mode.PlacementModeMixin):
         return point
 
     def _ost_to_scene_pos(self, x, y):
-        from PySide6 import QtCore
 
         return QtCore.QPointF(x, y)
 

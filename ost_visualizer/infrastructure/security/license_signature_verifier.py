@@ -5,6 +5,12 @@ import logging
 
 from ...config.license_config import TRUSTED_LICENSE_PUBLIC_KEY_PEM
 
+_PSS_TRAILER_BYTE = 0xBC
+_DER_SEQUENCE_TAG = 0x30
+_DER_LONG_LENGTH_FLAG = 0x80
+_MAX_DER_LENGTH_BYTES = 4
+
+
 _SHA256_DIGEST_SIZE = 32
 _RSA_ENCRYPTION_OID = b"\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01"
 
@@ -53,9 +59,10 @@ class LicenseSignatureVerifier:
             ):
                 return True
             self.logger.warning("License signature verification failed")
-            return False
         except (ArithmeticError, TypeError, ValueError) as exc:
             self.logger.warning("License signature verification failed: %s", exc)
+            return False
+        else:
             return False
 
     def _load_public_key(self, public_key_pem: str) -> None:
@@ -89,7 +96,7 @@ class LicenseSignatureVerifier:
         em_len = len(encoded)
         hash_len = _SHA256_DIGEST_SIZE
         salt_len = em_len - hash_len - 2
-        if salt_len < 0 or encoded[-1] != 0xBC:
+        if salt_len < 0 or encoded[-1] != _PSS_TRAILER_BYTE:
             return False
         masked_db = encoded[: em_len - hash_len - 1]
         expected_zero_bits = 8 * em_len - em_bits
@@ -137,7 +144,7 @@ class LicenseSignatureVerifier:
             raise ValueError("invalid PEM encoding") from exc
         parser = _DerReader(der)
         top = parser.read_sequence()
-        if top.peek_tag() == 0x30:
+        if top.peek_tag() == _DER_SEQUENCE_TAG:
             algorithm = top.read_sequence()
             oid = algorithm.read_oid()
             if oid != _RSA_ENCRYPTION_OID:
@@ -227,10 +234,10 @@ class _DerReader:
             raise ValueError("truncated public key data")
         first = self._data[self._offset]
         self._offset += 1
-        if first < 0x80:
+        if first < _DER_LONG_LENGTH_FLAG:
             return first
         length_size = first & 0x7F
-        if length_size == 0 or length_size > 4:
+        if length_size == 0 or length_size > _MAX_DER_LENGTH_BYTES:
             raise ValueError("unsupported public key length")
         end = self._offset + length_size
         if end > len(self._data):

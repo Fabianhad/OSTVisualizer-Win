@@ -52,6 +52,7 @@ from ost_visualizer.application.dtos.condition_takeoff_reassignment import (
 )
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
+    InvalidConditionSpecError,
 )
 from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
@@ -61,6 +62,7 @@ from ost_visualizer.application.dtos.page_write_errors import (
     PAGE_DELETE_WOULD_LEAVE_NO_PAGE,
 )
 from ost_visualizer.application.dtos.update_condition_dto import (
+    ConditionNumberOverflowError,
     UpdateConditionDto,
     UpdateConditionResultDto,
 )
@@ -69,6 +71,7 @@ from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_mdb_connection_manager import (
     DatabaseConnectionUnavailableError,
 )
+from ost_visualizer.application.services import project_write_service
 from ost_visualizer.application.services.active_bid_write_guard import (
     ActiveBidWriteGuard,
 )
@@ -145,6 +148,8 @@ from tests.helpers.sql.strict_sql_fakes import (
 )
 from tests.paths import REPO_ROOT as _B1_REPO_ROOT
 
+_SETUP_COLUMN = 3
+
 
 class _SequenceUseCase:
     def __init__(self, *results) -> None:
@@ -198,7 +203,7 @@ class ProjectWriteServiceCollaborationTests(unittest.TestCase):
                 return 7
 
         service = ProjectWriteService.__new__(ProjectWriteService)
-        service._sql_collaboration_provider = lambda: _MutationQueue()
+        service._sql_collaboration_provider = _MutationQueue
         insert_calls = []
         service._insert_takeoffs_mutation = lambda *_args, **kwargs: (
             insert_calls.append(kwargs)
@@ -285,9 +290,6 @@ class ProjectWriteServiceCollaborationTests(unittest.TestCase):
         self.assertEqual(insert_calls[0]["request_hash"], request.request_hash)
 
     def test_queued_takeoff_reassign_rejects_missing_member_before_bulk_update(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            ExpectedResourceVersion,
-        )
 
         queued = []
 
@@ -317,7 +319,11 @@ class ProjectWriteServiceCollaborationTests(unittest.TestCase):
         executor = MutationExecutor()
         save_calls = []
         service = ProjectWriteService.__new__(ProjectWriteService)
-        service._sql_collaboration_provider = lambda: MutationQueue()
+
+        def call_MutationQueue():
+            return MutationQueue()
+
+        service._sql_collaboration_provider = call_MutationQueue
         service._bid_write_guard = SimpleNamespace(
             blocks_active_locked_bid_write=lambda _database_id, _bid_uid: False
         )
@@ -393,7 +399,11 @@ class ProjectWriteServiceCollaborationTests(unittest.TestCase):
         executor = MutationExecutor()
         save_calls = []
         service = ProjectWriteService.__new__(ProjectWriteService)
-        service._sql_collaboration_provider = lambda: MutationQueue()
+
+        def call_MutationQueue():
+            return MutationQueue()
+
+        service._sql_collaboration_provider = call_MutationQueue
         service._bid_write_guard = SimpleNamespace(
             blocks_active_locked_bid_write=lambda _database_id, _bid_uid: False
         )
@@ -1731,7 +1741,6 @@ class BidLockPermissionTests(unittest.TestCase):
         )
 
     def test_the_last_real_page_is_refused_although_items_without_page_remain(self):
-        from ost_visualizer.domain.entities.page import Page
 
         project_data = _permissions__ProjectData()
         project_data.get_all_pages = lambda: [
@@ -3173,10 +3182,6 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
             Takeoff(uid=uid, page_uid="20", condition_uid="30")
             for uid in ("takeoff-1", "takeoff-2")
         ]
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            ConcurrencyToken,
-            ExpectedResourceVersion,
-        )
 
         service._concurrency_tokens = SimpleNamespace(
             expected_versions=lambda _database, resources: tuple(
@@ -3762,15 +3767,6 @@ class PlanPropertyHistoryIdentityTests(unittest.TestCase):
 
 class QueuedAnnotationSnapshotTests(unittest.TestCase):
     def test_each_family_queue_keeps_geometry_style_and_page_from_submission(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            PlanItemsPastePayload,
-        )
-        from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-            annotation_resource_id,
-        )
-        from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-            InsertAnnotationSpec,
-        )
 
         for (
             kind,
@@ -5697,7 +5693,7 @@ def _local_scenario_text(rows, label, scenario, sql=False):
 def _queue_scenario_text(rows, label, scenario):
     row = next(row for row in rows() if row[0] == label)
     results, submit = row[1], row[2]
-    setup = row[3] if len(row) > 3 else None
+    setup = row[3] if len(row) > _SETUP_COLUMN else None
     harness = _Harness(results, editable=scenario != "denied")
     if setup:
         setup(harness)
@@ -5733,7 +5729,8 @@ _LOCAL_EXPECTED = {
     "delete_projects": (
         "result=True\n"
         "call delete_projects.execute('C:/jobs/test.mdb', ['3', '4'])\n"
-        "request project:3@None,project:4@None,bid:31@31,bid:41@41,projects_collection:database@None child=True editors=True type=project_write\n"
+        "request project:3@None,project:4@None,bid:31@31,bid:41@41,projects_col"
+        "lection:database@None child=True editors=True type=project_write\n"
         "value True\n"
         "record bid:31@31 move fields=['project_uid']\n"
         "record bid:41@41 move fields=['project_uid']\n"
@@ -5744,7 +5741,8 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "create_project_result": (
-        "result=WriteReloadResult(value='9', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value='9', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call create_project.execute('C:/jobs/test.mdb', 'North')\n"
         "request projects_collection:database@None child=False editors=False type=project_write\n"
         "value '9'\n"
@@ -5783,7 +5781,8 @@ _LOCAL_EXPECTED = {
         "record project_bids:orphan@None move fields=['project_uid']\n"
     ),
     "duplicate_bid_result": (
-        "result=WriteReloadResult(value='12', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value='12', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call duplicate_bid.execute('C:/jobs/test.mdb', '7')\n"
         "request bid:7@7 child=True editors=False type=project_write\n"
         "value '12'\n"
@@ -5792,14 +5791,16 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "duplicate_bid_result without reload": (
-        "result=WriteReloadResult(value='12', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value='12', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call duplicate_bid.execute('C:/jobs/test.mdb', '7')\n"
         "request bid:7@7 child=True editors=False type=project_write\n"
         "value '12'\n"
         "record bid:12@None create\n"
     ),
     "create_bid_result": (
-        "result=WriteReloadResult(value='13', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value='13', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call create_bid.execute('C:/jobs/test.mdb', '3', {'job_name': 'B'})\n"
         "request project_bids:3@None child=False editors=False type=project_write\n"
         "value '13'\n"
@@ -5809,7 +5810,8 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "create_bid_result orphan": (
-        "result=WriteReloadResult(value='13', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value='13', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call create_bid.execute('C:/jobs/test.mdb', None, {})\n"
         "request project_bids:orphan@None child=False editors=False type=project_write\n"
         "value '13'\n"
@@ -5827,10 +5829,14 @@ _LOCAL_EXPECTED = {
         "record condition:c2@7 delete\n"
         "record conditions_collection:7@7 update\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '7', 'condition_uids': ['c1', 'c2'], 'changed_fields': [], 'change_operations': ['delete'], 'invalidates_undo': True, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '7', 'condition_uids': ['c1', 'c2'], 'changed_fields': [], "
+        "'change_operations': ['delete'], 'invalidates_undo': True, "
+        "'local_completion': True}\n"
     ),
     "create_condition_folder_result": (
-        "result=WriteReloadResult(value='f9', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value='f9', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call insert_condition_folder.execute('C:/jobs/test.mdb', '7', 'Walls', 'f1')\n"
         "request conditions_collection:7@7 child=False editors=False type=project_write\n"
         "value 'f9'\n"
@@ -5849,7 +5855,8 @@ _LOCAL_EXPECTED = {
         "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', 'external_change': True}\n"
     ),
     "duplicate_conditions_result": (
-        "result=WriteReloadResult(value=['c9', 'c10'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value=['c9', 'c10'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call duplicate_conditions.execute('C:/jobs/test.mdb', '7', ['c1', 'c2'])\n"
         "request conditions_collection:7@7 child=False editors=False type=project_write\n"
         "value ('c9', 'c10')\n"
@@ -5857,7 +5864,10 @@ _LOCAL_EXPECTED = {
         "record condition:c9@7 create\n"
         "record conditions_collection:7@7 update\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '7', 'condition_uids': ['c9', 'c10'], 'changed_fields': [], 'change_operations': ['create'], 'invalidates_undo': False, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '7', 'condition_uids': ['c9', 'c10'], 'changed_fields': "
+        "[], 'change_operations': ['create'], 'invalidates_undo': False, "
+        "'local_completion': True}\n"
     ),
     "duplicate_conditions_to_bid": (
         "result={'c1': 'c9', 'c2': 'c10'}\n"
@@ -5868,7 +5878,10 @@ _LOCAL_EXPECTED = {
         "record condition:c9@8 create\n"
         "record conditions_collection:8@8 update\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '8', 'condition_uids': ['c9', 'c10'], 'changed_fields': [], 'change_operations': ['create'], 'invalidates_undo': False, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '8', 'condition_uids': ['c9', 'c10'], 'changed_fields': "
+        "[], 'change_operations': ['create'], 'invalidates_undo': False, "
+        "'local_completion': True}\n"
     ),
     "renumber_conditions": (
         "result=True\n"
@@ -5953,7 +5966,9 @@ _LOCAL_EXPECTED = {
         "value True\n"
         "record page:20@7 update fields=['scale']\n"
         "reload C:/jobs/test.mdb\n"
-        "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', 'image_sources_unchanged': True, 'mesh_scene_unchanged': False, 'page_scale_uids': ('20',)}\n"
+        "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', "
+        "'image_sources_unchanged': True, 'mesh_scene_unchanged': False, "
+        "'page_scale_uids': ('20',)}\n"
     ),
     "save_page_name": (
         "result=True\n"
@@ -5962,7 +5977,9 @@ _LOCAL_EXPECTED = {
         "value True\n"
         "record page:20@7 update fields=['name']\n"
         "reload C:/jobs/test.mdb\n"
-        "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', 'image_sources_unchanged': True, 'mesh_scene_unchanged': True, 'page_scale_uids': ()}\n"
+        "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', "
+        "'image_sources_unchanged': True, 'mesh_scene_unchanged': True, "
+        "'page_scale_uids': ()}\n"
     ),
     "save_page_scales": (
         "result=True\n"
@@ -5973,7 +5990,9 @@ _LOCAL_EXPECTED = {
         "record page:20@7 update fields=['scale']\n"
         "record page:21@7 update fields=['scale']\n"
         "reload C:/jobs/test.mdb\n"
-        "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', 'image_sources_unchanged': True, 'mesh_scene_unchanged': False, 'page_scale_uids': ('20', '21')}\n"
+        "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', "
+        "'image_sources_unchanged': True, 'mesh_scene_unchanged': False, "
+        "'page_scale_uids': ('20', '21')}\n"
     ),
     "save_page_show_mode": (
         "result=True\n"
@@ -6001,32 +6020,40 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "save_page_overlay_rect_result": (
-        "result=WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call save_page_overlay_rect.execute('C:/jobs/test.mdb', '20', (1.0, 2.0, 3.0, 4.0))\n"
         "request page:20@7 child=False editors=False type=project_write\n"
         "value True\n"
         "record page:20@7 update fields=['overlay_rect']\n"
         "reload C:/jobs/test.mdb\n"
-        "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', 'image_sources_unchanged': True, 'mesh_scene_unchanged': False, 'page_scale_uids': ()}\n"
+        "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', "
+        "'image_sources_unchanged': True, 'mesh_scene_unchanged': False, "
+        "'page_scale_uids': ()}\n"
     ),
     "save_page_overlay_rect_result without refresh": (
-        "result=WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call save_page_overlay_rect.execute('C:/jobs/test.mdb', '20', (1.0, 2.0, 3.0, 4.0))\n"
         "request page:20@7 child=False editors=False type=project_write\n"
         "value True\n"
         "record page:20@7 update fields=['overlay_rect']\n"
     ),
     "save_page_overlay_placement_result": (
-        "result=WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call save_page_overlay_placement.execute('C:/jobs/test.mdb', '20', (1.0, 2.0, 3.0, 4.0), 0.25, True, 0.01)\n"
         "request page:20@7 child=False editors=False type=project_write\n"
         "value True\n"
         "record page:20@7 update fields=['overlay_placement']\n"
         "reload C:/jobs/test.mdb\n"
-        "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', 'image_sources_unchanged': True, 'mesh_scene_unchanged': False, 'page_scale_uids': ()}\n"
+        "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', "
+        "'image_sources_unchanged': True, 'mesh_scene_unchanged': False, "
+        "'page_scale_uids': ()}\n"
     ),
     "save_page_overlay_placement_result without refresh": (
-        "result=WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call save_page_overlay_placement.execute('C:/jobs/test.mdb', '20', (1.0, 2.0, 3.0, 4.0), 0.25, True, 0.01)\n"
         "request page:20@7 child=False editors=False type=project_write\n"
         "value True\n"
@@ -6075,7 +6102,8 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "insert_layer_result": (
-        "result=WriteReloadResult(value='41', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value='41', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call insert_layer.execute('C:/jobs/test.mdb', '7', 'Layer', 2)\n"
         "request layers_collection:7@7 child=False editors=False type=project_write\n"
         "value '41'\n"
@@ -6085,7 +6113,8 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "insert_default_layer_result": (
-        "result=WriteReloadResult(value='42', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value='42', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call insert_layer.execute_default('C:/jobs/test.mdb', 'Default', 1)\n"
         "request default_layers_collection:database@None child=False editors=False type=project_write\n"
         "value '42'\n"
@@ -6103,7 +6132,8 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "delete_layers": (
-        "result=BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', '41'], failed_uids=[], reload_success=True)\n"
+        "result=BatchWriteResult(requested_uids=['40', '41'], "
+        "succeeded_uids=['40', '41'], failed_uids=[], reload_success=True)\n"
         "call delete_layer.execute('C:/jobs/test.mdb', '40')\n"
         "call delete_layer.execute('C:/jobs/test.mdb', '41')\n"
         "request layer:40@7,layer:41@7 child=False editors=False type=project_write\n"
@@ -6114,7 +6144,8 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "delete_default_layers": (
-        "result=BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', '41'], failed_uids=[], reload_success=True)\n"
+        "result=BatchWriteResult(requested_uids=['40', '41'], "
+        "succeeded_uids=['40', '41'], failed_uids=[], reload_success=True)\n"
         "call delete_layer.execute_default('C:/jobs/test.mdb', '40')\n"
         "call delete_layer.execute_default('C:/jobs/test.mdb', '41')\n"
         "request default_layers_collection:database@None child=False editors=False type=project_write\n"
@@ -6232,7 +6263,8 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "save_employees_result": (
-        "result=WriteReloadResult(value={'n': '6'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value={'n': '6'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call save_employees.execute('C:/jobs/test.mdb', {'new': [{'uid': 'n'}]})\n"
         "request employees_collection:database@None child=False editors=False type=project_write\n"
         "value {'n': '6'}\n"
@@ -6298,11 +6330,20 @@ _LOCAL_EXPECTED = {
         "record condition:c9@7 create\n"
         "record conditions_collection:7@7 update\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '7', 'condition_uids': ['c9', 'c10'], 'changed_fields': [], 'change_operations': ['create'], 'invalidates_undo': False, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '7', 'condition_uids': ['c9', 'c10'], 'changed_fields': "
+        "[], 'change_operations': ['create'], 'invalidates_undo': False, "
+        "'local_completion': True}\n"
     ),
     "insert_takeoffs": (
         "result=['101', '102']\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
+        "[InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', "
+        "position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, "
+        "is_negative=False, raw_extras={}, source_bid_uid=None), "
+        "InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', "
+        "position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, "
+        "is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
         "request takeoffs_collection:7@7 child=False editors=False type=takeoff_placement\n"
         "value ['101', '102']\n"
         "record takeoff:101@7 create\n"
@@ -6312,8 +6353,15 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "insert_takeoffs_result without refresh": (
-        "result=WriteReloadResult(value=['101', '102'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
+        "result=WriteReloadResult(value=['101', '102'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
+        "[InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', "
+        "position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, "
+        "is_negative=False, raw_extras={}, source_bid_uid=None), "
+        "InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', "
+        "position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, "
+        "is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
         "request takeoffs_collection:7@7 child=False editors=False type=takeoff_placement\n"
         "value ['101', '102']\n"
         "record takeoff:101@7 create\n"
@@ -6321,8 +6369,15 @@ _LOCAL_EXPECTED = {
         "record takeoffs_collection:7@7 update\n"
     ),
     "insert_takeoffs_result consistency": (
-        "result=WriteReloadResult(value=['101', '102'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
+        "result=WriteReloadResult(value=['101', '102'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
+        "[InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', "
+        "position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, "
+        "is_negative=False, raw_extras={}, source_bid_uid=None), "
+        "InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', "
+        "position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, "
+        "is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
         "request condition:10@7,page:21@7,takeoffs_collection:7@7 child=False editors=False type=takeoff_placement\n"
         "value ['101', '102']\n"
         "record takeoff:101@7 create\n"
@@ -6343,7 +6398,10 @@ _LOCAL_EXPECTED = {
         "record condition:c1@None delete\n"
         "record conditions_collection:unknown@None update\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '', 'condition_uids': ['c1'], 'changed_fields': [], 'change_operations': ['delete'], 'invalidates_undo': True, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '', 'condition_uids': ['c1'], 'changed_fields': [], "
+        "'change_operations': ['delete'], 'invalidates_undo': True, "
+        "'local_completion': True}\n"
     ),
     "renumber_conditions empty": ("result=True\n"),
     "save_takeoff_positions empty": ("result=False\n"),
@@ -6373,7 +6431,8 @@ _LOCAL_EXPECTED = {
     ),
     "update_condition": (
         "result=UpdateConditionResultDto(success=True, error=None, error_presented=False)\n"
-        "call update_condition.execute('C:/jobs/test.mdb', '7', 'c1', UpdateConditionDto{'name': 'Renamed', 'z_value': 2.0})\n"
+        "call update_condition.execute('C:/jobs/test.mdb', '7', 'c1', "
+        "UpdateConditionDto{'name': 'Renamed', 'z_value': 2.0})\n"
         "request condition:c1@7 child=False editors=False type=project_write\n"
         "value UpdateConditionResultDto(success=True, error=None, error_presented=False)\n"
         "record condition:c1@7 update fields=['name', 'z_value']\n"
@@ -6381,17 +6440,32 @@ _LOCAL_EXPECTED = {
         "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', 'external_change': True}\n"
     ),
     "create_condition_result": (
-        "result=CreateConditionResult(value='c9', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[], projection=None)\n"
-        "call insert_condition.execute('C:/jobs/test.mdb', '7', CreateConditionSpec(name='C', condition_type=0, backout=False, cdn_type_uid=None, layer_uid=None, height=0.0, width=12.0, depth=0.0, thickness=4.0, rise=0.0, run=0.0, display_size=100.0, shape=-1, pattern=0, spacing=4.0, color_fill=0, uom1=0, uom2=-1, uom3=-1, calc_type1=0, calc_type2=0, calc_type3=0, notes='', drop_run=False, drop_value=0.0, round_quantity=False, round_up=0.0, trim=False, is_curved_segment=False, grid=False, grid_size1=0.0, grid_size2=0.0, gap=0.0, display_dimension=False, display_name=False, display_grid_while_drawing=False, folder_uid='f1'))\n"
+        "result=CreateConditionResult(value='c9', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[], "
+        "projection=None)\n"
+        "call insert_condition.execute('C:/jobs/test.mdb', '7', "
+        "CreateConditionSpec(name='C', condition_type=0, backout=False, "
+        "cdn_type_uid=None, layer_uid=None, height=0.0, width=12.0, depth=0.0, "
+        "thickness=4.0, rise=0.0, run=0.0, display_size=100.0, shape=-1, "
+        "pattern=0, spacing=4.0, color_fill=0, uom1=0, uom2=-1, uom3=-1, "
+        "calc_type1=0, calc_type2=0, calc_type3=0, notes='', drop_run=False, "
+        "drop_value=0.0, round_quantity=False, round_up=0.0, trim=False, "
+        "is_curved_segment=False, grid=False, grid_size1=0.0, grid_size2=0.0, "
+        "gap=0.0, display_dimension=False, display_name=False, "
+        "display_grid_while_drawing=False, folder_uid='f1'))\n"
         "request conditions_collection:7@7 child=False editors=False type=project_write\n"
         "value 'c9'\n"
         "record condition:c9@7 create\n"
         "record conditions_collection:7@7 update\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '7', 'condition_uids': ['c9'], 'changed_fields': [], 'change_operations': ['create'], 'invalidates_undo': False, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '7', 'condition_uids': ['c9'], 'changed_fields': [], "
+        "'change_operations': ['create'], 'invalidates_undo': False, "
+        "'local_completion': True}\n"
     ),
     "delete_condition_folders_result": (
-        "result=WriteReloadResult(value=['f1', 'f2'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value=['f1', 'f2'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call delete_condition_folders.execute('C:/jobs/test.mdb', ['f1', 'f2'])\n"
         "request conditions_collection:7@7 child=False editors=False type=project_write\n"
         "value True\n"
@@ -6412,57 +6486,86 @@ _LOCAL_EXPECTED = {
         "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', 'external_change': True}\n"
     ),
     "save_condition_types_result": (
-        "result=WriteReloadResult(value={'n': '11'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call save_condition_types.execute('C:/jobs/test.mdb', {'new': [{'uid': 'n', 'name': 'N'}], 'updated': [], 'deleted_uids': ['9', '8']})\n"
+        "result=WriteReloadResult(value={'n': '11'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call save_condition_types.execute('C:/jobs/test.mdb', {'new': "
+        "[{'uid': 'n', 'name': 'N'}], 'updated': [], 'deleted_uids': ['9', "
+        "'8']})\n"
         "request condition_types_collection:database@None child=False editors=False type=project_write\n"
         "value {'n': '11'}\n"
         "record condition_types_collection:database@None update\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '7', 'condition_uids': [], 'changed_fields': ['condition_type_catalog'], 'change_operations': [], 'invalidates_undo': False, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '7', 'condition_uids': [], 'changed_fields': "
+        "['condition_type_catalog'], 'change_operations': [], "
+        "'invalidates_undo': False, 'local_completion': True}\n"
     ),
     "save_condition_types_result partially blocked": (
-        "result=WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason='condition_type_in_use', blocked_uids=['used'])\n"
+        "result=WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used'])\n"
         "call save_condition_types.execute('C:/jobs/test.mdb', {'new': [], 'updated': [], 'deleted_uids': ['9']})\n"
         "request condition_types_collection:database@None child=False editors=False type=project_write\n"
         "value {}\n"
         "record condition_types_collection:database@None update\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '7', 'condition_uids': [], 'changed_fields': ['condition_type_catalog'], 'change_operations': [], 'invalidates_undo': False, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '7', 'condition_uids': [], 'changed_fields': "
+        "['condition_type_catalog'], 'change_operations': [], "
+        "'invalidates_undo': False, 'local_completion': True}\n"
     ),
     "save_condition_types_result blocked": (
-        "result=WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used'])\n"
+        "result=WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used'])\n"
     ),
     "save_condition_types_result without refresh": (
-        "result=WriteReloadResult(value={'n': '11'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call save_condition_types.execute('C:/jobs/test.mdb', {'new': [{'uid': 'n', 'name': 'N'}], 'deleted_uids': []})\n"
+        "result=WriteReloadResult(value={'n': '11'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call save_condition_types.execute('C:/jobs/test.mdb', {'new': "
+        "[{'uid': 'n', 'name': 'N'}], 'deleted_uids': []})\n"
         "request condition_types_collection:database@None child=False editors=False type=project_write\n"
         "value {'n': '11'}\n"
         "record condition_types_collection:database@None update\n"
     ),
     "save_condition_types_result empty": (
-        "result=WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
     ),
     "save_condition_types": (
         "result={'n': '11'}\n"
-        "call save_condition_types.execute('C:/jobs/test.mdb', {'new': [{'uid': 'n', 'name': 'N'}], 'deleted_uids': []})\n"
+        "call save_condition_types.execute('C:/jobs/test.mdb', {'new': "
+        "[{'uid': 'n', 'name': 'N'}], 'deleted_uids': []})\n"
         "request condition_types_collection:database@None child=False editors=False type=project_write\n"
         "value {'n': '11'}\n"
         "record condition_types_collection:database@None update\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '7', 'condition_uids': [], 'changed_fields': ['condition_type_catalog'], 'change_operations': [], 'invalidates_undo': False, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '7', 'condition_uids': [], 'changed_fields': "
+        "['condition_type_catalog'], 'change_operations': [], "
+        "'invalidates_undo': False, 'local_completion': True}\n"
     ),
     "delete_condition_types_result": (
-        "result=WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call save_condition_types.execute('C:/jobs/test.mdb', {'new': [], 'updated': [], 'deleted_uids': ['9']})\n"
         "request condition_types_collection:database@None child=False editors=False type=project_write\n"
         "value {}\n"
         "record condition_types_collection:database@None update\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '7', 'condition_uids': [], 'changed_fields': ['condition_type_catalog'], 'change_operations': [], 'invalidates_undo': False, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '7', 'condition_uids': [], 'changed_fields': "
+        "['condition_type_catalog'], 'change_operations': [], "
+        "'invalidates_undo': False, 'local_completion': True}\n"
     ),
     "save_bid_areas_result": (
-        "result=WriteReloadResult(value={'new_0': '9'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call save_bid_areas.execute('C:/jobs/test.mdb', '7', BidAreaChangeset(new=[BidArea(uid='new_0', bid_uid='7', parent_uid='0', name='N', sequence=1, guid='')], updated=[BidArea(uid='5', bid_uid='7', parent_uid='0', name='U', sequence=2, guid='')], deleted_uids=['6']))\n"
+        "result=WriteReloadResult(value={'new_0': '9'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call save_bid_areas.execute('C:/jobs/test.mdb', '7', "
+        "BidAreaChangeset(new=[BidArea(uid='new_0', bid_uid='7', "
+        "parent_uid='0', name='N', sequence=1, guid='')], "
+        "updated=[BidArea(uid='5', bid_uid='7', parent_uid='0', name='U', "
+        "sequence=2, guid='')], deleted_uids=['6']))\n"
         "request areas_collection:7@7 child=False editors=False type=project_write\n"
         "value {'new_0': '9'}\n"
         "record area:5@7 update\n"
@@ -6474,8 +6577,13 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "save_bid_areas_result without refresh": (
-        "result=WriteReloadResult(value={'new_0': '9'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call save_bid_areas.execute('C:/jobs/test.mdb', '7', BidAreaChangeset(new=[BidArea(uid='new_0', bid_uid='7', parent_uid='0', name='N', sequence=1, guid='')], updated=[BidArea(uid='5', bid_uid='7', parent_uid='0', name='U', sequence=2, guid='')], deleted_uids=['6']))\n"
+        "result=WriteReloadResult(value={'new_0': '9'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call save_bid_areas.execute('C:/jobs/test.mdb', '7', "
+        "BidAreaChangeset(new=[BidArea(uid='new_0', bid_uid='7', "
+        "parent_uid='0', name='N', sequence=1, guid='')], "
+        "updated=[BidArea(uid='5', bid_uid='7', parent_uid='0', name='U', "
+        "sequence=2, guid='')], deleted_uids=['6']))\n"
         "request areas_collection:7@7 child=False editors=False type=project_write\n"
         "value {'new_0': '9'}\n"
         "record area:5@7 update\n"
@@ -6485,8 +6593,10 @@ _LOCAL_EXPECTED = {
         "event BidAreasDeletedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '7', 'area_uids': ('6',)}\n"
     ),
     "save_bid_areas_result deletion only": (
-        "result=WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call save_bid_areas.execute('C:/jobs/test.mdb', '7', BidAreaChangeset(new=[], updated=[], deleted_uids=['6']))\n"
+        "result=WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call save_bid_areas.execute('C:/jobs/test.mdb', '7', "
+        "BidAreaChangeset(new=[], updated=[], deleted_uids=['6']))\n"
         "request areas_collection:7@7 child=False editors=False type=project_write\n"
         "value {}\n"
         "record area:6@7 delete\n"
@@ -6496,14 +6606,19 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "save_bid_areas_result unchanged": (
-        "result=WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call save_bid_areas.execute('C:/jobs/test.mdb', '7', BidAreaChangeset(new=[], updated=[], deleted_uids=[]))\n"
         "request areas_collection:7@7 child=False editors=False type=project_write\n"
         "value {}\n"
     ),
     "save_bid_areas": (
         "result={'new_0': '9'}\n"
-        "call save_bid_areas.execute('C:/jobs/test.mdb', '7', BidAreaChangeset(new=[BidArea(uid='new_0', bid_uid='7', parent_uid='0', name='N', sequence=1, guid='')], updated=[BidArea(uid='5', bid_uid='7', parent_uid='0', name='U', sequence=2, guid='')], deleted_uids=['6']))\n"
+        "call save_bid_areas.execute('C:/jobs/test.mdb', '7', "
+        "BidAreaChangeset(new=[BidArea(uid='new_0', bid_uid='7', "
+        "parent_uid='0', name='N', sequence=1, guid='')], "
+        "updated=[BidArea(uid='5', bid_uid='7', parent_uid='0', name='U', "
+        "sequence=2, guid='')], deleted_uids=['6']))\n"
         "request areas_collection:7@7 child=False editors=False type=project_write\n"
         "value {'new_0': '9'}\n"
         "record area:5@7 update\n"
@@ -6515,10 +6630,12 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "save_employees_result empty": (
-        "result=WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
     ),
     "save_employees_result without refresh": (
-        "result=WriteReloadResult(value={'n': '6'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value={'n': '6'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call save_employees.execute('C:/jobs/test.mdb', {'new': [{'uid': 'n'}]})\n"
         "request employees_collection:database@None child=False editors=False type=project_write\n"
         "value {'n': '6'}\n"
@@ -6559,7 +6676,10 @@ _LOCAL_EXPECTED = {
         "record condition:c9@7 create\n"
         "record conditions_collection:7@7 update\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '7', 'condition_uids': ['c9'], 'changed_fields': [], 'change_operations': ['create'], 'invalidates_undo': False, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '7', 'condition_uids': ['c9'], 'changed_fields': [], "
+        "'change_operations': ['create'], 'invalidates_undo': False, "
+        "'local_completion': True}\n"
     ),
     "duplicate_conditions_to_bid without refresh": (
         "result={'c1': 'c9'}\n"
@@ -6576,30 +6696,51 @@ _LOCAL_EXPECTED = {
         "value {}\n"
     ),
     "create_condition_result without bid": (
-        "result=CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None)\n"
-        "call insert_condition.execute('C:/jobs/test.mdb', '', CreateConditionSpec(name='C', condition_type=0, backout=False, cdn_type_uid=None, layer_uid=None, height=0.0, width=12.0, depth=0.0, thickness=4.0, rise=0.0, run=0.0, display_size=100.0, shape=-1, pattern=0, spacing=4.0, color_fill=0, uom1=0, uom2=-1, uom3=-1, calc_type1=0, calc_type2=0, calc_type3=0, notes='', drop_run=False, drop_value=0.0, round_quantity=False, round_up=0.0, trim=False, is_curved_segment=False, grid=False, grid_size1=0.0, grid_size2=0.0, gap=0.0, display_dimension=False, display_name=False, display_grid_while_drawing=False, folder_uid=None))\n"
+        "result=CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None)\n"
+        "call insert_condition.execute('C:/jobs/test.mdb', '', "
+        "CreateConditionSpec(name='C', condition_type=0, backout=False, "
+        "cdn_type_uid=None, layer_uid=None, height=0.0, width=12.0, depth=0.0, "
+        "thickness=4.0, rise=0.0, run=0.0, display_size=100.0, shape=-1, "
+        "pattern=0, spacing=4.0, color_fill=0, uom1=0, uom2=-1, uom3=-1, "
+        "calc_type1=0, calc_type2=0, calc_type3=0, notes='', drop_run=False, "
+        "drop_value=0.0, round_quantity=False, round_up=0.0, trim=False, "
+        "is_curved_segment=False, grid=False, grid_size1=0.0, grid_size2=0.0, "
+        "gap=0.0, display_dimension=False, display_name=False, "
+        "display_grid_while_drawing=False, folder_uid=None))\n"
         "request conditions_collection:unknown@None child=False editors=False type=project_write\n"
         "value None\n"
     ),
     "delete_condition_folders_result without bid": (
-        "result=WriteReloadResult(value=['f1'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value=['f1'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call delete_condition_folders.execute('C:/jobs/test.mdb', ['f1'])\n"
         "request conditions_collection:unknown@None child=False editors=False type=project_write\n"
         "value True\n"
         "record condition_folder:f1@None delete\n"
         "record conditions_collection:unknown@None update\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '', 'condition_uids': [], 'changed_fields': ['condition_folder'], 'change_operations': [], 'invalidates_undo': False, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '', 'condition_uids': [], 'changed_fields': "
+        "['condition_folder'], 'change_operations': [], 'invalidates_undo': "
+        "False, 'local_completion': True}\n"
     ),
     "delete_condition_folders_result empty": (
-        "result=WriteReloadResult(value=[], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value=[], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
     ),
     "insert_takeoffs_result empty": (
-        "result=WriteReloadResult(value=[], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value=[], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
     ),
     "save_bid_areas_result new only": (
-        "result=WriteReloadResult(value={'new_0': '9'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call save_bid_areas.execute('C:/jobs/test.mdb', '7', BidAreaChangeset(new=[BidArea(uid='new_0', bid_uid='7', parent_uid='0', name='N', sequence=1, guid='')], updated=[], deleted_uids=[]))\n"
+        "result=WriteReloadResult(value={'new_0': '9'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call save_bid_areas.execute('C:/jobs/test.mdb', '7', "
+        "BidAreaChangeset(new=[BidArea(uid='new_0', bid_uid='7', "
+        "parent_uid='0', name='N', sequence=1, guid='')], updated=[], "
+        "deleted_uids=[]))\n"
         "request areas_collection:7@7 child=False editors=False type=project_write\n"
         "value {'new_0': '9'}\n"
         "record area:9@7 create\n"
@@ -6608,8 +6749,11 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "save_bid_areas_result updated only": (
-        "result=WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call save_bid_areas.execute('C:/jobs/test.mdb', '7', BidAreaChangeset(new=[], updated=[BidArea(uid='5', bid_uid='7', parent_uid='0', name='U', sequence=2, guid='')], deleted_uids=[]))\n"
+        "result=WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call save_bid_areas.execute('C:/jobs/test.mdb', '7', "
+        "BidAreaChangeset(new=[], updated=[BidArea(uid='5', bid_uid='7', "
+        "parent_uid='0', name='U', sequence=2, guid='')], deleted_uids=[]))\n"
         "request areas_collection:7@7 child=False editors=False type=project_write\n"
         "value {}\n"
         "record area:5@7 update\n"
@@ -6618,10 +6762,12 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "duplicate_conditions_result reassign": (
-        "result=WriteReloadResult(value=['c9'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "result=WriteReloadResult(value=['c9'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call duplicate_conditions.execute('C:/jobs/test.mdb', '7', ['10'])\n"
         "call save_takeoffs_condition.execute('C:/jobs/test.mdb', ['30'], 'c9')\n"
-        "request condition:10@7,conditions_collection:7@7,page:20@7,takeoff:30@7,takeoff:31@7 child=False editors=False type=project_write\n"
+        "request condition:10@7,conditions_collection:7@7,page:20@7,takeoff:30@"
+        "7,takeoff:31@7 child=False editors=False type=project_write\n"
         "verify ('C:/jobs/test.mdb', '7', ('30', '31'), (), ('30', '31'))\n"
         "reassign ('C:/jobs/test.mdb', '7', ('10', '20', ('30',)))\n"
         "value ('c9',)\n"
@@ -6629,7 +6775,10 @@ _LOCAL_EXPECTED = {
         "record conditions_collection:7@7 update\n"
         "record takeoff:30@7 update fields=['condition']\n"
         "reload C:/jobs/test.mdb\n"
-        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', 'bid_uid': '7', 'condition_uids': ['c9'], 'changed_fields': [], 'change_operations': ['create'], 'invalidates_undo': False, 'local_completion': True}\n"
+        "event ConditionsChangedEvent {'database_id': 'C:/jobs/test.mdb', "
+        "'bid_uid': '7', 'condition_uids': ['c9'], 'changed_fields': [], "
+        "'change_operations': ['create'], 'invalidates_undo': False, "
+        "'local_completion': True}\n"
     ),
 }
 _QUEUE_EXPECTED = {
@@ -6640,7 +6789,8 @@ _QUEUE_EXPECTED = {
         'payload create_project {"name":"North"}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed projects_collection:database@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed projects_collection:database@None child=False editors=False "
+        "type=project_write id_ok=True hash_ok=True\n"
         "call create_project.execute('database', 'North')\n"
         "value '9'\n"
         "record project:9@None create fields=['name']\n"
@@ -6656,7 +6806,9 @@ _QUEUE_EXPECTED = {
         'payload create_bid {"project_uid":"3","updates":{"estimator_uid":"5","job_name":"B","job_status_uid":"2"}}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed default_layers_collection:database@None,employee:5@None,job_status:2@None,project:3@None,project_bids:3@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed default_layers_collection:database@None,employee:5@None,job_s"
+        "tatus:2@None,project:3@None,project_bids:3@None child=False "
+        "editors=False type=project_write id_ok=True hash_ok=True\n"
         "call create_bid.execute('database', '3', {'job_name': 'B', 'job_status_uid': '2', 'estimator_uid': '5'})\n"
         "value '13'\n"
         "record bid:13@13 create\n"
@@ -6672,7 +6824,9 @@ _QUEUE_EXPECTED = {
         'payload create_bid {"project_uid":null,"updates":{"job_name":"B"}}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed default_layers_collection:database@None,project_bids:orphan@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed default_layers_collection:database@None,project_bids:orphan@N"
+        "one child=False editors=False type=project_write id_ok=True "
+        "hash_ok=True\n"
         "call create_bid.execute('database', None, {'job_name': 'B'})\n"
         "value '13'\n"
         "record bid:13@13 create\n"
@@ -6703,7 +6857,8 @@ _QUEUE_EXPECTED = {
         'payload move_bids {"bid_uids":["7","8"],"original_project_uid":"3","target_project_uid":"4"}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None "
+        "child=False editors=False type=project_write id_ok=True hash_ok=True\n"
         "call move_bids.execute('database', ['7', '8'], '4', '3')\n"
         "value True\n"
         "record bid:7@7 move fields=['project_uid']\n"
@@ -6721,7 +6876,8 @@ _QUEUE_EXPECTED = {
         'payload move_bids {"bid_uids":["7"],"original_project_uid":null,"target_project_uid":null}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed bid:7@7,project_bids:orphan@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed bid:7@7,project_bids:orphan@None child=False editors=False "
+        "type=project_write id_ok=True hash_ok=True\n"
         "call move_bids.execute('database', ['7'], None, None)\n"
         "value True\n"
         "record bid:7@7 move fields=['project_uid']\n"
@@ -6737,7 +6893,8 @@ _QUEUE_EXPECTED = {
         'payload duplicate_bids {"bid_uids":["7","8"],"target_project_uid":"4"}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed bid:7@7,bid:8@8,project_bids:4@None child=True editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed bid:7@7,bid:8@8,project_bids:4@None child=True editors=False "
+        "type=project_write id_ok=True hash_ok=True\n"
         "call duplicate_bid.execute('database', '7')\n"
         "call duplicate_bid.execute('database', '8')\n"
         "call move_bids.execute('database', ['12', '13'], '4', None)\n"
@@ -6756,7 +6913,8 @@ _QUEUE_EXPECTED = {
         'payload delete_bids {"bid_uids":["7","8"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed bid:7@7,bid:8@8,projects_collection:database@None child=True editors=True type=project_write id_ok=True hash_ok=True\n"
+        "executed bid:7@7,bid:8@8,projects_collection:database@None child=True "
+        "editors=True type=project_write id_ok=True hash_ok=True\n"
         "call delete_bids.execute('database', ['7', '8'])\n"
         "value True\n"
         "record bid:7@7 delete\n"
@@ -6773,7 +6931,9 @@ _QUEUE_EXPECTED = {
         'payload delete_projects {"project_uids":["3","4"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed bid:31@31,bid:41@41,project:3@None,project:4@None,projects_collection:database@None child=True editors=True type=project_write id_ok=True hash_ok=True\n"
+        "executed bid:31@31,bid:41@41,project:3@None,project:4@None,projects_co"
+        "llection:database@None child=True editors=True type=project_write "
+        "id_ok=True hash_ok=True\n"
         "call delete_projects.execute('database', ['3', '4'])\n"
         "value True\n"
         "record bid:31@31 move fields=['project_uid']\n"
@@ -6804,12 +6964,21 @@ _QUEUE_EXPECTED = {
         "request project_write surface=bid-areas-dialog bid=7 page=''\n"
         "resources area:5@7,area:6@7\n"
         "dependencies areas_collection:7@7\n"
-        'payload save_bid_areas {"deleted_uids":["6"],"new":[{"bid_uid":"7","guid":"","name":"N","parent_uid":"0","sequence":1,"uid":"new_0"}],"updated":[{"bid_uid":"7","guid":"","name":"U","parent_uid":"0","sequence":2,"uid":"5"}]}\n'
+        'payload save_bid_areas {"deleted_uids":["6"],"new":[{"bid_uid":"7","gu'
+        'id":"","name":"N","parent_uid":"0","sequence":1,"uid":"new_0"}],"updat'
+        'ed":[{"bid_uid":"7","guid":"","name":"U","parent_uid":"0","sequence":2'
+        ',"uid":"5"}]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed area:5@7,area:6@7,areas_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call save_bid_areas.execute('database', '7', BidAreaChangeset(new=[BidArea(uid='new_0', bid_uid='7', parent_uid='0', name='N', sequence=1, guid='')], updated=[BidArea(uid='5', bid_uid='7', parent_uid='0', name='U', sequence=2, guid='')], deleted_uids=['6']))\n"
-        "value {'uid_map': {'new_0': '9'}, 'created_resources': (ResourceRef(resource_type='area', resource_id='9', bid_uid=7),)}\n"
+        "executed area:5@7,area:6@7,areas_collection:7@7 child=False "
+        "editors=False type=project_write id_ok=True hash_ok=True\n"
+        "call save_bid_areas.execute('database', '7', "
+        "BidAreaChangeset(new=[BidArea(uid='new_0', bid_uid='7', "
+        "parent_uid='0', name='N', sequence=1, guid='')], "
+        "updated=[BidArea(uid='5', bid_uid='7', parent_uid='0', name='U', "
+        "sequence=2, guid='')], deleted_uids=['6']))\n"
+        "value {'uid_map': {'new_0': '9'}, 'created_resources': "
+        "(ResourceRef(resource_type='area', resource_id='9', bid_uid=7),)}\n"
         "record area:5@7 update\n"
         "record area:6@7 delete\n"
         "record area:9@7 create\n"
@@ -6821,12 +6990,21 @@ _QUEUE_EXPECTED = {
     "queue_cover_sheet_save": (
         "request project_write surface=cover-sheet-dialog bid=7 page=''\n"
         "resources cover_sheet:7@7\n"
-        "dependencies annotations_collection:7@7,bid:7@7,conditions_collection:7@7,employee:5@None,job_status:2@None,pages_collection:7@7,takeoffs_collection:7@7\n"
-        'payload save_cover_sheet {"deleted_page_uids":["20"],"estimator_uid":"5","job_status_uid":"2","pages":[{"uid":"21"},{"uid":null},{"uid":"20"}]}\n'
+        "dependencies annotations_collection:7@7,bid:7@7,conditions_collection:"
+        "7@7,employee:5@None,job_status:2@None,pages_collection:7@7,takeoffs_co"
+        "llection:7@7\n"
+        "payload save_cover_sheet "
+        '{"deleted_page_uids":["20"],"estimator_uid":"5","job_status_uid":"2","'
+        'pages":[{"uid":"21"},{"uid":null},{"uid":"20"}]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed annotations_collection:7@7,bid:7@7,conditions_collection:7@7,cover_sheet:7@7,employee:5@None,job_status:2@None,pages_collection:7@7,takeoffs_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call save_cover_sheet.execute('database', '7', {'job_status_uid': '2', 'estimator_uid': '5', 'deleted_page_uids': ['20'], 'pages': [{'uid': '21'}, {'uid': None}, {'uid': '20'}]})\n"
+        "executed annotations_collection:7@7,bid:7@7,conditions_collection:7@7,"
+        "cover_sheet:7@7,employee:5@None,job_status:2@None,pages_collection:7@7"
+        ",takeoffs_collection:7@7 child=False editors=False type=project_write "
+        "id_ok=True hash_ok=True\n"
+        "call save_cover_sheet.execute('database', '7', {'job_status_uid': "
+        "'2', 'estimator_uid': '5', 'deleted_page_uids': ['20'], 'pages': "
+        "[{'uid': '21'}, {'uid': None}, {'uid': '20'}]})\n"
         "value True\n"
         "record annotations_collection:7@7 update\n"
         "record bid:7@7 update\n"
@@ -6835,19 +7013,28 @@ _QUEUE_EXPECTED = {
         "record pages_collection:7@7 update\n"
         "record takeoffs_collection:7@7 update\n"
         "created=() maps=()\n"
-        "updated cover_sheet:7@7,bid:7@7,pages_collection:7@7,conditions_collection:7@7,takeoffs_collection:7@7,annotations_collection:7@7 deleted \n"
+        "updated cover_sheet:7@7,bid:7@7,pages_collection:7@7,conditions_collec"
+        "tion:7@7,takeoffs_collection:7@7,annotations_collection:7@7 deleted \n"
         "pages=('20', '21') conditions=() families=('hierarchy', 'pages', 'conditions', 'takeoffs', 'annotations')\n"
     ),
     "queue_condition_types_save": (
         "request project_write surface=condition-types-dialog bid=None page=''\n"
         "resources condition_type:8@None,condition_type:9@None\n"
         "dependencies condition_types_collection:database@None\n"
-        'payload save_condition_types {"deleted_uids":["9"],"new":[{"name":"N","uid":"nt"}],"updated":[{"name":"U","uid":"8"}]}\n'
+        "payload save_condition_types "
+        '{"deleted_uids":["9"],"new":[{"name":"N","uid":"nt"}],"updated":[{"nam'
+        'e":"U","uid":"8"}]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition_type:8@None,condition_type:9@None,condition_types_collection:database@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call save_condition_types.execute('database', {'new': [{'uid': 'nt', 'name': 'N'}], 'updated': [{'uid': '8', 'name': 'U'}], 'deleted_uids': ['9']})\n"
-        "value {'uid_map': {'nt': '11'}, 'created_resources': (ResourceRef(resource_type='condition_type', resource_id='11', bid_uid=None),)}\n"
+        "executed condition_type:8@None,condition_type:9@None,condition_types_c"
+        "ollection:database@None child=False editors=False type=project_write "
+        "id_ok=True hash_ok=True\n"
+        "call save_condition_types.execute('database', {'new': [{'uid': 'nt', "
+        "'name': 'N'}], 'updated': [{'uid': '8', 'name': 'U'}], "
+        "'deleted_uids': ['9']})\n"
+        "value {'uid_map': {'nt': '11'}, 'created_resources': "
+        "(ResourceRef(resource_type='condition_type', resource_id='11', "
+        "bid_uid=None),)}\n"
         "record condition_type:11@None create\n"
         "record condition_type:8@None update\n"
         "record condition_type:9@None delete\n"
@@ -6863,7 +7050,8 @@ _QUEUE_EXPECTED = {
         'payload save_default_layers {"after_sequence":1,"name":"Default","operation":"insert"}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed default_layers_collection:database@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed default_layers_collection:database@None child=False "
+        "editors=False type=project_write id_ok=True hash_ok=True\n"
         "call insert_layer.execute_default('database', 'Default', 1)\n"
         "value '42'\n"
         "record default_layers_collection:database@None update\n"
@@ -6878,7 +7066,8 @@ _QUEUE_EXPECTED = {
         'payload save_default_layers {"layer_uids":["40","41"],"operation":"delete"}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed default_layers_collection:database@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed default_layers_collection:database@None child=False "
+        "editors=False type=project_write id_ok=True hash_ok=True\n"
         "call delete_layer.execute_default('database', '40')\n"
         "call delete_layer.execute_default('database', '41')\n"
         "value True\n"
@@ -6894,7 +7083,8 @@ _QUEUE_EXPECTED = {
         'payload save_default_layers {"layer_uid":40,"name":"Walls","operation":"rename"}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed default_layers_collection:database@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed default_layers_collection:database@None child=False "
+        "editors=False type=project_write id_ok=True hash_ok=True\n"
         "call update_layer_name.execute_default('database', '40', 'Walls')\n"
         "value True\n"
         "record default_layers_collection:database@None update\n"
@@ -6909,7 +7099,8 @@ _QUEUE_EXPECTED = {
         'payload save_default_layers {"layer_uid":"40","operation":"show","show":0}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed default_layers_collection:database@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed default_layers_collection:database@None child=False "
+        "editors=False type=project_write id_ok=True hash_ok=True\n"
         "call update_layer_show.execute_default('database', '40', False)\n"
         "value True\n"
         "record default_layers_collection:database@None update\n"
@@ -6924,7 +7115,8 @@ _QUEUE_EXPECTED = {
         'payload save_default_layers {"operation":"show_all","show":1}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed default_layers_collection:database@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed default_layers_collection:database@None child=False "
+        "editors=False type=project_write id_ok=True hash_ok=True\n"
         "call update_all_layers_show.execute_default('database', True)\n"
         "value True\n"
         "record default_layers_collection:database@None update\n"
@@ -6939,7 +7131,8 @@ _QUEUE_EXPECTED = {
         'payload save_default_layers {"layer_uid":"40","neighbor_uid":"41","operation":"reorder"}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed default_layers_collection:database@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed default_layers_collection:database@None child=False "
+        "editors=False type=project_write id_ok=True hash_ok=True\n"
         "call swap_layer_sequence.execute_default('database', '40', '41')\n"
         "value True\n"
         "record default_layers_collection:database@None update\n"
@@ -6951,12 +7144,20 @@ _QUEUE_EXPECTED = {
         "request project_write surface=job_statuses-dialog bid=None page=''\n"
         "resources job_status:3@None,job_status:4@None\n"
         "dependencies job_statuses_collection:database@None,projects_collection:database@None\n"
-        'payload save_job_statuses {"deleted_uids":["3"],"new":[{"name":"Open","uid":"n"}],"updated":[{"name":"Won","uid":"4"}]}\n'
+        "payload save_job_statuses "
+        '{"deleted_uids":["3"],"new":[{"name":"Open","uid":"n"}],"updated":[{"n'
+        'ame":"Won","uid":"4"}]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed job_status:3@None,job_status:4@None,job_statuses_collection:database@None,projects_collection:database@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call save_job_statuses.execute('database', {'new': [{'uid': 'n', 'name': 'Open'}], 'updated': [{'uid': '4', 'name': 'Won'}], 'deleted_uids': ['3']})\n"
-        "value {'uid_map': {'n': '5'}, 'created_resources': (ResourceRef(resource_type='job_status', resource_id='5', bid_uid=None),)}\n"
+        "executed job_status:3@None,job_status:4@None,job_statuses_collection:d"
+        "atabase@None,projects_collection:database@None child=False "
+        "editors=False type=project_write id_ok=True hash_ok=True\n"
+        "call save_job_statuses.execute('database', {'new': [{'uid': 'n', "
+        "'name': 'Open'}], 'updated': [{'uid': '4', 'name': 'Won'}], "
+        "'deleted_uids': ['3']})\n"
+        "value {'uid_map': {'n': '5'}, 'created_resources': "
+        "(ResourceRef(resource_type='job_status', resource_id='5', "
+        "bid_uid=None),)}\n"
         "record job_status:3@None delete\n"
         "record job_status:4@None update\n"
         "record job_status:5@None create\n"
@@ -6970,12 +7171,23 @@ _QUEUE_EXPECTED = {
         "request project_write surface=employees-dialog bid=None page=''\n"
         "resources employees_collection:database@None\n"
         "dependencies employees_collection:database@None,projects_collection:database@None\n"
-        'payload save_employees {"deleted_uids":[],"new":[{"address1":"","address2":"","city":"","email":"","employee_no":"","first_name":"Ava","home_phone":"","last_name":"","mobile_phone":"","pay_class_uid":"","state":"","uid":"n","zip":""}],"updated":[]}\n'
+        'payload save_employees {"deleted_uids":[],"new":[{"address1":"","addre'
+        'ss2":"","city":"","email":"","employee_no":"","first_name":"Ava","home'
+        '_phone":"","last_name":"","mobile_phone":"","pay_class_uid":"","state"'
+        ':"","uid":"n","zip":""}],"updated":[]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed employees_collection:database@None,projects_collection:database@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call save_employees.execute('database', {'new': [Employee(uid='n', employee_no='', first_name='Ava', last_name='', address1='', address2='', city='', state='', zip='', home_phone='', mobile_phone='', email='', pay_class_uid='')], 'updated': [], 'deleted_uids': []})\n"
-        "value {'uid_map': {'n': '6'}, 'created_resources': (ResourceRef(resource_type='employee', resource_id='6', bid_uid=None),)}\n"
+        "executed employees_collection:database@None,projects_collection:databa"
+        "se@None child=False editors=False type=project_write id_ok=True "
+        "hash_ok=True\n"
+        "call save_employees.execute('database', {'new': [Employee(uid='n', "
+        "employee_no='', first_name='Ava', last_name='', address1='', "
+        "address2='', city='', state='', zip='', home_phone='', "
+        "mobile_phone='', email='', pay_class_uid='')], 'updated': [], "
+        "'deleted_uids': []})\n"
+        "value {'uid_map': {'n': '6'}, 'created_resources': "
+        "(ResourceRef(resource_type='employee', resource_id='6', "
+        "bid_uid=None),)}\n"
         "record employee:6@None create\n"
         "record employees_collection:database@None update\n"
         "record projects_collection:database@None update\n"
@@ -6990,9 +7202,14 @@ _QUEUE_EXPECTED = {
         'payload save_pay_classes {"deleted_uids":[],"new":[{"name":"Field","uid":"n"}],"updated":[]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed employees_collection:database@None,pay_classes_collection:database@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call save_pay_classes.execute('database', {'new': [{'uid': 'n', 'name': 'Field'}], 'updated': [], 'deleted_uids': []})\n"
-        "value {'uid_map': {'n': '7'}, 'created_resources': (ResourceRef(resource_type='pay_class', resource_id='7', bid_uid=None),)}\n"
+        "executed employees_collection:database@None,pay_classes_collection:dat"
+        "abase@None child=False editors=False type=project_write id_ok=True "
+        "hash_ok=True\n"
+        "call save_pay_classes.execute('database', {'new': [{'uid': 'n', "
+        "'name': 'Field'}], 'updated': [], 'deleted_uids': []})\n"
+        "value {'uid_map': {'n': '7'}, 'created_resources': "
+        "(ResourceRef(resource_type='pay_class', resource_id='7', "
+        "bid_uid=None),)}\n"
         "record employees_collection:database@None update\n"
         "record pay_class:7@None create\n"
         "record pay_classes_collection:database@None update\n"
@@ -7007,7 +7224,10 @@ _QUEUE_EXPECTED = {
         'payload delete_pages {"page_uids":["20","21"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed annotation:rect/20-a@7,annotation:rect/21-a@7,annotations_collection:7@7,page:20@7,page:21@7,pages_collection:7@7,takeoff:20-t@7,takeoff:21-t@7,takeoffs_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed annotation:rect/20-a@7,annotation:rect/21-a@7,annotations_col"
+        "lection:7@7,page:20@7,page:21@7,pages_collection:7@7,takeoff:20-t@7,ta"
+        "keoff:21-t@7,takeoffs_collection:7@7 child=False editors=False "
+        "type=project_write id_ok=True hash_ok=True\n"
         "call delete_pages.execute('database', ['20', '21'])\n"
         "value True\n"
         "record annotation:rect/20-a@7 delete\n"
@@ -7020,7 +7240,8 @@ _QUEUE_EXPECTED = {
         "record takeoff:21-t@7 delete\n"
         "record takeoffs_collection:7@7 update\n"
         "created=() maps=()\n"
-        "updated  deleted annotation:rect/20-a@7,annotation:rect/21-a@7,page:20@7,page:21@7,takeoff:20-t@7,takeoff:21-t@7\n"
+        "updated  deleted annotation:rect/20-a@7,annotation:rect/21-a@7,page:20"
+        "@7,page:21@7,takeoff:20-t@7,takeoff:21-t@7\n"
         "pages=('20', '21') conditions=() families=('pages', 'takeoffs', 'annotations')\n"
     ),
     "queue_pages_delete single": (
@@ -7030,7 +7251,9 @@ _QUEUE_EXPECTED = {
         'payload delete_pages {"page_uids":["20"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed annotation:rect/20-a@7,annotations_collection:7@7,page:20@7,pages_collection:7@7,takeoff:20-t@7,takeoffs_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed annotation:rect/20-a@7,annotations_collection:7@7,page:20@7,p"
+        "ages_collection:7@7,takeoff:20-t@7,takeoffs_collection:7@7 "
+        "child=False editors=False type=project_write id_ok=True hash_ok=True\n"
         "call delete_pages.execute('database', ['20'])\n"
         "value True\n"
         "record annotation:rect/20-a@7 delete\n"
@@ -7047,11 +7270,31 @@ _QUEUE_EXPECTED = {
         "request project_write surface=condition-sidebar bid=7 page=''\n"
         "resources conditions_collection:7@7\n"
         "dependencies condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,layer:40@7\n"
-        'payload create_condition {"spec":{"backout":false,"calc_type1":0,"calc_type2":0,"calc_type3":0,"cdn_type_uid":"3","color_fill":0,"condition_type":0,"depth":0.0,"display_dimension":false,"display_grid_while_drawing":false,"display_name":false,"display_size":100.0,"drop_run":false,"drop_value":0.0,"folder_uid":"f1","gap":0.0,"grid":false,"grid_size1":0.0,"grid_size2":0.0,"height":0.0,"is_curved_segment":false,"layer_uid":"40","name":"C","notes":"","pattern":0,"rise":0.0,"round_quantity":false,"round_up":0.0,"run":0.0,"shape":-1,"spacing":4.0,"thickness":4.0,"trim":false,"uom1":0,"uom2":-1,"uom3":-1,"width":12.0}}\n'
+        "payload create_condition "
+        '{"spec":{"backout":false,"calc_type1":0,"calc_type2":0,"calc_type3":0,'
+        '"cdn_type_uid":"3","color_fill":0,"condition_type":0,"depth":0.0,"disp'
+        'lay_dimension":false,"display_grid_while_drawing":false,"display_name"'
+        ':false,"display_size":100.0,"drop_run":false,"drop_value":0.0,"folder_'
+        'uid":"f1","gap":0.0,"grid":false,"grid_size1":0.0,"grid_size2":0.0,"he'
+        'ight":0.0,"is_curved_segment":false,"layer_uid":"40","name":"C","notes'
+        '":"","pattern":0,"rise":0.0,"round_quantity":false,"round_up":0.0,"run'
+        '":0.0,"shape":-1,"spacing":4.0,"thickness":4.0,"trim":false,"uom1":0,"'
+        'uom2":-1,"uom3":-1,"width":12.0}}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,conditions_collection:7@7,layer:40@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call insert_condition.execute('database', '7', CreateConditionSpec(name='C', condition_type=0, backout=False, cdn_type_uid='3', layer_uid='40', height=0.0, width=12.0, depth=0.0, thickness=4.0, rise=0.0, run=0.0, display_size=100.0, shape=-1, pattern=0, spacing=4.0, color_fill=0, uom1=0, uom2=-1, uom3=-1, calc_type1=0, calc_type2=0, calc_type3=0, notes='', drop_run=False, drop_value=0.0, round_quantity=False, round_up=0.0, trim=False, is_curved_segment=False, grid=False, grid_size1=0.0, grid_size2=0.0, gap=0.0, display_dimension=False, display_name=False, display_grid_while_drawing=False, folder_uid='f1'))\n"
+        "executed condition_folder:f1@7,condition_type:3@None,condition_types_c"
+        "ollection:database@None,conditions_collection:7@7,layer:40@7 "
+        "child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "call insert_condition.execute('database', '7', "
+        "CreateConditionSpec(name='C', condition_type=0, backout=False, "
+        "cdn_type_uid='3', layer_uid='40', height=0.0, width=12.0, depth=0.0, "
+        "thickness=4.0, rise=0.0, run=0.0, display_size=100.0, shape=-1, "
+        "pattern=0, spacing=4.0, color_fill=0, uom1=0, uom2=-1, uom3=-1, "
+        "calc_type1=0, calc_type2=0, calc_type3=0, notes='', drop_run=False, "
+        "drop_value=0.0, round_quantity=False, round_up=0.0, trim=False, "
+        "is_curved_segment=False, grid=False, grid_size1=0.0, grid_size2=0.0, "
+        "gap=0.0, display_dimension=False, display_name=False, "
+        "display_grid_while_drawing=False, folder_uid='f1'))\n"
         "value 'c9'\n"
         "record condition:c9@7 create\n"
         "record conditions_collection:7@7 update\n"
@@ -7063,11 +7306,29 @@ _QUEUE_EXPECTED = {
         "request project_write surface=condition-sidebar bid=7 page=''\n"
         "resources conditions_collection:7@7\n"
         "dependencies \n"
-        'payload create_condition {"spec":{"backout":false,"calc_type1":0,"calc_type2":0,"calc_type3":0,"cdn_type_uid":null,"color_fill":0,"condition_type":0,"depth":0.0,"display_dimension":false,"display_grid_while_drawing":false,"display_name":false,"display_size":100.0,"drop_run":false,"drop_value":0.0,"folder_uid":null,"gap":0.0,"grid":false,"grid_size1":0.0,"grid_size2":0.0,"height":0.0,"is_curved_segment":false,"layer_uid":null,"name":"C","notes":"","pattern":0,"rise":0.0,"round_quantity":false,"round_up":0.0,"run":0.0,"shape":-1,"spacing":4.0,"thickness":4.0,"trim":false,"uom1":0,"uom2":-1,"uom3":-1,"width":12.0}}\n'
+        "payload create_condition "
+        '{"spec":{"backout":false,"calc_type1":0,"calc_type2":0,"calc_type3":0,'
+        '"cdn_type_uid":null,"color_fill":0,"condition_type":0,"depth":0.0,"dis'
+        'play_dimension":false,"display_grid_while_drawing":false,"display_name'
+        '":false,"display_size":100.0,"drop_run":false,"drop_value":0.0,"folder'
+        '_uid":null,"gap":0.0,"grid":false,"grid_size1":0.0,"grid_size2":0.0,"h'
+        'eight":0.0,"is_curved_segment":false,"layer_uid":null,"name":"C","note'
+        's":"","pattern":0,"rise":0.0,"round_quantity":false,"round_up":0.0,"ru'
+        'n":0.0,"shape":-1,"spacing":4.0,"thickness":4.0,"trim":false,"uom1":0,'
+        '"uom2":-1,"uom3":-1,"width":12.0}}\n'
         "lease=False\n"
         "outcome committed\n"
         "executed conditions_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call insert_condition.execute('database', '7', CreateConditionSpec(name='C', condition_type=0, backout=False, cdn_type_uid=None, layer_uid=None, height=0.0, width=12.0, depth=0.0, thickness=4.0, rise=0.0, run=0.0, display_size=100.0, shape=-1, pattern=0, spacing=4.0, color_fill=0, uom1=0, uom2=-1, uom3=-1, calc_type1=0, calc_type2=0, calc_type3=0, notes='', drop_run=False, drop_value=0.0, round_quantity=False, round_up=0.0, trim=False, is_curved_segment=False, grid=False, grid_size1=0.0, grid_size2=0.0, gap=0.0, display_dimension=False, display_name=False, display_grid_while_drawing=False, folder_uid=None))\n"
+        "call insert_condition.execute('database', '7', "
+        "CreateConditionSpec(name='C', condition_type=0, backout=False, "
+        "cdn_type_uid=None, layer_uid=None, height=0.0, width=12.0, depth=0.0, "
+        "thickness=4.0, rise=0.0, run=0.0, display_size=100.0, shape=-1, "
+        "pattern=0, spacing=4.0, color_fill=0, uom1=0, uom2=-1, uom3=-1, "
+        "calc_type1=0, calc_type2=0, calc_type3=0, notes='', drop_run=False, "
+        "drop_value=0.0, round_quantity=False, round_up=0.0, trim=False, "
+        "is_curved_segment=False, grid=False, grid_size1=0.0, grid_size2=0.0, "
+        "gap=0.0, display_dimension=False, display_name=False, "
+        "display_grid_while_drawing=False, folder_uid=None))\n"
         "value 'c9'\n"
         "record condition:c9@7 create\n"
         "record conditions_collection:7@7 update\n"
@@ -7082,7 +7343,8 @@ _QUEUE_EXPECTED = {
         'payload delete_conditions {"condition_uids":["c1","c2"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition:c1@7,condition:c2@7,conditions_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed condition:c1@7,condition:c2@7,conditions_collection:7@7 "
+        "child=False editors=False type=project_write id_ok=True hash_ok=True\n"
         "call delete_conditions.execute('database', '7', ['c1', 'c2'])\n"
         "value True\n"
         "record condition:c1@7 delete\n"
@@ -7095,14 +7357,25 @@ _QUEUE_EXPECTED = {
     "queue_conditions_duplicate": (
         "request project_write surface=condition-sidebar bid=7 page=''\n"
         "resources conditions_collection:7@7\n"
-        "dependencies condition:c1@7,condition:c2@7,condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None\n"
-        'payload duplicate_conditions {"condition_uids":["c1","c2"],"reassign_takeoffs":null,"takeoff_ownership":[],"target_changes":{"cdn_type_uid":"3","folder_uid":"f1","name":"X"}}\n'
+        "dependencies condition:c1@7,condition:c2@7,condition_folder:f1@7,condi"
+        "tion_type:3@None,condition_types_collection:database@None\n"
+        "payload duplicate_conditions "
+        '{"condition_uids":["c1","c2"],"reassign_takeoffs":null,"takeoff_owners'
+        'hip":[],"target_changes":{"cdn_type_uid":"3","folder_uid":"f1","name":'
+        '"X"}}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition:c1@7,condition:c2@7,condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,conditions_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed condition:c1@7,condition:c2@7,condition_folder:f1@7,condition"
+        "_type:3@None,condition_types_collection:database@None,conditions_colle"
+        "ction:7@7 child=False editors=False type=project_write id_ok=True "
+        "hash_ok=True\n"
         "call duplicate_conditions.execute('database', '7', ['c1', 'c2'])\n"
-        "call update_condition.execute('database', '7', 'c9', UpdateConditionDto{'cdn_type_uid': '3', 'folder_uid': 'f1', 'name': 'X'})\n"
-        "call update_condition.execute('database', '7', 'c10', UpdateConditionDto{'cdn_type_uid': '3', 'folder_uid': 'f1', 'name': 'X'})\n"
+        "call update_condition.execute('database', '7', 'c9', "
+        "UpdateConditionDto{'cdn_type_uid': '3', 'folder_uid': 'f1', 'name': "
+        "'X'})\n"
+        "call update_condition.execute('database', '7', 'c10', "
+        "UpdateConditionDto{'cdn_type_uid': '3', 'folder_uid': 'f1', 'name': "
+        "'X'})\n"
         "value ('c9', 'c10')\n"
         "record condition:c10@7 create\n"
         "record condition:c9@7 create\n"
@@ -7115,12 +7388,20 @@ _QUEUE_EXPECTED = {
         "request project_write surface=condition-sidebar bid=7 page=''\n"
         "resources condition:c1@7,condition:c2@7\n"
         "dependencies condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,layer:40@7\n"
-        'payload update_conditions {"changes":{"cdn_type_uid":"3","folder_uid":"f1","layer_uid":"40","z_value":1.5},"condition_uids":["c1","c2"]}\n'
+        "payload update_conditions "
+        '{"changes":{"cdn_type_uid":"3","folder_uid":"f1","layer_uid":"40","z_v'
+        'alue":1.5},"condition_uids":["c1","c2"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition:c1@7,condition:c2@7,condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,layer:40@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call update_condition.execute('database', '7', 'c1', UpdateConditionDto{'cdn_type_uid': '3', 'folder_uid': 'f1', 'layer_uid': '40', 'z_value': 1.5})\n"
-        "call update_condition.execute('database', '7', 'c2', UpdateConditionDto{'cdn_type_uid': '3', 'folder_uid': 'f1', 'layer_uid': '40', 'z_value': 1.5})\n"
+        "executed condition:c1@7,condition:c2@7,condition_folder:f1@7,condition"
+        "_type:3@None,condition_types_collection:database@None,layer:40@7 "
+        "child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "call update_condition.execute('database', '7', 'c1', "
+        "UpdateConditionDto{'cdn_type_uid': '3', 'folder_uid': 'f1', "
+        "'layer_uid': '40', 'z_value': 1.5})\n"
+        "call update_condition.execute('database', '7', 'c2', "
+        "UpdateConditionDto{'cdn_type_uid': '3', 'folder_uid': 'f1', "
+        "'layer_uid': '40', 'z_value': 1.5})\n"
         "value True\n"
         "record condition:c1@7 update fields=['cdn_type_uid', 'folder_uid', 'layer_uid', 'z_value']\n"
         "record condition:c2@7 update fields=['cdn_type_uid', 'folder_uid', 'layer_uid', 'z_value']\n"
@@ -7135,7 +7416,8 @@ _QUEUE_EXPECTED = {
         'payload update_conditions {"changes":{"cdn_type_uid":null},"condition_uids":["c1"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition:c1@7,condition_types_collection:database@None child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed condition:c1@7,condition_types_collection:database@None "
+        "child=False editors=False type=project_write id_ok=True hash_ok=True\n"
         "call update_condition.execute('database', '7', 'c1', UpdateConditionDto{'cdn_type_uid': None})\n"
         "value True\n"
         "record condition:c1@7 update fields=['cdn_type_uid']\n"
@@ -7150,7 +7432,8 @@ _QUEUE_EXPECTED = {
         'payload renumber_conditions {"condition_uids":["c2","c1"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition:c1@7,condition:c2@7,conditions_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed condition:c1@7,condition:c2@7,conditions_collection:7@7 "
+        "child=False editors=False type=project_write id_ok=True hash_ok=True\n"
         "call renumber_conditions.execute('database', '7', ['c2', 'c1'])\n"
         "value True\n"
         "record condition:c1@7 reorder fields=['ref_no']\n"
@@ -7167,7 +7450,8 @@ _QUEUE_EXPECTED = {
         'payload create_condition_folder {"name":"Walls","parent_uid":"f1"}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition_folder:f1@7,conditions_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed condition_folder:f1@7,conditions_collection:7@7 child=False "
+        "editors=False type=project_write id_ok=True hash_ok=True\n"
         "call insert_condition_folder.execute('database', '7', 'Walls', 'f1')\n"
         "value 'f9'\n"
         "record condition_folder:f9@7 create\n"
@@ -7214,7 +7498,9 @@ _QUEUE_EXPECTED = {
         'payload delete_condition_folders {"folder_uids":["f1","f2"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition_folder:f1@7,condition_folder:f2@7,conditions_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed condition_folder:f1@7,condition_folder:f2@7,conditions_collec"
+        "tion:7@7 child=False editors=False type=project_write id_ok=True "
+        "hash_ok=True\n"
         "call delete_condition_folders.execute('database', ['f1', 'f2'])\n"
         "value True\n"
         "record condition_folder:f1@7 delete\n"
@@ -7247,7 +7533,8 @@ _QUEUE_EXPECTED = {
         'payload delete_layers {"layer_uids":["40"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed layer:40@7,layers_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed layer:40@7,layers_collection:7@7 child=False editors=False "
+        "type=project_write id_ok=True hash_ok=True\n"
         "call delete_layer.execute('database', '40')\n"
         "value True\n"
         "record layer:40@7 delete\n"
@@ -7263,7 +7550,8 @@ _QUEUE_EXPECTED = {
         'payload delete_layers {"layer_uids":["40","41"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed layer:40@7,layer:41@7,layers_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed layer:40@7,layer:41@7,layers_collection:7@7 child=False "
+        "editors=False type=project_write id_ok=True hash_ok=True\n"
         "call delete_layer.execute('database', '40')\n"
         "call delete_layer.execute('database', '41')\n"
         "value True\n"
@@ -7281,7 +7569,8 @@ _QUEUE_EXPECTED = {
         'payload swap_layers {"layer_uid_a":"40","layer_uid_b":"41"}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed layer:40@7,layer:41@7,layers_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed layer:40@7,layer:41@7,layers_collection:7@7 child=False "
+        "editors=False type=project_write id_ok=True hash_ok=True\n"
         "call swap_layer_sequence.execute('database', '40', '41', bid_uid='7')\n"
         "value True\n"
         "record layer:40@7 reorder\n"
@@ -7323,29 +7612,65 @@ _QUEUE_EXPECTED = {
     ),
     "queue_project_import": (
         "request project_import surface=project-import bid=None page=''\n"
-        "resources condition_types_collection:database@None,employees_collection:database@None,job_statuses_collection:database@None,pay_classes_collection:database@None,project_bids:9@None\n"
+        "resources condition_types_collection:database@None,employees_collectio"
+        "n:database@None,job_statuses_collection:database@None,pay_classes_coll"
+        "ection:database@None,project_bids:9@None\n"
         "dependencies project:9@None\n"
-        "payload ProjectImportPayload(source_path='C:/imports/project.ost', source_kind='ost', source_size=123, source_modified_ns=456, target_project_uid='9')\n"
+        "payload ProjectImportPayload(source_path='C:/imports/project.ost', "
+        "source_kind='ost', source_size=123, source_modified_ns=456, "
+        "target_project_uid='9')\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed condition_types_collection:database@None,employees_collection:database@None,job_statuses_collection:database@None,pay_classes_collection:database@None,project:9@None,project_bids:9@None child=False editors=False type=project_import id_ok=True hash_ok=True\n"
-        "value {'project_uids': {'target': '9'}, 'bid_uids': {'b': '10'}, 'page_uids': {'p': '20'}, 'condition_uids': {'c': '30'}, 'layer_uids': {'l': '40'}, 'area_uids': {'r': '50'}, 'takeoff_uids': {'t': '60'}, 'annotation_uids': {'a': '70'}}\n"
-        "created=('10', '20', '30', '40', '50', '60', '70') maps=(('projects', (('target', '9'),)), ('bids', (('b', '10'),)), ('pages', (('p', '20'),)), ('conditions', (('c', '30'),)), ('layers', (('l', '40'),)), ('areas', (('r', '50'),)), ('takeoffs', (('t', '60'),)), ('annotations', (('a', '70'),)))\n"
-        "updated project_bids:9@None,condition_types_collection:database@None,job_statuses_collection:database@None,employees_collection:database@None,pay_classes_collection:database@None deleted \n"
-        "pages=('20',) conditions=('30',) families=('hierarchy', 'conditions', 'areas', 'pages', 'layers', 'takeoffs', 'annotations', 'cover_sheet', 'master_data')\n"
+        "executed condition_types_collection:database@None,employees_collection"
+        ":database@None,job_statuses_collection:database@None,pay_classes_colle"
+        "ction:database@None,project:9@None,project_bids:9@None child=False "
+        "editors=False type=project_import id_ok=True hash_ok=True\n"
+        "value {'project_uids': {'target': '9'}, 'bid_uids': {'b': '10'}, "
+        "'page_uids': {'p': '20'}, 'condition_uids': {'c': '30'}, "
+        "'layer_uids': {'l': '40'}, 'area_uids': {'r': '50'}, 'takeoff_uids': "
+        "{'t': '60'}, 'annotation_uids': {'a': '70'}}\n"
+        "created=('10', '20', '30', '40', '50', '60', '70') maps=(('projects', "
+        "(('target', '9'),)), ('bids', (('b', '10'),)), ('pages', (('p', "
+        "'20'),)), ('conditions', (('c', '30'),)), ('layers', (('l', '40'),)), "
+        "('areas', (('r', '50'),)), ('takeoffs', (('t', '60'),)), "
+        "('annotations', (('a', '70'),)))\n"
+        "updated project_bids:9@None,condition_types_collection:database@None,j"
+        "ob_statuses_collection:database@None,employees_collection:database@Non"
+        "e,pay_classes_collection:database@None deleted \n"
+        "pages=('20',) conditions=('30',) families=('hierarchy', 'conditions', "
+        "'areas', 'pages', 'layers', 'takeoffs', 'annotations', 'cover_sheet', "
+        "'master_data')\n"
     ),
     "queue_project_import orphan": (
         "request project_import surface=project-import bid=None page=''\n"
-        "resources condition_types_collection:database@None,employees_collection:database@None,job_statuses_collection:database@None,pay_classes_collection:database@None,project_bids:orphan@None\n"
+        "resources condition_types_collection:database@None,employees_collectio"
+        "n:database@None,job_statuses_collection:database@None,pay_classes_coll"
+        "ection:database@None,project_bids:orphan@None\n"
         "dependencies \n"
-        "payload ProjectImportPayload(source_path='C:/imports/project.ost', source_kind='ost', source_size=123, source_modified_ns=456, target_project_uid=None)\n"
+        "payload ProjectImportPayload(source_path='C:/imports/project.ost', "
+        "source_kind='ost', source_size=123, source_modified_ns=456, "
+        "target_project_uid=None)\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed condition_types_collection:database@None,employees_collection:database@None,job_statuses_collection:database@None,pay_classes_collection:database@None,project_bids:orphan@None child=False editors=False type=project_import id_ok=True hash_ok=True\n"
-        "value {'project_uids': {'target': '9'}, 'bid_uids': {'b': '10'}, 'page_uids': {'p': '20'}, 'condition_uids': {'c': '30'}, 'layer_uids': {'l': '40'}, 'area_uids': {'r': '50'}, 'takeoff_uids': {'t': '60'}, 'annotation_uids': {'a': '70'}}\n"
-        "created=('10', '20', '30', '40', '50', '60', '70') maps=(('projects', (('target', '9'),)), ('bids', (('b', '10'),)), ('pages', (('p', '20'),)), ('conditions', (('c', '30'),)), ('layers', (('l', '40'),)), ('areas', (('r', '50'),)), ('takeoffs', (('t', '60'),)), ('annotations', (('a', '70'),)))\n"
-        "updated project_bids:orphan@None,condition_types_collection:database@None,job_statuses_collection:database@None,employees_collection:database@None,pay_classes_collection:database@None deleted \n"
-        "pages=('20',) conditions=('30',) families=('hierarchy', 'conditions', 'areas', 'pages', 'layers', 'takeoffs', 'annotations', 'cover_sheet', 'master_data')\n"
+        "executed condition_types_collection:database@None,employees_collection"
+        ":database@None,job_statuses_collection:database@None,pay_classes_colle"
+        "ction:database@None,project_bids:orphan@None child=False "
+        "editors=False type=project_import id_ok=True hash_ok=True\n"
+        "value {'project_uids': {'target': '9'}, 'bid_uids': {'b': '10'}, "
+        "'page_uids': {'p': '20'}, 'condition_uids': {'c': '30'}, "
+        "'layer_uids': {'l': '40'}, 'area_uids': {'r': '50'}, 'takeoff_uids': "
+        "{'t': '60'}, 'annotation_uids': {'a': '70'}}\n"
+        "created=('10', '20', '30', '40', '50', '60', '70') maps=(('projects', "
+        "(('target', '9'),)), ('bids', (('b', '10'),)), ('pages', (('p', "
+        "'20'),)), ('conditions', (('c', '30'),)), ('layers', (('l', '40'),)), "
+        "('areas', (('r', '50'),)), ('takeoffs', (('t', '60'),)), "
+        "('annotations', (('a', '70'),)))\n"
+        "updated project_bids:orphan@None,condition_types_collection:database@N"
+        "one,job_statuses_collection:database@None,employees_collection:databas"
+        "e@None,pay_classes_collection:database@None deleted \n"
+        "pages=('20',) conditions=('30',) families=('hierarchy', 'conditions', "
+        "'areas', 'pages', 'layers', 'takeoffs', 'annotations', 'cover_sheet', "
+        "'master_data')\n"
     ),
 }
 _PLAN_LOCAL_EXPECTED = {
@@ -7356,7 +7681,10 @@ _PLAN_LOCAL_EXPECTED = {
         "pages=('20', '21') conditions=() families=('takeoffs', 'annotations')\n"
         "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect'), ('a2', 'line')])\n"
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30', '31'])\n"
-        "request annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7 child=False editors=False type=plan_items_delete\n"
+        "request annotation:line/a2@7,annotation:rect/a1@7,annotations_collecti"
+        "on:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,ta"
+        "keoffs_collection:7@7 child=False editors=False "
+        "type=plan_items_delete\n"
         "value True\n"
         "record annotation:line/a2@7 delete\n"
         "record annotation:rect/a1@7 delete\n"
@@ -7399,7 +7727,9 @@ _PLAN_LOCAL_EXPECTED = {
         "call save_takeoff_positions.execute('C:/jobs/test.mdb', [('30', [1.0, 2.0]), ('31', [3.5, 4.0])])\n"
         "call save_takeoff_rotations.execute('C:/jobs/test.mdb', [('30', 90.0), ('32', 45.5)])\n"
         "call save_annotation_positions.execute('C:/jobs/test.mdb', [('a1', 'rect', [1.0, 2.0, 3.0, 4.0])])\n"
-        "request annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 child=False editors=False type=plan_geometry\n"
+        "request annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeof"
+        "f:30@7,takeoff:31@7,takeoff:32@7 child=False editors=False "
+        "type=plan_geometry\n"
         "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (('a1', 'rect'),), ())\n"
         "value True\n"
         "record annotation:rect/a1@7 update fields=['position']\n"
@@ -7530,16 +7860,38 @@ _PLAN_LOCAL_EXPECTED = {
         "record annotation:rect/a1@7 update fields=['style']\n"
     ),
     "paste_local same bid": (
-        "result outcome=committed created=('p-new', 'h-new', 'named-new', 'rect-new') message='' commit_attempted=True\n"
-        "created=('p-new', 'h-new', 'named-new', 'rect-new') maps=(('takeoffs', (('hole', 'h-new'), ('parent', 'p-new'))), ('annotations', (('namedview/shared', 'named-new'), ('rect/shared', 'rect-new'))), ('conditions', ()))\n"
+        "result outcome=committed created=('p-new', 'h-new', 'named-new', "
+        "'rect-new') message='' commit_attempted=True\n"
+        "created=('p-new', 'h-new', 'named-new', 'rect-new') "
+        "maps=(('takeoffs', (('hole', 'h-new'), ('parent', 'p-new'))), "
+        "('annotations', (('namedview/shared', 'named-new'), ('rect/shared', "
+        "'rect-new'))), ('conditions', ()))\n"
         "updated  deleted \n"
         "pages=('p1',) conditions=() families=('takeoffs', 'annotations')\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0], parent_uid='p-new', curve=-1, rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)])\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnotationSpec(page_uid='p1', annotation_type='rect', position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "request annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_collection:7@7 child=False editors=False type=plan_items_paste\n"
-        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condition_uids': {}}\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
+        "[InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', "
+        "position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, "
+        "rotation=0.0, is_negative=False, raw_extras={}, "
+        "source_bid_uid=None)])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
+        "[InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', "
+        "position=[2.0, 2.0, 4.0, 2.0], parent_uid='p-new', curve=-1, "
+        "rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
+        "[InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', "
+        "position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, "
+        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
+        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
+        "[InsertAnnotationSpec(page_uid='p1', annotation_type='rect', "
+        "position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, "
+        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
+        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
+        "request annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_c"
+        "ollection:7@7 child=False editors=False type=plan_items_paste\n"
+        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
+        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
+        "'rect-new'}, 'condition_uids': {}}\n"
         "record annotation:namedview/named-new@7 create\n"
         "record annotation:rect/rect-new@7 create\n"
         "record annotations_collection:7@7 update\n"
@@ -7550,17 +7902,40 @@ _PLAN_LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "paste_local cross bid": (
-        "result outcome=committed created=('p-new', 'h-new', 'named-new', 'rect-new') message='' commit_attempted=True\n"
-        "created=('p-new', 'h-new', 'named-new', 'rect-new') maps=(('takeoffs', (('hole', 'h-new'), ('parent', 'p-new'))), ('annotations', (('namedview/shared', 'named-new'), ('rect/shared', 'rect-new'))), ('conditions', (('c1', 'c9'),)))\n"
+        "result outcome=committed created=('p-new', 'h-new', 'named-new', "
+        "'rect-new') message='' commit_attempted=True\n"
+        "created=('p-new', 'h-new', 'named-new', 'rect-new') "
+        "maps=(('takeoffs', (('hole', 'h-new'), ('parent', 'p-new'))), "
+        "('annotations', (('namedview/shared', 'named-new'), ('rect/shared', "
+        "'rect-new'))), ('conditions', (('c1', 'c9'),)))\n"
         "updated  deleted \n"
         "pages=('p1',) conditions=('c9',) families=('takeoffs', 'annotations')\n"
         "call duplicate_conditions.execute_to_bid('C:/jobs/test.mdb', '6', '7', ['c1'])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSpec(condition_uid='c9', page_uid='p1', area_uid='0', position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSpec(condition_uid='c9', page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0], parent_uid='p-new', curve=-1, rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)])\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnotationSpec(page_uid='p1', annotation_type='rect', position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "request annotations_collection:7@7,conditions_collection:7@7,page:p1@7,takeoffs_collection:7@7 child=False editors=False type=plan_items_paste\n"
-        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condition_uids': {'c1': 'c9'}}\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
+        "[InsertTakeoffSpec(condition_uid='c9', page_uid='p1', area_uid='0', "
+        "position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, "
+        "rotation=0.0, is_negative=False, raw_extras={}, "
+        "source_bid_uid=None)])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
+        "[InsertTakeoffSpec(condition_uid='c9', page_uid='p1', area_uid='0', "
+        "position=[2.0, 2.0, 4.0, 2.0], parent_uid='p-new', curve=-1, "
+        "rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
+        "[InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', "
+        "position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, "
+        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
+        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
+        "[InsertAnnotationSpec(page_uid='p1', annotation_type='rect', "
+        "position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, "
+        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
+        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
+        "request annotations_collection:7@7,conditions_collection:7@7,page:p1@7"
+        ",takeoffs_collection:7@7 child=False editors=False "
+        "type=plan_items_paste\n"
+        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
+        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
+        "'rect-new'}, 'condition_uids': {'c1': 'c9'}}\n"
         "record annotation:namedview/named-new@7 create\n"
         "record annotation:rect/rect-new@7 create\n"
         "record annotations_collection:7@7 update\n"
@@ -7578,11 +7953,24 @@ _PLAN_QUEUE_EXPECTED = {
         "request takeoff_placement surface=main-plan bid=7 page='20'\n"
         "resources takeoffs_collection:7@7\n"
         "dependencies area:5@7,condition:10@7,condition:11@7,page:20@7,page:21@7,takeoff:30@7\n"
-        "payload (InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None))\n"
+        "payload (InsertTakeoffSpec(condition_uid='10', page_uid='20', "
+        "area_uid='5', position=[1.0, 2.0], parent_uid='30', curve=-1, "
+        "rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None), "
+        "InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', "
+        "position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, "
+        "is_negative=False, raw_extras={}, source_bid_uid=None))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed area:5@7,condition:10@7,condition:11@7,page:20@7,page:21@7,takeoff:30@7,takeoffs_collection:7@7 child=False editors=False type=takeoff_placement id_ok=True hash_ok=True\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
+        "executed area:5@7,condition:10@7,condition:11@7,page:20@7,page:21@7,ta"
+        "keoff:30@7,takeoffs_collection:7@7 child=False editors=False "
+        "type=takeoff_placement id_ok=True hash_ok=True\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
+        "[InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', "
+        "position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, "
+        "is_negative=False, raw_extras={}, source_bid_uid=None), "
+        "InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', "
+        "position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, "
+        "is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
         "value ['101', '102']\n"
         "record takeoff:101@7 create\n"
         "record takeoff:102@7 create\n"
@@ -7598,7 +7986,10 @@ _PLAN_QUEUE_EXPECTED = {
         "payload PlanItemsDeletePayload(takeoff_uids=('30', '31'), annotations=(('a1', 'rect'), ('a2', 'line')))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7 child=False editors=False type=plan_items_delete id_ok=True hash_ok=True\n"
+        "executed annotation:line/a2@7,annotation:rect/a1@7,annotations_collect"
+        "ion:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,t"
+        "akeoffs_collection:7@7 child=False editors=False "
+        "type=plan_items_delete id_ok=True hash_ok=True\n"
         "verify ('C:/jobs/test.mdb', '7', ('30', '31'), (('a1', 'rect'), ('a2', 'line')), ())\n"
         "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect'), ('a2', 'line')])\n"
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30', '31'])\n"
@@ -7620,7 +8011,8 @@ _PLAN_QUEUE_EXPECTED = {
         "payload PlanItemsDeletePayload(takeoff_uids=('30',), annotations=())\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed page:20@7,takeoff:30@7,takeoffs_collection:7@7 child=False editors=False type=plan_items_delete id_ok=True hash_ok=True\n"
+        "executed page:20@7,takeoff:30@7,takeoffs_collection:7@7 child=False "
+        "editors=False type=plan_items_delete id_ok=True hash_ok=True\n"
         "verify ('C:/jobs/test.mdb', '7', ('30',), (), ())\n"
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30'])\n"
         "value True\n"
@@ -7637,7 +8029,8 @@ _PLAN_QUEUE_EXPECTED = {
         "payload PlanItemsDeletePayload(takeoff_uids=(), annotations=(('a1', 'rect'),))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed annotation:rect/a1@7,annotations_collection:7@7 child=False editors=False type=plan_items_delete id_ok=True hash_ok=True\n"
+        "executed annotation:rect/a1@7,annotations_collection:7@7 child=False "
+        "editors=False type=plan_items_delete id_ok=True hash_ok=True\n"
         "verify ('C:/jobs/test.mdb', '7', (), (('a1', 'rect'),), ())\n"
         "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect')])\n"
         "value True\n"
@@ -7651,10 +8044,14 @@ _PLAN_QUEUE_EXPECTED = {
         "request plan_geometry surface=main-plan bid=7 page=''\n"
         "resources annotation:rect/a1@7,takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
         "dependencies condition:10@7,page:20@7,page:21@7\n"
-        "payload PlanGeometryPayload(takeoff_positions=(('30', (1.0, 2.0)), ('31', (3.5, 4.0))), takeoff_rotations=(('30', 90.0), ('32', 45.5)), annotation_positions=(('a1', 'rect', (1.0, 2.0, 3.0, 4.0)),))\n"
+        "payload PlanGeometryPayload(takeoff_positions=(('30', (1.0, 2.0)), "
+        "('31', (3.5, 4.0))), takeoff_rotations=(('30', 90.0), ('32', 45.5)), "
+        "annotation_positions=(('a1', 'rect', (1.0, 2.0, 3.0, 4.0)),))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 child=False editors=False type=plan_geometry id_ok=True hash_ok=True\n"
+        "executed annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeo"
+        "ff:30@7,takeoff:31@7,takeoff:32@7 child=False editors=False "
+        "type=plan_geometry id_ok=True hash_ok=True\n"
         "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (('a1', 'rect'),), ())\n"
         "call save_takeoff_positions.execute('C:/jobs/test.mdb', [('30', [1.0, 2.0]), ('31', [3.5, 4.0])])\n"
         "call save_takeoff_rotations.execute('C:/jobs/test.mdb', [('30', 90.0), ('32', 45.5)])\n"
@@ -7672,7 +8069,8 @@ _PLAN_QUEUE_EXPECTED = {
         "request plan_geometry surface=main-plan bid=7 page='21'\n"
         "resources takeoff:32@7\n"
         "dependencies page:21@7\n"
-        "payload PlanGeometryPayload(takeoff_positions=(), takeoff_rotations=(('32', 45.0),), annotation_positions=())\n"
+        "payload PlanGeometryPayload(takeoff_positions=(), "
+        "takeoff_rotations=(('32', 45.0),), annotation_positions=())\n"
         "lease=False\n"
         "outcome committed\n"
         "executed page:21@7,takeoff:32@7 child=False editors=False type=plan_geometry id_ok=True hash_ok=True\n"
@@ -7688,7 +8086,9 @@ _PLAN_QUEUE_EXPECTED = {
         "request plan_geometry surface=main-plan bid=7 page=''\n"
         "resources annotation:line/a1@7\n"
         "dependencies \n"
-        "payload PlanGeometryPayload(takeoff_positions=(), takeoff_rotations=(), annotation_positions=(('a1', 'line', (1.0, 2.0)),))\n"
+        "payload PlanGeometryPayload(takeoff_positions=(), "
+        "takeoff_rotations=(), annotation_positions=(('a1', 'line', (1.0, "
+        "2.0)),))\n"
         "lease=False\n"
         "outcome committed\n"
         "executed annotation:line/a1@7 child=False editors=False type=plan_geometry id_ok=True hash_ok=True\n"
@@ -7704,10 +8104,16 @@ _PLAN_QUEUE_EXPECTED = {
         "request takeoff_properties surface=main-plan bid=7 page='20'\n"
         "resources takeoff:30@7\n"
         "dependencies page:20@7,takeoff:30@7,takeoff:31@7\n"
-        "payload PlanPropertyPayload(property_kind='takeoff_text', updates_json='[[\"30\",{\"Text\":\"T\"}]]', takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', condition_uid='10', area_uid='5', parent_uid='0'), PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', area_uid='0', parent_uid='30')))\n"
+        "payload PlanPropertyPayload(property_kind='takeoff_text', "
+        'updates_json=\'[["30",{"Text":"T"}]]\', '
+        "takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', "
+        "condition_uid='10', area_uid='5', parent_uid='0'), "
+        "PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', "
+        "area_uid='0', parent_uid='30')))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed page:20@7,takeoff:30@7,takeoff:31@7 child=False editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
+        "executed page:20@7,takeoff:30@7,takeoff:31@7 child=False "
+        "editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
         "baseline page:20@7,takeoff:30@7,takeoff:31@7\n"
         "verify ('C:/jobs/test.mdb', '7', ('30', '31'), (), ('30', '31'))\n"
         "call save_takeoff_text_properties.execute('C:/jobs/test.mdb', [('30', {'Text': 'T'})])\n"
@@ -7721,10 +8127,18 @@ _PLAN_QUEUE_EXPECTED = {
         "request takeoff_properties surface=main-plan bid=7 page=''\n"
         "resources takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
         "dependencies condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
-        "payload PlanPropertyPayload(property_kind='takeoff_area', updates_json='[[\"30\",\"5\"],[\"32\",\"0\"],[\"31\",\"5\"]]', takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', condition_uid='10', area_uid='5', parent_uid='0'), PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', area_uid='0', parent_uid='30'), PlanTakeoffOwnership(uid='32', page_uid='21', condition_uid='11', area_uid='0', parent_uid='0')))\n"
+        "payload PlanPropertyPayload(property_kind='takeoff_area', "
+        'updates_json=\'[["30","5"],["32","0"],["31","5"]]\', '
+        "takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', "
+        "condition_uid='10', area_uid='5', parent_uid='0'), "
+        "PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', "
+        "area_uid='0', parent_uid='30'), PlanTakeoffOwnership(uid='32', "
+        "page_uid='21', condition_uid='11', area_uid='0', parent_uid='0')))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 child=False editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
+        "executed condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 "
+        "child=False editors=False type=takeoff_properties id_ok=True "
+        "hash_ok=True\n"
         "baseline condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
         "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (), ('30', '31', '32'))\n"
         "call save_takeoffs_area.execute('C:/jobs/test.mdb', ['30', '31'], '5')\n"
@@ -7741,10 +8155,17 @@ _PLAN_QUEUE_EXPECTED = {
         "request takeoff_properties surface=main-plan bid=7 page=''\n"
         "resources takeoff:30@7,takeoff:32@7\n"
         "dependencies takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
-        "payload PlanPropertyPayload(property_kind='takeoff_condition', updates_json='[[\"30\",\"10\"],[\"32\",\"10\"]]', takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', condition_uid='10', area_uid='5', parent_uid='0'), PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', area_uid='0', parent_uid='30'), PlanTakeoffOwnership(uid='32', page_uid='21', condition_uid='11', area_uid='0', parent_uid='0')))\n"
+        "payload PlanPropertyPayload(property_kind='takeoff_condition', "
+        'updates_json=\'[["30","10"],["32","10"]]\', '
+        "takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', "
+        "condition_uid='10', area_uid='5', parent_uid='0'), "
+        "PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', "
+        "area_uid='0', parent_uid='30'), PlanTakeoffOwnership(uid='32', "
+        "page_uid='21', condition_uid='11', area_uid='0', parent_uid='0')))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed takeoff:30@7,takeoff:31@7,takeoff:32@7 child=False editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
+        "executed takeoff:30@7,takeoff:31@7,takeoff:32@7 child=False "
+        "editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
         "baseline takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
         "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (), ('30', '31', '32'))\n"
         "call save_takeoffs_condition.execute('C:/jobs/test.mdb', ['30', '32'], '10')\n"
@@ -7759,10 +8180,17 @@ _PLAN_QUEUE_EXPECTED = {
         "request takeoff_properties surface=main-plan bid=7 page=''\n"
         "resources takeoff:30@7,takeoff:32@7\n"
         "dependencies takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
-        "payload PlanPropertyPayload(property_kind='takeoff_negative', updates_json='[[\"30\",true],[\"32\",false]]', takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', condition_uid='10', area_uid='5', parent_uid='0'), PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', area_uid='0', parent_uid='30'), PlanTakeoffOwnership(uid='32', page_uid='21', condition_uid='11', area_uid='0', parent_uid='0')))\n"
+        "payload PlanPropertyPayload(property_kind='takeoff_negative', "
+        'updates_json=\'[["30",true],["32",false]]\', '
+        "takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', "
+        "condition_uid='10', area_uid='5', parent_uid='0'), "
+        "PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', "
+        "area_uid='0', parent_uid='30'), PlanTakeoffOwnership(uid='32', "
+        "page_uid='21', condition_uid='11', area_uid='0', parent_uid='0')))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed takeoff:30@7,takeoff:31@7,takeoff:32@7 child=False editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
+        "executed takeoff:30@7,takeoff:31@7,takeoff:32@7 child=False "
+        "editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
         "baseline takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
         "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (), ('30', '31', '32'))\n"
         "call set_takeoffs_negative.execute('C:/jobs/test.mdb', ['30'], True)\n"
@@ -7778,10 +8206,16 @@ _PLAN_QUEUE_EXPECTED = {
         "request takeoff_properties surface=main-plan bid=7 page=''\n"
         "resources takeoff:30@7\n"
         "dependencies page:20@7,page:21@7,takeoff:30@7,takeoff:31@7\n"
-        "payload PlanPropertyPayload(property_kind='takeoff_curve', updates_json='[[\"30\",[1,2],3]]', takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', condition_uid='10', area_uid='5', parent_uid='0'), PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', area_uid='0', parent_uid='30')))\n"
+        "payload PlanPropertyPayload(property_kind='takeoff_curve', "
+        "updates_json='[[\"30\",[1,2],3]]', "
+        "takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', "
+        "condition_uid='10', area_uid='5', parent_uid='0'), "
+        "PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', "
+        "area_uid='0', parent_uid='30')))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed page:20@7,page:21@7,takeoff:30@7,takeoff:31@7 child=False editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
+        "executed page:20@7,page:21@7,takeoff:30@7,takeoff:31@7 child=False "
+        "editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
         "baseline page:20@7,page:21@7,takeoff:30@7,takeoff:31@7\n"
         "verify ('C:/jobs/test.mdb', '7', ('30', '31'), (), ('30', '31'))\n"
         "call set_takeoff_curve.execute('C:/jobs/test.mdb', '30', [1.0, 2.0], 3)\n"
@@ -7795,7 +8229,8 @@ _PLAN_QUEUE_EXPECTED = {
         "request annotation_update surface=main-plan bid=7 page=''\n"
         "resources annotation:rect/a1@7\n"
         "dependencies \n"
-        'payload PlanPropertyPayload(property_kind=\'annotation_text\', updates_json=\'[["a1","rect",{"Text":"T"}]]\', takeoff_ownership=())\n'
+        "payload PlanPropertyPayload(property_kind='annotation_text', "
+        'updates_json=\'[["a1","rect",{"Text":"T"}]]\', takeoff_ownership=())\n'
         "lease=False\n"
         "outcome committed\n"
         "executed annotation:rect/a1@7 child=False editors=False type=annotation_update id_ok=True hash_ok=True\n"
@@ -7812,7 +8247,9 @@ _PLAN_QUEUE_EXPECTED = {
         "request annotation_update surface=main-plan bid=7 page=''\n"
         "resources annotation:rect/a1@7\n"
         "dependencies \n"
-        'payload PlanPropertyPayload(property_kind=\'annotation_style\', updates_json=\'[["a1","rect",{"color":"#112233"}]]\', takeoff_ownership=())\n'
+        "payload PlanPropertyPayload(property_kind='annotation_style', "
+        'updates_json=\'[["a1","rect",{"color":"#112233"}]]\', '
+        "takeoff_ownership=())\n"
         "lease=False\n"
         "outcome committed\n"
         "executed annotation:rect/a1@7 child=False editors=False type=annotation_update id_ok=True hash_ok=True\n"
@@ -7829,22 +8266,59 @@ _PLAN_QUEUE_EXPECTED = {
         "request plan_items_paste surface=main-plan bid=7 page='p1'\n"
         "resources annotations_collection:7@7,takeoffs_collection:7@7\n"
         "dependencies condition:c1@7,page:p1@7\n"
-        "payload PlanItemsPastePayload(source_bid_uid='7', destination_bid_uid='7', takeoff_source_uids=('parent', 'hole'), takeoff_specs=(InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0], parent_uid='parent', curve=-1, rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)), annotation_source_uids=('namedview/shared', 'rect/shared'), annotation_specs=(InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid=''), InsertAnnotationSpec(page_uid='p1', annotation_type='rect', position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, properties={}, layer_uid='')), takeoff_external_parent_sources=())\n"
+        "payload PlanItemsPastePayload(source_bid_uid='7', "
+        "destination_bid_uid='7', takeoff_source_uids=('parent', 'hole'), "
+        "takeoff_specs=(InsertTakeoffSpec(condition_uid='c1', page_uid='p1', "
+        "area_uid='0', position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', "
+        "curve=-1, rotation=0.0, is_negative=False, raw_extras={}, "
+        "source_bid_uid=None), InsertTakeoffSpec(condition_uid='c1', "
+        "page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0], "
+        "parent_uid='parent', curve=-1, rotation=0.0, is_negative=True, "
+        "raw_extras={}, source_bid_uid=None)), "
+        "annotation_source_uids=('namedview/shared', 'rect/shared'), "
+        "annotation_specs=(InsertAnnotationSpec(page_uid='p1', "
+        "annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], "
+        "color='#000000', width=1.0, properties={}, layer_uid=''), "
+        "InsertAnnotationSpec(page_uid='p1', annotation_type='rect', "
+        "position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, "
+        "properties={}, layer_uid='')), takeoff_external_parent_sources=())\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_collection:7@7 child=False editors=False type=plan_items_paste id_ok=True hash_ok=True\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0], parent_uid='p-new', curve=-1, rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)])\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnotationSpec(page_uid='p1', annotation_type='rect', position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condition_uids': {}}\n"
+        "executed annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_"
+        "collection:7@7 child=False editors=False type=plan_items_paste "
+        "id_ok=True hash_ok=True\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
+        "[InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', "
+        "position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, "
+        "rotation=0.0, is_negative=False, raw_extras={}, "
+        "source_bid_uid=None)])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
+        "[InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', "
+        "position=[2.0, 2.0, 4.0, 2.0], parent_uid='p-new', curve=-1, "
+        "rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
+        "[InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', "
+        "position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, "
+        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
+        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
+        "[InsertAnnotationSpec(page_uid='p1', annotation_type='rect', "
+        "position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, "
+        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
+        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
+        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
+        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
+        "'rect-new'}, 'condition_uids': {}}\n"
         "record annotation:namedview/named-new@7 create\n"
         "record annotation:rect/rect-new@7 create\n"
         "record annotations_collection:7@7 update\n"
         "record takeoff:h-new@7 create\n"
         "record takeoff:p-new@7 create\n"
         "record takeoffs_collection:7@7 update\n"
-        "created=('p-new', 'h-new', 'named-new', 'rect-new') maps=(('takeoffs', (('hole', 'h-new'), ('parent', 'p-new'))), ('annotations', (('namedview/shared', 'named-new'), ('rect/shared', 'rect-new'))), ('conditions', ()))\n"
+        "created=('p-new', 'h-new', 'named-new', 'rect-new') "
+        "maps=(('takeoffs', (('hole', 'h-new'), ('parent', 'p-new'))), "
+        "('annotations', (('namedview/shared', 'named-new'), ('rect/shared', "
+        "'rect-new'))), ('conditions', ()))\n"
         "updated  deleted \n"
         "pages=('p1',) conditions=() families=('takeoffs', 'annotations')\n"
     ),
@@ -7852,16 +8326,50 @@ _PLAN_QUEUE_EXPECTED = {
         "request plan_items_paste surface=paste-dialog bid=7 page='p1'\n"
         "resources annotations_collection:7@7,conditions_collection:7@7,takeoffs_collection:7@7\n"
         "dependencies condition:10@7,page:p1@7\n"
-        "payload PlanItemsPastePayload(source_bid_uid='6', destination_bid_uid='7', takeoff_source_uids=('parent', 'hole'), takeoff_specs=(InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0], parent_uid='parent', curve=-1, rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)), annotation_source_uids=('namedview/shared', 'rect/shared'), annotation_specs=(InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid=''), InsertAnnotationSpec(page_uid='p1', annotation_type='rect', position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, properties={}, layer_uid='')), takeoff_external_parent_sources=())\n"
+        "payload PlanItemsPastePayload(source_bid_uid='6', "
+        "destination_bid_uid='7', takeoff_source_uids=('parent', 'hole'), "
+        "takeoff_specs=(InsertTakeoffSpec(condition_uid='c1', page_uid='p1', "
+        "area_uid='0', position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', "
+        "curve=-1, rotation=0.0, is_negative=False, raw_extras={}, "
+        "source_bid_uid=None), InsertTakeoffSpec(condition_uid='c1', "
+        "page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0], "
+        "parent_uid='parent', curve=-1, rotation=0.0, is_negative=True, "
+        "raw_extras={}, source_bid_uid=None)), "
+        "annotation_source_uids=('namedview/shared', 'rect/shared'), "
+        "annotation_specs=(InsertAnnotationSpec(page_uid='p1', "
+        "annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], "
+        "color='#000000', width=1.0, properties={}, layer_uid=''), "
+        "InsertAnnotationSpec(page_uid='p1', annotation_type='rect', "
+        "position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, "
+        "properties={}, layer_uid='')), takeoff_external_parent_sources=())\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed annotations_collection:7@7,condition:10@7,conditions_collection:7@7,page:p1@7,takeoffs_collection:7@7 child=False editors=False type=plan_items_paste id_ok=True hash_ok=True\n"
+        "executed annotations_collection:7@7,condition:10@7,conditions_collecti"
+        "on:7@7,page:p1@7,takeoffs_collection:7@7 child=False editors=False "
+        "type=plan_items_paste id_ok=True hash_ok=True\n"
         "call duplicate_conditions.execute_to_bid('C:/jobs/test.mdb', '6', '7', ['c1'])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSpec(condition_uid='c9', page_uid='p1', area_uid='0', position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSpec(condition_uid='c9', page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0], parent_uid='p-new', curve=-1, rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)])\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnotationSpec(page_uid='p1', annotation_type='rect', position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condition_uids': {'c1': 'c9'}}\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
+        "[InsertTakeoffSpec(condition_uid='c9', page_uid='p1', area_uid='0', "
+        "position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, "
+        "rotation=0.0, is_negative=False, raw_extras={}, "
+        "source_bid_uid=None)])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
+        "[InsertTakeoffSpec(condition_uid='c9', page_uid='p1', area_uid='0', "
+        "position=[2.0, 2.0, 4.0, 2.0], parent_uid='p-new', curve=-1, "
+        "rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
+        "[InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', "
+        "position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, "
+        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
+        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
+        "[InsertAnnotationSpec(page_uid='p1', annotation_type='rect', "
+        "position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, "
+        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
+        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
+        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
+        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
+        "'rect-new'}, 'condition_uids': {'c1': 'c9'}}\n"
         "record annotation:namedview/named-new@7 create\n"
         "record annotation:rect/rect-new@7 create\n"
         "record annotations_collection:7@7 update\n"
@@ -7870,7 +8378,10 @@ _PLAN_QUEUE_EXPECTED = {
         "record takeoff:h-new@7 create\n"
         "record takeoff:p-new@7 create\n"
         "record takeoffs_collection:7@7 update\n"
-        "created=('p-new', 'h-new', 'named-new', 'rect-new') maps=(('takeoffs', (('hole', 'h-new'), ('parent', 'p-new'))), ('annotations', (('namedview/shared', 'named-new'), ('rect/shared', 'rect-new'))), ('conditions', (('c1', 'c9'),)))\n"
+        "created=('p-new', 'h-new', 'named-new', 'rect-new') "
+        "maps=(('takeoffs', (('hole', 'h-new'), ('parent', 'p-new'))), "
+        "('annotations', (('namedview/shared', 'named-new'), ('rect/shared', "
+        "'rect-new'))), ('conditions', (('c1', 'c9'),)))\n"
         "updated  deleted \n"
         "pages=('p1',) conditions=('c9',) families=('takeoffs', 'annotations')\n"
     ),
@@ -7878,7 +8389,8 @@ _PLAN_QUEUE_EXPECTED = {
         "request page_settings surface=main-plan bid=7 page=''\n"
         "resources page:20@7,page:21@7\n"
         "dependencies \n"
-        'payload PageSettingsPayload(setting_kind=\'scale\', updates_json=\'[["20",1,96.5],["21",1,96.5],["20",1,96.5]]\')\n'
+        "payload PageSettingsPayload(setting_kind='scale', "
+        'updates_json=\'[["20",1,96.5],["21",1,96.5],["20",1,96.5]]\')\n'
         "lease=False\n"
         "outcome committed\n"
         "executed page:20@7,page:21@7 child=False editors=False type=page_settings id_ok=True hash_ok=True\n"
@@ -7941,7 +8453,8 @@ _PLAN_QUEUE_EXPECTED = {
         "request page_settings surface=main-plan bid=7 page='20'\n"
         "resources page:20@7\n"
         "dependencies \n"
-        "payload PageSettingsPayload(setting_kind='overlay_placement', updates_json='[[\"20\",[1,2,3,4],0.25,true,0.01]]')\n"
+        "payload PageSettingsPayload(setting_kind='overlay_placement', "
+        "updates_json='[[\"20\",[1,2,3,4],0.25,true,0.01]]')\n"
         "lease=False\n"
         "outcome committed\n"
         "executed page:20@7 child=False editors=False type=page_settings id_ok=True hash_ok=True\n"
@@ -7986,7 +8499,8 @@ _PLAN_QUEUE_EXPECTED = {
         "request page_settings surface=main-plan bid=7 page=''\n"
         "resources page:20@7,page:21@7\n"
         "dependencies \n"
-        "payload PageSettingsPayload(setting_kind='image_adjustments', updates_json='[[\"20\",90,1,0,1,0],[\"21\",90,1,0,1,0]]')\n"
+        "payload PageSettingsPayload(setting_kind='image_adjustments', "
+        'updates_json=\'[["20",90,1,0,1,0],["21",90,1,0,1,0]]\')\n'
         "lease=False\n"
         "outcome committed\n"
         "executed page:20@7,page:21@7 child=False editors=False type=page_settings id_ok=True hash_ok=True\n"
@@ -8056,11 +8570,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_bids|locked": (
         "True | "
-        "calls=1 requests=['bid:7@7,bid:8@8'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['bid:7@7,bid:8@8'] records=2 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_bids|conflict": (
         "False | "
-        "calls=0 requests=['bid:7@7,bid:8@8'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['bid:7@7,bid:8@8'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "delete_bids|unknown": (
         "False | "
@@ -8072,11 +8588,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_bids|other_database": (
         "True | "
-        "calls=1 requests=['bid:7@7,bid:8@8'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['bid:7@7,bid:8@8'] records=2 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_bids|equivalent_path": (
         "True | "
-        "calls=1 requests=['bid:7@7,bid:8@8'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['bid:7@7,bid:8@8'] records=2 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_bids without refresh|failure": (
         "False | "
@@ -8091,7 +8609,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_bids without refresh|conflict": (
         "False | "
-        "calls=0 requests=['bid:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['bid:7@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "delete_bids without refresh|unknown": (
         "False | "
@@ -8133,66 +8652,90 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_projects|failure": (
         "False | "
-        "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,projects_collection:database@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
+        "rojects_collection:database@None'] records=0 values=[False] verify=0 "
+        "reloads=0 events=[]"
     ),
     "delete_projects|denied": (
         "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects|locked": (
         "True | "
-        "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,projects_collection:database@None'] records=5 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
+        "rojects_collection:database@None'] records=5 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_projects|conflict": (
         "False | "
-        "calls=0 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,projects_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
+        "rojects_collection:database@None'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "delete_projects|unknown": (
         "False | "
-        "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,projects_collection:database@None'] records=5 values=[None] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
+        "rojects_collection:database@None'] records=5 values=[None] verify=0 "
+        "reloads=0 events=[]"
     ),
     "delete_projects|reload_failed": (
         "False | "
-        "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,projects_collection:database@None'] records=5 values=[True] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
+        "rojects_collection:database@None'] records=5 values=[True] verify=0 "
+        "reloads=1 events=[]"
     ),
     "delete_projects|other_database": (
         "True | "
-        "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,projects_collection:database@None'] records=5 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
+        "rojects_collection:database@None'] records=5 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_projects|equivalent_path": (
         "True | "
-        "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,projects_collection:database@None'] records=5 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
+        "rojects_collection:database@None'] records=5 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_project_result|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['projects_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_project_result|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_project_result|locked": (
         "WriteReloadResult(value='9', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['projects_collection:database@None'] records=2 values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['projects_collection:database@None'] records=2 "
+        "values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_project_result|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['projects_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['projects_collection:database@None'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "create_project_result|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['projects_collection:database@None'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_project_result|reload_failed": (
-        "WriteReloadResult(value='9', write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='9', write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['projects_collection:database@None'] records=2 values=['9'] verify=0 reloads=1 events=[]"
     ),
     "create_project_result|other_database": (
         "WriteReloadResult(value='9', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['projects_collection:database@None'] records=2 values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['projects_collection:database@None'] records=2 "
+        "values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_project_result|equivalent_path": (
         "WriteReloadResult(value='9', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['projects_collection:database@None'] records=2 values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['projects_collection:database@None'] records=2 "
+        "values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "rename_project|failure": (
         "False | "
@@ -8203,11 +8746,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "rename_project|locked": (
         "True | "
-        "calls=1 requests=['project:3@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['project:3@None'] records=1 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "rename_project|conflict": (
         "False | "
-        "calls=0 requests=['project:3@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['project:3@None'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "rename_project|unknown": (
         "False | "
@@ -8219,15 +8764,18 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "rename_project|other_database": (
         "True | "
-        "calls=1 requests=['project:3@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['project:3@None'] records=1 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "rename_project|equivalent_path": (
         "True | "
-        "calls=1 requests=['project:3@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['project:3@None'] records=1 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "move_bids|failure": (
         "False | "
-        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
+        "None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "move_bids|denied": (
         "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
@@ -8237,23 +8785,31 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "move_bids|conflict": (
         "False | "
-        "calls=0 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
+        "None'] records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "move_bids|unknown": (
         "False | "
-        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None'] records=4 values=[None] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
+        "None'] records=4 values=[None] verify=0 reloads=0 events=[]"
     ),
     "move_bids|reload_failed": (
         "False | "
-        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None'] records=4 values=[True] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
+        "None'] records=4 values=[True] verify=0 reloads=1 events=[]"
     ),
     "move_bids|other_database": (
         "True | "
-        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None'] records=4 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
+        "None'] records=4 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "move_bids|equivalent_path": (
         "True | "
-        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None'] records=4 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
+        "None'] records=4 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "move_bids to orphan|failure": (
         "False | "
@@ -8267,7 +8823,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "move_bids to orphan|conflict": (
         "False | "
-        "calls=0 requests=['bid:7@7,project_bids:orphan@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['bid:7@7,project_bids:orphan@None'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "move_bids to orphan|unknown": (
         "False | "
@@ -8286,132 +8844,174 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['bid:7@7,project_bids:orphan@None'] records=2 values=[True] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid_result|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid_result|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid_result|locked": (
-        "WriteReloadResult(value='12', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='12', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7'] records=1 values=['12'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "duplicate_bid_result|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['bid:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['bid:7@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "duplicate_bid_result|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid_result|reload_failed": (
-        "WriteReloadResult(value='12', write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='12', write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7'] records=1 values=['12'] verify=0 reloads=1 events=[]"
     ),
     "duplicate_bid_result|other_database": (
-        "WriteReloadResult(value='12', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='12', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7'] records=1 values=['12'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "duplicate_bid_result|equivalent_path": (
-        "WriteReloadResult(value='12', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='12', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7'] records=1 values=['12'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "duplicate_bid_result without reload|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid_result without reload|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid_result without reload|locked": (
-        "WriteReloadResult(value='12', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='12', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7'] records=1 values=['12'] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid_result without reload|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['bid:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['bid:7@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "duplicate_bid_result without reload|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid_result without reload|reload_failed": (
-        "WriteReloadResult(value='12', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='12', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7'] records=1 values=['12'] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid_result without reload|other_database": (
-        "WriteReloadResult(value='12', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='12', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7'] records=1 values=['12'] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid_result without reload|equivalent_path": (
-        "WriteReloadResult(value='12', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='12', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7'] records=1 values=['12'] verify=0 reloads=0 events=[]"
     ),
     "create_bid_result|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project_bids:3@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_bid_result|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_bid_result|locked": (
-        "WriteReloadResult(value='13', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value='13', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_bid_result|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['project_bids:3@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['project_bids:3@None'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "create_bid_result|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project_bids:3@None'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_bid_result|reload_failed": (
-        "WriteReloadResult(value='13', write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='13', write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] verify=0 reloads=1 events=[]"
     ),
     "create_bid_result|other_database": (
-        "WriteReloadResult(value='13', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value='13', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_bid_result|equivalent_path": (
-        "WriteReloadResult(value='13', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value='13', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_bid_result orphan|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project_bids:orphan@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_bid_result orphan|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_bid_result orphan|locked": (
-        "WriteReloadResult(value='13', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['project_bids:orphan@None'] records=2 values=['13'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value='13', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['project_bids:orphan@None'] records=2 values=['13'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_bid_result orphan|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['project_bids:orphan@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['project_bids:orphan@None'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "create_bid_result orphan|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project_bids:orphan@None'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_bid_result orphan|reload_failed": (
-        "WriteReloadResult(value='13', write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='13', write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project_bids:orphan@None'] records=2 values=['13'] verify=0 reloads=1 events=[]"
     ),
     "create_bid_result orphan|other_database": (
-        "WriteReloadResult(value='13', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['project_bids:orphan@None'] records=2 values=['13'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value='13', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['project_bids:orphan@None'] records=2 values=['13'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_bid_result orphan|equivalent_path": (
-        "WriteReloadResult(value='13', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['project_bids:orphan@None'] records=2 values=['13'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value='13', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['project_bids:orphan@None'] records=2 values=['13'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_conditions|failure": (
         "False | "
@@ -8425,7 +9025,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_conditions|conflict": (
         "False | "
-        "calls=0 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['conditions_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "delete_conditions|unknown": (
         "False | "
@@ -8437,43 +9039,57 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_conditions|other_database": (
         "True | "
-        "calls=1 requests=['conditions_collection:7@7'] records=3 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:7@7'] records=3 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "delete_conditions|equivalent_path": (
         "True | "
-        "calls=1 requests=['conditions_collection:7@7'] records=3 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:7@7'] records=3 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "create_condition_folder_result|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_condition_folder_result|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_condition_folder_result|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_condition_folder_result|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['conditions_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "create_condition_folder_result|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_condition_folder_result|reload_failed": (
-        "WriteReloadResult(value='f9', write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='f9', write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=2 values=['f9'] verify=0 reloads=1 events=[]"
     ),
     "create_condition_folder_result|other_database": (
-        "WriteReloadResult(value='f9', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['conditions_collection:7@7'] records=2 values=['f9'] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value='f9', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['conditions_collection:7@7'] records=2 "
+        "values=['f9'] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "create_condition_folder_result|equivalent_path": (
-        "WriteReloadResult(value='f9', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['conditions_collection:7@7'] records=2 values=['f9'] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value='f9', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['conditions_collection:7@7'] records=2 "
+        "values=['f9'] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "rename_condition_folder|failure": (
         "False | "
@@ -8487,7 +9103,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "rename_condition_folder|conflict": (
         "False | "
-        "calls=0 requests=['condition_folder:f1@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['condition_folder:f1@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "rename_condition_folder|unknown": (
         "False | "
@@ -8499,43 +9116,60 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "rename_condition_folder|other_database": (
         "True | "
-        "calls=1 requests=['condition_folder:f1@7'] records=1 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['condition_folder:f1@7'] records=1 values=[True] "
+        "verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "rename_condition_folder|equivalent_path": (
         "True | "
-        "calls=1 requests=['condition_folder:f1@7'] records=1 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['condition_folder:f1@7'] records=1 values=[True] "
+        "verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "duplicate_conditions_result|failure": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason='The condition duplicate returned an incomplete identity map.', blocked_uids=[]) | "
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason='The condition duplicate "
+        "returned an incomplete identity map.', blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_result|denied": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_result|locked": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_result|conflict": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['conditions_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "duplicate_conditions_result|unknown": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_result|reload_failed": (
-        "WriteReloadResult(value=['c9', 'c10'], write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=['c9', 'c10'], write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=3 values=[('c9', 'c10')] verify=0 reloads=1 events=[]"
     ),
     "duplicate_conditions_result|other_database": (
-        "WriteReloadResult(value=['c9', 'c10'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['conditions_collection:7@7'] records=3 values=[('c9', 'c10')] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value=['c9', 'c10'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['conditions_collection:7@7'] records=3 "
+        "values=[('c9', 'c10')] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "duplicate_conditions_result|equivalent_path": (
-        "WriteReloadResult(value=['c9', 'c10'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['conditions_collection:7@7'] records=3 values=[('c9', 'c10')] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value=['c9', 'c10'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['conditions_collection:7@7'] records=3 "
+        "values=[('c9', 'c10')] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "duplicate_conditions_to_bid|failure": (
         "{} | "
@@ -8546,11 +9180,15 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "duplicate_conditions_to_bid|locked": (
         "{'c1': 'c9', 'c2': 'c10'} | "
-        "calls=1 requests=['conditions_collection:8@8'] records=3 values=[{'c1': 'c9', 'c2': 'c10'}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:8@8'] records=3 "
+        "values=[{'c1': 'c9', 'c2': 'c10'}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "duplicate_conditions_to_bid|conflict": (
         "{} | "
-        "calls=0 requests=['conditions_collection:8@8'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['conditions_collection:8@8'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "duplicate_conditions_to_bid|unknown": (
         "{} | "
@@ -8558,15 +9196,20 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "duplicate_conditions_to_bid|reload_failed": (
         "{} | "
-        "calls=1 requests=['conditions_collection:8@8'] records=3 values=[{'c1': 'c9', 'c2': 'c10'}] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['conditions_collection:8@8'] records=3 "
+        "values=[{'c1': 'c9', 'c2': 'c10'}] verify=0 reloads=1 events=[]"
     ),
     "duplicate_conditions_to_bid|other_database": (
         "{'c1': 'c9', 'c2': 'c10'} | "
-        "calls=1 requests=['conditions_collection:8@8'] records=3 values=[{'c1': 'c9', 'c2': 'c10'}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:8@8'] records=3 "
+        "values=[{'c1': 'c9', 'c2': 'c10'}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "duplicate_conditions_to_bid|equivalent_path": (
         "{'c1': 'c9', 'c2': 'c10'} | "
-        "calls=1 requests=['conditions_collection:8@8'] records=3 values=[{'c1': 'c9', 'c2': 'c10'}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:8@8'] records=3 "
+        "values=[{'c1': 'c9', 'c2': 'c10'}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "renumber_conditions|failure": (
         "False | "
@@ -8580,7 +9223,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "renumber_conditions|conflict": (
         "False | "
-        "calls=0 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['conditions_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "renumber_conditions|unknown": (
         "False | "
@@ -8592,11 +9237,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "renumber_conditions|other_database": (
         "True | "
-        "calls=1 requests=['conditions_collection:7@7'] records=1 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:7@7'] records=1 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "renumber_conditions|equivalent_path": (
         "True | "
-        "calls=1 requests=['conditions_collection:7@7'] records=1 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:7@7'] records=1 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "set_takeoff_curve|failure": (
         "False | "
@@ -8610,7 +9257,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "set_takeoff_curve|conflict": (
         "False | "
-        "calls=0 requests=['takeoff:30@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['takeoff:30@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "set_takeoff_curve|unknown": (
         "False | "
@@ -8622,7 +9270,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "set_takeoff_curve|other_database": (
         "True | "
-        "calls=1 requests=['takeoff:30@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@None'] records=1 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "set_takeoff_curve|equivalent_path": (
         "True | "
@@ -8640,7 +9289,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_takeoff_positions|conflict": (
         "False | "
-        "calls=0 requests=['takeoff:30@7,takeoff:31@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['takeoff:30@7,takeoff:31@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "save_takeoff_positions|unknown": (
         "False | "
@@ -8652,11 +9303,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_takeoff_positions|other_database": (
         "True | "
-        "calls=1 requests=['takeoff:30@None,takeoff:31@None'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@None,takeoff:31@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_takeoff_positions|equivalent_path": (
         "True | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_takeoff_rotations|failure": (
         "False | "
@@ -8670,7 +9323,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_takeoff_rotations|conflict": (
         "False | "
-        "calls=0 requests=['takeoff:30@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['takeoff:30@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_takeoff_rotations|unknown": (
         "False | "
@@ -8682,7 +9336,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_takeoff_rotations|other_database": (
         "True | "
-        "calls=1 requests=['takeoff:30@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@None'] records=1 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_takeoff_rotations|equivalent_path": (
         "True | "
@@ -8700,7 +9355,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_takeoff_text_properties|conflict": (
         "False | "
-        "calls=0 requests=['takeoff:30@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['takeoff:30@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_takeoff_text_properties|unknown": (
         "False | "
@@ -8712,7 +9368,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_takeoff_text_properties|other_database": (
         "True | "
-        "calls=1 requests=['takeoff:30@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@None'] records=1 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_takeoff_text_properties|equivalent_path": (
         "True | "
@@ -8730,7 +9387,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_takeoffs_area|conflict": (
         "False | "
-        "calls=0 requests=['takeoff:30@7,takeoff:31@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['takeoff:30@7,takeoff:31@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "save_takeoffs_area|unknown": (
         "False | "
@@ -8742,11 +9401,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_takeoffs_area|other_database": (
         "True | "
-        "calls=1 requests=['takeoff:30@None,takeoff:31@None'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@None,takeoff:31@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_takeoffs_area|equivalent_path": (
         "True | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "set_takeoffs_negative|failure": (
         "False | "
@@ -8760,7 +9421,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "set_takeoffs_negative|conflict": (
         "False | "
-        "calls=0 requests=['takeoff:30@7,takeoff:31@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['takeoff:30@7,takeoff:31@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "set_takeoffs_negative|unknown": (
         "False | "
@@ -8772,11 +9435,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "set_takeoffs_negative|other_database": (
         "True | "
-        "calls=1 requests=['takeoff:30@None,takeoff:31@None'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@None,takeoff:31@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "set_takeoffs_negative|equivalent_path": (
         "True | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_takeoffs|failure": (
         "False | "
@@ -8790,7 +9455,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_takeoffs|conflict": (
         "False | "
-        "calls=0 requests=['takeoff:30@7,takeoff:31@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['takeoff:30@7,takeoff:31@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "delete_takeoffs|unknown": (
         "False | "
@@ -8802,11 +9469,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_takeoffs|other_database": (
         "True | "
-        "calls=1 requests=['takeoff:30@None,takeoff:31@None'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@None,takeoff:31@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_takeoffs|equivalent_path": (
         "True | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_scale|failure": (
         "False | "
@@ -8820,7 +9489,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_scale|conflict": (
         "False | "
-        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_scale|unknown": (
         "False | "
@@ -8850,7 +9520,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_name|conflict": (
         "False | "
-        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_name|unknown": (
         "False | "
@@ -8880,7 +9551,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_scales|conflict": (
         "False | "
-        "calls=0 requests=['page:20@7,page:21@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['page:20@7,page:21@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_scales|unknown": (
         "False | "
@@ -8892,11 +9564,14 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_scales|other_database": (
         "True | "
-        "calls=2 requests=['page:20@None,page:21@None'] records=2 values=[(True, True)] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=2 requests=['page:20@None,page:21@None'] records=2 "
+        "values=[(True, True)] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_page_scales|equivalent_path": (
         "True | "
-        "calls=2 requests=['page:20@7,page:21@7'] records=2 values=[(True, True)] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=2 requests=['page:20@7,page:21@7'] records=2 values=[(True, "
+        "True)] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_show_mode|failure": (
         "False | "
@@ -8910,7 +9585,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_show_mode|conflict": (
         "False | "
-        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_show_mode|unknown": (
         "False | "
@@ -8940,7 +9616,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_show_mode without refresh|conflict": (
         "False | "
-        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_show_mode without refresh|unknown": (
         "False | "
@@ -8970,7 +9647,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_overlay_image|conflict": (
         "False | "
-        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_overlay_image|unknown": (
         "False | "
@@ -8989,131 +9667,167 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_overlay_rect_result|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_rect_result|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_rect_result|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_rect_result|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_overlay_rect_result|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_rect_result|reload_failed": (
-        "WriteReloadResult(value=None, write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=1 events=[]"
     ),
     "save_page_overlay_rect_result|other_database": (
-        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_overlay_rect_result|equivalent_path": (
-        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_overlay_rect_result without refresh|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_rect_result without refresh|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_rect_result without refresh|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_rect_result without refresh|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_overlay_rect_result without refresh|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_rect_result without refresh|reload_failed": (
-        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_rect_result without refresh|other_database": (
-        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@None'] records=1 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_rect_result without refresh|equivalent_path": (
-        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_placement_result|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_placement_result|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_placement_result|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_placement_result|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_overlay_placement_result|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_placement_result|reload_failed": (
-        "WriteReloadResult(value=None, write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=1 events=[]"
     ),
     "save_page_overlay_placement_result|other_database": (
-        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_overlay_placement_result|equivalent_path": (
-        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_overlay_placement_result without refresh|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_placement_result without refresh|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_placement_result without refresh|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_placement_result without refresh|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_overlay_placement_result without refresh|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_placement_result without refresh|reload_failed": (
-        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_placement_result without refresh|other_database": (
-        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@None'] records=1 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_placement_result without refresh|equivalent_path": (
-        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_page_invert|failure": (
@@ -9128,7 +9842,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_invert|conflict": (
         "False | "
-        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_invert|unknown": (
         "False | "
@@ -9158,7 +9873,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_bitonal|conflict": (
         "False | "
-        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_bitonal|unknown": (
         "False | "
@@ -9188,7 +9904,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_image_adjustments|conflict": (
         "False | "
-        "calls=0 requests=['page:20@7,page:21@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['page:20@7,page:21@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_image_adjustments|unknown": (
         "False | "
@@ -9200,11 +9917,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_image_adjustments|other_database": (
         "True | "
-        "calls=1 requests=['page:20@None,page:21@None'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['page:20@None,page:21@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_image_adjustments|equivalent_path": (
         "True | "
-        "calls=1 requests=['page:20@7,page:21@7'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['page:20@7,page:21@7'] records=2 values=[True] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_area|failure": (
         "False | "
@@ -9218,7 +9937,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_area|conflict": (
         "False | "
-        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_area|unknown": (
         "False | "
@@ -9248,7 +9968,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "update_layer_show|conflict": (
         "False | "
-        "calls=0 requests=['layer:40@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['layer:40@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "update_layer_show|unknown": (
         "False | "
@@ -9260,75 +9981,106 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "update_layer_show|other_database": (
         "True | "
-        "calls=1 requests=['layer:40@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['layer:40@None'] records=1 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "update_layer_show|equivalent_path": (
         "True | "
         "calls=1 requests=['layer:40@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "insert_layer_result|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['layers_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "insert_layer_result|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_layer_result|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_layer_result|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['layers_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['layers_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "insert_layer_result|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['layers_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "insert_layer_result|reload_failed": (
-        "WriteReloadResult(value='41', write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value='41', write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['layers_collection:7@7'] records=2 values=['41'] verify=0 reloads=1 events=[]"
     ),
     "insert_layer_result|other_database": (
-        "WriteReloadResult(value='41', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['layers_collection:7@7'] records=2 values=['41'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value='41', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['layers_collection:7@7'] records=2 values=['41'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "insert_layer_result|equivalent_path": (
-        "WriteReloadResult(value='41', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['layers_collection:7@7'] records=2 values=['41'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value='41', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['layers_collection:7@7'] records=2 values=['41'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "insert_default_layer_result|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "insert_default_layer_result|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_default_layer_result|locked": (
-        "WriteReloadResult(value='42', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=['42'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value='42', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=['42'] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "insert_default_layer_result|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "insert_default_layer_result|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "insert_default_layer_result|reload_failed": (
-        "WriteReloadResult(value='42', write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=['42'] verify=0 reloads=1 events=[]"
+        "WriteReloadResult(value='42', write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=['42'] verify=0 reloads=1 events=[]"
     ),
     "insert_default_layer_result|other_database": (
-        "WriteReloadResult(value='42', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=['42'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value='42', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=['42'] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "insert_default_layer_result|equivalent_path": (
-        "WriteReloadResult(value='42', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=['42'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value='42', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=['42'] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "delete_layer|failure": (
         "False | "
@@ -9342,7 +10094,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_layer|conflict": (
         "False | "
-        "calls=0 requests=['layer:40@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['layer:40@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "delete_layer|unknown": (
         "False | "
@@ -9354,75 +10107,105 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_layer|other_database": (
         "True | "
-        "calls=1 requests=['layer:40@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['layer:40@None'] records=1 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_layer|equivalent_path": (
         "True | "
         "calls=1 requests=['layer:40@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_layers|failure": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], "
+        "failed_uids=['40', '41'], reload_success=True) | "
         "calls=1 requests=['layer:40@7,layer:41@7'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_layers|denied": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], "
+        "failed_uids=['40', '41'], reload_success=True) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_layers|locked": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], "
+        "failed_uids=['40', '41'], reload_success=True) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_layers|conflict": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
-        "calls=0 requests=['layer:40@7,layer:41@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], "
+        "failed_uids=['40', '41'], reload_success=True) | "
+        "calls=0 requests=['layer:40@7,layer:41@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "delete_layers|unknown": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], "
+        "failed_uids=['40', '41'], reload_success=True) | "
         "calls=2 requests=['layer:40@7,layer:41@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_layers|reload_failed": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', '41'], failed_uids=[], reload_success=False) | "
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', "
+        "'41'], failed_uids=[], reload_success=False) | "
         "calls=2 requests=['layer:40@7,layer:41@7'] records=2 values=[True] verify=0 reloads=1 events=[]"
     ),
     "delete_layers|other_database": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', '41'], failed_uids=[], reload_success=True) | "
-        "calls=2 requests=['layer:40@None,layer:41@None'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', "
+        "'41'], failed_uids=[], reload_success=True) | "
+        "calls=2 requests=['layer:40@None,layer:41@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_layers|equivalent_path": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', '41'], failed_uids=[], reload_success=True) | "
-        "calls=2 requests=['layer:40@7,layer:41@7'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', "
+        "'41'], failed_uids=[], reload_success=True) | "
+        "calls=2 requests=['layer:40@7,layer:41@7'] records=2 values=[True] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_default_layers|failure": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], "
+        "failed_uids=['40', '41'], reload_success=True) | "
         "calls=1 requests=['default_layers_collection:database@None'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_default_layers|denied": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], "
+        "failed_uids=['40', '41'], reload_success=True) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_default_layers|locked": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', '41'], failed_uids=[], reload_success=True) | "
-        "calls=2 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', "
+        "'41'], failed_uids=[], reload_success=True) | "
+        "calls=2 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "delete_default_layers|conflict": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
-        "calls=0 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], "
+        "failed_uids=['40', '41'], reload_success=True) | "
+        "calls=0 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "delete_default_layers|unknown": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
-        "calls=2 requests=['default_layers_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], "
+        "failed_uids=['40', '41'], reload_success=True) | "
+        "calls=2 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_default_layers|reload_failed": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', '41'], failed_uids=[], reload_success=False) | "
-        "calls=2 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=[]"
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', "
+        "'41'], failed_uids=[], reload_success=False) | "
+        "calls=2 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 events=[]"
     ),
     "delete_default_layers|other_database": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', '41'], failed_uids=[], reload_success=True) | "
-        "calls=2 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', "
+        "'41'], failed_uids=[], reload_success=True) | "
+        "calls=2 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "delete_default_layers|equivalent_path": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', '41'], failed_uids=[], reload_success=True) | "
-        "calls=2 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=['40', "
+        "'41'], failed_uids=[], reload_success=True) | "
+        "calls=2 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "update_all_layers_show|failure": (
         "False | "
@@ -9436,7 +10219,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "update_all_layers_show|conflict": (
         "False | "
-        "calls=0 requests=['layers_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['layers_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "update_all_layers_show|unknown": (
         "False | "
@@ -9448,42 +10232,55 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "update_all_layers_show|other_database": (
         "True | "
-        "calls=1 requests=['layers_collection:7@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['layers_collection:7@7'] records=1 values=[True] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "update_all_layers_show|equivalent_path": (
         "True | "
-        "calls=1 requests=['layers_collection:7@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['layers_collection:7@7'] records=1 values=[True] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "update_all_default_layers_show|failure": (
         "False | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "update_all_default_layers_show|denied": (
         "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_all_default_layers_show|locked": (
         "True | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "update_all_default_layers_show|conflict": (
         "False | "
-        "calls=0 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "update_all_default_layers_show|unknown": (
         "False | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "update_all_default_layers_show|reload_failed": (
         "False | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 events=[]"
     ),
     "update_all_default_layers_show|other_database": (
         "True | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "update_all_default_layers_show|equivalent_path": (
         "True | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "swap_layer_sequence|failure": (
         "False | "
@@ -9497,7 +10294,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "swap_layer_sequence|conflict": (
         "False | "
-        "calls=0 requests=['layers_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['layers_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "swap_layer_sequence|unknown": (
         "False | "
@@ -9509,42 +10307,55 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "swap_layer_sequence|other_database": (
         "True | "
-        "calls=1 requests=['layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['layers_collection:database@None'] records=1 "
+        "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "swap_layer_sequence|equivalent_path": (
         "True | "
-        "calls=1 requests=['layers_collection:7@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['layers_collection:7@7'] records=1 values=[True] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "swap_default_layer_sequence|failure": (
         "False | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "swap_default_layer_sequence|denied": (
         "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "swap_default_layer_sequence|locked": (
         "True | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "swap_default_layer_sequence|conflict": (
         "False | "
-        "calls=0 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "swap_default_layer_sequence|unknown": (
         "False | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "swap_default_layer_sequence|reload_failed": (
         "False | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 events=[]"
     ),
     "swap_default_layer_sequence|other_database": (
         "True | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "swap_default_layer_sequence|equivalent_path": (
         "True | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "update_layer_name|failure": (
         "False | "
@@ -9558,7 +10369,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "update_layer_name|conflict": (
         "False | "
-        "calls=0 requests=['layer:40@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['layer:40@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "update_layer_name|unknown": (
         "False | "
@@ -9570,7 +10382,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "update_layer_name|other_database": (
         "True | "
-        "calls=1 requests=['layer:40@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['layer:40@None'] records=1 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "update_layer_name|equivalent_path": (
         "True | "
@@ -9578,65 +10391,87 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "update_default_layer_name|failure": (
         "False | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "update_default_layer_name|denied": (
         "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_default_layer_name|locked": (
         "True | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "update_default_layer_name|conflict": (
         "False | "
-        "calls=0 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "update_default_layer_name|unknown": (
         "False | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "update_default_layer_name|reload_failed": (
         "False | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 events=[]"
     ),
     "update_default_layer_name|other_database": (
         "True | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "update_default_layer_name|equivalent_path": (
         "True | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "update_default_layer_show|failure": (
         "False | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "update_default_layer_show|denied": (
         "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_default_layer_show|locked": (
         "True | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "update_default_layer_show|conflict": (
         "False | "
-        "calls=0 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "update_default_layer_show|unknown": (
         "False | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "update_default_layer_show|reload_failed": (
         "False | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 events=[]"
     ),
     "update_default_layer_show|other_database": (
         "True | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "update_default_layer_show|equivalent_path": (
         "True | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_page_view_state|failure": (
         "False | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
@@ -9698,7 +10533,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_cover_sheet|conflict": (
         "False | "
-        "calls=0 requests=['cover_sheet:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['cover_sheet:7@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_cover_sheet|unknown": (
         "False | "
@@ -9710,11 +10546,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_cover_sheet|other_database": (
         "True | "
-        "calls=1 requests=['cover_sheet:7@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['cover_sheet:7@7'] records=1 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_cover_sheet|equivalent_path": (
         "True | "
-        "calls=1 requests=['cover_sheet:7@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['cover_sheet:7@7'] records=1 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_pages|failure": (
         "False | "
@@ -9728,7 +10566,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_pages|conflict": (
         "False | "
-        "calls=0 requests=['page:20@7,page:21@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['page:20@7,page:21@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "delete_pages|unknown": (
         "False | "
@@ -9740,11 +10579,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_pages|other_database": (
         "True | "
-        "calls=1 requests=['page:20@None,page:21@None'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['page:20@None,page:21@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_pages|equivalent_path": (
         "True | "
-        "calls=1 requests=['page:20@7,page:21@7'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['page:20@7,page:21@7'] records=2 values=[True] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "update_bid_job_status|failure": (
         "False | "
@@ -9759,7 +10600,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "update_bid_job_status|conflict": (
         "False | "
-        "calls=0 requests=['bid:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['bid:7@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "update_bid_job_status|unknown": (
         "False | "
@@ -9779,66 +10621,94 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_job_statuses|failure": (
         "None | "
-        "calls=1 requests=['job_statuses_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['job_statuses_collection:database@None'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses|denied": (
         "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses|locked": (
         "{'n': '5'} | "
-        "calls=1 requests=['job_statuses_collection:database@None'] records=1 values=[{'n': '5'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['job_statuses_collection:database@None'] records=1 "
+        "values=[{'n': '5'}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_job_statuses|conflict": (
         "None | "
-        "calls=0 requests=['job_statuses_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['job_statuses_collection:database@None'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "save_job_statuses|unknown": (
         "None | "
-        "calls=1 requests=['job_statuses_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['job_statuses_collection:database@None'] records=1 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses|reload_failed": (
         "None | "
-        "calls=1 requests=['job_statuses_collection:database@None'] records=1 values=[{'n': '5'}] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['job_statuses_collection:database@None'] records=1 "
+        "values=[{'n': '5'}] verify=0 reloads=1 events=[]"
     ),
     "save_job_statuses|other_database": (
         "{'n': '5'} | "
-        "calls=1 requests=['job_statuses_collection:database@None'] records=1 values=[{'n': '5'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['job_statuses_collection:database@None'] records=1 "
+        "values=[{'n': '5'}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_job_statuses|equivalent_path": (
         "{'n': '5'} | "
-        "calls=1 requests=['job_statuses_collection:database@None'] records=1 values=[{'n': '5'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['job_statuses_collection:database@None'] records=1 "
+        "values=[{'n': '5'}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_employees_result|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['employees_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_employees_result|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_employees_result|locked": (
-        "WriteReloadResult(value={'n': '6'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['employees_collection:database@None'] records=1 values=[{'n': '6'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value={'n': '6'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['employees_collection:database@None'] records=1 "
+        "values=[{'n': '6'}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_employees_result|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['employees_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['employees_collection:database@None'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "save_employees_result|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['employees_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_employees_result|reload_failed": (
-        "WriteReloadResult(value={'n': '6'}, write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['employees_collection:database@None'] records=1 values=[{'n': '6'}] verify=0 reloads=1 events=[]"
+        "WriteReloadResult(value={'n': '6'}, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['employees_collection:database@None'] records=1 "
+        "values=[{'n': '6'}] verify=0 reloads=1 events=[]"
     ),
     "save_employees_result|other_database": (
-        "WriteReloadResult(value={'n': '6'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['employees_collection:database@None'] records=1 values=[{'n': '6'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value={'n': '6'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['employees_collection:database@None'] records=1 "
+        "values=[{'n': '6'}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_employees_result|equivalent_path": (
-        "WriteReloadResult(value={'n': '6'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['employees_collection:database@None'] records=1 values=[{'n': '6'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value={'n': '6'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['employees_collection:database@None'] records=1 "
+        "values=[{'n': '6'}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_pay_classes|failure": (
         "None | "
@@ -9849,11 +10719,15 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_pay_classes|locked": (
         "{'n': '7'} | "
-        "calls=1 requests=['pay_classes_collection:database@None'] records=1 values=[{'n': '7'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['pay_classes_collection:database@None'] records=1 "
+        "values=[{'n': '7'}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_pay_classes|conflict": (
         "None | "
-        "calls=0 requests=['pay_classes_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['pay_classes_collection:database@None'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "save_pay_classes|unknown": (
         "None | "
@@ -9861,15 +10735,20 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_pay_classes|reload_failed": (
         "None | "
-        "calls=1 requests=['pay_classes_collection:database@None'] records=1 values=[{'n': '7'}] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['pay_classes_collection:database@None'] records=1 "
+        "values=[{'n': '7'}] verify=0 reloads=1 events=[]"
     ),
     "save_pay_classes|other_database": (
         "{'n': '7'} | "
-        "calls=1 requests=['pay_classes_collection:database@None'] records=1 values=[{'n': '7'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['pay_classes_collection:database@None'] records=1 "
+        "values=[{'n': '7'}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_pay_classes|equivalent_path": (
         "{'n': '7'} | "
-        "calls=1 requests=['pay_classes_collection:database@None'] records=1 values=[{'n': '7'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['pay_classes_collection:database@None'] records=1 "
+        "values=[{'n': '7'}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_job_statuses unchanged|failure": ("no use case is reached"),
     "save_job_statuses unchanged|denied": (
@@ -9902,11 +10781,14 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "create_project|locked": (
         "'9' | "
-        "calls=1 requests=['projects_collection:database@None'] records=2 values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['projects_collection:database@None'] records=2 "
+        "values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_project|conflict": (
         "None | "
-        "calls=0 requests=['projects_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['projects_collection:database@None'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "create_project|unknown": (
         "None | "
@@ -9918,11 +10800,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "create_project|other_database": (
         "'9' | "
-        "calls=1 requests=['projects_collection:database@None'] records=2 values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['projects_collection:database@None'] records=2 "
+        "values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_project|equivalent_path": (
         "'9' | "
-        "calls=1 requests=['projects_collection:database@None'] records=2 values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['projects_collection:database@None'] records=2 "
+        "values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_bid|failure": (
         "None | "
@@ -9933,11 +10817,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "create_bid|locked": (
         "'13' | "
-        "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_bid|conflict": (
         "None | "
-        "calls=0 requests=['project_bids:3@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['project_bids:3@None'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "create_bid|unknown": (
         "None | "
@@ -9949,11 +10835,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "create_bid|other_database": (
         "'13' | "
-        "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "create_bid|equivalent_path": (
         "'13' | "
-        "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['project_bids:3@None'] records=2 values=['13'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "duplicate_bid|failure": (
         "None | "
@@ -9968,7 +10856,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "duplicate_bid|conflict": (
         "None | "
-        "calls=0 requests=['bid:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['bid:7@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "duplicate_bid|unknown": (
         "None | "
@@ -9998,7 +10887,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "insert_layer|conflict": (
         "None | "
-        "calls=0 requests=['layers_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['layers_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "insert_layer|unknown": (
         "None | "
@@ -10010,11 +10900,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "insert_layer|other_database": (
         "'41' | "
-        "calls=1 requests=['layers_collection:7@7'] records=2 values=['41'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['layers_collection:7@7'] records=2 values=['41'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "insert_layer|equivalent_path": (
         "'41' | "
-        "calls=1 requests=['layers_collection:7@7'] records=2 values=['41'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['layers_collection:7@7'] records=2 values=['41'] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "duplicate_conditions|failure": (
         "[] | "
@@ -10028,7 +10920,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "duplicate_conditions|conflict": (
         "[] | "
-        "calls=0 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['conditions_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "duplicate_conditions|unknown": (
         "[] | "
@@ -10040,11 +10934,15 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "duplicate_conditions|other_database": (
         "['c9', 'c10'] | "
-        "calls=1 requests=['conditions_collection:7@7'] records=3 values=[('c9', 'c10')] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:7@7'] records=3 "
+        "values=[('c9', 'c10')] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "duplicate_conditions|equivalent_path": (
         "['c9', 'c10'] | "
-        "calls=1 requests=['conditions_collection:7@7'] records=3 values=[('c9', 'c10')] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:7@7'] records=3 "
+        "values=[('c9', 'c10')] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "insert_takeoffs|failure": (
         "'raised RuntimeError: The takeoff insertion returned an incomplete authoritative identity set.' | "
@@ -10058,7 +10956,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "insert_takeoffs|conflict": (
         "[] | "
-        "calls=0 requests=['takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['takeoffs_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "insert_takeoffs|unknown": (
         "[] | "
@@ -10070,75 +10969,103 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "insert_takeoffs|other_database": (
         "['101', '102'] | "
-        "calls=1 requests=['takeoffs_collection:7@7'] records=3 values=[['101', '102']] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoffs_collection:7@7'] records=3 "
+        "values=[['101', '102']] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "insert_takeoffs|equivalent_path": (
         "['101', '102'] | "
-        "calls=1 requests=['takeoffs_collection:7@7'] records=3 values=[['101', '102']] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoffs_collection:7@7'] records=3 "
+        "values=[['101', '102']] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "insert_takeoffs_result without refresh|failure": (
         "'raised RuntimeError: The takeoff insertion returned an incomplete authoritative identity set.' | "
         "calls=1 requests=['takeoffs_collection:7@7'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result without refresh|denied": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result without refresh|locked": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result without refresh|conflict": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['takeoffs_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "insert_takeoffs_result without refresh|unknown": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['takeoffs_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result without refresh|reload_failed": (
-        "WriteReloadResult(value=['101', '102'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=['101', '102'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['takeoffs_collection:7@7'] records=3 values=[['101', '102']] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result without refresh|other_database": (
-        "WriteReloadResult(value=['101', '102'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=['101', '102'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['takeoffs_collection:7@7'] records=3 values=[['101', '102']] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result without refresh|equivalent_path": (
-        "WriteReloadResult(value=['101', '102'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=['101', '102'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['takeoffs_collection:7@7'] records=3 values=[['101', '102']] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result consistency|failure": (
         "'raised RuntimeError: The takeoff insertion returned an incomplete authoritative identity set.' | "
-        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] records=0 values=[] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] "
+        "records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result consistency|denied": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result consistency|locked": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result consistency|conflict": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] "
+        "records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "insert_takeoffs_result consistency|unknown": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] "
+        "records=3 values=[None] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result consistency|reload_failed": (
-        "WriteReloadResult(value=['101', '102'], write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] records=3 values=[['101', '102']] verify=0 reloads=1 events=[]"
+        "WriteReloadResult(value=['101', '102'], write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] "
+        "records=3 values=[['101', '102']] verify=0 reloads=1 events=[]"
     ),
     "insert_takeoffs_result consistency|other_database": (
-        "WriteReloadResult(value=['101', '102'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] records=3 values=[['101', '102']] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value=['101', '102'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] "
+        "records=3 values=[['101', '102']] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "insert_takeoffs_result consistency|equivalent_path": (
-        "WriteReloadResult(value=['101', '102'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] records=3 values=[['101', '102']] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value=['101', '102'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] "
+        "records=3 values=[['101', '102']] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "insert_takeoffs empty|failure": ("no use case is reached"),
     "insert_takeoffs empty|denied": (
@@ -10237,11 +11164,14 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_conditions without bid|locked": (
         "True | "
-        "calls=1 requests=['conditions_collection:unknown@None'] records=2 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:unknown@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "delete_conditions without bid|conflict": (
         "False | "
-        "calls=0 requests=['conditions_collection:unknown@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['conditions_collection:unknown@None'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "delete_conditions without bid|unknown": (
         "False | "
@@ -10253,11 +11183,13 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_conditions without bid|other_database": (
         "True | "
-        "calls=1 requests=['conditions_collection:unknown@None'] records=2 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:unknown@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "delete_conditions without bid|equivalent_path": (
         "True | "
-        "calls=1 requests=['conditions_collection:unknown@None'] records=2 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:unknown@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "renumber_conditions empty|failure": ("no use case is reached"),
     "renumber_conditions empty|denied": (
@@ -10571,7 +11503,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "update_all_layers_show without layer uids|conflict": (
         "False | "
-        "calls=0 requests=['layers_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['layers_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "update_all_layers_show without layer uids|unknown": (
         "False | "
@@ -10583,18 +11516,21 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "update_all_layers_show without layer uids|other_database": (
         "True | "
-        "calls=1 requests=['layers_collection:7@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['layers_collection:7@7'] records=1 values=[True] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "update_all_layers_show without layer uids|equivalent_path": (
         "True | "
-        "calls=1 requests=['layers_collection:7@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['layers_collection:7@7'] records=1 values=[True] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "update_condition|failure": (
         "\"raised AttributeError: 'bool' object has no attribute 'success'\" | "
         "calls=1 requests=['condition:c1@7'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_condition|denied": (
-        "UpdateConditionResultDto(success=False, error='The condition update could not be completed.', error_presented=False) | "
+        "UpdateConditionResultDto(success=False, error='The condition update "
+        "could not be completed.', error_presented=False) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_condition|locked": (
@@ -10603,87 +11539,131 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "update_condition|conflict": (
         "UpdateConditionResultDto(success=False, error='stale', error_presented=False) | "
-        "calls=0 requests=['condition:c1@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['condition:c1@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "update_condition|unknown": (
-        "UpdateConditionResultDto(success=False, error='The condition update could not be completed.', error_presented=False) | "
+        "UpdateConditionResultDto(success=False, error='The condition update "
+        "could not be completed.', error_presented=False) | "
         "calls=1 requests=['condition:c1@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "update_condition|reload_failed": (
-        "UpdateConditionResultDto(success=False, error='Database reload failed after saving condition.', error_presented=False) | "
-        "calls=1 requests=['condition:c1@7'] records=1 values=[UpdateConditionResultDto(success=False, error='Database reload failed after saving condition.', error_presented=False)] verify=0 reloads=1 events=[]"
+        "UpdateConditionResultDto(success=False, error='Database reload failed "
+        "after saving condition.', error_presented=False) | "
+        "calls=1 requests=['condition:c1@7'] records=1 "
+        "values=[UpdateConditionResultDto(success=False, error='Database "
+        "reload failed after saving condition.', error_presented=False)] "
+        "verify=0 reloads=1 events=[]"
     ),
     "update_condition|other_database": (
         "UpdateConditionResultDto(success=True, error=None, error_presented=False) | "
-        "calls=1 requests=['condition:c1@7'] records=1 values=[UpdateConditionResultDto(success=True, error=None, error_presented=False)] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['condition:c1@7'] records=1 "
+        "values=[UpdateConditionResultDto(success=True, error=None, "
+        "error_presented=False)] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "update_condition|equivalent_path": (
         "UpdateConditionResultDto(success=True, error=None, error_presented=False) | "
-        "calls=1 requests=['condition:c1@7'] records=1 values=[UpdateConditionResultDto(success=True, error=None, error_presented=False)] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['condition:c1@7'] records=1 "
+        "values=[UpdateConditionResultDto(success=True, error=None, "
+        "error_presented=False)] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "create_condition_result|failure": (
-        "CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
+        "CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
         "calls=1 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_condition_result|denied": (
-        "CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
+        "CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_condition_result|locked": (
-        "CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
+        "CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_condition_result|conflict": (
-        "CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
-        "calls=0 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
+        "calls=0 requests=['conditions_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "create_condition_result|unknown": (
-        "CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
+        "CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
         "calls=1 requests=['conditions_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_condition_result|reload_failed": (
-        "CreateConditionResult(value='c9', write_success=True, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
+        "CreateConditionResult(value='c9', write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
         "calls=1 requests=['conditions_collection:7@7'] records=2 values=['c9'] verify=0 reloads=1 events=[]"
     ),
     "create_condition_result|other_database": (
-        "CreateConditionResult(value='c9', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[], projection=None) | "
-        "calls=1 requests=['conditions_collection:7@7'] records=2 values=['c9'] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "CreateConditionResult(value='c9', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
+        "calls=1 requests=['conditions_collection:7@7'] records=2 "
+        "values=['c9'] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "create_condition_result|equivalent_path": (
-        "CreateConditionResult(value='c9', write_success=True, reload_success=True, failure_reason=None, blocked_uids=[], projection=None) | "
-        "calls=1 requests=['conditions_collection:7@7'] records=2 values=['c9'] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "CreateConditionResult(value='c9', write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
+        "calls=1 requests=['conditions_collection:7@7'] records=2 "
+        "values=['c9'] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "delete_condition_folders_result|failure": (
-        "WriteReloadResult(value=['f1', 'f2'], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=['f1', 'f2'], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_folders_result|denied": (
-        "WriteReloadResult(value=['f1', 'f2'], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=['f1', 'f2'], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_folders_result|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_folders_result|conflict": (
-        "WriteReloadResult(value=['f1', 'f2'], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=['f1', 'f2'], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['conditions_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "delete_condition_folders_result|unknown": (
-        "WriteReloadResult(value=['f1', 'f2'], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=['f1', 'f2'], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_folders_result|reload_failed": (
-        "WriteReloadResult(value=['f1', 'f2'], write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=['f1', 'f2'], write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=3 values=[True] verify=0 reloads=1 events=[]"
     ),
     "delete_condition_folders_result|other_database": (
-        "WriteReloadResult(value=['f1', 'f2'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['conditions_collection:7@7'] records=3 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value=['f1', 'f2'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['conditions_collection:7@7'] records=3 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "delete_condition_folders_result|equivalent_path": (
-        "WriteReloadResult(value=['f1', 'f2'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['conditions_collection:7@7'] records=3 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value=['f1', 'f2'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['conditions_collection:7@7'] records=3 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "delete_condition_folders|failure": (
         "False | "
@@ -10697,7 +11677,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_condition_folders|conflict": (
         "False | "
-        "calls=0 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['conditions_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "delete_condition_folders|unknown": (
         "False | "
@@ -10709,136 +11691,208 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_condition_folders|other_database": (
         "True | "
-        "calls=1 requests=['conditions_collection:7@7'] records=2 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:7@7'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "delete_condition_folders|equivalent_path": (
         "True | "
-        "calls=1 requests=['conditions_collection:7@7'] records=2 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:7@7'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "save_condition_types_result|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result|locked": (
-        "WriteReloadResult(value={'n': '11'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{'n': '11'}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value={'n': '11'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{'n': '11'}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "save_condition_types_result|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['condition_types_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "save_condition_types_result|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result|reload_failed": (
-        "WriteReloadResult(value={'n': '11'}, write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{'n': '11'}] verify=0 reloads=1 events=[]"
+        "WriteReloadResult(value={'n': '11'}, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{'n': '11'}] verify=0 reloads=1 events=[]"
     ),
     "save_condition_types_result|other_database": (
-        "WriteReloadResult(value={'n': '11'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{'n': '11'}] verify=0 reloads=1 events=[]"
+        "WriteReloadResult(value={'n': '11'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{'n': '11'}] verify=0 reloads=1 events=[]"
     ),
     "save_condition_types_result|equivalent_path": (
-        "WriteReloadResult(value={'n': '11'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{'n': '11'}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value={'n': '11'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{'n': '11'}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "save_condition_types_result partially blocked|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used']) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result partially blocked|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used']) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result partially blocked|locked": (
-        "WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value={}, write_success=True, reload_success=True, "
+        "failure_reason='condition_type_in_use', blocked_uids=['used']) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "save_condition_types_result partially blocked|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
-        "calls=0 requests=['condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used']) | "
+        "calls=0 requests=['condition_types_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "save_condition_types_result partially blocked|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used']) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result partially blocked|reload_failed": (
-        "WriteReloadResult(value={}, write_success=True, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{}] verify=0 reloads=1 events=[]"
+        "WriteReloadResult(value={}, write_success=True, reload_success=False, "
+        "failure_reason='condition_type_in_use', blocked_uids=['used']) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{}] verify=0 reloads=1 events=[]"
     ),
     "save_condition_types_result partially blocked|other_database": (
-        "WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{}] verify=0 reloads=1 events=[]"
+        "WriteReloadResult(value={}, write_success=True, reload_success=True, "
+        "failure_reason='condition_type_in_use', blocked_uids=['used']) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{}] verify=0 reloads=1 events=[]"
     ),
     "save_condition_types_result partially blocked|equivalent_path": (
-        "WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value={}, write_success=True, reload_success=True, "
+        "failure_reason='condition_type_in_use', blocked_uids=['used']) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "save_condition_types_result blocked|failure": ("no use case is reached"),
     "save_condition_types_result blocked|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used']) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result blocked|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used']) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result blocked|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used']) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result blocked|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used']) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result blocked|reload_failed": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used']) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result blocked|other_database": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used']) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result blocked|equivalent_path": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason='condition_type_in_use', blocked_uids=['used']) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='condition_type_in_use', "
+        "blocked_uids=['used']) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result without refresh|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result without refresh|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result without refresh|locked": (
-        "WriteReloadResult(value={'n': '11'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{'n': '11'}] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={'n': '11'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{'n': '11'}] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result without refresh|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['condition_types_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "save_condition_types_result without refresh|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result without refresh|reload_failed": (
-        "WriteReloadResult(value={'n': '11'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{'n': '11'}] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={'n': '11'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{'n': '11'}] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result without refresh|other_database": (
-        "WriteReloadResult(value={'n': '11'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{'n': '11'}] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={'n': '11'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{'n': '11'}] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result without refresh|equivalent_path": (
-        "WriteReloadResult(value={'n': '11'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{'n': '11'}] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={'n': '11'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{'n': '11'}] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types_result empty|failure": ("no use case is reached"),
     "save_condition_types_result empty|denied": (
@@ -10871,181 +11925,248 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_condition_types|failure": (
         "None | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types|denied": (
         "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types|locked": (
         "{'n': '11'} | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{'n': '11'}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{'n': '11'}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "save_condition_types|conflict": (
         "None | "
-        "calls=0 requests=['condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['condition_types_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "save_condition_types|unknown": (
         "None | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types|reload_failed": (
         "None | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{'n': '11'}] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{'n': '11'}] verify=0 reloads=1 events=[]"
     ),
     "save_condition_types|other_database": (
         "{'n': '11'} | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{'n': '11'}] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{'n': '11'}] verify=0 reloads=1 events=[]"
     ),
     "save_condition_types|equivalent_path": (
         "{'n': '11'} | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{'n': '11'}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{'n': '11'}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "delete_condition_types_result|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_types_result|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_types_result|locked": (
         "WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "delete_condition_types_result|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['condition_types_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "delete_condition_types_result|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_types_result|reload_failed": (
         "WriteReloadResult(value={}, write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{}] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{}] verify=0 reloads=1 events=[]"
     ),
     "delete_condition_types_result|other_database": (
         "WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{}] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{}] verify=0 reloads=1 events=[]"
     ),
     "delete_condition_types_result|equivalent_path": (
         "WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition_types_collection:database@None'] records=1 values=[{}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['condition_types_collection:database@None'] "
+        "records=1 values=[{}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "save_bid_areas_result|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_bid_areas_result|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=4 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result|reload_failed": (
-        "WriteReloadResult(value={'new_0': '9'}, write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': '9'}] verify=0 reloads=1 events=['BidAreasDeletedEvent']"
+        "WriteReloadResult(value={'new_0': '9'}, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': "
+        "'9'}] verify=0 reloads=1 events=['BidAreasDeletedEvent']"
     ),
     "save_bid_areas_result|other_database": (
-        "WriteReloadResult(value={'new_0': '9'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': '9'}] verify=0 reloads=1 events=['BidAreasDeletedEvent', 'DatabaseRefreshedEvent']"
+        "WriteReloadResult(value={'new_0': '9'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': "
+        "'9'}] verify=0 reloads=1 events=['BidAreasDeletedEvent', "
+        "'DatabaseRefreshedEvent']"
     ),
     "save_bid_areas_result|equivalent_path": (
-        "WriteReloadResult(value={'new_0': '9'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': '9'}] verify=0 reloads=1 events=['BidAreasDeletedEvent', 'DatabaseRefreshedEvent']"
+        "WriteReloadResult(value={'new_0': '9'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': "
+        "'9'}] verify=0 reloads=1 events=['BidAreasDeletedEvent', "
+        "'DatabaseRefreshedEvent']"
     ),
     "save_bid_areas_result without refresh|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result without refresh|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result without refresh|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result without refresh|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_bid_areas_result without refresh|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=4 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result without refresh|reload_failed": (
-        "WriteReloadResult(value={'new_0': '9'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': '9'}] verify=0 reloads=0 events=['BidAreasDeletedEvent']"
+        "WriteReloadResult(value={'new_0': '9'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': "
+        "'9'}] verify=0 reloads=0 events=['BidAreasDeletedEvent']"
     ),
     "save_bid_areas_result without refresh|other_database": (
-        "WriteReloadResult(value={'new_0': '9'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': '9'}] verify=0 reloads=0 events=['BidAreasDeletedEvent']"
+        "WriteReloadResult(value={'new_0': '9'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': "
+        "'9'}] verify=0 reloads=0 events=['BidAreasDeletedEvent']"
     ),
     "save_bid_areas_result without refresh|equivalent_path": (
-        "WriteReloadResult(value={'new_0': '9'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': '9'}] verify=0 reloads=0 events=['BidAreasDeletedEvent']"
+        "WriteReloadResult(value={'new_0': '9'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': "
+        "'9'}] verify=0 reloads=0 events=['BidAreasDeletedEvent']"
     ),
     "save_bid_areas_result deletion only|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result deletion only|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result deletion only|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result deletion only|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_bid_areas_result deletion only|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result deletion only|reload_failed": (
         "WriteReloadResult(value={}, write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{}] verify=0 reloads=1 events=['BidAreasDeletedEvent']"
+        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{}] "
+        "verify=0 reloads=1 events=['BidAreasDeletedEvent']"
     ),
     "save_bid_areas_result deletion only|other_database": (
         "WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{}] verify=0 reloads=1 events=['BidAreasDeletedEvent', 'DatabaseRefreshedEvent']"
+        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{}] "
+        "verify=0 reloads=1 events=['BidAreasDeletedEvent', "
+        "'DatabaseRefreshedEvent']"
     ),
     "save_bid_areas_result deletion only|equivalent_path": (
         "WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{}] verify=0 reloads=1 events=['BidAreasDeletedEvent', 'DatabaseRefreshedEvent']"
+        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{}] "
+        "verify=0 reloads=1 events=['BidAreasDeletedEvent', "
+        "'DatabaseRefreshedEvent']"
     ),
     "save_bid_areas_result unchanged|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result unchanged|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result unchanged|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result unchanged|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_bid_areas_result unchanged|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result unchanged|reload_failed": (
@@ -11072,7 +12193,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_bid_areas|conflict": (
         "None | "
-        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_bid_areas|unknown": (
         "None | "
@@ -11080,15 +12202,20 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_bid_areas|reload_failed": (
         "None | "
-        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': '9'}] verify=0 reloads=1 events=['BidAreasDeletedEvent']"
+        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': "
+        "'9'}] verify=0 reloads=1 events=['BidAreasDeletedEvent']"
     ),
     "save_bid_areas|other_database": (
         "{'new_0': '9'} | "
-        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': '9'}] verify=0 reloads=1 events=['BidAreasDeletedEvent', 'DatabaseRefreshedEvent']"
+        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': "
+        "'9'}] verify=0 reloads=1 events=['BidAreasDeletedEvent', "
+        "'DatabaseRefreshedEvent']"
     ),
     "save_bid_areas|equivalent_path": (
         "{'new_0': '9'} | "
-        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': '9'}] verify=0 reloads=1 events=['BidAreasDeletedEvent', 'DatabaseRefreshedEvent']"
+        "calls=1 requests=['areas_collection:7@7'] records=4 values=[{'new_0': "
+        "'9'}] verify=0 reloads=1 events=['BidAreasDeletedEvent', "
+        "'DatabaseRefreshedEvent']"
     ),
     "save_employees_result empty|failure": ("no use case is reached"),
     "save_employees_result empty|denied": (
@@ -11120,36 +12247,50 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_employees_result without refresh|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['employees_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_employees_result without refresh|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_employees_result without refresh|locked": (
-        "WriteReloadResult(value={'n': '6'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['employees_collection:database@None'] records=1 values=[{'n': '6'}] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={'n': '6'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['employees_collection:database@None'] records=1 "
+        "values=[{'n': '6'}] verify=0 reloads=0 events=[]"
     ),
     "save_employees_result without refresh|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['employees_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['employees_collection:database@None'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "save_employees_result without refresh|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['employees_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_employees_result without refresh|reload_failed": (
-        "WriteReloadResult(value={'n': '6'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['employees_collection:database@None'] records=1 values=[{'n': '6'}] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={'n': '6'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['employees_collection:database@None'] records=1 "
+        "values=[{'n': '6'}] verify=0 reloads=0 events=[]"
     ),
     "save_employees_result without refresh|other_database": (
-        "WriteReloadResult(value={'n': '6'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['employees_collection:database@None'] records=1 values=[{'n': '6'}] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={'n': '6'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['employees_collection:database@None'] records=1 "
+        "values=[{'n': '6'}] verify=0 reloads=0 events=[]"
     ),
     "save_employees_result without refresh|equivalent_path": (
-        "WriteReloadResult(value={'n': '6'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['employees_collection:database@None'] records=1 values=[{'n': '6'}] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={'n': '6'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['employees_collection:database@None'] records=1 "
+        "values=[{'n': '6'}] verify=0 reloads=0 events=[]"
     ),
     "save_employees|failure": (
         "False | "
@@ -11160,11 +12301,15 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_employees|locked": (
         "True | "
-        "calls=1 requests=['employees_collection:database@None'] records=1 values=[{'n': '6'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['employees_collection:database@None'] records=1 "
+        "values=[{'n': '6'}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_employees|conflict": (
         "False | "
-        "calls=0 requests=['employees_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['employees_collection:database@None'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "save_employees|unknown": (
         "False | "
@@ -11172,15 +12317,20 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_employees|reload_failed": (
         "False | "
-        "calls=1 requests=['employees_collection:database@None'] records=1 values=[{'n': '6'}] verify=0 reloads=1 events=[]"
+        "calls=1 requests=['employees_collection:database@None'] records=1 "
+        "values=[{'n': '6'}] verify=0 reloads=1 events=[]"
     ),
     "save_employees|other_database": (
         "True | "
-        "calls=1 requests=['employees_collection:database@None'] records=1 values=[{'n': '6'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['employees_collection:database@None'] records=1 "
+        "values=[{'n': '6'}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_employees|equivalent_path": (
         "True | "
-        "calls=1 requests=['employees_collection:database@None'] records=1 values=[{'n': '6'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['employees_collection:database@None'] records=1 "
+        "values=[{'n': '6'}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "save_pay_classes unchanged|failure": ("no use case is reached"),
     "save_pay_classes unchanged|denied": (
@@ -11216,7 +12366,8 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_takeoffs_condition|conflict": (
         "False | "
-        "calls=0 requests=['takeoff:30@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['takeoff:30@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_takeoffs_condition|unknown": (
         "False | "
@@ -11245,7 +12396,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_takeoffs_condition without refresh|conflict": (
         "False | "
-        "calls=0 requests=['takeoff:30@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['takeoff:30@7,takeoff:32@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "save_takeoffs_condition without refresh|unknown": (
         "False | "
@@ -11274,7 +12427,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "duplicate_conditions_to_bid into the active bid|conflict": (
         "{} | "
-        "calls=0 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['conditions_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "duplicate_conditions_to_bid into the active bid|unknown": (
         "{} | "
@@ -11286,11 +12441,15 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "duplicate_conditions_to_bid into the active bid|other_database": (
         "{'c1': 'c9'} | "
-        "calls=1 requests=['conditions_collection:7@7'] records=2 values=[{'c1': 'c9'}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:7@7'] records=2 "
+        "values=[{'c1': 'c9'}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "duplicate_conditions_to_bid into the active bid|equivalent_path": (
         "{'c1': 'c9'} | "
-        "calls=1 requests=['conditions_collection:7@7'] records=2 values=[{'c1': 'c9'}] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "calls=1 requests=['conditions_collection:7@7'] records=2 "
+        "values=[{'c1': 'c9'}] verify=0 reloads=1 "
+        "events=['ConditionsChangedEvent']"
     ),
     "duplicate_conditions_to_bid without refresh|failure": (
         "{} | "
@@ -11305,7 +12464,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "duplicate_conditions_to_bid without refresh|conflict": (
         "{} | "
-        "calls=0 requests=['conditions_collection:8@8'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['conditions_collection:8@8'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "duplicate_conditions_to_bid without refresh|unknown": (
         "{} | "
@@ -11336,7 +12497,9 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "duplicate_conditions_to_bid empty map|conflict": (
         "{} | "
-        "calls=0 requests=['conditions_collection:8@8'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "calls=0 requests=['conditions_collection:8@8'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "duplicate_conditions_to_bid empty map|unknown": (
         "{} | "
@@ -11359,64 +12522,93 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['conditions_collection:unknown@None'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_condition_result without bid|denied": (
-        "CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
+        "CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_condition_result without bid|locked": (
-        "CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
+        "CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_condition_result without bid|conflict": (
-        "CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
-        "calls=0 requests=['conditions_collection:unknown@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
+        "calls=0 requests=['conditions_collection:unknown@None'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "create_condition_result without bid|unknown": (
-        "CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
+        "CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_condition_result without bid|reload_failed": (
-        "CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
+        "CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_condition_result without bid|other_database": (
-        "CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
+        "CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_condition_result without bid|equivalent_path": (
-        "CreateConditionResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[], projection=None) | "
+        "CreateConditionResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[], "
+        "projection=None) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_folders_result without bid|failure": (
-        "WriteReloadResult(value=['f1'], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=['f1'], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_folders_result without bid|denied": (
-        "WriteReloadResult(value=['f1'], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=['f1'], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_folders_result without bid|locked": (
-        "WriteReloadResult(value=['f1'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['conditions_collection:unknown@None'] records=2 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value=['f1'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['conditions_collection:unknown@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "delete_condition_folders_result without bid|conflict": (
-        "WriteReloadResult(value=['f1'], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['conditions_collection:unknown@None'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=['f1'], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['conditions_collection:unknown@None'] records=0 "
+        "values=[None] verify=0 reloads=0 "
+        "events=['SynchronizationConflictEvent']"
     ),
     "delete_condition_folders_result without bid|unknown": (
-        "WriteReloadResult(value=['f1'], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=['f1'], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_folders_result without bid|reload_failed": (
-        "WriteReloadResult(value=['f1'], write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=['f1'], write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=2 values=[True] verify=0 reloads=1 events=[]"
     ),
     "delete_condition_folders_result without bid|other_database": (
-        "WriteReloadResult(value=['f1'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['conditions_collection:unknown@None'] records=2 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value=['f1'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['conditions_collection:unknown@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "delete_condition_folders_result without bid|equivalent_path": (
-        "WriteReloadResult(value=['f1'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['conditions_collection:unknown@None'] records=2 values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value=['f1'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['conditions_collection:unknown@None'] records=2 "
+        "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
     "delete_condition_folders_result empty|failure": ("no use case is reached"),
     "delete_condition_folders_result empty|denied": (
@@ -11477,55 +12669,72 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result new only|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result new only|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result new only|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result new only|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_bid_areas_result new only|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result new only|reload_failed": (
-        "WriteReloadResult(value={'new_0': '9'}, write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value={'new_0': '9'}, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=2 values=[{'new_0': '9'}] verify=0 reloads=1 events=[]"
     ),
     "save_bid_areas_result new only|other_database": (
-        "WriteReloadResult(value={'new_0': '9'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{'new_0': '9'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value={'new_0': '9'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{'new_0': "
+        "'9'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_bid_areas_result new only|equivalent_path": (
-        "WriteReloadResult(value={'new_0': '9'}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{'new_0': '9'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value={'new_0': '9'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{'new_0': "
+        "'9'}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_bid_areas_result updated only|failure": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result updated only|denied": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result updated only|locked": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result updated only|conflict": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['areas_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_bid_areas_result updated only|unknown": (
-        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['areas_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas_result updated only|reload_failed": (
@@ -11534,164 +12743,259 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_bid_areas_result updated only|other_database": (
         "WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{}] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_bid_areas_result updated only|equivalent_path": (
         "WriteReloadResult(value={}, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['areas_collection:7@7'] records=2 values=[{}] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "duplicate_conditions_result reassign|failure": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason='The condition duplicate returned an incomplete identity map.', blocked_uids=[]) | "
-        "calls=1 requests=['condition:10@7,conditions_collection:7@7,page:20@7,takeoff:30@7,takeoff:31@7'] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason='The condition duplicate "
+        "returned an incomplete identity map.', blocked_uids=[]) | "
+        "calls=1 requests=['condition:10@7,conditions_collection:7@7,page:20@7,"
+        "takeoff:30@7,takeoff:31@7'] records=0 values=[] verify=0 reloads=0 "
+        "events=[]"
     ),
     "duplicate_conditions_result reassign|denied": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_result reassign|locked": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_result reassign|conflict": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['condition:10@7,conditions_collection:7@7,page:20@7,takeoff:30@7,takeoff:31@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['condition:10@7,conditions_collection:7@7,page:20@7,"
+        "takeoff:30@7,takeoff:31@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "duplicate_conditions_result reassign|unknown": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=2 requests=['condition:10@7,conditions_collection:7@7,page:20@7,takeoff:30@7,takeoff:31@7'] records=3 values=[None] verify=1 reloads=0 events=[]"
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=2 requests=['condition:10@7,conditions_collection:7@7,page:20@7,"
+        "takeoff:30@7,takeoff:31@7'] records=3 values=[None] verify=1 "
+        "reloads=0 events=[]"
     ),
     "duplicate_conditions_result reassign|reload_failed": (
-        "WriteReloadResult(value=['c9'], write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=2 requests=['condition:10@7,conditions_collection:7@7,page:20@7,takeoff:30@7,takeoff:31@7'] records=3 values=[('c9',)] verify=1 reloads=1 events=[]"
+        "WriteReloadResult(value=['c9'], write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=2 requests=['condition:10@7,conditions_collection:7@7,page:20@7,"
+        "takeoff:30@7,takeoff:31@7'] records=3 values=[('c9',)] verify=1 "
+        "reloads=1 events=[]"
     ),
     "duplicate_conditions_result reassign|other_database": (
-        "WriteReloadResult(value=[], write_success=False, reload_success=False, failure_reason='The property mutation no longer owns the current bid.', blocked_uids=[]) | "
+        "WriteReloadResult(value=[], write_success=False, "
+        "reload_success=False, failure_reason='The property mutation no longer "
+        "owns the current bid.', blocked_uids=[]) | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_result reassign|equivalent_path": (
-        "WriteReloadResult(value=['c9'], write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=2 requests=['condition:10@7,conditions_collection:7@7,page:20@7,takeoff:30@7,takeoff:31@7'] records=3 values=[('c9',)] verify=1 reloads=1 events=['ConditionsChangedEvent']"
+        "WriteReloadResult(value=['c9'], write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=2 requests=['condition:10@7,conditions_collection:7@7,page:20@7,"
+        "takeoff:30@7,takeoff:31@7'] records=3 values=[('c9',)] verify=1 "
+        "reloads=1 events=['ConditionsChangedEvent']"
     ),
 }
 _PLAN_LOCAL_SCENARIO_EXPECTED = {
     "delete_local mixed|failure": (
-        "outcome=failed_before_commit message='The annotation deletion was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
-        "calls=1 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7'] records=0 values=[] verify=0 reloads=0 events=[]"
+        "outcome=failed_before_commit message='The annotation deletion was "
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
+        "calls=1 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
+        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
+        "off:31@7,takeoffs_collection:7@7'] records=0 values=[] verify=0 "
+        "reloads=0 events=[]"
     ),
     "delete_local mixed|denied": (
-        "outcome=rejected message='The database rejected deletion.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected deletion.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_local mixed|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
+        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
+        "off:31@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=[]"
     ),
     "delete_local mixed|unknown": (
-        "outcome=commit_status_unknown message='The database rejected deletion.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7'] records=6 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected "
+        "deletion.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
+        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
+        "off:31@7,takeoffs_collection:7@7'] records=6 values=[None] verify=0 "
+        "reloads=0 events=[]"
     ),
     "delete_local mixed|reload_failed": (
-        "outcome=committed_projection_failed message='The deletion committed, but the local database projection could not be refreshed.' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7'] records=6 values=[True] verify=0 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The deletion committed, "
+        "but the local database projection could not be refreshed.' "
+        "commit=True tokens=() conflict=no authoritative=yes created=() | "
+        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
+        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
+        "off:31@7,takeoffs_collection:7@7'] records=6 values=[True] verify=0 "
+        "reloads=1 events=[]"
     ),
     "delete_local mixed|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7'] records=6 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
+        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
+        "off:31@7,takeoffs_collection:7@7'] records=6 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_local mixed|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7'] records=6 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
+        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
+        "off:31@7,takeoffs_collection:7@7'] records=6 values=[True] verify=0 "
+        "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_local takeoffs only without refresh|failure": (
-        "outcome=failed_before_commit message='The takeoff deletion was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] records=0 values=[] verify=0 reloads=0 events=[]"
+        "outcome=failed_before_commit message='The takeoff deletion was "
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
+        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
+        "records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|denied": (
-        "outcome=rejected message='The database rejected deletion.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected deletion.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|unknown": (
-        "outcome=commit_status_unknown message='The database rejected deletion.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected "
+        "deletion.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
+        "records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|reload_failed": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] records=2 values=[True] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
+        "records=2 values=[True] verify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] records=2 values=[True] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
+        "records=2 values=[True] verify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] records=2 values=[True] verify=0 reloads=0 events=[]"
+        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
+        "records=2 values=[True] verify=0 reloads=0 events=[]"
     ),
     "delete_local annotations only|failure": (
-        "outcome=failed_before_commit message='The annotation deletion was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] records=0 values=[] verify=0 reloads=0 events=[]"
+        "outcome=failed_before_commit message='The annotation deletion was "
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
+        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
+        "records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_local annotations only|denied": (
-        "outcome=rejected message='The database rejected deletion.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected deletion.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_local annotations only|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:rect/a1@7,annotations_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_local annotations only|unknown": (
-        "outcome=commit_status_unknown message='The database rejected deletion.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected "
+        "deletion.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
+        "records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_local annotations only|reload_failed": (
-        "outcome=committed_projection_failed message='The deletion committed, but the local database projection could not be refreshed.' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] records=2 values=[True] verify=0 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The deletion committed, "
+        "but the local database projection could not be refreshed.' "
+        "commit=True tokens=() conflict=no authoritative=yes created=() | "
+        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
+        "records=2 values=[True] verify=0 reloads=1 events=[]"
     ),
     "delete_local annotations only|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
+        "records=2 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "delete_local annotations only|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
+        "records=2 values=[True] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "geometry_local mixed|failure": (
-        "outcome=failed_before_commit message='The takeoff position update was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[] verify=1 reloads=0 events=[]"
+        "outcome=failed_before_commit message='The takeoff position update was "
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
+        "calls=1 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
+        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[] "
+        "verify=1 reloads=0 events=[]"
     ),
     "geometry_local mixed|denied": (
-        "outcome=rejected message='The database rejected the geometry update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the geometry update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "geometry_local mixed|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
+        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=[]"
     ),
     "geometry_local mixed|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the geometry update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "geometry update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
+        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[None] "
+        "verify=1 reloads=0 events=[]"
     ),
     "geometry_local mixed|reload_failed": (
-        "outcome=committed_projection_failed message='The geometry update committed, but the local database projection could not be refreshed.' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[True] verify=1 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The geometry update "
+        "committed, but the local database projection could not be refreshed.' "
+        "commit=True tokens=() conflict=no authoritative=yes created=() | "
+        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
+        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[True] "
+        "verify=1 reloads=1 events=[]"
     ),
     "geometry_local mixed|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
+        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[True] "
+        "verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "geometry_local mixed|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
+        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[True] "
+        "verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "geometry_local rotation only|failure": (
-        "outcome=failed_before_commit message='The takeoff rotation update was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The takeoff rotation update was "
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=1 requests=['page:21@7,takeoff:32@7'] records=0 values=[] verify=1 reloads=0 events=[]"
     ),
     "geometry_local rotation only|denied": (
-        "outcome=rejected message='The database rejected the geometry update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the geometry update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "geometry_local rotation only|conflict": (
@@ -11699,27 +13003,36 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:21@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "geometry_local rotation only|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the geometry update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "geometry update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:21@7,takeoff:32@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "geometry_local rotation only|reload_failed": (
-        "outcome=committed_projection_failed message='The geometry update committed, but the local database projection could not be refreshed.' commit=True tokens=() conflict=no authoritative=yes created=() | "
+        "outcome=committed_projection_failed message='The geometry update "
+        "committed, but the local database projection could not be refreshed.' "
+        "commit=True tokens=() conflict=no authoritative=yes created=() | "
         "calls=1 requests=['page:21@7,takeoff:32@7'] records=1 values=[True] verify=1 reloads=1 events=[]"
     ),
     "geometry_local rotation only|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:21@7,takeoff:32@7'] records=1 values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['page:21@7,takeoff:32@7'] records=1 values=[True] "
+        "verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "geometry_local rotation only|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:21@7,takeoff:32@7'] records=1 values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['page:21@7,takeoff:32@7'] records=1 values=[True] "
+        "verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "geometry_local annotations only without refresh|failure": (
-        "outcome=failed_before_commit message='The annotation position update was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The annotation position update "
+        "was incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=1 requests=['annotation:line/a1@7'] records=0 values=[] verify=1 reloads=0 events=[]"
     ),
     "geometry_local annotations only without refresh|denied": (
-        "outcome=rejected message='The database rejected the geometry update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the geometry update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "geometry_local annotations only without refresh|conflict": (
@@ -11727,7 +13040,9 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=['annotation:line/a1@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "geometry_local annotations only without refresh|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the geometry update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "geometry update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['annotation:line/a1@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "geometry_local annotations only without refresh|reload_failed": (
@@ -11743,11 +13058,14 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['annotation:line/a1@7'] records=1 values=[True] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_text|failure": (
-        "outcome=failed_before_commit message='The plan property update was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The plan property update was "
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=1 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=0 values=[] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_text|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_text|conflict": (
@@ -11755,111 +13073,160 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_text|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_text|reload_failed": (
-        "outcome=committed_projection_failed message='The property update committed, but the local database projection could not be refreshed.' commit=True tokens=() conflict=no authoritative=yes created=() | "
+        "outcome=committed_projection_failed message='The property update "
+        "committed, but the local database projection could not be refreshed.' "
+        "commit=True tokens=() conflict=no authoritative=yes created=() | "
         "calls=1 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=1 values=[True] verify=1 reloads=1 events=[]"
     ),
     "properties_local takeoff_text|other_database": (
-        "outcome=failed_before_commit message='The property mutation no longer owns the current bid.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The property mutation no longer "
+        "owns the current bid.' commit=False tokens=() conflict=no "
+        "authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_text|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=1 values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=1 "
+        "values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "properties_local takeoff_area|failure": (
-        "outcome=failed_before_commit message='The plan property update was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The plan property update was "
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_area|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_area|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_area|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 "
+        "values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_area|reload_failed": (
-        "outcome=committed_projection_failed message='The property update committed, but the local database projection could not be refreshed.' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 values=[True] verify=1 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The property update "
+        "committed, but the local database projection could not be refreshed.' "
+        "commit=True tokens=() conflict=no authoritative=yes created=() | "
+        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 "
+        "values=[True] verify=1 reloads=1 events=[]"
     ),
     "properties_local takeoff_area|other_database": (
-        "outcome=failed_before_commit message='The property mutation no longer owns the current bid.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The property mutation no longer "
+        "owns the current bid.' commit=False tokens=() conflict=no "
+        "authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_area|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 "
+        "values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "properties_local takeoff_condition|failure": (
-        "outcome=failed_before_commit message='The plan property update was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The plan property update was "
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_condition|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_condition|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_condition|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 "
+        "values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_condition|reload_failed": (
-        "outcome=committed_projection_failed message='The property update committed, but the local database projection could not be refreshed.' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 values=[True] verify=1 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The property update "
+        "committed, but the local database projection could not be refreshed.' "
+        "commit=True tokens=() conflict=no authoritative=yes created=() | "
+        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 "
+        "values=[True] verify=1 reloads=1 events=[]"
     ),
     "properties_local takeoff_condition|other_database": (
-        "outcome=failed_before_commit message='The property mutation no longer owns the current bid.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The property mutation no longer "
+        "owns the current bid.' commit=False tokens=() conflict=no "
+        "authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_condition|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 "
+        "values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "properties_local takeoff_negative|failure": (
-        "outcome=failed_before_commit message='The plan property update was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The plan property update was "
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_negative|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_negative|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_negative|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 "
+        "values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_negative|reload_failed": (
-        "outcome=committed_projection_failed message='The property update committed, but the local database projection could not be refreshed.' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 values=[True] verify=1 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The property update "
+        "committed, but the local database projection could not be refreshed.' "
+        "commit=True tokens=() conflict=no authoritative=yes created=() | "
+        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 "
+        "values=[True] verify=1 reloads=1 events=[]"
     ),
     "properties_local takeoff_negative|other_database": (
-        "outcome=failed_before_commit message='The property mutation no longer owns the current bid.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The property mutation no longer "
+        "owns the current bid.' commit=False tokens=() conflict=no "
+        "authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_negative|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 "
+        "values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "properties_local takeoff_curve|failure": (
-        "outcome=failed_before_commit message='The plan property update was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The plan property update was "
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=0 values=[] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_curve|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_curve|conflict": (
@@ -11867,27 +13234,37 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=['takeoff:30@7,takeoff:31@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_curve|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_curve|reload_failed": (
-        "outcome=committed_projection_failed message='The property update committed, but the local database projection could not be refreshed.' commit=True tokens=() conflict=no authoritative=yes created=() | "
+        "outcome=committed_projection_failed message='The property update "
+        "committed, but the local database projection could not be refreshed.' "
+        "commit=True tokens=() conflict=no authoritative=yes created=() | "
         "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=1 values=[True] verify=1 reloads=1 events=[]"
     ),
     "properties_local takeoff_curve|other_database": (
-        "outcome=failed_before_commit message='The property mutation no longer owns the current bid.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The property mutation no longer "
+        "owns the current bid.' commit=False tokens=() conflict=no "
+        "authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_curve|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=1 values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=1 "
+        "values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "properties_local annotation_text|failure": (
-        "outcome=failed_before_commit message='The plan property update was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The plan property update was "
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=1 requests=['annotation:rect/a1@7'] records=0 values=[] verify=1 reloads=0 events=[]"
     ),
     "properties_local annotation_text|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local annotation_text|conflict": (
@@ -11895,27 +13272,36 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=['annotation:rect/a1@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties_local annotation_text|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['annotation:rect/a1@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties_local annotation_text|reload_failed": (
-        "outcome=committed_projection_failed message='The property update committed, but the local database projection could not be refreshed.' commit=True tokens=() conflict=no authoritative=yes created=() | "
+        "outcome=committed_projection_failed message='The property update "
+        "committed, but the local database projection could not be refreshed.' "
+        "commit=True tokens=() conflict=no authoritative=yes created=() | "
         "calls=1 requests=['annotation:rect/a1@7'] records=1 values=[True] verify=1 reloads=1 events=[]"
     ),
     "properties_local annotation_text|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['annotation:rect/a1@7'] records=1 values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['annotation:rect/a1@7'] records=1 values=[True] "
+        "verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "properties_local annotation_text|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['annotation:rect/a1@7'] records=1 values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "calls=1 requests=['annotation:rect/a1@7'] records=1 values=[True] "
+        "verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "properties_local annotation_style without refresh|failure": (
-        "outcome=failed_before_commit message='The plan property update was incomplete.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=failed_before_commit message='The plan property update was "
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=1 requests=['annotation:rect/a1@7'] records=0 values=[] verify=1 reloads=0 events=[]"
     ),
     "properties_local annotation_style without refresh|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local annotation_style without refresh|conflict": (
@@ -11923,7 +13309,9 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=['annotation:rect/a1@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties_local annotation_style without refresh|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['annotation:rect/a1@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties_local annotation_style without refresh|reload_failed": (
@@ -11939,65 +13327,131 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['annotation:rect/a1@7'] records=1 values=[True] verify=1 reloads=0 events=[]"
     ),
     "paste_local same bid|failure": (
-        "outcome=failed_before_commit message='The paste returned an incomplete takeoff UID map.' commit=False tokens=() conflict=no authoritative=no created=() | "
-        "calls=1 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_collection:7@7'] records=0 values=[] verify=0 reloads=0 events=[]"
+        "outcome=failed_before_commit message='The paste returned an "
+        "incomplete takeoff UID map.' commit=False tokens=() conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
+        ",takeoffs_collection:7@7'] records=0 values=[] verify=0 reloads=0 "
+        "events=[]"
     ),
     "paste_local same bid|denied": (
-        "outcome=rejected message='The database rejected paste.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected paste.' commit=False "
+        "tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "paste_local same bid|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
+        ",takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "paste_local same bid|unknown": (
-        "outcome=commit_status_unknown message='The database rejected paste.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_collection:7@7'] records=6 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected paste.' "
+        "commit=True tokens=('lease-1',) conflict=no authoritative=no "
+        "created=() | "
+        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
+        ",takeoffs_collection:7@7'] records=6 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "paste_local same bid|reload_failed": (
-        "outcome=committed_projection_failed message='The paste committed, but the local database projection could not be refreshed.' commit=True tokens=() conflict=no authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') | "
-        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_collection:7@7'] records=6 values=[{'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condition_uids': {}}] verify=0 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The paste committed, but "
+        "the local database projection could not be refreshed.' commit=True "
+        "tokens=() conflict=no authoritative=yes created=('p-new', 'h-new', "
+        "'named-new', 'rect-new') | "
+        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
+        ",takeoffs_collection:7@7'] records=6 values=[{'takeoff_uids': "
+        "{'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': "
+        "{'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, "
+        "'condition_uids': {}}] verify=0 reloads=1 events=[]"
     ),
     "paste_local same bid|other_database": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') | "
-        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_collection:7@7'] records=6 values=[{'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condition_uids': {}}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no "
+        "authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') "
+        "| "
+        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
+        ",takeoffs_collection:7@7'] records=6 values=[{'takeoff_uids': "
+        "{'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': "
+        "{'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, "
+        "'condition_uids': {}}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "paste_local same bid|equivalent_path": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') | "
-        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_collection:7@7'] records=6 values=[{'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condition_uids': {}}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no "
+        "authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') "
+        "| "
+        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
+        ",takeoffs_collection:7@7'] records=6 values=[{'takeoff_uids': "
+        "{'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': "
+        "{'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, "
+        "'condition_uids': {}}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "paste_local cross bid|failure": (
-        "outcome=failed_before_commit message='The paste did not create every required condition.' commit=False tokens=() conflict=no authoritative=no created=() | "
-        "calls=1 requests=['annotations_collection:7@7,conditions_collection:7@7,page:p1@7,takeoffs_collection:7@7'] records=0 values=[] verify=0 reloads=0 events=[]"
+        "outcome=failed_before_commit message='The paste did not create every "
+        "required condition.' commit=False tokens=() conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['annotations_collection:7@7,conditions_collection:7@"
+        "7,page:p1@7,takeoffs_collection:7@7'] records=0 values=[] verify=0 "
+        "reloads=0 events=[]"
     ),
     "paste_local cross bid|denied": (
-        "outcome=rejected message='The database rejected paste.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected paste.' commit=False "
+        "tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "paste_local cross bid|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotations_collection:7@7,conditions_collection:7@7,page:p1@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotations_collection:7@7,conditions_collection:7@"
+        "7,page:p1@7,takeoffs_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=[]"
     ),
     "paste_local cross bid|unknown": (
-        "outcome=commit_status_unknown message='The database rejected paste.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=5 requests=['annotations_collection:7@7,conditions_collection:7@7,page:p1@7,takeoffs_collection:7@7'] records=8 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected paste.' "
+        "commit=True tokens=('lease-1',) conflict=no authoritative=no "
+        "created=() | "
+        "calls=5 requests=['annotations_collection:7@7,conditions_collection:7@"
+        "7,page:p1@7,takeoffs_collection:7@7'] records=8 values=[None] "
+        "verify=0 reloads=0 events=[]"
     ),
     "paste_local cross bid|reload_failed": (
-        "outcome=committed_projection_failed message='The paste committed, but the local database projection could not be refreshed.' commit=True tokens=() conflict=no authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') | "
-        "calls=5 requests=['annotations_collection:7@7,conditions_collection:7@7,page:p1@7,takeoffs_collection:7@7'] records=8 values=[{'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condition_uids': {'c1': 'c9'}}] verify=0 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The paste committed, but "
+        "the local database projection could not be refreshed.' commit=True "
+        "tokens=() conflict=no authoritative=yes created=('p-new', 'h-new', "
+        "'named-new', 'rect-new') | "
+        "calls=5 requests=['annotations_collection:7@7,conditions_collection:7@"
+        "7,page:p1@7,takeoffs_collection:7@7'] records=8 "
+        "values=[{'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
+        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
+        "'rect-new'}, 'condition_uids': {'c1': 'c9'}}] verify=0 reloads=1 "
+        "events=[]"
     ),
     "paste_local cross bid|other_database": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') | "
-        "calls=5 requests=['annotations_collection:7@7,conditions_collection:7@7,page:p1@7,takeoffs_collection:7@7'] records=8 values=[{'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condition_uids': {'c1': 'c9'}}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no "
+        "authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') "
+        "| "
+        "calls=5 requests=['annotations_collection:7@7,conditions_collection:7@"
+        "7,page:p1@7,takeoffs_collection:7@7'] records=8 "
+        "values=[{'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
+        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
+        "'rect-new'}, 'condition_uids': {'c1': 'c9'}}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
     "paste_local cross bid|equivalent_path": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') | "
-        "calls=5 requests=['annotations_collection:7@7,conditions_collection:7@7,page:p1@7,takeoffs_collection:7@7'] records=8 values=[{'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condition_uids': {'c1': 'c9'}}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no "
+        "authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') "
+        "| "
+        "calls=5 requests=['annotations_collection:7@7,conditions_collection:7@"
+        "7,page:p1@7,takeoffs_collection:7@7'] records=8 "
+        "values=[{'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
+        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
+        "'rect-new'}, 'condition_uids': {'c1': 'c9'}}] verify=0 reloads=1 "
+        "events=['DatabaseRefreshedEvent']"
     ),
 }
 _QUEUE_SCENARIO_EXPECTED = {
     "queue_project_create|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_project_create|conflict": (
@@ -12005,35 +13459,50 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['projects_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_project_create|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['projects_collection:database@None'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_create|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_create|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['default_layers_collection:database@None,employee:5@None,job_status:2@None,project:3@None,project_bids:3@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['default_layers_collection:database@None,employee:5@"
+        "None,job_status:2@None,project:3@None,project_bids:3@None'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_create|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['default_layers_collection:database@None,employee:5@None,job_status:2@None,project:3@None,project_bids:3@None'] records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['default_layers_collection:database@None,employee:5@"
+        "None,job_status:2@None,project:3@None,project_bids:3@None'] records=2 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_create orphan|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_create orphan|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['default_layers_collection:database@None,project_bids:orphan@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['default_layers_collection:database@None,project_bid"
+        "s:orphan@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_create orphan|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['default_layers_collection:database@None,project_bids:orphan@None'] records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['default_layers_collection:database@None,project_bid"
+        "s:orphan@None'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_project_rename|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_project_rename|conflict": (
@@ -12041,23 +13510,31 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['project:3@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_project_rename|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['project:3@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_move|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_move|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
+        "None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_move|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None'] records=4 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
+        "None'] records=4 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_move to orphan|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_move to orphan|conflict": (
@@ -12065,11 +13542,14 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['bid:7@7,project_bids:orphan@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_move to orphan|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['bid:7@7,project_bids:orphan@None'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_duplicate|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_duplicate|conflict": (
@@ -12077,35 +13557,50 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['bid:7@7,bid:8@8,project_bids:4@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_duplicate|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=3 requests=['bid:7@7,bid:8@8,project_bids:4@None'] records=3 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_delete|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_delete|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['bid:7@7,bid:8@8,projects_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['bid:7@7,bid:8@8,projects_collection:database@None']"
+        " records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_delete|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['bid:7@7,bid:8@8,projects_collection:database@None'] records=3 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['bid:7@7,bid:8@8,projects_collection:database@None']"
+        " records=3 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_projects_delete|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_projects_delete|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['bid:31@31,bid:41@41,project:3@None,project:4@None,projects_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['bid:31@31,bid:41@41,project:3@None,project:4@None,p"
+        "rojects_collection:database@None'] records=0 values=[None] verify=0 "
+        "reloads=0 events=[]"
     ),
     "queue_projects_delete|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['bid:31@31,bid:41@41,project:3@None,project:4@None,projects_collection:database@None'] records=5 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['bid:31@31,bid:41@41,project:3@None,project:4@None,p"
+        "rojects_collection:database@None'] records=5 values=[None] verify=0 "
+        "reloads=0 events=[]"
     ),
     "queue_bid_job_status_update|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_job_status_update|conflict": (
@@ -12113,191 +13608,289 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['bid:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_job_status_update|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['bid:7@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_areas_save|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_areas_save|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['area:5@7,area:6@7,areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['area:5@7,area:6@7,areas_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_areas_save|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['area:5@7,area:6@7,areas_collection:7@7'] records=4 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['area:5@7,area:6@7,areas_collection:7@7'] records=4 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_cover_sheet_save|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_cover_sheet_save|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotations_collection:7@7,bid:7@7,conditions_collection:7@7,cover_sheet:7@7,employee:5@None,job_status:2@None,pages_collection:7@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotations_collection:7@7,bid:7@7,conditions_colle"
+        "ction:7@7,cover_sheet:7@7,employee:5@None,job_status:2@None,pages_coll"
+        "ection:7@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=[]"
     ),
     "queue_cover_sheet_save|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['annotations_collection:7@7,bid:7@7,conditions_collection:7@7,cover_sheet:7@7,employee:5@None,job_status:2@None,pages_collection:7@7,takeoffs_collection:7@7'] records=6 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['annotations_collection:7@7,bid:7@7,conditions_colle"
+        "ction:7@7,cover_sheet:7@7,employee:5@None,job_status:2@None,pages_coll"
+        "ection:7@7,takeoffs_collection:7@7'] records=6 values=[None] verify=0 "
+        "reloads=0 events=[]"
     ),
     "queue_condition_types_save|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_types_save|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition_type:8@None,condition_type:9@None,condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['condition_type:8@None,condition_type:9@None,conditi"
+        "on_types_collection:database@None'] records=0 values=[None] verify=0 "
+        "reloads=0 events=[]"
     ),
     "queue_condition_types_save|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['condition_type:8@None,condition_type:9@None,condition_types_collection:database@None'] records=4 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['condition_type:8@None,condition_type:9@None,conditi"
+        "on_types_collection:database@None'] records=4 values=[None] verify=0 "
+        "reloads=0 events=[]"
     ),
     "queue_default_layer_insert|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_insert|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_insert|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layers_delete|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layers_delete|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layers_delete|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=2 requests=['default_layers_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=2 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_update rename|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_update rename|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_update rename|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_update show|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_update show|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_update show|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_update show_all|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_update show_all|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_update show_all|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_update reorder|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_update reorder|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['default_layers_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['default_layers_collection:database@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_default_layer_update reorder|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['default_layers_collection:database@None'] "
+        "records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_job_statuses_save|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_job_statuses_save|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['job_status:3@None,job_status:4@None,job_statuses_collection:database@None,projects_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['job_status:3@None,job_status:4@None,job_statuses_co"
+        "llection:database@None,projects_collection:database@None'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_job_statuses_save|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['job_status:3@None,job_status:4@None,job_statuses_collection:database@None,projects_collection:database@None'] records=5 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['job_status:3@None,job_status:4@None,job_statuses_co"
+        "llection:database@None,projects_collection:database@None'] records=5 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_employees_save|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_employees_save|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['employees_collection:database@None,projects_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['employees_collection:database@None,projects_collect"
+        "ion:database@None'] records=0 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "queue_employees_save|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['employees_collection:database@None,projects_collection:database@None'] records=3 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['employees_collection:database@None,projects_collect"
+        "ion:database@None'] records=3 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "queue_pay_classes_save|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_pay_classes_save|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['employees_collection:database@None,pay_classes_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['employees_collection:database@None,pay_classes_coll"
+        "ection:database@None'] records=0 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "queue_pay_classes_save|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['employees_collection:database@None,pay_classes_collection:database@None'] records=3 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['employees_collection:database@None,pay_classes_coll"
+        "ection:database@None'] records=3 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "queue_pages_delete|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_pages_delete|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:rect/20-a@7,annotation:rect/21-a@7,annotations_collection:7@7,page:20@7,page:21@7,pages_collection:7@7,takeoff:20-t@7,takeoff:21-t@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotation:rect/20-a@7,annotation:rect/21-a@7,annot"
+        "ations_collection:7@7,page:20@7,page:21@7,pages_collection:7@7,takeoff"
+        ":20-t@7,takeoff:21-t@7,takeoffs_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_pages_delete|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['annotation:rect/20-a@7,annotation:rect/21-a@7,annotations_collection:7@7,page:20@7,page:21@7,pages_collection:7@7,takeoff:20-t@7,takeoff:21-t@7,takeoffs_collection:7@7'] records=9 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['annotation:rect/20-a@7,annotation:rect/21-a@7,annot"
+        "ations_collection:7@7,page:20@7,page:21@7,pages_collection:7@7,takeoff"
+        ":20-t@7,takeoff:21-t@7,takeoffs_collection:7@7'] records=9 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_pages_delete single|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_pages_delete single|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:rect/20-a@7,annotations_collection:7@7,page:20@7,pages_collection:7@7,takeoff:20-t@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotation:rect/20-a@7,annotations_collection:7@7,p"
+        "age:20@7,pages_collection:7@7,takeoff:20-t@7,takeoffs_collection:7@7']"
+        " records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_pages_delete single|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['annotation:rect/20-a@7,annotations_collection:7@7,page:20@7,pages_collection:7@7,takeoff:20-t@7,takeoffs_collection:7@7'] records=6 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['annotation:rect/20-a@7,annotations_collection:7@7,p"
+        "age:20@7,pages_collection:7@7,takeoff:20-t@7,takeoffs_collection:7@7']"
+        " records=6 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_create|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_create|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,conditions_collection:7@7,layer:40@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['condition_folder:f1@7,condition_type:3@None,conditi"
+        "on_types_collection:database@None,conditions_collection:7@7,layer:40@7"
+        "'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_create|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,conditions_collection:7@7,layer:40@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['condition_folder:f1@7,condition_type:3@None,conditi"
+        "on_types_collection:database@None,conditions_collection:7@7,layer:40@7"
+        "'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_create plain|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_create plain|conflict": (
@@ -12305,83 +13898,122 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_create plain|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['conditions_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_delete|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_delete|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition:c1@7,condition:c2@7,conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['condition:c1@7,condition:c2@7,conditions_collection"
+        ":7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_delete|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['condition:c1@7,condition:c2@7,conditions_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['condition:c1@7,condition:c2@7,conditions_collection"
+        ":7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_duplicate|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_duplicate|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition:c1@7,condition:c2@7,condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['condition:c1@7,condition:c2@7,condition_folder:f1@7"
+        ",condition_type:3@None,condition_types_collection:database@None,condit"
+        "ions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "queue_conditions_duplicate|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=3 requests=['condition:c1@7,condition:c2@7,condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,conditions_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=3 requests=['condition:c1@7,condition:c2@7,condition_folder:f1@7"
+        ",condition_type:3@None,condition_types_collection:database@None,condit"
+        "ions_collection:7@7'] records=3 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "queue_conditions_update|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_update|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition:c1@7,condition:c2@7,condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,layer:40@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['condition:c1@7,condition:c2@7,condition_folder:f1@7"
+        ",condition_type:3@None,condition_types_collection:database@None,layer:"
+        "40@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_update|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=2 requests=['condition:c1@7,condition:c2@7,condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,layer:40@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=2 requests=['condition:c1@7,condition:c2@7,condition_folder:f1@7"
+        ",condition_type:3@None,condition_types_collection:database@None,layer:"
+        "40@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_update clearing type|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_update clearing type|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition:c1@7,condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['condition:c1@7,condition_types_collection:database@"
+        "None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_update clearing type|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['condition:c1@7,condition_types_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['condition:c1@7,condition_types_collection:database@"
+        "None'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_renumber|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_renumber|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition:c1@7,condition:c2@7,conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['condition:c1@7,condition:c2@7,conditions_collection"
+        ":7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_renumber|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['condition:c1@7,condition:c2@7,conditions_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['condition:c1@7,condition:c2@7,conditions_collection"
+        ":7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folder_create|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folder_create|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition_folder:f1@7,conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['condition_folder:f1@7,conditions_collection:7@7'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folder_create|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['condition_folder:f1@7,conditions_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['condition_folder:f1@7,conditions_collection:7@7'] "
+        "records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folder_create root|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folder_create root|conflict": (
@@ -12389,11 +14021,14 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folder_create root|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['conditions_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folder_rename|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folder_rename|conflict": (
@@ -12401,23 +14036,33 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['condition_folder:f1@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folder_rename|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['condition_folder:f1@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folders_delete|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folders_delete|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition_folder:f1@7,condition_folder:f2@7,conditions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['condition_folder:f1@7,condition_folder:f2@7,conditi"
+        "ons_collection:7@7'] records=0 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "queue_condition_folders_delete|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['condition_folder:f1@7,condition_folder:f2@7,conditions_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['condition_folder:f1@7,condition_folder:f2@7,conditi"
+        "ons_collection:7@7'] records=3 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "queue_layer_insert|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_layer_insert|conflict": (
@@ -12425,11 +14070,14 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['layers_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_layer_insert|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['layers_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_layer_delete|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_layer_delete|conflict": (
@@ -12437,35 +14085,48 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['layer:40@7,layers_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_layer_delete|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['layer:40@7,layers_collection:7@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_layers_delete|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_layers_delete|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['layer:40@7,layer:41@7,layers_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['layer:40@7,layer:41@7,layers_collection:7@7'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_layers_delete|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=2 requests=['layer:40@7,layer:41@7,layers_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=2 requests=['layer:40@7,layer:41@7,layers_collection:7@7'] "
+        "records=3 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_layer_reorder|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_layer_reorder|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['layer:40@7,layer:41@7,layers_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['layer:40@7,layer:41@7,layers_collection:7@7'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_layer_reorder|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['layer:40@7,layer:41@7,layers_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['layer:40@7,layer:41@7,layers_collection:7@7'] "
+        "records=3 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_all_layers_show|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_all_layers_show|conflict": (
@@ -12473,11 +14134,14 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['layers_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_all_layers_show|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['layers_collection:7@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_layer_rename|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_layer_rename|conflict": (
@@ -12485,97 +14149,151 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['layer:40@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_layer_rename|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['layer:40@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_project_import|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_project_import|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition_types_collection:database@None,employees_collection:database@None,job_statuses_collection:database@None,pay_classes_collection:database@None,project:9@None,project_bids:9@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['condition_types_collection:database@None,employees_"
+        "collection:database@None,job_statuses_collection:database@None,pay_cla"
+        "sses_collection:database@None,project:9@None,project_bids:9@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_project_import|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=0 requests=['condition_types_collection:database@None,employees_collection:database@None,job_statuses_collection:database@None,pay_classes_collection:database@None,project:9@None,project_bids:9@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=0 requests=['condition_types_collection:database@None,employees_"
+        "collection:database@None,job_statuses_collection:database@None,pay_cla"
+        "sses_collection:database@None,project:9@None,project_bids:9@None'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_project_import orphan|denied": (
-        "outcome=rejected message='The database rejected the project update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the project update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_project_import orphan|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition_types_collection:database@None,employees_collection:database@None,job_statuses_collection:database@None,pay_classes_collection:database@None,project_bids:orphan@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['condition_types_collection:database@None,employees_"
+        "collection:database@None,job_statuses_collection:database@None,pay_cla"
+        "sses_collection:database@None,project_bids:orphan@None'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_project_import orphan|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the project update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=0 requests=['condition_types_collection:database@None,employees_collection:database@None,job_statuses_collection:database@None,pay_classes_collection:database@None,project_bids:orphan@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "project update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=0 requests=['condition_types_collection:database@None,employees_"
+        "collection:database@None,job_statuses_collection:database@None,pay_cla"
+        "sses_collection:database@None,project_bids:orphan@None'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
 }
 _PLAN_QUEUE_SCENARIO_EXPECTED = {
     "placement|denied": (
-        "outcome=rejected message='The database rejected the placement.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the placement.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "placement|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['area:5@7,condition:10@7,condition:11@7,page:20@7,page:21@7,takeoff:30@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['area:5@7,condition:10@7,condition:11@7,page:20@7,pa"
+        "ge:21@7,takeoff:30@7,takeoffs_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "placement|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the placement.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['area:5@7,condition:10@7,condition:11@7,page:20@7,page:21@7,takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "placement.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['area:5@7,condition:10@7,condition:11@7,page:20@7,pa"
+        "ge:21@7,takeoff:30@7,takeoffs_collection:7@7'] records=3 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete mixed|denied": (
-        "outcome=rejected message='The database rejected deletion.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected deletion.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete mixed|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
+        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
+        "off:31@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 "
+        "reloads=0 events=[]"
     ),
     "delete mixed|unknown": (
-        "outcome=commit_status_unknown message='The database rejected deletion.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7'] records=6 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected "
+        "deletion.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
+        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
+        "off:31@7,takeoffs_collection:7@7'] records=6 values=[None] verify=1 "
+        "reloads=0 events=[]"
     ),
     "delete takeoffs only|denied": (
-        "outcome=rejected message='The database rejected deletion.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected deletion.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete takeoffs only|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete takeoffs only|unknown": (
-        "outcome=commit_status_unknown message='The database rejected deletion.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] records=2 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected "
+        "deletion.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
+        "records=2 values=[None] verify=1 reloads=0 events=[]"
     ),
     "delete annotations only|denied": (
-        "outcome=rejected message='The database rejected deletion.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected deletion.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete annotations only|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:rect/a1@7,annotations_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete annotations only|unknown": (
-        "outcome=commit_status_unknown message='The database rejected deletion.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] records=2 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected "
+        "deletion.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
+        "records=2 values=[None] verify=1 reloads=0 events=[]"
     ),
     "geometry mixed|denied": (
-        "outcome=rejected message='The database rejected the geometry update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the geometry update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "geometry mixed|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
+        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=[]"
     ),
     "geometry mixed|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the geometry update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "geometry update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
+        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[None] "
+        "verify=1 reloads=0 events=[]"
     ),
     "geometry rotation only|denied": (
-        "outcome=rejected message='The database rejected the geometry update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the geometry update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "geometry rotation only|conflict": (
@@ -12583,11 +14301,14 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:21@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "geometry rotation only|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the geometry update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "geometry update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:21@7,takeoff:32@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "geometry annotations only|denied": (
-        "outcome=rejected message='The database rejected the geometry update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the geometry update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "geometry annotations only|conflict": (
@@ -12595,11 +14316,14 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['annotation:line/a1@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "geometry annotations only|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the geometry update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "geometry update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['annotation:line/a1@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties takeoff_text|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_text|conflict": (
@@ -12607,59 +14331,82 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_text|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties takeoff_area|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_area|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32"
+        "@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_area|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=2 requests=['condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=3 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=2 requests=['condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32"
+        "@7'] records=3 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties takeoff_condition|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_condition|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_condition|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 "
+        "values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties takeoff_negative|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_negative|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_negative|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 "
+        "values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties takeoff_curve|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_curve|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['page:20@7,page:21@7,takeoff:30@7,takeoff:31@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['page:20@7,page:21@7,takeoff:30@7,takeoff:31@7'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_curve|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=1 requests=['page:20@7,page:21@7,takeoff:30@7,takeoff:31@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
+        "calls=1 requests=['page:20@7,page:21@7,takeoff:30@7,takeoff:31@7'] "
+        "records=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties annotation_text|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties annotation_text|conflict": (
@@ -12667,11 +14414,14 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['annotation:rect/a1@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties annotation_text|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['annotation:rect/a1@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties annotation_style|denied": (
-        "outcome=rejected message='The database rejected the property update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the property update.' "
+        "commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties annotation_style|conflict": (
@@ -12679,35 +14429,53 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['annotation:rect/a1@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties annotation_style|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the property update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the "
+        "property update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['annotation:rect/a1@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "paste same bid|denied": (
-        "outcome=rejected message='The database rejected paste.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected paste.' commit=False "
+        "tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "paste same bid|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
+        ",takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "paste same bid|unknown": (
-        "outcome=commit_status_unknown message='The database rejected paste.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_collection:7@7'] records=6 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected paste.' "
+        "commit=True tokens=('lease-1',) conflict=no authoritative=no "
+        "created=() | "
+        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
+        ",takeoffs_collection:7@7'] records=6 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "paste cross bid|denied": (
-        "outcome=rejected message='The database rejected paste.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected paste.' commit=False "
+        "tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "paste cross bid|conflict": (
         "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotations_collection:7@7,condition:10@7,conditions_collection:7@7,page:p1@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "calls=0 requests=['annotations_collection:7@7,condition:10@7,condition"
+        "s_collection:7@7,page:p1@7,takeoffs_collection:7@7'] records=0 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "paste cross bid|unknown": (
-        "outcome=commit_status_unknown message='The database rejected paste.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
-        "calls=5 requests=['annotations_collection:7@7,condition:10@7,conditions_collection:7@7,page:p1@7,takeoffs_collection:7@7'] records=8 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected paste.' "
+        "commit=True tokens=('lease-1',) conflict=no authoritative=no "
+        "created=() | "
+        "calls=5 requests=['annotations_collection:7@7,condition:10@7,condition"
+        "s_collection:7@7,page:p1@7,takeoffs_collection:7@7'] records=8 "
+        "values=[None] verify=0 reloads=0 events=[]"
     ),
     "page scale|denied": (
-        "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the page setting "
+        "update.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "page scale|conflict": (
@@ -12715,11 +14483,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:20@7,page:21@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page scale|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the page "
+        "setting update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=3 requests=['page:20@7,page:21@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page show_mode|denied": (
-        "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the page setting "
+        "update.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "page show_mode|conflict": (
@@ -12727,11 +14499,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page show_mode|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the page "
+        "setting update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page overlay_image|denied": (
-        "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the page setting "
+        "update.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "page overlay_image|conflict": (
@@ -12739,11 +14515,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page overlay_image|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the page "
+        "setting update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page overlay_rect|denied": (
-        "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the page setting "
+        "update.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "page overlay_rect|conflict": (
@@ -12751,11 +14531,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page overlay_rect|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the page "
+        "setting update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page overlay_placement|denied": (
-        "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the page setting "
+        "update.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "page overlay_placement|conflict": (
@@ -12763,11 +14547,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page overlay_placement|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the page "
+        "setting update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page invert|denied": (
-        "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the page setting "
+        "update.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "page invert|conflict": (
@@ -12775,11 +14563,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page invert|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the page "
+        "setting update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page bitonal|denied": (
-        "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the page setting "
+        "update.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "page bitonal|conflict": (
@@ -12787,11 +14579,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page bitonal|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the page "
+        "setting update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page image_adjustments|denied": (
-        "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the page setting "
+        "update.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "page image_adjustments|conflict": (
@@ -12799,11 +14595,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:20@7,page:21@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page image_adjustments|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the page "
+        "setting update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:20@7,page:21@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page area|denied": (
-        "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the page setting "
+        "update.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "page area|conflict": (
@@ -12811,11 +14611,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page area|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the page "
+        "setting update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page name|denied": (
-        "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the page setting "
+        "update.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "page name|conflict": (
@@ -12823,11 +14627,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page name|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the page "
+        "setting update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page layer_show|denied": (
-        "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "outcome=rejected message='The database rejected the page setting "
+        "update.' commit=False tokens=() conflict=no authoritative=no "
+        "created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "page layer_show|conflict": (
@@ -12835,7 +14643,9 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=['layer:40@7,layer:41@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "page layer_show|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "outcome=commit_status_unknown message='The database rejected the page "
+        "setting update.' commit=True tokens=('lease-1',) conflict=no "
+        "authoritative=no created=() | "
         "calls=2 requests=['layer:40@7,layer:41@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
 }
@@ -14120,7 +15930,7 @@ class ProjectWriteExecutorContractTests(unittest.TestCase):
         row = next(row for row in rows() if row[0] == label)
         results, submit = row[1], row[2]
         harness = _Harness(results)
-        if len(row) > 3 and row[3]:
+        if len(row) > _SETUP_COLUMN and row[3]:
             row[3](harness)
         submit(harness.service, lambda _result: None)
         _request, execute, _callback = harness.provider.requests[-1]
@@ -18030,7 +19840,6 @@ class ProjectWriteModuleBoundarySweepTests(unittest.TestCase):
         """The coordinator is named only in a string annotation; importing it at run time
         would make the write service depend on (and risk a cycle with) the coordinator.
         """
-        from ost_visualizer.application.services import project_write_service
 
         self.assertFalse(hasattr(project_write_service, "SqlCollaborationCoordinator"))
         self.assertIs(project_write_service.TYPE_CHECKING, False)
@@ -18061,9 +19870,6 @@ class ProjectWriteRenumberResultTests(unittest.TestCase):
         )
 
     def test_the_condition_number_overflow_reaches_the_caller_as_its_message(self):
-        from ost_visualizer.application.dtos.update_condition_dto import (
-            ConditionNumberOverflowError,
-        )
 
         message = "Cannot renumber the conditions: no temporary numbers are free."
         harness = self._harness(
@@ -18100,10 +19906,6 @@ class ProjectWriteRenumberResultTests(unittest.TestCase):
 
 class ProjectWriteCreateConditionRefusalTests(unittest.TestCase):
     def test_a_refused_spec_reaches_the_caller_as_its_message(self):
-        from ost_visualizer.application.dtos.create_condition_spec_dto import (
-            CreateConditionSpec,
-            InvalidConditionSpecError,
-        )
 
         message = "Condition name cannot be empty."
         harness = _Harness({"insert_condition": InvalidConditionSpecError(message)})
@@ -20009,9 +21811,6 @@ class ConditionNumberOverflowResultTests(unittest.TestCase):
     )
 
     def _overflow(self):
-        from ost_visualizer.application.dtos.update_condition_dto import (
-            ConditionNumberOverflowError,
-        )
 
         return ConditionNumberOverflowError(self.MESSAGE)
 

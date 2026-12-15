@@ -4,13 +4,19 @@ import logging
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ..dtos.user_workspace_state_dtos import UserBidWorkspaceState, UserPageViewState
-from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
-from ..interfaces.i_sql_workspace_state_repository import ISqlWorkspaceStateRepository
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
+    from ..interfaces.i_sql_workspace_state_repository import (
+        ISqlWorkspaceStateRepository,
+    )
 
 
 @dataclass(frozen=True)

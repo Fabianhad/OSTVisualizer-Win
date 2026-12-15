@@ -12,6 +12,8 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyProjectInfo,
 )
 
+_CAB_DATA_BLOCK_SIZE = 32768
+
 
 class FakeImporter:
     def __init__(self):
@@ -265,7 +267,7 @@ def _write_legacy_ansi_cab(path: Path, members: list[tuple[str, bytes]]) -> None
             + b"\0"
         )
         folder_data.extend(content)
-    if len(folder_data) > 32768:
+    if len(folder_data) > _CAB_DATA_BLOCK_SIZE:
         raise ValueError("minimal CAB fixture exceeds one uncompressed data block")
     file_table = b"".join(file_entries)
     files_offset = 36 + 8

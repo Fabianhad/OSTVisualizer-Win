@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class AnnotationCaptionId(str, Enum):
+class AnnotationCaptionId(StrEnum):
     LABEL = "label"
     LENGTH = "length"
     AREA = "area"

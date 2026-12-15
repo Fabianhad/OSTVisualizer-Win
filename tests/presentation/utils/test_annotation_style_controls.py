@@ -36,6 +36,9 @@ from tests.presentation.dialogs.options.preference_support import (
     _submenu_by_title as _preferences_support__submenu_by_title,
 )
 
+_INITIAL_LINE_WIDTH = 4
+_SELECTED_LINE_WIDTH = 8
+
 
 class AnnotationStyleControlsPreferenceTests(unittest.TestCase):
     @classmethod
@@ -248,13 +251,13 @@ class AnnotationStyleControlsPreferenceTests(unittest.TestCase):
             )
             self.assertEqual(
                 [action.isChecked() for action in width_actions],
-                [width == 4 for width in range(1, 17)],
+                [width == _INITIAL_LINE_WIDTH for width in range(1, 17)],
             )
             width_actions[7].trigger()
             self.assertEqual(selected[-1].line_width, 8.0)
             self.assertEqual(
                 [action.isChecked() for action in width_actions],
-                [width == 8 for width in range(1, 17)],
+                [width == _SELECTED_LINE_WIDTH for width in range(1, 17)],
             )
             self.assertEqual(
                 menu.actions()[-1].text(), ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_COLOR
@@ -655,6 +658,10 @@ class AnnotationStyleControlsPreferenceTests(unittest.TestCase):
                     with self.assertRaisesRegex(
                         ValueError, f"style {control} requires .*setter"
                     ):
-                        factory(parent, lambda: AnnotationStyle(), None)
+
+                        def call_AnnotationStyle():
+                            return AnnotationStyle()
+
+                        factory(parent, call_AnnotationStyle, None)
         finally:
             parent.deleteLater()

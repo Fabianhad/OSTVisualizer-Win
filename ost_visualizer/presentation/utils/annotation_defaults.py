@@ -23,6 +23,9 @@ from ...domain.entities.config import Config
 from .font_catalog import resolve_font_definition
 from .plan_tool_registry import PLAN_ANNOTATION_TOOL_SPECS
 
+_BOLD_FONT_WEIGHT = 700
+
+
 DIMENSION_ANNOTATION_WIDTH = 1.0
 NAMED_VIEW_DEFAULT_COLOR = "#008000"
 PLACEABLE_ANNOTATION_TYPES = frozenset(
@@ -154,7 +157,7 @@ def apply_config_owned_annotation_defaults(config: Config) -> None:
         color=config.default_text_color,
         font_name=text.family,
         font_size=text.point_size,
-        font_bold=text.weight == 700,
+        font_bold=text.weight == _BOLD_FONT_WEIGHT,
         font_italic=text.italic,
         font_underline=text.underline,
     )
@@ -164,7 +167,7 @@ def apply_config_owned_annotation_defaults(config: Config) -> None:
         color=config.default_dimension_annotation_color,
         font_name=dimension.family,
         font_size=dimension.point_size,
-        font_bold=dimension.weight == 700,
+        font_bold=dimension.weight == _BOLD_FONT_WEIGHT,
         font_italic=dimension.italic,
         font_underline=dimension.underline,
     )

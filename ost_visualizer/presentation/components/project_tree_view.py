@@ -1,19 +1,16 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
 
 from ...application.events.app_events import AppEvents
-from ...domain.entities.bid import Bid
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.identity_refs import BidRef
-from ...domain.entities.loaded_file import LoadedFile
-from ...domain.entities.project import Project
 from ...shared.texts import CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED
 from ..actions.action_ids import (
     ACTION_COPY,
@@ -79,6 +76,17 @@ from ..utils.condition_tree_style import apply_tree_indentation
 from ..utils.qt_lifecycle import exec_transient_menu
 from .project_filter import BidFilterFields
 from .project_filter_bar import ProjectFilterBar
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ...domain.entities.bid import Bid
+    from ...domain.entities.loaded_file import LoadedFile
+    from ...domain.entities.project import Project
+
+_MAX_NOTES_DISPLAY_LENGTH = 80
+_MIN_DISPLAYABLE_YEAR = 1900
+
 
 SortValue = int | float | datetime | str | None
 _DELETED_PROJECT_UID = "1"
@@ -741,12 +749,14 @@ class ProjectView(QtWidgets.QWidget):
             bid.bid_date.strftime("%m/%d/%Y %I:%M:%S %p") if bid.bid_date else ""
         )
         notes = bid.notes or ""
-        notes_display = notes[:77] + "..." if len(notes) > 80 else notes
+        notes_display = (
+            notes[:77] + "..." if len(notes) > _MAX_NOTES_DISPLAY_LENGTH else notes
+        )
         copy_from_display = str(bid.copy_from_bid_no) if bid.copy_from_bid_no else ""
         copy_ts = bid.copy_timestamp
         copy_timestamp_display = (
             copy_ts.strftime("%m/%d/%Y %I:%M:%S %p")
-            if isinstance(copy_ts, datetime) and copy_ts.year >= 1900
+            if isinstance(copy_ts, datetime) and copy_ts.year >= _MIN_DISPLAYABLE_YEAR
             else ""
         )
         return [

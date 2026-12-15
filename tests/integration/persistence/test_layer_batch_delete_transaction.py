@@ -24,6 +24,9 @@ from ost_visualizer.application.use_cases.project.delete_layer_use_case import (
     DeleteLayerUseCase,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.infrastructure.database.bid_owned_identity import (
+    IncoherentBidOwnedScopeError,
+)
 from tests.integration.persistence.test_condition_duplicate_transaction import (
     _TransactionWriter,
 )
@@ -83,9 +86,6 @@ class LayerBatchDeleteTransactionTests(unittest.TestCase):
         self.service._reload_database.assert_not_called()
 
     def test_a_writer_error_mid_batch_rolls_back_and_reaches_the_caller(self):
-        from ost_visualizer.infrastructure.database.bid_owned_identity import (
-            IncoherentBidOwnedScopeError,
-        )
 
         with self.assertRaises(IncoherentBidOwnedScopeError):
             self.service.delete_layers("database", ["30", "40"])

@@ -37,6 +37,12 @@ from ost_visualizer.shared.texts import (
 )
 
 
+def _raw_area(calc_type, *measures, **named_measures):
+    return uom._calc_raw_for_area(
+        calc_type, uom._AreaMeasures(*measures, **named_measures)
+    )
+
+
 class UomServiceTests(unittest.TestCase):
     def test_axis_aligned_circular_curve_uses_its_arc_length(self):
         quantity, _quantity2, _quantity3 = calculate_condition_quantities(
@@ -1197,15 +1203,11 @@ class UomRawAreaDefaultTests(unittest.TestCase):
         for calc_type in (16, 17, 18):
             with self.subTest(calc_type=calc_type):
                 self.assertEqual(
-                    uom._calc_raw_for_area(
-                        calc_type, 2.0, 144.0, 0.0, 48.0, 0.0, 0.0, 0.0
-                    ),
+                    _raw_area(calc_type, 2.0, 144.0, 0.0, 48.0, 0.0, 0.0, 0.0),
                     0.0,
                 )
         self.assertEqual(
-            uom._calc_raw_for_area(
-                uom.CALC_AREA, 2.0, 144.0, 36.0, 48.0, 24.0, 0.0, 0.0
-            ),
+            _raw_area(uom.CALC_AREA, 2.0, 144.0, 36.0, 48.0, 24.0, 0.0, 0.0),
             108.0,
         )
 
@@ -1217,7 +1219,7 @@ class UomRawAreaDefaultTests(unittest.TestCase):
             for given in ({}, {"bbox_h": 12.0}, {"bbox_w": 12.0}):
                 with self.subTest(calc_type=calc_type, given=given):
                     self.assertEqual(
-                        uom._calc_raw_for_area(
+                        _raw_area(
                             calc_type,
                             0.0,
                             144.0,
@@ -1311,7 +1313,7 @@ class UomSecondReviewGapTests(unittest.TestCase):
         # unit = grid size + gap = 5; a 12 x 12 inch box needs ceil(12/5) = 3 cells for
         # the length formula and floor(12/5) = 2 whole cells per axis for the tile count.
         def raw(calc_type, size1, size2, gap):
-            return uom._calc_raw_for_area(
+            return _raw_area(
                 calc_type,
                 0.0,
                 144.0,
@@ -1350,7 +1352,7 @@ class UomSecondReviewGapTests(unittest.TestCase):
             for size1, size2 in ((-5.0, 2.0), (2.0, -5.0)):
                 with self.subTest(calc_type=calc_type, sizes=(size1, size2)):
                     self.assertEqual(
-                        uom._calc_raw_for_area(
+                        _raw_area(
                             calc_type,
                             0.0,
                             144.0,
@@ -1373,7 +1375,7 @@ class UomSecondReviewGapTests(unittest.TestCase):
             for only in ({"grid_size1": 3.0}, {"grid_size2": 3.0}):
                 with self.subTest(calc_type=calc_type, only=only):
                     self.assertEqual(
-                        uom._calc_raw_for_area(
+                        _raw_area(
                             calc_type, 0.0, 144.0, 0.0, 48.0, 0.0, 0.0, 0.0, **only
                         ),
                         0.0,
@@ -1873,10 +1875,9 @@ def _circumcircle_arc_length(p1, control, p2):
     end = math.atan2(cy - uy, cx - ux)
     counter_clockwise = (bx - ax) * (cy - by) - (by - ay) * (cx - bx) > 0
     full_turn = 2.0 * math.pi
-    if counter_clockwise:
-        sweep = (end - start) % full_turn
-    else:
-        sweep = (start - end) % full_turn
+    sweep = (
+        (end - start) % full_turn if counter_clockwise else (start - end) % full_turn
+    )
     return radius * sweep
 
 
@@ -2050,7 +2051,7 @@ class UomWaveThreeSlopeAndGridDefaultTests(unittest.TestCase):
                         **kwargs,
                     )[0]
                     self.assertAlmostEqual(public, expected)
-                    direct = uom._calc_raw_for_area(
+                    direct = _raw_area(
                         calc_type,
                         0.0,
                         144.0,

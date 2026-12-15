@@ -38,9 +38,12 @@ class CleanupDeletedFilesUseCase:
             try:
                 self.file_state_repository.save(file_state)
             except OSError as exc:
-                self.logger.error("Failed to save file state after cleanup: %s", exc)
+                self._log_save_failure(exc)
                 return 0
         return removed_count
+
+    def _log_save_failure(self, error: OSError) -> None:
+        self.logger.error("Failed to save file state after cleanup: %s", error)
 
 
 def _entry_exists(entry: FileEntry) -> bool:

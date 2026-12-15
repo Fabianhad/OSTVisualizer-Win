@@ -10,6 +10,7 @@ from ost_visualizer.domain.entities.tower_crane_spec import (
     default_tower_crane_spec,
     resolve_tower_crane,
 )
+from ost_visualizer.presentation.components import ost_renderer
 from ost_visualizer.presentation.visualization.assets.tower_crane_asset import (
     TOWER_CRANE_KIT_VERSION,
     TOWER_CRANE_REQUIRED_PARTS,
@@ -34,6 +35,9 @@ from tests.presentation.visualization.assets.glb_positions import (
     mast_anchor_bounds,
     open_edges,
 )
+
+_TRIANGLES_MODE = 4
+
 
 REPO = Path(__file__).resolve().parents[4]
 FEET_PER_METRE = 1 / 0.3048
@@ -105,7 +109,7 @@ class _ShippedKitChecks:
         meshes = self.document["meshes"]
         for node in self.document["nodes"]:
             primitives = meshes[node["mesh"]]["primitives"]
-            triangles = [p for p in primitives if p["mode"] == 4]
+            triangles = [p for p in primitives if p["mode"] == _TRIANGLES_MODE]
             lines = [p for p in primitives if p["mode"] == 1]
             with self.subTest(part=node["name"]):
                 self.assertTrue(triangles)
@@ -275,7 +279,6 @@ class _ShippedKitChecks:
         self.assertAlmostEqual(parts["rope"]["max"][1], 1.0, delta=0.001)
 
     def test_the_native_parser_reads_the_kit_as_named_components(self):
-        from ost_visualizer.presentation.components import ost_renderer
 
         summary = ost_renderer.parse_instanced_model_summary(
             self.data, INCHES_PER_METRE
@@ -500,7 +503,7 @@ class LiebherrKitTests(_ShippedKitChecks, unittest.TestCase):
             used = {
                 p["material"]
                 for p in self.document["meshes"][node["mesh"]]["primitives"]
-                if p["mode"] == 4
+                if p["mode"] == _TRIANGLES_MODE
             }
             with self.subTest(part=node["name"]):
                 expected = {

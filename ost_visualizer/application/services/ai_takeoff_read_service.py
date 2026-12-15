@@ -61,6 +61,12 @@ from ..interfaces.i_ai_takeoff_pdf_source import IAiTakeoffPdfSource
 from ..interfaces.i_ai_takeoff_sidecar_repository import IAiTakeoffSidecarRepository
 from .ai_takeoff_sidecar_service import load_sidecar_context
 
+_ROTATION_QUARTER_TURN = 90
+_ROTATION_HALF_TURN = 180
+_ROTATION_THREE_QUARTER_TURN = 270
+_BOX_NUMBER_COUNT = 4
+
+
 QUANTITY_DECIMALS = 4
 POINTS_PER_INCH = 72.0
 _CONDITION_TYPE_NAMES = {
@@ -642,11 +648,11 @@ def _raw_to_page(x: float, y: float, frame: tuple) -> tuple:
     raw_w, raw_h, rotation = frame
     x = float(x)
     y = float(y)
-    if rotation == 90:
+    if rotation == _ROTATION_QUARTER_TURN:
         return y, x
-    if rotation == 180:
+    if rotation == _ROTATION_HALF_TURN:
         return raw_w - x, y
-    if rotation == 270:
+    if rotation == _ROTATION_THREE_QUARTER_TURN:
         return raw_h - y, raw_w - x
     return x, raw_h - y
 
@@ -760,11 +766,11 @@ def _unclip_groups(linework: list, box: tuple) -> list:
 
 def _page_to_raw(x: float, y: float, frame: tuple) -> tuple:
     raw_w, raw_h, rotation = frame
-    if rotation == 90:
+    if rotation == _ROTATION_QUARTER_TURN:
         return y, x
-    if rotation == 180:
+    if rotation == _ROTATION_HALF_TURN:
         return raw_w - x, y
-    if rotation == 270:
+    if rotation == _ROTATION_THREE_QUARTER_TURN:
         return raw_w - y, raw_h - x
     return x, raw_h - y
 
@@ -797,7 +803,7 @@ def _scale_values(values: list, factor: float | None) -> list | None:
 
 
 def _numbers(values: Any, label: str) -> tuple:
-    if not isinstance(values, list) or len(values) != 4:
+    if not isinstance(values, list) or len(values) != _BOX_NUMBER_COUNT:
         raise AiTakeoffRequestError(
             ERROR_INVALID_ARGUMENT, f"{label} needs four numbers"
         )

@@ -1,5 +1,7 @@
+import importlib
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from PySide6 import QtGui, QtWidgets
 
@@ -8,6 +10,7 @@ from ost_visualizer.presentation.actions.action_ids import (
     ACTION_UNDO,
     ACTION_ZOOM_IN,
 )
+from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
 from ost_visualizer.presentation.components.popup_tracking_combo import (
     PopupTrackingComboBox,
 )
@@ -16,6 +19,7 @@ from ost_visualizer.presentation.texts import (
     ACTION_ZOOM_IN_LABEL,
 )
 from ost_visualizer.presentation.windows.mesh_view_window import MeshViewWindow
+from tests.presentation.windows.detached_controls_support import FakeWindowIconProvider
 
 
 class MeshViewWindowCleanupTests(unittest.TestCase):
@@ -404,13 +408,10 @@ class DetachedThreeDControlStripLayoutTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self):
-        from unittest.mock import patch
 
-        from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
-        from tests.integration.surfaces.test_presentation import FakeColorService
-        from tests.presentation.windows.detached_controls_support import (
-            FakeWindowIconProvider,
-        )
+        FakeColorService = importlib.import_module(
+            "tests.integration.surfaces.test_presentation"
+        ).FakeColorService
 
         renderer = patch.object(OpenGLViewer, "_ensure_renderer", _native_renderer_off)
         renderer.start()

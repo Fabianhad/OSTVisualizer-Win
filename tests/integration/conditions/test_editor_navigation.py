@@ -1,3 +1,4 @@
+import importlib
 import os
 import unittest
 from dataclasses import replace
@@ -37,9 +38,39 @@ from ost_visualizer.shared.texts import (
 from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import logging
+
+from ost_visualizer.application.dtos.collaboration_dtos import EditLeaseLoss
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.services.project_write_service import (
+    ProjectWriteService,
+)
+from ost_visualizer.application.use_cases.project.load_bid_use_case import (
+    LoadBidUseCase,
+)
+from ost_visualizer.application.use_cases.project.reload_database_use_case import (
+    ReloadDatabaseUseCase,
+)
+from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
+from ost_visualizer.domain.entities.file_results import BidLoadResult, FileLoadResult
+from ost_visualizer.domain.entities.hierarchy_data import (
+    HierarchyBidInfo,
+    HierarchyData,
+    HierarchyFileEntry,
+)
+from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.presentation.texts import (
     CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION,
 )
+
+_FORWARD_STEPS = 3
+
+
+def _record_warning_messages(messages):
+    def show_warning(_parent, _title, message, *_details, **_options):
+        messages.append(message)
+
+    return show_warning
 
 
 class FakeReadService:
@@ -390,31 +421,6 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
         return warnings
 
     def _make_mdb_creation_harness(self, *, foldered):
-        import logging
-
-        from ost_visualizer.application.events.app_events import AppEvents
-        from ost_visualizer.application.services.project_write_service import (
-            ProjectWriteService,
-        )
-        from ost_visualizer.application.use_cases.project.load_bid_use_case import (
-            LoadBidUseCase,
-        )
-        from ost_visualizer.application.use_cases.project.reload_database_use_case import (
-            ReloadDatabaseUseCase,
-        )
-        from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
-        from ost_visualizer.domain.entities.file_results import (
-            BidLoadResult,
-            FileLoadResult,
-        )
-        from ost_visualizer.domain.entities.hierarchy_data import (
-            HierarchyBidInfo,
-            HierarchyData,
-            HierarchyFileEntry,
-        )
-        from ost_visualizer.domain.services.project_data_service import (
-            ProjectDataService,
-        )
 
         harness = self._make_harness(foldered=foldered)
         persisted = dict(harness.data.conditions)
@@ -494,7 +500,9 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
         return harness
 
     def test_mdb_navigation_uses_targeted_writer_projection_without_bid_reload(self):
-        from ost_visualizer.application.events.app_events import AppEvents
+        AppEvents = importlib.import_module(
+            "ost_visualizer.application.events.app_events"
+        ).AppEvents
 
         harness = self._make_mdb_creation_harness(foldered=True)
         data = harness.data
@@ -657,7 +665,6 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
     def test_committed_mdb_creation_does_not_adopt_replacements_from_event_consumers(
         self,
     ):
-        from ost_visualizer.application.events.app_events import AppEvents
 
         for target in ("bid", "condition", "folder", "selection"):
             with self.subTest(target=target):
@@ -789,9 +796,7 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                     ),
                     patch(
                         "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
-                        side_effect=lambda _parent, _title, message, *_details, _dialog_warnings=dialog_warnings, **_options: (
-                            _dialog_warnings.append(message)
-                        ),
+                        side_effect=_record_warning_messages(dialog_warnings),
                     ),
                 ):
                     harness.handler.on_create_requested("f1")
@@ -1054,8 +1059,6 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
         self.assertEqual(len(harness.ended_leases), 1)
 
     def test_sql_navigation_ignores_old_lease_loss_but_rejects_current_lease_loss(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import EditLeaseLoss
-        from ost_visualizer.application.events.app_events import AppEvents
 
         harness = self._make_harness(sql=True, foldered=True)
         rejected = []
@@ -1876,7 +1879,7 @@ class ConditionRepeatedSaveOwnershipTests(unittest.TestCase):
                     get_bid=lambda _bid_ref, *, bid_owner=bid_owner: bid_owner,
                     get_cdn_types=dict,
                     get_bid_layer_snapshot=list,
-                    get_layer_uids_in_use=lambda: set(),
+                    get_layer_uids_in_use=set,
                 )
                 read = FakeReadService()
                 read.get_cdn_types = lambda _db: {}
@@ -1986,9 +1989,7 @@ class ConditionRepeatedSaveOwnershipTests(unittest.TestCase):
                         ),
                         patch(
                             "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
-                            side_effect=lambda _parent, _title, message, *_details, _dialog_warnings=dialog_warnings, **_options: (
-                                _dialog_warnings.append(message)
-                            ),
+                            side_effect=_record_warning_messages(dialog_warnings),
                         ),
                     ):
                         handler.on_edit_requested(["1"])
@@ -2131,7 +2132,11 @@ class ConditionEditorNavigationFormTests(unittest.TestCase):
         def execute(dialog):
             for step, uid in enumerate(("c1", "c2", "c3", "c2", "c1")):
                 if step:
-                    (dialog._on_next if step < 3 else dialog._on_previous)()
+                    (
+                        dialog._on_next
+                        if step < _FORWARD_STEPS
+                        else dialog._on_previous
+                    )()
                 reader, values = expected[uid]
                 self.assertEqual(dialog._current_uid, uid)
                 self.assertEqual(reader(dialog), values, uid)

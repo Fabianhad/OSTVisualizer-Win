@@ -3,8 +3,12 @@ import unittest
 from collections import Counter
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import ast
+import inspect
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.managers import shortcut_registry as registry
 from ost_visualizer.presentation.managers.shortcut_manager import (
     ShortcutId,
@@ -90,7 +94,6 @@ class ShortcutRegistryShapeTests(unittest.TestCase):
         )
 
     def test_every_shown_text_is_a_texts_constant(self):
-        from ost_visualizer.presentation import texts
 
         values = {value for value in vars(texts).values() if isinstance(value, str)}
         for entry in registry.SHORTCUT_ENTRIES:
@@ -101,8 +104,6 @@ class ShortcutRegistryShapeTests(unittest.TestCase):
                     self.assertIn(entry.keys_label, values)
 
     def test_the_registry_source_holds_no_literal_text_but_entry_ids(self):
-        import ast
-        import inspect
 
         tree = ast.parse(inspect.getsource(registry))
         literals = []
@@ -122,7 +123,6 @@ class ShortcutRegistryShapeTests(unittest.TestCase):
         self.assertEqual(literals, [])
 
     def test_the_overlay_alignment_keys_are_listed_for_the_align_tool(self):
-        from ost_visualizer.presentation import texts
 
         entries = {
             entry_id: registry.entry(entry_id)

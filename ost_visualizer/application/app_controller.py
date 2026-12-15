@@ -85,9 +85,10 @@ class AppController:
                 )
                 return True
             self.logger.error("Failed to unload file: %s", result.error_message)
-            return False
         except Exception as exc:
-            self.logger.exception("Error unloading file: %s", exc)
+            self.logger.error("Error unloading file: %s", exc, exc_info=True)
+            return False
+        else:
             return False
 
     def load_files_from_config(self) -> list[str]:
@@ -118,10 +119,11 @@ class AppController:
                     except Exception:
                         capability_service.mark_disconnected(entry.database_id)
                         self.logger.exception("Error scheduling SQL database startup")
-            return loaded
         except Exception as exc:
-            self.logger.exception("Error loading files from config: %s", exc)
+            self.logger.error("Error loading files from config: %s", exc, exc_info=True)
             return []
+        else:
+            return loaded
 
     def _auto_discover_databases(self) -> None:
         try:
@@ -167,10 +169,11 @@ class AppController:
                 self._file_state_model.update_entries(entries)
             if self._database_descriptor_registry is not None:
                 self._database_descriptor_registry.register(entry.descriptor)
-            return db_str
         except Exception as exc:
-            self.logger.exception("Error creating database: %s", exc)
+            self.logger.error("Error creating database: %s", exc, exc_info=True)
             return None
+        else:
+            return db_str
 
     def subscribe_to_event(self, event_name: str, callback) -> None:
         self.event_bus.subscribe(event_name, callback)

@@ -10,6 +10,9 @@ from ..config import (
     SPLASH_TITLE_FONT_SIZE,
 )
 
+_DARK_BACKGROUND_LIGHTNESS = 0.5
+
+
 _INDICATORS = (
     QtWidgets.QStyle.PrimitiveElement.PE_IndicatorCheckBox,
     QtWidgets.QStyle.PrimitiveElement.PE_IndicatorRadioButton,
@@ -20,7 +23,10 @@ _COLOR_SCHEMES = {
     Config.THEME_DARK: Qt.ColorScheme.Dark,
     Config.THEME_LIGHT: Qt.ColorScheme.Light,
 }
-_theme_choice = Config.THEME_SYSTEM
+
+
+class _ThemeState:
+    choice = Config.THEME_SYSTEM
 
 
 class ActiveIndicatorStyle(QtWidgets.QProxyStyle):
@@ -59,18 +65,17 @@ def _style_hints() -> QtGui.QStyleHints:
 
 
 def apply_theme_choice(choice: str) -> None:
-    global _theme_choice
     scheme = _COLOR_SCHEMES.get(choice)
     if scheme is None:
         _style_hints().unsetColorScheme()
-        _theme_choice = Config.THEME_SYSTEM
+        _ThemeState.choice = Config.THEME_SYSTEM
         return
     _style_hints().setColorScheme(scheme)
-    _theme_choice = choice
+    _ThemeState.choice = choice
 
 
 def current_theme_choice() -> str:
-    return _theme_choice
+    return _ThemeState.choice
 
 
 def _get_window_color_from_palette(widget: QtWidgets.QWidget) -> QtGui.QColor:
@@ -119,7 +124,7 @@ def get_app_error_text_color(
             if palette
             else QtGui.QColor(255, 255, 255)
         )
-    if background.lightnessF() < 0.5:
+    if background.lightnessF() < _DARK_BACKGROUND_LIGHTNESS:
         return QtGui.QColor(_ERROR_TEXT_ON_DARK)
     return QtGui.QColor(_ERROR_TEXT_ON_LIGHT)
 

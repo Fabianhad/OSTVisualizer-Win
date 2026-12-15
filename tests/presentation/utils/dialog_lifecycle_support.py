@@ -6,6 +6,8 @@ from PySide6 import QtWidgets
 
 from ost_visualizer.application.dtos.license_view_model_dto import LicenseViewModelDto
 
+_INK_COLOR_DELTA_MIN = 12
+
 
 def _app():
     app = QtWidgets.QApplication.instance()
@@ -27,7 +29,7 @@ def _painted_x_bounds(widget):
                 + abs(color.green() - background.green())
                 + abs(color.blue() - background.blue())
             )
-            if color.alpha() > 0 and color_delta > 12:
+            if color.alpha() > 0 and color_delta > _INK_COLOR_DELTA_MIN:
                 min_x = min(min_x, x)
                 max_x = max(max_x, x)
     return min_x, max_x, image.width()

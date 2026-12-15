@@ -74,14 +74,16 @@ class DialogLifecycleTests(unittest.TestCase):
         _dialog_lifecycle_support__app()
         status_updates = []
         menu_updates = []
+
+        def set_license_active(active):
+            return status_updates.append(active)
+
         coordinator = LicenseUICoordinator(
             window=object(),
             icon_provider=object(),
             license_orchestrator=_dialog_lifecycle_support_FakeLicenseOrchestrator(),
             event_bus=_dialog_lifecycle_support_FakeEventBus(),
-            status_panel=SimpleNamespace(
-                set_license_active=lambda active: status_updates.append(active)
-            ),
+            status_panel=SimpleNamespace(set_license_active=set_license_active),
             menu_controller=SimpleNamespace(
                 update_menu_states=lambda: menu_updates.append(True)
             ),
@@ -121,14 +123,16 @@ class DialogLifecycleTests(unittest.TestCase):
             LicenseViewModelDto(has_license=True)
         )
         event_bus = _dialog_lifecycle_support_FakeEventBus()
+
+        def set_license_active(active):
+            return status_updates.append(active)
+
         coordinator = LicenseUICoordinator(
             window=window,
             icon_provider=icon_provider,
             license_orchestrator=orchestrator,
             event_bus=event_bus,
-            status_panel=SimpleNamespace(
-                set_license_active=lambda active: status_updates.append(active)
-            ),
+            status_panel=SimpleNamespace(set_license_active=set_license_active),
             menu_controller=SimpleNamespace(
                 update_menu_states=lambda: menu_updates.append(True)
             ),
@@ -175,14 +179,16 @@ class DialogLifecycleTests(unittest.TestCase):
     def test_license_dialog_cleanup_and_refresh_run_when_dialog_raises(self):
         status_updates = []
         dialogs = []
+
+        def set_license_active(active):
+            return status_updates.append(active)
+
         coordinator = LicenseUICoordinator(
             window=object(),
             icon_provider=object(),
             license_orchestrator=_dialog_lifecycle_support_FakeLicenseOrchestrator(),
             event_bus=_dialog_lifecycle_support_FakeEventBus(),
-            status_panel=SimpleNamespace(
-                set_license_active=lambda active: status_updates.append(active)
-            ),
+            status_panel=SimpleNamespace(set_license_active=set_license_active),
             menu_controller=SimpleNamespace(update_menu_states=lambda: None),
         )
 
@@ -214,14 +220,16 @@ class DialogLifecycleTests(unittest.TestCase):
 
     def test_closed_coordinator_does_not_open_dialog_or_update(self):
         status_updates = []
+
+        def set_license_active(active):
+            return status_updates.append(active)
+
         coordinator = LicenseUICoordinator(
             window=object(),
             icon_provider=object(),
             license_orchestrator=_dialog_lifecycle_support_FakeLicenseOrchestrator(),
             event_bus=_dialog_lifecycle_support_FakeEventBus(),
-            status_panel=SimpleNamespace(
-                set_license_active=lambda active: status_updates.append(active)
-            ),
+            status_panel=SimpleNamespace(set_license_active=set_license_active),
             menu_controller=SimpleNamespace(update_menu_states=lambda: None),
         )
         coordinator.cleanup()

@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from ost_visualizer.mcp_server.output_artifacts import (
     MCP_OUTPUT_DIR_NAME,
     TEXT_OUTPUT_SUFFIX,
     McpOutputFormatter,
+    _sanitize_filename_part,
 )
 
 LONG_TEXT = "log line\n" * 40
@@ -384,7 +386,6 @@ class McpOutputContractTests(unittest.TestCase):
             self.assertRegex(name, r"^20260707_123045_123456_tool-x_[0-9a-f]{8}\.txt$")
 
     def test_results_and_artifacts_are_immutable_values(self):
-        import dataclasses
 
         formatted = self.formatter(inline_max_chars=10).format_result(
             "tool-x", "y" * 50
@@ -449,7 +450,6 @@ class McpOutputContractTests(unittest.TestCase):
         )
 
     def test_names_are_trimmed_of_leading_and_trailing_separators_only(self):
-        from ost_visualizer.mcp_server.output_artifacts import _sanitize_filename_part
 
         self.assertEqual(_sanitize_filename_part("._-ab-_."), "ab")
         self.assertEqual(_sanitize_filename_part("XabX"), "XabX")
@@ -587,7 +587,6 @@ class McpOutputSecondPassTests(unittest.TestCase):
         )
 
     def test_names_keep_letters_digits_dots_underscores_and_dashes(self):
-        from ost_visualizer.mcp_server.output_artifacts import _sanitize_filename_part
 
         self.assertEqual(_sanitize_filename_part("aZ09.b_c-d"), "aZ09.b_c-d")
         self.assertEqual(_sanitize_filename_part("tool v1.2_b-3"), "tool-v1.2_b-3")
@@ -648,7 +647,6 @@ class McpOutputSecondPassTests(unittest.TestCase):
         )
 
     def test_a_run_of_unsafe_characters_becomes_one_dash(self):
-        from ost_visualizer.mcp_server.output_artifacts import _sanitize_filename_part
 
         self.assertEqual(_sanitize_filename_part("a  b//c"), "a-b-c")
         self.assertEqual(_sanitize_filename_part("a: /\\ b"), "a-b")

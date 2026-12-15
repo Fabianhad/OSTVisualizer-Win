@@ -1,11 +1,15 @@
 import unittest
 from dataclasses import replace
+from decimal import Decimal
+from fractions import Fraction
 from itertools import permutations
 
+from ost_visualizer.domain.entities.area import UNASSIGNED_AREA_UID
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import (
     Takeoff,
     find_takeoff_parent_cycle_uids,
+    find_takeoff_parent_page_mismatches,
 )
 
 
@@ -66,7 +70,6 @@ class TakeoffEntityContractTests(unittest.TestCase):
         return Takeoff(**base)
 
     def test_constants_and_defaults_describe_a_root_unassigned_straight_takeoff(self):
-        from ost_visualizer.domain.entities.area import UNASSIGNED_AREA_UID
 
         self.assertEqual((Takeoff.CURVE_DISABLED, Takeoff.CURVE_ENABLED), (-1, 0))
         takeoff = Takeoff(uid="1", condition_uid="c")
@@ -160,8 +163,6 @@ class TakeoffEntityContractTests(unittest.TestCase):
                     self.assertIs(takeoff.has_valid_contract(), False)
 
     def test_numeric_storage_accepts_int_and_float_but_not_other_number_types(self):
-        from decimal import Decimal
-        from fractions import Fraction
 
         self.assertTrue(
             self.valid(position=[1, 2.0, 3, 4], rotation=1).has_valid_contract()
@@ -238,9 +239,6 @@ class TakeoffEntityContractTests(unittest.TestCase):
 
 class TakeoffRelationshipHelperTests(unittest.TestCase):
     def test_page_mismatches_report_children_on_another_page_than_a_known_parent(self):
-        from ost_visualizer.domain.entities.takeoff import (
-            find_takeoff_parent_page_mismatches,
-        )
 
         parents = {
             "child": "parent",
@@ -280,9 +278,6 @@ class TakeoffRelationshipHelperTests(unittest.TestCase):
     def test_page_mismatch_never_treats_a_root_sentinel_as_a_parent_even_if_a_page_has_that_uid(
         self,
     ):
-        from ost_visualizer.domain.entities.takeoff import (
-            find_takeoff_parent_page_mismatches,
-        )
 
         self.assertEqual(
             find_takeoff_parent_page_mismatches(

@@ -6,7 +6,7 @@ import sys
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from pathlib import PureWindowsPath
 
 from ...shared.texts import (
@@ -62,7 +62,7 @@ _inaccessible_reasons: "OrderedDict[str, str]" = OrderedDict()
 _inaccessible_lock = threading.Lock()
 
 
-class PathProbeState(str, Enum):
+class PathProbeState(StrEnum):
     EXISTS = "exists"
     MISSING = "missing"
     INACCESSIBLE = "inaccessible"

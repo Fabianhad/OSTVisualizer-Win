@@ -59,13 +59,21 @@ class QtSceneNotifierLifecycleTests(unittest.TestCase):
         notifier = QtSceneNotifier()
         old_calls = []
         new_calls = []
+
+        def on_full_refresh(path):
+            return old_calls.append(path)
+
         notifier.set_handlers(
             on_scene_ready=lambda *args: old_calls.append(args),
-            on_full_refresh=lambda path: old_calls.append(path),
+            on_full_refresh=on_full_refresh,
         )
+
+        def on_full_refresh_2(path):
+            return new_calls.append(path)
+
         notifier.set_handlers(
             on_scene_ready=lambda *args: new_calls.append(args),
-            on_full_refresh=lambda path: new_calls.append(path),
+            on_full_refresh=on_full_refresh_2,
         )
         notifier.notify_scene_ready([], 1, False)
         notifier.notify_full_refresh("C:/jobs/a.mdb")

@@ -1,9 +1,12 @@
 import math
 import unittest
+from dataclasses import FrozenInstanceError
 
+from ost_visualizer.domain.entities import shape
 from ost_visualizer.domain.entities.shape import (
     CIRCLE,
     HEXAGON,
+    OCTAGON,
     RECTANGLE,
     ShapeSpec,
     create_isosceles_triangle_points,
@@ -76,7 +79,6 @@ class ShapePointTests(unittest.TestCase):
 
 class ShapeConstantTests(unittest.TestCase):
     def test_shape_ids_are_the_stored_access_codes(self):
-        from ost_visualizer.domain.entities import shape
 
         self.assertEqual(
             (
@@ -98,7 +100,6 @@ class ShapeConstantTests(unittest.TestCase):
         )
 
     def test_every_shape_id_belongs_to_at_most_one_family(self):
-        from ost_visualizer.domain.entities import shape
 
         expected = {
             shape.SQUARE: (False, False),
@@ -125,7 +126,6 @@ class ShapeConstantTests(unittest.TestCase):
         )
 
     def test_spec_is_frozen_halves_dimensions_and_defaults_to_no_rotation(self):
-        from dataclasses import FrozenInstanceError
 
         spec = ShapeSpec(RECTANGLE, 7, 3)
         self.assertEqual(
@@ -215,7 +215,6 @@ class ShapeUnrotatedAndRotatedPointTests(unittest.TestCase):
         )
 
     def test_octagon_and_hexagon_parameters_give_equal_radius_vertices(self):
-        from ost_visualizer.domain.entities.shape import HEXAGON, OCTAGON
 
         for shape_id in (HEXAGON, OCTAGON):
             sides, offset = ShapeSpec(shape_id, 4, 4).polygon_params

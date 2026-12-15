@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from PySide6.QtCore import QLineF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 
+_MIN_POLYGON_POINTS = 3
+_NORMAL_LENGTH_EPSILON = 1e-9
+
+
 RASTER_MAX_SIDE_PX = 1200
 RASTER_MAX_PX_PER_PT = 4.0
 LINE_BATCH = 256
@@ -34,8 +38,8 @@ def raster_fill_region(
     scale = min(
         RASTER_MAX_PX_PER_PT, RASTER_MAX_SIDE_PX / max(right - left, bottom - top)
     )
-    width = min(RASTER_MAX_SIDE_PX, max(1, int(math.ceil((right - left) * scale))))
-    height = min(RASTER_MAX_SIDE_PX, max(1, int(math.ceil((bottom - top) * scale))))
+    width = min(RASTER_MAX_SIDE_PX, max(1, math.ceil((right - left) * scale)))
+    height = min(RASTER_MAX_SIDE_PX, max(1, math.ceil((bottom - top) * scale)))
     stride = (width + 3) // 4 * 4
     pen_px = max(1.0, float(pen_width_pts) * scale)
     mask = _draw_walls(segments, left, top, scale, width, height, stride, pen_px)
@@ -45,7 +49,7 @@ def raster_fill_region(
         return None
     filled, leak = _flood(mask, width, height, stride, sx, sy)
     boundary = _outer_boundary(filled, width, height)
-    if len(boundary) < 3:
+    if len(boundary) < _MIN_POLYGON_POINTS:
         return None
     simplified = _simplify_ring(boundary, SIMPLIFY_TOLERANCE_PX)
     grown = _offset_ring(simplified, pen_px / 2.0)
@@ -214,7 +218,7 @@ def _offset_ring(ring: list[Point], distance: float) -> list[Point]:
             normals.append((dy / length * direction, -dx / length * direction))
         nx, ny = normals[0][0] + normals[1][0], normals[0][1] + normals[1][1]
         length = math.hypot(nx, ny)
-        if length < 1e-9:
+        if length < _NORMAL_LENGTH_EPSILON:
             result.append(current)
             continue
         nx, ny = nx / length, ny / length

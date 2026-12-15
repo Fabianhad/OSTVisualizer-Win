@@ -48,7 +48,7 @@ class FakeInfrastructureProvider:
         return object()
 
     def get_coordinate_transformer_factory(self):
-        return SimpleNamespace(create=lambda: object())
+        return SimpleNamespace(create=object)
 
     def get_color_service(self):
         return object()

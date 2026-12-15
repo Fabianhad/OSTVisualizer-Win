@@ -1810,7 +1810,7 @@ class ToolbarNoPagePlacementTests(unittest.TestCase):
                 is_allowed=lambda _feature: True,
                 is_bid_locked=lambda: False,
                 has_license=lambda: True,
-                current_plan_surface_context=lambda: object(),
+                current_plan_surface_context=object,
                 get_plan_surface_access=lambda _context: PlanSurfaceAccessState(
                     can_place_plan_items=True
                 ),

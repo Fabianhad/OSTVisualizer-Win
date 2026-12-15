@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import logging
 import threading
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ....application.dtos.collaboration_dtos import (
     CollaborationMutationType,
@@ -15,6 +14,10 @@ from ....application.interfaces.i_pending_sql_operation_repository import (
 )
 from ...app_paths import get_app_data_dir
 from .json_repository_base import JsonRepositoryBase
+
+if TYPE_CHECKING:
+    import logging
+    from pathlib import Path
 
 
 class JsonPendingSqlOperationRepository(

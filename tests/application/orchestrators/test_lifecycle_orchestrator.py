@@ -146,6 +146,11 @@ class LifecycleShutdownDetailTests(unittest.TestCase):
         def exception(self, message, *args):
             self.messages.append(message % args)
 
+        def error(self, message, *args, exc_info=False):
+            if exc_info is not True:
+                raise AssertionError("logged without its traceback")
+            self.messages.append(message % args)
+
     def orchestrator(self, container, controller=None):
         logger = self._Logger()
         orchestrator = LifecycleOrchestrator(container, object(), object(), logger)
@@ -246,6 +251,11 @@ class LifecycleInterruptPropagationTests(unittest.TestCase):
         def exception(self, message, *args):
             self.messages.append(message % args)
 
+        def error(self, message, *args, exc_info=False):
+            if exc_info is not True:
+                raise AssertionError("logged without its traceback")
+            self.messages.append(message % args)
+
     class _Container:
         def __init__(self, participants=(), discovery_error=None):
             self.participants = list(participants)
@@ -310,6 +320,11 @@ class LifecycleInterruptPolicyTests(unittest.TestCase):
             self.messages = []
 
         def exception(self, message, *args):
+            self.messages.append(message % args)
+
+        def error(self, message, *args, exc_info=False):
+            if exc_info is not True:
+                raise AssertionError("logged without its traceback")
             self.messages.append(message % args)
 
     class _Container:

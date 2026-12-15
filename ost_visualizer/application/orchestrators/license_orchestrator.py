@@ -100,7 +100,7 @@ class LicenseOrchestrator:
                         label,
                         type(interrupts[0]).__name__,
                         type(interrupts[0]).__name__,
-                        exc_info=exc,
+                        exc_info=True,
                     )
                 else:
                     interrupts.append(exc)

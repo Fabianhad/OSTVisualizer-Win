@@ -1,9 +1,16 @@
 import sqlite3
+import subprocess
+import sys
+import tempfile
 import unittest
 from collections import namedtuple
 from contextlib import contextmanager
+from pathlib import Path
 from typing import ClassVar
 
+import pyodbc
+
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.domain.entities.layer import (
     BUILT_IN_DEFAULT_LAYER_UIDS as DOMAIN_BUILT_IN_DEFAULT_LAYER_UIDS,
 )
@@ -19,6 +26,8 @@ from ost_visualizer.infrastructure.mdb.components.layer_operations import (
     LayerOperationsMixin,
     _default_layer_update_matched,
 )
+from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
+from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from ost_visualizer.infrastructure.mdb.schema_contract import DEFAULT_LAYER_ROWS
 from tests.helpers import skips
 from tests.helpers.mdb.operations import (
@@ -30,6 +39,9 @@ from tests.helpers.mdb.operations import (
     _SqliteSchema,
 )
 from tests.helpers.mdb.real_write_contract import RealContractOps
+from tests.paths import REPO_ROOT
+
+_HIDDEN_LAYER_UID = 202
 
 
 class _StrictTestCase(unittest.TestCase):
@@ -2090,9 +2102,6 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
 
     @staticmethod
     def _create_database(folder, seed, references=True):
-        from pathlib import Path
-
-        import tests.helpers.mdb.schema_support as access
 
         db_path = Path(folder) / "layers.mdb"
         if not access.DatabaseCreator().create_database(db_path, "Layers"):
@@ -2149,7 +2158,6 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
 
     @staticmethod
     def _query(db_path, sql):
-        import tests.helpers.mdb.schema_support as access
 
         connection = access._connect_mdb(db_path)
         cursor = connection.cursor()
@@ -2168,10 +2176,6 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
 
     @staticmethod
     def _with_writer(db_path, action):
-        from ost_visualizer.infrastructure.mdb.connection_manager import (
-            MdbConnectionManager,
-        )
-        from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 
         manager = MdbConnectionManager()
         try:
@@ -2186,10 +2190,6 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
         next committed write of the same cached connection persist the failed
         write's partial changes.
         """
-        from ost_visualizer.infrastructure.mdb.connection_manager import (
-            MdbConnectionManager,
-        )
-        from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 
         manager = MdbConnectionManager()
         try:
@@ -2227,12 +2227,6 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
 
     @classmethod
     def _bid_layer_lifecycle_through_real_access(cls):
-        import tempfile
-
-        from ost_visualizer.infrastructure.database.bid_owned_identity import (
-            IncoherentBidOwnedScopeError,
-        )
-        from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 
         bid_layers = (
             "SELECT [UID], [BidUID], [Name], [Show], [Sequence] FROM [BidLayers] "
@@ -2470,7 +2464,8 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
             )
             # only the unrelated write (layer 202 hidden) may have been committed
             hidden_202 = [
-                (*row[:3], 0, row[4]) if row[0] == 202 else row for row in before_layers
+                (*row[:3], 0, row[4]) if row[0] == _HIDDEN_LAYER_UID else row
+                for row in before_layers
             ]
             if cls._query(db_path, bid_layers) != hidden_202:
                 raise AssertionError("a failed delete changed the layers")
@@ -2532,16 +2527,14 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
                 "failing insert",
             )
             hidden_202 = [
-                (*row[:3], 0, row[4]) if row[0] == 202 else row for row in before_layers
+                (*row[:3], 0, row[4]) if row[0] == _HIDDEN_LAYER_UID else row
+                for row in before_layers
             ]
             if cls._query(db_path, bid_layers) != hidden_202:
                 raise AssertionError("a failed insert left shifted sequences")
 
     @classmethod
     def _default_layer_lifecycle_through_real_access(cls):
-        import tempfile
-
-        import tests.helpers.mdb.schema_support as access
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             db_path = cls._create_database(
@@ -2690,11 +2683,6 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
 
     @classmethod
     def _default_layer_delete_guard_through_real_access(cls):
-        import tempfile
-
-        import pyodbc
-
-        import tests.helpers.mdb.schema_support as access
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             db_path = cls._create_database(
@@ -2789,10 +2777,6 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
 
     @skips.requires_access
     def _run_in_child(self, scenario):
-        import subprocess
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.components.test_layer_operations import "

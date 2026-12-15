@@ -691,10 +691,16 @@ class FeedbackLoopTests(PanSidebarTestCase):
         self.show_and_load()
         self.zoom_in_and_scroll()
         changes = []
-        self.view.horizontalScrollBar().valueChanged.connect(
-            lambda v: changes.append(v)
-        )
-        self.view.verticalScrollBar().valueChanged.connect(lambda v: changes.append(v))
+
+        def append(v):
+            return changes.append(v)
+
+        self.view.horizontalScrollBar().valueChanged.connect(append)
+
+        def append_2(v):
+            return changes.append(v)
+
+        self.view.verticalScrollBar().valueChanged.connect(append_2)
         renders = self.sidebar.thumbnail_render_count
         center = self.sidebar.visible_map_rect().center().toPoint()
         self.press(center)
@@ -715,10 +721,16 @@ class FeedbackLoopTests(PanSidebarTestCase):
         self.release(center + QPoint(9, 9))
         self.pump()
         changes = []
-        self.view.horizontalScrollBar().valueChanged.connect(
-            lambda v: changes.append(v)
-        )
-        self.view.verticalScrollBar().valueChanged.connect(lambda v: changes.append(v))
+
+        def append(v):
+            return changes.append(v)
+
+        self.view.horizontalScrollBar().valueChanged.connect(append)
+
+        def append_2(v):
+            return changes.append(v)
+
+        self.view.verticalScrollBar().valueChanged.connect(append_2)
         self.pump()
         self.assertEqual(changes, [])
 

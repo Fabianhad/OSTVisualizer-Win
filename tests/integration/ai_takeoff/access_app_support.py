@@ -1,4 +1,5 @@
 import functools
+import importlib
 import logging
 import os
 import subprocess
@@ -138,7 +139,9 @@ def configured_app(home: Path, db_path: Path, bid_uid: str):
                 return_value=logging.getLogger("test.ai_takeoff.access"),
             )
         )
-        from ost_visualizer.config.di_config import configure_application
+        configure_application = importlib.import_module(
+            "ost_visualizer.config.di_config"
+        ).configure_application
 
         try:
             container = configure_application(log_dir=home / "logs")

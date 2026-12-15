@@ -70,16 +70,11 @@ class LicenseEventPublisherLoggingTests(unittest.TestCase):
             self.published.append((event, kwargs))
 
     def publisher(self):
-        from ost_visualizer.application.orchestrators.license_event_publisher import (
-            LicenseEventPublisher,
-        )
 
         logger, bus = self._Recorder(), self._Bus()
         return LicenseEventPublisher(bus, logger), logger, bus
 
     def test_expired_and_other_invalidations_log_their_own_warning_and_events(self):
-        from ost_visualizer.application.events.app_events import AppEvents
-        from ost_visualizer.domain.entities.license import LicenseStatus
 
         publisher, logger, bus = self.publisher()
         self.assertIs(
@@ -108,7 +103,6 @@ class LicenseEventPublisherLoggingTests(unittest.TestCase):
     def test_a_second_failure_is_suppressed_and_returns_a_real_false_until_reactivation(
         self,
     ):
-        from ost_visualizer.application.events.app_events import AppEvents
 
         publisher, logger, bus = self.publisher()
         self.assertIs(publisher.publish_invalidated("first"), True)

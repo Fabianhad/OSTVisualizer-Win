@@ -1,5 +1,7 @@
+import ast
 import dataclasses
 import gc
+import importlib
 import math
 import unittest
 import uuid
@@ -11,18 +13,22 @@ from typing import ClassVar
 from unittest.mock import patch
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtWidgets import QApplication, QWidget
+from shiboken6 import delete
 
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
     locked_bid_refusal_result,
 )
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    BID_LOCKED_MESSAGE,
     AuthoritativeMutationResult,
     EditLeaseHandle,
     EditLeaseLoss,
     EditLeaseResult,
     MutationExecutionResult,
     MutationOutcomeStatus,
+    MutationRejectionReason,
     PlanGeometryPayload,
     PlanItemsDeletePayload,
     PlanItemsPastePayload,
@@ -30,6 +36,8 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     QueuedMutationResult,
     ResourceLock,
     ResourceRef,
+    SynchronizationConflict,
+    SynchronizationConflictKind,
     queued_takeoff_preview_uid,
 )
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
@@ -41,6 +49,9 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ost_visualizer.application.dtos.paste_ref_remap_dto import PasteRefRemap
+from ost_visualizer.application.dtos.queue_submission_failure import (
+    queue_submission_failure_result,
+)
 from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.annotation import (
@@ -58,13 +69,18 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.overlay import initial_overlay_placement
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation import texts
+from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.handlers import (
     plan_view_action_handler as handler_module,
 )
 from ost_visualizer.presentation.handlers.plan_view_action_handler import (
     PlanViewActionHandler,
 )
-from ost_visualizer.presentation.managers.ui_access_manager import Feature
+from ost_visualizer.presentation.managers.ui_access_manager import (
+    Feature,
+    UIAccessManager,
+)
+from ost_visualizer.presentation.managers.ui_state_manager import UIStateManager
 from ost_visualizer.presentation.services.annotation_history import (
     HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
     AnnotationHistoryDependencyError,
@@ -98,7 +114,16 @@ from ost_visualizer.presentation.utils.font_catalog import resolve_font_definiti
 from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
 )
+from tests.application.services.write_permission_support import (
+    _DatabaseCapability,
+    _EventBus,
+    _ProjectData,
+    _TransactionMonitor,
+)
 from tests.helpers.raised import Raised
+from tests.presentation.managers.permission_support import _License
+
+_FIRST_PARENT_MAX_X = 20.0
 
 
 def _named_view_annotation(uid: str, name: str) -> BidAnnotation:
@@ -266,7 +291,10 @@ class FakePlanView:
         self.overlay_edits_cancelled = getattr(self, "overlay_edits_cancelled", 0) + 1
 
     def get_coordinate_system(self):
-        return SimpleNamespace(parse_position=lambda position: list(position))
+        def parse_position(position):
+            return list(position)
+
+        return SimpleNamespace(parse_position=parse_position)
 
     def set_pending_mutation_uids(self, uids):
         self.pending_mutation_uids = set(uids)
@@ -4167,7 +4195,9 @@ class PlanViewActionHandlerOnElementsDeletedTests(_PlanViewActionHandlerFixture)
             if restored.is_negative:
                 self.assertEqual(
                     restored.parent_uid,
-                    "a-final" if restored.position[0] < 20.0 else "b-final",
+                    "a-final"
+                    if restored.position[0] < _FIRST_PARENT_MAX_X
+                    else "b-final",
                 )
 
     def test_takeoff_delete_with_unknown_extras_uses_targeted_removal(self):
@@ -10732,10 +10762,10 @@ class PlanViewActionHandlerCanPasteToCurrentBidTests(_PlanViewActionHandlerFixtu
 
 class TakeoffLifecycleHistoryTests(unittest.TestCase):
     def test_history_projection_rejects_destroyed_native_plan_owner(self):
-        from PySide6.QtWidgets import QApplication, QWidget
-        from shiboken6 import delete
 
-        import tests.integration.history.test_property_lifetimes as fixtures
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_property_lifetimes"
+        )
 
         _app = QApplication.instance() or QApplication([])
         handler, _data, _write, _undo = (
@@ -10754,7 +10784,9 @@ class TakeoffLifecycleHistoryTests(unittest.TestCase):
         self.assertFalse(handler._plan_context_is_current(bid_ref, ("p1",)))
 
     def test_paste_completion_does_not_project_into_cleaned_plan(self):
-        import tests.integration.history.test_property_lifetimes as fixtures
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_property_lifetimes"
+        )
 
         fixture = fixtures.PlanPropertyHistoryIdentityTests()
         handler, _data, write, _undo = fixture.make_handler()
@@ -11335,7 +11367,9 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
         # Chain: the handler's cleanup -> the REAL ProjectWriteService on a locked
         # active Bid: queued with the exempt flag instead of ActiveBidLockedError,
         # while the generic delete of the same rows is refused.
-        from tests.application.services.test_project_write_service import _Harness
+        _Harness = importlib.import_module(
+            "tests.application.services.test_project_write_service"
+        )._Harness
 
         harness = _Harness()
         harness.data.locked = True
@@ -11371,7 +11405,6 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
             )
 
     def test_only_the_cancelled_placement_cleanup_calls_the_exempt_entry_point(self):
-        import ast
 
         root = Path(__file__).resolve().parents[3] / "ost_visualizer"
         callers = []
@@ -11430,10 +11463,6 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
 
 
 def _writer_bid_locked_rejection(operation_id=None, database_id="bid.mdb"):
-    from ost_visualizer.application.dtos.collaboration_dtos import (
-        BID_LOCKED_MESSAGE,
-        MutationRejectionReason,
-    )
 
     return QueuedMutationResult(
         database_id=database_id,
@@ -11671,10 +11700,6 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
     def test_two_sessions_a_placement_refused_by_the_other_sessions_lock_is_reported(
         self,
     ):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            SynchronizationConflict,
-            SynchronizationConflictKind,
-        )
 
         owner = self._placing_session()
         owner.handler.on_takeoff_created("c1", [5.0, 5.0], "9")
@@ -12098,7 +12123,6 @@ class PlanViewActionHandlerPendingStateProjectionTests(_PlanViewActionHandlerFix
         self.assertEqual(len(handler._event_bus.events), 1)
 
     def test_a_destroyed_native_plan_is_never_marked(self):
-        from shiboken6 import delete
 
         plan = QtWidgets.QWidget()
         marked = []
@@ -12719,9 +12743,6 @@ class PlanViewActionHandlerSignalWiringTests(_PlanViewActionHandlerFixture):
         self.assertEqual(validators, [handler._validate_named_view_name])
 
     def test_the_plan_view_declares_every_signal_the_handler_connects(self):
-        from ost_visualizer.presentation.components.plan_view.view import (
-            TakeoffPlanView,
-        )
 
         for name in (*_PLAN_VIEW_SIGNAL_SLOTS, "undo_requested", "redo_requested"):
             with self.subTest(signal=name):
@@ -15265,7 +15286,8 @@ class PlanViewActionHandlerHistoryParentTests(_PlanViewActionHandlerFixture):
     @staticmethod
     def _replace_parent(data, undo, new_uid):
         parent_targets = [t for t in undo.takeoff_targets if t.uid == "P"]
-        assert len(parent_targets) == 1
+        if len(parent_targets) != 1:
+            raise AssertionError
         data.takeoffs[new_uid] = replace(data.takeoffs.pop("P"), uid=new_uid)
         parent_targets[0].uid = new_uid
 
@@ -16382,7 +16404,11 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
             HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
             Raised(
                 "AnnotationHistoryDependencyError",
-                "A hotlink cannot be restored because the Named View it points to is no longer the same Named View: it was deleted without being restored, or another Named View took its place.",
+                (
+                    "A hotlink cannot be restored because the Named View it points "
+                    "to is no longer the same Named View: it was deleted without "
+                    "being restored, or another Named View took its place."
+                ),
             ),
         )
         self.assertEqual(len(ann_write.insert_calls), inserts)
@@ -16418,7 +16444,11 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
             HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
             Raised(
                 "AnnotationHistoryDependencyError",
-                "A hotlink cannot be restored because the Named View it points to is no longer the same Named View: it was deleted without being restored, or another Named View took its place.",
+                (
+                    "A hotlink cannot be restored because the Named View it points "
+                    "to is no longer the same Named View: it was deleted without "
+                    "being restored, or another Named View took its place."
+                ),
             ),
         )
         self.assertEqual(ann_write.insert_calls, [])
@@ -18932,7 +18962,6 @@ class PlanViewActionHandlerAnnotationPlacementGapTests(_PlanViewActionHandlerFix
         self.assertEqual(ann_write.insert_calls, [])
 
     def test_a_picker_destroyed_while_it_ran_places_nothing(self):
-        from shiboken6 import delete
 
         handler, plan_view, ann_write, _write = self._hotlink_handler()
         result = SimpleNamespace(create_new=False, named_view_uid="nv1")
@@ -20382,9 +20411,6 @@ class PlanViewActionHandlerQueueExceptionCleanupTests(_PlanViewActionHandlerFixt
     def test_the_failure_result_handed_to_the_completion_is_a_failure_before_commit(
         self,
     ):
-        from ost_visualizer.application.dtos.queue_submission_failure import (
-            queue_submission_failure_result,
-        )
 
         result = queue_submission_failure_result("bid.mdb", ValueError("payload"))
         self.assertEqual(result.database_id, "bid.mdb")
@@ -20457,19 +20483,6 @@ class PlanViewActionHandlerNoSelectedBidFlushTests(_PlanViewActionHandlerFixture
 
     @staticmethod
     def _real_access(selected):
-        from ost_visualizer.presentation.managers.ui_access_manager import (
-            UIAccessManager,
-        )
-        from ost_visualizer.presentation.managers.ui_state_manager import (
-            UIStateManager,
-        )
-        from tests.application.services.write_permission_support import (
-            _DatabaseCapability,
-            _EventBus,
-            _ProjectData,
-            _TransactionMonitor,
-        )
-        from tests.presentation.managers.permission_support import _License
 
         ui_state = UIStateManager(
             SimpleNamespace(

@@ -7,7 +7,19 @@ import threading
 import unittest
 from pathlib import Path
 
+from ost_visualizer.infrastructure import providers
+from ost_visualizer.infrastructure.pdf_metadata_provider import (
+    NativePdfMetadataProvider,
+)
+from ost_visualizer.presentation.components.plan_view.components import placement_mode
+from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
+    PageCachePdfSource,
+)
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
+from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
+from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
+    PageRenderer,
+)
 from tests.helpers import skips
 from tests.paths import REPO_ROOT
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
@@ -136,7 +148,6 @@ print(end[0] - start[0], end[1] - start[1])
 
 class PythonCallerLockTests(_PdfiumLockCase):
     def test_provider_page_size_read_holds_the_lock(self):
-        from ost_visualizer.infrastructure import providers
 
         service_provider = providers.InfrastructureServiceProvider(
             logger=logging.getLogger("test"),
@@ -149,9 +160,6 @@ class PythonCallerLockTests(_PdfiumLockCase):
         self.assertLockedEntries(probe)
 
     def test_mcp_metadata_reads_hold_the_lock(self):
-        from ost_visualizer.infrastructure.pdf_metadata_provider import (
-            NativePdfMetadataProvider,
-        )
 
         provider = NativePdfMetadataProvider(logger=logging.getLogger("test"))
         reads = {
@@ -166,9 +174,6 @@ class PythonCallerLockTests(_PdfiumLockCase):
                 self.assertLockedEntries(probe)
 
     def test_page_renderer_calls_hold_the_lock(self):
-        from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
-            PageRenderer,
-        )
 
         renderer = PageRenderer()
         calls = {
@@ -189,7 +194,6 @@ class PythonCallerLockTests(_PdfiumLockCase):
                 self.assertLockedEntries(probe)
 
     def test_worker_page_cache_dropped_without_clear_releases_under_the_lock(self):
-        from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 
         cache = PageCache()
         sizes = []
@@ -207,9 +211,6 @@ class PythonCallerLockTests(_PdfiumLockCase):
         self.assertLockedEntries(probe)
 
     def test_snap_vector_extraction_holds_the_lock(self):
-        from ost_visualizer.presentation.components.plan_view.components import (
-            placement_mode,
-        )
 
         source = placement_mode.PdfSnapSource(
             cache_key=("sheet",),
@@ -228,10 +229,6 @@ class PythonCallerLockTests(_PdfiumLockCase):
         self.assertLockedEntries(probe)
 
     def test_ai_takeoff_path_extraction_holds_the_lock(self):
-        from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
-            PageCachePdfSource,
-        )
-        from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 
         source = PageCachePdfSource(PageCache())
         with _PdfiumEntries() as probe:

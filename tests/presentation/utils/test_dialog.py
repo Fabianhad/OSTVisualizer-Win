@@ -127,7 +127,7 @@ class BaseListDialogCleanupTests(unittest.TestCase):
             pay_classes=[PayClass(uid="pay-1", name="Regular")],
             save_fn=lambda _changes: True,
             save_async_fn=lambda _changes, _completed: True,
-            used_uids_fn=lambda: set(),
+            used_uids_fn=set,
             menu_mode=True,
         )
         try:

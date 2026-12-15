@@ -25,8 +25,7 @@ from __future__ import annotations
 
 import itertools
 from collections import Counter
-from collections.abc import Sequence
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from tools.tower_crane_kit import (
     CONCRETE_COLOUR,
@@ -61,6 +60,18 @@ from tools.tower_crane_kit import (
     stretch_along,
     texture_colours,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+_MIN_RISING_DIAGONALS = 3
+_WALKWAY_SLAT_TRIANGLES = 2
+_BAR_PIECE_TRIANGLES = 24
+_CROSS_MEMBER_TRIANGLES = 8
+_DECK_PLATE_TRIANGLES = 12
+_COUNTERJIB_STRUT_COUNT = 2
+
 
 MODEL_ID = "liebherr"
 LABEL = "Liebherr"
@@ -334,7 +345,7 @@ def regular_diagonals(
         falling = sorted(
             (d for d in on_side if not _rising(d)), key=lambda d: extent(d, 0)[0]
         )
-        if len(rising) < 3 or not falling:
+        if len(rising) < _MIN_RISING_DIAGONALS or not falling:
             raise ValueError("the jib side diagonals were not found")
         starts = [extent(d, 0)[0] for d in rising]
         period = (starts[-1] - starts[0]) / (len(starts) - 1)
@@ -600,13 +611,13 @@ def build(source: Path = SOURCE) -> KitBuild:
         ):
             coils.append(component)
         elif (
-            len(component) == 2
+            len(component) == _WALKWAY_SLAT_TRIANGLES
             and spans[1] < _m(0.002)
             and _m(0.5) < spans[0] < _m(0.7)
         ) or (spans[1] < _m(0.03) and spans[0] > _m(30.0)):
             walkway.append(component)
         elif (
-            len(component) == 24
+            len(component) == _BAR_PIECE_TRIANGLES
             and _near(spans[1], _m(1.02), _m(0.03))
             and _near(spans[0], _m(0.51), _m(0.03))
             and _near(spans[2], _m(0.81), _m(0.03))
@@ -625,7 +636,7 @@ def build(source: Path = SOURCE) -> KitBuild:
     members = sorted(
         extent(c, 0)[0]
         for c in lattice
-        if len(c) == 8
+        if len(c) == _CROSS_MEMBER_TRIANGLES
         and _near(_spans(c)[0], _m(0.11), _m(0.02))
         and _near(_spans(c)[2], _m(1.37), _m(0.03))
     )
@@ -690,7 +701,7 @@ def build(source: Path = SOURCE) -> KitBuild:
     for component in cjib_parts:
         spans = _spans(component)
         if (
-            len(component) == 24
+            len(component) == _BAR_PIECE_TRIANGLES
             and _near(spans[1], _m(1.9), _m(0.05))
             and _near(spans[0], _m(3.25), _m(0.05))
         ):
@@ -702,7 +713,7 @@ def build(source: Path = SOURCE) -> KitBuild:
         ):
             pendants.append(component)  # the joints of the pendant chains
         elif (
-            len(component) == 24
+            len(component) == _BAR_PIECE_TRIANGLES
             and spans[2] <= _m(0.07)
             and holds(apex_pin, end_point(component, 0, high=True))
         ):
@@ -714,7 +725,7 @@ def build(source: Path = SOURCE) -> KitBuild:
         elif is_counterweight(component):
             weights.append(component)
         elif (
-            len(component) == 24
+            len(component) == _BAR_PIECE_TRIANGLES
             and _m(0.7) < spans[1] < _m(0.9)
             and _m(1.2) < spans[0] < _m(1.5)
         ):
@@ -729,7 +740,7 @@ def build(source: Path = SOURCE) -> KitBuild:
         ):
             winch.append(component)
         elif (
-            len(component) == 12
+            len(component) == _DECK_PLATE_TRIANGLES
             and _m(1.3) < spans[2] < _m(1.45)
             and _m(0.1) < spans[1] < _m(0.14)
             and _m(0.8) < spans[0] < _m(1.0)
@@ -739,7 +750,7 @@ def build(source: Path = SOURCE) -> KitBuild:
             cjib_lattice.append(component)
     if (
         len(lead) != 1
-        or len(struts) != 2
+        or len(struts) != _COUNTERJIB_STRUT_COUNT
         or len(weights) != 1
         or not winch
         or not deck
@@ -753,7 +764,7 @@ def build(source: Path = SOURCE) -> KitBuild:
     # the struts stand on are the counterjib lugs.
     feet = [strut_foot(strut) for strut in struts]
     pins = [c for c in cjib_lattice if any(holds(c, foot) for foot in feet)]
-    if len(pins) != 2:
+    if len(pins) != _COUNTERJIB_STRUT_COUNT:
         raise ValueError(
             f"expected a pin under each counterjib strut, found {len(pins)}"
         )
@@ -763,7 +774,7 @@ def build(source: Path = SOURCE) -> KitBuild:
         (
             extent(c, 0)[0]
             for c in cjib_lattice
-            if len(c) == 8
+            if len(c) == _CROSS_MEMBER_TRIANGLES
             and _near(_spans(c)[0], _m(0.06), _m(0.02))
             and _near(_spans(c)[2], _m(1.23), _m(0.03))
         ),

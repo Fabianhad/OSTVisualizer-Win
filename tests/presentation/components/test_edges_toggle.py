@@ -19,7 +19,9 @@ from ost_visualizer.presentation.texts import (
     OPTIONS_LABEL_EDGES,
     OPTIONS_TOOLTIP_EDGES,
 )
+from ost_visualizer.presentation.windows.mesh_view_window import MeshViewWindow
 from tests.presentation.components.mesh_support import FakeMeshRenderer, FakeMeshScene
+from tests.presentation.windows.detached_controls_support import FakeWindowIconProvider
 
 BID = BidRef("a.mdb", "bid-1")
 TRIANGLE = [0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]
@@ -161,12 +163,6 @@ class SectionCutRowTests(_ViewerCase):
 
 class MeshWindowForwardingTests(unittest.TestCase):
     def test_the_detached_window_forwards_both_requests(self):
-        from ost_visualizer.presentation.windows.mesh_view_window import (
-            MeshViewWindow,
-        )
-        from tests.presentation.windows.detached_controls_support import (
-            FakeWindowIconProvider,
-        )
 
         _app()
         window = MeshViewWindow(FakeWindowIconProvider(), _Colors())

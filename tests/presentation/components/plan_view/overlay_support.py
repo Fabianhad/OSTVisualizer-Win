@@ -29,6 +29,10 @@ from ost_visualizer.presentation.components.plan_view.components.graphics_items 
     ClippedTextGraphicsItem,
 )
 
+_RECT_COORDS = 4
+_ALIGN_RIGHT = 2
+_SHOW_BOTH_MODE = 2
+
 
 class FakeUiState:
     active_page_uid = "page-1"
@@ -221,7 +225,7 @@ class FakeAnnotationRenderer:
                 item.setDefaultTextColor(
                     QColor(color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF)
                 )
-                if len(annotation.position) >= 4:
+                if len(annotation.position) >= _RECT_COORDS:
                     item.setPos(
                         (annotation.position[0] + annotation.position[2]) / 2.0,
                         (annotation.position[1] + annotation.position[3]) / 2.0,
@@ -246,8 +250,16 @@ class FakeAnnotationRenderer:
                 continue
             if not annotation.is_text:
                 continue
-            width = annotation.position[2] if len(annotation.position) >= 4 else 80.0
-            height = annotation.position[3] if len(annotation.position) >= 4 else 24.0
+            width = (
+                annotation.position[2]
+                if len(annotation.position) >= _RECT_COORDS
+                else 80.0
+            )
+            height = (
+                annotation.position[3]
+                if len(annotation.position) >= _RECT_COORDS
+                else 24.0
+            )
             item = ClippedTextGraphicsItem(
                 str(annotation.properties.get("Text", "")),
                 QtCore.QRectF(0.0, 0.0, width, height),
@@ -270,12 +282,12 @@ class FakeAnnotationRenderer:
             text_align = int(annotation.properties.get("TextAlign", 0) or 0)
             if text_align == 1:
                 option.setAlignment(QtCore.Qt.AlignmentFlag.AlignHCenter)
-            elif text_align == 2:
+            elif text_align == _ALIGN_RIGHT:
                 option.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
             else:
                 option.setAlignment(QtCore.Qt.AlignmentFlag.AlignLeft)
             item.document().setDefaultTextOption(option)
-            if len(annotation.position) >= 4:
+            if len(annotation.position) >= _RECT_COORDS:
                 item.setPos(
                     annotation.position[0] - width / 2.0,
                     annotation.position[1] - height / 2.0,
@@ -461,7 +473,9 @@ class FakeRenderingService:
 class FakeLoadCoordinator:
     def determine_load_strategy(self, page):
         load_composite = bool(
-            page.image_path and page.overlay_image_path and page.image_show_mode == 2
+            page.image_path
+            and page.overlay_image_path
+            and page.image_show_mode == _SHOW_BOTH_MODE
         )
         return LoadStrategy(
             needs_async_loading=bool(page.image_path or page.overlay_image_path),

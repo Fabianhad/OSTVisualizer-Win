@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 
-from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ...domain.entities.database_descriptor import (
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
@@ -40,6 +40,9 @@ from ..texts import (
 )
 from ..utils.messagebox import show_warning
 from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
+
+if TYPE_CHECKING:
+    from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 
 
 @dataclass(frozen=True, repr=False)

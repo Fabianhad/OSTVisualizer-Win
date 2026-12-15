@@ -293,11 +293,15 @@ class BidLockPermissionTests(unittest.TestCase):
             get_selected_bid_ref=lambda: None,
             get_selected_bid_refs=list,
         )
+
+        def get_hierarchy():
+            return _permissions__hierarchy_with_bids()
+
         toolbar = ToolbarStateCoordinator(
             ui_state,
             _permissions__FakeAccess({Feature.DELETE_BID}),
             SimpleNamespace(
-                get_hierarchy=lambda: _permissions__hierarchy_with_bids(),
+                get_hierarchy=get_hierarchy,
                 find_project_uid_for_bid=lambda _ref: None,
             ),
         )

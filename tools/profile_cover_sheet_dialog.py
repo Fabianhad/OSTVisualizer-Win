@@ -13,6 +13,7 @@ from PySide6 import QtWidgets
 from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, CoverSheetPage
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
+from tools.console import echo
 
 
 class _IconProvider:
@@ -181,7 +182,7 @@ def main() -> None:
     if not row_counts or any(count <= 0 for count in row_counts):
         parser.error("--rows values must be positive")
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    print(
+    echo(
         "rows\tdata_load_seconds\tconstruction_seconds\tlayout_seconds\ttotal_seconds"
         "\tprovider_calls\tqwidgets\tqcomboboxes"
     )
@@ -193,7 +194,7 @@ def main() -> None:
             for page_count in row_counts
         ]
     for result in results:
-        print(
+        echo(
             f"{result['rows']}\t{result['data_load_seconds']:.6f}"
             f"\t{result['construction_seconds']:.6f}"
             f"\t{result['layout_seconds']:.6f}\t{result['total_seconds']:.6f}"

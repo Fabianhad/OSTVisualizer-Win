@@ -2,6 +2,14 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+_TEXT_POSITION_WITH_ROTATION_LENGTH = 5
+_SEGMENT_COORDINATE_COUNT = 4
+_TEXT_BOX_VALUE_COUNT = 4
+_POINT_COORDINATE_COUNT = 2
+_MIN_BBOX_POINTS = 2
+_HEX_COLOR_LENGTH = 7
+
+
 ANNOTATION_TYPE_ARROW = "arrow"
 ANNOTATION_TYPE_CALLOUT = "callout"
 ANNOTATION_TYPE_CLOUD = "cloud"
@@ -23,7 +31,7 @@ def annotation_rotation_index(
     if annotation_type == ANNOTATION_TYPE_INK:
         return 0 if len(position) % 2 else None
     if annotation_type == ANNOTATION_TYPE_TEXT:
-        return 4 if len(position) >= 5 else None
+        return 4 if len(position) >= _TEXT_POSITION_WITH_ROTATION_LENGTH else None
     return len(position) - 1 if len(position) % 2 else None
 
 
@@ -165,11 +173,11 @@ class BidAnnotation:
     @property
     def has_valid_position(self) -> bool:
         if self.annotation_type in self.LINEAR_TYPES:
-            return len(self.position) >= 4
-        return len(self.position) >= 2
+            return len(self.position) >= _SEGMENT_COORDINATE_COUNT
+        return len(self.position) >= _POINT_COORDINATE_COUNT
 
     def get_line_coords(self) -> tuple[float, float, float, float] | None:
-        if len(self.position) >= 4:
+        if len(self.position) >= _SEGMENT_COORDINATE_COUNT:
             return (
                 self.position[0],
                 self.position[1],
@@ -180,13 +188,13 @@ class BidAnnotation:
 
     def get_bbox_ost(self) -> tuple[float, float, float, float] | None:
         pos = self.position
-        if self.is_text and len(pos) >= 4:
+        if self.is_text and len(pos) >= _TEXT_BOX_VALUE_COUNT:
             cx, cy, w, h = pos[0], pos[1], pos[2], pos[3]
             return cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
         if self.is_rect or self.is_oval or self.is_highlight or self.is_namedview:
             n = len(pos)
             pairs = n // 2 if n % 2 == 0 else (n - 1) // 2
-            if pairs < 2:
+            if pairs < _MIN_BBOX_POINTS:
                 return None
             xs = [pos[i * 2] for i in range(pairs)]
             ys = [pos[i * 2 + 1] for i in range(pairs)]
@@ -196,7 +204,7 @@ class BidAnnotation:
             coords = pos[start:]
             xs = coords[0::2]
             ys = coords[1::2]
-            if len(xs) < 2:
+            if len(xs) < _MIN_BBOX_POINTS:
                 return None
             return min(xs), min(ys), max(xs), max(ys)
         return None
@@ -204,7 +212,7 @@ class BidAnnotation:
     def get_oval_geometry_ost(
         self,
     ) -> tuple[float, float, float, float, float] | None:
-        if not self.is_oval or len(self.position) < 4:
+        if not self.is_oval or len(self.position) < _SEGMENT_COORDINATE_COUNT:
             return None
         x1, y1, x2, y2 = self.position[:4]
         rotation = self.stored_rotation_rad
@@ -242,7 +250,7 @@ def int_color_to_hex(color_fill: int) -> str:
 def hex_color_to_int(color: str) -> int:
     if (
         not isinstance(color, str)
-        or len(color) != 7
+        or len(color) != _HEX_COLOR_LENGTH
         or color[0] != "#"
         or any(ch not in "0123456789abcdefABCDEF" for ch in color[1:])
     ):

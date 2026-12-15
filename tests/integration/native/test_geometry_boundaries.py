@@ -1,11 +1,15 @@
 import math
 import unittest
 
+from ost_visualizer.domain.services import uom_service
 from ost_visualizer.presentation.components.plan_view.components import ost_geom_utils
 from ost_visualizer.presentation.visualization.core.geometry import (
     ost_earcut,
     ost_linear_geom,
 )
+
+_BOX_VERTEX_COUNT = 8
+_CORNER_POINT_COUNT = 3
 
 
 class NativeGeometryBoundaryTests(unittest.TestCase):
@@ -119,10 +123,13 @@ class NativeGeometryBoundaryTests(unittest.TestCase):
         # Two cross-section points make an 8-vertex box: 6 faces, 2 triangles each.
         faces = ost_linear_geom.get_curved_mesh_faces(2)
         self.assertEqual(len(faces), 12)
-        self.assertTrue(all(0 <= index < 8 for face in faces for index in face))
+        self.assertTrue(
+            all(0 <= index < _BOX_VERTEX_COUNT for face in faces for index in face)
+        )
         edges = ost_linear_geom.get_curved_mesh_edges(2)
         self.assertTrue(
-            edges and all(0 <= index < 8 for edge in edges for index in edge)
+            edges
+            and all(0 <= index < _BOX_VERTEX_COUNT for edge in edges for index in edge)
         )
 
 
@@ -165,7 +172,7 @@ class NativeLinearAxisAlignedArcTests(unittest.TestCase):
         for p1 in pts:
             for c in pts:
                 for p2 in pts:
-                    if len({p1, c, p2}) != 3:
+                    if len({p1, c, p2}) != _CORNER_POINT_COUNT:
                         continue
                     first_axis = p1[0] == c[0] or p1[1] == c[1]
                     second_axis = c[0] == p2[0] or c[1] == p2[1]
@@ -456,7 +463,6 @@ class NativeLinearArcSideAndStraightChordTests(unittest.TestCase):
                     )
 
     def test_the_native_arc_matches_the_python_measure_on_a_grid(self):
-        from ost_visualizer.domain.services import uom_service
 
         checked = 0
         for center in ((0.0, 0.0), (500.0, 500.0), (-1234.5, 777.25)):

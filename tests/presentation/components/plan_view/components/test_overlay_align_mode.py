@@ -90,7 +90,11 @@ class _AlignFixture(unittest.TestCase):
             linear_geometry=FakeLinearGeometry(),
         )
         owned = [view]
-        view.destroyed.connect(lambda: owned.clear())
+
+        def clear():
+            return owned.clear()
+
+        view.destroyed.connect(clear)
 
         def release_view():
             if owned:

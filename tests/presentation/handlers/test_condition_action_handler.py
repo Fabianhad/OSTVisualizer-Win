@@ -1,5 +1,6 @@
 import contextlib
 import gc
+import importlib
 import os
 import unittest
 import weakref
@@ -41,6 +42,7 @@ from ost_visualizer.application.dtos.update_condition_dto import (
     UpdateConditionResultDto,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.services.project_read_service import ProjectReadService
 from ost_visualizer.application.services.project_write_service import (
     BatchWriteResult,
     DeleteValidationResult,
@@ -51,7 +53,10 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.layer import BidLayer
+from ost_visualizer.domain.entities.pattern import TRANSPARENT
+from ost_visualizer.domain.services.dimension_format_service import mm_to_inches
 from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
@@ -61,20 +66,26 @@ from ost_visualizer.presentation.handlers.condition_action_handler import (
 )
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.texts import (
+    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DUPLICATE_THE_CONDITION,
+    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DUPLICATE_THE_CONDITIONS,
+    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_RENUMBER_CONDITIONS,
     CONDITION_ACTION_HANDLER_MESSAGE_RENUMBER_ALL_THE_CONDITIONS_USING_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION,
+    CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITIONS_WERE_RENUMBERED_BUT_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_FOLDER_WAS_CREATED_BUT_THE_CONDITIONS,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_OPERATION_COULD_NOT_COMPLETE_RELOAD,
     CONDITION_ACTION_HANDLER_TITLE_DELETE_FOLDER,
     CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_AND_REASSIGN_TAKEOFF,
     CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_CONDITIONS,
     CONDITION_ACTION_HANDLER_TITLE_PASTE_CONDITIONS,
+    CONDITION_ACTION_HANDLER_TITLE_REFRESH_ERROR,
     CONDITION_ACTION_HANDLER_TITLE_RENUMBER_CONDITIONS,
     UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES,
 )
 from ost_visualizer.presentation.utils.messagebox import (
     DB_LOCKED_HINT as _SECOND_PASS_DB_LOCKED_HINT,
 )
+from ost_visualizer.shared import texts as shared_texts
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
@@ -193,7 +204,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         )
 
     def test_condition_delete_handler_selects_previous_after_write_refresh(self):
-        from ost_visualizer.presentation.handlers import condition_action_handler
+        condition_action_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.condition_action_handler"
+        )
 
         sidebar = ConditionsSidebar(None)
         self.addCleanup(sidebar.close)
@@ -217,7 +230,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         *,
         revoke_place_access_after_write=False,
     ):
-        from ost_visualizer.presentation.handlers import condition_action_handler
+        condition_action_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.condition_action_handler"
+        )
 
         sidebar = ConditionsSidebar(None)
         self.addCleanup(sidebar.close)
@@ -383,7 +398,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         self.assertEqual(placement.enter_calls, [])
 
     def test_condition_delete_revalidates_access_after_confirmation(self):
-        from ost_visualizer.presentation.handlers import condition_action_handler
+        condition_action_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.condition_action_handler"
+        )
 
         sidebar = ConditionsSidebar(None)
         self.addCleanup(sidebar.close)
@@ -436,7 +453,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         self.assertEqual(delete_calls, [])
 
     def test_condition_delete_handler_selects_previous_after_multi_write_refresh(self):
-        from ost_visualizer.presentation.handlers import condition_action_handler
+        condition_action_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.condition_action_handler"
+        )
 
         sidebar = ConditionsSidebar(None)
         self.addCleanup(sidebar.close)
@@ -507,7 +526,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
     def test_sql_condition_delete_queues_and_selects_after_authoritative_completion(
         self,
     ):
-        from ost_visualizer.presentation.handlers import condition_action_handler
+        condition_action_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.condition_action_handler"
+        )
 
         sidebar = ConditionsSidebar(None)
         self.addCleanup(sidebar.close)
@@ -798,7 +819,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         )
 
     def test_sql_condition_delete_completion_does_not_project_into_new_bid(self):
-        from ost_visualizer.presentation.handlers import condition_action_handler
+        condition_action_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.condition_action_handler"
+        )
 
         sidebar = ConditionsSidebar(None)
         self.addCleanup(sidebar.close)
@@ -1225,8 +1248,12 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         original_bid = object()
         current_bid = [original_bid]
         pending_edits = []
+
+        def set_pending_folder_edit(uid):
+            return pending_edits.append(uid)
+
         sidebar = SimpleNamespace(
-            set_pending_folder_edit=lambda uid: pending_edits.append(uid),
+            set_pending_folder_edit=set_pending_folder_edit,
             window=lambda: None,
         )
 
@@ -3086,7 +3113,9 @@ class BidLockPermissionTests(unittest.TestCase):
             ui_state_manager=ui_state,
             workspace_state_model=make_workspace_state_model(),
         )
-        from ost_visualizer.presentation.handlers import condition_action_handler
+        condition_action_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.condition_action_handler"
+        )
 
         old_warning = condition_action_handler.show_warning
         condition_action_handler.show_warning = lambda *args, **_options: (
@@ -3180,7 +3209,9 @@ class BidLockPermissionTests(unittest.TestCase):
             ui_state_manager=SimpleNamespace(),
             workspace_state_model=make_workspace_state_model(),
         )
-        from ost_visualizer.presentation.handlers import condition_action_handler
+        condition_action_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.condition_action_handler"
+        )
 
         old_warning = condition_action_handler.show_warning
         condition_action_handler.show_warning = lambda *args, **_options: (
@@ -3220,7 +3251,9 @@ class BidLockPermissionTests(unittest.TestCase):
             ui_state_manager=SimpleNamespace(),
             workspace_state_model=make_workspace_state_model(),
         )
-        from ost_visualizer.presentation.handlers import condition_action_handler
+        condition_action_handler = importlib.import_module(
+            "ost_visualizer.presentation.handlers.condition_action_handler"
+        )
 
         old_warning = condition_action_handler.show_warning
         condition_action_handler.show_warning = lambda *args, **_options: (
@@ -3793,7 +3826,7 @@ class LayerLockedBidHandlerParityTests(unittest.TestCase):
             project_read_service=None,
             project_data=SimpleNamespace(
                 get_bid_layer_snapshot=lambda: layers,
-                get_layer_uids_in_use=lambda: set(),
+                get_layer_uids_in_use=set,
             ),
             ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: bid_ref),
             workspace_state_model=make_workspace_state_model(),
@@ -5564,10 +5597,9 @@ class ConditionActionHandlerNewConditionFormTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def _create(self, drive, *, metric=False, layers=None):
-        from ost_visualizer.application.services.project_read_service import (
-            ProjectReadService,
+        edit_condition_dialog = importlib.import_module(
+            "ost_visualizer.presentation.dialogs.edit_condition_dialog"
         )
-        from ost_visualizer.presentation.dialogs import edit_condition_dialog
 
         dialog_module = "ost_visualizer.presentation.dialogs.edit_condition_dialog"
         harness = _SecondPassConditions(sql=False)
@@ -5648,9 +5680,6 @@ class ConditionActionHandlerNewConditionFormTests(unittest.TestCase):
         observed["confirm"].assert_called_once()
 
     def test_a_metric_bid_starts_from_the_metric_defaults(self):
-        from ost_visualizer.domain.services.dimension_format_service import (
-            mm_to_inches,
-        )
 
         def drive(dialog, observed):
             dialog._name_edit.setText("Wall")
@@ -5665,9 +5694,6 @@ class ConditionActionHandlerNewConditionFormTests(unittest.TestCase):
         )
 
     def test_a_metric_area_keeps_the_metric_spacing_it_started_with(self):
-        from ost_visualizer.domain.services.dimension_format_service import (
-            mm_to_inches,
-        )
 
         def drive(dialog, observed):
             dialog._name_edit.setText("Slab")
@@ -5685,9 +5711,6 @@ class ConditionActionHandlerNewConditionFormTests(unittest.TestCase):
         )
 
     def test_a_metric_count_or_attachment_is_created_with_the_shown_300_mm_width(self):
-        from ost_visualizer.domain.services.dimension_format_service import (
-            mm_to_inches,
-        )
 
         for condition_type in (Condition.TYPE_COUNT, Condition.TYPE_ATTACHMENT):
             with self.subTest(condition_type=condition_type):
@@ -6964,7 +6987,6 @@ class ConditionFolderWriteOutcomeReportingTests(unittest.TestCase):
 
     @staticmethod
     def _texts():
-        from ost_visualizer.presentation import texts
 
         return texts
 
@@ -7121,7 +7143,6 @@ class ConditionFolderWriteOutcomeReportingTests(unittest.TestCase):
         )
 
     def test_a_new_folder_gets_the_first_free_sibling_name(self):
-        from ost_visualizer.shared import texts as shared_texts
 
         texts = self._texts()
         numbered = texts.CONDITION_ACTION_HANDLER_LABEL_NEW_FOLDER_NUMBERED
@@ -7674,7 +7695,6 @@ class ConditionActionHandlerSecondPassCreateDefaultsTests(unittest.TestCase):
         )
 
     def test_the_new_condition_dialog_starts_from_the_documented_defaults(self):
-        from ost_visualizer.domain.entities.pattern import TRANSPARENT
 
         harness = _SecondPassConditions(sql=False)
         dialog, _executed = self._open(harness)
@@ -8214,7 +8234,11 @@ class ConditionActionHandlerSecondPassRound3Tests(unittest.TestCase):
 
     def test_the_create_command_works_without_a_folder_argument(self):
         harness = _SecondPassConditions(sql=False)
-        _second_pass_open_dialog(harness, lambda: harness.handler.on_create_requested())
+
+        def on_create_requested():
+            return harness.handler.on_create_requested()
+
+        _second_pass_open_dialog(harness, on_create_requested)
         self.assertIsNotNone(_SecondPassConditionDialog.instance)
 
     def test_a_create_result_with_a_value_but_no_successful_write_is_a_failure(self):
@@ -9122,10 +9146,6 @@ class ConditionActionHandlerSecondPassAccessReassignmentTests(unittest.TestCase)
         )
 
     def test_a_failed_plain_duplicate_shows_an_error(self):
-        from ost_visualizer.presentation.texts import (
-            CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DUPLICATE_THE_CONDITION,
-            CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DUPLICATE_THE_CONDITIONS,
-        )
 
         DB_LOCKED_HINT = _SECOND_PASS_DB_LOCKED_HINT
         for uids, template in (
@@ -9175,11 +9195,6 @@ class ConditionActionHandlerSecondPassAccessReassignmentTests(unittest.TestCase)
         error.assert_not_called()
 
     def test_a_renumber_result_tells_the_user_what_happened(self):
-        from ost_visualizer.presentation.texts import (
-            CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_RENUMBER_CONDITIONS,
-            CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITIONS_WERE_RENUMBERED_BUT_THE,
-            CONDITION_ACTION_HANDLER_TITLE_REFRESH_ERROR,
-        )
 
         DB_LOCKED_HINT = _SECOND_PASS_DB_LOCKED_HINT
         overflow = "Cannot renumber the conditions: no temporary numbers are free."

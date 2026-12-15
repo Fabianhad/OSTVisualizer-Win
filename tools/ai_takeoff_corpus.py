@@ -32,6 +32,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ost_visualizer.application.dtos.ai_takeoff_dtos import PIPE_READ_TIMEOUT_SECONDS
+from tools.console import echo
+
+_MAX_TITLE_LINE_LENGTH = 80
+_MAX_SHEET_LABEL_LINE_LENGTH = 24
+_MIN_STRUCTURAL_PATH_PARTS = 6
+_MAX_EXIT_CODE = 255
+_LARGE_BOX_RATIO = 0.8
+_SLOW_FIND_REGIONS_SECONDS = 10.0
+_HAND_ERROR_TOLERANCE_PCT = 0.5
+
 
 PROXY_TIMEOUT_S = PIPE_READ_TIMEOUT_SECONDS
 DEFAULT_ROOT = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "ostv_corpus"
@@ -71,9 +81,11 @@ _KIND_PATTERNS = (
 )
 _KIND_ORDER = {kind: index for index, kind in enumerate(PAGE_KINDS)}
 _SHEET_PATTERN = re.compile(r"\b(S[A-Z]?|PS)\s*-?\s*(\d{1,3}(?:\.\d{1,2})?[A-Z]?)\b")
+_RIGHT_SINGLE_QUOTE = "\u2019"
+_PRIME = "\u2032"
 _FRACTION = r"(?:(\d+)\s+)?(\d+)\s*/\s*(\d+)|(\d+(?:\.\d+)?)"
 _INCH = r"\s*(?:\"|''|”|″|IN\.?)"
-_FOOT = r"\s*(?:'|’|′|FT\.?)"
+_FOOT = r"\s*(?:'|" + _RIGHT_SINGLE_QUOTE + "|" + _PRIME + r"|FT\.?)"
 _ARCH_SCALE = re.compile(
     rf"(?:{_FRACTION}){_INCH}\s*=\s*1{_FOOT}(?:\s*-?\s*0{_INCH}?)?", re.IGNORECASE
 )
@@ -174,7 +186,7 @@ def classify_page(
         for kind, pattern in _KIND_PATTERNS:
             if pattern.search(upper):
                 scores[kind] += weight
-                if weight > 1.0 and len(upper) <= 80:
+                if weight > 1.0 and len(upper) <= _MAX_TITLE_LINE_LENGTH:
                     best = titles.get(kind)
                     if best is None or line.height > best[0]:
                         titles[kind] = (line.height, upper)
@@ -190,7 +202,10 @@ def sheet_number(lines: Sequence[TextLine], width: float, height: float) -> str:
     for line in lines:
         upper = line.text.upper()
         for match in _SHEET_PATTERN.finditer(upper):
-            if len(upper) > 24 and match.group(0) != upper.strip():
+            if (
+                len(upper) > _MAX_SHEET_LABEL_LINE_LENGTH
+                and match.group(0) != upper.strip()
+            ):
                 continue
             label = (
                 f"{match.group(1)}-{match.group(2)}"
@@ -280,7 +295,7 @@ def percentile(values: Sequence[float], fraction: float) -> float | None:
 
 def structural_parts(relative: str) -> tuple[str, str] | None:
     parts = Path(relative).parts
-    if len(parts) < 6 or parts[0] not in YEARS:
+    if len(parts) < _MIN_STRUCTURAL_PATH_PARTS or parts[0] not in YEARS:
         return None
     if tuple(parts[2:5]) != STRUCTURAL_PARTS:
         return None
@@ -455,7 +470,7 @@ def copy_sample(
             except OSError as exc:
                 target.unlink(missing_ok=True)
                 unreadable.add(row["rel"])
-                print(
+                echo(
                     f"skipped (unreadable: {type(exc).__name__}): {row['rel']}",
                     flush=True,
                 )
@@ -705,7 +720,7 @@ def run(
                 row.update(status=done["status"], error=done["error"])
             row["seconds"] = round(time.perf_counter() - started, 2)
             pdf_rows.append(row)
-            print(f"{item['rel']} p{page_number}: {row.get('status')}", flush=True)
+            echo(f"{item['rel']} p{page_number}: {row.get('status')}", flush=True)
         merge_sheet_hints(pdf_rows, sheets_status, hints)
         rows.extend(pdf_rows)
     path = out / f"corpus_run_{stamp}.csv"
@@ -746,7 +761,7 @@ def _run_child(command: Sequence[str], timeout: float) -> dict:
         ] or [""]
         kind = (
             "crash"
-            if completed.returncode < 0 or completed.returncode > 255
+            if completed.returncode < 0 or completed.returncode > _MAX_EXIT_CODE
             else "error"
         )
         return {
@@ -820,7 +835,7 @@ def _leak_missed(row: dict) -> bool:
         and not _true(row, f"{prefix}_leak")
         and (
             _true(row, f"{prefix}_touches_edge")
-            or (_number(row.get(f"{prefix}_box_ratio")) or 0.0) > 0.8
+            or (_number(row.get(f"{prefix}_box_ratio")) or 0.0) > _LARGE_BOX_RATIO
         )
         for prefix in VARIANTS
     )
@@ -850,17 +865,29 @@ def _pentest_sections(
         "",
         "| Metric | Rate |",
         "| --- | --- |",
-        f"| Suggestion removes the dominant wall weight | {_rate(profiled, lambda r: _true(r, 'suggestion_removes_dominant'))} |",
+        (
+            "| Suggestion removes the dominant wall weight | "
+            f"{_rate(profiled, lambda r: _true(r, 'suggestion_removes_dominant'))} "
+            "|"
+        ),
         f"| Seeded region touches the search-box edge | {_rate(seeded, lambda r: _true(r, 'default_touches_edge'))} |",
         f"| Seeded region keeps zero edges | {_rate(seeded, lambda r: _number(r.get('default_segments')) == 0)} |",
-        f"| Seeded region above 80% of the box | {_rate(seeded, lambda r: (_number(r.get('default_box_ratio')) or 0.0) > 0.8)} |",
+        (
+            "| Seeded region above 80% of the box | "
+            f"{_rate(seeded, lambda r: (_number(r.get('default_box_ratio')) or 0.0) > _LARGE_BOX_RATIO)} "
+            "|"
+        ),
         f"| Wall-filter failure (any of the three) | {_rate(seeded, lambda r: _true(r, 'default_wall_failure'))} |",
         "",
         "## Seeded regions by width setting",
         "",
         "Width settings: default (suggested), zero (min_width 0), heavy (heaviest long-line class).",
         "",
-        "| Width | Seeded | Found | leak_risk | Open gaps | Dashed outline | Touches box edge | Above 80% of box | Wall-filter failure | Median area / box |",
+        (
+            "| Width | Seeded | Found | leak_risk | Open gaps | Dashed outline | "
+            "Touches box edge | Above 80% of box | Wall-filter failure | Median "
+            "area / box |"
+        ),
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for prefix in VARIANTS:
@@ -874,7 +901,7 @@ def _pentest_sections(
             f"{sum(1 for r in found if (_number(r.get(f'{prefix}_open_gaps')) or 0) > 0)} | "
             f"{sum(1 for r in found if _true(r, f'{prefix}_dashed_outline'))} | "
             f"{sum(1 for r in found if _true(r, f'{prefix}_touches_edge'))} | "
-            f"{sum(1 for r in found if (_number(r.get(f'{prefix}_box_ratio')) or 0.0) > 0.8)} | "
+            f"{sum(1 for r in found if (_number(r.get(f'{prefix}_box_ratio')) or 0.0) > _LARGE_BOX_RATIO)} | "
             f"{sum(1 for r in members if _true(r, f'{prefix}_wall_failure'))} | "
             f"{_median([_number(r.get(f'{prefix}_box_ratio')) for r in found])} |"
         )
@@ -905,7 +932,8 @@ def _pentest_sections(
         if values:
             lines.append(
                 f"| {prefix} | {percentile(values, 0.5):.2f} | {percentile(values, 0.9):.2f} | {max(values):.2f} | "
-                f"{sum(1 for v in values if v > PROXY_TIMEOUT_S / 2.0)} | {sum(1 for v in values if v > PROXY_TIMEOUT_S)} |"
+                f"{sum(1 for v in values if v > PROXY_TIMEOUT_S / 2.0)} | "
+                f"{sum(1 for v in values if v > PROXY_TIMEOUT_S)} |"
             )
     proposals = Counter(
         row["proposal_status"] for row in plans if row.get("proposal_status")
@@ -927,7 +955,10 @@ def _pentest_sections(
         "",
         "## Per project (firm proxy)",
         "",
-        "| Project | Pages | Plans | Dominant wall width | Dash arrays | Page failures | Wall-filter failures | Proposal failures |",
+        (
+            "| Project | Pages | Plans | Dominant wall width | Dash arrays | Page "
+            "failures | Wall-filter failures | Proposal failures |"
+        ),
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     by_project: dict[str, list[dict]] = defaultdict(list)
@@ -943,12 +974,16 @@ def _pentest_sections(
             if r.get("dominant_wall_width")
         )
         dominant = widths.most_common(1)[0][0] if widths else "n/a"
+        proposal_failures = _rate(
+            [r for r in project_plans if r.get("proposal_status")],
+            lambda r: r.get("proposal_status") != "ok",
+        )
         lines.append(
             f"| {project} | {len(members)} | {len(project_plans)} | {dominant} | "
             f"{sum(int(_number(r.get('dash_arrays')) or 0) for r in members)} | "
             f"{_rate(members, lambda r: r.get('status') not in ('ok', 'not_measured'))} | "
             f"{_rate(_seeded(project_plans, 'default'), lambda r: _true(r, 'default_wall_failure'))} | "
-            f"{_rate([r for r in project_plans if r.get('proposal_status')], lambda r: r.get('proposal_status') != 'ok')} |"
+            f"{proposal_failures} |"
         )
     fixes = [
         (
@@ -1031,10 +1066,10 @@ def failure_categories(rows: Sequence[dict]) -> list[tuple[str, list[dict]]]:
         if row.get("seed_unlocated") not in ("", None, "None"):
             categories["plan: raster may have closed unseen openings"].append(row)
         seconds = _number(row.get("filtered_seconds"))
-        if seconds is not None and seconds > 10.0:
+        if seconds is not None and seconds > _SLOW_FIND_REGIONS_SECONDS:
             categories["plan: find_regions slower than 10 s"].append(row)
         error = _number(row.get("hand_error_pct"))
-        if error is not None and abs(error) > 0.5:
+        if error is not None and abs(error) > _HAND_ERROR_TOLERANCE_PCT:
             categories["hand value off by more than 0.5%"].append(row)
     return sorted(categories.items(), key=lambda item: -len(item[1]))
 
@@ -1152,7 +1187,7 @@ def compare(before_csv: Path, after_csv: Path, out: Path) -> Path:
 
 def _hand_within(row: dict) -> bool:
     error = _number(row.get("hand_error_pct"))
-    return error is not None and abs(error) <= 0.5
+    return error is not None and abs(error) <= _HAND_ERROR_TOLERANCE_PCT
 
 
 def _hand_section(rows: Sequence[dict], ids: dict[str, str]) -> list[str]:
@@ -1179,10 +1214,18 @@ def report(run_csv: Path, out: Path) -> Path:
     rows = read_csv(run_csv)
     ok = [row for row in rows if row.get("status") == "ok"]
     plans = [row for row in ok if row.get("kind") == KIND_PLAN]
+    vector_seeds = _rate(
+        [r for r in plans if r.get("seed_status") not in ("", "skipped")],
+        lambda r: r.get("seed_method") == "vector",
+    )
     lines = [
         f"# AI takeoff corpus run {run_csv.stem}",
         "",
-        "Metrics only: PDFs are P-ids and projects J-ids (the key file next to this summary maps them); no paths, titles, sheet numbers or drawing content.",
+        (
+            "Metrics only: PDFs are P-ids and projects J-ids (the key file next to "
+            "this summary maps them); no paths, titles, sheet numbers or drawing "
+            "content."
+        ),
         "",
         f"PDFs: {len({row['rel'] for row in rows})}; pages: {len(rows)}; plan-like pages: {len(plans)}.",
         "",
@@ -1190,16 +1233,32 @@ def report(run_csv: Path, out: Path) -> Path:
         "",
         "| Metric | Rate |",
         "| --- | --- |",
-        f"| Page measured without crash, hang or error | {_rate([r for r in rows if r.get('status') != 'not_measured'], lambda r: r.get('status') == 'ok')} |",
+        (
+            "| Page measured without crash, hang or error | "
+            f"{_rate([r for r in rows if r.get('status') != 'not_measured'], lambda r: r.get('status') == 'ok')} "
+            "|"
+        ),
         f"| Vector content | {_rate(ok, lambda r: r.get('content') in ('vector', 'vector_and_text'))} |",
         f"| Extractable text | {_rate(ok, lambda r: (_number(r.get('text_runs')) or 0) > 0)} |",
         f"| Sheet number found | {_rate(ok, lambda r: bool(r.get('sheet_number')))} |",
         f"| Page kind recognised | {_rate(ok, lambda r: r.get('kind') != KIND_UNKNOWN)} |",
         f"| Plan: numeric scale read | {_rate(plans, lambda r: r.get('scale_status') in ('single', 'multiple'))} |",
-        f"| Plan: under the 20,000 region cap (filtered) | {_rate(plans, lambda r: r.get('filtered_status') != 'invalid_argument')} |",
-        f"| Plan: regions found with wall-width filter | {_rate(plans, lambda r: (_number(r.get('filtered_regions')) or 0) > 0)} |",
-        f"| Plan: seeded call returned a vector region | {_rate([r for r in plans if r.get('seed_status') not in ('', 'skipped')], lambda r: r.get('seed_method') == 'vector')} |",
-        f"| Plan: changeset proposed (never applied) | {_rate([r for r in plans if r.get('proposal_status')], lambda r: r.get('proposal_status') == 'ok')} |",
+        (
+            "| Plan: under the 20,000 region cap (filtered) | "
+            f"{_rate(plans, lambda r: r.get('filtered_status') != 'invalid_argument')} "
+            "|"
+        ),
+        (
+            "| Plan: regions found with wall-width filter | "
+            f"{_rate(plans, lambda r: (_number(r.get('filtered_regions')) or 0) > 0)} "
+            "|"
+        ),
+        (f"| Plan: seeded call returned a vector region | {vector_seeds} |"),
+        (
+            "| Plan: changeset proposed (never applied) | "
+            f"{_rate([r for r in plans if r.get('proposal_status')], lambda r: r.get('proposal_status') == 'ok')} "
+            "|"
+        ),
     ]
     ids, project_ids = corpus_ids(rows)
     hand = [row for row in rows if _number(row.get("hand_expected_sf")) is not None]
@@ -1240,7 +1299,9 @@ def report(run_csv: Path, out: Path) -> Path:
     memory = [value for value in memory if value is not None]
     if memory:
         lines.append(
-            f"| peak_mb | {percentile(memory, 0.5):.0f} | {percentile(memory, 0.9):.0f} | {percentile(memory, 0.99):.0f} | {max(memory):.0f} |"
+            f"| peak_mb | {percentile(memory, 0.5):.0f} | "
+            f"{percentile(memory, 0.9):.0f} | {percentile(memory, 0.99):.0f} | "
+            f"{max(memory):.0f} |"
         )
     lines += ["", "## Failure categories (most frequent first)", ""]
     for name, members in failure_categories(rows):
@@ -1267,7 +1328,9 @@ def report(run_csv: Path, out: Path) -> Path:
             widths.update(json.loads(member.get("widths") or "{}"))
         histogram = ", ".join(f"{key} {value}" for key, value in sorted(widths.items()))
         lines.append(
-            f"| {project} | {len(members)} | {totals['wall']} | {totals['dashed']} | {totals['thin']} | {totals['symbol']} | {histogram} |"
+            f"| {project} | {len(members)} | {totals['wall']} | "
+            f"{totals['dashed']} | {totals['thin']} | {totals['symbol']} | "
+            f"{histogram} |"
         )
     lines += _pentest_sections(rows, ids, project_ids)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -1360,7 +1423,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     if args.command == "inventory":
         rows = inventory(args.source, args.out)
-        print(f"{len(rows)} PDFs")
+        echo(f"{len(rows)} PDFs")
     elif args.command == "sample":
         listed = args.out / "inventory.csv"
         rows = (
@@ -1371,11 +1434,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.source is not None:
             chosen = copy_sample(args.source, args.out, rows, args.count, max_bytes)
         for row in chosen:
-            print(row["rel"])
+            echo(row["rel"])
     elif args.command == "run":
-        print(run(args.out, args.timeout, sys.executable, args.max_plan_pages))
+        echo(run(args.out, args.timeout, sys.executable, args.max_plan_pages))
     elif args.command == "compare":
-        print(
+        echo(
             compare(
                 args.before,
                 args.run,
@@ -1385,7 +1448,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
     else:
-        print(
+        echo(
             report(
                 args.run,
                 args.run.with_name(

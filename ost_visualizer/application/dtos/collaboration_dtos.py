@@ -4,22 +4,12 @@ import datetime
 import hashlib
 import json
 import uuid
-from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, is_dataclass
 from decimal import Decimal
-from enum import Enum
+from enum import Enum, StrEnum
 from functools import total_ordering
-from typing import Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, NoReturn, TypeVar
 
-from ...domain.entities.area import BidArea
-from ...domain.entities.cdn_type import CdnType
-from ...domain.entities.condition import Condition
-from ...domain.entities.condition_folder import BidConditionFolder
-from ...domain.entities.cover_sheet import CoverSheetData, JobStatus
-from ...domain.entities.employee import Employee, PayClass
-from ...domain.entities.file_results import BidLoadResult
-from ...domain.entities.hierarchy_data import HierarchyFileEntry
-from ...domain.entities.layer import BidLayer
 from ...domain.services.ost_text_values import format_ost_datetime, format_ost_decimal
 from ...shared.texts import (
     COLLABORATION_DTOS_MESSAGE_A_GRANTED_EDIT_LEASE_REQUIRES_ITS,
@@ -31,20 +21,43 @@ from .collaboration_resource_catalog import (
     parse_annotation_resource_id,
     resource_definition,
 )
-from .insert_annotation_spec_dto import InsertAnnotationSpec
-from .insert_takeoff_spec_dto import InsertTakeoffSpec
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from ...domain.entities.area import BidArea
+    from ...domain.entities.cdn_type import CdnType
+    from ...domain.entities.condition import Condition
+    from ...domain.entities.condition_folder import BidConditionFolder
+    from ...domain.entities.cover_sheet import CoverSheetData, JobStatus
+    from ...domain.entities.employee import Employee, PayClass
+    from ...domain.entities.file_results import BidLoadResult
+    from ...domain.entities.hierarchy_data import HierarchyFileEntry
+    from ...domain.entities.layer import BidLayer
+    from .insert_annotation_spec_dto import InsertAnnotationSpec
+    from .insert_takeoff_spec_dto import InsertTakeoffSpec
+
+_MAX_RESOURCE_TYPE_LENGTH = 64
+_MAX_RESOURCE_ID_LENGTH = 128
+_ROWVERSION_BYTE_LENGTH = 8
+_SHA256_HEX_LENGTH = 64
+
 
 BID_LOCKED_MESSAGE = COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED
 COLLABORATION_STALE_SECONDS = 45
 COLLABORATION_LOCK_SECONDS = 45
 
 
-class PresenceMode(str, Enum):
+def _reject_foreign_mutation_type(member: Enum) -> NoReturn:
+    raise ValueError(member)
+
+
+class PresenceMode(StrEnum):
     VIEWING = "viewing"
     EDITING = "editing"
 
 
-class ChangeOperation(str, Enum):
+class ChangeOperation(StrEnum):
     CREATE = "create"
     UPDATE = "update"
     DELETE = "delete"
@@ -53,7 +66,7 @@ class ChangeOperation(str, Enum):
     BULK_REFRESH = "bulk_refresh"
 
 
-class CollaborationMutationType(str, Enum):
+class CollaborationMutationType(StrEnum):
     TAKEOFF_PLACEMENT = "takeoff_placement"
     PLAN_ITEMS_DELETE = "plan_items_delete"
     PLAN_GEOMETRY = "plan_geometry"
@@ -65,7 +78,7 @@ class CollaborationMutationType(str, Enum):
     PROJECT_IMPORT = "project_import"
 
 
-class MutationOutcomeStatus(str, Enum):
+class MutationOutcomeStatus(StrEnum):
     COMMITTED = "committed"
     REJECTED = "rejected"
     CONFLICT = "conflict"
@@ -75,7 +88,7 @@ class MutationOutcomeStatus(str, Enum):
     CANCELLED_BEFORE_START = "cancelled_before_start"
 
 
-class MutationRejectionReason(str, Enum):
+class MutationRejectionReason(StrEnum):
     BID_LOCKED = "bid_locked"
 
 
@@ -85,7 +98,7 @@ def rejection_reason_message(reason: MutationRejectionReason) -> str:
     raise ValueError(f"Unsupported mutation rejection reason: {reason!r}")
 
 
-class PendingMutationState(str, Enum):
+class PendingMutationState(StrEnum):
     QUEUED = "queued"
     EXECUTING = "executing"
     PROJECTING = "projecting"
@@ -93,12 +106,12 @@ class PendingMutationState(str, Enum):
     UNCERTAIN = "uncertain"
 
 
-class ChangeSourceKind(str, Enum):
+class ChangeSourceKind(StrEnum):
     OST_VISUALIZER = "ost_visualizer"
     EXTERNAL = "external"
 
 
-class SynchronizationState(str, Enum):
+class SynchronizationState(StrEnum):
     STOPPED = "stopped"
     CONNECTING = "connecting"
     CATCHING_UP = "catching_up"
@@ -110,7 +123,7 @@ class SynchronizationState(str, Enum):
     RECONCILIATION_REQUIRED = "reconciliation_required"
 
 
-class ReconciliationFailureKind(str, Enum):
+class ReconciliationFailureKind(StrEnum):
     MALFORMED_PAYLOAD = "malformed_payload"
 
 
@@ -124,7 +137,7 @@ class ReconciliationResult:
             raise ValueError("A successful reconciliation cannot carry a failure kind")
 
 
-class SynchronizationConflictKind(str, Enum):
+class SynchronizationConflictKind(StrEnum):
     OPTIMISTIC_CONCURRENCY = "optimistic_concurrency"
     LEASE = "lease"
     SESSION = "session"
@@ -139,7 +152,7 @@ def session_identities_equal(left: str | None, right: str | None) -> bool:
         return False
 
 
-class CollaborationShutdownState(str, Enum):
+class CollaborationShutdownState(StrEnum):
     RUNNING = "running"
     STOP_REQUESTED = "stop_requested"
     DRAINING = "draining"
@@ -155,9 +168,12 @@ class ResourceRef:
     bid_uid: int | None = None
 
     def __post_init__(self) -> None:
-        if not self.resource_type or len(self.resource_type) > 64:
+        if (
+            not self.resource_type
+            or len(self.resource_type) > _MAX_RESOURCE_TYPE_LENGTH
+        ):
             raise ValueError("Resource type must contain 1 to 64 characters")
-        if not self.resource_id or len(self.resource_id) > 128:
+        if not self.resource_id or len(self.resource_id) > _MAX_RESOURCE_ID_LENGTH:
             raise ValueError("Resource ID must contain 1 to 128 characters")
         resource_definition(self.resource_type)
 
@@ -200,7 +216,7 @@ class ConcurrencyToken:
     value: bytes
 
     def __post_init__(self) -> None:
-        if len(self.value) != 8:
+        if len(self.value) != _ROWVERSION_BYTE_LENGTH:
             raise ValueError("SQL Server rowversion tokens must contain 8 bytes")
 
     @classmethod
@@ -712,7 +728,7 @@ class PendingSqlOperationRecord:
             raise ValueError("Pending SQL operation IDs must be UUIDs") from exc
         if not self.database_id or not self.owning_surface or not self.resources:
             raise ValueError("A pending SQL operation record is incomplete")
-        if len(self.request_hash) != 64 or any(
+        if len(self.request_hash) != _SHA256_HEX_LENGTH or any(
             character not in "0123456789abcdef" for character in self.request_hash
         ):
             raise ValueError(
@@ -929,11 +945,13 @@ class DatabaseMutationRequest:
         if isinstance(requested_type, CollaborationMutationType):
             requested_type = requested_type.value
         try:
+            if isinstance(requested_type, Enum):
+                _reject_foreign_mutation_type(requested_type)
             mutation_type = CollaborationMutationType(str(requested_type)).value
         except ValueError as exc:
             raise ValueError("Database mutation types must be canonical") from exc
         request_hash = self.request_hash
-        if len(request_hash) != 64 or any(
+        if len(request_hash) != _SHA256_HEX_LENGTH or any(
             character not in "0123456789abcdef" for character in request_hash
         ):
             raise ValueError("Mutation request hashes must be lowercase SHA-256 hex")
@@ -1017,7 +1035,7 @@ class DurableOperationResult:
                 raise ValueError(
                     "A durable operation result has a noncanonical mutation type"
                 ) from exc
-            if len(self.request_hash) != 64 or any(
+            if len(self.request_hash) != _SHA256_HEX_LENGTH or any(
                 character not in "0123456789abcdef" for character in self.request_hash
             ):
                 raise ValueError(

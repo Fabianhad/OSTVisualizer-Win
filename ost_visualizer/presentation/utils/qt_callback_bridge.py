@@ -60,7 +60,7 @@ class QtCallbackBridge(QObject):
             try:
                 callback(success, message)
             except Exception as exc:
-                logger.exception("Error invoking callback: %s", exc)
+                logger.error("Error invoking callback: %s", exc, exc_info=True)
 
     def request_callback(
         self, callback: Callable[[bool, str], None], success: bool, message: str

@@ -1,4 +1,7 @@
 import math
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,9 +15,6 @@ class TextAnnotationAccessRoundtripTests(unittest.TestCase):
     def test_create_edit_reload_precision_and_failed_batch_rollback(self):
         # Access has a process-wide client-task ceiling; follow the existing
         # live-MDB style test's isolated-process contract.
-        import os
-        import subprocess
-        import sys
 
         if os.environ.get("OSTV_ANNOTATION_ACCESS_CHILD") != "1":
             environment = dict(os.environ, OSTV_ANNOTATION_ACCESS_CHILD="1")

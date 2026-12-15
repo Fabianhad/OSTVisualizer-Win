@@ -1,5 +1,6 @@
 import contextlib
 import gc
+import importlib
 import logging
 import os
 import unittest
@@ -18,11 +19,13 @@ from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
 )
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    BID_LOCKED_MESSAGE,
     AuthoritativeMutationResult,
     EditLeaseHandle,
     EditLeaseLoss,
     EditLeaseResult,
     MutationOutcomeStatus,
+    MutationRejectionReason,
     QueuedMutationResult,
     ResourceLock,
     ResourceRef,
@@ -172,8 +175,12 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         window._is_closing = False
         window.logger = logging.getLogger("test.detached_window_cleanup")
         window._file_path = None
+
+        def end_plan_edit_lease(handle):
+            return released_leases.append(handle)
+
         window._project_write_svc = SimpleNamespace(
-            end_plan_edit_lease=lambda handle: released_leases.append(handle)
+            end_plan_edit_lease=end_plan_edit_lease
         )
         window._geometry_edit_lease_handle = lease
         window._geometry_edit_lease_request_id = ""
@@ -419,9 +426,9 @@ class _DetachedPageViewManagerLifecycleFixture(unittest.TestCase):
         self, window, write_service, annotations=None
     ):
         project_data = FakeAnnotationProjectData(annotations)
-        from tests.presentation.handlers.test_plan_view_action_handler import (
-            FakeWriteService,
-        )
+        FakeWriteService = importlib.import_module(
+            "tests.presentation.handlers.test_plan_view_action_handler"
+        ).FakeWriteService
 
         if window._project_write_svc is None:
             window._project_write_svc = FakeWriteService()
@@ -646,9 +653,6 @@ class DetachedPageViewManagerLifecycleTests(_DetachedPageViewManagerLifecycleFix
         )
 
     def test_detached_annotation_text_save_failure_restores_plan_view(self):
-        from ost_visualizer.presentation.windows.components.window import (
-            DetachedPageViewWindow,
-        )
 
         plan_view = FakeDetachedPlanView()
         window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
@@ -807,9 +811,6 @@ class DetachedPageViewManagerLifecycleTests(_DetachedPageViewManagerLifecycleFix
         self.assertEqual(len(undo_service.pushes), 1)
 
     def test_detached_read_only_window_preserves_selection_but_denies_editing(self):
-        from ost_visualizer.presentation.windows.components.window import (
-            DetachedPageViewWindow,
-        )
 
         window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
         window._config = SimpleNamespace(allow_annotation_editing=True)
@@ -820,9 +821,6 @@ class DetachedPageViewManagerLifecycleTests(_DetachedPageViewManagerLifecycleFix
     def test_detached_annotation_tool_activation_requires_placement_capability(self):
         # Annotation-layer visibility is folded into PlanSurfaceAccessState by
         # UiAccessManager; the window only honours the placement capability.
-        from ost_visualizer.presentation.windows.components.window import (
-            DetachedPageViewWindow,
-        )
 
         calls = []
         window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
@@ -897,9 +895,6 @@ class DetachedPageViewManagerLifecycleTests(_DetachedPageViewManagerLifecycleFix
         self.assertFalse(window._activate_annotation_tool("line"))
 
     def test_detached_window_navigation_refresh_rebuilds_page_and_view_models(self):
-        from ost_visualizer.presentation.windows.components.window import (
-            DetachedPageViewWindow,
-        )
 
         bid = SimpleNamespace(
             pages_without_folder=[
@@ -1376,9 +1371,6 @@ class DetachedPageViewWindowOnAnnotationCreatedTests(
     def test_detached_annotation_creation_requires_placement_not_edit_capability(self):
         # UiAccessManager withholds can_place_annotations (for example while
         # the annotation layer is hidden) even when editing stays allowed.
-        from ost_visualizer.presentation.windows.components.window import (
-            DetachedPageViewWindow,
-        )
 
         write_service = FakeAnnotationWriteService()
         window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
@@ -1928,9 +1920,6 @@ class DetachedPageViewWindowOnPositionsFlushedTests(
         self.assertEqual(plan_view.pending_mutation_uids, set())
 
     def test_detached_annotation_position_save_failure_restores_plan_view(self):
-        from ost_visualizer.presentation.windows.components.window import (
-            DetachedPageViewWindow,
-        )
 
         plan_view = FakeDetachedPlanView()
         window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
@@ -2524,9 +2513,6 @@ class DetachedPageViewWindowOnElementsDeletedTests(
         self.assertEqual(plan_view.pending_mutation_uids, set())
 
     def test_detached_annotation_delete_failure_restores_selection(self):
-        from ost_visualizer.presentation.windows.components.window import (
-            DetachedPageViewWindow,
-        )
 
         annotation = BidAnnotation(uid="a1", annotation_type="text", page_uid="p1")
         plan_view = FakeDetachedPlanView([annotation])
@@ -3399,9 +3385,11 @@ class DetachedPageViewWindowLoadPageContentTests(
         reveals = []
         errors = []
         window._reveal_named_view_blank_canvas = lambda: reveals.append(True)
-        window.logger = SimpleNamespace(
-            exception=lambda message: errors.append(message)
-        )
+
+        def exception(message):
+            return errors.append(message)
+
+        window.logger = SimpleNamespace(exception=exception)
         self.assertIs(DetachedPageViewWindow._load_page_content(window), False)
         self.assertEqual(plan_view.clear_calls, 1)
         self.assertEqual(reveals, [True])
@@ -3534,12 +3522,16 @@ class DetachedPageViewWindowLoadPageContentTests(
         window._navigation_source = "restore"
         focus_calls = []
         errors = []
-        window._apply_named_view_focus_if_possible = lambda require_stable_view: (
-            focus_calls.append(require_stable_view)
-        )
-        window.logger = SimpleNamespace(
-            exception=lambda message: errors.append(message)
-        )
+
+        def append(require_stable_view):
+            return focus_calls.append(require_stable_view)
+
+        window._apply_named_view_focus_if_possible = append
+
+        def exception(message):
+            return errors.append(message)
+
+        window.logger = SimpleNamespace(exception=exception)
         self.assertTrue(DetachedPageViewWindow._load_page_content(window))
         self.assertEqual(plan_view.clear_calls, 0)
         self.assertEqual(len(plan_view.load_calls), 1)
@@ -4191,10 +4183,6 @@ class DetachedPageViewWindowBidLockedRejectionTests(
 
     @staticmethod
     def _rejection():
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            BID_LOCKED_MESSAGE,
-            MutationRejectionReason,
-        )
 
         return QueuedMutationResult(
             database_id="bid.mdb",
@@ -4482,9 +4470,9 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
         self.app.processEvents()
 
     def test_recording_plan_view_matches_the_real_plan_view_contract(self):
-        from ost_visualizer.presentation.components.plan_view.view import (
-            TakeoffPlanView,
-        )
+        TakeoffPlanView = importlib.import_module(
+            "ost_visualizer.presentation.components.plan_view.view"
+        ).TakeoffPlanView
 
         real = TakeoffPlanView.staticMetaObject
         fake = _RecordingPlanView.staticMetaObject
@@ -5322,7 +5310,11 @@ class DetachedWindowNavigationTests(unittest.TestCase):
             hidden_layer_uids={"hidden"},
         )
         reloads = []
-        window.update_page = lambda data: reloads.append(data)
+
+        def append(data):
+            return reloads.append(data)
+
+        window.update_page = append
         plan_view.current_page_uid = "p2"
         window.update_page_scale(page_data)
         self.assertIs(window.page_data, page_data)
@@ -5369,7 +5361,11 @@ class DetachedWindowNavigationTests(unittest.TestCase):
         page = Page(uid="p2", name="Two")
         page_data = PageViewDto(page=page, page_area_selections={"p2": "area"})
         reloads = []
-        window.update_page = lambda data: reloads.append(data)
+
+        def append(data):
+            return reloads.append(data)
+
+        window.update_page = append
         plan_view.current_page_uid = "p2"
         window.update_page_area_selection(page_data)
         self.assertIs(window.page_data, page_data)

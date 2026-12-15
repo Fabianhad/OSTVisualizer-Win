@@ -57,6 +57,9 @@ from tests.helpers.sql.integration_support import (
     DisposableSqlConfiguration,
     DisposableSqlDatabase,
 )
+from tools.console import echo
+
+_MEASURED_SLOT = 4
 
 
 def _require_marked_server(configuration: DisposableSqlConfiguration) -> None:
@@ -1379,7 +1382,7 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     created_uid = str((placed.value or ())[0])
                     retained_uids.add(created_uid)
                     operation_ids.append(operation_id)
-                    if index % 5 != 4:
+                    if index % 5 != _MEASURED_SLOT:
                         continue
                     started = time.perf_counter()
                     takeoff_resource = ResourceRef("takeoff", created_uid, bid_uid)
@@ -1515,7 +1518,7 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     0,
                     math.ceil(0.95 * len(ordered_deletions)) - 1,
                 )
-                print(
+                echo(
                     json.dumps(
                         {
                             "stability_deletions": len(deletion_seconds),

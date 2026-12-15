@@ -35,9 +35,19 @@ from tests.helpers.sql.strict_sql_fakes import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import dataclasses
+import threading
+
 from ost_visualizer.domain.entities.database_descriptor import (
     SqlAuthenticationMode,
 )
+from ost_visualizer.infrastructure.database.descriptor_registry import (
+    DatabaseDescriptorRegistry,
+)
+from ost_visualizer.infrastructure.sql.descriptor_connection import (
+    SqlDescriptorConnectionFactory,
+)
+from tests.helpers.raised import fail_with
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -522,7 +532,7 @@ class ConnectionManagerStrictLifecycleTests(unittest.TestCase):
                                 cursor.execute("SELECT 1")
                             lease.cursor()
                             if fail:
-                                raise ValueError("boom")
+                                fail_with(ValueError("boom"))
                     except ValueError:
                         self.assertTrue(fail)
                 server.assert_everything_closed()
@@ -670,7 +680,6 @@ class ConnectionManagerStrictLifecycleTests(unittest.TestCase):
             cursor.execute("SELECT 1")
 
     def test_concurrent_operations_each_get_their_own_physical_connection(self):
-        import threading
 
         server = self._server()
         manager = server.manager()
@@ -716,7 +725,6 @@ class ConnectionManagerBookkeepingTests(unittest.TestCase):
     def test_connection_request_is_immutable_and_defaults_to_a_read_write_windows_intent(
         self,
     ):
-        import dataclasses
 
         request = SqlConnectionRequest(
             SqlServerDatabaseLocation(server="localhost", database="DB")
@@ -839,12 +847,6 @@ class DescriptorConnectionFactoryTests(unittest.TestCase):
     """Survivors of the second-pass mutation sweep over descriptor_connection.py."""
 
     def _factory(self, passwords, *, authentication=SqlAuthenticationMode.SQL_SERVER):
-        from ost_visualizer.infrastructure.database.descriptor_registry import (
-            DatabaseDescriptorRegistry,
-        )
-        from ost_visualizer.infrastructure.sql.descriptor_connection import (
-            SqlDescriptorConnectionFactory,
-        )
 
         class _Store:
             def __init__(self, stored):

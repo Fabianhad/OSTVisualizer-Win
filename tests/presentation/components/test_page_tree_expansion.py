@@ -12,6 +12,9 @@ from ost_visualizer.presentation.components.page_combo import (
     PageComboBox,
     SinglePageComboBox,
 )
+from ost_visualizer.presentation.components.tree_popup_combo import (
+    TreePopupComboBoxBase,
+)
 
 _ALL_FOLDERS = {"A", "A1", "A11", "B", "C"}
 
@@ -356,9 +359,6 @@ class AreaComboStillExpandsAllTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def test_other_tree_popups_keep_expanding_every_node(self):
-        from ost_visualizer.presentation.components.tree_popup_combo import (
-            TreePopupComboBoxBase,
-        )
 
         combo = TreePopupComboBoxBase()
         self.addCleanup(lambda: delete(combo) if isValid(combo) else None)

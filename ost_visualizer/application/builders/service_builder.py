@@ -1,7 +1,7 @@
 import logging
+from typing import TYPE_CHECKING
 
 from ..events.app_events import AppEvents
-from ..interfaces.i_color_service import IColorService
 from ..interfaces.i_infrastructure_service_provider import (
     IInfrastructureServiceProvider,
 )
@@ -20,6 +20,9 @@ from ..services.summary_csv_export_service import SummaryCsvExportService
 from ..services.update_check_service import UpdateCheckService
 from ..services.visualization_service import VisualizationService
 from ..services.working_directory_service import WorkingDirectoryService
+
+if TYPE_CHECKING:
+    from ..interfaces.i_color_service import IColorService
 
 
 class ServiceBuilder:

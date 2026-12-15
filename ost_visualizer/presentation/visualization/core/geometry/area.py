@@ -3,6 +3,8 @@ import math
 from ...utils.mesh import get_slope_factor
 from . import ost_earcut as earcut
 
+_MIN_POLYGON_VERTICES = 3
+
 
 def _calc_poly_orient(verts: list[tuple[float, float]]) -> float:
     n = len(verts)
@@ -30,7 +32,7 @@ def calc_area_mesh_verts(
     list[list[list[float]]],
     bool,
 ]:
-    if not vertices or len(vertices) < 3:
+    if not vertices or len(vertices) < _MIN_POLYGON_VERTICES:
         return [], [], [], [], False
     verts = vertices
     holes = holes or None
@@ -84,7 +86,7 @@ def calc_area_faces(
             all_v.extend(th)
 
     def triangulate(verts, holes, start_idx, reverse=False):
-        if len(verts) < 3:
+        if len(verts) < _MIN_POLYGON_VERTICES:
             return
         flat = [c for v in verts for c in [v[0], v[1]]]
         h_idx = []

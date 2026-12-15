@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from PySide6 import QtWidgets
+from typing import TYPE_CHECKING
 
 from ..texts import COMBO_IDENTITY_MESSAGE_MATCHES_MORE_THAN_ONE_ITEM
+
+if TYPE_CHECKING:
+    from PySide6 import QtWidgets
 
 
 class AmbiguousComboIdentityError(ValueError):

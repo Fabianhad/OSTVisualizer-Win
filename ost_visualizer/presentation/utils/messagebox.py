@@ -50,21 +50,17 @@ def register_shutdown_probe(probe: Callable[[], bool]) -> None:
 
 
 def application_shutting_down() -> bool:
-    try:
+    with contextlib.suppress(Exception):
         if QtCore.QCoreApplication.closingDown():
             return True
-    except Exception:
-        pass
     for reference in list(_shutdown_probes):
         probe = reference()
         if probe is None:
             _shutdown_probes.remove(reference)
             continue
-        try:
+        with contextlib.suppress(Exception):
             if probe():
                 return True
-        except Exception:
-            continue
     return False
 
 

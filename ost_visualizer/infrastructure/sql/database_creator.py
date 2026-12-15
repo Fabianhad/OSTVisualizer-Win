@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import contextlib
 import getpass
-from collections.abc import Callable
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 import pyodbc
 
@@ -55,6 +55,9 @@ from .schema_definition import SQL_CHANGE_TRACKING_RETENTION_DAYS, SQL_SCHEMA_V1
 from .schema_inspector import SqlSchemaInspector
 from .schema_lock import SQL_SCHEMA_LOCK_RESOURCE, acquire_schema_transaction_lock
 from .schema_validator import SqlSchemaValidator
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _CREATE_PERMISSION_PREDICATE = (
     "HAS_PERMS_BY_NAME(NULL, NULL, N'CREATE ANY DATABASE')=1 "

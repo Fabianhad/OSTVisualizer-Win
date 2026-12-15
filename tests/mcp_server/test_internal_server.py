@@ -1,5 +1,6 @@
 import ast
 import contextlib
+import dataclasses
 import inspect
 import io
 import json
@@ -711,7 +712,6 @@ class OstMcpServerSchemaHelperTests(unittest.TestCase):
 
 class OstMcpServerValueContractTests(unittest.TestCase):
     def test_defaults_and_immutable_values(self):
-        import dataclasses
 
         self.assertEqual(OstMcpServer().name, "ost-visualizer")
         handler = internal_server._Handler("n", print, {})

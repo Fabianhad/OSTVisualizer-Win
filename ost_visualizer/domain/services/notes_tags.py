@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from ...shared.texts import (
     NOTES_TAGS_LABEL_ONE_SECTION_LENGTH,
@@ -36,6 +36,12 @@ from ...shared.texts import (
     NOTES_TAGS_MESSAGE_OUTSIDE_SECTIONS_USING_THE_DEFAULT,
     NOTES_TAGS_MESSAGE_UNKNOWN_KEY_IS_IGNORED,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+_MIN_QUOTED_LENGTH = 2
+
 
 FEET_PER_METRE = 1.0 / 0.3048
 _UNIT_FEET = {"ft": 1.0, "m": FEET_PER_METRE}
@@ -129,7 +135,7 @@ class SectionsOrLength:
         length = parse_length_ft(text, bare_is_feet=False)
         if length is None:
             return None
-        return int(round((length - (self.reach_base_ft or 0.0)) / self.pitch_ft))
+        return round((length - (self.reach_base_ft or 0.0)) / self.pitch_ft)
 
     def magnitude(self, value: TagValue) -> float:
         return float(value)
@@ -320,7 +326,7 @@ def _tokens(arguments: str) -> Sequence[str]:
 
 
 def _unquote(value: str) -> str:
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+    if len(value) >= _MIN_QUOTED_LENGTH and value[0] == value[-1] and value[0] in "\"'":
         return "".join(value[1:-1].split())
     return value
 

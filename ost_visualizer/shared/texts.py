@@ -126,7 +126,10 @@ CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED = "(unassigned)"
 CONDITION_TAKEOFF_REASSIGNMENT_MESSAGE_CONDITION_REASSIGNMENT_REQUIRES_A_PAGE_AND = (
     "Condition reassignment requires a page and takeoffs."
 )
-CONDITION_TAKEOFF_REASSIGNMENT_MESSAGE_CONDITION_REASSIGNMENT_REQUIRES_DISTINCT_TAKEOFF = "Condition reassignment requires distinct takeoff identities."
+CONDITION_TAKEOFF_REASSIGNMENT_MESSAGE_CONDITION_REASSIGNMENT_REQUIRES_DISTINCT_TAKEOFF = (
+    "Condition reassignment requires "
+    "distinct takeoff identities."
+)
 # Application, module application.dtos.create_condition_spec_dto
 CREATE_CONDITION_SPEC_DTO_LABEL_UNTITLED = "Untitled"
 CREATE_CONDITION_SPEC_DTO_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY = (
@@ -691,7 +694,10 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_DATABASE_COULD_NOT_BE = (
 SQL_COLLABORATION_COORDINATOR_MESSAGE_A_RECOVERED_SQL_OPERATION_RESULT_WAS = (
     "A recovered SQL operation result was malformed."
 )
-SQL_COLLABORATION_COORDINATOR_MESSAGE_A_MALFORMED_SQL_RECONCILIATION_PAYLOAD_REQUIRES = "A malformed SQL reconciliation payload requires a controlled database reload."
+SQL_COLLABORATION_COORDINATOR_MESSAGE_A_MALFORMED_SQL_RECONCILIATION_PAYLOAD_REQUIRES = (
+    "A malformed SQL reconciliation payload requires "
+    "a controlled database reload."
+)
 SQL_COLLABORATION_COORDINATOR_MESSAGE_A_REMOTE_SQL_CATCH_UP_CHANGE = (
     "A remote SQL catch-up change requires a controlled database reload."
 )
@@ -874,7 +880,10 @@ IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_NO_ENABLED_DATABASE_IS_AVAILABLE
     "No enabled database is available. Enable or store a database before importing "
     ".ost or .osp files from Windows Explorer."
 )
-IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_PENDING_DATABASE_CHANGES_COULD_NOT_BE = "Pending database changes could not be saved before import."
+IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_PENDING_DATABASE_CHANGES_COULD_NOT_BE = (
+    "Pending database changes could not be "
+    "saved before import."
+)
 IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_IMPORTED_SUCCESSFULLY = (
     "Imported successfully."
 )
@@ -1970,7 +1979,10 @@ BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_EDITING_IS = (
 BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_ITS_RESOURCE = (
     "Database mutation rejected because its resource is unavailable."
 )
-BID_DATA_READER_LOG_COULD_NOT_READ_THE_SAVED_PAGE = "Could not read the saved page for bid {bid_uid}; treating the bid as having no saved page: {exc}"
+BID_DATA_READER_LOG_COULD_NOT_READ_THE_SAVED_PAGE = (
+    "Could not read the saved page for bid {bid_uid}; treating the bid as having "
+    "no saved page: {exc}"
+)
 CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_CANONICAL_DEFAULT = (
     "Invalid {field_name} '{configured_value}' in config; using canonical default"
 )
@@ -1980,18 +1992,36 @@ CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT = (
 CONFIG_AGGREGATE_LOG_INVALID_MOUSE_SNAP_ANGLE_IN_CONFIG = (
     "Invalid mouse snap angle '{configured_value}' in config; using default '{default}'"
 )
-CONFIG_AGGREGATE_LOG_INVALID_OR_DUPLICATE_PDF_ANNOTATION_CAPTION = "Invalid or duplicate PDF annotation caption identifiers in config; using the supported identifiers in canonical order"
-CONNECTION_MANAGER_LOG_THE_MDB_READ_LEASE_ON_THE = "The MDB read lease on the writer connection could not be rolled back after {error_type}."
-DATABASE_MAINTENANCE_LOG_COULD_NOT_RESTORE_THE_ORIGINAL_DATABASE = "Could not restore the original database after {error_type}; it is preserved at {backup}."
+CONFIG_AGGREGATE_LOG_INVALID_OR_DUPLICATE_PDF_ANNOTATION_CAPTION = (
+    "Invalid or duplicate PDF annotation caption identifiers in config; using the "
+    "supported identifiers in canonical order"
+)
+CONNECTION_MANAGER_LOG_THE_MDB_READ_LEASE_ON_THE = (
+    "The MDB read lease on the writer connection could not be rolled back after "
+    "{error_type}."
+)
+DATABASE_MAINTENANCE_LOG_COULD_NOT_RESTORE_THE_ORIGINAL_DATABASE = (
+    "Could not restore the original database after {error_type}; it is preserved "
+    "at {backup}."
+)
 DATABASE_MAINTENANCE_LOG_MAINTENANCE_CLEANUP_FAILED_AFTER_THE_INTERRUPT = (
     "Maintenance cleanup failed after {error_type}; the interrupt is re-raised."
 )
 LICENSE_AGGREGATE_LOG_CANONICAL_HWID_VALIDATION_FAILED_CLEARING_INVALID = (
     "Canonical HWID validation failed. Clearing invalid cached license."
 )
-LICENSE_ORCHESTRATOR_LOG_ERROR_IN_LICENSE_ORCHESTRATOR_CLEANUP_THE = "Error in license orchestrator cleanup; the original {error_type} is re-raised: {error}"
-LICENSE_ORCHESTRATOR_LOG_LICENSE_SERVER_UNAVAILABLE_USING_CACHED_LICENSE = "License server unavailable; using cached license within {offline_grace_hours}-hour offline grace"
-LICENSE_THREAD_MANAGER_LOG_ERROR_JOINING_A_LICENSE_WORKER_DURING = "Error joining a license worker during cleanup; the original {error_type} is re-raised: {error}"
+LICENSE_ORCHESTRATOR_LOG_ERROR_IN_LICENSE_ORCHESTRATOR_CLEANUP_THE = (
+    "Error in license orchestrator cleanup; the original {error_type} is "
+    "re-raised: {error}"
+)
+LICENSE_ORCHESTRATOR_LOG_LICENSE_SERVER_UNAVAILABLE_USING_CACHED_LICENSE = (
+    "License server unavailable; using cached license within "
+    "{offline_grace_hours}-hour offline grace"
+)
+LICENSE_THREAD_MANAGER_LOG_ERROR_JOINING_A_LICENSE_WORKER_DURING = (
+    "Error joining a license worker during cleanup; the original {error_type} is "
+    "re-raised: {error}"
+)
 LICENSE_THREAD_MANAGER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE = (
     "An unexpected error stopped the license operation. Please try again; if the "
     "problem continues, contact support."
@@ -1999,16 +2029,30 @@ LICENSE_THREAD_MANAGER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE = (
 MDB_WRITER_LOG_THE_MDB_TRANSACTION_COULD_NOT_BE = (
     "The MDB transaction could not be rolled back after {error_type}."
 )
-OSP_IMPORTER_LOG_OSP_IMPORT_COULD_NOT_RESOLVE_REFERENCED = "OSP import could not resolve {missing_path_count} referenced image(s) in the package. Import will continue and preserve those original paths. First missing source path: {first_missing_path}"
-OST_IMPORTER_LOG_DISCARDED_STALE_NAMED_VIEW_S_AND = "Discarded {stale_uid_count} stale Named View(s) and {discarded_link_count} dependent Hot Link(s) during OST import for Bid {bid_uid}; absent Page references: {issues}"
+OSP_IMPORTER_LOG_OSP_IMPORT_COULD_NOT_RESOLVE_REFERENCED = (
+    "OSP import could not resolve {missing_path_count} referenced image(s) in the "
+    "package. Import will continue and preserve those original paths. First "
+    "missing source path: {first_missing_path}"
+)
+OST_IMPORTER_LOG_DISCARDED_STALE_NAMED_VIEW_S_AND = (
+    "Discarded {stale_uid_count} stale Named View(s) and {discarded_link_count} "
+    "dependent Hot Link(s) during OST import for Bid {bid_uid}; absent Page "
+    "references: {issues}"
+)
 OST_IMPORTER_LOG_REJECTING_OST_IMPORT_BECAUSE_IT_CONTAINS = (
     "Rejecting OST import because it contains invalid database references: {issues}"
 )
-OST_IMPORTER_LOG_SKIPPING_INVALID_TAKEOFF_S_DURING_OST = "Skipping {skipped_count} invalid takeoff(s) during OST import; missing-parent roots: {issues}{descendant_diagnostic}"
+OST_IMPORTER_LOG_SKIPPING_INVALID_TAKEOFF_S_DURING_OST = (
+    "Skipping {skipped_count} invalid takeoff(s) during OST import; missing-parent "
+    "roots: {issues}{descendant_diagnostic}"
+)
 PAGE_OPERATIONS_LOG_SKIPPING_PAGE_SCALE_RESCALE_FOR_UID = (
     "Skipping page-scale rescale for {table} UID {uid} because Position is not numeric"
 )
-PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN = "Job status {bid_status_uid!r} of a bid in {file_path} could not be resolved; treating the bid as locked"
+PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN = (
+    "Job status {bid_status_uid!r} of a bid in {file_path} could not be resolved; "
+    "treating the bid as locked"
+)
 SQL_COLLABORATION_COORDINATOR_LOG_SQL_COLLABORATION_WORKER_STOPPED_AFTER_AN = (
     "SQL collaboration worker stopped after an unexpected {error_type}."
 )
@@ -2032,8 +2076,14 @@ SQL_COLLABORATION_COORDINATOR_LOG_A_RELOAD_IS_ALREADY_PENDING = (
 SQL_COLLABORATION_COORDINATOR_LOG_NO_RELOAD_WAS_STARTED = (
     "no reload was started because the operation is no longer pending"
 )
-TAKEOFF_OPERATIONS_LOG_ACCESS_RESOURCE_LIMIT_WHILE_DELETING_TAKEOFFS = "Access resource limit while deleting {takeoff_count} takeoffs with chunk size {chunk_size}; retrying row-by-row in a fresh transaction."
-TAKEOFF_OPERATIONS_LOG_ACCESS_RESOURCE_LIMIT_WHILE_SAVING_FOR = "Access resource limit while saving {label} for {takeoff_count} takeoffs with chunk size {chunk_size}; retrying row-by-row in a fresh transaction."
+TAKEOFF_OPERATIONS_LOG_ACCESS_RESOURCE_LIMIT_WHILE_DELETING_TAKEOFFS = (
+    "Access resource limit while deleting {takeoff_count} takeoffs with chunk size "
+    "{chunk_size}; retrying row-by-row in a fresh transaction."
+)
+TAKEOFF_OPERATIONS_LOG_ACCESS_RESOURCE_LIMIT_WHILE_SAVING_FOR = (
+    "Access resource limit while saving {label} for {takeoff_count} takeoffs with "
+    "chunk size {chunk_size}; retrying row-by-row in a fresh transaction."
+)
 TRANSACTION_MONITOR_LOG_THE_TRANSACTION_MONITOR_WORKER_DID_NOT = (
     "The transaction-monitor worker did not stop within 1.5 seconds."
 )

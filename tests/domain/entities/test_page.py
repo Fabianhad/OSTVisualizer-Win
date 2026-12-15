@@ -2,6 +2,7 @@ import unittest
 
 from ost_visualizer.domain.entities.page import Page, build_pages_from_bid_data
 from ost_visualizer.domain.entities.page_info import BidPageInfo
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.shared.texts import (
     PAGE_LABEL_ITEMS_WITHOUT_PAGE,
 )
@@ -451,7 +452,6 @@ class PageCoordinateConversionTests(unittest.TestCase):
 
 class BuildPagesFromBidDataTests(unittest.TestCase):
     def test_every_info_field_reaches_the_page_and_takeoffs_are_grouped_by_page(self):
-        from ost_visualizer.domain.entities.takeoff import Takeoff
 
         info = BidPageInfo(
             name="A101",
@@ -526,7 +526,6 @@ class BuildPagesFromBidDataTests(unittest.TestCase):
     def test_takeoffs_for_unknown_pages_get_placeholder_pages_and_pageless_ones_the_no_page_bucket(
         self,
     ):
-        from ost_visualizer.domain.entities.takeoff import Takeoff
 
         takeoffs = [
             Takeoff(uid="a", condition_uid="c", page_uid="ghost"),
@@ -554,7 +553,6 @@ class BuildPagesFromBidDataTests(unittest.TestCase):
     def test_a_page_named_like_the_no_page_bucket_is_replaced_by_the_synthetic_bucket(
         self,
     ):
-        from ost_visualizer.domain.entities.takeoff import Takeoff
 
         pages = build_pages_from_bid_data(
             {"NO_PAGE_ID": BidPageInfo(name="Imported")},

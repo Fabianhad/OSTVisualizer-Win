@@ -44,6 +44,9 @@ from tests.application.services.write_access_support import (
     _SessionRegistry,
 )
 
+_BID_SCOPED_OPERATION_INDEX = 4
+
+
 DATABASE = "c:/jobs/CURRENT.mdb"
 
 
@@ -224,7 +227,11 @@ class AnnotationWriteServiceTests(unittest.TestCase):
                 harness.guard.blocks_active_locked_bid_write.return_value = True
                 operation, arguments, failure = harness.operations()[index]
                 self.assertEqual(operation(*arguments), failure)
-                expected = (DATABASE, "41") if index == 4 else (DATABASE,)
+                expected = (
+                    (DATABASE, "41")
+                    if index == _BID_SCOPED_OPERATION_INDEX
+                    else (DATABASE,)
+                )
                 harness.guard.blocks_active_locked_bid_write.assert_called_once_with(
                     *expected
                 )
@@ -333,7 +340,9 @@ class AnnotationWriteServiceTests(unittest.TestCase):
                         operation(
                             *arguments, publish_database_refreshed_after_write=publish
                         ),
-                        ["101", "102"] if index == 4 else True,
+                        ["101", "102"]
+                        if index == _BID_SCOPED_OPERATION_INDEX
+                        else True,
                     )
                     self.assertEqual(harness.executor.calls, 1)
                     self.assertEqual(len(harness.writer.mock_calls), 1)

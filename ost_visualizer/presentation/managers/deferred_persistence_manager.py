@@ -9,6 +9,13 @@ from ...application.dtos.collaboration_dtos import (
     QueuedMutationResult,
 )
 
+_MIN_RESOURCE_KEY_LENGTH = 3
+_KEY_BID_INDEX = 2
+_KEY_PAGE_INDEX = 3
+_MIN_COMPETING_REVISIONS = 2
+_MIN_CONNECTED_LAYER_STATES = 2
+
+
 DeferredPersistenceKey = tuple[Hashable, ...]
 BID_SELECTED_PAGE_KIND = "bid_selected_page"
 PAGE_VIEW_STATE_KIND = "page_view_state"
@@ -106,7 +113,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             return False
         for current_key, current_state in self._visual_states.items():
             if (
-                len(current_key) >= 3
+                len(current_key) >= _MIN_RESOURCE_KEY_LENGTH
                 and current_key[0] == LAYER_SHOW_KIND
                 and str(current_key[1]) == str(db_path)
                 and str(current_key[2]) in target_uids
@@ -117,7 +124,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             ):
                 return True
         return any(
-            len(current_key) >= 3
+            len(current_key) >= _MIN_RESOURCE_KEY_LENGTH
             and current_key[0] == LAYER_SHOW_KIND
             and str(current_key[1]) == str(db_path)
             and str(current_key[2]) in target_uids
@@ -273,20 +280,22 @@ class DeferredPersistenceManager(QtCore.QObject):
                 continue
             cancel = False
             if item.kind == BID_SELECTED_PAGE_KIND:
-                cancel = len(key) > 2 and str(key[2]) == str(bid_uid)
+                cancel = len(key) > _KEY_BID_INDEX and str(key[2]) == str(bid_uid)
             elif item.kind == PAGE_VIEW_STATE_KIND:
                 cancel = (
-                    len(key) > 3
+                    len(key) > _KEY_PAGE_INDEX
                     and str(key[2]) == str(bid_uid)
                     and (
                         affected_page_uids is None or str(key[3]) in affected_page_uids
                     )
                 )
             elif item.kind in PAGE_VISUAL_SETTING_KINDS:
-                key_bid_uid = str(key[2]) if len(key) > 3 else None
-                key_page_uid = str(key[3]) if len(key) > 3 else str(key[2])
+                key_bid_uid = str(key[2]) if len(key) > _KEY_PAGE_INDEX else None
+                key_page_uid = (
+                    str(key[3]) if len(key) > _KEY_PAGE_INDEX else str(key[2])
+                )
                 cancel = (
-                    len(key) > 2
+                    len(key) > _KEY_BID_INDEX
                     and (key_bid_uid is None or key_bid_uid == str(bid_uid))
                     and (
                         affected_page_uids is None or key_page_uid in affected_page_uids
@@ -297,13 +306,13 @@ class DeferredPersistenceManager(QtCore.QObject):
                 self._visual_states.pop(key, None)
         for key in list(self._visual_states):
             if (
-                len(key) <= 2
+                len(key) <= _KEY_BID_INDEX
                 or key[0] not in PAGE_VISUAL_SETTING_KINDS
                 or str(key[1]) != str(db_path)
             ):
                 continue
-            key_bid_uid = str(key[2]) if len(key) > 3 else None
-            key_page_uid = str(key[3]) if len(key) > 3 else str(key[2])
+            key_bid_uid = str(key[2]) if len(key) > _KEY_PAGE_INDEX else None
+            key_page_uid = str(key[3]) if len(key) > _KEY_PAGE_INDEX else str(key[2])
             if (key_bid_uid is None or key_bid_uid == str(bid_uid)) and (
                 affected_page_uids is None or key_page_uid in affected_page_uids
             ):
@@ -396,7 +405,7 @@ class DeferredPersistenceManager(QtCore.QObject):
 
     @staticmethod
     def _visual_resource_uid(key: DeferredPersistenceKey) -> str:
-        if key[0] in PAGE_VISUAL_SETTING_KINDS and len(key) > 3:
+        if key[0] in PAGE_VISUAL_SETTING_KINDS and len(key) > _KEY_PAGE_INDEX:
             return str(key[3])
         return str(key[2])
 
@@ -659,7 +668,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         for current_key, current_state in list(self._visual_states.items()):
             if (
                 current_key == excluding_key
-                or len(current_key) < 3
+                or len(current_key) < _MIN_RESOURCE_KEY_LENGTH
                 or current_key[0] not in {LAYER_SHOW_KIND, ALL_LAYERS_SHOW_KIND}
                 or str(current_key[1]) != str(db_path)
                 or not current_state.resource_uids.intersection(resource_uids)
@@ -789,7 +798,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         bulk_revision_scopes: dict[int, frozenset[str]] = {}
         individual_revisions: dict[str, list[tuple[int, _DeferredVisualRevision]]] = {}
         for key, state in list(self._visual_states.items()):
-            if len(key) < 3 or str(key[1]) != str(db_path):
+            if len(key) < _MIN_RESOURCE_KEY_LENGTH or str(key[1]) != str(db_path):
                 continue
             viable = [
                 (revision, item)
@@ -815,7 +824,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             candidates = bulk_revisions.get(layer_uid, []) + individual_revisions.get(
                 layer_uid, []
             )
-            if len(candidates) < 2:
+            if len(candidates) < _MIN_COMPETING_REVISIONS:
                 continue
             revision, item = max(candidates, key=lambda revision_item: revision_item[0])
             selected[revision] = item
@@ -862,13 +871,13 @@ class DeferredPersistenceManager(QtCore.QObject):
         )
         for key, state in list(self._visual_states.items()):
             if (
-                len(key) < 3
+                len(key) < _MIN_RESOURCE_KEY_LENGTH
                 or key[0] not in setting_kinds
                 or str(key[1]) != str(db_path)
                 or (
                     bid_uid is not None
                     and key[0] in PAGE_VISUAL_SETTING_KINDS
-                    and len(key) > 3
+                    and len(key) > _KEY_PAGE_INDEX
                     and str(key[2]) != str(bid_uid)
                 )
                 or (
@@ -879,7 +888,7 @@ class DeferredPersistenceManager(QtCore.QObject):
                         else self._visual_resource_uid(key) not in target_uids
                     )
                 )
-                or len(state.revisions) < 2
+                or len(state.revisions) < _MIN_COMPETING_REVISIONS
             ):
                 continue
             viable = [
@@ -907,13 +916,13 @@ class DeferredPersistenceManager(QtCore.QObject):
         )
         for key, state in list(self._visual_states.items()):
             if (
-                len(key) < 3
+                len(key) < _MIN_RESOURCE_KEY_LENGTH
                 or key[0] not in setting_kinds
                 or str(key[1]) != str(db_path)
                 or (
                     bid_uid is not None
                     and key[0] in PAGE_VISUAL_SETTING_KINDS
-                    and len(key) > 3
+                    and len(key) > _KEY_PAGE_INDEX
                     and str(key[2]) != str(bid_uid)
                 )
                 or (
@@ -954,7 +963,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             newer = [
                 (current_revision, item, current_state.resource_uids)
                 for current_key, current_state in self._visual_states.items()
-                if len(current_key) >= 3
+                if len(current_key) >= _MIN_RESOURCE_KEY_LENGTH
                 and str(current_key[1]) == str(key[1])
                 and (
                     current_key == key
@@ -1055,7 +1064,10 @@ class DeferredPersistenceManager(QtCore.QObject):
         states = self._connected_layer_visual_states(key)
         if (
             not states
-            or (len(states) < 2 and key[0] != ALL_LAYERS_SHOW_KIND)
+            or (
+                len(states) < _MIN_CONNECTED_LAYER_STATES
+                and key[0] != ALL_LAYERS_SHOW_KIND
+            )
             or any(
                 item.terminal_success is None
                 for _current_key, current_state in states
@@ -1136,7 +1148,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         candidates = [
             (current_key, current_state)
             for current_key, current_state in self._visual_states.items()
-            if len(current_key) >= 3
+            if len(current_key) >= _MIN_RESOURCE_KEY_LENGTH
             and current_key[0] in {LAYER_SHOW_KIND, ALL_LAYERS_SHOW_KIND}
             and str(current_key[1]) == str(key[1])
         ]
@@ -1183,7 +1195,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         newer_individuals = []
         for current_key, current_state in self._visual_states.items():
             if (
-                len(current_key) < 3
+                len(current_key) < _MIN_RESOURCE_KEY_LENGTH
                 or current_key[0] != LAYER_SHOW_KIND
                 or str(current_key[1]) != db_path
                 or str(current_key[2]) not in layer_uids

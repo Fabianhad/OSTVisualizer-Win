@@ -1,9 +1,15 @@
 import unittest
 
+from ost_visualizer.domain.services import elevation_text
 from ost_visualizer.domain.services.elevation_text import (
     ELEVATION_TEXT_PATTERNS,
+    elevation_text_inches,
     is_elevation_text,
     is_strippable_elevation_text,
+)
+from ost_visualizer.infrastructure.parsers.position_parser import (
+    clear_caches,
+    extract_z_value_from_name,
 )
 
 
@@ -15,7 +21,7 @@ class ElevationTextTests(unittest.TestCase):
                 self.assertTrue(is_elevation_text(text))
 
     def test_feet_alone_is_not_valid_for_derivation_but_is_strippable(self):
-        for text in ("5'", "-4'", "5′", "5' "):
+        for text in ("5'", "-4'", "5\u2032", "5' "):
             with self.subTest(text=text):
                 self.assertFalse(is_elevation_text(text))
                 self.assertTrue(is_strippable_elevation_text(text))
@@ -49,7 +55,7 @@ class ElevationTextPatternTests(unittest.TestCase):
                 ("5 ' 6 \"", "5 ' 6 \""),
                 ("-  5' 6\"", "-  5' 6\""),
                 ("- 5' 6\"", "- 5' 6\""),
-                ('5′ 6"', '5′ 6"'),
+                ('5\u2032 6"', '5\u2032 6"'),
                 ("5'  -  6\"", "5'  -  6\""),
                 ("5' 6\" and more", "5' 6\""),
             ),
@@ -63,7 +69,7 @@ class ElevationTextPatternTests(unittest.TestCase):
                 ("- 5'x", "- 5'"),
                 ("-  5'x", "-  5'"),
                 ("5 'x", "5 '"),
-                ("5′x", "5′"),
+                ("5\u2032x", "5\u2032"),
             ),
         ),
         (
@@ -239,7 +245,6 @@ class ElevationTextPatternTests(unittest.TestCase):
     )
 
     def test_every_pattern_has_a_table_and_the_published_tuple_keeps_its_order(self):
-        from ost_visualizer.domain.services import elevation_text
 
         names = [name for name, _ in self.ACCEPTED]
         self.assertEqual(names, [name for name, _ in self.REJECTED])
@@ -249,7 +254,6 @@ class ElevationTextPatternTests(unittest.TestCase):
         )
 
     def test_each_pattern_matches_exactly_the_documented_prefix(self):
-        from ost_visualizer.domain.services import elevation_text
 
         for name, cases in self.ACCEPTED:
             pattern = getattr(elevation_text, name)
@@ -263,7 +267,6 @@ class ElevationTextPatternTests(unittest.TestCase):
                     self.assertTrue(is_strippable_elevation_text(text))
 
     def test_each_pattern_refuses_malformed_text(self):
-        from ost_visualizer.domain.services import elevation_text
 
         for name, cases in self.REJECTED:
             pattern = getattr(elevation_text, name)
@@ -323,10 +326,10 @@ class ElevationTextPatternTests(unittest.TestCase):
             "5'  ",
             "5'\t",
             "- 12 '  ",
-            "5′",
-            "12′",
-            "- 5′",
-            "5 ′",
+            "5\u2032",
+            "12\u2032",
+            "- 5\u2032",
+            "5 \u2032",
         ):
             with self.subTest(text=text):
                 self.assertFalse(is_elevation_text(text))
@@ -335,7 +338,7 @@ class ElevationTextPatternTests(unittest.TestCase):
     def test_feet_alone_still_needs_digits_a_single_minus_and_nothing_after(self):
         for text in (
             "'",
-            "′",
+            "\u2032",
             " '",
             "-'",
             "--5'",
@@ -359,39 +362,39 @@ class ElevationTextSeparatorTests(unittest.TestCase):
         ("IMPERIAL_FEET_INCHES", "\t5'5\"", "\t5'5\""),
         ("IMPERIAL_FEET_INCHES", "\n5'5\"", "\n5'5\""),
         ("IMPERIAL_FEET_INCHES", "5\t'5\"", "5\t'5\""),
-        ("IMPERIAL_FEET_INCHES", "5 '5\"", "5 '5\""),
+        ("IMPERIAL_FEET_INCHES", "5\u00a0'5\"", "5\u00a0'5\""),
         ("IMPERIAL_FEET_INCHES", "5'\t-5\"", "5'\t-5\""),
-        ("IMPERIAL_FEET_INCHES", "5' 5\"", "5' 5\""),
+        ("IMPERIAL_FEET_INCHES", "5'\u00a05\"", "5'\u00a05\""),
         ("IMPERIAL_FEET_INCHES", "5'\n5\"", "5'\n5\""),
         ("IMPERIAL_FEET_INCHES", "5' 5\t1/2\"", "5' 5\t1/2\""),
         ("IMPERIAL_FEET_INCHES", "5'5\t\"", "5'5\t\""),
-        ("IMPERIAL_FEET_INCHES", "5'5 \"", "5'5 \""),
+        ("IMPERIAL_FEET_INCHES", "5'5\u00a0\"", "5'5\u00a0\""),
         ("IMPERIAL_FEET_INCHES", "5' 5 1/2\t\"", "5' 5 1/2\t\""),
         ("IMPERIAL_FEET_ONLY", "\t5'x", "\t5'"),
         ("IMPERIAL_FEET_ONLY", "\n5'x", "\n5'"),
         ("IMPERIAL_FEET_ONLY", "5\t'x", "5\t'"),
-        ("IMPERIAL_FEET_ONLY", "5 'x", "5 '"),
-        ("IMPERIAL_FEET_ONLY", "\n12′1/2", "\n12′"),
+        ("IMPERIAL_FEET_ONLY", "5\u00a0'x", "5\u00a0'"),
+        ("IMPERIAL_FEET_ONLY", "\n12\u20321/2", "\n12\u2032"),
         ("IMPERIAL_INCHES_ONLY", '\t5"', '\t5"'),
-        ("IMPERIAL_INCHES_ONLY", ' 5"', ' 5"'),
+        ("IMPERIAL_INCHES_ONLY", '\u00a05"', '\u00a05"'),
         ("IMPERIAL_INCHES_ONLY", '5\t"', '5\t"'),
         ("IMPERIAL_INCHES_ONLY", '5\n"', '5\n"'),
         ("IMPERIAL_INCHES_ONLY", '5\t1/2"', '5\t1/2"'),
         ("METRIC_M_PLUS_CM", "\t5m5cm", "\t5m5cm"),
         ("METRIC_M_PLUS_CM", "5\tm5cm", "5\tm5cm"),
-        ("METRIC_M_PLUS_CM", "5 m5cm", "5 m5cm"),
+        ("METRIC_M_PLUS_CM", "5\u00a0m5cm", "5\u00a0m5cm"),
         ("METRIC_M_PLUS_CM", "5m\tand5cm", "5m\tand5cm"),
         ("METRIC_M_PLUS_CM", "5mand\t-5cm", "5mand\t-5cm"),
         ("METRIC_M_PLUS_CM", "5m-\t5cm", "5m-\t5cm"),
         ("METRIC_M_PLUS_CM", "5m5\tcm", "5m5\tcm"),
-        ("METRIC_M_PLUS_CM", "5m5 cm", "5m5 cm"),
+        ("METRIC_M_PLUS_CM", "5m5\u00a0cm", "5m5\u00a0cm"),
         ("METRIC_METERS_ONLY", "\t05meter", "\t05meter"),
         ("METRIC_METERS_ONLY", "5\tm", "5\tm"),
-        ("METRIC_METERS_ONLY", "5  meters", "5  meters"),
+        ("METRIC_METERS_ONLY", "5 \u00a0meters", "5 \u00a0meters"),
         ("METRIC_METERS_ONLY", "5  meters", "5  meters"),
         ("METRIC_CM_ONLY", "\n\t0CM", "\n\t0CM"),
         ("METRIC_CM_ONLY", "5\tcm", "5\tcm"),
-        ("METRIC_CM_ONLY", "0 \t  centimeter", "0 \t  centimeter"),
+        ("METRIC_CM_ONLY", "0\u00a0\t  centimeter", "0\u00a0\t  centimeter"),
     )
     # one stray character in each separator or class slot: refused by every pattern
     STRAY = (
@@ -416,7 +419,6 @@ class ElevationTextSeparatorTests(unittest.TestCase):
     )
 
     def test_whitespace_of_any_kind_separates_the_parts(self):
-        from ost_visualizer.domain.services import elevation_text
 
         self.assertGreaterEqual(len(self.WHITESPACE), 30)
         for name, text, prefix in self.WHITESPACE:
@@ -438,7 +440,7 @@ class ElevationTextSeparatorTests(unittest.TestCase):
         self.assertEqual(len(ELEVATION_TEXT_PATTERNS), 6)
 
     def test_feet_alone_accepts_every_kind_of_whitespace(self):
-        for text in ("0\t'  ", "5\t'", "5' ", "\n5'", " 5'", "5\n′\t"):
+        for text in ("0\t'  ", "5\t'", "5'\u00a0", "\n5'", "\u00a05'", "5\n\u2032\t"):
             with self.subTest(text=text):
                 self.assertIs(is_elevation_text(text), False)
                 self.assertIs(is_strippable_elevation_text(text), True)
@@ -449,7 +451,7 @@ class ElevationTextSeparatorTests(unittest.TestCase):
             ("5' 6\"", True, True),
             ("5'", False, True),
             ("-5'", False, True),
-            ("5′", False, True),
+            ("5\u2032", False, True),
             ("later", False, False),
             ("", False, False),
             ("5x", False, False),
@@ -501,7 +503,6 @@ class ElevationTextQuantifierTests(unittest.TestCase):
     )
 
     def test_repeat_counts_are_open_ended_where_the_grammar_says_so(self):
-        from ost_visualizer.domain.services import elevation_text
 
         for name, text, prefix in self.ACCEPTED:
             with self.subTest(pattern=name, text=text):
@@ -512,7 +513,6 @@ class ElevationTextQuantifierTests(unittest.TestCase):
                 self.assertIs(is_strippable_elevation_text(text), True)
 
     def test_a_missing_digit_run_or_fraction_separator_is_refused(self):
-        from ost_visualizer.domain.services import elevation_text
 
         for name, text in self.REJECTED:
             with self.subTest(pattern=name, text=text):
@@ -525,11 +525,6 @@ if __name__ == "__main__":
 
 class ElevationTextValueTests(unittest.TestCase):
     def test_values_match_the_loader_and_unreadable_text_is_none(self):
-        from ost_visualizer.domain.services.elevation_text import elevation_text_inches
-        from ost_visualizer.infrastructure.parsers.position_parser import (
-            clear_caches,
-            extract_z_value_from_name,
-        )
 
         self.addCleanup(clear_caches)
         cases = (
@@ -567,7 +562,6 @@ class ElevationTextValueTests(unittest.TestCase):
                     )
 
     def test_a_zero_denominator_raises_like_the_loader(self):
-        from ost_visualizer.domain.services.elevation_text import elevation_text_inches
 
         with self.assertRaisesRegex(ValueError, "zero denominator"):
             elevation_text_inches('1/0"')
@@ -575,10 +569,6 @@ class ElevationTextValueTests(unittest.TestCase):
 
 class ElevationTextInchMarkAndRangeTests(unittest.TestCase):
     def test_double_prime_and_right_double_quote_are_inch_marks(self):
-        from ost_visualizer.domain.services.elevation_text import elevation_text_inches
-        from ost_visualizer.infrastructure.parsers.position_parser import (
-            extract_z_value_from_name,
-        )
 
         for mark in ("″", "”"):
             with self.subTest(mark=ascii(mark)):
@@ -592,7 +582,6 @@ class ElevationTextInchMarkAndRangeTests(unittest.TestCase):
                 )
 
     def test_a_value_beyond_the_float_range_raises_like_an_unreadable_text(self):
-        from ost_visualizer.domain.services.elevation_text import elevation_text_inches
 
         for text in ("9" * 400 + "'x", "9" * 400 + "'6\"", "1" + "0" * 400 + '"'):
             with (
@@ -602,7 +591,6 @@ class ElevationTextInchMarkAndRangeTests(unittest.TestCase):
                 elevation_text_inches(text)
 
     def test_large_finite_values_are_still_read(self):
-        from ost_visualizer.domain.services.elevation_text import elevation_text_inches
 
         self.assertEqual(elevation_text_inches("1000000'x"), 12000000.0)
         self.assertEqual(elevation_text_inches("9" * 300 + '"'), float("9" * 300))

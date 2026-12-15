@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from types import MappingProxyType
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Iterable, Mapping
 
 
-class CollaborationResourceType(str, Enum):
+class CollaborationResourceType(StrEnum):
     DATABASE = "database"
     PROJECT = "project"
     PROJECTS_COLLECTION = "projects_collection"
@@ -38,7 +41,7 @@ class CollaborationResourceType(str, Enum):
     CONDITION_TYPES_COLLECTION = "condition_types_collection"
 
 
-class CollaborationResourceFamily(str, Enum):
+class CollaborationResourceFamily(StrEnum):
     HIERARCHY = "hierarchy"
     CONDITIONS = "conditions"
     AREAS = "areas"

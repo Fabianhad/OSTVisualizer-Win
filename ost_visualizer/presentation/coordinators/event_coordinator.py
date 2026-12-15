@@ -13,10 +13,9 @@ class EventCoordinator:
     def register_many(
         self, subscriptions: dict[type, callable] | Iterable[tuple[type, callable]]
     ) -> None:
-        if isinstance(subscriptions, dict):
-            items = subscriptions.items()
-        else:
-            items = subscriptions
+        items = (
+            subscriptions.items() if isinstance(subscriptions, dict) else subscriptions
+        )
         for event_type, callback in items:
             self.register(event_type, callback)
 

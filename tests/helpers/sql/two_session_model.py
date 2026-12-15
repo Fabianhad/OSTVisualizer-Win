@@ -19,6 +19,7 @@ production RemoteChangeReconciliationService.
 
 from __future__ import annotations
 
+import importlib
 import itertools
 import json
 import random
@@ -80,6 +81,9 @@ from tests.helpers.sql.collaboration import (
     _token_service,
     _UiThreadDispatcher,
 )
+
+_MIN_LAYERS_TO_REORDER = 2
+
 
 BID = 8
 TERMINAL_STATUSES = frozenset(
@@ -751,8 +755,8 @@ def model_ui_handlers(ui_event_type):
     fake `self`; show_warning is recorded as a background or user dialog."""
 
     def install(client: Client) -> None:
-        from ost_visualizer.presentation.coordinators import (
-            ui_event_coordinator as ui_module,
+        ui_module = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
         )
 
         ui = SimpleNamespace(
@@ -838,9 +842,9 @@ class TwoSessionModel:
         for active in self._patches:
             active.start()
         if ui_handlers is None:
-            from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
-                UIEventCoordinator,
-            )
+            UIEventCoordinator = importlib.import_module(
+                "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+            ).UIEventCoordinator
 
             ui_handlers = model_ui_handlers(UIEventCoordinator)
         self.ui_handlers = ui_handlers
@@ -1245,7 +1249,7 @@ def perform(model: TwoSessionModel, client: Client, name: str, choice: int) -> N
         )
     elif name == "reorder_layers":
         layers = client.local_uids("layer")
-        if len(layers) < 2:
+        if len(layers) < _MIN_LAYERS_TO_REORDER:
             return
         client.submit(
             "reorder layers",

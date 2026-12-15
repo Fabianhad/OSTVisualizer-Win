@@ -6,6 +6,9 @@ from ..entities.ai_changeset import polygon_area, ring_within
 from .ai_linework import SegmentGrid
 from .ai_planar_regions import point_in_ring
 
+_MIN_RING_POINTS = 3
+
+
 SIMPLIFY_TOLERANCE_IN = 0.25
 AREA_TOLERANCE = 0.001
 MIN_TOLERANCE_IN = 1e-4
@@ -62,11 +65,11 @@ def _simplified_once(points: list[Point], tolerance: float) -> list[Point]:
 def simplify_ring(ring: Flat, tolerance: float = SIMPLIFY_TOLERANCE_IN) -> Flat:
     points = _points(ring)
     area = abs(polygon_area(tuple(ring)))
-    if len(points) <= 3 or area == 0.0:
+    if len(points) <= _MIN_RING_POINTS or area == 0.0:
         return tuple(ring)
     while tolerance >= MIN_TOLERANCE_IN:
         simplified = _simplified_once(points, tolerance)
-        if len(simplified) >= 3:
+        if len(simplified) >= _MIN_RING_POINTS:
             flat = tuple(value for point in simplified for value in point)
             if abs(abs(polygon_area(flat)) - area) <= AREA_TOLERANCE * area:
                 return flat
@@ -141,7 +144,9 @@ def _simplified_rings(rings: list[Flat], tolerance: float) -> list[Flat]:
         for ring in rings:
             points = _points(ring)
             simplified = (
-                _simplified_once(points, tolerance) if len(points) > 3 else points
+                _simplified_once(points, tolerance)
+                if len(points) > _MIN_RING_POINTS
+                else points
             )
             candidate.append(tuple(value for point in simplified for value in point))
         if (
@@ -172,10 +177,11 @@ def simplify_slab(
     outline = tuple(outline)
     kept = [tuple(hole) for hole in holes if _fits(tuple(hole), outline)]
     original = [outline, *kept]
-    if abs(polygon_area(outline)) == 0.0:
-        simplified = original
-    else:
-        simplified = _simplified_rings(original, tolerance)
+    simplified = (
+        original
+        if abs(polygon_area(outline)) == 0.0
+        else _simplified_rings(original, tolerance)
+    )
     before = _net_area(outline, kept)
     after = _net_area(simplified[0], simplified[1:])
     change = 0.0 if before == 0.0 else (after - before) / before * 100.0

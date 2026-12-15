@@ -7,7 +7,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
 from shiboken6 import delete
 
+from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
+from ost_visualizer.domain.entities.annotation import (
+    ANNOTATION_TYPE_TEXT,
+    BidAnnotation,
+)
+from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.layer import BidLayer
+from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
@@ -38,14 +47,6 @@ class LayerDeleteUsageProjectionTests(unittest.TestCase):
         )
 
     def test_layer_delete_confirmation_uses_current_annotation_ownership(self):
-        from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
-        from ost_visualizer.domain.entities.annotation import (
-            ANNOTATION_TYPE_TEXT,
-            BidAnnotation,
-        )
-        from ost_visualizer.domain.services.project_data_service import (
-            ProjectDataService,
-        )
 
         model = OstAggregate(None)
         data = ProjectDataService(model)
@@ -154,9 +155,6 @@ class LayerDeleteUsageProjectionTests(unittest.TestCase):
         self.assertEqual(warning.call_count, 1)
         self.assertEqual(len(records_for_shown_box(logs, warning)), 1)
         self.assertEqual(question.call_count, 0)
-        from ost_visualizer.domain.entities.condition import Condition
-        from ost_visualizer.domain.entities.page import Page
-        from ost_visualizer.domain.entities.takeoff import Takeoff
 
         model.set_annotations([])
         model.bid_conditions = {"c1": Condition(uid="c1", layer_uid="layer-1")}

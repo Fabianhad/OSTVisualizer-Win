@@ -260,6 +260,10 @@ from .base_write_service import DatabaseMutationWriteService
 from .database_capability_service import DatabaseCapabilityService
 from .database_concurrency_token_service import DatabaseConcurrencyTokenService
 
+_MIN_UPDATE_TUPLE_LENGTH = 2
+_ALL_LAYERS_SHOW_VALUE_COUNT = 2
+
+
 if TYPE_CHECKING:
     from .sql_collaboration_coordinator import SqlCollaborationCoordinator
 
@@ -3081,7 +3085,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                             bid_value,
                         )
                         for update in updates
-                        if len(update) >= 2 and update[0] and update[1]
+                        if len(update) >= _MIN_UPDATE_TUPLE_LENGTH
+                        and update[0]
+                        and update[1]
                     }
                 )
             )
@@ -6541,7 +6547,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         try:
             if setting_kind == "all_layers_show":
-                if len(values) != 2 or not isinstance(values[1], (list, tuple)):
+                if len(values) != _ALL_LAYERS_SHOW_VALUE_COUNT or not isinstance(
+                    values[1], (list, tuple)
+                ):
                     raise ValueError(
                         "An all-Layers visibility update requires a value and Layer UIDs"
                     )

@@ -46,8 +46,8 @@ class ImportedPageNameTests(unittest.TestCase):
 
     def test_unicode_names_are_kept(self):
         self.assertEqual(
-            imported_page_name("C:/P/Ébauche – niveau 2.pdf", "", 1, 1, FILE_NAME),
-            "Ébauche – niveau 2",
+            imported_page_name("C:/P/Ébauche \u2013 niveau 2.pdf", "", 1, 1, FILE_NAME),
+            "Ébauche \u2013 niveau 2",
         )
         self.assertEqual(
             imported_page_name("C:/P/x.pdf", "平面図 1", 1, 1, EXTRACTED), "平面図 1"

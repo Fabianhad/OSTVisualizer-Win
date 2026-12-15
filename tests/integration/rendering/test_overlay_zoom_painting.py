@@ -35,6 +35,12 @@ from tests.presentation.visualization.utils.image_op_spy import (
     recorded_image_operations,
 )
 
+_ALIGNMENT_TIMEOUT_SECONDS = 30.0
+_PREVIEW_TIMEOUT_SECONDS = 60.0
+_MARK_BAND_START = 14
+_MARK_BAND_END = 18
+
+
 _WIDTH_PTS = 1728.0
 _HEIGHT_PTS = 1296.0
 _SHOW_ORIGINAL = 0
@@ -504,7 +510,7 @@ class AlignMagnifierCostTests(_PlanViewHarness):
         self.assertTrue(view.start_overlay_alignment())
         self.settle(view)
         start = time.perf_counter()
-        while time.perf_counter() - start < 30.0:
+        while time.perf_counter() - start < _ALIGNMENT_TIMEOUT_SECONDS:
             self.app.processEvents()
             time.sleep(0.01)
             if all(
@@ -583,7 +589,10 @@ class AlignMagnifierCostTests(_PlanViewHarness):
         ink = 0
         for y in range(2, 30, 3):
             for x in range(2, 30, 3):
-                if 14 <= x <= 18 or 14 <= y <= 18:
+                if (
+                    _MARK_BAND_START <= x <= _MARK_BAND_END
+                    or _MARK_BAND_START <= y <= _MARK_BAND_END
+                ):
                     continue
                 expected = screen.pixel(x, y)
                 ink += expected != QtGui.QColor("white").rgb()
@@ -614,7 +623,7 @@ class OverlayEditPreviewSizeTests(_PlanViewHarness):
 
     def preview_pixels(self, view):
         start = time.perf_counter()
-        while time.perf_counter() - start < 60.0:
+        while time.perf_counter() - start < _PREVIEW_TIMEOUT_SECONDS:
             self.app.processEvents()
             time.sleep(0.01)
             items = (
@@ -685,7 +694,7 @@ class SharpFrameAlignmentTests(_PlanViewHarness):
         view.set_editing_enabled(True)
         self.assertTrue(view.start_overlay_alignment())
         start = time.perf_counter()
-        while time.perf_counter() - start < 30.0:
+        while time.perf_counter() - start < _ALIGNMENT_TIMEOUT_SECONDS:
             self.app.processEvents()
             time.sleep(0.01)
             item = view._overlay_move_preview_overlay_item
@@ -804,7 +813,7 @@ class ScannedPageAlignmentStartTests(_PlanViewHarness):
 
     def wait_for_previews(self, view):
         start = time.perf_counter()
-        while time.perf_counter() - start < 60.0:
+        while time.perf_counter() - start < _PREVIEW_TIMEOUT_SECONDS:
             self.app.processEvents()
             time.sleep(0.01)
             if all(

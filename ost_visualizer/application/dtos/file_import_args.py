@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ...shared.texts import (
     FILE_IMPORT_ARGS_MESSAGE_FILE_DOES_NOT_EXIST,
     FILE_IMPORT_ARGS_MESSAGE_UNSUPPORTED_FILE_TYPE_ONLY_OST_AND,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 PROJECT_IMPORT_EXTENSION_OST = ".ost"
 PROJECT_IMPORT_EXTENSION_OSP = ".osp"

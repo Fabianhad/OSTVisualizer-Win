@@ -2,7 +2,7 @@ import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 from ...application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ...application.dtos.collaboration_dtos import (
@@ -27,7 +27,7 @@ class HistoryTargetUnavailableError(ValueError):
     """The page or item of a history entry no longer exists, so it cannot replay."""
 
 
-class MutationHistoryState(str, Enum):
+class MutationHistoryState(StrEnum):
     READY = "ready"
     UNDO_PENDING = "undo_pending"
     REDO_PENDING = "redo_pending"

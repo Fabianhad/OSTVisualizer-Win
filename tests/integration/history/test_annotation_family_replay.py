@@ -1,8 +1,13 @@
+import importlib
 import unittest
+from unittest.mock import patch
 
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.services.page_scale_transform import (
     rescale_annotation_position_between_page_scales,
+)
+from ost_visualizer.presentation.utils.annotation_paste import (
+    translate_annotation_position,
 )
 from tests.integration.annotations.family_support import (
     AnnotationFamilyGeometry as _family_support_AnnotationFamilyGeometry,
@@ -11,9 +16,8 @@ from tests.integration.annotations.family_support import (
 
 class AnnotationFamilyHistoryTests(unittest.TestCase):
     def test_every_family_replays_after_restore_uid_reuse_and_scale(self):
-        import tests.integration.history.test_annotation_lifetimes as fixtures
-        from ost_visualizer.presentation.utils.annotation_paste import (
-            translate_annotation_position,
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_annotation_lifetimes"
         )
 
         for sql in (False, True):
@@ -85,7 +89,9 @@ class AnnotationFamilyHistoryTests(unittest.TestCase):
                         data.pages["p1"].scale_factor2 = 1.0
 
     def test_family_scoped_late_sql_completion_does_not_repopulate_history(self):
-        import tests.integration.history.test_annotation_lifetimes as fixtures
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_annotation_lifetimes"
+        )
 
         for (
             kind,
@@ -108,7 +114,9 @@ class AnnotationFamilyHistoryTests(unittest.TestCase):
 
 class MixedAnnotationFailureTests(unittest.TestCase):
     def test_failed_restore_does_not_project_early_named_views(self):
-        import tests.integration.history.test_annotation_lifetimes as fixtures
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_annotation_lifetimes"
+        )
 
         fixture = fixtures.TextAnnotationHistoryTests()
         handler, data, writer, write, _undo = fixture.make_handler()
@@ -142,7 +150,9 @@ class MixedAnnotationFailureTests(unittest.TestCase):
         self.assertEqual(data.annotations, [])
 
     def test_detached_copy_excludes_named_view_and_preserves_existing_link_target(self):
-        import tests.presentation.windows.components.test_window as fixtures
+        fixtures = importlib.import_module(
+            "tests.presentation.windows.components.test_window"
+        )
 
         fixture = fixtures.DetachedPageViewManagerLifecycleTests()
         saved = [
@@ -165,11 +175,9 @@ class CrossFamilyReplayTests(unittest.TestCase):
     def test_same_uid_across_families_move_delete_restore_and_replay_remains_typed(
         self,
     ):
-        from unittest.mock import patch
 
-        import tests.integration.history.test_annotation_lifetimes as fixtures
-        from ost_visualizer.presentation.utils.annotation_paste import (
-            translate_annotation_position,
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_annotation_lifetimes"
         )
 
         fixture = fixtures.TextAnnotationHistoryTests()
@@ -250,8 +258,12 @@ class CrossFamilyReplayTests(unittest.TestCase):
             data.annotations.clear()
 
     def test_restore_failure_uses_one_application_mutation_and_no_success_event(self):
-        import tests.application.services.test_project_write_service as parity
-        import tests.integration.history.test_annotation_lifetimes as fixtures
+        parity = importlib.import_module(
+            "tests.application.services.test_project_write_service"
+        )
+        fixtures = importlib.import_module(
+            "tests.integration.history.test_annotation_lifetimes"
+        )
 
         fixture = fixtures.TextAnnotationHistoryTests()
         handler, data, _writer, _write, _undo = fixture.make_handler()

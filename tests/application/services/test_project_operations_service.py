@@ -83,10 +83,17 @@ class ProjectOperationsNavigationContractTests(unittest.TestCase):
         service = ProjectOperationsService(
             Mock(spec=ProjectDataService), self.navigation
         )
+
+        def unload_file():
+            return service.unload_file()
+
+        def reload_database():
+            return service.reload_database()
+
         for operation, message in (
             (lambda: service.load_file("db"), "LoadFileUseCase"),
-            (lambda: service.unload_file(), "UnloadFileUseCase"),
-            (lambda: service.reload_database(), "ReloadDatabaseUseCase"),
+            (unload_file, "UnloadFileUseCase"),
+            (reload_database, "ReloadDatabaseUseCase"),
             (
                 lambda: service.request_load_bid(BidRef("db", "1"), self.fail),
                 "LoadBidUseCase",

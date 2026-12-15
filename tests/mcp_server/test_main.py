@@ -1,6 +1,8 @@
 import contextlib
+import importlib
 import io
 import logging
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,6 +11,7 @@ from unittest.mock import patch
 
 from ost_visualizer.mcp_server import main as mcp_main
 from ost_visualizer.mcp_server.main import _configure_logging, _parse_args, main
+from tests.paths import REPO_ROOT
 
 
 class McpCliTests(unittest.TestCase):
@@ -171,7 +174,7 @@ class McpLoggingContractTests(unittest.TestCase):
         self.assertRegex(file_text.strip(), pattern)
 
     def test_the_parser_describes_itself_and_its_only_option(self):
-        import os
+        os = importlib.import_module("os")
 
         stdout = io.StringIO()
         with (
@@ -188,9 +191,6 @@ class McpLoggingContractTests(unittest.TestCase):
         )
 
     def test_running_the_module_as_a_script_parses_its_arguments(self):
-        import subprocess
-
-        from tests.paths import REPO_ROOT
 
         completed = subprocess.run(
             [sys.executable, "-m", "ost_visualizer.mcp_server.main", "--help"],

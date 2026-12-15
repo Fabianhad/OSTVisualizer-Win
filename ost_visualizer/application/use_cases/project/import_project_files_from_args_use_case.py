@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ....domain.entities.database_descriptor import DatabaseBackend
 from ....domain.entities.file_state import normalize_path
@@ -29,6 +29,9 @@ from ...dtos.file_import_args import (
     ProjectFileArgs,
     RejectedProjectFileArg,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
 
 
 @dataclass(frozen=True)

@@ -17,6 +17,22 @@ import re
 import sys
 from pathlib import Path
 
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.console import echo
+
+_MIN_MENU_ENTRY_FIELDS = 2
+_TEXT_PAIR_LENGTH = 2
+_MIN_FALLBACK_NAME_PARTS = 2
+_MIN_SUFFIXED_FSTRING_PARTS = 2
+_MIN_CONNECTOR_PLACEHOLDERS = 2
+_MIN_SENTENCE_WORDS = 3
+_MIN_RESULT_LABEL_WORDS = 2
+_MIN_PHRASE_WORDS = 2
+_MIN_DUPLICATE_KEY_WORDS = 2
+_MIN_LOG_SENTENCE_WORDS = 6
+
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PRESENTATION = REPO_ROOT / "ost_visualizer" / "presentation"
 ALLOWLIST = REPO_ROOT / "tools" / "ui_text_allowlist.json"
@@ -318,7 +334,7 @@ def _menu_texts(tree):
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Tuple)
-            and len(node.elts) >= 2
+            and len(node.elts) >= _MIN_MENU_ENTRY_FIELDS
             and isinstance(node.elts[0], ast.Constant)
             and node.elts[0].value in MENU_ENTRY_KINDS
             and _is_text_leaf(node.elts[1])
@@ -368,7 +384,7 @@ def _display_pair_texts(tree):
         for pair in node.value.elts:
             if (
                 isinstance(pair, ast.Tuple)
-                and len(pair.elts) == 2
+                and len(pair.elts) == _TEXT_PAIR_LENGTH
                 and isinstance(pair.elts[0], (ast.Name, ast.Attribute, ast.Constant))
                 and _is_text_leaf(pair.elts[1])
                 and re.search(r"[A-Z]|[a-z] |\) ?|\(", _literal_text(pair.elts[1]))
@@ -653,7 +669,7 @@ def _built_file_names(tree):
 def _is_fallback_name(node):
     return (
         isinstance(node, ast.JoinedStr)
-        and len(node.values) >= 2
+        and len(node.values) >= _MIN_FALLBACK_NAME_PARTS
         and isinstance(node.values[0], ast.Constant)
         and _FALLBACK_NAME.match(node.values[0].value)
         and isinstance(node.values[1], ast.FormattedValue)
@@ -737,7 +753,7 @@ def _words_appended_after_values(tree):
             continue
         parts = node.values
         if (
-            len(parts) >= 2
+            len(parts) >= _MIN_SUFFIXED_FSTRING_PARTS
             and isinstance(parts[-1], ast.Constant)
             and isinstance(parts[-2], ast.FormattedValue)
             and _APPENDED_WORD.match(parts[-1].value)
@@ -940,7 +956,10 @@ def _connector_phrases(tree):
     for node in ast.walk(tree):
         if not isinstance(node, ast.JoinedStr) or id(node) in skipped:
             continue
-        if sum(isinstance(part, ast.FormattedValue) for part in node.values) < 2:
+        if (
+            sum(isinstance(part, ast.FormattedValue) for part in node.values)
+            < _MIN_CONNECTOR_PLACEHOLDERS
+        ):
             continue
         parts = [
             part.value.strip()
@@ -1051,7 +1070,7 @@ _CODE_TOKEN = re.compile(
 
 def is_people_sentence(text):
     plain = _PLACEHOLDER.sub("X", text).strip()
-    if len(plain.split()) < 3 or not plain[:1].isupper():
+    if len(plain.split()) < _MIN_SENTENCE_WORDS or not plain[:1].isupper():
         return False
     if not plain.rstrip().endswith((".", "?", "!")):
         return False
@@ -1074,7 +1093,7 @@ LOWER_LABEL_RESULT_KEYWORDS = frozenset(
 
 def is_result_label(text):
     plain = _PLACEHOLDER.sub("X", text).strip()
-    if len(plain.split()) < 2 or not plain[:1].isupper():
+    if len(plain.split()) < _MIN_RESULT_LABEL_WORDS or not plain[:1].isupper():
         return False
     return not _CODE_TOKEN.search(text.replace("{}", "X"))
 
@@ -1154,7 +1173,7 @@ def _people_list_arguments(node):
 
 def is_listed_sentence(text):
     plain = _PLACEHOLDER.sub("X", text).strip()
-    if len(plain.split()) < 3 or not plain.endswith((".", "?", "!")):
+    if len(plain.split()) < _MIN_SENTENCE_WORDS or not plain.endswith((".", "?", "!")):
         return False
     return not _CODE_TOKEN.search(text.replace("{}", "X"))
 
@@ -1332,7 +1351,7 @@ def find_lower_user_text(source, relative_path, factories=None):
     for argument, resolve in strict:
         for leaf in _text_nodes(argument, resolve):
             text = _literal_text(leaf)
-            if len(_PLACEHOLDER.sub("X", text).split()) >= 2:
+            if len(_PLACEHOLDER.sub("X", text).split()) >= _MIN_PHRASE_WORDS:
                 nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, text)
     for argument, resolve in progress:
         for leaf in _text_nodes(argument, resolve):
@@ -1432,7 +1451,9 @@ def find_duplicate_texts(source, relative_path, constants):
     keys = {}
     for value, name in constants.items():
         key = _duplicate_key(value)
-        if len(key.split()) >= 2 and re.search(r"[A-Za-z]", key.replace("{}", "")):
+        if len(key.split()) >= _MIN_DUPLICATE_KEY_WORDS and re.search(
+            r"[A-Za-z]", key.replace("{}", "")
+        ):
             keys.setdefault(key, name)
     findings = []
     for leaf in _string_leaves(ast.parse(source)):
@@ -1482,7 +1503,9 @@ def find_cross_module_duplicates(shared_source, presentation_source):
     shared = {}
     for _line, name, value in _string_constants(shared_source):
         key = _duplicate_key(value)
-        if len(key.split()) >= 2 and re.search(r"[A-Za-z]", key.replace("{}", "")):
+        if len(key.split()) >= _MIN_DUPLICATE_KEY_WORDS and re.search(
+            r"[A-Za-z]", key.replace("{}", "")
+        ):
             shared.setdefault(value, name)
     return [
         (line, value, name, shared[value])
@@ -1517,7 +1540,7 @@ def is_log_explanation(text):
         return False
     if not _LOG_PLACEHOLDER.sub("", text).strip()[:1].isupper():
         return False
-    if len(re.findall(r"[A-Za-z][A-Za-z']+", plain)) < 6:
+    if len(re.findall(r"[A-Za-z][A-Za-z']+", plain)) < _MIN_LOG_SENTENCE_WORDS:
         return False
     return bool(_LOG_CLAUSE.search(plain)) or plain.endswith(".")
 
@@ -1674,29 +1697,29 @@ def main(argv=None):
     dialogs = error_dialog_violations(scan_error_dialogs(), dialog_allowlist)
     copies = scan_cross_module_duplicates()
     for path, line, text in found:
-        print(f"{path}:{line}: user-facing text outside texts.py: {text!r}")
+        echo(f"{path}:{line}: user-facing text outside texts.py: {text!r}")
     for path, line, text, name in duplicates:
-        print(f"{path}:{line}: text repeats the texts constant {name}: {text!r}")
+        echo(f"{path}:{line}: text repeats the texts constant {name}: {text!r}")
     for path, line, text in logs:
-        print(f"{path}:{line}: log explanation outside the texts module: {text!r}")
+        echo(f"{path}:{line}: log explanation outside the texts module: {text!r}")
     for path, text in stale:
-        print(f"{path}: allowlisted text no longer present: {text!r}")
+        echo(f"{path}: allowlisted text no longer present: {text!r}")
     for path, line, kind in dialogs:
-        print(f"{path}:{line}: error dialog outside the logging helper: {kind}")
+        echo(f"{path}:{line}: error dialog outside the logging helper: {kind}")
     for line, text, name, shared_name in copies:
-        print(
+        echo(
             f"ost_visualizer/presentation/texts.py:{line}: {name} copies "
             f"{shared_name} from shared/texts.py: {text!r}"
         )
     if found or duplicates or logs or stale or dialogs or copies:
-        print(
+        echo(
             f"\n{len(found)} violation(s), {len(duplicates)} duplicate(s), "
             f"{len(logs)} log text(s), {len(stale)} stale allowlist entr(ies), "
             f"{len(dialogs)} unlogged error dialog(s), "
             f"{len(copies)} copied shared text(s)."
         )
         return 1
-    print(
+    echo(
         f"No user-facing text outside texts.py ({len(allowlist)} allowlisted); "
         f"no repeated texts ({len(duplicate_allowlist)} allowlisted); "
         f"no new log explanations ({len(log_baseline)} in the baseline); "

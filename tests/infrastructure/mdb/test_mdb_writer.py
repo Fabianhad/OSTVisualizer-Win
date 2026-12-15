@@ -5,9 +5,10 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from types import SimpleNamespace
 from unittest.mock import patch
+from xml.etree.ElementTree import ParseError
 
 import pyodbc
 
@@ -17,6 +18,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     DatabaseMutationResult,
     ExpectedResourceVersion,
     MutationOutcomeStatus,
+    PlanTakeoffOwnership,
 )
 from ost_visualizer.application.dtos.condition_takeoff_reassignment import (
     ConditionTakeoffReassignment,
@@ -44,6 +46,7 @@ from tests.helpers.mdb.operations import (
     _SqliteDuplicateOps,
     _SqliteSchema,
 )
+from tests.helpers.raised import fail_with
 from tests.helpers.sql.cleanup_support import (
     _WriterManager as _cleanup_support__WriterManager,
 )
@@ -282,7 +285,7 @@ class MdbWriterTransactionTests(unittest.TestCase):
         ):
             try:
                 with writer._connection("a.mdb"):
-                    raise ValueError("inner failed")
+                    fail_with(ValueError("inner failed"))
             except ValueError:
                 events.append("swallowed")
         self.assertIn("swallowed", events)
@@ -325,7 +328,7 @@ class MdbWriterTransactionTests(unittest.TestCase):
         with self.assertRaises(ValueError), writer._connection("a.mdb"):
             try:
                 with writer._connection("a.mdb"):
-                    raise ValueError("first transaction")
+                    fail_with(ValueError("first transaction"))
             except ValueError:
                 pass
         events.clear()
@@ -415,9 +418,6 @@ class MdbWriterPlanPreflightTests(unittest.TestCase):
             self.verify(ops, takeoffs=("10",))
 
     def test_the_takeoff_ownership_snapshot_must_still_match_the_stored_rows(self):
-        from ost_visualizer.application.dtos.collaboration_dtos import (
-            PlanTakeoffOwnership,
-        )
 
         ops = self.ops(
             "CREATE TABLE Bids (UID INTEGER); INSERT INTO Bids VALUES (1);"
@@ -461,9 +461,6 @@ class MdbWriterPlanPreflightTests(unittest.TestCase):
 
 class PageScaleTransactionTests(unittest.TestCase):
     def _rescale(self, legend_value):
-        from contextlib import contextmanager
-
-        from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 
         class Schema:
             def optional_table_missing(self, table):
@@ -527,7 +524,6 @@ class PageScaleTransactionTests(unittest.TestCase):
         return connection, error
 
     def test_malformed_legend_rolls_back_earlier_geometry_updates(self):
-        from xml.etree.ElementTree import ParseError
 
         connection, error = self._rescale(b"<Legends")
         self.assertIsInstance(error, ParseError)
@@ -981,12 +977,9 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
                     writer._connection("x.mdb") as connection,
                 ):
                     self.insert(connection, 1, "outer write")
-                    try:
-                        with writer._connection("x.mdb"):
-                            self.insert(connection, 2, "inner write")
-                            raise abort
-                    except BaseException:
-                        pass
+                    with suppress(BaseException), writer._connection("x.mdb"):
+                        self.insert(connection, 2, "inner write")
+                        fail_with(abort)
                 self.assertIs(raised.exception, abort)
                 self.assertEqual(self.rows(database), [])
                 self.assertEqual(manager.events.count("rollback"), 1)
@@ -1043,11 +1036,11 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
                 ):
                     self.insert(connection, 1, "outer write")
                     for failure in (first, second):
-                        try:
-                            with writer._connection("x.mdb"):
-                                raise failure
-                        except (Exception, KeyboardInterrupt):
-                            pass
+                        with (
+                            suppress(Exception, KeyboardInterrupt),
+                            writer._connection("x.mdb"),
+                        ):
+                            fail_with(failure)
                 self.assertIs(raised.exception, first)
                 self.assertEqual(self.rows(database), [])
                 self.assertEqual(manager.events.count("rollback"), 1)

@@ -34,13 +34,18 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Sequence
 from pathlib import Path
 
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from typing import TYPE_CHECKING
+
 from tools import tower_crane_classic, tower_crane_liebherr
+from tools.console import echo
 from tools.tower_crane_kit import KIT_VERSION, MAX_BYTES, write_kit
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -97,10 +102,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     missing = [m for m in (missing_source(model, args.source) for model in models) if m]
     if missing:
         for message in missing:
-            print(message, file=sys.stderr)
+            echo(message, file=sys.stderr)
         return 1
     reports = [build_kit(model, args.source, args.target) for model in models]
-    print(json.dumps(reports if len(reports) > 1 else reports[0], indent=2))
+    echo(json.dumps(reports if len(reports) > 1 else reports[0], indent=2))
     return 0
 
 

@@ -20,6 +20,8 @@ from ost_visualizer.application.services.local_draft_registry import LocalDraftR
 from tests.helpers.lock_guard import guard_mapping, guard_set
 from tests.helpers.sql.collaboration import _change
 
+_BOTH_GUARD_EXITS = 2
+
 
 class _VersionReader:
     """Database-scoped version snapshots; failures occur before returning a snapshot."""
@@ -394,7 +396,7 @@ class DatabaseConcurrencyTokenScopeTests(unittest.TestCase):
             def __exit__(self, *exc_info):
                 real_guard.release()
                 guard_exits.append(1)
-                if len(guard_exits) >= 2:
+                if len(guard_exits) >= _BOTH_GUARD_EXITS:
                     second_passed_guard.set()
 
         self.tokens._mutation_locks_guard = CountingGuard()

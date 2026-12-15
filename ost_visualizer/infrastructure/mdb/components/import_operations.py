@@ -403,13 +403,7 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
                 try:
                     self._insert_raw_row(connection, table, row, table_info)
                 except Exception as exc:
-                    self.logger.error(
-                        "Failed inserting into [%s], row_uid=%s, columns=%s, error=%s",
-                        table,
-                        row.get("UID", ""),
-                        sorted(row.keys()),
-                        exc,
-                    )
+                    self._log_failed_row_insert(table, row, exc)
                     raise
         for table in PAGE_SECTIONS:
             rows = remapped.page_tables.get(table, [])
@@ -420,14 +414,17 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
                 try:
                     self._insert_raw_row(connection, table, row, table_info)
                 except Exception as exc:
-                    self.logger.error(
-                        "Failed inserting into [%s], row_uid=%s, columns=%s, error=%s",
-                        table,
-                        row.get("UID", ""),
-                        sorted(row.keys()),
-                        exc,
-                    )
+                    self._log_failed_row_insert(table, row, exc)
                     raise
+
+    def _log_failed_row_insert(self, table: str, row: dict, error: Exception) -> None:
+        self.logger.error(
+            "Failed inserting into [%s], row_uid=%s, columns=%s, error=%s",
+            table,
+            row.get("UID", ""),
+            sorted(row.keys()),
+            error,
+        )
 
     def _load_existing_uid_candidates_by_column(
         self, connection: ConnectionWrapper, table: str, column: str

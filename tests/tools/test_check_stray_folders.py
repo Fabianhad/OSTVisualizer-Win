@@ -6,6 +6,7 @@ folder are never scanned: each test passes ``--root`` and ``--temp`` and
 """
 
 import contextlib
+import importlib
 import io
 import json
 import ntpath
@@ -19,6 +20,9 @@ from unittest.mock import patch
 
 from tests.helpers import skips
 from tools import check_stray_folders as stray
+
+_DEEP_PATH_LENGTH = 320
+
 
 _NS = 1_000_000_000
 
@@ -596,7 +600,7 @@ class FingerprintTests(_Case):
         os.makedirs(os.path.join(target, "inner"))
         link = os.path.join(top, "link")
         if os.name == "nt":
-            import _winapi
+            _winapi = importlib.import_module("_winapi")
 
             _winapi.CreateJunction(target, link)
         else:
@@ -622,7 +626,7 @@ class FingerprintTests(_Case):
     def test_a_path_longer_than_the_classic_limit_is_walked(self):
         top = os.path.join(self.root, "T")
         deep = top
-        while len(deep) < 320:
+        while len(deep) < _DEEP_PATH_LENGTH:
             deep = os.path.join(deep, "a_rather_long_folder_name_to_pass_260")
         os.makedirs(stray._long_path(deep, True))
         with open(os.path.join(stray._long_path(deep, True), "f.txt"), "wb"):

@@ -1,19 +1,23 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ...domain.entities.bid import Bid
-from ...domain.entities.folder import Folder
-from ...domain.entities.page import Page
 from ..config import VIEWER_PAGE_COMBO_MIN_WIDTH
 from ..managers.icon_manager import IconId, IconManager
 from ..texts import PAGE_COMBO_LABEL_PAGES
 from ..utils.theme import get_app_disabled_text_color
 from .page_tree_expansion import PageTreeExpansionMixin
 from .tree_popup_combo import TreePopupComboBoxBase
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from ...domain.entities.bid import Bid
+    from ...domain.entities.folder import Folder
+    from ...domain.entities.page import Page
 
 _ITEM_ROLE_KIND = QtCore.Qt.ItemDataRole.UserRole
 _ITEM_ROLE_UID = QtCore.Qt.ItemDataRole.UserRole + 1

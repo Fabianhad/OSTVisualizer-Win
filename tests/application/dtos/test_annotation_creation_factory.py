@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import fields
 
 from ost_visualizer.application.dtos.annotation_creation_factory import (
     AnnotationCreationFactory,
@@ -84,7 +85,6 @@ class AnnotationCreationFactoryContractTests(unittest.TestCase):
         self.assertEqual(empty, [])
 
     def test_insert_annotation_spec_defaults_and_required_fields(self):
-        from dataclasses import fields
 
         spec = InsertAnnotationSpec("p", "rect", [1.0], "#000", 1.5)
         self.assertEqual(spec.properties, {})

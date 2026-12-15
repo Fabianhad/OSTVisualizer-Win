@@ -556,12 +556,16 @@ class ViewContextMenuTests(unittest.TestCase):
             "second": {"enabled": True, "checkable": True, "checked": True},
         }
         try:
+
+            def get(key):
+                return states.get(key)
+
             result = add_context_command_submenu(
                 menu,
                 "Group",
                 (("First", "first"), None, ("Second", "second"), ("Third", "third")),
                 triggered.append,
-                lambda key: states.get(key),
+                get,
             )
             self.assertEqual(menu.actions()[0].menu(), result.submenu)
             self.assertEqual(result.submenu.title(), "Group")

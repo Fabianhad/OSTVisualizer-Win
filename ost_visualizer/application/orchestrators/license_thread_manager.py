@@ -29,7 +29,9 @@ class LicenseThreadManager:
             try:
                 success, message, extra_data = operation()
             except Exception as exc:
-                self._logger.exception("Error in %s thread: %s", error_prefix, exc)
+                self._logger.error(
+                    "Error in %s thread: %s", error_prefix, exc, exc_info=True
+                )
                 success, message = False, failure_message
             finally:
 
@@ -46,7 +48,9 @@ class LicenseThreadManager:
                                 wrapped_callback, success, message
                             )
                 except Exception as exc:
-                    self._logger.exception("Error dispatching thread callback: %s", exc)
+                    self._logger.error(
+                        "Error dispatching thread callback: %s", exc, exc_info=True
+                    )
                 finally:
                     self._remove_thread(thread)
 
@@ -86,7 +90,7 @@ class LicenseThreadManager:
                             thread.name,
                             type(interrupts[0]).__name__,
                             type(interrupts[0]).__name__,
-                            exc_info=exc,
+                            exc_info=True,
                         )
                     else:
                         interrupts.append(exc)

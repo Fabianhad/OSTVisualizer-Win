@@ -1,11 +1,16 @@
 """Real ost_renderer checks for section cuts. They need a native Windows GL window,
 so they skip under the offscreen Qt platform the normal test runs use."""
 
+import ctypes
+import importlib
 import unittest
 
 from PySide6 import QtCore, QtWidgets
 
 from tests.helpers import skips
+
+_CAP_SHADE_MIN = 60
+_CAP_SHADE_MAX = 100
 
 
 def _box(low, high):
@@ -84,7 +89,9 @@ class NativeSectionCutTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        from ost_visualizer.presentation.components import ost_renderer
+        ost_renderer = importlib.import_module(
+            "ost_visualizer.presentation.components.ost_renderer"
+        )
 
         cls.ost_renderer = ost_renderer
 
@@ -142,7 +149,6 @@ class NativeSectionCutTests(unittest.TestCase):
         self.assertEqual(self._center_pick(), -1)
 
     def _read_pixel(self, x, y):
-        import ctypes
 
         gl = ctypes.WinDLL("opengl32")
         data = (ctypes.c_ubyte * 4)()
@@ -189,7 +195,7 @@ class NativeSectionCutTests(unittest.TestCase):
         self.assertEqual(self.renderer.pick(centre + 8, centre), 0)
         # Faces without normals are lit as +Z (about 129 for grey 0.5); the cap faces
         # +x and is 0.86 darker (about 89). The hole shows the cavity wall behind it.
-        self.assertTrue(60 < ring[0] < 100, ring)
+        self.assertTrue(_CAP_SHADE_MIN < ring[0] < _CAP_SHADE_MAX, ring)
         self.assertGreater(hole[0], 115, hole)
 
     def test_invalid_cut_axis_is_rejected(self):

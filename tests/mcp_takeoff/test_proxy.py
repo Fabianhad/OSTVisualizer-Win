@@ -18,7 +18,7 @@ from unittest.mock import patch
 from ost_visualizer.application.dtos.ai_takeoff_dtos import AI_TAKEOFF_COMMANDS
 from ost_visualizer.mcp_takeoff import main as main_module
 from ost_visualizer.mcp_takeoff.protocol import JsonRpcError
-from ost_visualizer.mcp_takeoff.proxy import TakeoffProxy
+from ost_visualizer.mcp_takeoff.proxy import TakeoffProxy, _safe
 from ost_visualizer.mcp_takeoff.tool_catalog import tool_items
 from tests.paths import REPO_ROOT
 
@@ -429,7 +429,6 @@ class OutputNamingAndSummaryTests(unittest.TestCase):
         self.assertEqual(len(encoded), 1000 - 64 - 1)
 
     def test_names_are_made_of_safe_characters_and_stop_at_eighty(self):
-        from ost_visualizer.mcp_takeoff.proxy import _safe
 
         self.assertEqual(_safe("a" * 100), "a" * 80)
         self.assertEqual(_safe("a" * 80), "a" * 80)
@@ -879,7 +878,6 @@ class ProxyContractTests(unittest.TestCase):
         self.assertNotIn("inline_truncated", response["structuredContent"])
 
     def test_safe_collapses_each_run_of_bad_characters_to_one_dash_and_keeps_dots(self):
-        from ost_visualizer.mcp_takeoff.proxy import _safe
 
         self.assertEqual(_safe("a  b"), "a-b")
         self.assertEqual(_safe("a  //  b"), "a-b")

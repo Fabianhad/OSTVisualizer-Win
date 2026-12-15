@@ -47,6 +47,22 @@ from .geometry_utils import (
 )
 from .graphics_items import DIMENSION_LABEL_ITEM_KIND, ClippedTextGraphicsItem
 
+_PARALLEL_DETERMINANT_EPSILON = 1e-12
+_MIN_POLYGON_POINTS = 3
+_CURVED_LINE_HANDLE_COUNT = 3
+_CURVE_CONTROL_HANDLE_INDEX = 2
+_CURVED_POSITION_LENGTH = 6
+_MIN_AREA_POSITION_LENGTH = 6
+_DEGENERATE_LENGTH_EPSILON = 1e-9
+_POSITION_WITH_CURVE_LENGTH = 7
+_LINE_ENDPOINT_COUNT = 2
+_POINT_COORDINATE_COUNT = 2
+_MIN_CURVE_POINTS = 2
+_TWO_POINT_POSITION_LENGTH = 4
+_TEXT_BOX_POSITION_LENGTH = 4
+_BOX_CORNER_COUNT = 4
+_MIN_SEGMENT_LENGTH = 0.001
+
 
 def _line_line_intersect(
     p1x: float,
@@ -59,7 +75,7 @@ def _line_line_intersect(
     d2y: float,
 ) -> tuple[float, float] | None:
     det = d1x * d2y - d1y * d2x
-    if abs(det) < 1e-12:
+    if abs(det) < _PARALLEL_DETERMINANT_EPSILON:
         return None
     t = ((p2x - p1x) * d2y - (p2y - p1y) * d2x) / det
     return p1x + d1x * t, p1y + d1y * t
@@ -72,7 +88,10 @@ class DragHandlerMixin:
         path = QPainterPath()
         if not area_pts:
             return path
-        if annotation_type == ANNOTATION_TYPE_CLOUD and len(area_pts) >= 3:
+        if (
+            annotation_type == ANNOTATION_TYPE_CLOUD
+            and len(area_pts) >= _MIN_POLYGON_POINTS
+        ):
             segments = create_cloud_path_points(area_pts)
             for idx, (_start, cp1, cp2, end) in enumerate(segments):
                 if idx == 0:
@@ -83,14 +102,14 @@ class DragHandlerMixin:
         path.moveTo(area_pts[0][0], area_pts[0][1])
         for px, py in area_pts[1:]:
             path.lineTo(px, py)
-        if len(area_pts) >= 3:
+        if len(area_pts) >= _MIN_POLYGON_POINTS:
             path.closeSubpath()
         return path
 
     def _polygon_edit_geometry_valid(
         self, new_pos: list[float], area_pts: list[tuple[float, float]]
     ) -> bool:
-        if len(area_pts) < 3 or not polygon_is_valid(area_pts):
+        if len(area_pts) < _MIN_POLYGON_POINTS or not polygon_is_valid(area_pts):
             return False
         if self._drag_last_valid_new_pos:
             orig_sign = signed_area(self._drag_last_valid_new_pos)
@@ -318,7 +337,7 @@ class DragHandlerMixin:
             edge_i = handle_idx - corner_count
             ci0 = edge_i
             ci1 = (edge_i + 1) % corner_count
-            if free_mode or corner_count < 3:
+            if free_mode or corner_count < _MIN_POLYGON_POINTS:
                 snapped_dx, snapped_dy = self._snap_angle(0.0, 0.0, ost_dx, ost_dy)
                 pos[ci0 * 2] = self.snap_ost(pos[ci0 * 2] + snapped_dx)
                 pos[ci0 * 2 + 1] = self.snap_ost(pos[ci0 * 2 + 1] + snapped_dy)
@@ -328,16 +347,20 @@ class DragHandlerMixin:
                 pos = self._constrained_edge_resize(
                     pos, ost_dx, ost_dy, ci0, ci1, corner_count
                 )
-        elif handle_idx == 2 and corner_count == 0 and len(pos) >= 6:
+        elif (
+            handle_idx == _CURVE_CONTROL_HANDLE_INDEX
+            and corner_count == 0
+            and len(pos) >= _CURVED_POSITION_LENGTH
+        ):
             lx, ly = pos[2] - pos[0], pos[3] - pos[1]
             line_len = math.hypot(lx, ly)
-            if line_len > 1e-9:
+            if line_len > _DEGENERATE_LENGTH_EPSILON:
                 dx_n, dy_n = lx / line_len, ly / line_len
                 perp_x, perp_y = -dy_n, dx_n
                 perp_proj = ost_dx * perp_x + ost_dy * perp_y
                 mx = (pos[0] + pos[2]) * 0.5
                 my = (pos[1] + pos[3]) * 0.5
-                if len(pos) >= 7:
+                if len(pos) >= _POSITION_WITH_CURVE_LENGTH:
                     pos[6] = pos[6] - perp_proj
                     offset = -pos[6]
                     pos[4] = mx + perp_x * offset
@@ -354,7 +377,11 @@ class DragHandlerMixin:
             else:
                 new_x = self.snap_ost(pos[handle_idx * 2] + ost_dx)
                 new_y = self.snap_ost(pos[handle_idx * 2 + 1] + ost_dy)
-            if n_pairs >= 2 and corner_count == 0 and handle_idx < 2:
+            if (
+                n_pairs >= _LINE_ENDPOINT_COUNT
+                and corner_count == 0
+                and handle_idx < _LINE_ENDPOINT_COUNT
+            ):
                 other_idx = 1 - handle_idx
                 ox, oy = pos[other_idx * 2], pos[other_idx * 2 + 1]
                 new_x, new_y = self._snap_angle(ox, oy, new_x, new_y)
@@ -362,11 +389,15 @@ class DragHandlerMixin:
                 prev_idx = (handle_idx - 1) % corner_count
                 ox, oy = pos[prev_idx * 2], pos[prev_idx * 2 + 1]
                 new_x, new_y = self._snap_angle(ox, oy, new_x, new_y)
-            if corner_count == 0 and len(pos) >= 6 and handle_idx < 2:
+            if (
+                corner_count == 0
+                and len(pos) >= _CURVED_POSITION_LENGTH
+                and handle_idx < _LINE_ENDPOINT_COUNT
+            ):
                 old_lx = pos[2] - pos[0]
                 old_ly = pos[3] - pos[1]
                 old_len = math.hypot(old_lx, old_ly)
-                if old_len > 1e-9:
+                if old_len > _DEGENERATE_LENGTH_EPSILON:
                     old_perp_x, old_perp_y = -old_ly / old_len, old_lx / old_len
                     old_mx = (pos[0] + pos[2]) / 2.0
                     old_my = (pos[1] + pos[3]) / 2.0
@@ -382,7 +413,7 @@ class DragHandlerMixin:
                 new_len = math.hypot(new_lx, new_ly)
                 new_mx = (pos[0] + pos[2]) / 2.0
                 new_my = (pos[1] + pos[3]) / 2.0
-                if new_len > 1e-9:
+                if new_len > _DEGENERATE_LENGTH_EPSILON:
                     new_perp_x, new_perp_y = -new_ly / new_len, new_lx / new_len
                     pos[4] = new_mx + new_perp_x * perp_dist
                     pos[5] = new_my + new_perp_y * perp_dist
@@ -406,7 +437,7 @@ class DragHandlerMixin:
         ex = pos[ci1 * 2] - pos[ci0 * 2]
         ey = pos[ci1 * 2 + 1] - pos[ci0 * 2 + 1]
         edge_len = math.hypot(ex, ey)
-        if edge_len < 1e-9:
+        if edge_len < _DEGENERATE_LENGTH_EPSILON:
             return pos
         nx = -ey / edge_len
         ny = ex / edge_len
@@ -472,7 +503,7 @@ class DragHandlerMixin:
             self._update_ann_drag(ann, new_pos, uid, cs, scene_dx, scene_dy)
             return
         tx = cs.transform_vertices_to_2d(new_pos)
-        if not tx or len(tx) < 2:
+        if not tx or len(tx) < _POINT_COORDINATE_COUNT:
             return
         n_h = len(self._handle_infos)
         if not n_h:
@@ -481,14 +512,14 @@ class DragHandlerMixin:
             not is_ann
             and condition is not None
             and condition.is_linear
-            and n_h >= 3
-            and len(new_pos) >= 6
+            and n_h >= _CURVED_LINE_HANDLE_COUNT
+            and len(new_pos) >= _CURVED_POSITION_LENGTH
         )
         if is_ann or condition.is_linear:
-            if len(tx) >= 4 and n_h >= 2:
+            if len(tx) >= _TWO_POINT_POSITION_LENGTH and n_h >= _LINE_ENDPOINT_COUNT:
                 self._handle_infos[0].item.setPos(self._pt_to_scene(tx[0], tx[1]))
                 self._handle_infos[1].item.setPos(self._pt_to_scene(tx[2], tx[3]))
-            if is_curved_linear and len(new_pos) >= 6:
+            if is_curved_linear and len(new_pos) >= _CURVED_POSITION_LENGTH:
                 rx = list(new_pos[:6])
                 rx[0], rx[1], rx[2], rx[3], rx[4], rx[5] = (
                     self._linear_geom.proc_curved_pos(
@@ -496,7 +527,7 @@ class DragHandlerMixin:
                     )
                 )
                 ctrl_tx = cs.transform_vertices_to_2d(rx)
-                if len(ctrl_tx) >= 6:
+                if len(ctrl_tx) >= _CURVED_POSITION_LENGTH:
                     self._handle_infos[2].item.setPos(
                         self._pt_to_scene(ctrl_tx[4], ctrl_tx[5])
                     )
@@ -504,7 +535,9 @@ class DragHandlerMixin:
             area_pts: list[tuple[float, float]] = [
                 (tx[i], tx[i + 1]) for i in range(0, len(tx) - 1, 2)
             ]
-            is_area_vertex_drag = self._drag_handle_index >= 0 and len(tx) >= 6
+            is_area_vertex_drag = (
+                self._drag_handle_index >= 0 and len(tx) >= _MIN_AREA_POSITION_LENGTH
+            )
             area_valid = True
             if is_area_vertex_drag:
                 area_valid = self._polygon_edit_geometry_valid(new_pos, area_pts)
@@ -550,9 +583,9 @@ class DragHandlerMixin:
                     self._rebuild_parent_with_holes(uid, new_path)
                 else:
                     self._refresh_condition_text_labels_for_takeoff(uid)
-        elif len(tx) >= 2 and n_h >= 1:
+        elif len(tx) >= _POINT_COORDINATE_COUNT and n_h >= 1:
             self._handle_infos[0].item.setPos(self._pt_to_scene(tx[0], tx[1]))
-        if self._drag_handle_index >= 0 and len(tx) >= 4:
+        if self._drag_handle_index >= 0 and len(tx) >= _TWO_POINT_POSITION_LENGTH:
             x1, y1, x2, y2 = tx[0], tx[1], tx[2], tx[3]
             items_for_uid = self._uid_to_items.get(uid, [])
             path_item = (
@@ -588,7 +621,7 @@ class DragHandlerMixin:
                         MINIMUM_RENDERED_LINEAR_THICKNESS,
                     )
                     new_path = None
-                    if is_curved_linear and len(new_pos) >= 6:
+                    if is_curved_linear and len(new_pos) >= _CURVED_POSITION_LENGTH:
                         rx = list(new_pos[:6])
                         rx[0], rx[1], rx[2], rx[3], rx[4], rx[5] = (
                             self._linear_geom.proc_curved_pos(
@@ -596,14 +629,14 @@ class DragHandlerMixin:
                             )
                         )
                         ctrl_tx = cs.transform_vertices_to_2d(rx)
-                        if len(ctrl_tx) >= 6:
+                        if len(ctrl_tx) >= _CURVED_POSITION_LENGTH:
                             cx1, cy1 = ctrl_tx[0], ctrl_tx[1]
                             cx2, cy2 = ctrl_tx[2], ctrl_tx[3]
                             ccx, ccy = ctrl_tx[4], ctrl_tx[5]
                             curve_pts = self._linear_geom.gen_curve_pts(
                                 cx1, cy1, cx2, cy2, ccx, ccy, 24
                             )
-                            if len(curve_pts) >= 2:
+                            if len(curve_pts) >= _MIN_CURVE_POINTS:
                                 inner, outer = (
                                     self._linear_geom.gen_thick_curve_offsets(
                                         curve_pts, thickness_px
@@ -618,7 +651,7 @@ class DragHandlerMixin:
                                 new_path.closeSubpath()
                     if new_path is None:
                         seg_len = self._linear_geom.calc_chord_length(x1, y1, x2, y2)
-                        if seg_len >= 0.001:
+                        if seg_len >= _MIN_SEGMENT_LENGTH:
                             ddx = (x2 - x1) / seg_len
                             ddy = (y2 - y1) / seg_len
                             ox = -ddy * thickness_px / 2
@@ -646,8 +679,8 @@ class DragHandlerMixin:
             use_pos = self._drag_last_valid_new_pos or new_pos
             if (
                 self._drag_orig_position
-                and len(use_pos) >= 2
-                and len(self._drag_orig_position) >= 2
+                and len(use_pos) >= _POINT_COORDINATE_COUNT
+                and len(self._drag_orig_position) >= _POINT_COORDINATE_COUNT
             ):
                 ost_dx = use_pos[0] - self._drag_orig_position[0]
                 ost_dy = use_pos[1] - self._drag_orig_position[1]
@@ -684,17 +717,20 @@ class DragHandlerMixin:
             ANNOTATION_TYPE_HIGHLIGHT,
             ANNOTATION_TYPE_NAMED_VIEW,
         ):
-            if atype == ANNOTATION_TYPE_TEXT and len(new_pos) >= 4:
+            if (
+                atype == ANNOTATION_TYPE_TEXT
+                and len(new_pos) >= _TEXT_BOX_POSITION_LENGTH
+            ):
                 cx, cy, w, h = new_pos[0], new_pos[1], new_pos[2], new_pos[3]
                 bx1, by1, bx2, by2 = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
-            elif len(new_pos) >= 4:
+            elif len(new_pos) >= _TWO_POINT_POSITION_LENGTH:
                 n_pairs = len(new_pos) // 2
                 xs = [new_pos[i * 2] for i in range(n_pairs)]
                 ys = [new_pos[i * 2 + 1] for i in range(n_pairs)]
                 bx1, by1, bx2, by2 = min(xs), min(ys), max(xs), max(ys)
             else:
                 bx1 = by1 = bx2 = by2 = 0
-            if not is_body and n_h >= 4:
+            if not is_body and n_h >= _BOX_CORNER_COUNT:
                 self._update_bbox_handles(cs, bx1, by1, bx2, by2, n_h)
                 self._update_annotation_selection_outline_from_box(
                     uid, cs, bx1, by1, bx2, by2
@@ -721,11 +757,13 @@ class DragHandlerMixin:
                 )
         elif (
             atype in (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD)
-            and len(new_pos) >= 4
+            and len(new_pos) >= _TWO_POINT_POSITION_LENGTH
         ):
             tx = cs.transform_vertices_to_2d(new_pos)
             area_pts = [(tx[i], tx[i + 1]) for i in range(0, len(tx) - 1, 2)]
-            is_vertex_drag = self._drag_handle_index >= 0 and len(area_pts) >= 3
+            is_vertex_drag = (
+                self._drag_handle_index >= 0 and len(area_pts) >= _MIN_POLYGON_POINTS
+            )
             if is_vertex_drag and not self._polygon_edit_geometry_valid(
                 new_pos, area_pts
             ):
@@ -789,7 +827,7 @@ class DragHandlerMixin:
         corners_ost = [ox1, oy1, ox2, oy1, ox2, oy2, ox1, oy2]
         tx = cs.transform_vertices_to_2d(corners_ost)
         pts = [self._pt_to_scene(tx[i], tx[i + 1]) for i in range(0, len(tx), 2)]
-        if len(pts) < 4:
+        if len(pts) < _BOX_CORNER_COUNT:
             return
         polygon = QPolygonF(pts)
         for item in self._selection_items:
@@ -845,7 +883,7 @@ class DragHandlerMixin:
             return
         cs = self._scene_builder.get_coordinate_system()
         parent_pos = cs.parse_position(parent.position)
-        if not parent_pos or len(parent_pos) < 6:
+        if not parent_pos or len(parent_pos) < _MIN_AREA_POSITION_LENGTH:
             return
         parent_tx = cs.transform_vertices_to_2d(parent_pos)
         combined = QPainterPath()
@@ -860,7 +898,7 @@ class DragHandlerMixin:
                 combined = combined.subtracted(new_hole_path)
             else:
                 child_pos = cs.parse_position(child.position)
-                if child_pos and len(child_pos) >= 6:
+                if child_pos and len(child_pos) >= _MIN_AREA_POSITION_LENGTH:
                     child_tx = cs.transform_vertices_to_2d(child_pos)
                     child_path = QPainterPath()
                     child_path.moveTo(child_tx[0], child_tx[1])
@@ -893,7 +931,7 @@ class DragHandlerMixin:
             if child.parent_uid != parent_uid:
                 continue
             child_pos = cs.parse_position(child.position)
-            if child_pos and len(child_pos) >= 6:
+            if child_pos and len(child_pos) >= _MIN_AREA_POSITION_LENGTH:
                 child_tx = cs.transform_vertices_to_2d(child_pos)
                 child_path = QPainterPath()
                 child_path.moveTo(child_tx[0], child_tx[1])
@@ -1043,7 +1081,7 @@ class DragHandlerMixin:
             if condition is None or not condition.is_area:
                 continue
             child_pos = cs.parse_position(child.position)
-            if not child_pos or len(child_pos) < 6:
+            if not child_pos or len(child_pos) < _MIN_AREA_POSITION_LENGTH:
                 continue
             child_path = position_polygon_path(cs, child_pos)
             if not path_is_inside(child_path, parent_path):
@@ -1060,7 +1098,7 @@ class DragHandlerMixin:
         if not parent:
             return False
         parent_pos = cs.parse_position(parent.position)
-        if not parent_pos or len(parent_pos) < 6:
+        if not parent_pos or len(parent_pos) < _MIN_AREA_POSITION_LENGTH:
             return False
         parent_path = position_polygon_path(cs, parent_pos)
         new_hole_path = position_polygon_path(cs, new_pos)
@@ -1090,7 +1128,7 @@ class DragHandlerMixin:
             if sibling_condition is None or not sibling_condition.is_area:
                 continue
             sib_pos = cs.parse_position(sibling.position)
-            if not sib_pos or len(sib_pos) < 6:
+            if not sib_pos or len(sib_pos) < _MIN_AREA_POSITION_LENGTH:
                 continue
             sibling_paths.append(position_polygon_path(cs, sib_pos))
         return not path_intersects_any(new_hole_path, sibling_paths)

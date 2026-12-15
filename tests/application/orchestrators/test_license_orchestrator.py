@@ -1,7 +1,7 @@
 import logging
 import threading
 import unittest
-from datetime import UTC
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 from ost_visualizer.application.dtos.license_dto import (
@@ -1209,7 +1209,6 @@ class LicenseOrchestratorStateTests(unittest.TestCase):
                 self.assertIs(orchestrator.has_valid_license(), expected)
 
     def test_license_info_and_view_model_expose_the_expiry_key_and_status_text(self):
-        from datetime import datetime
 
         model = FakeModel()
         model.expiry_date = datetime(2030, 1, 2, tzinfo=UTC)

@@ -20,6 +20,7 @@ from ost_visualizer.infrastructure.sql.connection_manager import (
     SqlConnectionRequest,
 )
 from ost_visualizer.infrastructure.sql.credential_store import WindowsCredentialStore
+from tools.console import echo
 from tools.manage_sql_development import require_owned_sql_instance
 
 _SERVER = "tcp:localhost"
@@ -27,6 +28,7 @@ _LOGIN = "OSTV_IT_EXECUTOR"
 _CREDENTIAL_TARGET = "OSTVisualizer/Integration/OSTVDEV/Executor"
 _SERVER_MARKER_PROPERTY = "OSTVisualizerDisposableTestServer"
 _BACKUP_ROOT_PROPERTY = "OSTVisualizerDisposableBackupRoot"
+_PROGRAM_DATA_VARIABLE = "ProgramData"
 
 
 def main() -> int:
@@ -71,7 +73,7 @@ def main() -> int:
         existing_password = ""
         password = ""
         master_key_password = ""
-    print(
+    echo(
         json.dumps(
             {
                 "status": "configured",
@@ -429,7 +431,7 @@ def _set_user_environment(marker: str) -> None:
 def _validated_backup_root(value: str) -> str:
     configured = Path(value).resolve()
     expected = (
-        Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+        Path(os.environ.get(_PROGRAM_DATA_VARIABLE, r"C:\ProgramData"))
         / "OSTVisualizer"
         / "SqlIntegrationBackups"
     ).resolve()

@@ -1,10 +1,15 @@
+import dataclasses
 import json
 import unittest
+from dataclasses import FrozenInstanceError
 
 from ost_visualizer.domain.entities.database_descriptor import (
+    AccessDatabaseLocation,
+    DatabaseBackend,
     DatabaseDescriptor,
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
+    credential_target_for,
     validate_sql_database_creation_name,
     validate_sql_database_name,
 )
@@ -104,7 +109,6 @@ def _sql_location(**overrides):
 
 class DatabaseDescriptorEnumsAndDefaultsTests(unittest.TestCase):
     def test_backend_and_authentication_values_are_the_persisted_strings(self):
-        from ost_visualizer.domain.entities.database_descriptor import DatabaseBackend
 
         self.assertEqual(
             (
@@ -135,11 +139,6 @@ class DatabaseDescriptorEnumsAndDefaultsTests(unittest.TestCase):
         )
 
     def test_locations_and_descriptors_are_frozen(self):
-        from dataclasses import FrozenInstanceError
-
-        from ost_visualizer.domain.entities.database_descriptor import (
-            AccessDatabaseLocation,
-        )
 
         with self.assertRaises(FrozenInstanceError):
             AccessDatabaseLocation(file_path="a").file_path = "b"
@@ -149,12 +148,6 @@ class DatabaseDescriptorEnumsAndDefaultsTests(unittest.TestCase):
             DatabaseDescriptor.for_access("a.mdb").display_name = "x"
 
     def test_location_has_no_credential_field_and_repr_names_every_field_value(self):
-        import dataclasses
-
-        from ost_visualizer.domain.entities.database_descriptor import (
-            DatabaseBackend,
-            SqlServerDatabaseLocation,
-        )
 
         # The descriptor is persisted and logged: it must never gain a secret field.
         field_names = [f.name for f in dataclasses.fields(SqlServerDatabaseLocation)]
@@ -651,9 +644,6 @@ class DatabaseDescriptorSerializationTests(unittest.TestCase):
 
 class DatabaseDescriptorNameValidationTests(unittest.TestCase):
     def test_credential_target_is_namespaced_by_database_id(self):
-        from ost_visualizer.domain.entities.database_descriptor import (
-            credential_target_for,
-        )
 
         self.assertEqual(credential_target_for("abc"), "OSTVisualizer/SqlServer/abc")
 

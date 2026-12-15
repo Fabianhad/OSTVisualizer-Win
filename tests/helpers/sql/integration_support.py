@@ -20,6 +20,10 @@ from ost_visualizer.infrastructure.sql.connection_manager import (
 from ost_visualizer.infrastructure.sql.credential_store import WindowsCredentialStore
 from ost_visualizer.infrastructure.sql.database_creator import SqlDatabaseCreator
 
+_MAX_DATABASE_NAME_LENGTH = 128
+_MAX_TCP_PORT = 65535
+
+
 _TEST_DATABASE_PREFIX = "OSTV_IT_"
 _SAFE_DATABASE_NAME = re.compile(r"\AOSTV_IT_[A-Za-z0-9_]+\Z", re.ASCII)
 _RUN_MARKER_PROPERTY = "OSTVisualizerDisposableTestRun"
@@ -280,7 +284,10 @@ def _integration_password() -> str:
 
 
 def _require_test_database_name(database_name: str) -> None:
-    if not _SAFE_DATABASE_NAME.fullmatch(database_name) or len(database_name) > 128:
+    if (
+        not _SAFE_DATABASE_NAME.fullmatch(database_name)
+        or len(database_name) > _MAX_DATABASE_NAME_LENGTH
+    ):
         raise RuntimeError("Refusing a database name outside the OSTV_IT_ test scope.")
 
 
@@ -295,5 +302,5 @@ def _require_local_test_server(server: str) -> None:
             "TCP target."
         )
     port = match.group(2)
-    if port is not None and not 1 <= int(port) <= 65535:
+    if port is not None and not 1 <= int(port) <= _MAX_TCP_PORT:
         raise RuntimeError("OSTV_SQL_TEST_SERVER contains an invalid TCP port.")

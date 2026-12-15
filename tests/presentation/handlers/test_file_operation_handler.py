@@ -1,5 +1,6 @@
 import inspect
 import json
+import logging
 import os
 import secrets
 import tempfile
@@ -130,6 +131,9 @@ from tests.presentation.utils.header_support import (
     _app as _header_support__app,
     _IconProvider as _header_support__IconProvider,
 )
+
+_FAILING_SAVE = 2
+
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -318,7 +322,7 @@ class FileOperationDeferredUnloadTests(unittest.TestCase):
 
             def update_entries(self, entries):
                 saves.append([entry.is_checked for entry in entries])
-                if len(saves) == 2:
+                if len(saves) == _FAILING_SAVE:
                     raise OSError("disk unavailable")
 
         handler = WorkspaceFileOperationHandler(
@@ -621,6 +625,10 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                 pass
 
         state = _State()
+
+        def start_database(database_id):
+            return starts.append(database_id)
+
         handler = _cleanup_support_FileOperationHandler(
             window=None,
             icon_provider=None,
@@ -644,7 +652,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                 stop_database_async=lambda _database_id, _reason, callback: (
                     callbacks.append(callback)
                 ),
-                start_database=lambda database_id: starts.append(database_id),
+                start_database=start_database,
             ),
             credential_store=credentials,
             database_descriptor_registry=registry,
@@ -769,6 +777,9 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
         def mark_connected(database_id):
             connected.append(database_id)
 
+        def start_database(database_id):
+            return starts.append(database_id)
+
         handler = _cleanup_support_FileOperationHandler(
             window=None,
             icon_provider=None,
@@ -788,7 +799,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                 stop_database_async=lambda database_id, reason, callback: (
                     stop_callbacks.append((database_id, reason, callback))
                 ),
-                start_database=lambda database_id: starts.append(database_id),
+                start_database=start_database,
             ),
             database_capability_service=SimpleNamespace(
                 is_editable=lambda _database_id: False,
@@ -1236,6 +1247,48 @@ class FileOperationHandlerCreationReleaseBoundaryTests(unittest.TestCase):
         completed.wait.assert_called_once_with(75)
         handler._sql_collaboration.stop_database_async.assert_not_called()
         handler._sql_collaboration.start_database.assert_called_once()
+
+    def test_a_failed_open_wait_is_logged_once_with_its_traceback_and_shown(self):
+        entry = self._entry()
+        handler = object.__new__(FileOperationHandler)
+        handler.window = None
+        handler._sql_collaboration = create_autospec(
+            SqlCollaborationCoordinator, instance=True
+        )
+        handler._file_state_model = SimpleNamespace(file_entries=[entry])
+        handler._sql_collaboration.start_database.return_value = True
+        error = RuntimeError("wait failed")
+        completed = Mock()
+        completed.wait.side_effect = error
+        completed.is_set.return_value = False
+        shown = []
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.file_operation_handler.threading.Event",
+                return_value=completed,
+            ),
+            patch.object(
+                QtWidgets.QMessageBox,
+                "warning",
+                lambda parent, title, message: shown.append((parent, title, message)),
+            ),
+            self.assertLogs(level="DEBUG") as captured,
+        ):
+            logging.getLogger(__name__).debug("capture started")
+            self.assertFalse(handler._open_created_sql_database(entry))
+        problems = [r for r in captured.records if r.levelno >= logging.WARNING]
+        self.assertEqual(len(problems), 1)
+        self.assertIs(problems[0].exc_info[1], error)
+        self.assertEqual(
+            shown,
+            [
+                (
+                    None,
+                    FILE_OPERATION_HANDLER_TITLE_SQL_DATABASE_NOT_READY,
+                    _not_ready_message("Opening could not complete."),
+                )
+            ],
+        )
 
     def test_open_timeout_retains_connection_and_late_callback_does_not_restart(self):
         entry = self._entry()
@@ -2186,7 +2239,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
 
             def update_entries(self, entries):
                 saves.append([entry.is_checked for entry in entries])
-                if len(saves) == 2:
+                if len(saves) == _FAILING_SAVE:
                     raise OSError("disk unavailable")
                 self.file_entries = list(entries)
 
@@ -2249,7 +2302,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
 
             def update_entries(self, entries):
                 self.update_count += 1
-                if self.update_count == 2:
+                if self.update_count == _FAILING_SAVE:
                     raise OSError("disk unavailable")
                 self.file_entries = list(entries)
                 self.saved.append(
@@ -2690,7 +2743,9 @@ class _RecordingProgress:
         self.deleted += 1
 
 
-class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
+class _CompactFixture:
+    real_reporting = False
+
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -2743,22 +2798,41 @@ class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
             self.confirms.append((parent, title, message))
             return self.confirm_answer
 
-        patches = [
-            patch(f"{_FOH}.ProgressDialog", _RecordingProgress),
-            patch(f"{_FOH}.confirm", confirm),
-            patch(
-                f"{_FOH}.show_warning",
-                lambda parent, title, message, *_details, **_options: (
-                    self.warnings.append((parent, title, message))
+        if self.real_reporting:
+            patches = [
+                patch(f"{_FOH}.confirm", confirm),
+                patch.object(
+                    QtWidgets.QMessageBox,
+                    "warning",
+                    lambda parent, title, message: self.warnings.append(
+                        (parent, title, message)
+                    ),
                 ),
-            ),
-            patch(
-                f"{_FOH}.show_info",
-                lambda parent, title, message: self.infos.append(
-                    (parent, title, message)
+                patch.object(
+                    QtWidgets.QMessageBox,
+                    "information",
+                    lambda parent, title, message: self.infos.append(
+                        (parent, title, message)
+                    ),
                 ),
-            ),
-        ]
+            ]
+        else:
+            patches = [
+                patch(f"{_FOH}.ProgressDialog", _RecordingProgress),
+                patch(f"{_FOH}.confirm", confirm),
+                patch(
+                    f"{_FOH}.show_warning",
+                    lambda parent, title, message, *_details, **_options: (
+                        self.warnings.append((parent, title, message))
+                    ),
+                ),
+                patch(
+                    f"{_FOH}.show_info",
+                    lambda parent, title, message: self.infos.append(
+                        (parent, title, message)
+                    ),
+                ),
+            ]
         for patcher in patches:
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -2774,6 +2848,8 @@ class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
         self.assertEqual(self.handler._file_operation_serial, 0)
         self.assertEqual((self.warnings, self.infos, self.confirms), ([], [], []))
 
+
+class FileOperationHandlerCompactDatabaseTests(_CompactFixture, unittest.TestCase):
     def test_fake_collaborators_match_the_real_signatures(self):
         for name in (
             "unavailable_reason",
@@ -3304,6 +3380,55 @@ class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
         self.assertIs(allowed(self.entry), False)
 
 
+class FileOperationHandlerCompactLoggingTests(_CompactFixture, unittest.TestCase):
+    """The real progress dialog and message box helper log a failure exactly once."""
+
+    real_reporting = True
+
+    def compact_and_capture(self):
+        with self.assertLogs(level="DEBUG") as captured:
+            logging.getLogger(__name__).debug("capture started")
+            self.compact()
+        return [
+            record for record in captured.records if record.levelno >= logging.WARNING
+        ]
+
+    def test_a_failed_preparation_is_logged_once_with_its_traceback_and_shown(self):
+        error = RuntimeError("Disk full.")
+        self.maintenance.prepare.side_effect = error
+        problems = self.compact_and_capture()
+        self.assertEqual(len(problems), 1)
+        self.assertEqual(problems[0].levelno, logging.ERROR)
+        self.assertIs(problems[0].exc_info[1], error)
+        expected = (
+            "An unexpected error stopped database maintenance. Please try again; if "
+            "the problem continues, contact support."
+        )
+        self.assertEqual(
+            problems[0].getMessage(),
+            f"{FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR}: {expected}",
+        )
+        self.assertEqual(
+            self.warnings,
+            [(self.dialog, FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR, expected)],
+        )
+        self.maintenance.release_target.assert_called_once_with(self.target)
+
+    def test_a_successful_compact_logs_no_problem(self):
+        self.assertEqual(self.compact_and_capture(), [])
+        self.assertEqual(
+            self.infos,
+            [(self.dialog, FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR, "Done.")],
+        )
+        self.assertEqual(self.warnings, [])
+
+    def test_a_cancelled_compact_logs_no_problem(self):
+        self.confirm_answer = False
+        self.assertEqual(self.compact_and_capture(), [])
+        self.maintenance.prepare.assert_not_called()
+        self.assertEqual((self.warnings, self.infos), ([], []))
+
+
 class _FlowState:
     """In-memory Open Files state recording every save; saves can be made to fail."""
 
@@ -3408,11 +3533,13 @@ class _FlowFixture(unittest.TestCase):
         self.files.load_file.side_effect = lambda locator: FileLoadResultDto(
             success=True, file_path=locator
         )
+
+        def mark_disconnected(database_id):
+            return self.capability.disconnected.append(database_id)
+
         self.capability = SimpleNamespace(
             disconnected=[],
-            mark_disconnected=lambda database_id: self.capability.disconnected.append(
-                database_id
-            ),
+            mark_disconnected=mark_disconnected,
         )
         self.access = _shared_autospec(UIAccessManager)
         self.access.is_allowed.return_value = True

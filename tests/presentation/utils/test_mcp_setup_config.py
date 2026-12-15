@@ -122,7 +122,7 @@ class McpSetupConfigTests(unittest.TestCase):
         )
         self.assertEqual(
             command,
-            "codex.cmd mcp add ost-visualizer -- " r"'C:\Users\O''Neil\ostv-mcp.exe'",
+            r"codex.cmd mcp add ost-visualizer -- 'C:\Users\O''Neil\ostv-mcp.exe'",
         )
 
 

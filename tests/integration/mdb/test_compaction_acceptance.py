@@ -3,6 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools.console import echo
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import ntsecuritycon
 import pyodbc
@@ -45,10 +47,13 @@ class AccessCompactionAcceptanceTests(unittest.TestCase):
                     "CREATE UNIQUE INDEX SurvivingUID ON SurvivingData (UID)"
                 )
                 database.Execute(
-                    "CREATE TABLE Payloads (UID LONG CONSTRAINT PayloadPK PRIMARY KEY, ParentUID INTEGER, Identifier GUID, Position LONGBINARY)"
+                    "CREATE TABLE Payloads (UID LONG CONSTRAINT PayloadPK "
+                    "PRIMARY KEY, ParentUID INTEGER, Identifier GUID, Position "
+                    "LONGBINARY)"
                 )
                 database.Execute(
-                    "ALTER TABLE Payloads ADD CONSTRAINT ParentFK FOREIGN KEY (ParentUID) REFERENCES SurvivingData (UID)"
+                    "ALTER TABLE Payloads ADD CONSTRAINT ParentFK FOREIGN KEY "
+                    "(ParentUID) REFERENCES SurvivingData (UID)"
                 )
                 database.Close()
                 blob = (
@@ -158,7 +163,7 @@ class AccessCompactionAcceptanceTests(unittest.TestCase):
                         [(row[0], row[1]) for row in rows],
                         [(i, payload) for i in range(3)],
                     )
-                    print(
+                    echo(
                         f"Access compact fixture: {before} -> {after} bytes; all 3 surviving payloads intact"
                     )
                 finally:

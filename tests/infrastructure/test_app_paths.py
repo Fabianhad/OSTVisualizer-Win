@@ -11,6 +11,8 @@ from win32com.shell import shellcon
 from ost_visualizer.infrastructure import app_paths
 from ost_visualizer.infrastructure.app_paths import get_machine_app_data_dir
 
+_PROGRAM_DATA_VARIABLE = "ProgramData"
+
 
 class AppPathsTests(unittest.TestCase):
     def test_default_working_directory_prefers_configured_ost_location(self):
@@ -93,7 +95,7 @@ class HwidV1Tests(unittest.TestCase):
     def test_machine_data_path_resolves_real_programdata_folder(self):
         self.assertEqual(
             get_machine_app_data_dir(),
-            Path(os.environ["ProgramData"]) / "OST Visualizer",
+            Path(os.environ[_PROGRAM_DATA_VARIABLE]) / "OST Visualizer",
         )
 
     def test_machine_data_path_failure_has_no_user_scoped_fallback(self):

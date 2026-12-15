@@ -162,7 +162,7 @@ class OspExporter:
                             os.remove(temp_output)
             return ExportResultDto(success=True, format_name="OSP")
         except OSError as exc:
-            logger.exception("OSP export failed: %s", exc)
+            logger.error("OSP export failed: %s", exc, exc_info=True)
             return ExportResultDto(
                 success=False,
                 format_name="OSP",
@@ -174,7 +174,7 @@ class OspExporter:
                 error_code=ExportErrorCode.WRITE_FAILED,
             )
         except Exception as e:
-            logger.exception("OSP export failed: %s", e)
+            logger.error("OSP export failed: %s", e, exc_info=True)
             return ExportResultDto(
                 success=False,
                 format_name="OSP",

@@ -1,16 +1,28 @@
 import contextlib
 import sqlite3
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     DuplicateBidOwnedUidError,
 )
+from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
+from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from tests.helpers import skips
 from tests.helpers.mdb.operations import (
     _SqliteDuplicateOps,
     _SqliteMdbOps,
 )
 from tests.helpers.mdb.real_write_contract import RealContractOps, contract_db
+from tests.paths import REPO_ROOT
+
+_FIRST_MULTI_BID_UID = 201
+_FIRST_BULK_BID_UID = 1000
+_MISSING_BID_UID = 110
 
 
 class ProjectOperationsPersistenceTests(unittest.TestCase):
@@ -638,14 +650,6 @@ class ProjectOperationsRealAccessTests(unittest.TestCase):
 
     @staticmethod
     def _exercise_real_access():
-        import tempfile
-        from pathlib import Path
-
-        import tests.helpers.mdb.schema_support as access
-        from ost_visualizer.infrastructure.mdb.connection_manager import (
-            MdbConnectionManager,
-        )
-        from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 
         class FailingDeleteWriter(MdbWriter):
             def _execute_uid_in_delete_chunks(self, *args, **kwargs):
@@ -830,8 +834,12 @@ class ProjectOperationsRealAccessTests(unittest.TestCase):
                     "multi bids",
                 )
                 expect(
-                    {u: v for u, v in bids_now.items() if u < 201},
-                    {u: v for u, v in before_multi[1].items() if u < 201},
+                    {u: v for u, v in bids_now.items() if u < _FIRST_MULTI_BID_UID},
+                    {
+                        u: v
+                        for u, v in before_multi[1].items()
+                        if u < _FIRST_MULTI_BID_UID
+                    },
                     "multi bystanders",
                 )
                 # Batches larger than one chunk are applied completely.
@@ -854,7 +862,11 @@ class ProjectOperationsRealAccessTests(unittest.TestCase):
                 )
                 after = read()[1]
                 expect(
-                    sorted(u for u, v in after.items() if u >= 1000 and v[0] == c),
+                    sorted(
+                        u
+                        for u, v in after.items()
+                        if u >= _FIRST_BULK_BID_UID and v[0] == c
+                    ),
                     list(range(1000, 1120)),
                     "bulk moved",
                 )
@@ -862,7 +874,11 @@ class ProjectOperationsRealAccessTests(unittest.TestCase):
                 expect(writer.orphan_bids(source, batch), True, "bulk orphan")
                 after = read()[1]
                 expect(
-                    sorted(u for u, v in after.items() if u >= 1000 and v[0] is None),
+                    sorted(
+                        u
+                        for u, v in after.items()
+                        if u >= _FIRST_BULK_BID_UID and v[0] is None
+                    ),
                     list(range(1000, 1120)),
                     "bulk orphaned",
                 )
@@ -872,10 +888,6 @@ class ProjectOperationsRealAccessTests(unittest.TestCase):
 
     @skips.requires_access
     def test_project_writes_scope_their_rows_and_roll_back_on_real_access(self):
-        import subprocess
-        import sys
-
-        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.components.test_project_operations "
@@ -962,7 +974,8 @@ class ProjectOperationsLargeBatchTests(unittest.TestCase):
         everyone = [str(uid) for uid in batch]
         # move: bid 110 does not exist.
         conn = _large_db(
-            [(uid, 901, None) for uid in batch if uid != 110], [(901,), (902,)]
+            [(uid, 901, None) for uid in batch if uid != _MISSING_BID_UID],
+            [(901,), (902,)],
         )
         with self.assertLogs("test", "ERROR") as logs:
             self.assertIs(

@@ -23,6 +23,18 @@ from tests.helpers.mdb.operations import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ost_visualizer.infrastructure.mdb.components.annotation_reader import (
+    AnnotationReaderMixin,
+)
+from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
+    BidDataReaderMixin,
+)
+from ost_visualizer.infrastructure.mdb.components.hierarchy_reader import (
+    HierarchyReaderMixin,
+)
+from ost_visualizer.infrastructure.mdb.components.settings_reader import (
+    SettingsReaderMixin,
+)
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.write_schema import CurrentSqlWriteSchema
 
@@ -397,18 +409,6 @@ class MdbReaderCdnTypeAndParseFileTests(unittest.TestCase):
 
 class MdbReaderCompositionTests(unittest.TestCase):
     def test_the_reader_is_the_facade_of_the_four_reader_mixins(self):
-        from ost_visualizer.infrastructure.mdb.components.annotation_reader import (
-            AnnotationReaderMixin,
-        )
-        from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
-            BidDataReaderMixin,
-        )
-        from ost_visualizer.infrastructure.mdb.components.hierarchy_reader import (
-            HierarchyReaderMixin,
-        )
-        from ost_visualizer.infrastructure.mdb.components.settings_reader import (
-            SettingsReaderMixin,
-        )
 
         self.assertEqual(
             MdbReader.__bases__,

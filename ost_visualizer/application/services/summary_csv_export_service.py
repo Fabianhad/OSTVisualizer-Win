@@ -3,8 +3,8 @@ from __future__ import annotations
 import csv
 import io
 import logging
-from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from ...domain.entities.file_extensions import CSV_EXTENSION
 from ...domain.services.elevation import (
@@ -12,7 +12,6 @@ from ...domain.services.elevation import (
     strip_elevation_suffix,
 )
 from ...domain.services.file_error_reasons import describe_write_failure
-from ...domain.services.project_data_service import ProjectDataService
 from ...domain.services.uom_service import get_uom_label
 from ...shared.texts import (
     EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
@@ -40,7 +39,15 @@ from ..dtos.condition_summary_dtos import (
 )
 from ..dtos.export_dto import ExportErrorCode, ExportResultDto
 from ..use_cases.project.condition_summary_service import ConditionSummaryService
-from .project_read_service import ProjectReadService
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from ...domain.services.project_data_service import ProjectDataService
+    from .project_read_service import ProjectReadService
+
+_HEIGHT_ZERO_THRESHOLD = 0.000005
+
 
 logger = logging.getLogger(__name__)
 
@@ -390,13 +397,13 @@ class SummaryCsvExportService:
 
     @staticmethod
     def _format_height(value: float) -> str:
-        if abs(value) < 0.000005:
+        if abs(value) < _HEIGHT_ZERO_THRESHOLD:
             return "0"
         return f"{value:.5f}"
 
     @staticmethod
     def _format_quantity(value: float, _uom_code: int) -> str:
-        return str(int(round(value)))
+        return str(round(value))
 
     @staticmethod
     def _format_uom(uom_code: int) -> str:

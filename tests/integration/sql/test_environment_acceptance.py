@@ -21,6 +21,8 @@ from tests.helpers.sql.integration_support import (
     _require_test_database_name,
 )
 
+_PROGRAM_DATA_VARIABLE = "ProgramData"
+
 
 def _execute_batch(
     manager: SqlConnectionManager,
@@ -322,7 +324,7 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
     def test_guarded_restore_preserves_data_and_database_marker(self):
         configuration = DisposableSqlConfiguration.from_environment()
         backup_root = os.path.join(
-            os.environ.get("ProgramData", r"C:\ProgramData"),
+            os.environ.get(_PROGRAM_DATA_VARIABLE, r"C:\ProgramData"),
             "OSTVisualizer",
             "SqlIntegrationBackups",
         )

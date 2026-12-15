@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Generator, Iterable
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import pyodbc
 
@@ -20,6 +20,9 @@ from .errors import (
     SqlInfrastructureError,
     classify_pyodbc_error,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Generator, Iterable
 
 _REQUIRED_DRIVER = "ODBC Driver 18 for SQL Server"
 

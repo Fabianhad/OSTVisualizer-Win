@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from ...application.interfaces.i_database_descriptor_registry import (
-    IDatabaseDescriptorRegistry,
-)
 from ...domain.entities.database_descriptor import DatabaseBackend, DatabaseDescriptor
 from ...shared.texts import (
     DESCRIPTOR_REGISTRY_MESSAGE_THE_DATABASE_DESCRIPTOR_IS_NOT_REGISTERED,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from ...application.interfaces.i_database_descriptor_registry import (
+        IDatabaseDescriptorRegistry,
+    )
 
 
 class DatabaseDescriptorRegistry:

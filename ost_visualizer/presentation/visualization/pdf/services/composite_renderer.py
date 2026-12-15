@@ -571,19 +571,19 @@ class CompositeRenderer:
         )
         source_left_i = max(
             0,
-            min(blue_source.width(), int(math.floor(source_left))),
+            min(blue_source.width(), math.floor(source_left)),
         )
         source_top_i = max(
             0,
-            min(blue_source.height(), int(math.floor(source_top))),
+            min(blue_source.height(), math.floor(source_top)),
         )
         source_right_i = max(
             0,
-            min(blue_source.width(), int(math.ceil(source_right))),
+            min(blue_source.width(), math.ceil(source_right)),
         )
         source_bottom_i = max(
             0,
-            min(blue_source.height(), int(math.ceil(source_bottom))),
+            min(blue_source.height(), math.ceil(source_bottom)),
         )
         source_frame_w_i = source_right_i - source_left_i
         source_frame_h_i = source_bottom_i - source_top_i
