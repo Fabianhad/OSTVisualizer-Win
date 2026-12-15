@@ -319,6 +319,39 @@ class LiebherrProfileTests(unittest.TestCase):
         self.assertEqual(build.kit["counterjib"]["default"], 2)
 
     @NEEDS_SOURCE
+    def test_every_part_keeps_its_triangle_count_and_place(self):
+        build = liebherr.build()
+        placed = {
+            name: (
+                len(part.triangles),
+                [round(c, 3) for c in part.bounds()[0]],
+                [round(c, 3) for c in part.bounds()[1]],
+            )
+            for name, part in build.parts.items()
+        }
+        self.assertEqual(
+            placed,
+            {
+                "base": (3916, [-2.15, 0.0, -2.074], [2.15, 9.838, 2.074]),
+                "mast_a": (2750, [-0.896, 0.0, -0.896], [0.896, 2.649, 0.896]),
+                "slewing": (3324, [-1.188, -0.163, -3.815], [1.419, 5.283, 3.815]),
+                "head": (4603, [-1.609, 4.951, -1.302], [1.636, 18.115, 1.302]),
+                "jib_root": (3256, [1.187, 4.997, -1.311], [7.501, 6.882, 1.311]),
+                "jib_a": (192, [0.0, 5.144, -1.265], [2.134, 6.882, 1.265]),
+                "jib_tip": (632, [0.0, 4.997, -1.265], [2.486, 6.882, 1.265]),
+                "jib_lug": (88, [-0.183, 6.829, -0.034], [0.183, 6.994, 0.051]),
+                "cjib_root": (386, [-2.542, 5.256, -1.242], [-0.866, 7.287, 1.242]),
+                "cjib_section": (446, [-1.346, 5.256, -1.242], [0.0, 7.287, 1.242]),
+                "cjib_end": (9052, [-10.69, 4.934, -1.761], [0.0, 7.287, 1.768]),
+                "counterweight": (972, [-8.388, 2.23, -0.98], [-5.202, 6.805, 0.98]),
+                "cjib_lug": (108, [-7.044, 6.234, -1.079], [-6.583, 6.559, 1.071]),
+                "trolley": (1568, [-0.572, 3.834, -2.338], [0.655, 6.178, 1.391]),
+                "hook_block": (704, [-0.69, -0.916, -0.7], [0.69, 0.011, 0.68]),
+                "rope": (24, [-0.03, 0.0, -0.026], [0.03, 1.0, 0.026]),
+            },
+        )
+
+    @NEEDS_SOURCE
     def test_every_source_node_must_be_assigned_to_a_part(self):
         collect = kit.collect_nodes
 

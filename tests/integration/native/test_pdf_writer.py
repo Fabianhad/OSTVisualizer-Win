@@ -17,6 +17,10 @@ from tests.integration.rendering.pdf_geometry_support import (
 from tests.paths import REPO_ROOT
 
 
+def _pdf_object_was_not_found(object_number) -> AssertionError:
+    return AssertionError(f"PDF object {object_number} was not found")
+
+
 class NativePdfOvalAppearanceTests(unittest.TestCase):
     @staticmethod
     def _try_write_pdf(oval):
@@ -47,7 +51,7 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
             rf"{object_number}\s+0\s+obj\s*(.*?)\s*endobj", pdf_text, re.DOTALL
         )
         if match is None:
-            raise AssertionError(f"PDF object {object_number} was not found")
+            raise _pdf_object_was_not_found(object_number)
         return match.group(1)
 
     def _annotation_and_appearance(self, pdf_text):

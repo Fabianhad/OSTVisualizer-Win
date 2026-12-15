@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from functools import lru_cache
 
 from PySide6 import QtGui
@@ -7,24 +8,23 @@ from ...domain.entities import pattern as _pattern
 COLOR_BOX_SIZE = 12
 
 
+_FILL_RULES: dict[int, Callable[[int, int], bool]] = {
+    _pattern.SOLID: lambda _row, _col: True,
+    _pattern.HORIZONTAL: lambda row, _col: row % 4 == 0,
+    _pattern.VERTICAL: lambda _row, col: col % 4 == 0,
+    _pattern.BACKWARD_DIAG: lambda row, col: (row - col) % 4 == 0,
+    _pattern.FORWARD_DIAG: lambda row, col: (row + col) % 4 == 0,
+    _pattern.CROSSHATCH: lambda row, col: row % 4 == 0 or col % 4 == 0,
+    _pattern.DIAG_CROSSHATCH: lambda row, col: (
+        (row - col) % 4 == 0 or (row + col) % 4 == 0
+    ),
+    _pattern.TRANSPARENT: lambda row, col: (row + col) % 2 == 0,
+}
+
+
 def _is_fill_pixel(pattern: int, row: int, col: int) -> bool:
-    if pattern == _pattern.SOLID:
-        return True
-    if pattern == _pattern.HORIZONTAL:
-        return row % 4 == 0
-    if pattern == _pattern.VERTICAL:
-        return col % 4 == 0
-    if pattern == _pattern.BACKWARD_DIAG:
-        return (row - col) % 4 == 0
-    if pattern == _pattern.FORWARD_DIAG:
-        return (row + col) % 4 == 0
-    if pattern == _pattern.CROSSHATCH:
-        return row % 4 == 0 or col % 4 == 0
-    if pattern == _pattern.DIAG_CROSSHATCH:
-        return (row - col) % 4 == 0 or (row + col) % 4 == 0
-    if pattern == _pattern.TRANSPARENT:
-        return (row + col) % 2 == 0
-    return False
+    rule = _FILL_RULES.get(pattern)
+    return rule is not None and rule(row, col)
 
 
 @lru_cache(maxsize=1024)

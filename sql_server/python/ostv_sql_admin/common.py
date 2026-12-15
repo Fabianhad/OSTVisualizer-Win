@@ -16,6 +16,49 @@ from typing import TYPE_CHECKING, Literal
 import pyodbc
 
 from .console import echo
+from .errors import (
+    configured_container_name_is_invalid,
+    configured_docker_network_name_is_invalid,
+    configured_interface_name_is_invalid,
+    configured_port_is_invalid,
+    configured_public_wireguard_endpoint_is_invalid,
+    configured_sql_certificate_name_is_invalid,
+    configured_sql_identifier_is_invalid,
+    configured_sql_server_edition_is_invalid,
+    credential_does_not_match_the_deployment,
+    credential_file_has_an_invalid_shape,
+    credential_file_has_invalid_types,
+    credential_file_is_unreadable,
+    is_required,
+    must_be_owned_by_root,
+    ostv_sql_image,
+    ostv_state_root_must_be_exactly,
+    permissions_must_be_0600,
+    permissions_must_be_0700,
+    private_deployment_configuration_contains_unresolved_placeholders,
+    private_deployment_configuration_has_an_invalid,
+    private_deployment_configuration_is_malformed,
+    private_deployment_configuration_is_unreadable,
+    private_deployment_contains_an_invalid_uuid,
+    private_deployment_files_must_be_under,
+    private_deployment_path_has_a_missing,
+    private_state_root,
+    private_state_root_2,
+    private_state_root_must_be_owned,
+    public_sql_access_requires_one_global,
+    refusing_an_unsafe_sql_database_identifier,
+    refusing_an_unsafe_sql_identifier,
+    refusing_operation_because_the_ownership_marker,
+    requested_configuration_key_is_not_available,
+    required_is_missing,
+    required_must_not_be_a_symbolic,
+    required_private_state_root_is_missing,
+    sql_connection_value_contains_a_null,
+    sql_container_address_is_not_usable,
+    wireguard_and_docker_subnets,
+    wireguard_and_docker_subnets_must_use,
+    wireguard_server_address_is_not_usable,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -25,6 +68,7 @@ _PRIVATE_DIRECTORY_MODE = 0o700
 _IPV4_VERSION = 4
 _IPV4_HOST_PREFIX_LENGTH = 32
 _MAX_TCP_PORT = 65535
+_GENERATED_BY_SETUP_PLACEHOLDER = "<GENERATED_BY_SETUP>"
 
 
 # Administration commands are short-lived. Disabling pooling guarantees that a
@@ -130,9 +174,7 @@ def load_config() -> DeploymentConfig:
 
 def config_value(key: str) -> str:
     if key not in NON_SECRET_ENVIRONMENT_KEYS:
-        raise RuntimeError(
-            "The requested configuration key is not available to shell callers."
-        )
+        raise requested_configuration_key_is_not_available()
     return load_environment()[key]
 
 
@@ -141,7 +183,7 @@ def read_secret(path: Path) -> ConnectionSecret:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise RuntimeError(f"Credential file is unreadable: {path.name}") from exc
+        raise credential_file_is_unreadable(path.name) from exc
     expected = {
         "server",
         "port",
@@ -154,14 +196,14 @@ def read_secret(path: Path) -> ConnectionSecret:
     }
     string_keys = expected - {"port", "encrypt", "trust_server_certificate"}
     if not isinstance(payload, dict) or set(payload) != expected:
-        raise RuntimeError(f"Credential file has an invalid shape: {path.name}")
+        raise credential_file_has_an_invalid_shape(path.name)
     if (
         any(not isinstance(payload[key], str) for key in string_keys)
         or type(payload["port"]) is not int
         or type(payload["encrypt"]) is not bool
         or type(payload["trust_server_certificate"]) is not bool
     ):
-        raise RuntimeError(f"Credential file has invalid types: {path.name}")
+        raise credential_file_has_invalid_types(path.name)
     return ConnectionSecret(**payload)
 
 
@@ -215,9 +257,7 @@ def verify_secret_matches(
         or secret.trust_server_certificate is not False
         or not secret.ownership_marker
     ):
-        raise RuntimeError(
-            f"The {role} credential does not match the deployment configuration."
-        )
+        raise credential_does_not_match_the_deployment(role)
 
 
 @contextmanager
@@ -229,10 +269,10 @@ def connect(
     autocommit: bool = True,
 ) -> Iterator[pyodbc.Connection]:
     if EXPECTED_DRIVER not in pyodbc.drivers():
-        raise RuntimeError(f"{EXPECTED_DRIVER} is required.")
+        raise is_required(EXPECTED_DRIVER)
     target = database if database is not None else secret.database
     if not SAFE_SQL_IDENTIFIER.fullmatch(target):
-        raise RuntimeError("Refusing an unsafe SQL database identifier.")
+        raise refusing_an_unsafe_sql_database_identifier()
     connection_string = (
         ";".join(
             (
@@ -287,9 +327,7 @@ def database_marker(connection: pyodbc.Connection) -> str:
 
 def require_marker(actual: str, expected: str, label: str) -> None:
     if not actual or not expected or not hmac.compare_digest(actual, expected):
-        raise RuntimeError(
-            f"Refusing operation because the {label} ownership marker does not match."
-        )
+        raise refusing_operation_because_the_ownership_marker(label)
 
 
 def set_extended_property(cursor: pyodbc.Cursor, name: str, value: str) -> None:
@@ -307,7 +345,7 @@ def set_extended_property(cursor: pyodbc.Cursor, name: str, value: str) -> None:
 
 def quote_identifier(value: str) -> str:
     if not SAFE_SQL_IDENTIFIER.fullmatch(value):
-        raise RuntimeError("Refusing an unsafe SQL identifier.")
+        raise refusing_an_unsafe_sql_identifier()
     return f"[{value}]"
 
 
@@ -328,35 +366,35 @@ def active_application_sessions(
 def require_private_file(path: Path, *, label: str = "credential file") -> None:
     _require_under_private_root(path)
     if path.is_symlink():
-        raise RuntimeError(f"Required {label} must not be a symbolic link: {path.name}")
+        raise required_must_not_be_a_symbolic(label, path.name)
     try:
         metadata = path.stat()
     except OSError as exc:
-        raise RuntimeError(f"Required {label} is missing: {path.name}") from exc
+        raise required_is_missing(label, path.name) from exc
     if (
         not stat.S_ISREG(metadata.st_mode)
         or stat.S_IMODE(metadata.st_mode) != _PRIVATE_FILE_MODE
     ):
-        raise RuntimeError(f"The {label} permissions must be 0600: {path.name}")
+        raise permissions_must_be_0600(label, path.name)
     if metadata.st_uid != 0:
-        raise RuntimeError(f"The {label} must be owned by root: {path.name}")
+        raise must_be_owned_by_root(label, path.name)
 
 
 def require_private_directory(path: Path, *, label: str) -> None:
     _require_under_private_root(path)
     if path.is_symlink():
-        raise RuntimeError(f"Required {label} must not be a symbolic link: {path.name}")
+        raise required_must_not_be_a_symbolic(label, path.name)
     try:
         metadata = path.stat()
     except OSError as exc:
-        raise RuntimeError(f"Required {label} is missing: {path.name}") from exc
+        raise required_is_missing(label, path.name) from exc
     if (
         not stat.S_ISDIR(metadata.st_mode)
         or stat.S_IMODE(metadata.st_mode) != _PRIVATE_DIRECTORY_MODE
     ):
-        raise RuntimeError(f"The {label} permissions must be 0700: {path.name}")
+        raise permissions_must_be_0700(label, path.name)
     if metadata.st_uid != 0:
-        raise RuntimeError(f"The {label} must be owned by root: {path.name}")
+        raise must_be_owned_by_root(label, path.name)
 
 
 def redact_text(text: str, secrets: tuple[str, ...]) -> str:
@@ -372,48 +410,49 @@ def load_environment() -> dict[str, str]:
     require_private_file(path, label="deployment configuration")
     values = _read_env_file(path)
     if set(values) != ENVIRONMENT_KEYS:
-        raise RuntimeError(
-            "The private deployment configuration has an invalid key set."
-        )
+        raise private_deployment_configuration_has_an_invalid()
     if values["OSTV_STATE_ROOT"] != str(PRIVATE_STATE_ROOT):
-        raise RuntimeError(f"OSTV_STATE_ROOT must be exactly {PRIVATE_STATE_ROOT}.")
+        raise ostv_state_root_must_be_exactly(PRIVATE_STATE_ROOT)
     unresolved = {key for key, value in values.items() if "<" in value or ">" in value}
     if unresolved - {"OSTV_SA_PASSWORD"} or (
-        unresolved and values["OSTV_SA_PASSWORD"] != "<GENERATED_BY_SETUP>"
+        unresolved and values["OSTV_SA_PASSWORD"] != _GENERATED_BY_SETUP_PLACEHOLDER
     ):
-        raise RuntimeError(
-            "The private deployment configuration contains unresolved placeholders."
-        )
+        raise private_deployment_configuration_contains_unresolved_placeholders()
+    _require_valid_environment_names(values)
+    _require_valid_environment_network(values)
+    return values
+
+
+def _require_valid_environment_names(values: dict[str, str]) -> None:
     if not PINNED_SQL_IMAGE.fullmatch(values["OSTV_SQL_IMAGE"]):
-        raise RuntimeError(
-            "OSTV_SQL_IMAGE must be an official digest-pinned SQL Server 2025 image."
-        )
+        raise ostv_sql_image()
     for key in ("OSTV_SQL_DATABASE", "OSTV_SQL_ADMIN_LOGIN", "OSTV_SQL_CLIENT_LOGIN"):
         if not SAFE_SQL_IDENTIFIER.fullmatch(values[key]):
-            raise RuntimeError(f"The configured SQL identifier {key} is invalid.")
+            raise configured_sql_identifier_is_invalid(key)
     if not SAFE_CONTAINER_NAME.fullmatch(values["OSTV_CONTAINER_NAME"]):
-        raise RuntimeError("The configured container name is invalid.")
+        raise configured_container_name_is_invalid()
     if not SAFE_CONTAINER_NAME.fullmatch(values["OSTV_DOCKER_NETWORK"]):
-        raise RuntimeError("The configured Docker network name is invalid.")
+        raise configured_docker_network_name_is_invalid()
     if values["OSTV_SQL_EDITION"] not in {
         "Express",
         "Developer",
         "Standard",
         "Enterprise",
     }:
-        raise RuntimeError("The configured SQL Server edition is invalid.")
+        raise configured_sql_server_edition_is_invalid()
     for key in ("OSTV_WG_INTERFACE", "OSTV_PUBLIC_INTERFACE"):
         if not SAFE_INTERFACE_NAME.fullmatch(values[key]):
-            raise RuntimeError(f"The configured interface name {key} is invalid.")
+            raise configured_interface_name_is_invalid(key)
     if not SAFE_DNS_NAME.fullmatch(values["OSTV_SQL_CERTIFICATE_NAME"]):
-        raise RuntimeError("The configured SQL certificate name is invalid.")
+        raise configured_sql_certificate_name_is_invalid()
     try:
         ipaddress.ip_address(values["OSTV_PUBLIC_ENDPOINT"])
     except ValueError:
         if not SAFE_DNS_NAME.fullmatch(values["OSTV_PUBLIC_ENDPOINT"]):
-            raise RuntimeError(
-                "The configured public WireGuard endpoint is invalid."
-            ) from None
+            raise configured_public_wireguard_endpoint_is_invalid() from None
+
+
+def _require_valid_environment_network(values: dict[str, str]) -> None:
     for key in (
         "OSTV_SQL_HOST_PORT",
         "OSTV_SQL_VPN_PORT",
@@ -436,9 +475,7 @@ def load_environment() -> dict[str, str]:
             for source in values["OSTV_SQL_ALLOWED_SOURCE_CIDR"].split(",")
         )
     except ValueError as exc:
-        raise RuntimeError(
-            "The private deployment contains an invalid UUID, address, or subnet."
-        ) from exc
+        raise private_deployment_contains_an_invalid_uuid() from exc
     if (
         public_bind_address.version != _IPV4_VERSION
         or not public_bind_address.is_global
@@ -451,44 +488,35 @@ def load_environment() -> dict[str, str]:
             for source in allowed_sources
         )
     ):
-        raise RuntimeError(
-            "Public SQL access requires one global IPv4 bind address and one or more unique global IPv4 /32 sources."
-        )
+        raise public_sql_access_requires_one_global()
     if wireguard.version != docker_network.version:
-        raise RuntimeError(
-            "The WireGuard and Docker subnets must use the same address family."
-        )
+        raise wireguard_and_docker_subnets_must_use()
     if wireguard.ip in {
         wireguard.network.network_address,
         wireguard.network.broadcast_address,
     }:
-        raise RuntimeError("The WireGuard server address is not usable.")
+        raise wireguard_server_address_is_not_usable()
     if container_address not in docker_network or container_address in {
         docker_network.network_address,
         docker_network.broadcast_address,
     }:
-        raise RuntimeError(
-            "The SQL container address is not usable in the Docker subnet."
-        )
+        raise sql_container_address_is_not_usable()
     if wireguard.network.overlaps(docker_network):
-        raise RuntimeError("The WireGuard and Docker subnets must not overlap.")
-    return values
+        raise wireguard_and_docker_subnets()
 
 
 def _read_env_file(path: Path) -> dict[str, str]:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError) as exc:
-        raise RuntimeError(
-            "The private deployment configuration is unreadable."
-        ) from exc
+        raise private_deployment_configuration_is_unreadable() from exc
     result: dict[str, str] = {}
     for raw in lines:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
         if "=" not in line:
-            raise RuntimeError("The private deployment configuration is malformed.")
+            raise private_deployment_configuration_is_malformed()
         key, value = line.split("=", 1)
         if (
             not key
@@ -496,7 +524,7 @@ def _read_env_file(path: Path) -> dict[str, str]:
             or not value
             or any(character.isspace() for character in key)
         ):
-            raise RuntimeError("The private deployment configuration is malformed.")
+            raise private_deployment_configuration_is_malformed()
         result[key] = value
     return result
 
@@ -504,22 +532,18 @@ def _read_env_file(path: Path) -> dict[str, str]:
 def _require_private_root() -> None:
     root = PRIVATE_STATE_ROOT
     if root.is_symlink():
-        raise RuntimeError(
-            f"The private state root must not be a symbolic link: {root}"
-        )
+        raise private_state_root(root)
     try:
         metadata = root.stat()
     except OSError as exc:
-        raise RuntimeError(f"Required private state root is missing: {root}") from exc
+        raise required_private_state_root_is_missing(root) from exc
     if (
         not stat.S_ISDIR(metadata.st_mode)
         or stat.S_IMODE(metadata.st_mode) != _PRIVATE_DIRECTORY_MODE
     ):
-        raise RuntimeError(
-            f"The private state root must be a mode-0700 directory: {root}"
-        )
+        raise private_state_root_2(root)
     if metadata.st_uid != 0:
-        raise RuntimeError(f"The private state root must be owned by root: {root}")
+        raise private_state_root_must_be_owned(root)
 
 
 def _require_under_private_root(path: Path) -> None:
@@ -527,28 +551,24 @@ def _require_under_private_root(path: Path) -> None:
         root = PRIVATE_STATE_ROOT.resolve(strict=True)
         parent = path.parent.resolve(strict=True)
     except OSError as exc:
-        raise RuntimeError(
-            "The private deployment path has a missing parent directory."
-        ) from exc
+        raise private_deployment_path_has_a_missing() from exc
     if root not in parent.parents and parent != root:
-        raise RuntimeError(
-            f"Private deployment files must be under {PRIVATE_STATE_ROOT}."
-        )
+        raise private_deployment_files_must_be_under(PRIVATE_STATE_ROOT)
 
 
 def _port(values: dict[str, str], key: str) -> int:
     try:
         value = int(values[key])
     except (KeyError, ValueError) as exc:
-        raise RuntimeError(f"The configured port {key} is invalid.") from exc
+        raise configured_port_is_invalid(key) from exc
     if not 1 <= value <= _MAX_TCP_PORT:
-        raise RuntimeError(f"The configured port {key} is invalid.")
+        raise configured_port_is_invalid(key)
     return value
 
 
 def _brace(value: str) -> str:
     if "\x00" in value:
-        raise RuntimeError("SQL connection value contains a null byte.")
+        raise sql_connection_value_contains_a_null()
     return "{" + value.replace("}", "}}") + "}"
 
 

@@ -11,6 +11,7 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
     EditConditionDialog,
+    EditConditionDialogDependencies,
 )
 from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialog
 from ost_visualizer.presentation.texts import (
@@ -24,6 +25,10 @@ from tests.helpers.workspace_state import (
 )
 
 EditConditionDialog = with_workspace_state(EditConditionDialog)
+
+
+def _usage_read_failed() -> RuntimeError:
+    return RuntimeError("Usage read failed")
 
 
 def _app():
@@ -71,11 +76,13 @@ class NestedLayerEditorConditionBehaviorTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {},
-            {},
-            lambda _uid: False,
-            lambda _uid, _dto: True,
-            read_service=FakeReadService(),
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, _dto: True,
+                read_service=FakeReadService(),
+            ),
         )
 
     def test_nested_layer_delete_uses_action_time_usage_without_rebuild(self):
@@ -145,7 +152,7 @@ class NestedLayerEditorConditionBehaviorTests(unittest.TestCase):
 
             def fail_usage():
                 queries.append(True)
-                raise RuntimeError("Usage read failed")
+                raise _usage_read_failed()
 
             parent._layer_used_uids_fn = fail_usage
             with (

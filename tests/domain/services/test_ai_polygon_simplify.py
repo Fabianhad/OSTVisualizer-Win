@@ -1,7 +1,9 @@
 import math
-import random
 import unittest
 
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.domain.entities.ai_changeset import polygon_area, ring_within
 from ost_visualizer.domain.services.ai_polygon_simplify import (
     AREA_TOLERANCE,
@@ -113,7 +115,7 @@ class SimplifyRingTests(unittest.TestCase):
 
     def test_repeated_and_self_touching_vertices_never_divide_by_zero(self):
 
-        rng = random.Random(11)
+        rng = NonCryptographicRandom(11)
         for _ in range(300):
             points = [
                 (rng.choice((0.0, 5.0, 10.0, 20.0)), rng.choice((0.0, 5.0, 10.0)))

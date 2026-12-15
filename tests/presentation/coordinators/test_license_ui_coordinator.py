@@ -21,6 +21,10 @@ from tests.presentation.utils.dialog_lifecycle_support import (
 )
 
 
+def _dialog_failed() -> RuntimeError:
+    return RuntimeError("dialog failed")
+
+
 class DialogLifecycleTests(unittest.TestCase):
     def test_license_dialog_return_does_not_touch_cleaned_coordinator(self):
         status_updates = []
@@ -198,7 +202,7 @@ class DialogLifecycleTests(unittest.TestCase):
                 dialogs.append(self)
 
             def exec(self):
-                raise RuntimeError("dialog failed")
+                raise _dialog_failed()
 
             def cleanup(self):
                 self.cleaned = True

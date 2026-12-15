@@ -5,6 +5,13 @@ import math
 import struct
 from collections.abc import Mapping
 
+from ...errors import (
+    not_a_binary_gltf_file,
+    tower_crane_kit_is_unreadable,
+    tower_crane_kit_lacks_parts,
+    tower_crane_kit_version,
+)
+
 TOWER_CRANE_KIT_VERSION = 2
 TOWER_CRANE_REQUIRED_PARTS = (
     "base",
@@ -47,7 +54,7 @@ def tower_crane_kit_parts(kit: Mapping) -> tuple[str, ...]:
 
 def _require_binary_gltf(data: bytes) -> None:
     if data[:4] != b"glTF":
-        raise ValueError("not a binary glTF file")
+        raise not_a_binary_gltf_file()
 
 
 def tower_crane_kit_metadata(data: bytes) -> dict:
@@ -60,18 +67,16 @@ def tower_crane_kit_metadata(data: bytes) -> dict:
         nodes = {node.get("name") for node in document["nodes"]}
         parts = kit["parts"]
     except (KeyError, IndexError, TypeError, ValueError, struct.error) as error:
-        raise ValueError(f"tower crane kit is unreadable: {error}") from error
+        raise tower_crane_kit_is_unreadable(error) from error
     if version != TOWER_CRANE_KIT_VERSION:
-        raise ValueError(
-            f"tower crane kit version {version} is not {TOWER_CRANE_KIT_VERSION}"
-        )
+        raise tower_crane_kit_version(version, TOWER_CRANE_KIT_VERSION)
     try:
         required = tower_crane_kit_parts(kit)
     except (KeyError, TypeError) as error:
-        raise ValueError(f"tower crane kit is unreadable: {error}") from error
+        raise tower_crane_kit_is_unreadable(error) from error
     missing = [part for part in required if part not in nodes or part not in parts]
     if missing:
-        raise ValueError(f"tower crane kit lacks parts: {', '.join(missing)}")
+        raise tower_crane_kit_lacks_parts(", ".join(missing))
     return kit
 
 

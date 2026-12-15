@@ -13,6 +13,10 @@ from ost_visualizer.domain.entities.hierarchy_data import (
 from ost_visualizer.domain.entities.identity_refs import BidRef
 
 
+def _inactive_refresh_must_not_retarget() -> AssertionError:
+    return AssertionError("inactive refresh must not retarget the active bid")
+
+
 def _quiet_logger():
     logger = logging.getLogger("test.reload_database")
     logger.addHandler(logging.NullHandler())
@@ -111,9 +115,7 @@ class ReloadDatabaseUseCaseTests(unittest.TestCase):
     def test_reloading_inactive_database_preserves_active_bid_projection(self):
         class GuardedModel(FakeModel):
             def bid_exists(self, _bid_ref):
-                raise AssertionError(
-                    "inactive refresh must not retarget the active bid"
-                )
+                raise _inactive_refresh_must_not_retarget()
 
         hierarchy = _hierarchy("active.mdb", "inactive.mdb")
         model = GuardedModel(selected_pages=["page-1"], known_pages=["page-1"])

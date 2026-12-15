@@ -438,7 +438,7 @@ class CompositeRenderer:
                         frame_h,
                         rotation,
                         cancelled_check,
-                        wait_for_in_flight,
+                        wait_for_in_flight=wait_for_in_flight,
                     )
                 else:
                     complete = self._draw_overlay_raster_frame(
@@ -451,7 +451,7 @@ class CompositeRenderer:
                         frame_h,
                         rotation,
                         cancelled_check,
-                        wait_for_in_flight,
+                        wait_for_in_flight=wait_for_in_flight,
                     )
         finally:
             painter.end()
@@ -470,6 +470,7 @@ class CompositeRenderer:
         frame_h: float,
         rotation: int,
         cancelled_check=None,
+        *,
         wait_for_in_flight: bool = True,
     ) -> bool:
         source_w, source_h = self._page_cache.get_page_size(page.overlay_image_path, 0)
@@ -518,6 +519,7 @@ class CompositeRenderer:
         frame_h: float,
         rotation: int,
         cancelled_check=None,
+        *,
         wait_for_in_flight: bool = True,
     ) -> bool:
         source_w, source_h = self._page_cache.get_page_size(page.overlay_image_path, 0)

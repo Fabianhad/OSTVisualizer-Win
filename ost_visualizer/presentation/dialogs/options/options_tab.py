@@ -104,6 +104,13 @@ class OptionsTab(QtWidgets.QWidget):
         right_column.setSpacing(COMPACT_SPACING)
         layout.addLayout(left_column, 1)
         layout.addLayout(right_column, 1)
+        self._build_preferences_left_column(left_column)
+        self._build_preferences_right_column(right_column)
+        return group
+
+    def _build_preferences_left_column(
+        self, left_column: QtWidgets.QVBoxLayout
+    ) -> None:
         self.display_modes_sync_check = QtWidgets.QCheckBox(
             OPTIONS_LABEL_TAKEOFF_DISPLAY_MODE_SYNC
         )
@@ -219,6 +226,10 @@ class OptionsTab(QtWidgets.QWidget):
             ),
         )
         left_column.addStretch()
+
+    def _build_preferences_right_column(
+        self, right_column: QtWidgets.QVBoxLayout
+    ) -> None:
         self.toolbar_text_check = QtWidgets.QCheckBox(OPTIONS_LABEL_SHOW_TOOLBAR_TEXT)
         right_column.addWidget(self.toolbar_text_check)
         self.page_index_check = QtWidgets.QCheckBox(OPTIONS_LABEL_PAGE_INDEX)
@@ -269,7 +280,6 @@ class OptionsTab(QtWidgets.QWidget):
         for label in OPTIONS_DEFERRED_PREFERENCE_CHECKS:
             right_column.addWidget(disabled_check(label))
         right_column.addStretch()
-        return group
 
     def _add_labeled_radio_row(
         self,

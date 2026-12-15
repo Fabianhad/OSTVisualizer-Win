@@ -46,6 +46,10 @@ _VALIDATION_VOCABULARY = re.compile(
 )
 
 
+def _deleted_window() -> RuntimeError:
+    return RuntimeError("deleted window")
+
+
 def _is_show_warning_call(node):
     return (
         isinstance(node, ast.Call)
@@ -768,7 +772,7 @@ class ShowErrorTests(unittest.TestCase):
     def test_a_failing_probe_counts_as_not_shutting_down(self):
         class Broken:
             def check(self):
-                raise RuntimeError("deleted window")
+                raise _deleted_window()
 
         owner = Broken()
         register_shutdown_probe(owner.check)

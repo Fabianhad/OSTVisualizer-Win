@@ -1,6 +1,13 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
+from ..errors import (
+    invalid,
+    invalid_license_activation_identity_version,
+    invalid_windows_join_type,
+    unjoined_computer_cannot_have_a_join,
+)
+
 _FIRST_PRINTABLE_CODEPOINT = 32
 
 
@@ -31,7 +38,7 @@ class LicenseActivationIdentityDto:
 
     def __post_init__(self) -> None:
         if self.version != LICENSE_ACTIVATION_IDENTITY_VERSION:
-            raise ValueError("Invalid license activation identity version")
+            raise invalid_license_activation_identity_version()
         _validate_required_value(
             self.windows_account,
             _MAX_WINDOWS_ACCOUNT_LENGTH,
@@ -43,10 +50,10 @@ class LicenseActivationIdentityDto:
             "computer name",
         )
         if not isinstance(self.join_type, WindowsJoinType):
-            raise ValueError("Invalid Windows join type")
+            raise invalid_windows_join_type()
         if self.join_type == WindowsJoinType.UNJOINED:
             if not isinstance(self.join_name, str) or self.join_name != "":
-                raise ValueError("An unjoined computer cannot have a join name")
+                raise unjoined_computer_cannot_have_a_join()
         else:
             _validate_required_value(
                 self.join_name,
@@ -66,8 +73,8 @@ class LicenseActivationIdentityDto:
 
 def _validate_required_value(value: str, maximum_length: int, label: str) -> None:
     if not isinstance(value, str) or not value or value != value.strip():
-        raise ValueError(f"Invalid {label}")
+        raise invalid(label)
     if len(value) > maximum_length or any(
         ord(character) < _FIRST_PRINTABLE_CODEPOINT for character in value
     ):
-        raise ValueError(f"Invalid {label}")
+        raise invalid(label)

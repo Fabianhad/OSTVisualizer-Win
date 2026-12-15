@@ -17,6 +17,10 @@ from tests.helpers.mdb.operations import (
 )
 
 
+def _missing_table(table) -> RuntimeError:
+    return RuntimeError(f"Missing table {table}")
+
+
 class RealContractSchema(_SqliteSchema):
     """sqlite schema that records skipped optional writes like the real one."""
 
@@ -26,7 +30,7 @@ class RealContractSchema(_SqliteSchema):
 
     def require_table(self, table):
         if self.optional_table_missing(table):
-            raise RuntimeError(f"Missing table {table}")
+            raise _missing_table(table)
 
     def log_optional_write_skip(self, table, column, operation):
         self.skips.append((table, column, operation))

@@ -6,6 +6,7 @@ import os
 import re
 import tempfile
 import webbrowser
+from dataclasses import dataclass
 from pathlib import Path
 
 from .....application.dtos.page_visualization_page_dto import PageVisualizationPageDto
@@ -35,35 +36,49 @@ from .tower_crane_scene import build_tower_crane_scene_data
 from .two_d_takeoff_processor import process_takeoffs_2d_for_threejs
 
 
+@dataclass(frozen=True, kw_only=True)
+class ThreejsSceneOptions:
+    inactive_object_color: str
+    include_elevation_callouts: bool
+    title: str = THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION
+    output_path: str | None = None
+    auto_open: bool = True
+    display_mode_3d: str = Config.DISPLAY_MODE_SOLID
+    display_mode_2d: str = Config.DISPLAY_MODE_SOLID
+    display_modes_synced: bool = True
+    grayscale_enabled: bool = True
+    page_area_selections: dict | None = None
+    pages: list[PageVisualizationPageDto] | None = None
+    active_page_uid: str = ""
+    layers: list[BidLayer] | None = None
+    areas: list[BidArea] | None = None
+    page_image_layer: ScenePageImageLayer | None = None
+    elevation_callout_settings: ElevationCalloutSettings = (
+        DEFAULT_ELEVATION_CALLOUT_SETTINGS
+    )
+    elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR
+    subtitle: str = ""
+    show_edges: bool = False
+    show_tower_crane: bool = True
+
+
+@dataclass(frozen=True, kw_only=True)
+class PageTakeoffStyle:
+    inactive_object_color: str
+    include_elevation_callouts: bool
+    elevation_callout_settings: ElevationCalloutSettings = (
+        DEFAULT_ELEVATION_CALLOUT_SETTINGS
+    )
+    elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR
+
+
 def visualize_with_threejs(
     bid_conditions: dict[str, Condition],
     bid_takeoffs: list[Takeoff],
     coord_system: ICoordinateTransformer,
     color_service: IColorService,
     takeoff_service: ITakeoffDomainService,
-    title: str = THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION,
-    output_path: str | None = None,
-    auto_open: bool = True,
-    display_mode_3d: str = Config.DISPLAY_MODE_SOLID,
-    display_mode_2d: str = Config.DISPLAY_MODE_SOLID,
-    display_modes_synced: bool = True,
-    grayscale_enabled: bool = True,
-    page_area_selections: dict | None = None,
-    pages: list[PageVisualizationPageDto] | None = None,
-    active_page_uid: str = "",
-    layers: list[BidLayer] | None = None,
-    areas: list[BidArea] | None = None,
-    page_image_layer: ScenePageImageLayer | None = None,
-    *,
-    inactive_object_color: str,
-    include_elevation_callouts: bool,
-    elevation_callout_settings: ElevationCalloutSettings = (
-        DEFAULT_ELEVATION_CALLOUT_SETTINGS
-    ),
-    elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
-    subtitle: str = "",
-    show_edges: bool = False,
-    show_tower_crane: bool = True,
+    options: ThreejsSceneOptions,
 ) -> str | None:
     if not bid_conditions or not bid_takeoffs:
         return None
@@ -73,11 +88,11 @@ def visualize_with_threejs(
         coord_system,
         color_service=color_service,
         takeoff_service=takeoff_service,
-        display_mode=display_mode_3d,
-        grayscale_enabled=grayscale_enabled,
-        inactive_object_color=inactive_object_color,
-        page_area_selections=page_area_selections,
-        areas=areas,
+        display_mode=options.display_mode_3d,
+        grayscale_enabled=options.grayscale_enabled,
+        inactive_object_color=options.inactive_object_color,
+        page_area_selections=options.page_area_selections,
+        areas=options.areas,
     )
     if not processed_meshes:
         return None
@@ -85,44 +100,46 @@ def visualize_with_threejs(
     scene_data = adapter.build_scene_data(
         processed_meshes,
         bounds,
-        title,
-        layers=layers,
-        areas=areas,
-        page_image_layer=page_image_layer,
+        options.title,
+        layers=options.layers,
+        areas=options.areas,
+        page_image_layer=options.page_image_layer,
     )
     scene_data["display_modes"] = {
-        "synced": bool(display_modes_synced),
-        "mode_3d": display_mode_3d,
-        "mode_2d": display_mode_2d,
+        "synced": bool(options.display_modes_synced),
+        "mode_3d": options.display_mode_3d,
+        "mode_2d": options.display_mode_2d,
     }
-    scene_data["subtitle"] = subtitle
+    scene_data["subtitle"] = options.subtitle
     scene_data["view_options"] = {
-        "edges": bool(show_edges),
-        "tower_crane": bool(show_tower_crane),
+        "edges": bool(options.show_edges),
+        "tower_crane": bool(options.show_tower_crane),
     }
     tower_cranes = build_tower_crane_scene_data(processed_meshes)
     if tower_cranes is not None:
         scene_data["tower_cranes"] = tower_cranes
     page_entries, pdf_documents, takeoffs_2d, elevation_callouts = (
         _build_multi_page_data(
-            pages or [],
+            options.pages or [],
             bid_conditions,
             bid_takeoffs,
             color_service,
             takeoff_service,
-            display_mode_2d,
-            grayscale_enabled,
-            page_area_selections,
-            inactive_object_color=inactive_object_color,
-            include_elevation_callouts=include_elevation_callouts,
-            elevation_callout_settings=elevation_callout_settings,
-            elevation_callout_color=elevation_callout_color,
+            options.display_mode_2d,
+            options.grayscale_enabled,
+            options.page_area_selections,
             page_floor_elevations=resolve_page_floor_elevations(
                 (
                     str(metadata.get("page_uid", "") or ""),
                     (vertex[2] for vertex in mesh.vertices),
                 )
                 for mesh, metadata in processed_meshes
+            ),
+            style=PageTakeoffStyle(
+                inactive_object_color=options.inactive_object_color,
+                include_elevation_callouts=options.include_elevation_callouts,
+                elevation_callout_settings=options.elevation_callout_settings,
+                elevation_callout_color=options.elevation_callout_color,
             ),
         )
     )
@@ -131,8 +148,8 @@ def visualize_with_threejs(
         scene_data["pages"] = page_entries
         scene_data["selected_page_uids"] = exported_page_uids
         scene_data["active_page_uid"] = (
-            active_page_uid
-            if active_page_uid in exported_page_uids
+            options.active_page_uid
+            if options.active_page_uid in exported_page_uids
             else exported_page_uids[0]
         )
         scene_data["takeoffs_2d"] = takeoffs_2d
@@ -140,13 +157,14 @@ def visualize_with_threejs(
             scene_data["elevation_callouts"] = elevation_callouts
         if pdf_documents:
             scene_data["pdf_documents"] = pdf_documents
-    html_content = _generate_html(scene_data, title, subtitle)
+    html_content = _generate_html(scene_data, options.title, options.subtitle)
+    output_path = options.output_path
     if output_path is None:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".html") as temp_file:
             output_path = temp_file.name
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(html_content)
-    if auto_open:
+    if options.auto_open:
         webbrowser.open(Path(output_path).resolve().as_uri())
     return output_path
 
@@ -161,13 +179,8 @@ def _build_multi_page_data(
     grayscale_enabled: bool,
     page_area_selections: dict | None,
     *,
-    inactive_object_color: str,
-    include_elevation_callouts: bool,
     page_floor_elevations: dict[str, float],
-    elevation_callout_settings: ElevationCalloutSettings = (
-        DEFAULT_ELEVATION_CALLOUT_SETTINGS
-    ),
-    elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
+    style: PageTakeoffStyle,
 ):
     page_entries = []
     takeoffs_2d = []
@@ -248,13 +261,13 @@ def _build_multi_page_data(
                 color_service,
                 takeoff_service,
                 page_info,
-                include_elevation_callouts=include_elevation_callouts,
+                include_elevation_callouts=style.include_elevation_callouts,
                 display_mode=display_mode,
                 grayscale_enabled=grayscale_enabled,
-                inactive_object_color=inactive_object_color,
+                inactive_object_color=style.inactive_object_color,
                 page_area_selections=page_area_selections,
-                elevation_callout_settings=elevation_callout_settings,
-                elevation_callout_color=elevation_callout_color,
+                elevation_callout_settings=style.elevation_callout_settings,
+                elevation_callout_color=style.elevation_callout_color,
             )
             takeoffs_2d.extend(page_takeoffs_2d)
             elevation_callouts.extend(page_elevation_callouts)

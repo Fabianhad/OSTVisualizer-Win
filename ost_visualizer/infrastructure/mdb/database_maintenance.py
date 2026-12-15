@@ -42,6 +42,9 @@ _S_FALSE = 1
 _RPC_E_CHANGED_MODE = -2147417850
 
 
+_TABLE_COUNTS_SQL = "SELECT COUNT(*) FROM [{escaped}]"
+
+
 @functools.cache
 def _ole32():
     ole32 = ctypes.WinDLL("ole32")
@@ -119,7 +122,7 @@ def _table_counts(engine, path: Path) -> dict[str, int | None]:
                 counts[name] = None
                 continue
             escaped = name.replace("]", "]]")
-            rows = database.OpenRecordset(f"SELECT COUNT(*) FROM [{escaped}]", 4)
+            rows = database.OpenRecordset(_TABLE_COUNTS_SQL.format(escaped=escaped), 4)
             try:
                 count = int(rows.Fields(0).Value)
             finally:

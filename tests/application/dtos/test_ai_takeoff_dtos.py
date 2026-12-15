@@ -239,7 +239,7 @@ class WireContractLiteralsTests(unittest.TestCase):
                 dtos.AI_TAKEOFF_BRIDGE_SERVER_NAME,
                 dtos.APP_DATA_DIR_NAME,
                 dtos.AI_TAKEOFF_DIR_NAME,
-                dtos.AI_TAKEOFF_SESSION_TOKEN_FILE_NAME,
+                dtos.AI_TAKEOFF_SESSION_CREDENTIAL_FILE_NAME,
                 dtos.AI_TAKEOFF_SIDECAR_DIR_NAME,
                 dtos.AI_TAKEOFF_OUTPUT_DIR_NAME,
             ),

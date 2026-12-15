@@ -2,6 +2,9 @@ import unittest
 from types import SimpleNamespace
 
 from ost_visualizer.application.dtos.render_result_dto import RenderResult
+from ost_visualizer.application.interfaces.i_page_rendering_service import (
+    IPageRenderingService,
+)
 from ost_visualizer.application.render_quality import (
     INTERACTIVE_PDF_RENDER_SCALE,
     RASTER_NATIVE_RENDER_SCALE,
@@ -16,6 +19,7 @@ from ost_visualizer.presentation.visualization.pdf.render_priority import Render
 from ost_visualizer.presentation.visualization.pdf.services.page_render_prefetch_coordinator import (
     PageRenderPrefetchCoordinator,
 )
+from tests.helpers.call_recorder import bound_call_options
 
 
 class FakePageSizeProvider:
@@ -42,33 +46,10 @@ class FakeRenderingService:
         self.callbacks[request_id] = render_options["callback"]
         return request_id
 
-    def render_page_async(
-        self,
-        file_path,
-        page_index,
-        scale,
-        rotation,
-        callback,
-        priority=0,
-        invert=False,
-        bitonal=False,
-        tint_rgb=None,
-        apply_invert_effect=True,
-        apply_bitonal_effect=True,
-    ):
-        render_options = {
-            "file_path": file_path,
-            "page_index": page_index,
-            "scale": scale,
-            "rotation": rotation,
-            "callback": callback,
-            "priority": priority,
-            "invert": invert,
-            "bitonal": bitonal,
-            "tint_rgb": tint_rgb,
-            "apply_invert_effect": apply_invert_effect,
-            "apply_bitonal_effect": apply_bitonal_effect,
-        }
+    def render_page_async(self, *args, **call_options):
+        render_options = bound_call_options(
+            IPageRenderingService.render_page_async, *args, **call_options
+        )
         return self._record("page", render_options)
 
     def render_overlay_async(
@@ -318,35 +299,15 @@ class PageRenderPrefetchCoordinatorTests(unittest.TestCase):
 
     def test_synchronous_prefetch_completion_does_not_leave_orphaned_request(self):
         class SynchronousRenderingService(FakeRenderingService):
-            def render_page_async(
-                self,
-                file_path,
-                page_index,
-                scale,
-                rotation,
-                callback,
-                priority=0,
-                invert=False,
-                bitonal=False,
-                tint_rgb=None,
-                apply_invert_effect=True,
-                apply_bitonal_effect=True,
-            ):
-                del (
-                    file_path,
-                    page_index,
-                    scale,
-                    rotation,
-                    priority,
-                    invert,
-                    bitonal,
-                    tint_rgb,
-                    apply_invert_effect,
-                    apply_bitonal_effect,
+            def render_page_async(self, *args, **call_options):
+                render_options = bound_call_options(
+                    IPageRenderingService.render_page_async, *args, **call_options
                 )
                 self._counter += 1
                 request_id = f"page-{self._counter}"
-                callback(RenderResult(request_id, True, object(), None))
+                render_options["callback"](
+                    RenderResult(request_id, True, object(), None)
+                )
                 return request_id
 
         rendering = SynchronousRenderingService()

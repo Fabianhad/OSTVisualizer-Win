@@ -8,6 +8,11 @@ from ..dtos.collaboration_dtos import (
     PendingMutationState,
     QueuedMutationRequest,
 )
+from ..errors import (
+    invalid_pending_mutation_transition,
+    pending_mutation_already_uses_this_operation,
+    pending_mutation_is_no_longer_registered,
+)
 
 _ALLOWED_TRANSITIONS = {
     PendingMutationState.QUEUED: frozenset(
@@ -61,7 +66,7 @@ class PendingMutationRegistry:
         )
         with self._lock:
             if request.operation_id in self._mutations:
-                raise ValueError("A pending mutation already uses this operation ID")
+                raise pending_mutation_already_uses_this_operation()
             self._mutations[request.operation_id] = pending
         return pending
 
@@ -76,14 +81,13 @@ class PendingMutationRegistry:
         with self._lock:
             pending = self._mutations.get(operation_id)
             if pending is None:
-                raise ValueError("The pending mutation is no longer registered")
+                raise pending_mutation_is_no_longer_registered()
             if (
                 state != pending.state
                 and state not in _ALLOWED_TRANSITIONS[pending.state]
             ):
-                raise ValueError(
-                    f"Invalid pending mutation transition: {pending.state.value} -> "
-                    f"{state.value}"
+                raise invalid_pending_mutation_transition(
+                    pending.state.value, state.value
                 )
             pending = replace(
                 pending,

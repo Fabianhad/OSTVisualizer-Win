@@ -10,6 +10,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.infrastructure.providers import RepositoryProvider
 
 
+def _page_failed() -> RuntimeError:
+    return RuntimeError("page failed")
+
+
 class RecordingPdfRenderer:
     instances: ClassVar[list] = []
     open_result = True
@@ -33,7 +37,7 @@ class RecordingPdfRenderer:
 
     def page_size(self, page_index):
         if page_index == RecordingPdfRenderer.failing_page:
-            raise RuntimeError("page failed")
+            raise _page_failed()
         return RecordingPdfRenderer.pages[page_index][:2]
 
     def page_label(self, page_index):

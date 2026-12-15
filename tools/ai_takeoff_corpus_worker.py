@@ -20,8 +20,9 @@ import tempfile
 import time
 from collections import Counter
 from ctypes import wintypes
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from tools.ai_takeoff_corpus import (
@@ -33,6 +34,7 @@ from tools.ai_takeoff_corpus import (
     text_lines,
     width_bucket,
 )
+from tools.errors import pdf_did_not_open, scratch_access_database_was_not_created
 
 _MIN_POLYGON_POINTS = 3
 _VISIBLE_OFFSET_THRESHOLD = 0.01
@@ -92,7 +94,7 @@ def prepare(pdf: Path, work: Path, out: Path) -> int:
 
     renderer = ost_pdf.PDFRenderer()
     if not renderer.open(str(pdf)):
-        raise RuntimeError("PDF did not open")
+        raise pdf_did_not_open()
     try:
         infos = list(renderer.all_page_info())
     finally:
@@ -101,7 +103,7 @@ def prepare(pdf: Path, work: Path, out: Path) -> int:
     if db.exists():
         db.unlink()
     if not access.DatabaseCreator().create_database(db, "CorpusScratch"):
-        raise RuntimeError("scratch Access database was not created")
+        raise scratch_access_database_was_not_created()
     connections = access.MdbConnectionManager()
     try:
         writer = access.MdbWriter(connections)
@@ -351,10 +353,26 @@ def drawing_text_runs(runs, width: float, height: float) -> int:
     )
 
 
+def _region_options(**values):
+    return importlib.import_module(
+        "ost_visualizer.application.dtos.ai_takeoff_dtos"
+    ).RegionSearchOptions(**values)
+
+
+def _element_options(**values):
+    return importlib.import_module(
+        "ost_visualizer.application.dtos.ai_takeoff_dtos"
+    ).ElementOptions(**values)
+
+
 def _seeded_variant(prefix, proposal, snapshot, whole, seed, min_width, k) -> dict:
     timing, result = _timed(
         lambda: proposal.find_regions(
-            snapshot, whole, seed_pts=seed, min_width=min_width, max_gap_in=MAX_GAP_IN
+            snapshot,
+            whole,
+            options=_region_options(
+                seed_pts=seed, min_width=min_width, max_gap_in=MAX_GAP_IN
+            ),
         )
     )
     row = {
@@ -482,7 +500,31 @@ def _interior_point(polygon_ost, k):
     return None
 
 
-def measure_page(prepared: dict, page_uid: str, seeds: list) -> dict:
+@dataclass(frozen=True)
+class _MeasuredPage:
+    read: object
+    snapshot: object
+    page_list: list
+    width: float
+    height: float
+    runs: list
+    line_items: list
+    kind: str
+    scale: object
+    truncated: bool
+
+
+@dataclass(frozen=True)
+class _SeedProbe:
+    proposal: object
+    snapshot: object
+    whole: list
+    seed: list
+    k: float
+    threshold: float
+
+
+def _measure_dependencies() -> SimpleNamespace:
     QtWidgets = importlib.import_module("PySide6.QtWidgets")
 
     AiChangesetProposals = importlib.import_module(
@@ -524,11 +566,30 @@ def measure_page(prepared: dict, page_uid: str, seeds: list) -> dict:
     read_visible_box_origin = importlib.import_module(
         "ost_visualizer.presentation.visualization.pdf.pdf_visible_origin"
     ).read_visible_box_origin
+    return SimpleNamespace(
+        QtWidgets=QtWidgets,
+        AiChangesetProposals=AiChangesetProposals,
+        AiChangesetStore=AiChangesetStore,
+        AiTakeoffProposalService=AiTakeoffProposalService,
+        classify_linework=classify_linework,
+        heavy_width_threshold=heavy_width_threshold,
+        suggested_min_width=suggested_min_width,
+        plan_scale=plan_scale,
+        scale_candidates=scale_candidates,
+        raster_fill_region=raster_fill_region,
+        PageCachePdfSource=PageCachePdfSource,
+        ost_pdf_writer=ost_pdf_writer,
+        PageCache=PageCache,
+        read_visible_box_origin=read_visible_box_origin,
+    )
 
-    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+def measure_page(prepared: dict, page_uid: str, seeds: list) -> dict:
+    deps = _measure_dependencies()
+    deps.QtWidgets.QApplication.instance() or deps.QtWidgets.QApplication([])
     row = {"status": "ok"}
-    cache = PageCache()
-    source = PageCachePdfSource(cache)
+    cache = deps.PageCache()
+    source = deps.PageCachePdfSource(cache)
     sidecars = tempfile.TemporaryDirectory()
     try:
         read, page_list = _scratch_read_service(prepared, sidecars.name, source)
@@ -536,205 +597,262 @@ def measure_page(prepared: dict, page_uid: str, seeds: list) -> dict:
         def service(pages_now):
             return _scratch_read_service(prepared, sidecars.name, source, pages_now)[0]
 
-        snapshot = read.page_snapshot(page_uid)
-        info = source.get_page_info(snapshot.image_path, snapshot.page_index)
-        width, height = snapshot.width_pts, snapshot.height_pts
-        origin = read_visible_box_origin(
-            snapshot.image_path, snapshot.page_index, ost_pdf_writer.PDFWriter
+        page = _describe_page(
+            row, deps, source, read.page_snapshot(page_uid), (read, page_list)
         )
-        row.update(
-            width_pts=round(width, 1),
-            height_pts=round(height, 1),
-            rotation=info.intrinsic_rotation,
-            visible_offset=(
-                "yes"
-                if any(abs(value) > _VISIBLE_OFFSET_THRESHOLD for value in origin)
-                else "no"
-            ),
-            page_size_class=_size_class(width, height),
-        )
-        raw_runs = source.get_text_runs(snapshot.image_path, snapshot.page_index)
-        runs = page_runs(read, snapshot)
-        lines = text_lines(runs)
-        kind, title = classify_page(lines, width, height)
-        status, legacy_scale, hits = page_scale(lines)
-        _text_status, domain_lines = read.page_text_lines(snapshot)
-        plan = plan_scale(scale_candidates(domain_lines))
-        scale = plan.candidate if plan.status == "resolved" else None
-        _status_code, linework, truncated = read.page_linework(snapshot)
-        line_items = [line for _segment_id, line in linework]
-        kinds = classify_linework(line_items)
-        kind_counts = Counter(kinds)
-        symbol_share = kind_counts["symbol"] / max(1, len(line_items))
-        row.update(
-            text_runs=len(raw_runs),
-            segments=len(line_items),
-            curves=sum(1 for line in line_items if line.curve),
-            extraction_truncated=truncated,
-            content=_content(len(line_items), len(raw_runs)),
-            outlined_text=len(raw_runs) == 0 and symbol_share >= OUTLINED_SYMBOL_SHARE,
-            kind=kind,
-            title=title[:80],
-            sheet_number_legacy=sheet_number(lines, width, height),
-            scale_status=status,
-            scale_label="" if legacy_scale is None else legacy_scale.label,
-            scale_hits=hits,
-            plan_scale_status=plan.status,
-            plan_scale_label="" if scale is None else scale.label,
-            kinds_wall=kind_counts["wall"],
-            kinds_dashed=kind_counts["dashed"],
-            kinds_thin=kind_counts["thin"],
-            kinds_symbol=kind_counts["symbol"],
-            dash_arrays=sum(1 for line in line_items if line.has_dash),
-            widths=json.dumps(
-                Counter(width_bucket(line.width) for line in line_items), sort_keys=True
-            ),
-            heavy_threshold=round(heavy_width_threshold(line_items), 3),
-        )
-        if kind != KIND_PLAN or not line_items:
+        if page.kind != KIND_PLAN or not page.line_items:
             row.update(
                 list_status="skipped", filtered_status="skipped", seed_status="skipped"
             )
             return row
-        profile = wall_profile(line_items)
-        suggested = suggested_min_width(line_items)
-        drawing_runs = drawing_text_runs(runs, width, height)
-        row.update(
-            profile,
-            suggested_min_width=suggested,
-            suggestion_removes_dominant=removes_dominant(
-                suggested, profile["dominant_wall_width"]
-            ),
-            drawing_text_runs=drawing_runs,
-            callouts_as_lines=drawing_runs < CALLOUT_MIN_RUNS
-            and len(line_items) >= CALLOUT_MIN_SEGMENTS,
-        )
-        row["scale_used"] = "default 1/8" if scale is None else scale.label
-        row["box_quadrants_truncated"] = ""
-        if truncated:
-            row["box_quadrants_truncated"] = sum(
-                1
-                for box in quadrants(width, height)
-                if read.page_linework_scoped(snapshot, box)[2]
-            )
-        if scale is not None and scale.ost_per_point:
-            page_list = [
-                (
-                    replace(page, scale_factor1=scale.sf1, scale_factor2=scale.sf2)
-                    if page.uid == page_uid
-                    else page
-                )
-                for page in page_list
-            ]
-            read = service(page_list)
-            snapshot = read.page_snapshot(page_uid)
-        k = snapshot.ost_per_page_point
-        proposal = AiTakeoffProposalService(
-            read, AiChangesetProposals(AiChangesetStore()), [], raster_fill_region
-        )
-        whole = [0.0, 0.0, width, height]
-        timing, listed = _timed(
-            lambda: proposal.find_regions(snapshot, whole, limit=50)
-        )
-        row.update(_region_summary("list", timing, listed))
-        if listed is not None:
-            row.update(
-                list_min_width=listed["data"]["filters"]["min_width"],
-                list_min_width_source=listed["data"]["filters"]["min_width_source"],
-                list_extraction_scope=listed["data"]["extraction_scope"],
-            )
-        threshold = heavy_width_threshold(line_items)
-        timing, filtered = _timed(
-            lambda: proposal.find_regions(
-                snapshot, whole, min_width=threshold, max_gap_in=MAX_GAP_IN, limit=50
-            )
-        )
-        row.update(_region_summary("filtered", timing, filtered))
-        seed = None
-        expected = None
-        if seeds:
-            seed = seeds[0]["seed_pts"]
-            expected = seeds[0]["expected_sf"]
-            row["seed_source"] = "hand"
-        elif filtered is not None and seed_region(
-            filtered["data"]["regions"], k, width, height
-        ):
-            region = seed_region(filtered["data"]["regions"], k, width, height)
-            seed = _interior_point(region["polygon_ost"], k)
-            row["seed_source"] = "largest_region"
-        if seed is None:
-            row["seed_status"] = "skipped"
-            return row
-        row.update(_seeded_variant("default", proposal, snapshot, whole, seed, None, k))
-        row.update(_seeded_variant("zero", proposal, snapshot, whole, seed, 0.0, k))
-        if profile["heaviest_long_width"] is not None:
-            row.update(
-                _seeded_variant(
-                    "heavy",
-                    proposal,
-                    snapshot,
-                    whole,
-                    seed,
-                    profile["heaviest_long_width"],
-                    k,
-                )
-            )
-        timing, seeded = _timed(
-            lambda: proposal.find_regions(
-                snapshot,
-                whole,
-                seed_pts=seed,
-                min_width=threshold,
-                max_gap_in=MAX_GAP_IN,
-            )
-        )
-        row.update(seed_status=timing["status"], seed_seconds=timing["seconds"])
-        if seeded is None or not seeded["data"]["regions"]:
-            return row
-        region = seeded["data"]["regions"][0]
-        row.update(
-            seed_method=region["method"],
-            seed_area_sf=region["area_sf"],
-            seed_gaps=len(region["gaps"]),
-            seed_leak=region["leak_risk"],
-            seed_unlocated=region.get("unlocated_gaps_up_to_in"),
-        )
-        if expected:
-            row.update(
-                hand_expected_sf=expected,
-                hand_error_pct=round(
-                    (region["area_sf"] - expected) / expected * 100.0, 3
-                ),
-            )
-        timing, proposed = _timed(
-            lambda: proposal.propose_element(
-                "slab",
-                page_uid,
-                region_id=region["id"],
-                thickness_in=4.0,
-                top_elev_in=0.0,
-            )
-        )
-        row["proposal_status"] = timing["status"]
-        if proposed is not None:
-            geometry = proposed["data"]["geometry"]
-            row.update(
-                proposal_subjects=json.dumps(
-                    Counter(
-                        item["subject"] for item in proposed["data"]["assumptions"]
-                    ),
-                    sort_keys=True,
-                ),
-                proposal_assumptions=len(proposed["data"]["assumptions"]),
-                proposal_outline_vertices=geometry["outline_vertices"][1],
-                proposal_hole_vertices=geometry["hole_vertices"][1],
-                proposal_area_change_pct=geometry["area_change_pct"],
-                proposal_holes_dropped=geometry["holes_dropped"],
-            )
+        _measure_plan_page(row, deps, page, page_uid, service, seeds)
         return row
     finally:
         cache.clear()
         sidecars.cleanup()
+
+
+def _describe_page(
+    row: dict, deps, source, snapshot, service_pages: tuple
+) -> _MeasuredPage:
+    read, page_list = service_pages
+    info = source.get_page_info(snapshot.image_path, snapshot.page_index)
+    width, height = snapshot.width_pts, snapshot.height_pts
+    origin = deps.read_visible_box_origin(
+        snapshot.image_path, snapshot.page_index, deps.ost_pdf_writer.PDFWriter
+    )
+    row.update(
+        width_pts=round(width, 1),
+        height_pts=round(height, 1),
+        rotation=info.intrinsic_rotation,
+        visible_offset=(
+            "yes"
+            if any(abs(value) > _VISIBLE_OFFSET_THRESHOLD for value in origin)
+            else "no"
+        ),
+        page_size_class=_size_class(width, height),
+    )
+    raw_runs = source.get_text_runs(snapshot.image_path, snapshot.page_index)
+    runs = page_runs(read, snapshot)
+    lines = text_lines(runs)
+    kind, title = classify_page(lines, width, height)
+    status, legacy_scale, hits = page_scale(lines)
+    _text_status, domain_lines = read.page_text_lines(snapshot)
+    plan = deps.plan_scale(deps.scale_candidates(domain_lines))
+    scale = plan.candidate if plan.status == "resolved" else None
+    _status_code, linework, truncated = read.page_linework(snapshot)
+    line_items = [line for _segment_id, line in linework]
+    kinds = deps.classify_linework(line_items)
+    kind_counts = Counter(kinds)
+    symbol_share = kind_counts["symbol"] / max(1, len(line_items))
+    row.update(
+        text_runs=len(raw_runs),
+        segments=len(line_items),
+        curves=sum(1 for line in line_items if line.curve),
+        extraction_truncated=truncated,
+        content=_content(len(line_items), len(raw_runs)),
+        outlined_text=len(raw_runs) == 0 and symbol_share >= OUTLINED_SYMBOL_SHARE,
+        kind=kind,
+        title=title[:80],
+        sheet_number_legacy=sheet_number(lines, width, height),
+        scale_status=status,
+        scale_label="" if legacy_scale is None else legacy_scale.label,
+        scale_hits=hits,
+        plan_scale_status=plan.status,
+        plan_scale_label="" if scale is None else scale.label,
+        kinds_wall=kind_counts["wall"],
+        kinds_dashed=kind_counts["dashed"],
+        kinds_thin=kind_counts["thin"],
+        kinds_symbol=kind_counts["symbol"],
+        dash_arrays=sum(1 for line in line_items if line.has_dash),
+        widths=json.dumps(
+            Counter(width_bucket(line.width) for line in line_items), sort_keys=True
+        ),
+        heavy_threshold=round(deps.heavy_width_threshold(line_items), 3),
+    )
+    return _MeasuredPage(
+        read=read,
+        snapshot=snapshot,
+        page_list=page_list,
+        width=width,
+        height=height,
+        runs=runs,
+        line_items=line_items,
+        kind=kind,
+        scale=scale,
+        truncated=truncated,
+    )
+
+
+def _measure_plan_page(
+    row: dict, deps, page: _MeasuredPage, page_uid: str, service, seeds: list
+) -> None:
+    line_items, width, height = page.line_items, page.width, page.height
+    profile = wall_profile(line_items)
+    suggested = deps.suggested_min_width(line_items)
+    drawing_runs = drawing_text_runs(page.runs, width, height)
+    row.update(
+        profile,
+        suggested_min_width=suggested,
+        suggestion_removes_dominant=removes_dominant(
+            suggested, profile["dominant_wall_width"]
+        ),
+        drawing_text_runs=drawing_runs,
+        callouts_as_lines=drawing_runs < CALLOUT_MIN_RUNS
+        and len(line_items) >= CALLOUT_MIN_SEGMENTS,
+    )
+    scale = page.scale
+    row["scale_used"] = "default 1/8" if scale is None else scale.label
+    row["box_quadrants_truncated"] = ""
+    if page.truncated:
+        row["box_quadrants_truncated"] = sum(
+            1
+            for box in quadrants(width, height)
+            if page.read.page_linework_scoped(page.snapshot, box)[2]
+        )
+    read, snapshot = page.read, page.snapshot
+    if scale is not None and scale.ost_per_point:
+        page_list = [
+            (
+                replace(candidate, scale_factor1=scale.sf1, scale_factor2=scale.sf2)
+                if candidate.uid == page_uid
+                else candidate
+            )
+            for candidate in page.page_list
+        ]
+        read = service(page_list)
+        snapshot = read.page_snapshot(page_uid)
+    k = snapshot.ost_per_page_point
+    proposal = deps.AiTakeoffProposalService(
+        read,
+        deps.AiChangesetProposals(deps.AiChangesetStore()),
+        [],
+        deps.raster_fill_region,
+    )
+    whole = [0.0, 0.0, width, height]
+    timing, listed = _timed(
+        lambda: proposal.find_regions(
+            snapshot, whole, options=_region_options(limit=50)
+        )
+    )
+    row.update(_region_summary("list", timing, listed))
+    if listed is not None:
+        row.update(
+            list_min_width=listed["data"]["filters"]["min_width"],
+            list_min_width_source=listed["data"]["filters"]["min_width_source"],
+            list_extraction_scope=listed["data"]["extraction_scope"],
+        )
+    threshold = deps.heavy_width_threshold(line_items)
+    timing, filtered = _timed(
+        lambda: proposal.find_regions(
+            snapshot,
+            whole,
+            options=_region_options(
+                min_width=threshold, max_gap_in=MAX_GAP_IN, limit=50
+            ),
+        )
+    )
+    row.update(_region_summary("filtered", timing, filtered))
+    seed, expected = _choose_seed(row, seeds, filtered, k, width, height)
+    if seed is None:
+        row["seed_status"] = "skipped"
+        return
+    _measure_seeded(
+        row,
+        _SeedProbe(proposal, snapshot, whole, seed, k, threshold),
+        heaviest_long_width=profile["heaviest_long_width"],
+        expected=expected,
+        page_uid=page_uid,
+    )
+
+
+def _choose_seed(row: dict, seeds: list, filtered, k, width, height) -> tuple:
+    seed = None
+    expected = None
+    if seeds:
+        seed = seeds[0]["seed_pts"]
+        expected = seeds[0]["expected_sf"]
+        row["seed_source"] = "hand"
+    elif filtered is not None and seed_region(
+        filtered["data"]["regions"], k, width, height
+    ):
+        region = seed_region(filtered["data"]["regions"], k, width, height)
+        seed = _interior_point(region["polygon_ost"], k)
+        row["seed_source"] = "largest_region"
+    return seed, expected
+
+
+def _measure_seeded(
+    row: dict,
+    probe: _SeedProbe,
+    *,
+    heaviest_long_width,
+    expected,
+    page_uid: str,
+) -> None:
+    proposal, snapshot, whole, seed, k = (
+        probe.proposal,
+        probe.snapshot,
+        probe.whole,
+        probe.seed,
+        probe.k,
+    )
+    row.update(_seeded_variant("default", proposal, snapshot, whole, seed, None, k))
+    row.update(_seeded_variant("zero", proposal, snapshot, whole, seed, 0.0, k))
+    if heaviest_long_width is not None:
+        row.update(
+            _seeded_variant(
+                "heavy", proposal, snapshot, whole, seed, heaviest_long_width, k
+            )
+        )
+    timing, seeded = _timed(
+        lambda: proposal.find_regions(
+            snapshot,
+            whole,
+            options=_region_options(
+                seed_pts=seed, min_width=probe.threshold, max_gap_in=MAX_GAP_IN
+            ),
+        )
+    )
+    row.update(seed_status=timing["status"], seed_seconds=timing["seconds"])
+    if seeded is None or not seeded["data"]["regions"]:
+        return
+    region = seeded["data"]["regions"][0]
+    row.update(
+        seed_method=region["method"],
+        seed_area_sf=region["area_sf"],
+        seed_gaps=len(region["gaps"]),
+        seed_leak=region["leak_risk"],
+        seed_unlocated=region.get("unlocated_gaps_up_to_in"),
+    )
+    if expected:
+        row.update(
+            hand_expected_sf=expected,
+            hand_error_pct=round((region["area_sf"] - expected) / expected * 100.0, 3),
+        )
+    timing, proposed = _timed(
+        lambda: proposal.propose_element(
+            "slab",
+            page_uid,
+            options=_element_options(
+                region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            ),
+        )
+    )
+    row["proposal_status"] = timing["status"]
+    if proposed is not None:
+        geometry = proposed["data"]["geometry"]
+        row.update(
+            proposal_subjects=json.dumps(
+                Counter(item["subject"] for item in proposed["data"]["assumptions"]),
+                sort_keys=True,
+            ),
+            proposal_assumptions=len(proposed["data"]["assumptions"]),
+            proposal_outline_vertices=geometry["outline_vertices"][1],
+            proposal_hole_vertices=geometry["hole_vertices"][1],
+            proposal_area_change_pct=geometry["area_change_pct"],
+            proposal_holes_dropped=geometry["holes_dropped"],
+        )
 
 
 def _content(segments: int, runs: int) -> str:

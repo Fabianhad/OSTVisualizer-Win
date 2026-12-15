@@ -16,6 +16,7 @@ from ...shared.texts import (
     HWID_GENERATOR_MESSAGE_THE_SMBIOS_SYSTEM_UUID_DOES_NOT,
 )
 from ..app_paths import get_machine_app_data_dir
+from ..errors import specify_either_an_identity_path
 from ..persistence.repositories.json_machine_identity_repository import (
     JsonMachineIdentityRepository,
 )
@@ -43,9 +44,7 @@ class HWIDGenerator:
         logger: logging.Logger | None = None,
     ) -> None:
         if identity_path is not None and identity_repository is not None:
-            raise ValueError(
-                "Specify either an identity path or an identity repository, not both"
-            )
+            raise specify_either_an_identity_path()
         self._identity_path = identity_path
         self._system_uuid_reader = system_uuid_reader
         self._identity_factory = identity_factory

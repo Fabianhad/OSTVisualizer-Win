@@ -19,6 +19,7 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.presentation.components.plan_view.components import (
     input_handler as input_handler_module,
 )
@@ -44,9 +45,20 @@ from tests.integration.ai_takeoff.access_app_support import (
 ANNOTATION_TABLES = ("BidALines", "BidAnnotationPolygons")
 
 
+_ROWS_SQL = "SELECT [UID] FROM {table}"
+
+
+def _access_database_creation_failed() -> AssertionError:
+    return AssertionError("Access database creation failed")
+
+
+def _no_target(kind, uid) -> AssertionError:
+    return AssertionError(f"no {kind} target for {uid}")
+
+
 def _seed(path: Path) -> dict:
     if not access.DatabaseCreator().create_database(path, "ContextDelete"):
-        raise AssertionError("Access database creation failed")
+        raise _access_database_creation_failed()
     connections = access.MdbConnectionManager()
     try:
         writer = access.MdbWriter(connections)
@@ -132,7 +144,7 @@ def _rows(path: Path) -> dict:
         cursor.execute("SELECT [UID] FROM [BidTakeoffs]")
         rows = {"takeoffs": sorted(str(row[0]) for row in cursor.fetchall())}
         for table in ANNOTATION_TABLES:
-            cursor.execute(f"SELECT [UID] FROM [{table}]")
+            cursor.execute(_ROWS_SQL.format(table=bracketed(table)))
             rows[table] = sorted(str(row[0]) for row in cursor.fetchall())
         return rows
     finally:
@@ -276,7 +288,7 @@ class ContextMenuDeleteKeepsSelectionTests(unittest.TestCase):
                     and target.kind == kind
                 ):
                     return viewport
-        raise AssertionError(f"no {kind} target for {uid}")
+        raise _no_target(kind, uid)
 
     def _ctrl_a_then_menu_delete(self, plan, target):
         plan.setFocus()

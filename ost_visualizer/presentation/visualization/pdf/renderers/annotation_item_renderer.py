@@ -240,6 +240,14 @@ class AnnotationItemRenderer:
             return self._render_highlight(geom["highlight"]["points"], color)
         if anno_type == ANNOTATION_TYPE_RECT and "shape" in geom:
             return self._render_rotated_shape(anno_type, geom["shape"], color, width)
+        return self._create_bounded_and_marker_items(geom, bid_page_uid)
+
+    def _create_bounded_and_marker_items(
+        self, geom: dict, bid_page_uid: str | None
+    ) -> list[AnnotationItemResult]:
+        anno_type = geom["type"]
+        color = geom["color"]
+        width = geom["width"]
         if (
             anno_type in (ANNOTATION_TYPE_OVAL, ANNOTATION_TYPE_RECT)
             and "bounds" in geom

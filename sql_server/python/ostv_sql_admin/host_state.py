@@ -23,6 +23,33 @@ from .common import (
     write_secret,
 )
 from .console import echo
+from .errors import (
+    bootstrap_credential_is_invalid,
+    container_ownership_labels_do_not_match,
+    credential_endpoint_synchronization_and_rollback_both,
+    docker_returned_an_invalid_ownership_label,
+    host_command_failed_without_changing,
+    invalid_or_duplicate_wireguard_peer_address,
+    invalid_wireguard_key_file,
+    invalid_wireguard_peer_address,
+    invalid_wireguard_peer_name,
+    invalid_wireguard_peer_record,
+    invalid_wireguard_public_key,
+    ostv_sa_password_is_missing,
+    peer_or_an_undelivered_client_configuration,
+    protected_bootstrap_credential_disagrees,
+    protected_credential_does_not_match,
+    public_sql_certificate_name,
+    public_sql_certificate_name_2,
+    wireguard_peer_address_is_already_authorized,
+    wireguard_peer_address_is_invalid,
+    wireguard_peer_address_is_not_usable,
+    wireguard_peer_filename_does_not_match,
+    wireguard_peer_name_is_invalid,
+    wireguard_server_public_key,
+    wireguard_server_public_key_2,
+    wireguard_server_public_key_permissions,
+)
 
 SAFE_PEER_NAME = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,62}\Z", re.ASCII)
 WIREGUARD_KEY = re.compile(r"\A[A-Za-z0-9+/]{43}=\Z", re.ASCII)
@@ -35,11 +62,9 @@ def verify_public_dns() -> dict[str, object]:
     try:
         addresses = {item[4][0] for item in socket.getaddrinfo(name, None)}
     except socket.gaierror as exc:
-        raise RuntimeError("The public SQL certificate name does not resolve.") from exc
+        raise public_sql_certificate_name_2() from exc
     if addresses != {expected}:
-        raise RuntimeError(
-            "The public SQL certificate name does not resolve exclusively to the configured bind address."
-        )
+        raise public_sql_certificate_name()
     return {"status": "public-dns-valid", "address": expected}
 
 
@@ -67,9 +92,7 @@ def sync_credential_endpoint() -> dict[str, object]:
             or secret.encrypt is not True
             or secret.trust_server_certificate is not False
         ):
-            raise RuntimeError(
-                f"The protected {role} credential does not match this deployment."
-            )
+            raise protected_credential_does_not_match(role)
     replacements = {
         role: replace(
             secret,
@@ -92,9 +115,8 @@ def sync_credential_endpoint() -> dict[str, object]:
             except Exception as rollback_error:
                 rollback_errors.append(rollback_error)
         if rollback_errors:
-            raise ExceptionGroup(
-                "Credential endpoint synchronization and rollback both failed.",
-                (update_error, *rollback_errors),
+            raise credential_endpoint_synchronization_and_rollback_both(
+                (update_error, *rollback_errors)
             ) from update_error
         raise
     return {
@@ -112,7 +134,7 @@ def sync_bootstrap_password() -> dict[str, object]:
     bootstrap = read_secret(bootstrap_path)
     admin = read_secret(admin_path)
     if bootstrap.username != "sa" or bootstrap.database != "master":
-        raise RuntimeError("The bootstrap credential is invalid.")
+        raise bootstrap_credential_is_invalid()
     require_marker(bootstrap.ownership_marker, admin.ownership_marker, "credential")
     lines = env_path.read_text(encoding="utf-8").splitlines()
     result: list[str] = []
@@ -124,16 +146,12 @@ def sync_bootstrap_password() -> dict[str, object]:
                 "<GENERATED_BY_SETUP>",
                 bootstrap.password,
             }:
-                raise RuntimeError(
-                    "The protected bootstrap credential disagrees with the private configuration."
-                )
+                raise protected_bootstrap_credential_disagrees()
             result.append("OSTV_SA_PASSWORD=" + bootstrap.password)
             continue
         result.append(line)
     if not found:
-        raise RuntimeError(
-            "OSTV_SA_PASSWORD is missing from the private configuration."
-        )
+        raise ostv_sa_password_is_missing()
     atomic_write_private(env_path, "\n".join(result) + "\n")
     return {"status": "bootstrap-synchronized", "secret_printed": False}
 
@@ -146,7 +164,7 @@ def reset_sa_password() -> dict[str, object]:
     )
     admin = read_secret(PRIVATE_STATE_ROOT / "secrets" / "container" / "admin.json")
     if bootstrap.username != "sa" or bootstrap.database != "master":
-        raise RuntimeError("The bootstrap credential is invalid.")
+        raise bootstrap_credential_is_invalid()
     require_marker(bootstrap.ownership_marker, admin.ownership_marker, "credential")
     environment = os.environ.copy()
     environment["MSSQL_SA_PASSWORD"] = bootstrap.password
@@ -184,17 +202,13 @@ def require_container_identity(
     try:
         labels = json.loads(output)
     except json.JSONDecodeError as exc:
-        raise RuntimeError(
-            "Docker returned an invalid ownership label inventory."
-        ) from exc
+        raise docker_returned_an_invalid_ownership_label() from exc
     if not isinstance(labels, dict) or (
         labels.get("com.ostvisualizer.deployment-id")
         != deployment["OSTV_DEPLOYMENT_ID"]
         or labels.get("com.ostvisualizer.component") != "sqlserver"
     ):
-        raise RuntimeError(
-            "Container ownership labels do not match private deployment state."
-        )
+        raise container_ownership_labels_do_not_match()
     return {"status": "container-identity-valid"}
 
 
@@ -244,7 +258,7 @@ def create_wireguard_peer(
     public_key_path: Path,
 ) -> dict[str, object]:
     if not SAFE_PEER_NAME.fullmatch(name):
-        raise RuntimeError("The WireGuard peer name is invalid.")
+        raise wireguard_peer_name_is_invalid()
     values = load_environment()
     network = ipaddress.ip_interface(
         f"{values['OSTV_WG_SERVER_ADDRESS']}/{values['OSTV_WG_PREFIX_LENGTH']}"
@@ -252,15 +266,13 @@ def create_wireguard_peer(
     try:
         peer = ipaddress.ip_address(peer_ip)
     except ValueError as exc:
-        raise RuntimeError("The WireGuard peer address is invalid.") from exc
+        raise wireguard_peer_address_is_invalid() from exc
     if peer not in network.network or peer in {
         network.ip,
         network.network.network_address,
         network.network.broadcast_address,
     }:
-        raise RuntimeError(
-            "The WireGuard peer address is not usable in the private subnet."
-        )
+        raise wireguard_peer_address_is_not_usable()
     require_private_file(private_key_path, label="temporary WireGuard private key")
     require_private_file(public_key_path, label="temporary WireGuard public key")
     private_key = _read_wireguard_key(private_key_path)
@@ -275,14 +287,12 @@ def create_wireguard_peer(
     record_path = peers_directory / f"{name}.json"
     config_path = PRIVATE_STATE_ROOT / "temporary" / f"wireguard-{name}.conf"
     if record_path.exists() or config_path.exists():
-        raise RuntimeError(
-            "The peer or an undelivered client configuration already exists."
-        )
+        raise peer_or_an_undelivered_client_configuration()
     used_addresses: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
     for path in sorted(peers_directory.glob("*.json")):
         _read_wireguard_peer_record(path, network, used_addresses)
     if peer in used_addresses:
-        raise RuntimeError("The WireGuard peer address is already authorized.")
+        raise wireguard_peer_address_is_already_authorized()
     record = {"name": name, "public_key": public_key, "allowed_ip": str(peer)}
     endpoint = values["OSTV_PUBLIC_ENDPOINT"]
     if ":" in endpoint:
@@ -331,27 +341,25 @@ def _read_wireguard_peer_record(
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise RuntimeError(f"Invalid WireGuard peer record: {path.name}") from exc
+        raise invalid_wireguard_peer_record(path.name) from exc
     if not isinstance(payload, dict) or set(payload) != {
         "name",
         "public_key",
         "allowed_ip",
     }:
-        raise RuntimeError(f"Invalid WireGuard peer record: {path.name}")
+        raise invalid_wireguard_peer_record(path.name)
     name = payload["name"]
     public_key = payload["public_key"]
     if not isinstance(name, str) or not SAFE_PEER_NAME.fullmatch(name):
-        raise RuntimeError(f"Invalid WireGuard peer name: {path.name}")
+        raise invalid_wireguard_peer_name(path.name)
     if path.name != f"{name}.json":
-        raise RuntimeError(
-            f"WireGuard peer filename does not match its name: {path.name}"
-        )
+        raise wireguard_peer_filename_does_not_match(path.name)
     if not isinstance(public_key, str) or not WIREGUARD_KEY.fullmatch(public_key):
-        raise RuntimeError(f"Invalid WireGuard public key: {path.name}")
+        raise invalid_wireguard_public_key(path.name)
     try:
         allowed = ipaddress.ip_address(payload["allowed_ip"])
     except ValueError as exc:
-        raise RuntimeError(f"Invalid WireGuard peer address: {path.name}") from exc
+        raise invalid_wireguard_peer_address(path.name) from exc
     if (
         allowed not in network.network
         or allowed == network.ip
@@ -359,7 +367,7 @@ def _read_wireguard_peer_record(
         or allowed
         in {network.network.network_address, network.network.broadcast_address}
     ):
-        raise RuntimeError(f"Invalid or duplicate WireGuard peer address: {path.name}")
+        raise invalid_or_duplicate_wireguard_peer_address(path.name)
     used_addresses.add(allowed)
     return name, public_key, allowed
 
@@ -367,23 +375,21 @@ def _read_wireguard_peer_record(
 def _read_wireguard_key(path: Path) -> str:
     value = path.read_text(encoding="ascii").strip()
     if not WIREGUARD_KEY.fullmatch(value):
-        raise RuntimeError(f"Invalid WireGuard key file: {path.name}")
+        raise invalid_wireguard_key_file(path.name)
     return value
 
 
 def _read_public_wireguard_key(path: Path) -> str:
     if path.is_symlink():
-        raise RuntimeError(
-            "The WireGuard server public key must not be a symbolic link."
-        )
+        raise wireguard_server_public_key()
     metadata = path.stat()
     if not stat.S_ISREG(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) not in {
         0o600,
         0o644,
     }:
-        raise RuntimeError("The WireGuard server public key permissions are invalid.")
+        raise wireguard_server_public_key_permissions()
     if metadata.st_uid != 0:
-        raise RuntimeError("The WireGuard server public key must be owned by root.")
+        raise wireguard_server_public_key_2()
     return _read_wireguard_key(path)
 
 
@@ -402,9 +408,7 @@ def _run_command(
     )
     if result.returncode != 0:
         detail = redact_text(result.stderr.strip(), secrets)
-        raise RuntimeError(
-            f"Host command failed without changing the requested target: {detail}"
-        )
+        raise host_command_failed_without_changing(detail)
     return result.stdout.strip()
 
 

@@ -2,7 +2,6 @@ import logging
 import os
 import sqlite3
 import unittest
-import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 from unittest import mock
 from xml.etree.ElementTree import ParseError
@@ -18,6 +17,7 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
     MalformedBidOwnedUidError,
     MissingBidOwnedUidError,
 )
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.components import page_operations
 from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
     parse_overlay_rect_storage,
@@ -27,6 +27,9 @@ from ost_visualizer.infrastructure.mdb.components.serialization import (
     encode_position,
     parse_position_storage,
     serialize_position_for_table,
+)
+from ost_visualizer.infrastructure.mdb.xml_documents import (
+    parse_xml_text,
 )
 from ost_visualizer.shared.texts import (
     MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
@@ -59,6 +62,32 @@ from tests.presentation.dialogs.cover_sheet.path_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+_OPS_SQL = "CREATE TABLE Bids (UID INTEGER); INSERT INTO Bids VALUES (1);{script}"
+_CREATE_SQL = (
+    "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, ScaleFactor1 REAL, "
+    "ScaleFactor2 REAL, OverlayRect TEXT, OverlayOffsetX REAL, "
+    "OverlayOffsetY REAL);INSERT INTO BidPages VALUES (20, 1, 0.125, 12.0, "
+    "'{serialize_overlay_rect_storage}', 0.5, 0.5);"
+)
+_PAGE_ROW_SQL = (
+    "INSERT INTO BidPages VALUES ({uid}, {bid_uid}, '{name}', 42.0, 30.0, "
+    "0.125, 12.0, 'plan.pdf', '', '', 0.0, 0.0, 0.0, 0, 0.0, 0, 1.0, 5.0, "
+    "6.0, 0, 0, 0, 0, 0)"
+)
+_PAGES_SQL = "SELECT {columns} FROM BidPages ORDER BY UID"
+_DATABASE_INSERT_SQL = "INSERT INTO BidPages VALUES (20, 1, 0.125, 12.0{fragment}"
+_DATABASE_INSERT_2_SQL = "INSERT INTO BidPages VALUES (21, 1, 0.125, 12.0{fragment}"
+_DATABASE_INSERT_3_SQL = "INSERT INTO {table} VALUES (3, 20, NULL)"
+_DATABASE_INSERT_4_SQL = "INSERT INTO {table} VALUES (4, 20, 'not-numeric')"
+_DATABASE_INSERT_5_SQL = "INSERT INTO {table} VALUES (1, 20, '{position}')"
+_DATABASE_INSERT_6_SQL = "INSERT INTO {table} VALUES (2, 21, '{position}')"
+_DATABASE_INSERT_7_SQL = "INSERT INTO BidLegends VALUES (1, 20, {fragment})"
+_DATABASE_INSERT_8_SQL = "INSERT INTO BidLegends VALUES (4, 20, '{legend_xml}')"
+_DATABASE_INSERT_9_SQL = "INSERT INTO BidLegends VALUES (2, 21, '{legend_xml}')"
+_POSITIONS_SQL = "SELECT UID, BidPageUID, Position FROM {table} ORDER BY UID"
+_SELECT_SQL = "SELECT Position FROM {table} WHERE UID=4"
 
 
 class PageOperationsPersistenceTests(unittest.TestCase):
@@ -527,9 +556,7 @@ class PageOperationsGuardTests(unittest.TestCase):
     def ops(self, script):
         connection = sqlite3.connect(":memory:")
         self.addCleanup(connection.close)
-        connection.executescript(
-            "CREATE TABLE Bids (UID INTEGER); INSERT INTO Bids VALUES (1);" + script
-        )
+        connection.executescript(_OPS_SQL.format(script=script))
         return self.StrictOps(connection), connection
 
     def failure_of(self, call):
@@ -640,12 +667,11 @@ class PageOperationsGuardTests(unittest.TestCase):
     def test_overlay_rectangles_of_any_positive_size_follow_a_scale_change(self):
 
         ops, connection = self.ops(
-            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, ScaleFactor1 REAL,"
-            " ScaleFactor2 REAL, OverlayRect TEXT, OverlayOffsetX REAL,"
-            " OverlayOffsetY REAL);"
-            "INSERT INTO BidPages VALUES (20, 1, 0.125, 12.0, '"
-            + serialize_overlay_rect_storage((0.5, 0.5, 0.5, 0.5))
-            + "', 0.5, 0.5);"
+            _CREATE_SQL.format(
+                serialize_overlay_rect_storage=serialize_overlay_rect_storage(
+                    (0.5, 0.5, 0.5, 0.5)
+                )
+            )
         )
         self.assertIs(ops.save_page_scale("t.mdb", "20", 0.25, 12.0), True)
         rect, x, y = connection.execute(
@@ -1033,7 +1059,7 @@ class PageScalePositionSerializationTests(unittest.TestCase):
         scaled, uid = cursor.updates[0]
         self.assertIsInstance(scaled, bytes)
         self.assertEqual(uid, 11641)
-        before, after = ET.fromstring(payload), ET.fromstring(scaled)
+        before, after = parse_xml_text(payload), parse_xml_text(scaled)
         self.assertEqual(
             [element.tag for element in after.iter()],
             [element.tag for element in before.iter()],
@@ -1237,11 +1263,7 @@ _PAGE_COLUMNS = (
 
 
 def _page_row(uid, bid_uid, name):
-    return (
-        "INSERT INTO BidPages VALUES "
-        f"({uid}, {bid_uid}, '{name}', 42.0, 30.0, 0.125, 12.0, 'plan.pdf', '', '', "
-        "0.0, 0.0, 0.0, 0, 0.0, 0, 1.0, 5.0, 6.0, 0, 0, 0, 0, 0)"
-    )
+    return _PAGE_ROW_SQL.format(uid=uid, bid_uid=bid_uid, name=name)
 
 
 class PageOperationsRealContractTests(unittest.TestCase):
@@ -1270,7 +1292,7 @@ class PageOperationsRealContractTests(unittest.TestCase):
 
     @staticmethod
     def pages(conn, columns="*"):
-        return conn.execute(f"SELECT {columns} FROM BidPages ORDER BY UID").fetchall()
+        return conn.execute(_PAGES_SQL.format(columns=columns)).fetchall()
 
     def test_page_name_is_saved_for_the_requested_page_only(self):
         conn = self.database()
@@ -1844,10 +1866,12 @@ class PageScaleChangeContentTests(unittest.TestCase):
                 if overlay_columns
                 else ")"
             ),
-            "INSERT INTO BidPages VALUES (20, 1, 0.125, 12.0"
-            + (", '10,20,30,40', 10.0, 20.0)" if overlay_columns else ")"),
-            "INSERT INTO BidPages VALUES (21, 1, 0.125, 12.0"
-            + (", '', 0.0, 0.0)" if overlay_columns else ")"),
+            _DATABASE_INSERT_SQL.format(
+                fragment=", '10,20,30,40', 10.0, 20.0)" if overlay_columns else ")"
+            ),
+            _DATABASE_INSERT_2_SQL.format(
+                fragment=", '', 0.0, 0.0)" if overlay_columns else ")"
+            ),
         ]
         for table in _SCALED_TABLES:
             position = "5;6;7;8;0.5" if table == "BidTexts" else "10;20;30;40"
@@ -1855,22 +1879,26 @@ class PageScaleChangeContentTests(unittest.TestCase):
                 f"CREATE TABLE [{table}] (UID INTEGER, BidPageUID INTEGER, Position BLOB)"
             )
             # Unusable rows come first so that skipping them must not end the table.
-            ddl.append(f"INSERT INTO [{table}] VALUES (3, 20, NULL)")
-            ddl.append(f"INSERT INTO [{table}] VALUES (4, 20, 'not-numeric')")
-            ddl.append(f"INSERT INTO [{table}] VALUES (1, 20, '{position}')")
-            ddl.append(f"INSERT INTO [{table}] VALUES (2, 21, '{position}')")
+            ddl.append(_DATABASE_INSERT_3_SQL.format(table=bracketed(table)))
+            ddl.append(_DATABASE_INSERT_4_SQL.format(table=bracketed(table)))
+            ddl.append(
+                _DATABASE_INSERT_5_SQL.format(table=bracketed(table), position=position)
+            )
+            ddl.append(
+                _DATABASE_INSERT_6_SQL.format(table=bracketed(table), position=position)
+            )
         ddl.append("INSERT INTO BidTexts VALUES (5, 20, '1;2;3;4;0.5;9;10')")
         ddl.append(
             "CREATE TABLE BidLegends (UID INTEGER, BidPageUID INTEGER, Position BLOB)"
         )
         ddl.append("INSERT INTO BidLegends VALUES (3, 20, NULL)")
         ddl.append(
-            "INSERT INTO BidLegends VALUES (1, 20, "
-            + ("X'3C4C6567656E6473'" if broken_legend else f"'{_LEGEND_XML}'")
-            + ")"
+            _DATABASE_INSERT_7_SQL.format(
+                fragment="X'3C4C6567656E6473'" if broken_legend else f"'{_LEGEND_XML}'"
+            )
         )
-        ddl.append(f"INSERT INTO BidLegends VALUES (4, 20, '{_LEGEND_XML}')")
-        ddl.append(f"INSERT INTO BidLegends VALUES (2, 21, '{_LEGEND_XML}')")
+        ddl.append(_DATABASE_INSERT_8_SQL.format(legend_xml=_LEGEND_XML))
+        ddl.append(_DATABASE_INSERT_9_SQL.format(legend_xml=_LEGEND_XML))
         # Tables that must be skipped: each lacks exactly one required column.
         ddl.append("CREATE TABLE BidHotLinks (UID INTEGER, Position BLOB)")
         ddl.append("INSERT INTO BidHotLinks VALUES (1, '1;2;3;4')")
@@ -1899,7 +1927,7 @@ class PageScaleChangeContentTests(unittest.TestCase):
         return [
             (uid, page, parse_position_storage(position))
             for uid, page, position in conn.execute(
-                f"SELECT UID, BidPageUID, Position FROM [{table}] ORDER BY UID"
+                _POSITIONS_SQL.format(table=bracketed(table))
             )
         ]
 
@@ -1938,9 +1966,7 @@ class PageScaleChangeContentTests(unittest.TestCase):
                     rows.append((5, 20, [2.0, 4.0, 6.0, 8.0, 0.5, 9.0, 10.0]))
                 self.assertEqual(self.positions(conn, table), rows)
                 self.assertEqual(
-                    conn.execute(
-                        f"SELECT Position FROM [{table}] WHERE UID=4"
-                    ).fetchone(),
+                    conn.execute(_SELECT_SQL.format(table=bracketed(table))).fetchone(),
                     ("not-numeric",),
                 )
         self.assertEqual(

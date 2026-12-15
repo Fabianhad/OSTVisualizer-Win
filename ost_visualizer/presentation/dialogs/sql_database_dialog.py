@@ -31,6 +31,7 @@ from ..config import (
     RELAXED_SPACING,
     SQL_DATABASE_PROPERTIES_DIALOG_WIDTH,
 )
+from ..errors import open_mode_requires_authenticated_sql_connection
 from ..texts import (
     PROGRESS_DIALOG_LABEL_DATABASE_SETUP,
     SQL_DATABASE_DIALOG_LABEL_DATABASE,
@@ -93,7 +94,7 @@ class SqlDatabasePropertiesDialog(SqlConnectionFormMixin, QtWidgets.QDialog):
     ) -> None:
         super().__init__(parent)
         if mode == SqlDatabasePropertiesMode.OPEN and connection is None:
-            raise ValueError("Open mode requires authenticated SQL connection details")
+            raise open_mode_requires_authenticated_sql_connection()
         self._mode = mode
         self._icon_provider = icon_provider
         self._creation_in_progress = False

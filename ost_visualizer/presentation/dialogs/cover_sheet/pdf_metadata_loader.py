@@ -7,6 +7,11 @@ from typing import TYPE_CHECKING, Protocol
 
 from PySide6 import QtCore
 
+from ...errors import (
+    pdf_changed_while_reading_page_metadata,
+    pdf_metadata_loader_is_closed,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -119,7 +124,7 @@ class PdfMetadataLoader(QtCore.QObject):
 
     def load(self, path: str, path_identity: str) -> PdfMetadataSnapshot:
         if self._closed:
-            raise RuntimeError("PDF metadata loader is closed")
+            raise pdf_metadata_loader_is_closed()
         if self._provider is None:
             return ()
         signature = self.file_signature(path)
@@ -127,7 +132,7 @@ class PdfMetadataLoader(QtCore.QObject):
         if result.error is not None:
             raise result.error
         if result.signature != signature:
-            raise OSError(f"PDF changed while reading page metadata: {path}")
+            raise pdf_changed_while_reading_page_metadata(path)
         return PdfMetadataSnapshot(signature, result.page_sizes)
 
     def request(self, request: PdfMetadataRequest) -> bool:

@@ -6,6 +6,10 @@ from ost_visualizer.application.services.project_write_service import (
 )
 
 
+def _same_project_paste_should_not_move() -> AssertionError:
+    return AssertionError("same-project paste should not move copied bids")
+
+
 class _ConditionStructureWriteService:
     def __init__(self):
         self.deleted_folders = []
@@ -104,7 +108,7 @@ class _PartialPasteWriteService:
         orig_project_uid=None,
         publish_database_refreshed_after_write=True,
     ):
-        raise AssertionError("same-project paste should not move copied bids")
+        raise _same_project_paste_should_not_move()
 
     def reload_database(self, file_path):
         self.reloads.append(file_path)

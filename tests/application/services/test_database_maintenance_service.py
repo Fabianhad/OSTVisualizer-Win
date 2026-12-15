@@ -34,6 +34,18 @@ UNEXPECTED_MAINTENANCE = (
 )
 
 
+def _probe_failed() -> OSError:
+    return OSError("probe failed")
+
+
+def _unload_exploded() -> RuntimeError:
+    return RuntimeError("unload exploded")
+
+
+def _release_failed() -> PermissionError:
+    return PermissionError("release failed")
+
+
 class _Prepared:
     def __init__(self, trace):
         self.trace = trace
@@ -483,7 +495,7 @@ class MaintenanceBoundaryTests(_MaintenanceCase):
                     locator, identity, *, original_release=original_release
                 ):
                     original_release(locator, identity)
-                    raise PermissionError("release failed")
+                    raise _release_failed()
 
                 self.backend.release_target = failing_release
                 with self.assertRaises(PermissionError):
@@ -522,7 +534,7 @@ class MaintenanceBoundaryTests(_MaintenanceCase):
         target, staged = self._prepare()
 
         def failing_probe(_locator, _identity):
-            raise OSError("probe failed")
+            raise _probe_failed()
 
         self.backend.is_target_current = failing_probe
         self.trace.clear()
@@ -542,7 +554,7 @@ class MaintenanceBoundaryTests(_MaintenanceCase):
         self.files.reload_error = OSError("read failed")
 
         def exploding_unload(_locator):
-            raise RuntimeError("unload exploded")
+            raise _unload_exploded()
 
         with self.assertRaisesRegex(RuntimeError, "unload exploded"):
             self.service.finish(target, staged, exploding_unload)

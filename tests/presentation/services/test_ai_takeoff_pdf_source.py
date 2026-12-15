@@ -34,6 +34,10 @@ OFFSET_BOXES = {
 }
 
 
+def _no_geometry() -> OSError:
+    return OSError("no geometry")
+
+
 class _RecordingRenderer:
     def __init__(self, calls, open_result=None, open_error=None):
         self._calls = calls
@@ -562,7 +566,7 @@ class VisibleOriginFallbackTests(unittest.TestCase):
             self.addCleanup(cache.clear)
 
             def broken_reader():
-                raise OSError("no geometry")
+                raise _no_geometry()
 
             shifted = PageCachePdfSource(cache).get_path_segments(str(pdf), 0).segments
             self.assertEqual((shifted[0].x1, shifted[0].y1), (295.0, 295.0))

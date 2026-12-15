@@ -18,6 +18,7 @@ from ost_visualizer.infrastructure.database.settings_cardinality import (
     BidNumberAllocationUnavailableError,
     GlobalSettingsCardinalityError,
 )
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.components import (
     import_operations as import_operations_module,
 )
@@ -33,6 +34,17 @@ from tests.helpers.mdb.import_export_support import (
     _SqliteMdbWriter as _import_export_support__SqliteMdbWriter,
     _SqliteSchema as _import_export_support__SqliteSchema,
 )
+
+_SELECT_SQL = "SELECT [UID] FROM {table} ORDER BY [UID]"
+_SELECT_2_SQL = "SELECT {column} FROM {table}"
+_SELECT_3_SQL = "SELECT COUNT(*) FROM {table}"
+_INSERT_SQL = "INSERT INTO {table} VALUES (777)"
+_INSERT_2_SQL = "INSERT INTO {table} (UID, {column}) VALUES (15, '')"
+_SELECT_4_SQL = "SELECT UID FROM {table} ORDER BY UID"
+
+
+def _transform_exploded() -> ValueError:
+    return ValueError("transform exploded")
 
 
 class ImportOperationsRelationshipTests(unittest.TestCase):
@@ -444,7 +456,7 @@ class ImportOperationsRelationshipTests(unittest.TestCase):
                 self.assertEqual(result, expected)
                 self.assertEqual(
                     connection.execute(
-                        f"SELECT [UID] FROM [{table}] ORDER BY [UID]"
+                        _SELECT_SQL.format(table=bracketed(table))
                     ).fetchall(),
                     [(1,), (3,)],
                 )
@@ -884,7 +896,9 @@ class ImportOperationsRelationshipTests(unittest.TestCase):
         ):
             with self.subTest(table=table):
                 self.assertEqual(
-                    connection.execute(f"SELECT {column} FROM {table}").fetchall(),
+                    connection.execute(
+                        _SELECT_2_SQL.format(column=column, table=table)
+                    ).fetchall(),
                     expected,
                 )
 
@@ -1021,7 +1035,7 @@ class ImportOperationsFailureAndRollbackTests(unittest.TestCase):
         for table in ("Bids", "BidAreas", "BidPages", "CdnTypes", "JobStatuses"):
             with self.subTest(table=table):
                 self.assertEqual(
-                    connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],
+                    connection.execute(_SELECT_3_SQL.format(table=table)).fetchone()[0],
                     0,
                 )
         self.assertEqual(
@@ -1088,7 +1102,7 @@ class ImportOperationsFailureAndRollbackTests(unittest.TestCase):
             )
 
         def exploding_transform(*_arguments):
-            raise ValueError("transform exploded")
+            raise _transform_exploded()
 
         good_bid = RawBidData(bid_row={"UID": "5", "JobName": "Imported"})
         cases = (
@@ -1562,7 +1576,8 @@ class ImportOperationsMasterDataContractTests(unittest.TestCase):
                     )
                 self.assertEqual(str(caught.exception), _ambiguity(label, uids))
                 self.assertEqual(
-                    connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0
+                    connection.execute(_SELECT_3_SQL.format(table=table)).fetchone()[0],
+                    0,
                 )
 
     def test_nameless_condition_types_and_job_statuses_are_one_identity(self):
@@ -2071,7 +2086,7 @@ class ImportOperationsEmployeeReferenceWiringTests(unittest.TestCase):
         for table, expected_rows in (("PayClasses", 2), ("AccessLevels", 2)):
             with self.subTest(table=table):
                 self.assertEqual(
-                    connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],
+                    connection.execute(_SELECT_3_SQL.format(table=table)).fetchone()[0],
                     expected_rows,
                 )
 
@@ -2550,7 +2565,7 @@ class ImportOperationsStoredValueContractTests(unittest.TestCase):
             with self.subTest(table=table):
                 connection = sqlite3.connect(":memory:")
                 connection.execute(f"CREATE TABLE [{table}] (UID INTEGER)")
-                connection.execute(f"INSERT INTO [{table}] VALUES (777)")
+                connection.execute(_INSERT_SQL.format(table=bracketed(table)))
                 writer = _import_export_support__SqliteMdbWriter(connection)
                 self.assertEqual(
                     writer._get_max_uid(
@@ -2663,7 +2678,8 @@ class ImportOperationsStoredValueContractTests(unittest.TestCase):
                 self.assertEqual(result["2"], "40")
                 self.assertNotEqual(result["1"], "40")
                 self.assertEqual(
-                    connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 2
+                    connection.execute(_SELECT_3_SQL.format(table=table)).fetchone()[0],
+                    2,
                 )
 
     def test_a_nameless_incoming_job_status_reuses_a_nameless_existing_one(self):
@@ -3012,9 +3028,7 @@ class ImportOperationsMasterIdentityEdgeTests(unittest.TestCase):
         ):
             with self.subTest(table=table):
                 connection, writer = self._writer(*setup)
-                connection.execute(
-                    f"INSERT INTO {table} (UID, {column}) VALUES (15, '')"
-                )
+                connection.execute(_INSERT_2_SQL.format(table=table, column=column))
                 raw_data = RawBidData(
                     bid_row={"UID": "1"},
                     global_tables={table: [{"UID": "90", column: ""}]},
@@ -3028,9 +3042,7 @@ class ImportOperationsMasterIdentityEdgeTests(unittest.TestCase):
                     {"90": "16"},
                 )
                 self.assertEqual(
-                    connection.execute(
-                        f"SELECT UID FROM {table} ORDER BY UID"
-                    ).fetchall(),
+                    connection.execute(_SELECT_4_SQL.format(table=table)).fetchall(),
                     [(15,), (16,)],
                 )
 

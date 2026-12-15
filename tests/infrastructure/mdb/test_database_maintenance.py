@@ -49,6 +49,73 @@ _REWRITTEN_READ = 2
 _EXPECTED_ROW_UID = 7
 
 
+_EXERCISE_REAL_DAO_SQL = "INSERT INTO Plain VALUES ({uid})"
+
+
+def _restore_swap_refused() -> OSError:
+    return OSError("restore swap refused")
+
+
+def _restore_swap_stopped_half_way() -> OSError:
+    return OSError("restore swap stopped half way")
+
+
+def _swap_stopped_after_taking_the_backup() -> OSError:
+    return OSError("swap stopped after taking the backup")
+
+
+def _swap_stopped_after_moving_the_source() -> OSError:
+    return OSError("swap stopped after moving the source")
+
+
+def _swap_refused() -> OSError:
+    return OSError("swap refused")
+
+
+def _no_system_table_was_listed(raw_names) -> AssertionError:
+    return AssertionError(f"no system table was listed: {raw_names}")
+
+
+def _table_counts_2(counts, expected) -> AssertionError:
+    return AssertionError(f"table counts {counts} != {expected}")
+
+
+def _unexpected_result(result) -> AssertionError:
+    return AssertionError(f"unexpected result {result}")
+
+
+def _database_file_was_not_replaced() -> AssertionError:
+    return AssertionError("the database file was not replaced")
+
+
+def _counts_after_compact(after, expected) -> AssertionError:
+    return AssertionError(f"counts after compact {after} != {expected}")
+
+
+def _maintenance_left_files_behind() -> AssertionError:
+    return AssertionError("maintenance left files behind")
+
+
+def _com_was_torn_down(probe) -> AssertionError:
+    return AssertionError(f"COM was torn down on this thread: {probe}")
+
+
+def _unexpected_row(value) -> AssertionError:
+    return AssertionError(f"unexpected row {value}")
+
+
+def _replacement_failure() -> OSError:
+    return OSError("replacement failure")
+
+
+def _recovery_blocked() -> OSError:
+    return OSError("recovery blocked")
+
+
+def _build_failed() -> RuntimeError:
+    return RuntimeError("build failed")
+
+
 class AccessMaintenanceOwnershipTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -118,13 +185,13 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                     if failure in ("partial_replace", "restore"):
                         real_rename(src, backup)
                     if failure != "none":
-                        raise OSError("replacement failure")
+                        raise _replacement_failure()
                     real_rename(src, backup)
                     real_rename(dst, src)
 
                 def rename(src, dst, *, failure=failure, real_rename=real_rename):
                     if failure == "restore":
-                        raise OSError("recovery blocked")
+                        raise _recovery_blocked()
                     real_rename(src, dst)
 
                 with (
@@ -423,7 +490,7 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                 def build(_prepared, fails=fails, *, events=events):
                     events.append("build")
                     if fails:
-                        raise RuntimeError("build failed")
+                        raise _build_failed()
 
                 target = backend.capture_target(str(source))
                 self.assertEqual(len(manager._maintenance_paths), 1)
@@ -873,7 +940,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
                 self.source.write_bytes(b"written during the swap")
                 _plain_replace(src, dst, backup)
                 return
-            raise OSError("restore swap refused")
+            raise _restore_swap_refused()
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
@@ -904,7 +971,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
                 _plain_replace(src, dst, backup)
                 return
             os.rename(src, Path(backup).parent / "rejected.compact")
-            raise OSError("restore swap stopped half way")
+            raise _restore_swap_stopped_half_way()
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
@@ -920,7 +987,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
     def test_a_partial_swap_with_both_files_present_keeps_the_backup_folder(self):
         def replace(src, _dst, backup):
             shutil.copy(src, backup)
-            raise OSError("swap stopped after taking the backup")
+            raise _swap_stopped_after_taking_the_backup()
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
@@ -937,7 +1004,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
     ):
         def replace(src, _dst, backup):
             os.rename(src, backup)
-            raise OSError("swap stopped after moving the source")
+            raise _swap_stopped_after_moving_the_source()
 
         prepared = self.stage(replace)
         with self.assertRaisesRegex(OSError, "swap stopped"):
@@ -951,7 +1018,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
 
         def replace(src, _dst, backup):
             real_rename(src, backup)
-            raise OSError("swap stopped after moving the source")
+            raise _swap_stopped_after_moving_the_source()
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
@@ -974,7 +1041,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
         self,
     ):
         def replace(_src, _dst, _backup):
-            raise OSError("swap refused")
+            raise _swap_refused()
 
         prepared = self.stage(replace)
         with self.assertRaisesRegex(OSError, "swap refused"):
@@ -1323,17 +1390,17 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
             )
             database.Execute("CREATE TABLE Plain (UID INTEGER)")
             for uid in (1, 2, 3):
-                database.Execute(f"INSERT INTO Plain VALUES ({uid})")
+                database.Execute(_EXERCISE_REAL_DAO_SQL.format(uid=uid))
             database.Execute("CREATE TABLE [Spaced Name] (UID INTEGER)")
             database.Execute("CREATE TABLE Empty (UID INTEGER)")
             raw_names = [table.Name for table in database.TableDefs]
             database.Close()
             if not any(name.startswith("MSys") for name in raw_names):
-                raise AssertionError(f"no system table was listed: {raw_names}")
+                raise _no_system_table_was_listed(raw_names)
             expected = {"Plain": 3, "Spaced Name": 0, "Empty": 0}
             counts = _table_counts(engine, source)
             if counts != expected:
-                raise AssertionError(f"table counts {counts} != {expected}")
+                raise _table_counts_2(counts, expected)
             before = source.read_bytes()
             # The app compacts on a ProgressDialog worker thread; the main-thread
             # case is covered by _exercise_compact_on_the_main_thread.
@@ -1357,14 +1424,14 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
                 True,
                 "Compact/Repair completed successfully.",
             ):
-                raise AssertionError(f"unexpected result {result}")
+                raise _unexpected_result(result)
             if source.read_bytes() == before:
-                raise AssertionError("the database file was not replaced")
+                raise _database_file_was_not_replaced()
             after = _table_counts(engine, source)
             if after != expected:
-                raise AssertionError(f"counts after compact {after} != {expected}")
+                raise _counts_after_compact(after, expected)
             if [path.name for path in Path(folder).iterdir()] != ["scratch.mdb"]:
-                raise AssertionError("maintenance left files behind")
+                raise _maintenance_left_files_behind()
         pythoncom.CoUninitialize()
 
     @staticmethod
@@ -1389,14 +1456,14 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
             database.Close()
             result = MdbDatabaseMaintenance(MdbConnectionManager()).compact(str(source))
             if not result.success:
-                raise AssertionError(f"unexpected result {result}")
+                raise _unexpected_result(result)
             ole32 = ctypes.WinDLL("ole32")
             ole32.CoInitializeEx.restype = ctypes.c_long
             probe = ole32.CoInitializeEx(None, 2)
             if probe in (0, 1):
                 ole32.CoUninitialize()
             if probe != 1:
-                raise AssertionError(f"COM was torn down on this thread: {probe}")
+                raise _com_was_torn_down(probe)
             reopened = engine.OpenDatabase(str(source), True, True)
             try:
                 rows = reopened.OpenRecordset("SELECT UID FROM Plain", 4)
@@ -1405,7 +1472,7 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
             finally:
                 reopened.Close()
             if value != _EXPECTED_ROW_UID:
-                raise AssertionError(f"unexpected row {value}")
+                raise _unexpected_row(value)
         pythoncom.CoUninitialize()
 
     @skips.requires_access
@@ -1780,7 +1847,7 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
     ):
         # Characterisation of the unchanged policy for ordinary exceptions.
         def replace(_src, _dst, _backup):
-            raise OSError("swap refused")
+            raise _swap_refused()
 
         self.enterContext(patch(f"{_MODULE}._replace_file", replace))
         with (
@@ -1904,7 +1971,7 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
 
         def replace(src, _dst, backup):
             real_rename(src, backup)
-            raise OSError("swap stopped after moving the source")
+            raise _swap_stopped_after_moving_the_source()
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
@@ -2153,7 +2220,7 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
         def replace(src, dst, backup):
             calls.append(1)
             if len(calls) == 1:
-                raise OSError("swap refused")
+                raise _swap_refused()
             _plain_replace(src, dst, backup)
 
         prepared = self.stage(replace)

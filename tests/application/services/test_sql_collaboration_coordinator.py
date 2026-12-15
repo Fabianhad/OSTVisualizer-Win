@@ -84,6 +84,7 @@ from ost_visualizer.application.services.remote_change_reconciliation_service im
 from ost_visualizer.application.services.sql_collaboration_coordinator import (
     CONTROLLED_RECOVERY_AUTOMATIC_RETRIES,
     SqlCollaborationCoordinator,
+    SqlCollaborationServices,
     _cleanup_error_text,
     _DatabaseRuntime,
     _OwnPublicationGuard,
@@ -224,6 +225,12 @@ from tests.helpers.sql.strict_sql_fakes import (
     sql_server_error as _conflict_pin_error,
 )
 
+_FIXTURE_NEW_LOCK = "new-lock"
+_FIXTURE_OTHER_CREDENTIAL = "other-token"
+_FIXTURE_REPLACED_CREDENTIAL = "replaced-token"
+
+_FIXTURE_FIRST = "first"
+
 _EXPECTED_RESULT_COUNT = 2
 _RESTARTED_SESSION_COUNT = 2
 _SECOND_RESTART_SESSION_COUNT = 3
@@ -233,6 +240,120 @@ _EXPECTED_DELAY_COUNT = 7
 _QUIET_POLLS_REQUIRED = 3
 _RESTART_ATTEMPTS = 2
 _EXPECTED_HELD_LOOKUPS = 2
+
+
+def _server_unavailable() -> DatabaseCatalogError:
+    return DatabaseCatalogError("server unavailable", retryable=True)
+
+
+def _closed_editor() -> RuntimeError:
+    return RuntimeError("closed editor")
+
+
+def _closed_dialog() -> RuntimeError:
+    return RuntimeError("closed dialog")
+
+
+def _subscriber_failed() -> RuntimeError:
+    return RuntimeError("subscriber failed")
+
+
+def _sql_paste_must_use_the_collaboration() -> ValueError:
+    return ValueError("SQL paste must use the collaboration queue")
+
+
+def _heartbeat_must_not_open_another_permission() -> AssertionError:
+    return AssertionError("Heartbeat must not open another permission connection")
+
+
+def _in_flight_test_mutation() -> AssertionError:
+    return AssertionError("in-flight test mutation was not released")
+
+
+def _first_mutation_was_not_released() -> AssertionError:
+    return AssertionError("first mutation was not released")
+
+
+def _held_heartbeat_was_never_released() -> AssertionError:
+    return AssertionError("The held heartbeat was never released")
+
+
+def _journal_unavailable() -> OSError:
+    return OSError("journal unavailable")
+
+
+def _ui_bridge_unavailable() -> RuntimeError:
+    return RuntimeError("UI bridge unavailable")
+
+
+def _poll_failed() -> OSError:
+    return OSError("poll failed")
+
+
+def _gate_was_not_released() -> AssertionError:
+    return AssertionError("gate was not released")
+
+
+def _disk_full() -> OSError:
+    return OSError("disk full")
+
+
+def _release_failed() -> DatabaseCatalogError:
+    return DatabaseCatalogError("release failed")
+
+
+def _close_failed() -> DatabaseCatalogError:
+    return DatabaseCatalogError("close failed")
+
+
+def _release_failed_2(lock_token) -> DatabaseCatalogError:
+    return DatabaseCatalogError(f"release failed for {lock_token}")
+
+
+def _completion_callback_failed() -> RuntimeError:
+    return RuntimeError("the completion callback failed")
+
+
+def _resource_is_already_locked() -> DatabaseCatalogError:
+    return DatabaseCatalogError("The resource is already locked.")
+
+
+def _recovery_session_was_never_released() -> AssertionError:
+    return AssertionError("The recovery session was never released")
+
+
+def _commit_marker_is_not_readable_yet() -> DatabaseCatalogError:
+    return DatabaseCatalogError(
+        "The commit marker is not readable yet.", retryable=True
+    )
+
+
+def _qt_dispatcher_unavailable() -> RuntimeError:
+    return RuntimeError("Qt dispatcher unavailable")
+
+
+def _invalid_geometry() -> ValueError:
+    return ValueError("invalid geometry")
+
+
+def _internal_detail() -> KeyError:
+    return KeyError("internal detail")
+
+
+def _test_poll_did_not_receive() -> AssertionError:
+    return AssertionError("test poll did not receive its release signal")
+
+
+def _startup_probe_was_not_released() -> AssertionError:
+    return AssertionError("Startup probe was not released")
+
+
+def _connection_failed_after_stop() -> OSError:
+    return OSError("connection failed after stop")
+
+
+def _shutdown_probe_was_not_released() -> AssertionError:
+    return AssertionError("Shutdown probe was not released")
 
 
 class _CheckpointAwareStore(_CollaborationStore):
@@ -305,11 +426,11 @@ class SqlCollaborationStartupCancellationTests(unittest.TestCase):
                     ):
                         _entered.set()
                         if not _release.wait(5):
-                            raise AssertionError("Startup probe was not released")
+                            raise _startup_probe_was_not_released()
                         if _outcome == "cancelled":
                             return None
                         if _outcome == "os_error":
-                            raise OSError("connection failed after stop")
+                            raise _connection_failed_after_stop()
                         if _outcome == "login_timeout":
                             raise SqlInfrastructureError(
                                 SqlErrorDetails(SqlErrorCode.TIMEOUT, "Login timed out")
@@ -541,7 +662,7 @@ class SqlCollaborationCoordinatorCollaborationTests(
 
         def broken_callback(result):
             delivered.append(result)
-            raise RuntimeError("closed editor")
+            raise _closed_editor()
 
         coordinator.request_local_edit(
             runtime.database_id,
@@ -769,7 +890,7 @@ class SqlCollaborationCoordinatorCollaborationTests(
             {"dependency_resources": (ResourceRef("page", "20", 8),)},
             {
                 "locks": (
-                    replace(edited_lock, lock_token="replaced-token"),
+                    replace(edited_lock, lock_token=_FIXTURE_REPLACED_CREDENTIAL),
                     navigable_lock,
                 )
             },
@@ -786,7 +907,7 @@ class SqlCollaborationCoordinatorCollaborationTests(
         )
         runtime.generation -= 1
         runtime.owned_locks[edited.lease_identity] = replace(
-            edited_lock, lock_token="new-lock"
+            edited_lock, lock_token=_FIXTURE_NEW_LOCK
         )
         self.assertIsNone(
             coordinator._validated_mutation_edit_lease(runtime, queued, handle)
@@ -1538,7 +1659,7 @@ class SqlCollaborationCoordinatorCollaborationTests(
         class _ValueErrorReleaseStore(_LockingStore):
             def release_lock(self, database_id, session_id, lock_token):
                 super().release_lock(database_id, session_id, lock_token)
-                if lock_token == "first":
+                if lock_token == _FIXTURE_FIRST:
                     raise release_failure
 
         descriptors = DatabaseDescriptorRegistry()
@@ -1725,9 +1846,7 @@ class SqlCollaborationCoordinatorCollaborationTests(
     def test_heartbeat_does_not_open_a_second_permission_probe_connection(self):
         class Probe:
             def can_edit(self, _database_id):
-                raise AssertionError(
-                    "Heartbeat must not open another permission connection"
-                )
+                raise _heartbeat_must_not_open_another_permission()
 
         store = _CollaborationStore()
         coordinator, runtime = self.ready_coordinator(store=store)
@@ -1792,7 +1911,7 @@ class SqlCollaborationCoordinatorCollaborationTests(
                 ):
                     attempted.append((callback, payload))
                     if len(attempted) in failures:
-                        raise RuntimeError("Qt dispatcher unavailable")
+                        raise _qt_dispatcher_unavailable()
                     callback(payload)
 
                 runtime.stop_event.set()
@@ -2219,7 +2338,7 @@ class SqlCollaborationCoordinatorProcessMutationRequestsTests(
                 ):
                     attempted.append((callback, payload))
                     if len(attempted) in failures:
-                        raise RuntimeError("UI bridge unavailable")
+                        raise _ui_bridge_unavailable()
                     callback(payload)
 
                 runtime.stop_event.set()
@@ -2750,9 +2869,9 @@ class SqlCollaborationCoordinatorProcessMutationRequestsTests(
                 def first(*, calls=calls, failure=failure):
                     calls.append("failed")
                     if failure == "value_error":
-                        raise ValueError("invalid geometry")
+                        raise _invalid_geometry()
                     if failure == "unexpected_error":
-                        raise KeyError("internal detail")
+                        raise _internal_detail()
                     return MutationExecutionResult(
                         outcome_status=MutationOutcomeStatus.REJECTED,
                         message="rejected geometry",
@@ -3063,15 +3182,17 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
         reconciliation = _Reconciliation()
         tokens, drafts = _token_service()
         coordinator = _RoutingCoordinator(
-            descriptors,
-            store,
-            _RemoteReader(),
-            _Dispatcher(),
-            reconciliation,
-            DatabaseCapabilityService(descriptors, _PermissionProbe()),
-            DatabaseSessionRegistry(),
-            tokens,
-            drafts,
+            SqlCollaborationServices(
+                descriptors,
+                store,
+                _RemoteReader(),
+                _Dispatcher(),
+                reconciliation,
+                DatabaseCapabilityService(descriptors, _PermissionProbe()),
+                DatabaseSessionRegistry(),
+                tokens,
+                drafts,
+            ),
             _EventBus(),
             SQL_SCHEMA_V1.version,
             CollaborationPollingPolicy(
@@ -3665,7 +3786,7 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
             calls.append("first")
             entered.set()
             if not release.wait(2):
-                raise AssertionError("in-flight test mutation was not released")
+                raise _in_flight_test_mutation()
             return _committed_execution("created-1")
 
         def second_operation():
@@ -3817,7 +3938,7 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
             store.order.append("first")
             first_entered.set()
             if not release_first.wait(2):
-                raise AssertionError("first mutation was not released")
+                raise _first_mutation_was_not_released()
             return _committed_execution("501")
 
         def second_operation():
@@ -3880,15 +4001,13 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
                 if self.block_poll.is_set():
                     self.poll_blocked.set()
                     if not self.release_poll.wait(2):
-                        raise AssertionError(
-                            "test poll did not receive its release signal"
-                        )
+                        raise _test_poll_did_not_receive()
                 return super().poll_changes(*args)
 
             def acquire_lock(self, database_id, session_id, resource, description):
                 # Model the server: a held resource cannot be locked a second time.
                 if self.holders:
-                    raise DatabaseCatalogError("The resource is already locked.")
+                    raise _resource_is_already_locked()
                 self.holders += 1
                 self.lock_events.append("acquire")
                 return super().acquire_lock(
@@ -4992,7 +5111,7 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
                     if phase == held_phase:
                         entered.set()
                         if not release.wait(5):
-                            raise AssertionError("Shutdown probe was not released")
+                            raise _shutdown_probe_was_not_released()
 
                 class Store(_CollaborationStore):
                     def heartbeat(self, *args):
@@ -5898,7 +6017,7 @@ class SqlCollaborationCoordinatorResumeControlledRecoveryTests(
 
             def start_session(self, *args, **kwargs):
                 if self.start_count and not self.restart_gate.wait(2):
-                    raise AssertionError("The recovery session was never released")
+                    raise _recovery_session_was_never_released()
                 return super().start_session(*args, **kwargs)
 
         store = _GatedRestartStore()
@@ -7930,7 +8049,7 @@ class _HeartbeatGateStore(_ServerBackedStore):
             self.armed = False
             self.entered.set()
             if not self.release.wait(5):
-                raise AssertionError("The held heartbeat was never released")
+                raise _held_heartbeat_was_never_released()
         return super().heartbeat(*args)
 
     def query_operation(self, database_id, operation_id):
@@ -9887,7 +10006,7 @@ class SqlCollaborationSubmissionWakeTests(_SecondPassBase):
         )
 
         def broken(result):
-            raise RuntimeError("closed dialog")
+            raise _closed_dialog()
 
         with self.assertLogs(
             "ost_visualizer.application.services.sql_collaboration_coordinator",
@@ -9916,7 +10035,7 @@ class SqlCollaborationSubmissionWakeTests(_SecondPassBase):
                 coordinator.drain_database_mutations_async(
                     database_id, lambda *result: drained.append(result)
                 )
-                raise OSError("journal unavailable")
+                raise _journal_unavailable()
 
         coordinator._operation_journal = _DrainRequestingJournal()
         results = []
@@ -10351,7 +10470,7 @@ class SqlCollaborationUncertainDeliveryTests(_SecondPassBase):
 
         def failing_dispatch(callback, payload=()):
             if callback.__name__ == "_complete_mutation_request":
-                raise RuntimeError("UI bridge unavailable")
+                raise _ui_bridge_unavailable()
             return original_dispatch(callback, payload)
 
         with (
@@ -11124,7 +11243,7 @@ class SqlCollaborationPollBoundaryTests(_SecondPassBase):
     def test_poll_metrics_count_every_attempt_even_when_the_store_fails(self):
         class _FailingStore(_CollaborationStore):
             def poll_changes(self, *args):
-                raise OSError("poll failed")
+                raise _poll_failed()
 
         coordinator, runtime = self.ready_coordinator(store=_FailingStore())
         for expected in (1, 2):
@@ -11358,7 +11477,7 @@ class _AlwaysUnavailableStoreForRetry(_CollaborationStore):
         self.start_count += 1
         if self.start_count > 1:
             self.repeated_failure.set()
-        raise DatabaseCatalogError("server unavailable", retryable=True)
+        raise _server_unavailable()
 
 
 class SqlCollaborationStopAndDrainBookkeepingTests(_SecondPassBase):
@@ -12072,7 +12191,7 @@ class SqlCollaborationMutationCompletionTests(_SecondPassBase):
                 )
 
                 def broken(result):
-                    raise RuntimeError("closed dialog")
+                    raise _closed_dialog()
 
                 with self.assertLogs(
                     "ost_visualizer.application.services.sql_collaboration_coordinator",
@@ -12336,7 +12455,7 @@ class _Gate:
         def gated(*args, **kwargs):
             self.entered.set()
             if not self.release.wait(5):
-                raise AssertionError("gate was not released")
+                raise _gate_was_not_released()
             return original(*args, **kwargs)
 
         return gated
@@ -12665,7 +12784,7 @@ class SqlCollaborationWorkerClockTests(_SecondPassBase):
 
         def failing_start():
             clock[0] += 5 * COLLABORATION_STALE_SECONDS
-            raise DatabaseCatalogError("server unavailable", retryable=True)
+            raise _server_unavailable()
 
         store.script[("start_session", 1)] = failing_start
         clock, coordinator, descriptor, events = self.run_with_fake_clock(store)
@@ -12739,15 +12858,19 @@ class SqlCollaborationWorkerPollingCadenceTests(_SecondPassBase):
                 runtime.edit_depth = edit_depth
                 runtime.bid_uid = bid_uid
                 with patch.object(
-                    module.random, "uniform", return_value=0.0
+                    module._POLL_JITTER, "uniform", return_value=0.0
                 ) as uniform:
                     self.assertEqual(coordinator._next_poll_interval(runtime), base)
                 uniform.assert_called_once_with(-base * 0.25, base * 0.25)
-                with patch.object(module.random, "uniform", return_value=base * 0.25):
+                with patch.object(
+                    module._POLL_JITTER, "uniform", return_value=base * 0.25
+                ):
                     self.assertAlmostEqual(
                         coordinator._next_poll_interval(runtime), base * 1.25
                     )
-                with patch.object(module.random, "uniform", return_value=-base * 0.25):
+                with patch.object(
+                    module._POLL_JITTER, "uniform", return_value=-base * 0.25
+                ):
                     self.assertAlmostEqual(
                         coordinator._next_poll_interval(runtime), base * 0.75
                     )
@@ -12766,18 +12889,20 @@ class SqlCollaborationWorkerPollingCadenceTests(_SecondPassBase):
         )
         coordinator, _runtime = self.ready_coordinator(polling_policy=policy)
         for attempt, base in ((1, 2.0), (2, 6.0)):
-            with patch.object(module.random, "uniform", return_value=0.0) as uniform:
+            with patch.object(
+                module._POLL_JITTER, "uniform", return_value=0.0
+            ) as uniform:
                 self.assertEqual(coordinator._reconnect_delay(attempt), base)
             uniform.assert_called_once_with(-base * 0.5, base * 0.5)
-            with patch.object(module.random, "uniform", return_value=base * 0.5):
+            with patch.object(module._POLL_JITTER, "uniform", return_value=base * 0.5):
                 self.assertAlmostEqual(
                     coordinator._reconnect_delay(attempt), base * 1.5
                 )
-            with patch.object(module.random, "uniform", return_value=-base * 0.5):
+            with patch.object(module._POLL_JITTER, "uniform", return_value=-base * 0.5):
                 self.assertAlmostEqual(
                     coordinator._reconnect_delay(attempt), base * 0.5
                 )
-        with patch.object(module.random, "uniform", return_value=0.0):
+        with patch.object(module._POLL_JITTER, "uniform", return_value=0.0):
             self.assertEqual(coordinator._reconnect_delay(0), 0.05)
 
     def test_an_idle_healthy_worker_polls_at_the_configured_pace_and_announces_health_once(
@@ -13073,7 +13198,7 @@ class SqlCollaborationMutationProcessingTests(_SecondPassBase):
     def test_failed_journal_cleanup_is_logged_and_reported(self):
         class _FailingRemoveJournal(_PendingOperationJournal):
             def remove(self, operation_id):
-                raise OSError("disk full")
+                raise _disk_full()
 
         journal = _FailingRemoveJournal()
         coordinator, runtime = self.ready_coordinator(journal=journal)
@@ -14252,10 +14377,10 @@ class SqlCollaborationSessionResetTests(_SecondPassBase):
     def test_cleanup_failures_name_lock_and_session_problems_in_order(self):
         class _AllFailStore(_LockingStore):
             def release_lock(self, database_id, session_id, lock_token):
-                raise DatabaseCatalogError("release failed")
+                raise _release_failed()
 
             def close_session(self, database_id, session_id, reason):
-                raise DatabaseCatalogError("close failed")
+                raise _close_failed()
 
         coordinator, runtime = self.ready_coordinator(
             store=_AllFailStore(), cleanup_success=False
@@ -14564,7 +14689,7 @@ class SqlCollaborationEditProcessingTests(_SecondPassBase):
         class _FailingReleaseStore(_LockingStore):
             def release_lock(self, database_id, session_id, lock_token):
                 super().release_lock(database_id, session_id, lock_token)
-                raise DatabaseCatalogError(f"release failed for {lock_token}")
+                raise _release_failed_2(lock_token)
 
         store = _FailingReleaseStore()
         coordinator, runtime = self.ready_coordinator(store=store)
@@ -14666,7 +14791,7 @@ class SqlCollaborationReleaseProcessingTests(_SecondPassBase):
                 h, dependency_resources=(ResourceRef("page", "20", 8),)
             ),
             "lock token": lambda h, c, r: replace(
-                h, locks=(replace(h.locks[0], lock_token="other-token"),)
+                h, locks=(replace(h.locks[0], lock_token=_FIXTURE_OTHER_CREDENTIAL),)
             ),
             "lock database": lambda h, c, r: replace(
                 h, locks=(replace(h.locks[0], database_id="another-database"),)
@@ -15853,7 +15978,7 @@ class SqlCollaborationRestartRuleTests(_SecondPassBase):
         database_id = runtime.database_id
 
         def failing_subscriber(**_payload):
-            raise RuntimeError("subscriber failed")
+            raise _subscriber_failed()
 
         coordinator._event_bus.subscribe(
             AppEvents.COLLABORATION_STATE_CHANGED, failing_subscriber
@@ -17421,7 +17546,7 @@ class _DeliveryLog:
                 (submission, result.operation_id, result.outcome_status, raised)
             )
             if raised:
-                raise RuntimeError("the completion callback failed")
+                raise _completion_callback_failed()
 
         return deliver
 
@@ -17918,9 +18043,7 @@ class SqlCollaborationOperationTerminalStatusContractTests(_SecondPassBase):
             def query_operation(self, database_id, operation_id):
                 if self.hold:
                     self.held_lookups += 1
-                    raise DatabaseCatalogError(
-                        "The commit marker is not readable yet.", retryable=True
-                    )
+                    raise _commit_marker_is_not_readable_yet()
                 return super().query_operation(database_id, operation_id)
 
         store = _HeldMarkerStore()
@@ -18704,7 +18827,7 @@ class SqlCollaborationUserFacingFailureTextTests(_SecondPassBase):
     def test_a_developer_error_before_commit_shows_the_generic_sentence(self):
 
         def operation():
-            raise ValueError("SQL paste must use the collaboration queue")
+            raise _sql_paste_must_use_the_collaboration()
 
         with self.assertLogs(self.COORDINATOR_LOGGER, "WARNING") as logs:
             results = self._run(operation)

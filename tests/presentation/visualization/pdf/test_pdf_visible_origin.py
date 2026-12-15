@@ -9,9 +9,13 @@ from ost_visualizer.presentation.visualization.pdf.pdf_visible_origin import (
 from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 
 
+def _c_private_plans_pdf() -> RuntimeError:
+    return RuntimeError("C:/private/plans.pdf cannot be parsed")
+
+
 class _FailingReader:
     def get_page_geometries(self, _file_path):
-        raise RuntimeError("C:/private/plans.pdf cannot be parsed")
+        raise _c_private_plans_pdf()
 
 
 class _TwoPageReader:

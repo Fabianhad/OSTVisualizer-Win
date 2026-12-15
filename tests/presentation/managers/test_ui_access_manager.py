@@ -36,13 +36,25 @@ from tests.presentation.managers.surface_access_support import (
 )
 
 
+def _ost_status_unavailable() -> RuntimeError:
+    return RuntimeError("OST status unavailable")
+
+
+def _unsubscribe_unavailable() -> RuntimeError:
+    return RuntimeError("unsubscribe unavailable")
+
+
+def _temporary_unsubscribe_failure() -> RuntimeError:
+    return RuntimeError("temporary unsubscribe failure")
+
+
 class BidLockPermissionTests(unittest.TestCase):
     def test_ui_access_constructor_rolls_back_subscriptions_when_refresh_fails(self):
         event_bus = _permissions__EventBus()
 
         class FailingTransactionMonitor:
             def is_ost_active(self):
-                raise RuntimeError("OST status unavailable")
+                raise _ost_status_unavailable()
 
         with self.assertRaisesRegex(RuntimeError, "OST status unavailable"):
             UIAccessManager(
@@ -58,11 +70,11 @@ class BidLockPermissionTests(unittest.TestCase):
     def test_ui_access_constructor_reports_refresh_and_cleanup_failures_together(self):
         class FailingEventBus(_permissions__EventBus):
             def unsubscribe(self, event_type, callback):
-                raise RuntimeError("unsubscribe unavailable")
+                raise _unsubscribe_unavailable()
 
         class FailingTransactionMonitor:
             def is_ost_active(self):
-                raise RuntimeError("OST status unavailable")
+                raise _ost_status_unavailable()
 
         with self.assertRaises(ExceptionGroup) as raised:
             UIAccessManager(
@@ -94,7 +106,7 @@ class BidLockPermissionTests(unittest.TestCase):
                     and not self.failed_once
                 ):
                     self.failed_once = True
-                    raise RuntimeError("temporary unsubscribe failure")
+                    raise _temporary_unsubscribe_failure()
                 super().unsubscribe(event_type, callback)
 
         event_bus = TransientEventBus()

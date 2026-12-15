@@ -50,6 +50,10 @@ from ost_visualizer.presentation.utils.persistent_header import (
 from tests.helpers.workspace_state import make_workspace_state_model
 
 
+def _condition_icon_has_no_fill_pixel() -> AssertionError:
+    return AssertionError("condition icon has no fill pixel")
+
+
 def _app():
     app = QtWidgets.QApplication.instance()
     if app is None:
@@ -298,7 +302,7 @@ class ConditionSummaryTabTests(unittest.TestCase):
                 color = image.pixelColor(col, row)
                 if color.name() != "#ffffff":
                     return color
-        raise AssertionError("condition icon has no fill pixel")
+        raise _condition_icon_has_no_fill_pixel()
 
     def _headers(self):
         return [

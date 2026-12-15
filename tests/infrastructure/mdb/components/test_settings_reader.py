@@ -47,6 +47,9 @@ from tests.presentation.dialogs.cover_sheet.path_support import (
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+_SETTINGS_DATABASE_SQL = "INSERT INTO Settings VALUES ({joined_sql})"
+
+
 class _FakeCursor:
     def __init__(self, connection):
         self._connection = connection
@@ -1203,7 +1206,7 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
             "CREATE TABLE Settings (" + ", ".join(stored) + ")",
         )
         connection.execute(
-            "INSERT INTO Settings VALUES (" + ", ".join("?" * len(stored)) + ")",
+            _SETTINGS_DATABASE_SQL.format(joined_sql=", ".join("?" * len(stored))),
             tuple(stored.values()),
         )
         return connection

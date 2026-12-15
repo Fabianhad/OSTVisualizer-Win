@@ -14,6 +14,9 @@ from shiboken6 import delete, isValid
 import tests.presentation.components.test_project_tree_view as project_fixture
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.components.project_tree_view import ProjectView
+from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
+    CoverSheetDialogSources,
+)
 from tests.helpers import skips
 from tests.integration.cursor.cursor_trace_support import (
     NativeCursor,
@@ -25,6 +28,10 @@ from tests.presentation.dialogs.cover_sheet.path_support import (
     _FakeIconProvider,
     _ManualRunnablePool,
 )
+
+
+def _injected_metadata_failure() -> OSError:
+    return OSError("injected metadata failure")
 
 
 class DialogCursorOwnershipTests(unittest.TestCase):
@@ -118,15 +125,16 @@ class DialogCursorOwnershipTests(unittest.TestCase):
 
                 def metadata(_path, *, ending=ending):
                     if ending == "failure":
-                        raise OSError("injected metadata failure")
+                        raise _injected_metadata_failure()
                     return [(42.0, 30.0)]
 
                 dialog = CoverSheetDialog(
                     _FakeIconProvider(),
                     window,
                     _cover_sheet_data(image_path=str(path)),
-                    pdf_metadata_pool=pool,
-                    pdf_page_sizes_fn=metadata,
+                    sources=CoverSheetDialogSources(
+                        pdf_metadata_pool=pool, pdf_page_sizes_fn=metadata
+                    ),
                 )
                 dialog.show()
                 self.app.processEvents()

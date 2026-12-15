@@ -8,6 +8,7 @@ from ost_visualizer.domain.services.uom_service import (
     CALC_LINEAR_LENGTH,
     UOM_INCHES,
     UOM_SQUARE_FEET,
+    ConditionQuantityRequest,
     calculate_condition_quantities,
 )
 from ost_visualizer.shared.texts import (
@@ -46,19 +47,21 @@ def _raw_area(calc_type, *measures, **named_measures):
 class UomServiceTests(unittest.TestCase):
     def test_axis_aligned_circular_curve_uses_its_arc_length(self):
         quantity, _quantity2, _quantity3 = calculate_condition_quantities(
-            condition_type=Condition.TYPE_LINEAR,
-            calc_type1=CALC_LINEAR_LENGTH,
-            calc_type2=0,
-            calc_type3=0,
-            uom1=UOM_INCHES,
-            uom2=UOM_INCHES,
-            uom3=UOM_INCHES,
-            width=0.0,
-            height=0.0,
-            depth=0.0,
-            thickness=0.0,
-            position=[1.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            curve=0,
+            ConditionQuantityRequest(
+                condition_type=Condition.TYPE_LINEAR,
+                calc_type1=CALC_LINEAR_LENGTH,
+                calc_type2=0,
+                calc_type3=0,
+                uom1=UOM_INCHES,
+                uom2=UOM_INCHES,
+                uom3=UOM_INCHES,
+                width=0.0,
+                height=0.0,
+                depth=0.0,
+                thickness=0.0,
+                position=[1.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                curve=0,
+            )
         )
         self.assertAlmostEqual(quantity, math.pi / math.sqrt(2.0), delta=0.03)
 
@@ -66,31 +69,33 @@ class UomServiceTests(unittest.TestCase):
 class AreaSlopeBehaviorTests(unittest.TestCase):
     def test_area_quantity_retains_fractional_origin_precision(self):
         q1, _q2, _q3 = calculate_condition_quantities(
-            Condition.TYPE_AREA,
-            11,
-            0,
-            0,
-            UOM_SQUARE_FEET,
-            0,
-            0,
-            width=0,
-            height=0,
-            depth=0,
-            thickness=0,
-            position=[
-                891.672,
-                507.397,
-                435.672,
-                507.397,
-                435.672,
-                860.397,
-                593.672,
-                860.397,
-                593.672,
-                702.397,
-                893.672,
-                702.397,
-            ],
+            ConditionQuantityRequest(
+                Condition.TYPE_AREA,
+                11,
+                0,
+                0,
+                UOM_SQUARE_FEET,
+                0,
+                0,
+                width=0,
+                height=0,
+                depth=0,
+                thickness=0,
+                position=[
+                    891.672,
+                    507.397,
+                    435.672,
+                    507.397,
+                    435.672,
+                    860.397,
+                    593.672,
+                    860.397,
+                    593.672,
+                    702.397,
+                    893.672,
+                    702.397,
+                ],
+            )
         )
         # Independent decomposition after subtracting the fractional origin:
         # 458 x 195 rectangle, minus the 2 x 195 / 2 right-edge triangle,
@@ -100,20 +105,22 @@ class AreaSlopeBehaviorTests(unittest.TestCase):
 
     def test_area_quantity_uses_absolute_slope_magnitude(self):
         q1, _q2, _q3 = calculate_condition_quantities(
-            Condition.TYPE_AREA,
-            11,
-            0,
-            0,
-            UOM_SQUARE_FEET,
-            0,
-            0,
-            width=0,
-            height=0,
-            depth=0,
-            thickness=0,
-            position=[0, 0, 120, 0, 120, 120, 0, 120],
-            rise=-3,
-            run=4,
+            ConditionQuantityRequest(
+                Condition.TYPE_AREA,
+                11,
+                0,
+                0,
+                UOM_SQUARE_FEET,
+                0,
+                0,
+                width=0,
+                height=0,
+                depth=0,
+                thickness=0,
+                position=[0, 0, 120, 0, 120, 120, 0, 120],
+                rise=-3,
+                run=4,
+            )
         )
         self.assertAlmostEqual(q1, 125.0)
 
@@ -133,7 +140,7 @@ def _quantities(condition_type, calc_type, uom_code=0, **kwargs):
         "thickness": 0.0,
     }
     values.update(kwargs)
-    return uom.calculate_condition_quantities(**values)
+    return uom.calculate_condition_quantities(ConditionQuantityRequest(**values))
 
 
 SQUARE_12 = [0, 0, 12, 0, 12, 12, 0, 12]
@@ -587,17 +594,19 @@ class UomCountQuantityTests(unittest.TestCase):
         self,
     ):
         result = uom.calculate_condition_quantities(
-            Condition.TYPE_COUNT,
-            uom.CALC_WIDTH_SIDE,
-            uom.CALC_VOLUME,
-            uom.CALC_COUNT,
-            uom.UOM_SQUARE_FEET,
-            uom.UOM_CUBIC_FEET,
-            uom.UOM_EACH,
-            width=30.0,
-            height=12.0,
-            depth=6.0,
-            thickness=0.0,
+            ConditionQuantityRequest(
+                Condition.TYPE_COUNT,
+                uom.CALC_WIDTH_SIDE,
+                uom.CALC_VOLUME,
+                uom.CALC_COUNT,
+                uom.UOM_SQUARE_FEET,
+                uom.UOM_CUBIC_FEET,
+                uom.UOM_EACH,
+                width=30.0,
+                height=12.0,
+                depth=6.0,
+                thickness=0.0,
+            )
         )
         self.assertAlmostEqual(result[0], 30 * 12 / 144)
         self.assertAlmostEqual(result[1], 30 * 6 * 12 / 1728)
@@ -1017,39 +1026,56 @@ class UomDefaultArgumentTests(unittest.TestCase):
         ):
             with self.subTest(calc_type=calc_type):
                 result = uom.calculate_condition_quantities(
-                    Condition.TYPE_AREA,
-                    calc_type,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    square,
+                    ConditionQuantityRequest(
+                        Condition.TYPE_AREA,
+                        calc_type,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        square,
+                    )
                 )
                 self.assertEqual(result, (expected, 0.0, 0.0))
 
     def test_default_curve_is_a_straight_polyline_and_default_rounding_is_off(self):
         result = uom.calculate_condition_quantities(
-            Condition.TYPE_LINEAR,
-            1,
-            0,
-            0,
-            1,
-            0,
-            0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            [0, 0, 100, 0, 50, 40],
+            ConditionQuantityRequest(
+                Condition.TYPE_LINEAR,
+                1,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                [0, 0, 100, 0, 50, 40],
+            )
         )
         self.assertEqual(result, (100.0, 0.0, 0.0))
         rounded_by_default = uom.calculate_condition_quantities(
-            Condition.TYPE_LINEAR, 1, 0, 0, 1, 0, 0, 0.0, 0.0, 0.0, 0.0, [0, 0, 13.5, 0]
+            ConditionQuantityRequest(
+                Condition.TYPE_LINEAR,
+                1,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                [0, 0, 13.5, 0],
+            )
         )
         self.assertEqual(rounded_by_default[0], 13.5)
 
@@ -1243,19 +1269,21 @@ class UomRoundingDefaultsTests(unittest.TestCase):
     ):
         def length(**rounding):
             return uom.calculate_condition_quantities(
-                Condition.TYPE_LINEAR,
-                1,
-                0,
-                0,
-                1,
-                0,
-                0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                [0, 0, 13.5, 0],
-                **rounding,
+                ConditionQuantityRequest(
+                    Condition.TYPE_LINEAR,
+                    1,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    [0, 0, 13.5, 0],
+                    **rounding,
+                )
             )[0]
 
         self.assertEqual(length(round_up=12.0), 13.5)
@@ -1295,7 +1323,7 @@ class UomSecondReviewGapTests(unittest.TestCase):
             "thickness": 0.0,
         }
         values.update(kwargs)
-        return uom.calculate_condition_quantities(**values)
+        return uom.calculate_condition_quantities(ConditionQuantityRequest(**values))
 
     def test_linear_length_reads_each_segment_from_its_own_start_point(self):
         # Segments that do not start at the origin or on the diagonal: a swapped

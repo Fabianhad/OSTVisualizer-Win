@@ -10,6 +10,9 @@ from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.components import page_settings_bar
+from ost_visualizer.presentation.components.page_settings_bar import (
+    PageSettingsBarAreaCallbacks,
+)
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     MasterPageSettingsBar as _master_data_support_MasterPageSettingsBar,
@@ -70,12 +73,14 @@ class PageAreaPickerBackendContractTests(unittest.TestCase):
                 bar = _master_data_support_MasterPageSettingsBar(
                     _master_data_support_FakeIconProvider(),
                     event_bus=EventBus(),
-                    load_areas_fn=lambda _file_path, bid_uid: [
-                        BidArea("area-1", bid_uid, "", "Area 1", 1)
-                    ],
-                    save_areas_fn=save_areas,
-                    save_areas_async_fn=save_areas_async,
-                    uses_async_areas_fn=lambda _file_path, value=uses_async: value,
+                    area_callbacks=PageSettingsBarAreaCallbacks(
+                        load_areas_fn=lambda _file_path, bid_uid: [
+                            BidArea("area-1", bid_uid, "", "Area 1", 1)
+                        ],
+                        save_areas_fn=save_areas,
+                        save_areas_async_fn=save_areas_async,
+                        uses_async_areas_fn=lambda _file_path, value=uses_async: value,
+                    ),
                     refresh_areas_fn=lambda *args: (
                         refreshes.append(args)
                         or [BidArea("area-1", "bid-1", "", "Area 1", 1)]

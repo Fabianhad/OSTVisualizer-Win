@@ -10,6 +10,7 @@ from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 from ost_visualizer.presentation.visualization.renderers.threejs.threejs_renderer import (
+    PageTakeoffStyle,
     _build_multi_page_data,
 )
 from ost_visualizer.presentation.visualization.services.color_service import (
@@ -223,9 +224,11 @@ def _build_pages_without_takeoffs(pages, page_floor_elevations=None):
         Config.DISPLAY_MODE_SOLID,
         True,
         {},
-        inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
-        include_elevation_callouts=False,
         page_floor_elevations=page_floor_elevations or {},
+        style=PageTakeoffStyle(
+            inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
+            include_elevation_callouts=False,
+        ),
     )
     if callouts != []:
         raise AssertionError

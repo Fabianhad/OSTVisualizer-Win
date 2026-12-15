@@ -27,11 +27,15 @@ from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
 
 
+def _view_menu_not_found() -> AssertionError:
+    return AssertionError("View menu not found")
+
+
 def view_menu_actions(window):
     for action in window.menuBar().actions():
         if action.text().replace("&", "") == "View":
             return [item for item in action.menu().actions() if not item.isSeparator()]
-    raise AssertionError("View menu not found")
+    raise _view_menu_not_found()
 
 
 class PanSidebarWorkspaceTests(unittest.TestCase):

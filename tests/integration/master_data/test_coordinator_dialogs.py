@@ -49,6 +49,14 @@ from tests.presentation.dialogs.master_data_support import (
 )
 
 
+def _usage_query_failed() -> RuntimeError:
+    return RuntimeError("usage query failed")
+
+
+def _default_layers_should_not_load_bid() -> AssertionError:
+    return AssertionError("Default Layers should not load bid layers")
+
+
 class MasterDataCoordinatorDialogTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -72,7 +80,7 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
 
     def test_open_areas_dialog_checks_current_usage_at_delete(self):
         used = {"area-1"}
-        fail_query = False
+        query_state = {"fail": False}
         scans = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         bid_ref = BidRef("db.mdb", "bid-1")
@@ -83,8 +91,8 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
 
         def usage():
             scans.append(True)
-            if fail_query:
-                raise RuntimeError("usage query failed")
+            if query_state["fail"]:
+                raise _usage_query_failed()
             return set(used)
 
         coordinator.project_data = SimpleNamespace(get_area_uids_with_takeoff=usage)
@@ -100,74 +108,20 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
         interacted = []
 
         def interact(dialog, *args):
-            nonlocal fail_query
             interacted.append(dialog)
             try:
                 item = dialog.tree.topLevelItem(0)
                 dialog.tree.setCurrentItem(item)
                 used.clear()
-                with (
-                    patch.object(QtWidgets.QMessageBox, "warning") as warning,
-                    patch.object(
-                        QtWidgets.QMessageBox,
-                        "question",
-                        return_value=QtWidgets.QMessageBox.StandardButton.No,
-                    ) as question,
-                ):
-                    dialog._on_delete()
-                self.assertEqual(warning.call_count, 0)
-                self.assertEqual(question.call_count, 1)
-                self.assertEqual(len(scans), 1)
+                self._assert_unused_area_delete_asks(dialog, scans)
                 used.add("area-1")
-                with (
-                    patch.object(QtWidgets.QMessageBox, "warning") as warning,
-                    patch.object(QtWidgets.QMessageBox, "question") as question,
-                    self.assertLogs("ost_visualizer", "WARNING") as logs,
-                ):
-                    dialog._on_delete()
-                self.assertEqual(warning.call_count, 1)
-                self.assertEqual(len(records_for_shown_box(logs, warning)), 1)
-                self.assertEqual(question.call_count, 0)
-                self.assertEqual(len(scans), 2)
-                self.assertIs(dialog.tree.currentItem(), item)
-                self.assertEqual(dialog._deleted_uids, [])
-                fail_query = True
-                with (
-                    patch(
-                        "ost_visualizer.presentation.dialogs.areas_dialog.show_warning"
-                    ) as warning,
-                    patch.object(QtWidgets.QMessageBox, "question") as question,
-                    patch(
-                        "ost_visualizer.presentation.dialogs.areas_dialog."
-                        "confirm_all_or_nothing_delete",
-                        return_value=False,
-                    ) as confirm,
-                ):
-                    dialog._on_delete()
-                warning.assert_called_once_with(
-                    dialog,
-                    AREAS_DIALOG_TITLE_DELETE_BID_AREA,
-                    AREAS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_AREA_USAGE,
-                    Raised("RuntimeError", "usage query failed"),
-                )
-                self.assertEqual(question.call_count, 0)
-                confirm.assert_not_called()
-                self.assertEqual(len(scans), 3)
-                self.assertEqual(dialog._deleted_uids, [])
-                self.assertIs(dialog.tree.currentItem(), item)
+                self._assert_used_area_delete_blocked(dialog, item, scans)
+                query_state["fail"] = True
+                self._assert_failed_usage_query_blocks_delete(dialog, item, scans)
                 # Parent relationships still block deletion independently of usage.
-                fail_query = False
+                query_state["fail"] = False
                 used.clear()
-                item.addChild(dialog._make_item("child", "Child"))
-                with (
-                    patch.object(QtWidgets.QMessageBox, "warning") as warning,
-                    self.assertLogs("ost_visualizer", "WARNING") as logs,
-                ):
-                    dialog._on_delete()
-                self.assertEqual(warning.call_count, 1)
-                self.assertEqual(len(records_for_shown_box(logs, warning)), 1)
-                self.assertEqual(dialog._deleted_uids, [])
-                item.takeChild(0)
+                self._assert_parent_area_delete_blocked(dialog, item)
             finally:
                 dialog.cleanup()
                 delete(dialog)
@@ -176,6 +130,71 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
         coordinator.open_areas_dialog()
         # The assertions live inside the dialog callback, so prove it ran.
         self.assertEqual(len(interacted), 1)
+
+    def _assert_unused_area_delete_asks(self, dialog, scans):
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            patch.object(
+                QtWidgets.QMessageBox,
+                "question",
+                return_value=QtWidgets.QMessageBox.StandardButton.No,
+            ) as question,
+        ):
+            dialog._on_delete()
+        self.assertEqual(warning.call_count, 0)
+        self.assertEqual(question.call_count, 1)
+        self.assertEqual(len(scans), 1)
+
+    def _assert_used_area_delete_blocked(self, dialog, item, scans):
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            patch.object(QtWidgets.QMessageBox, "question") as question,
+            self.assertLogs("ost_visualizer", "WARNING") as logs,
+        ):
+            dialog._on_delete()
+        self.assertEqual(warning.call_count, 1)
+        self.assertEqual(len(records_for_shown_box(logs, warning)), 1)
+        self.assertEqual(question.call_count, 0)
+        self.assertEqual(len(scans), 2)
+        self.assertIs(dialog.tree.currentItem(), item)
+        self.assertEqual(dialog._deleted_uids, [])
+
+    def _assert_failed_usage_query_blocks_delete(self, dialog, item, scans):
+        with (
+            patch(
+                "ost_visualizer.presentation.dialogs.areas_dialog.show_warning"
+            ) as warning,
+            patch.object(QtWidgets.QMessageBox, "question") as question,
+            patch(
+                "ost_visualizer.presentation.dialogs.areas_dialog."
+                "confirm_all_or_nothing_delete",
+                return_value=False,
+            ) as confirm,
+        ):
+            dialog._on_delete()
+        warning.assert_called_once_with(
+            dialog,
+            AREAS_DIALOG_TITLE_DELETE_BID_AREA,
+            AREAS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_AREA_USAGE,
+            Raised("RuntimeError", "usage query failed"),
+        )
+        self.assertEqual(question.call_count, 0)
+        confirm.assert_not_called()
+        self.assertEqual(len(scans), 3)
+        self.assertEqual(dialog._deleted_uids, [])
+        self.assertIs(dialog.tree.currentItem(), item)
+
+    def _assert_parent_area_delete_blocked(self, dialog, item):
+        item.addChild(dialog._make_item("child", "Child"))
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            self.assertLogs("ost_visualizer", "WARNING") as logs,
+        ):
+            dialog._on_delete()
+        self.assertEqual(warning.call_count, 1)
+        self.assertEqual(len(records_for_shown_box(logs, warning)), 1)
+        self.assertEqual(dialog._deleted_uids, [])
+        item.takeChild(0)
 
     def _open_areas_dialog_with_capturing_dialog(self, *, saved, reload_ok):
         reload_calls = []
@@ -222,14 +241,11 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
                 workspace_state_model,
                 parent=None,
                 bid_areas=None,
-                save_fn=None,
-                used_uids=None,
                 used_uids_fn=None,
-                on_saved_fn=None,
                 has_license=True,
                 bid_ref=None,
                 *,
-                save_async_fn=None,
+                save_callbacks=None,
             ):
                 pass
 
@@ -522,7 +538,7 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
                 return list(default_layers)
 
             def get_merged_bid_layers(self, _file_path, _bid_uid):
-                raise AssertionError("Default Layers should not load bid layers")
+                raise _default_layers_should_not_load_bid()
 
         class WriteService:
             @staticmethod

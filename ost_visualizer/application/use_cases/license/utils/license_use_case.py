@@ -23,6 +23,7 @@ from .....shared.texts import (
     LICENSE_USE_CASE_MESSAGE_THIS_LICENSE_KEY_HAS_EXPIRED_PLEASE,
 )
 from ....dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
+from ....errors import unknown_license_error_contract
 
 LicenseOperation = Literal["activate", "deactivate", "validate"]
 ERROR_LICENSE_NOT_FOUND = "LICENSE_NOT_FOUND"
@@ -150,7 +151,7 @@ def map_error(
             LicenseStatus.INVALID,
             (LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_REJECTED_THE_WINDOWS),
         )
-    raise ValueError(f"Unknown license error contract: {error_name}")
+    raise unknown_license_error_contract(error_name)
 
 
 def parse_signed_success_response(

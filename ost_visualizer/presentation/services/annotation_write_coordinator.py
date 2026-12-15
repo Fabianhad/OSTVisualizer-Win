@@ -20,6 +20,11 @@ from ...domain.entities.annotation import (
 )
 from ...domain.entities.identity_refs import BidRef
 from ...domain.entities.named_view import normalize_named_view_position
+from ..errors import (
+    annotation_insert_returned_identities_for_requested,
+    annotation_restore_did_not_return,
+    copied_annotation_sources_and_specs,
+)
 from .annotation_history import (
     AnnotationHistoryBinding,
     capture_annotation_page_scales,
@@ -239,9 +244,7 @@ class AnnotationWriteCoordinator:
         if result.outcome_status != MutationOutcomeStatus.COMMITTED:
             return []
         if result.authoritative_result is None:
-            raise ValueError(
-                "Annotation restore did not return its authoritative identity map."
-            )
+            raise annotation_restore_did_not_return()
         maps = dict(result.authoritative_result.created_uid_maps)
         restored = dict(maps["annotations"])
         uids = [restored[source] for source in payload.annotation_source_uids]
@@ -266,9 +269,8 @@ class AnnotationWriteCoordinator:
         if not result:
             return []
         if len(result) != expected_count:
-            raise ValueError(
-                "Annotation insert returned "
-                f"{len(result)} identities for {expected_count} requested annotations"
+            raise annotation_insert_returned_identities_for_requested(
+                len(result), expected_count
             )
         return result
 
@@ -278,7 +280,7 @@ class AnnotationWriteCoordinator:
         specs: list[InsertAnnotationSpec],
     ) -> tuple[list[BidAnnotation], list[InsertAnnotationSpec]]:
         if len(source_annotations) != len(specs):
-            raise ValueError("Copied annotation sources and specs must stay aligned")
+            raise copied_annotation_sources_and_specs()
         source_named_view_uids = {
             str(annotation.uid)
             for annotation in source_annotations

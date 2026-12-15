@@ -1,11 +1,13 @@
 import math
-import random
 import unittest
 from dataclasses import FrozenInstanceError
 
 from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     LINE_KIND_NAMES,
     SYMBOL_MAX_PTS_DEFAULT,
+)
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
 )
 from ost_visualizer.domain.services.ai_linework import (
     DASH_GAP_MAX_PTS,
@@ -428,7 +430,7 @@ class WidthSuggestionTests(unittest.TestCase):
         self.assertLess(suggestion.width, HEAVY_WIDTH)
 
     def test_the_suggestion_never_exceeds_the_pens_it_keeps(self):
-        rng = random.Random(20261010)
+        rng = NonCryptographicRandom(20261010)
         for page in range(300):
             thin = rng.choice((0.1, 0.18, 0.24, 0.25, 0.3))
             wall = thin * rng.uniform(1.6, 4.0)
@@ -524,7 +526,7 @@ class WidthSuggestionTests(unittest.TestCase):
 
 class SegmentGridTests(unittest.TestCase):
     def test_box_queries_return_every_overlapping_segment_once(self):
-        rng = random.Random(3)
+        rng = NonCryptographicRandom(3)
         segments = []
         for _ in range(2000):
             x, y = rng.uniform(0, 1000), rng.uniform(0, 1000)
@@ -550,7 +552,7 @@ class SegmentGridTests(unittest.TestCase):
                 self.assertEqual(grid.segment(index), segments[index])
 
     def test_segments_spanning_many_cells_are_still_found(self):
-        rng = random.Random(5)
+        rng = NonCryptographicRandom(5)
         segments = [
             (x, y, x + 1.0, y)
             for x, y in (

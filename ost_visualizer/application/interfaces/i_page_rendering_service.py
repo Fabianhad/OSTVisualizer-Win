@@ -1,9 +1,27 @@
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol
 
 from ...domain.entities.identity_refs import BidRef
 from ...domain.entities.page import Page
 from ..dtos.render_result_dto import RenderResult
+
+
+@dataclass(frozen=True)
+class RenderFrame:
+    x_pts: float
+    y_pts: float
+    w_pts: float
+    h_pts: float
+
+
+@dataclass(frozen=True)
+class PageEffectSwitches:
+    apply_invert_effect: bool = True
+    apply_bitonal_effect: bool = True
+
+
+DEFAULT_PAGE_EFFECT_SWITCHES = PageEffectSwitches()
 
 
 class IPageRenderingService(Protocol):
@@ -15,11 +33,11 @@ class IPageRenderingService(Protocol):
         rotation: int,
         callback: Callable[[RenderResult], None],
         priority: int = 0,
+        *,
         invert: bool = False,
         bitonal: bool = False,
         tint_rgb: tuple[int, int, int] | None = None,
-        apply_invert_effect: bool = True,
-        apply_bitonal_effect: bool = True,
+        effect_switches: PageEffectSwitches = DEFAULT_PAGE_EFFECT_SWITCHES,
     ) -> str: ...
     def render_composite_async(
         self,
@@ -47,12 +65,10 @@ class IPageRenderingService(Protocol):
         page_index: int,
         scale: float,
         rotation: int,
-        frame_x_pts: float,
-        frame_y_pts: float,
-        frame_w_pts: float,
-        frame_h_pts: float,
+        frame: RenderFrame,
         callback: Callable[[RenderResult], None],
         priority: int = 1,
+        *,
         invert: bool = False,
         bitonal: bool = False,
         tint_rgb: tuple[int, int, int] | None = None,
@@ -63,10 +79,7 @@ class IPageRenderingService(Protocol):
         bid_ref: BidRef | None,
         scale: float,
         rotation: int,
-        frame_x_pts: float,
-        frame_y_pts: float,
-        frame_w_pts: float,
-        frame_h_pts: float,
+        frame: RenderFrame,
         callback: Callable[[RenderResult], None],
         priority: int = 1,
     ) -> str: ...

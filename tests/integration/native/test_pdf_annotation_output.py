@@ -553,6 +553,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
 
     def _write_native_pdf(
         self,
+        *,
         takeoffs=None,
         dimensions=None,
         arrows=None,

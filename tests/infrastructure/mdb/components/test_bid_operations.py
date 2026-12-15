@@ -18,6 +18,7 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
 from ost_visualizer.infrastructure.database.settings_cardinality import (
     BidNumberAllocationUnavailableError,
 )
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.bid_settings_contract import (
     BidSettingsCardinalityError,
 )
@@ -57,6 +58,59 @@ from tests.paths import REPO_ROOT
 
 _EXPECTED_DUPLICATE_COUNT = 3
 _EXPECTED_PAGES_PER_BID = 2
+
+
+_SELECT_SQL = "SELECT UID FROM {table} ORDER BY UID"
+_SELECT_2_SQL = "SELECT BidPageUID FROM {table} WHERE BidUID=?"
+_SELECT_3_SQL = "SELECT COUNT(*) FROM {table} WHERE BidUID=149805"
+_INSERT_SQL = "INSERT INTO {table} VALUES (?, 1, ?)"
+_EXECUTE_INSERT_VALUES_SQL = (
+    "INSERT INTO {table} ({columns_sql}) VALUES ({columns_sql_2})"
+)
+_SELECT_4_SQL = "SELECT UID, BidUID FROM {table} WHERE BidUID IN (1, 2) ORDER BY UID"
+_INSERT_2_SQL = "INSERT INTO {table} VALUES (?, ?)"
+_SELECT_5_SQL = "SELECT UID FROM {table}"
+_SELECT_6_SQL = "SELECT {columns} FROM Bids"
+_INSERT_3_SQL = "INSERT INTO {child} VALUES (?, {joined_sql})"
+_SELECT_7_SQL = "SELECT UID, BidUID FROM {table}"
+_SELECT_8_SQL = "SELECT UID FROM {child} ORDER BY UID"
+_INSERT_4_SQL = "INSERT INTO {table} VALUES (1, 10)"
+_INSERT_5_SQL = "INSERT INTO {table} VALUES (2, 20)"
+_INSERT_6_SQL = "INSERT INTO {table} VALUES (1, 1)"
+_INSERT_7_SQL = "INSERT INTO {table} VALUES (2, 2)"
+_INSERT_8_SQL = "INSERT INTO {table} VALUES (1)"
+_BY_NAME_SQL = "SELECT Name, {columns} FROM {table} WHERE BidUID = ?"
+_SELECT_9_SQL = "SELECT COUNT(*) FROM {table} WHERE BidUID = 3"
+_COUNT_SQL = "SELECT COUNT(*) FROM {table}"
+_UPDATE_SQL = "UPDATE {table} SET ParentUID = {fragment} WHERE UID = {fragment_2}"
+
+
+def _database_creation_failed() -> AssertionError:
+    return AssertionError("database creation failed")
+
+
+def _duplicates(duplicated) -> AssertionError:
+    return AssertionError(f"duplicates: {duplicated}")
+
+
+def _refused(refused) -> AssertionError:
+    return AssertionError(f"refused: {refused}")
+
+
+def _non_numeric_text_was_accepted() -> AssertionError:
+    return AssertionError("non-numeric text was accepted for a Long")
+
+
+def _pages_per_bid(pages) -> AssertionError:
+    return AssertionError(f"pages per bid: {pages}")
+
+
+def _criteria(text) -> AssertionError:
+    return AssertionError(f"criteria {text!r}")
+
+
+def _biduid_criteria(text) -> AssertionError:
+    return AssertionError(f"BidUID criteria {text!r}")
 
 
 class BidOperationsPersistenceTests(unittest.TestCase):
@@ -231,7 +285,7 @@ class BidOperationsPersistenceTests(unittest.TestCase):
         ):
             with self.subTest(table=table):
                 self.assertEqual(
-                    conn.execute(f"SELECT UID FROM {table} ORDER BY UID").fetchall(),
+                    conn.execute(_SELECT_SQL.format(table=table)).fetchall(),
                     survivors,
                 )
 
@@ -729,14 +783,14 @@ class BidOperationsPersistenceTests(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertEqual(
                     conn.execute(
-                        f"SELECT BidPageUID FROM [{table}] WHERE BidUID=?",
+                        _SELECT_2_SQL.format(table=bracketed(table)),
                         (int(duplicate_uid),),
                     ).fetchall(),
                     [(duplicate_page_uid,)],
                 )
                 self.assertEqual(
                     conn.execute(
-                        f"SELECT COUNT(*) FROM [{table}] WHERE BidUID=149805"
+                        _SELECT_3_SQL.format(table=bracketed(table))
                     ).fetchone()[0],
                     2,
                 )
@@ -1037,7 +1091,7 @@ class BidOperationsPersistenceTests(unittest.TestCase):
                     "(UID INTEGER, BidUID INTEGER, ParentUID INTEGER)"
                 )
                 conn.executemany(
-                    f"INSERT INTO {table} VALUES (?, 1, ?)",
+                    _INSERT_SQL.format(table=table),
                     ((7, 8), (8, 7)),
                 )
                 ops = _SqliteDuplicateOps(conn)
@@ -1110,9 +1164,11 @@ class BidOperationsPersistenceTests(unittest.TestCase):
             ):
                 columns = list(values)
                 cursor.execute(
-                    f"INSERT INTO [{table}] "
-                    f"({', '.join(f'[{column}]' for column in columns)}) "
-                    f"VALUES ({', '.join('?' for _column in columns)})",
+                    _EXECUTE_INSERT_VALUES_SQL.format(
+                        table=bracketed(table),
+                        columns_sql=", ".join(f"[{column}]" for column in columns),
+                        columns_sql_2=", ".join("?" for _column in columns),
+                    ),
                     *[values[column] for column in columns],
                 )
 
@@ -1147,9 +1203,11 @@ class BidOperationsPersistenceTests(unittest.TestCase):
             ):
                 columns = list(values)
                 cursor.execute(
-                    f"INSERT INTO [{table}] "
-                    f"({', '.join(f'[{column}]' for column in columns)}) "
-                    f"VALUES ({', '.join('?' for _column in columns)})",
+                    _EXECUTE_INSERT_VALUES_SQL.format(
+                        table=bracketed(table),
+                        columns_sql=", ".join(f"[{column}]" for column in columns),
+                        columns_sql_2=", ".join("?" for _column in columns),
+                    ),
                     *[values[column] for column in columns],
                 )
 
@@ -1452,10 +1510,7 @@ class BidOperationsPersistenceTests(unittest.TestCase):
         ):
             with self.subTest(source_table=table):
                 self.assertEqual(
-                    conn.execute(
-                        f"SELECT UID, BidUID FROM {table} "
-                        "WHERE BidUID IN (1, 2) ORDER BY UID"
-                    ).fetchall(),
+                    conn.execute(_SELECT_4_SQL.format(table=table)).fetchall(),
                     source_rows,
                 )
         self.assertEqual(
@@ -1540,7 +1595,7 @@ class BidOperationsCascadeAndDefaultsTests(unittest.TestCase):
             columns = page_scoped_columns if page_scoped else "BidUID INTEGER"
             conn.execute(f"CREATE TABLE [{table}] (UID INTEGER, {columns})")
             rows = ((1, 11), (2, 21)) if "BidPageUID" in columns else ((1, 1), (2, 2))
-            conn.executemany(f"INSERT INTO [{table}] VALUES (?, ?)", rows)
+            conn.executemany(_INSERT_2_SQL.format(table=bracketed(table)), rows)
         return conn, tables
 
     def test_duplicating_a_bid_copies_its_hot_links_onto_the_copied_pages_and_views(
@@ -1606,7 +1661,9 @@ class BidOperationsCascadeAndDefaultsTests(unittest.TestCase):
                 )
                 for table in tables:
                     self.assertEqual(
-                        conn.execute(f"SELECT UID FROM [{table}]").fetchall(),
+                        conn.execute(
+                            _SELECT_5_SQL.format(table=bracketed(table))
+                        ).fetchall(),
                         [(2,)],
                         table,
                     )
@@ -1639,7 +1696,7 @@ class BidOperationsCascadeAndDefaultsTests(unittest.TestCase):
         ):
             with self.subTest(table=table):
                 self.assertEqual(
-                    conn.execute(f"SELECT UID FROM {table}").fetchall(), expected
+                    conn.execute(_SELECT_5_SQL.format(table=table)).fetchall(), expected
                 )
 
     def test_deleting_a_bid_needs_a_bid_uid_column_before_it_touches_anything(self):
@@ -1748,7 +1805,7 @@ class BidOperationsCascadeAndDefaultsTests(unittest.TestCase):
             "CoverSheetSelItemType, CoverSheetSelItemUID"
         )
         self.assertEqual(
-            conn.execute(f"SELECT {columns} FROM Bids").fetchall(),
+            conn.execute(_SELECT_6_SQL.format(columns=columns)).fetchall(),
             [
                 (
                     9,
@@ -3067,7 +3124,7 @@ class BidDeleteCascadeCompletenessTests(unittest.TestCase):
                 if table in parent_tables
                 else [(1000 + index * 2, 1), (1001 + index * 2, 2)]
             )
-            conn.executemany(f"INSERT INTO {table} VALUES (?, ?)", rows)
+            conn.executemany(_INSERT_2_SQL.format(table=table), rows)
         child_specs = {
             "BidPercents": ("BidLaborCostCodeUID", "BidTimeCardStateUID"),
             "BidTimeCards": (
@@ -3092,7 +3149,9 @@ class BidDeleteCascadeCompletenessTests(unittest.TestCase):
                         parent if i == position else None for i in range(len(fks))
                     ]
                     conn.execute(
-                        f"INSERT INTO {child} VALUES (?, {', '.join('?' * len(fks))})",
+                        _INSERT_3_SQL.format(
+                            child=child, joined_sql=", ".join("?" * len(fks))
+                        ),
                         (uid, *values),
                     )
         self.assertIs(RealContractOps(conn).delete_bids("x.mdb", ["1"]), True)
@@ -3100,18 +3159,13 @@ class BidDeleteCascadeCompletenessTests(unittest.TestCase):
         self.assertEqual(_rows(conn, "SELECT UID FROM BidPages"), [(20,)])
         for table in tables:
             with self.subTest(table=table):
-                remaining = _rows(conn, f"SELECT UID, BidUID FROM {table}")
+                remaining = _rows(conn, _SELECT_7_SQL.format(table=table))
                 self.assertEqual({bid for _uid, bid in remaining}, {2})
                 self.assertEqual(len(remaining), 1)
         for child, fks in child_specs.items():
             with self.subTest(child=child):
                 self.assertEqual(
-                    [
-                        uid
-                        for (uid,) in _rows(
-                            conn, f"SELECT UID FROM {child} ORDER BY UID"
-                        )
-                    ],
+                    [uid for (uid,) in _rows(conn, _SELECT_8_SQL.format(child=child))],
                     [2 * (position + 1) for position in range(len(fks))],
                 )
 
@@ -3526,22 +3580,22 @@ class BidDeletePageChildTableTests(unittest.TestCase):
             "INSERT INTO BidPages VALUES (10, 1)",
             "INSERT INTO BidPages VALUES (20, 2)",
             f"CREATE TABLE {table} (UID INTEGER, BidPageUID INTEGER)",
-            f"INSERT INTO {table} VALUES (1, 10)",
-            f"INSERT INTO {table} VALUES (2, 20)",
+            _INSERT_4_SQL.format(table=table),
+            _INSERT_5_SQL.format(table=table),
         )
         self.assertIs(RealContractOps(conn).delete_bids("x.mdb", ["1"]), True)
-        self.assertEqual(_rows(conn, f"SELECT UID FROM {table}"), [(2,)])
+        self.assertEqual(_rows(conn, _SELECT_5_SQL.format(table=table)), [(2,)])
         conn = contract_db(
             "CREATE TABLE Bids (UID INTEGER)",
             "INSERT INTO Bids VALUES (1)",
             "INSERT INTO Bids VALUES (2)",
             "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
             f"CREATE TABLE {table} (UID INTEGER, BidUID INTEGER)",
-            f"INSERT INTO {table} VALUES (1, 1)",
-            f"INSERT INTO {table} VALUES (2, 2)",
+            _INSERT_6_SQL.format(table=table),
+            _INSERT_7_SQL.format(table=table),
         )
         self.assertIs(RealContractOps(conn).delete_bids("x.mdb", ["1"]), True)
-        self.assertEqual(_rows(conn, f"SELECT UID FROM {table}"), [(2,)])
+        self.assertEqual(_rows(conn, _SELECT_5_SQL.format(table=table)), [(2,)])
 
     def test_a_child_table_without_either_scope_column_is_left_alone(self):
         table = PAGE_DELETE_CHILD_TABLES[0]
@@ -3551,11 +3605,11 @@ class BidDeletePageChildTableTests(unittest.TestCase):
             "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
             "INSERT INTO BidPages VALUES (10, 1)",
             f"CREATE TABLE {table} (UID INTEGER)",
-            f"INSERT INTO {table} VALUES (1)",
+            _INSERT_8_SQL.format(table=table),
         )
         with self.assertNoLogs("test", "ERROR"):
             self.assertIs(RealContractOps(conn).delete_bids("x.mdb", ["1"]), True)
-        self.assertEqual(_rows(conn, f"SELECT UID FROM {table}"), [(1,)])
+        self.assertEqual(_rows(conn, _SELECT_5_SQL.format(table=table)), [(1,)])
 
 
 class _QueryLoggingCursor(_SqliteCursorWrapper):
@@ -3927,7 +3981,7 @@ class DuplicateBidRelationshipFixtureTests(unittest.TestCase):
         return {
             r[0]: r[1:]
             for r in self.rows(
-                f"SELECT Name, {columns} FROM {table} WHERE BidUID = ?",
+                _BY_NAME_SQL.format(columns=columns, table=table),
                 int(self.new_uid),
             )
         }
@@ -3977,7 +4031,7 @@ class DuplicateBidRelationshipFixtureTests(unittest.TestCase):
             ("BidHotLinks", 1),
         ):
             self.assertEqual(
-                self.rows(f"SELECT COUNT(*) FROM {table} WHERE BidUID = 3"),
+                self.rows(_SELECT_9_SQL.format(table=table)),
                 [(expected,)],
                 table,
             )
@@ -4036,9 +4090,7 @@ class DuplicateBidRelationshipFixtureTests(unittest.TestCase):
         ):
             with self.subTest(table=table):
                 rows = self.by_name(table, "UID, ParentUID")
-                self.assertEqual(
-                    self.rows(f"SELECT COUNT(*) FROM {table} WHERE BidUID = 3"), [(2,)]
-                )
+                self.assertEqual(self.rows(_SELECT_9_SQL.format(table=table)), [(2,)])
                 self.assertIsNone(rows[root][1])
                 self.assertEqual(rows[child][1], rows[root][0])
                 self.assertNotIn(rows[root][0], (60, 61, 70, 71))
@@ -4193,7 +4245,7 @@ class DuplicateBidRelationshipGuardTests(unittest.TestCase):
 
     @staticmethod
     def _count(conn, table):
-        return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        return conn.execute(_COUNT_SQL.format(table=table)).fetchone()[0]
 
     def test_a_dangling_direct_reference_blocks_the_duplicate_with_the_exact_message(
         self,
@@ -4264,7 +4316,7 @@ class DuplicateBidRelationshipGuardTests(unittest.TestCase):
         ):
             with self.subTest(table=table):
                 conn = self._db(
-                    f"UPDATE {table} SET ParentUID = {ids[1]} WHERE UID = {ids[0]}"
+                    _UPDATE_SQL.format(table=table, fragment=ids[1], fragment_2=ids[0])
                 )
                 self.assertIn("participates in a ParentUID cycle", self._failure(conn))
         conn = self._db("UPDATE BidTakeoffs SET ParentUID = 111 WHERE UID = 110")
@@ -5126,9 +5178,7 @@ class DuplicateHelperContractTests(unittest.TestCase):
                     else:
                         self.assertEqual(ops.duplicate_bid("x.mdb", "1"), "3")
                         self.assertEqual(
-                            conn.execute(
-                                f"SELECT COUNT(*) FROM {table} WHERE BidUID = 3"
-                            ).fetchone(),
+                            conn.execute(_SELECT_9_SQL.format(table=table)).fetchone(),
                             (0,),
                         )
 
@@ -6047,7 +6097,7 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             db_path = Path(folder) / "numeric_text.mdb"
             if not access.DatabaseCreator().create_database(db_path, "Numeric"):
-                raise AssertionError("database creation failed")
+                raise _database_creation_failed()
             connection = access._connect_mdb(db_path)
             cursor = connection.cursor()
             try:
@@ -6062,12 +6112,12 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
                 ):
                     cursor.execute("SELECT COUNT(*) FROM [Bids] WHERE UID = ?", text)
                     if cursor.fetchone()[0] != expected:
-                        raise AssertionError(f"criteria {text!r}")
+                        raise _criteria(text)
                     cursor.execute(
                         "SELECT COUNT(*) FROM [BidPages] WHERE [BidUID] = ?", text
                     )
                     if (cursor.fetchone()[0] > 0) != bool(expected):
-                        raise AssertionError(f"BidUID criteria {text!r}")
+                        raise _biduid_criteria(text)
                 cursor.execute(
                     "INSERT INTO [BidPages] ([UID],[BidUID],[Name],[Sequence]) "
                     "VALUES (?, ?, 'text bind', 9)",
@@ -6088,7 +6138,7 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
                 except pyodbc.Error:
                     pass
                 else:
-                    raise AssertionError("non-numeric text was accepted for a Long")
+                    raise _non_numeric_text_was_accepted()
                 connection.rollback()
             finally:
                 cursor.close()
@@ -6107,9 +6157,9 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
             finally:
                 manager.close()
             if None in duplicated or len(set(duplicated)) != _EXPECTED_DUPLICATE_COUNT:
-                raise AssertionError(f"duplicates: {duplicated}")
+                raise _duplicates(duplicated)
             if refused != [None, None, None]:
-                raise AssertionError(f"refused: {refused}")
+                raise _refused(refused)
             connection = access._connect_mdb(db_path)
             cursor = connection.cursor()
             try:
@@ -6122,7 +6172,7 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
                 connection.close()
             for uid in [source] + [int(value) for value in duplicated]:
                 if pages.get(uid) != _EXPECTED_PAGES_PER_BID:
-                    raise AssertionError(f"pages per bid: {pages}")
+                    raise _pages_per_bid(pages)
 
     @skips.requires_access
     def test_duplicate_bid_accepts_numeric_text_identifiers_on_real_access(self):

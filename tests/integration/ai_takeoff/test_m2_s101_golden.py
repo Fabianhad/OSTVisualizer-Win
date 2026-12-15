@@ -7,6 +7,10 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
 
+from ost_visualizer.application.dtos.ai_takeoff_dtos import (
+    ElementOptions,
+    RegionSearchOptions,
+)
 from ost_visualizer.application.services.ai_changeset_store import (
     AiChangesetProposals,
     AiChangesetStore,
@@ -94,7 +98,9 @@ class S101LikeGoldenTests(unittest.TestCase):
         self.snapshot = self.read.page_snapshot("p1")
 
     def find(self, **kwargs):
-        return self.proposal.find_regions(self.snapshot, fx.BBOX_PTS, **kwargs)
+        return self.proposal.find_regions(
+            self.snapshot, fx.BBOX_PTS, options=RegionSearchOptions(**kwargs)
+        )
 
     def seeded(self, **kwargs):
         return self.find(seed_pts=fx.SEED_PTS, max_gap_in=fx.GAP_IN, **kwargs)
@@ -111,7 +117,11 @@ class S101LikeGoldenTests(unittest.TestCase):
         self.assertAlmostEqual(gap["length_in"], fx.DOOR_WIDTH_IN, delta=0.01)
         self.assertGreater(gap["length_in"], 12.0)
         data = self.proposal.propose_element(
-            "slab", "p1", region_id=room["id"], thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=room["id"], thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]
         (closing,) = data["assumptions"]
         self.assertEqual(
@@ -166,7 +176,9 @@ class S101LikeGoldenTests(unittest.TestCase):
     def test_a_whole_sheet_call_stays_within_the_time_budget(self):
         started = time.perf_counter()
         self.proposal.find_regions(
-            self.snapshot, [0, 0, 612, 792], max_gap_in=fx.GAP_IN
+            self.snapshot,
+            [0, 0, 612, 792],
+            options=RegionSearchOptions(max_gap_in=fx.GAP_IN),
         )
         self.assertLess(time.perf_counter() - started, 10.0)
 
@@ -198,7 +210,9 @@ class RealS101Tests(unittest.TestCase):
         self.assertGreater(segments["meta"]["total_count"], 0)
         whole = [0.0, 0.0, self.snapshot.width_pts, self.snapshot.height_pts]
         started = time.perf_counter()
-        result = self.proposal.find_regions(self.snapshot, whole, min_width=1.0)
+        result = self.proposal.find_regions(
+            self.snapshot, whole, options=RegionSearchOptions(min_width=1.0)
+        )
         self.assertTrue(result["success"], result)
         self.assertLess(time.perf_counter() - started, 60.0)
         seed = os.environ.get("OSTV_S101_SEED")
@@ -206,7 +220,11 @@ class RealS101Tests(unittest.TestCase):
         if seed and hand:
             x, y = (float(v) for v in seed.split(","))
             (room,) = self.proposal.find_regions(
-                self.snapshot, whole, seed_pts=[x, y], max_gap_in=40.0, min_width=1.0
+                self.snapshot,
+                whole,
+                options=RegionSearchOptions(
+                    seed_pts=[x, y], max_gap_in=40.0, min_width=1.0
+                ),
             )["data"]["regions"]
             self.assertAlmostEqual(
                 room["area_sf"], float(hand), delta=float(hand) * AREA_TOLERANCE

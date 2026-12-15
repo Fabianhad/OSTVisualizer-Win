@@ -2,6 +2,7 @@ import queue
 import threading
 import time
 import uuid
+from dataclasses import dataclass, fields
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     COLLABORATION_LOCK_SECONDS,
@@ -53,6 +54,7 @@ from ost_visualizer.application.services.remote_change_reconciliation_service im
 )
 from ost_visualizer.application.services.sql_collaboration_coordinator import (
     SqlCollaborationCoordinator,
+    SqlCollaborationServices,
 )
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
@@ -71,6 +73,106 @@ from ost_visualizer.infrastructure.sql.errors import (
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 
 _COORDINATOR_TYPE = SqlCollaborationCoordinator
+_SERVICE_ARGUMENT_COUNT = len(fields(SqlCollaborationServices))
+_SESSION_EXPIRED_RECONNECTING = (
+    "The SQL collaboration session expired. Reconnecting is required before editing."
+)
+_SESSION_EXPIRED_RECONNECT = (
+    "The SQL collaboration session expired. Reconnect before editing."
+)
+_EDIT_LOCK_EXPIRED = "The edit lock expired and can no longer be renewed."
+
+
+def _sql_collaboration_shutdown_did_not_complete() -> AssertionError:
+    return AssertionError("SQL collaboration shutdown did not complete")
+
+
+def _sql_collaboration_shutdown_failed(results) -> AssertionError:
+    return AssertionError(f"SQL collaboration shutdown failed: {results!r}")
+
+
+def _sql_collaboration_database_drain_did() -> AssertionError:
+    return AssertionError("SQL collaboration database drain did not complete")
+
+
+def _sql_collaboration_database_drain_failed(results) -> AssertionError:
+    return AssertionError(f"SQL collaboration database drain failed: {results!r}")
+
+
+def _reconciliation_callback_failed() -> RuntimeError:
+    return RuntimeError("reconciliation callback failed")
+
+
+def _no_edit_lock_was_requested() -> AssertionError:
+    return AssertionError("No edit lock was requested")
+
+
+def _server_unavailable() -> DatabaseCatalogError:
+    return DatabaseCatalogError("server unavailable", retryable=True)
+
+
+def _invalid_transaction_marker() -> ValueError:
+    return ValueError("invalid transaction marker")
+
+
+def _unexpected_poll_implementation_failure() -> RuntimeError:
+    return RuntimeError("unexpected poll implementation failure")
+
+
+def _committed_sql_transaction_marker() -> ValueError:
+    return ValueError("A committed SQL transaction marker has no ChangeLog records.")
+
+
+def _test_close_failure() -> DatabaseCatalogError:
+    return DatabaseCatalogError("test close failure")
+
+
+def _test_individual_release_failure() -> DatabaseCatalogError:
+    return DatabaseCatalogError("test individual release failure")
+
+
+def _second_lock_was_denied() -> ValueError:
+    return ValueError("second lock was denied")
+
+
+def _no_hierarchy_change_was_requested() -> AssertionError:
+    return AssertionError("No hierarchy change was requested")
+
+
+def _test_operation_journal_failure() -> OSError:
+    return OSError("test operation journal failure")
+
+
+def _listener_registry_unavailable() -> RuntimeError:
+    return RuntimeError("listener registry unavailable")
+
+
+def _remote_hydration_must_use_a_read() -> AssertionError:
+    return AssertionError("Remote hydration must use a read request.")
+
+
+def _sign_in_again() -> DatabaseCatalogError:
+    return DatabaseCatalogError("Sign in again.", credential_required=True)
+
+
+def _connection_lost() -> DatabaseCatalogError:
+    return DatabaseCatalogError("connection lost", retryable=True)
+
+
+def _test_poll_did_not_receive() -> OSError:
+    return OSError("test poll did not receive its release signal")
+
+
+def _test_draft_creation_was_not_released() -> RuntimeError:
+    return RuntimeError("test draft creation was not released")
+
+
+def _ui_dispatcher_must_be_pumped() -> AssertionError:
+    return AssertionError("The UI dispatcher must be pumped on its own thread")
+
+
+def _ui_dispatcher_was_still_busy_after(timeout) -> AssertionError:
+    return AssertionError(f"The UI dispatcher was still busy after {timeout} s")
 
 
 class _PendingOperationJournal:
@@ -96,14 +198,15 @@ class _FailingPendingOperationJournal(_PendingOperationJournal):
     def save(self, record):
         self.save_count += 1
         if self.save_count in self.failed_save_numbers:
-            raise OSError("test operation journal failure")
+            raise _test_operation_journal_failure()
         super().save(record)
 
 
 def _coordinator(*args, **kwargs):
     kwargs.setdefault("pending_mutations", PendingMutationRegistry())
     kwargs.setdefault("operation_journal", _PendingOperationJournal())
-    return _COORDINATOR_TYPE(*args, **kwargs)
+    services = SqlCollaborationServices(*args[:_SERVICE_ARGUMENT_COUNT])
+    return _COORDINATOR_TYPE(services, *args[_SERVICE_ARGUMENT_COUNT:], **kwargs)
 
 
 class _EventBus:
@@ -131,7 +234,7 @@ class _FailingUnsubscribeEventBus(_EventBus):
     def unsubscribe(self, event, callback):
         self.unsubscribe_attempts.append(event)
         if event == AppEvents.FILE_OPENED:
-            raise RuntimeError("listener registry unavailable")
+            raise _listener_registry_unavailable()
         super().unsubscribe(event, callback)
 
 
@@ -149,7 +252,7 @@ class _ReadRequestFactory:
     @staticmethod
     def request(_database_id, *, read_only):
         if not read_only:
-            raise AssertionError("Remote hydration must use a read request.")
+            raise _remote_hydration_must_use_a_read()
         return object()
 
 
@@ -196,9 +299,9 @@ def _shutdown_coordinator(coordinator):
         lambda success, message: (results.append((success, message)), completed.set())
     )
     if not completed.wait(2):
-        raise AssertionError("SQL collaboration shutdown did not complete")
+        raise _sql_collaboration_shutdown_did_not_complete()
     if results != [(True, "")]:
-        raise AssertionError(f"SQL collaboration shutdown failed: {results!r}")
+        raise _sql_collaboration_shutdown_failed(results)
 
 
 def _stop_database(coordinator, database_id):
@@ -212,9 +315,21 @@ def _stop_database(coordinator, database_id):
         ),
     )
     if not completed.wait(2):
-        raise AssertionError("SQL collaboration database drain did not complete")
+        raise _sql_collaboration_database_drain_did()
     if results != [(True, "")]:
-        raise AssertionError(f"SQL collaboration database drain failed: {results!r}")
+        raise _sql_collaboration_database_drain_failed(results)
+
+
+@dataclass(frozen=True)
+class _TestMutationOptions:
+    dependency_resources: tuple = ()
+    expected_id_count: int = 1
+    operation_id: str = ""
+    owning_surface: str = "main-plan"
+    lifecycle_critical: bool = True
+    mutation_type: CollaborationMutationType = (
+        CollaborationMutationType.TAKEOFF_PLACEMENT
+    )
 
 
 def _queue_test_mutation(
@@ -223,32 +338,30 @@ def _queue_test_mutation(
     resources,
     operation,
     callback,
-    *,
-    dependency_resources=(),
-    expected_id_count=1,
-    operation_id="",
-    owning_surface="main-plan",
-    lifecycle_critical=True,
-    mutation_type=CollaborationMutationType.TAKEOFF_PLACEMENT,
+    **options,
 ):
+    settings = _TestMutationOptions(**options)
     canonical_operation_id = str(
-        uuid.uuid5(uuid.NAMESPACE_URL, f"ostv-test:{operation_id or uuid.uuid4()}")
+        uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"ostv-test:{settings.operation_id or uuid.uuid4()}",
+        )
     )
     request = QueuedMutationRequest(
         database_id=database_id,
         operation_id=canonical_operation_id,
-        mutation_type=mutation_type,
-        owning_surface=owning_surface,
+        mutation_type=settings.mutation_type,
+        owning_surface=settings.owning_surface,
         resources=tuple(resources),
-        dependency_resources=tuple(dependency_resources),
-        payload={"test_operation": operation_id or canonical_operation_id},
-        lifecycle_critical=lifecycle_critical,
+        dependency_resources=tuple(settings.dependency_resources),
+        payload={"test_operation": settings.operation_id or canonical_operation_id},
+        lifecycle_critical=settings.lifecycle_critical,
     )
 
     def validate(result):
         if (
             result.outcome_status == MutationOutcomeStatus.COMMITTED
-            and len(result.created_resource_ids) != expected_id_count
+            and len(result.created_resource_ids) != settings.expected_id_count
         ):
             return "The test mutation returned an incomplete authoritative result."
         return ""
@@ -363,7 +476,7 @@ class _Reconciliation:
 
 class _RaisingReconciliation(_Reconciliation):
     def apply(self, _batch, projection_barrier=None, *, local_completion=False):
-        raise RuntimeError("reconciliation callback failed")
+        raise _reconciliation_callback_failed()
 
 
 class _DeferredProjectionReconciliation(_Reconciliation):
@@ -465,7 +578,7 @@ class _CollaborationStore:
         return ()
 
     def acquire_lock(self, database_id, session_id, resource, operation_description):
-        raise AssertionError("No edit lock was requested")
+        raise _no_edit_lock_was_requested()
 
     def acquire_locks(self, database_id, session_id, resources, operation_description):
         return tuple(
@@ -479,10 +592,10 @@ class _CollaborationStore:
         )
 
     def renew_lock(self, database_id, session_id, lock_token):
-        raise AssertionError("No edit lock was requested")
+        raise _no_edit_lock_was_requested()
 
     def release_lock(self, database_id, session_id, lock_token):
-        raise AssertionError("No edit lock was requested")
+        raise _no_edit_lock_was_requested()
 
     def poll_changes(self, database_id, after_version, limit, excluding_session_id):
         self.polled.set()
@@ -529,7 +642,7 @@ class _CredentialRecoveryStore(_CollaborationStore):
         self.attempts += 1
         if self.attempts == 1:
             self.failed.set()
-            raise DatabaseCatalogError("Sign in again.", credential_required=True)
+            raise _sign_in_again()
         self.restarted.set()
         return super().start_session(*args, **kwargs)
 
@@ -545,7 +658,7 @@ class _TransientRecoveryStore(_CollaborationStore):
     def heartbeat(self, *args):
         if not self.failed_once:
             self.failed_once = True
-            raise DatabaseCatalogError("connection lost", retryable=True)
+            raise _connection_lost()
         return super().heartbeat(*args)
 
 
@@ -573,7 +686,7 @@ class _AlwaysUnavailableStore(_CollaborationStore):
             self.first_failure.set()
         else:
             self.repeated_failure.set()
-        raise DatabaseCatalogError("server unavailable", retryable=True)
+        raise _server_unavailable()
 
 
 class _InvalidFeedStore(_CollaborationStore):
@@ -584,7 +697,7 @@ class _InvalidFeedStore(_CollaborationStore):
         _limit,
         _excluding_session_id,
     ):
-        raise ValueError("invalid transaction marker")
+        raise _invalid_transaction_marker()
 
 
 class _UnexpectedPollFailureStore(_CollaborationStore):
@@ -600,7 +713,7 @@ class _UnexpectedPollFailureStore(_CollaborationStore):
         _excluding_session_id,
     ):
         self.failed.set()
-        raise RuntimeError("unexpected poll implementation failure")
+        raise _unexpected_poll_implementation_failure()
 
 
 class _LockingStore(_CollaborationStore):
@@ -629,7 +742,7 @@ class _LockingStore(_CollaborationStore):
 
 class _InvalidCommittedHydrationStore(_LockingStore):
     def hydrate_operation(self, _database_id, _operation_id):
-        raise ValueError("A committed SQL transaction marker has no ChangeLog records.")
+        raise _committed_sql_transaction_marker()
 
 
 class _RecoverableProjectionStore(_LockingStore):
@@ -659,7 +772,7 @@ class _BlockedPollStore(_CollaborationStore):
     def poll_changes(self, database_id, _after_version, _limit, _excluding_session_id):
         self.poll_entered.set()
         if not self.release_poll.wait(2):
-            raise OSError("test poll did not receive its release signal")
+            raise _test_poll_did_not_receive()
         batch = _batch(database_id, "epoch", 0, 0)
         return DatabaseChangePollResult(
             observed_batch=batch,
@@ -669,12 +782,12 @@ class _BlockedPollStore(_CollaborationStore):
 
 class _FailedCloseStore(_CollaborationStore):
     def close_session(self, _database_id, _session_id, _reason):
-        raise DatabaseCatalogError("test close failure")
+        raise _test_close_failure()
 
 
 class _ReleaseFailsCloseSucceedsStore(_LockingStore):
     def release_lock(self, database_id, session_id, lock_token):
-        raise DatabaseCatalogError("test individual release failure")
+        raise _test_individual_release_failure()
 
 
 class _BatchAcquireFailureStore(_CollaborationStore):
@@ -684,7 +797,7 @@ class _BatchAcquireFailureStore(_CollaborationStore):
 
     def acquire_locks(self, database_id, session_id, resources, operation_description):
         self.acquire_failed.set()
-        raise ValueError("second lock was denied")
+        raise _second_lock_was_denied()
 
 
 class _BlockingDraftRegistry(LocalDraftRegistry):
@@ -696,7 +809,7 @@ class _BlockingDraftRegistry(LocalDraftRegistry):
     def begin(self, **kwargs):
         self.entered.set()
         if not self.proceed.wait(2):
-            raise RuntimeError("test draft creation was not released")
+            raise _test_draft_creation_was_not_released()
         return super().begin(**kwargs)
 
 
@@ -732,7 +845,7 @@ class _ProjectData:
         return True
 
     def replace_database_hierarchy(self, _file_entry, _cdn_types):
-        raise AssertionError("No hierarchy change was requested")
+        raise _no_hierarchy_change_was_requested()
 
     def replace_remote_bid_families(self, bid_ref, bid_data, families):
         if bid_ref != self.bid_ref:
@@ -878,10 +991,7 @@ class _FakeSqlServerState:
     def heartbeat(self, session_id):
         with self.guard:
             if not self._session_is_active(session_id):
-                raise self._expired_error(
-                    "The SQL collaboration session expired. Reconnecting is "
-                    "required before editing."
-                )
+                raise self._expired_error(_SESSION_EXPIRED_RECONNECTING)
             self.sessions[session_id]["heartbeat"] = self.now
 
     def disconnect(self, session_id, reason):
@@ -919,9 +1029,7 @@ class _FakeSqlServerState:
                 tuple(resource.lease_identity for resource in ordered)
             )
             if not self._session_is_active(session_id):
-                raise self._expired_error(
-                    "The SQL collaboration session expired. Reconnect before editing."
-                )
+                raise self._expired_error(_SESSION_EXPIRED_RECONNECT)
             live = self._live_locks()
             for resource in ordered:
                 held = live.get(resource.lease_identity)
@@ -951,16 +1059,12 @@ class _FakeSqlServerState:
     def renew(self, session_id, lock_token):
         with self.guard:
             if not self._session_is_active(session_id):
-                raise self._expired_error(
-                    "The SQL collaboration session expired. Reconnect before editing."
-                )
+                raise self._expired_error(_SESSION_EXPIRED_RECONNECT)
             for lock in self._live_locks().values():
                 if lock["token"] == lock_token and lock["owner"] == session_id:
                     lock["expires"] = self.now + COLLABORATION_LOCK_SECONDS
                     return lock["resource"]
-            raise self._expired_error(
-                "The edit lock expired and can no longer be renewed."
-            )
+            raise self._expired_error(_EDIT_LOCK_EXPIRED)
 
     def release(self, session_id, lock_token):
         with self.guard:
@@ -1044,7 +1148,7 @@ class _UiThreadDispatcher:
 
     def pump_until(self, predicate, timeout=5.0):
         if threading.get_ident() != self.ui_thread:
-            raise AssertionError("The UI dispatcher must be pumped on its own thread")
+            raise _ui_dispatcher_must_be_pumped()
         deadline = time.monotonic() + timeout
         while not predicate():
             remaining = deadline - time.monotonic()
@@ -1066,7 +1170,7 @@ class _UiThreadDispatcher:
         caller asserts the returned count stayed below it. Work that never goes
         idle (a busy thread that schedules no callbacks) fails after `timeout`."""
         if threading.get_ident() != self.ui_thread:
-            raise AssertionError("The UI dispatcher must be pumped on its own thread")
+            raise _ui_dispatcher_must_be_pumped()
         if is_busy is None:
 
             def is_busy():
@@ -1084,9 +1188,7 @@ class _UiThreadDispatcher:
             except queue.Empty:
                 if is_busy():
                     if time.monotonic() > deadline:
-                        raise AssertionError(
-                            f"The UI dispatcher was still busy after {timeout} s"
-                        ) from None
+                        raise _ui_dispatcher_was_still_busy_after(timeout) from None
                     continue
                 try:
                     callback, payload = self._queue.get_nowait()

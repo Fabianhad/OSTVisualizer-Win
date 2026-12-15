@@ -382,6 +382,18 @@ class PendingSqlOperationRepositoryDurabilityTests(unittest.TestCase):
             ("text", "not canonical"),
             (7, "not canonical"),
             (
+                {"version": 1, "operations": [["x"]]},
+                "^Pending SQL operation entries must be objects$",
+            ),
+            (
+                {"version": 1, "operations": [record, 7]},
+                "^Pending SQL operation entries must be objects$",
+            ),
+            (
+                {"version": 1, "operations": [None]},
+                "^Pending SQL operation entries must be objects$",
+            ),
+            (
                 {"version": 1, "operations": [{**record, "resources": ["x"]}]},
                 "resources are not canonical",
             ),

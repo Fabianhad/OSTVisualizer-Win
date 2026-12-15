@@ -13,6 +13,12 @@ from ...domain.entities.annotation import (
     ANNOTATION_TYPE_TEXT,
 )
 from ...domain.entities.annotation_style import AnnotationStyle
+from ..errors import (
+    annotation_style_button_requires_a_tool,
+    annotation_style_button_requires_a_tool_2,
+    annotation_style_menu_requires_a_tool,
+    annotation_style_menu_requires_a_tool_2,
+)
 from ..managers.icon_manager import IconId, IconManager
 from ..texts import (
     ANNOTATION_STYLE_CONTROLS_ACTION_BOLD,
@@ -65,9 +71,9 @@ def create_annotation_style_menu(
     annotation_type: str | None = None,
 ) -> QtWidgets.QMenu:
     if get_style is None:
-        raise ValueError("Annotation style menu requires a tool-specific getter")
+        raise annotation_style_menu_requires_a_tool()
     if set_style is None:
-        raise ValueError("Annotation style menu requires a tool-specific setter")
+        raise annotation_style_menu_requires_a_tool_2()
     if annotation_type == ANNOTATION_TYPE_TEXT:
         return _create_font_annotation_style_menu(
             parent,
@@ -147,34 +153,23 @@ def _add_shape_line_width_menu_items(
     return _refresh_checked_width
 
 
-def _create_font_annotation_style_menu(
-    parent: QtWidgets.QWidget,
-    get_style: StyleGetter,
-    set_style: StyleSetter,
-    *,
-    include_alignment: bool,
-    color_label: str,
-    menu_property: str,
-) -> QtWidgets.QMenu:
-    menu = QtWidgets.QMenu(parent)
-    menu.setProperty("annotationDefaultStyleMenu", True)
-    menu.setProperty("fontAnnotationDefaultStyleMenu", True)
-    menu.setProperty(menu_property, True)
+def _add_font_family_combo(menu: QtWidgets.QMenu) -> QtWidgets.QFontComboBox:
     font_action = QtWidgets.QWidgetAction(menu)
     font_combo = QtWidgets.QFontComboBox(menu)
     font_combo.setToolTip(ANNOTATION_STYLE_CONTROLS_TOOLTIP_FONT_FAMILY)
     font_action.setDefaultWidget(font_combo)
     menu.addAction(font_action)
+    return font_combo
+
+
+def _add_font_size_menu(
+    menu: QtWidgets.QMenu, set_font_size: Callable[[int], None]
+) -> dict[int, QtGui.QAction]:
     size_menu = QtWidgets.QMenu(ANNOTATION_STYLE_CONTROLS_MENU_FONT_SIZE, menu)
     menu.addMenu(size_menu)
     size_group = QtGui.QActionGroup(size_menu)
     size_group.setExclusive(True)
     size_actions: dict[int, QtGui.QAction] = {}
-
-    def _set_font_size(size: int) -> None:
-        set_style(font_size=size)
-        _refresh_text_menu_state()
-
     for size in TEXT_FONT_SIZES:
         action = QtGui.QAction(str(size), size_menu)
         action.setCheckable(True)
@@ -182,12 +177,15 @@ def _create_font_annotation_style_menu(
         size_group.addAction(action)
         size_menu.addAction(action)
         action.triggered.connect(
-            lambda _checked=False, selected_size=size: _set_font_size(selected_size)
+            lambda _checked=False, selected_size=size: set_font_size(selected_size)
         )
         size_actions[size] = action
-    menu.addSeparator()
-    color_action = QtGui.QAction(color_label, menu)
-    menu.addAction(color_action)
+    return size_actions
+
+
+def _add_font_style_actions(
+    menu: QtWidgets.QMenu,
+) -> tuple[QtGui.QAction, QtGui.QAction, QtGui.QAction]:
     bold_action = QtGui.QAction(ANNOTATION_STYLE_CONTROLS_ACTION_BOLD, menu)
     bold_action.setCheckable(True)
     IconManager.apply(bold_action, IconId.FORMAT_BOLD)
@@ -200,34 +198,43 @@ def _create_font_annotation_style_menu(
     menu.addAction(bold_action)
     menu.addAction(italic_action)
     menu.addAction(underline_action)
+    return bold_action, italic_action, underline_action
+
+
+def _add_text_alignment_menu(
+    menu: QtWidgets.QMenu, set_text_align: Callable[[int], None]
+) -> dict[int, QtGui.QAction]:
     align_actions: dict[int, QtGui.QAction] = {}
-    if include_alignment:
-        align_menu = QtWidgets.QMenu(ANNOTATION_STYLE_CONTROLS_MENU_ALIGNMENT, menu)
-        menu.addMenu(align_menu)
-        align_group = QtGui.QActionGroup(align_menu)
-        align_group.setExclusive(True)
+    align_menu = QtWidgets.QMenu(ANNOTATION_STYLE_CONTROLS_MENU_ALIGNMENT, menu)
+    menu.addMenu(align_menu)
+    align_group = QtGui.QActionGroup(align_menu)
+    align_group.setExclusive(True)
+    for value, label, icon_id in (
+        (0, ANNOTATION_STYLE_CONTROLS_ACTION_LEFT, IconId.FORMAT_ALIGN_LEFT),
+        (1, ANNOTATION_STYLE_CONTROLS_ACTION_CENTER, IconId.FORMAT_ALIGN_CENTER),
+        (2, ANNOTATION_STYLE_CONTROLS_ACTION_RIGHT, IconId.FORMAT_ALIGN_RIGHT),
+    ):
+        action = QtGui.QAction(label, align_menu)
+        action.setCheckable(True)
+        action.setData(value)
+        IconManager.apply(action, icon_id)
+        align_group.addAction(action)
+        align_menu.addAction(action)
+        action.triggered.connect(
+            lambda _checked=False, selected_align=value: set_text_align(selected_align)
+        )
+        align_actions[value] = action
+    return align_actions
 
-        def _set_text_align(align: int) -> None:
-            set_style(text_align=align)
-            _refresh_text_menu_state()
 
-        for value, label, icon_id in (
-            (0, ANNOTATION_STYLE_CONTROLS_ACTION_LEFT, IconId.FORMAT_ALIGN_LEFT),
-            (1, ANNOTATION_STYLE_CONTROLS_ACTION_CENTER, IconId.FORMAT_ALIGN_CENTER),
-            (2, ANNOTATION_STYLE_CONTROLS_ACTION_RIGHT, IconId.FORMAT_ALIGN_RIGHT),
-        ):
-            action = QtGui.QAction(label, align_menu)
-            action.setCheckable(True)
-            action.setData(value)
-            IconManager.apply(action, icon_id)
-            align_group.addAction(action)
-            align_menu.addAction(action)
-            action.triggered.connect(
-                lambda _checked=False, selected_align=value: _set_text_align(
-                    selected_align
-                )
-            )
-            align_actions[value] = action
+def _font_menu_state_refresher(
+    get_style: StyleGetter,
+    font_combo: QtWidgets.QFontComboBox,
+    size_actions: dict[int, QtGui.QAction],
+    style_actions: tuple[QtGui.QAction, QtGui.QAction, QtGui.QAction],
+    align_actions: dict[int, QtGui.QAction],
+) -> Callable[[], None]:
+    bold_action, italic_action, underline_action = style_actions
 
     def _refresh_text_menu_state() -> None:
         style = get_style()
@@ -241,6 +248,46 @@ def _create_font_annotation_style_menu(
         underline_action.setChecked(bool(style.font_underline))
         for align, action in align_actions.items():
             action.setChecked(align == int(style.text_align))
+
+    return _refresh_text_menu_state
+
+
+def _create_font_annotation_style_menu(
+    parent: QtWidgets.QWidget,
+    get_style: StyleGetter,
+    set_style: StyleSetter,
+    *,
+    include_alignment: bool,
+    color_label: str,
+    menu_property: str,
+) -> QtWidgets.QMenu:
+    menu = QtWidgets.QMenu(parent)
+    menu.setProperty("annotationDefaultStyleMenu", True)
+    menu.setProperty("fontAnnotationDefaultStyleMenu", True)
+    menu.setProperty(menu_property, True)
+    font_combo = _add_font_family_combo(menu)
+
+    def _set_font_size(size: int) -> None:
+        set_style(font_size=size)
+        _refresh_text_menu_state()
+
+    size_actions = _add_font_size_menu(menu, _set_font_size)
+    menu.addSeparator()
+    color_action = QtGui.QAction(color_label, menu)
+    menu.addAction(color_action)
+    style_actions = _add_font_style_actions(menu)
+    bold_action, italic_action, underline_action = style_actions
+
+    def _set_text_align(align: int) -> None:
+        set_style(text_align=align)
+        _refresh_text_menu_state()
+
+    align_actions = (
+        _add_text_alignment_menu(menu, _set_text_align) if include_alignment else {}
+    )
+    _refresh_text_menu_state = _font_menu_state_refresher(
+        get_style, font_combo, size_actions, style_actions, align_actions
+    )
 
     def _choose_default_text_color() -> None:
         style = get_style()
@@ -286,9 +333,9 @@ def create_annotation_style_button(
     annotation_type: str | None = None,
 ) -> QtWidgets.QToolButton:
     if get_style is None:
-        raise ValueError("Annotation style button requires a tool-specific getter")
+        raise annotation_style_button_requires_a_tool()
     if set_style is None:
-        raise ValueError("Annotation style button requires a tool-specific setter")
+        raise annotation_style_button_requires_a_tool_2()
     button = QtWidgets.QToolButton(parent)
     button.setArrowType(QtCore.Qt.ArrowType.DownArrow)
     button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)

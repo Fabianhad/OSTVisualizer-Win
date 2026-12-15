@@ -37,6 +37,10 @@ from tests.presentation.dialogs.options.preference_support import (
 )
 
 
+def _listener_registry_unavailable() -> RuntimeError:
+    return RuntimeError("listener registry unavailable")
+
+
 def _app():
     app = QtWidgets.QApplication.instance()
     if app is None:
@@ -379,7 +383,7 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
 
         class FailingAccess(_Access):
             def unsubscribe_access_state_changed(self, callback):
-                raise RuntimeError("listener registry unavailable")
+                raise _listener_registry_unavailable()
 
         access = FailingAccess()
         coordinator = ToolbarStateCoordinator(_UiState(), access, _ProjectData())
@@ -567,31 +571,30 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
         self.assertTrue(select_all_action.isEnabled())
         self.assertTrue(plan_view.selection_enabled)
 
-    def test_page_actions_wait_for_plan_projection_to_match_active_page(self):
-        _app()
-        ui_state = _UiState(active_page_uid="p1")
-        coordinator = ToolbarStateCoordinator(ui_state, _Access(), _ProjectData())
-        plan_view = _PlanView()
-        plan_view.has_selection = True
-        select_action = QtGui.QAction()
-        select_action.setCheckable(True)
-        place_action = QtGui.QAction()
-        place_action.setCheckable(True)
-        annotation_action = QtGui.QAction()
-        annotation_action.setCheckable(True)
-        action_group = QtGui.QActionGroup(None)
-        action_group.setExclusive(True)
-        action_group.addAction(select_action)
-        action_group.addAction(place_action)
-        action_group.addAction(annotation_action)
-        copy_action = QtGui.QAction()
-        paste_action = QtGui.QAction()
-        delete_action = QtGui.QAction()
-        duplicate_action = QtGui.QAction()
-        select_all_action = QtGui.QAction()
-        undo_action = QtGui.QAction()
-        page_interactive = []
+    @staticmethod
+    def _page_projection_actions():
+        actions = SimpleNamespace()
+        actions.select = QtGui.QAction()
+        actions.select.setCheckable(True)
+        actions.place = QtGui.QAction()
+        actions.place.setCheckable(True)
+        actions.annotation = QtGui.QAction()
+        actions.annotation.setCheckable(True)
+        actions.group = QtGui.QActionGroup(None)
+        actions.group.setExclusive(True)
+        actions.group.addAction(actions.select)
+        actions.group.addAction(actions.place)
+        actions.group.addAction(actions.annotation)
+        actions.copy = QtGui.QAction()
+        actions.paste = QtGui.QAction()
+        actions.delete = QtGui.QAction()
+        actions.duplicate = QtGui.QAction()
+        actions.select_all = QtGui.QAction()
+        actions.undo = QtGui.QAction()
+        return actions
 
+    @staticmethod
+    def _wire_page_projection(coordinator, actions, plan_view, page_interactive):
         class Handler:
             def reconcile_geometry_edit_access(self, _allowed):
                 pass
@@ -610,60 +613,58 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
             def can_redo(self):
                 return False
 
-        coordinator.set_select_action(select_action)
-        coordinator.set_place_action(place_action)
-        coordinator.set_annotation_tool_actions([annotation_action])
-        coordinator.set_copy_action(copy_action)
-        coordinator.set_paste_action(paste_action)
-        coordinator.set_delete_action(delete_action)
-        coordinator.set_duplicate_action(duplicate_action)
-        coordinator.set_select_all_action(select_all_action)
-        coordinator.set_undo_action(undo_action)
+        coordinator.set_select_action(actions.select)
+        coordinator.set_place_action(actions.place)
+        coordinator.set_annotation_tool_actions([actions.annotation])
+        coordinator.set_copy_action(actions.copy)
+        coordinator.set_paste_action(actions.paste)
+        coordinator.set_delete_action(actions.delete)
+        coordinator.set_duplicate_action(actions.duplicate)
+        coordinator.set_select_all_action(actions.select_all)
+        coordinator.set_undo_action(actions.undo)
         coordinator.set_undo_service(Undo())
         coordinator.set_page_settings_bar(PageSettings())
         coordinator.set_plan_view_handler(Handler())
         coordinator.set_tab_widget(_IndexWidget(TAB_INDEX_TAKEOFF))
         coordinator.set_view_stack(_IndexWidget(1))
         coordinator.set_plan_view(plan_view)
-        place_action.setChecked(True)
+
+    def _assert_page_actions_enabled(self, actions, page_interactive, enabled):
+        check = self.assertTrue if enabled else self.assertFalse
+        check(actions.place.isEnabled())
+        check(actions.annotation.isEnabled())
+        check(actions.copy.isEnabled())
+        check(actions.paste.isEnabled())
+        check(actions.delete.isEnabled())
+        check(actions.duplicate.isEnabled())
+        check(actions.select_all.isEnabled())
+        check(actions.undo.isEnabled())
+        check(page_interactive[-1])
+
+    def test_page_actions_wait_for_plan_projection_to_match_active_page(self):
+        _app()
+        ui_state = _UiState(active_page_uid="p1")
+        coordinator = ToolbarStateCoordinator(ui_state, _Access(), _ProjectData())
+        plan_view = _PlanView()
+        plan_view.has_selection = True
+        actions = self._page_projection_actions()
+        page_interactive = []
+        self._wire_page_projection(coordinator, actions, plan_view, page_interactive)
+        actions.place.setChecked(True)
         coordinator.refresh()
-        self.assertTrue(place_action.isChecked())
-        self.assertTrue(place_action.isEnabled())
-        self.assertTrue(annotation_action.isEnabled())
-        self.assertTrue(copy_action.isEnabled())
-        self.assertTrue(paste_action.isEnabled())
-        self.assertTrue(delete_action.isEnabled())
-        self.assertTrue(duplicate_action.isEnabled())
-        self.assertTrue(select_all_action.isEnabled())
-        self.assertTrue(undo_action.isEnabled())
-        self.assertTrue(page_interactive[-1])
+        self.assertTrue(actions.place.isChecked())
+        self._assert_page_actions_enabled(actions, page_interactive, enabled=True)
         ui_state.active_page_uid = "p2"
         coordinator.refresh()
-        self.assertFalse(place_action.isEnabled())
-        self.assertFalse(annotation_action.isEnabled())
-        self.assertFalse(copy_action.isEnabled())
-        self.assertFalse(paste_action.isEnabled())
-        self.assertFalse(delete_action.isEnabled())
-        self.assertFalse(duplicate_action.isEnabled())
-        self.assertFalse(select_all_action.isEnabled())
-        self.assertFalse(undo_action.isEnabled())
-        self.assertFalse(page_interactive[-1])
+        self._assert_page_actions_enabled(actions, page_interactive, enabled=False)
         self.assertFalse(plan_view.selection_enabled)
         self.assertFalse(plan_view.editing_enabled)
-        self.assertTrue(select_action.isChecked())
-        self.assertFalse(place_action.isChecked())
+        self.assertTrue(actions.select.isChecked())
+        self.assertFalse(actions.place.isChecked())
         plan_view.current_page_uid = "p2"
         coordinator.refresh()
-        self.assertTrue(place_action.isEnabled())
-        self.assertTrue(annotation_action.isEnabled())
-        self.assertTrue(copy_action.isEnabled())
-        self.assertTrue(paste_action.isEnabled())
-        self.assertTrue(delete_action.isEnabled())
-        self.assertTrue(duplicate_action.isEnabled())
-        self.assertTrue(select_all_action.isEnabled())
-        self.assertTrue(undo_action.isEnabled())
-        self.assertTrue(page_interactive[-1])
-        self.assertTrue(select_action.isChecked())
+        self._assert_page_actions_enabled(actions, page_interactive, enabled=True)
+        self.assertTrue(actions.select.isChecked())
 
     def test_access_loss_releases_main_plan_geometry_edit_ownership(self):
         _app()

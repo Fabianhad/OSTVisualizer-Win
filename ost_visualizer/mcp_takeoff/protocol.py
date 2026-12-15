@@ -61,20 +61,13 @@ class JsonRpcStdioServer:
         if "id" not in request:
             return None
         request_id = request.get("id")
-        if not _is_valid_id(request_id):
-            return _error(None, INVALID_REQUEST, "Invalid JSON-RPC id")
-        if request.get("jsonrpc") != "2.0":
-            return _error(request_id, INVALID_REQUEST, "JSON-RPC version must be 2.0")
+        envelope_error = _envelope_error(request, request_id)
+        if envelope_error is not None:
+            return envelope_error
         method = request.get("method")
-        if not isinstance(method, str):
-            return _error(request_id, INVALID_REQUEST, "Missing JSON-RPC method")
         params = request.get("params")
         if params is None:
             params = {}
-        if not isinstance(params, dict):
-            return _error(
-                request_id, INVALID_PARAMS, "JSON-RPC params must be an object"
-            )
         try:
             result = self._dispatch(method, params)
         except JsonRpcError as exc:
@@ -116,6 +109,19 @@ class JsonRpcStdioServer:
 
 def _encode(response: dict) -> str:
     return json.dumps(response, separators=(",", ":"))
+
+
+def _envelope_error(request: dict, request_id: Any) -> dict | None:
+    if not _is_valid_id(request_id):
+        return _error(None, INVALID_REQUEST, "Invalid JSON-RPC id")
+    if request.get("jsonrpc") != "2.0":
+        return _error(request_id, INVALID_REQUEST, "JSON-RPC version must be 2.0")
+    if not isinstance(request.get("method"), str):
+        return _error(request_id, INVALID_REQUEST, "Missing JSON-RPC method")
+    params = request.get("params")
+    if params is not None and not isinstance(params, dict):
+        return _error(request_id, INVALID_PARAMS, "JSON-RPC params must be an object")
+    return None
 
 
 def _is_valid_id(value: Any) -> bool:

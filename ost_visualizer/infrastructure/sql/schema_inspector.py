@@ -10,6 +10,13 @@ if TYPE_CHECKING:
     from ...domain.entities.database_descriptor import SqlServerDatabaseLocation
 
 
+_MODULES_SQL = (
+    "SELECT s.name, o.name FROM sys.objects o JOIN sys.schemas s ON "
+    "s.schema_id=o.schema_id WHERE o.is_ms_shipped=0 AND o.type IN "
+    "({placeholders}) ORDER BY s.name, o.name"
+)
+
+
 @dataclass(frozen=True)
 class SqlColumnInventory:
     schema_name: str
@@ -311,10 +318,7 @@ def _group_indexes(rows) -> tuple[SqlIndexInventory, ...]:
 def _modules(cursor, *module_types: str) -> tuple[SqlModuleInventory, ...]:
     placeholders = ",".join("?" for _ in module_types)
     cursor.execute(
-        "SELECT s.name, o.name FROM sys.objects o "
-        "JOIN sys.schemas s ON s.schema_id=o.schema_id "
-        f"WHERE o.is_ms_shipped=0 AND o.type IN ({placeholders}) "
-        "ORDER BY s.name, o.name",
+        _MODULES_SQL.format(placeholders=placeholders),
         *module_types,
     )
     return tuple(

@@ -4,7 +4,7 @@ import importlib
 import os
 import unittest
 import weakref
-from dataclasses import replace
+from dataclasses import fields, replace
 from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import patch
@@ -61,6 +61,11 @@ from ost_visualizer.presentation.components.conditions_sidebar import Conditions
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
+from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
+    EditConditionDialog,
+    EditConditionDialogFlags,
+)
+from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialogCallbacks
 from ost_visualizer.presentation.handlers.condition_action_handler import (
     ConditionActionHandler,
 )
@@ -94,6 +99,7 @@ from ost_visualizer.shared.texts import (
 from tests.application.services import (
     test_sql_collaboration_coordinator as _coordinator_tests,
 )
+from tests.helpers.call_recorder import bound_call_options
 from tests.helpers.raised import Raised
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
@@ -111,6 +117,40 @@ from tests.presentation.managers.permission_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _unexpected_modal_call_patch(name) -> AssertionError:
+    return AssertionError(
+        f"unexpected modal call {name}: patch it in the test that expects it"
+    )
+
+
+def _could_not_queue() -> ValueError:
+    return ValueError("Could not queue.")
+
+
+def _unexpected_queue_failure() -> LookupError:
+    return LookupError("unexpected queue failure")
+
+
+def _sql_mutation_queue_is_full() -> RuntimeError:
+    return RuntimeError("The SQL mutation queue is full.")
+
+
+def _on_committed_failed() -> RuntimeError:
+    return RuntimeError("on_committed failed")
+
+
+def _abort_failed() -> RuntimeError:
+    return RuntimeError("abort failed")
+
+
+def _sql_condition_deletion_must_not_run() -> AssertionError:
+    return AssertionError("SQL condition deletion must not run synchronously")
+
+
+def _blocked_folder_delete_should_not_run() -> AssertionError:
+    return AssertionError("blocked folder delete should not run")
 
 
 def _app():
@@ -550,9 +590,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
 
             @staticmethod
             def delete_conditions(*_args):
-                raise AssertionError(
-                    "SQL condition deletion must not run synchronously"
-                )
+                raise _sql_condition_deletion_must_not_run()
 
             @staticmethod
             def queue_conditions_delete(database_id, bid_uid, condition_uids, callback):
@@ -762,7 +800,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         self.assertEqual(handler._pending_sql_operations, {key})
 
         def failing_submit(_callback):
-            raise ValueError("Could not queue.")
+            raise _could_not_queue()
 
         with patch(
             "ost_visualizer.presentation.handlers.condition_action_handler.show_warning"
@@ -798,7 +836,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         callbacks = []
 
         def broken_submit(_callback):
-            raise LookupError("unexpected queue failure")
+            raise _unexpected_queue_failure()
 
         with self.assertRaises(LookupError):
             handler._submit_sql_condition_operation(
@@ -1490,183 +1528,193 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 "mdb_committed",
             ):
                 with self.subTest(kind=kind, outcome=outcome):
-                    conditions, folders = self._foldered_conditions()
-                    sidebar = ConditionsSidebar(None)
-                    sidebar.load_conditions(conditions, folders, "Project")
-                    sidebar.set_edit_enabled(True)
-                    sidebar.set_create_folder_enabled(True)
-                    callbacks = []
-                    writes = []
-                    errors = []
+                    self._check_inline_rename(app, kind, outcome)
 
-                    def queue(*args, callbacks=callbacks, writes=writes):
-                        writes.append(args[:-1])
-                        callbacks.append(args[-1])
-                        return True
+    @staticmethod
+    def _inline_rename_handler(rename):
+        conditions = rename.conditions
+        folders = rename.folders
+        sidebar = rename.sidebar
+        outcome = rename.outcome
 
-                    def reject(*args, outcome=outcome, writes=writes):
-                        writes.append(args)
-                        if outcome == "mdb_committed":
-                            project_saved_name()
-                        return SimpleNamespace(
-                            success=outcome == "mdb_committed", error="Rejected"
-                        )
+        def queue(*args):
+            rename.writes.append(args[:-1])
+            rename.callbacks.append(args[-1])
+            return True
 
-                    def save_folder(*args):
-                        saved = reject(*args).success
-                        return WriteReloadResult(saved, saved, saved)
+        def reject(*args):
+            rename.writes.append(args)
+            if outcome == "mdb_committed":
+                project_saved_name()
+            return SimpleNamespace(success=outcome == "mdb_committed", error="Rejected")
 
-                    def project_saved_name(
-                        *, conditions=conditions, folders=folders, kind=kind
-                    ):
-                        target = (
-                            conditions["c1"] if kind == "condition" else folders["f1"]
-                        )
-                        target.name = "Requested name"
-                        refresh()
+        def save_folder(*args):
+            saved = reject(*args).success
+            return WriteReloadResult(saved, saved, saved)
 
-                    def refresh(
-                        *, conditions=conditions, folders=folders, sidebar=sidebar
-                    ):
-                        sidebar.load_conditions(conditions, folders, "Project")
+        def project_saved_name():
+            target = conditions["c1"] if rename.kind == "condition" else folders["f1"]
+            target.name = "Requested name"
+            refresh()
 
-                    coordinator = SimpleNamespace(
-                        ui_access_manager=SimpleNamespace(
-                            is_allowed=lambda _feature: True
-                        ),
-                        conditions_sidebar=sidebar,
-                        flush_deferred_for_file=lambda _path, *, outcome=outcome: (
-                            outcome != "flush_rejected"
-                        ),
-                        refresh_conditions_ui=refresh,
-                        highlight_sidebar=sidebar.highlight_conditions,
-                        present_queued_mutation_error=lambda *args, errors=errors: (
-                            errors.append(args)
+        def refresh():
+            sidebar.load_conditions(conditions, folders, "Project")
+
+        rename.project_saved_name = project_saved_name
+        coordinator = SimpleNamespace(
+            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+            conditions_sidebar=sidebar,
+            flush_deferred_for_file=lambda _path: outcome != "flush_rejected",
+            refresh_conditions_ui=refresh,
+            highlight_sidebar=sidebar.highlight_conditions,
+            present_queued_mutation_error=lambda *args: rename.errors.append(args),
+        )
+        return ConditionActionHandler(
+            coordinator=coordinator,
+            project_write_service=SimpleNamespace(
+                uses_sql_collaboration_mutations=lambda _path: outcome.startswith(
+                    "sql_"
+                ),
+                queue_conditions_update=queue,
+                queue_condition_folder_rename=queue,
+                update_condition=reject,
+                rename_condition_folder_result=save_folder,
+            ),
+            project_read_service=None,
+            project_data=SimpleNamespace(
+                get_bid=lambda _ref: conditions,
+                is_current_bid_locked=lambda: False,
+            ),
+            ui_state_manager=SimpleNamespace(
+                get_selected_bid_ref=lambda: BidRef("db.mdb", "bid-1")
+            ),
+            workspace_state_model=make_workspace_state_model(),
+        )
+
+    @staticmethod
+    def _start_inline_rename(sidebar, kind):
+        if kind == "condition":
+            item = sidebar._condition_items["c1"]
+            column = 1
+            sidebar.tree.setCurrentItem(item)
+            sidebar.tree.editItem(item, column)
+        else:
+            item = sidebar._folder_items["f1"]
+            column = 0
+            sidebar.start_folder_edit("f1")
+        return item, column
+
+    def _assert_inline_rename_writes(self, rename):
+        writes = rename.writes
+        outcome = rename.outcome
+        kind = rename.kind
+        self.assertEqual(
+            len(writes),
+            0 if outcome in ("escape", "flush_rejected") else 1,
+        )
+        if writes and outcome.startswith("sql_"):
+            self.assertEqual(
+                writes[0],
+                (
+                    (
+                        "db.mdb",
+                        "bid-1",
+                        ["c1"],
+                        {"name": "Requested name"},
+                    )
+                    if kind == "condition"
+                    else ("db.mdb", "bid-1", "f1", "Requested name")
+                ),
+            )
+        elif writes and kind == "condition":
+            self.assertEqual(writes[0][:3], ("db.mdb", "bid-1", "c1"))
+            self.assertEqual(writes[0][3].get_changes(), {"name": "Requested name"})
+        elif writes:
+            self.assertEqual(writes[0], ("db.mdb", "f1", "Requested name"))
+
+    def _assert_inline_rename_result(self, rename, column, original):
+        sidebar = rename.sidebar
+        outcome = rename.outcome
+        kind = rename.kind
+        restored = (
+            sidebar._condition_items["c1"]
+            if kind == "condition"
+            else sidebar._folder_items["f1"]
+        )
+        committed = outcome.endswith("committed")
+        self.assertEqual(
+            restored.text(column),
+            "Requested name" if committed else original,
+        )
+        self._assert_inline_rename_writes(rename)
+        self.assertEqual(len(rename.errors), int(outcome == "sql_rejected"))
+        self.assertEqual(
+            rename.conditions["c1"].name,
+            ("Requested name" if committed and kind == "condition" else "Condition 1"),
+        )
+        self.assertEqual(
+            rename.folders["f1"].name,
+            ("Requested name" if committed and kind == "folder" else "Folder 1"),
+        )
+
+    def _check_inline_rename(self, app, kind, outcome):
+        conditions, folders = self._foldered_conditions()
+        sidebar = ConditionsSidebar(None)
+        sidebar.load_conditions(conditions, folders, "Project")
+        sidebar.set_edit_enabled(True)
+        sidebar.set_create_folder_enabled(True)
+        rename = SimpleNamespace(
+            kind=kind,
+            outcome=outcome,
+            conditions=conditions,
+            folders=folders,
+            sidebar=sidebar,
+            callbacks=[],
+            writes=[],
+            errors=[],
+        )
+        handler = self._inline_rename_handler(rename)
+        sidebar.condition_renamed.connect(handler.on_condition_renamed)
+        sidebar.folder_renamed.connect(handler.on_folder_renamed)
+        try:
+            sidebar.show()
+            sidebar.tree.expandAll()
+            app.processEvents()
+            item, column = self._start_inline_rename(sidebar, kind)
+            original = item.text(column)
+            editor = sidebar.tree.viewport().focusWidget()
+            self.assertIsInstance(editor, QtWidgets.QLineEdit)
+            editor.selectAll()
+            QTest.keyClicks(editor, "Requested name")
+            QTest.keyClick(
+                editor,
+                (
+                    QtCore.Qt.Key.Key_Escape
+                    if outcome == "escape"
+                    else QtCore.Qt.Key.Key_Return
+                ),
+            )
+            app.processEvents()
+            if rename.callbacks:
+                self.assertEqual(item.text(column), original)
+                if outcome == "sql_committed":
+                    rename.project_saved_name()
+                rename.callbacks.pop()(
+                    QueuedMutationResult(
+                        database_id="db.mdb",
+                        runtime_generation=1,
+                        operation_id="00000000-0000-0000-0000-000000000001",
+                        outcome_status=(
+                            MutationOutcomeStatus.COMMITTED
+                            if outcome == "sql_committed"
+                            else MutationOutcomeStatus.REJECTED
                         ),
                     )
-                    handler = ConditionActionHandler(
-                        coordinator=coordinator,
-                        project_write_service=SimpleNamespace(
-                            uses_sql_collaboration_mutations=lambda _path, *, outcome=outcome: (
-                                outcome.startswith("sql_")
-                            ),
-                            queue_conditions_update=queue,
-                            queue_condition_folder_rename=queue,
-                            update_condition=reject,
-                            rename_condition_folder_result=save_folder,
-                        ),
-                        project_read_service=None,
-                        project_data=SimpleNamespace(
-                            get_bid=lambda _ref, *, conditions=conditions: conditions,
-                            is_current_bid_locked=lambda: False,
-                        ),
-                        ui_state_manager=SimpleNamespace(
-                            get_selected_bid_ref=lambda: BidRef("db.mdb", "bid-1")
-                        ),
-                        workspace_state_model=make_workspace_state_model(),
-                    )
-                    sidebar.condition_renamed.connect(handler.on_condition_renamed)
-                    sidebar.folder_renamed.connect(handler.on_folder_renamed)
-                    try:
-                        sidebar.show()
-                        sidebar.tree.expandAll()
-                        app.processEvents()
-                        if kind == "condition":
-                            item = sidebar._condition_items["c1"]
-                            column = 1
-                            sidebar.tree.setCurrentItem(item)
-                            sidebar.tree.editItem(item, column)
-                        else:
-                            item = sidebar._folder_items["f1"]
-                            column = 0
-                            sidebar.start_folder_edit("f1")
-                        original = item.text(column)
-                        editor = sidebar.tree.viewport().focusWidget()
-                        self.assertIsInstance(editor, QtWidgets.QLineEdit)
-                        editor.selectAll()
-                        QTest.keyClicks(editor, "Requested name")
-                        QTest.keyClick(
-                            editor,
-                            (
-                                QtCore.Qt.Key.Key_Escape
-                                if outcome == "escape"
-                                else QtCore.Qt.Key.Key_Return
-                            ),
-                        )
-                        app.processEvents()
-                        if callbacks:
-                            self.assertEqual(item.text(column), original)
-                            if outcome == "sql_committed":
-                                project_saved_name()
-                            callbacks.pop()(
-                                QueuedMutationResult(
-                                    database_id="db.mdb",
-                                    runtime_generation=1,
-                                    operation_id="00000000-0000-0000-0000-000000000001",
-                                    outcome_status=(
-                                        MutationOutcomeStatus.COMMITTED
-                                        if outcome == "sql_committed"
-                                        else MutationOutcomeStatus.REJECTED
-                                    ),
-                                )
-                            )
-                        restored = (
-                            sidebar._condition_items["c1"]
-                            if kind == "condition"
-                            else sidebar._folder_items["f1"]
-                        )
-                        committed = outcome.endswith("committed")
-                        self.assertEqual(
-                            restored.text(column),
-                            "Requested name" if committed else original,
-                        )
-                        self.assertEqual(
-                            len(writes),
-                            0 if outcome in ("escape", "flush_rejected") else 1,
-                        )
-                        if writes and outcome.startswith("sql_"):
-                            self.assertEqual(
-                                writes[0],
-                                (
-                                    (
-                                        "db.mdb",
-                                        "bid-1",
-                                        ["c1"],
-                                        {"name": "Requested name"},
-                                    )
-                                    if kind == "condition"
-                                    else ("db.mdb", "bid-1", "f1", "Requested name")
-                                ),
-                            )
-                        elif writes and kind == "condition":
-                            self.assertEqual(writes[0][:3], ("db.mdb", "bid-1", "c1"))
-                            self.assertEqual(
-                                writes[0][3].get_changes(), {"name": "Requested name"}
-                            )
-                        elif writes:
-                            self.assertEqual(
-                                writes[0], ("db.mdb", "f1", "Requested name")
-                            )
-                        self.assertEqual(len(errors), int(outcome == "sql_rejected"))
-                        self.assertEqual(
-                            conditions["c1"].name,
-                            (
-                                "Requested name"
-                                if committed and kind == "condition"
-                                else "Condition 1"
-                            ),
-                        )
-                        self.assertEqual(
-                            folders["f1"].name,
-                            (
-                                "Requested name"
-                                if committed and kind == "folder"
-                                else "Folder 1"
-                            ),
-                        )
-                    finally:
-                        sidebar.close()
-                        sidebar.deleteLater()
+                )
+            self._assert_inline_rename_result(rename, column, original)
+        finally:
+            sidebar.close()
+            sidebar.deleteLater()
 
     @classmethod
     def setUpClass(cls):
@@ -1729,38 +1777,8 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         class Dialog:
             condition_navigated = SimpleNamespace(connect=lambda _callback: None)
 
-            def __init__(
-                self,
-                icon_provider,
-                parent,
-                condition,
-                condition_uids,
-                conditions_map,
-                cdn_types,
-                layers,
-                has_takeoffs_fn,
-                save_fn,
-                workspace_state_model,
-                save_async_fn=None,
-                has_license=True,
-                condition_type_save_fn=None,
-                condition_type_save_async_fn=None,
-                condition_type_reload_fn=None,
-                condition_type_blocked_delete_uids_fn=None,
-                condition_type_delete_fn=None,
-                layer_reload_fn=None,
-                layer_used_uids_fn=None,
-                layer_insert_fn=None,
-                layer_delete_many_fn=None,
-                layer_update_show_fn=None,
-                layer_update_all_show_fn=None,
-                layer_update_name_fn=None,
-                layer_move_fn=None,
-                read_service=None,
-                read_only=False,
-                metric=False,
-            ):
-                pass
+            def __init__(self, *args, **call_options):
+                bound_call_options(EditConditionDialog.__init__, *args, **call_options)
 
             def deleteLater(self):
                 pass
@@ -1914,9 +1932,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         class Dialog:
             condition_navigated = SimpleNamespace(connect=lambda _callback: None)
 
-            def __init__(self, *args, save_fn, **kwargs):
+            def __init__(self, *args, dependencies, **kwargs):
                 _ = args, kwargs
-                self.save_fn = save_fn
+                self.save_fn = dependencies.save_fn
 
             @staticmethod
             def refresh_condition_data(conditions):
@@ -2389,8 +2407,8 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         class Dialog:
             condition_navigated = SimpleNamespace(connect=lambda _callback: None)
 
-            def __init__(self, *args, save_fn, **kwargs):
-                self.save_fn = save_fn
+            def __init__(self, *args, dependencies, **kwargs):
+                self.save_fn = dependencies.save_fn
 
             @staticmethod
             def refresh_condition_data(_conditions):
@@ -2519,8 +2537,8 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 return None
 
         class Dialog:
-            def __init__(self, *args, save_fn, **kwargs):
-                self.save_fn = save_fn
+            def __init__(self, *args, dependencies, **kwargs):
+                self.save_fn = dependencies.save_fn
                 self._dirty = False
 
             @staticmethod
@@ -2627,8 +2645,8 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 return None
 
         class Dialog:
-            def __init__(self, *args, save_fn, **kwargs):
-                self.save_fn = save_fn
+            def __init__(self, *args, dependencies, **kwargs):
+                self.save_fn = dependencies.save_fn
                 self._dirty = False
 
             @staticmethod
@@ -3152,7 +3170,7 @@ class BidLockPermissionTests(unittest.TestCase):
 
             def delete_condition_folders_result(self, db_path, bid_uid, folder_uids):
                 delete_calls.append((db_path, bid_uid, folder_uids))
-                raise AssertionError("blocked folder delete should not run")
+                raise _blocked_folder_delete_should_not_run()
 
         coordinator = SimpleNamespace(
             ui_access_manager=access,
@@ -3519,7 +3537,7 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
             raise ActiveBidLockedError
 
         def rejected(_callback):
-            raise RuntimeError("The SQL mutation queue is full.")
+            raise _sql_mutation_queue_is_full()
 
         with (
             patch(
@@ -3674,7 +3692,7 @@ class ConditionActionHandlerCommittedCallbackFailureTests(
 
         def on_committed(result):
             calls.append(result.operation_id)
-            raise RuntimeError("on_committed failed")
+            raise _on_committed_failed()
 
         handler = self._handler(errors)
         complete, key = self._submit(handler, "database", on_committed)
@@ -3706,7 +3724,7 @@ class ConditionActionHandlerCommittedCallbackFailureTests(
 
         def on_committed(result):
             calls.append(result.operation_id)
-            raise RuntimeError("on_committed failed")
+            raise _on_committed_failed()
 
         handler = self._handler(errors)  # the callback holds only a weak reference
         complete, _key = self._submit(handler, runtime.database_id, on_committed)
@@ -3882,8 +3900,10 @@ class LayerLockedBidHandlerParityTests(unittest.TestCase):
         return _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=list(layers),
-            reload_fn=lambda: list(layers),
-            **{argument: callbacks[key] for argument, key in keys.items()},
+            callbacks=LayersDialogCallbacks(
+                reload_fn=lambda: list(layers),
+                **{argument: callbacks[key] for argument, key in keys.items()},
+            ),
         )
 
     def _drive(self, dialog, operation):
@@ -5082,14 +5102,26 @@ class _SecondPassSignal:
             callback(*args)
 
 
+_DEFAULT_CONDITION_DIALOG_FLAGS = EditConditionDialogFlags()
+
+
 class _SecondPassConditionDialog:
     """Records every argument the handler builds the condition dialog with."""
 
     instance = None
     instances: ClassVar[list] = []
 
-    def __init__(self, **kwargs):
-        self.kwargs = kwargs
+    def __init__(
+        self, *, dependencies, flags=_DEFAULT_CONDITION_DIALOG_FLAGS, **kwargs
+    ):
+        self.kwargs = {
+            **kwargs,
+            **{
+                field.name: getattr(dependencies, field.name)
+                for field in fields(dependencies)
+            },
+            **{field.name: getattr(flags, field.name) for field in fields(flags)},
+        }
         self._dirty = False
         self.apply_allowed = None
         self.refreshed = []
@@ -5229,7 +5261,7 @@ class ConditionActionHandlerSecondPassCreateTests(unittest.TestCase):
         self.assertEqual(types, list(harness.cdn_types.values()))
         self.assertEqual(harness.events, [("read_cdn_types", "database")])
         self.assertIn("layer_insert_fn", kwargs)
-        self.assertNotIn("layer_insert_async_fn", kwargs)
+        self.assertIsNone(kwargs["layer_insert_async_fn"])
 
     def test_the_access_dialog_validates_condition_type_deletes_with_the_service(self):
         harness = _SecondPassConditions(sql=False)
@@ -5614,7 +5646,9 @@ class ConditionActionHandlerNewConditionFormTests(unittest.TestCase):
 
         def build(**kwargs):
             kwargs.update(parent=None, icon_provider=None)
-            kwargs["read_service"] = ProjectReadService
+            kwargs["dependencies"] = replace(
+                kwargs["dependencies"], read_service=ProjectReadService
+            )
             return edit_condition_dialog.EditConditionDialog(**kwargs)
 
         def execute(dialog, _bus):
@@ -8682,9 +8716,7 @@ class ConditionActionHandlerSecondPassRound3Tests(unittest.TestCase):
 
 def _second_pass_unexpected_modal(name):
     def refuse(*_args, **_kwargs):
-        raise AssertionError(
-            f"unexpected modal call {name}: patch it in the test that expects it"
-        )
+        raise _unexpected_modal_call_patch(name)
 
     return refuse
 
@@ -9663,7 +9695,7 @@ class ConditionActionHandlerReassignmentSubmitFailureTests(unittest.TestCase):
 
         def broken_abort():
             harness.plan_handler.aborted += 1
-            raise RuntimeError("abort failed")
+            raise _abort_failed()
 
         harness.plan_handler._abort = broken_abort
         with (

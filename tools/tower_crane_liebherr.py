@@ -25,8 +25,25 @@ from __future__ import annotations
 
 import itertools
 from collections import Counter
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from tools.errors import (
+    cab_node_s_texture_samples,
+    counterjib_node_no_longer_splits_into,
+    counterweight_below_the_counterjib,
+    expected_a_pin_under_each_counterjib,
+    expected_one_apex_pin,
+    expected_one_operator_cab,
+    jib_cross_members_are_not_evenly,
+    jib_node_no_longer_splits_into,
+    jib_pendant_chain_was_not_found,
+    jib_side_diagonals_were_not_found,
+    mast_node_or_base_node,
+    no_mirrored_piece_pairs_to_find,
+    operator_cab_has_no_texture,
+    source_has_no_material_to_paint,
+)
 from tools.tower_crane_kit import (
     CONCRETE_COLOUR,
     CRANE_YELLOW,
@@ -274,7 +291,7 @@ def lateral_centre(triangles: Sequence[Triangle]) -> float:
             if high - low >= LATERAL_PAIR_MIN_SEPARATION:
                 midpoints.append((low + high) / 2.0)
     if not midpoints:
-        raise ValueError("no mirrored piece pairs to find the lateral centre from")
+        raise no_mirrored_piece_pairs_to_find()
     midpoints.sort()
     middle = len(midpoints) // 2
     if len(midpoints) % 2:
@@ -290,9 +307,7 @@ def recentred(triangles: Sequence[Triangle], centre: float) -> list[Triangle]:
 def kit_origin(nodes: dict[str, list[Triangle]]) -> tuple[float, float, float]:
     """The mast axis (centre of the first mast section) at the base bottom."""
     if MAST_AXIS_NODE not in nodes or BASE_BOTTOM_NODE not in nodes:
-        raise ValueError(
-            f"mast node {MAST_AXIS_NODE!r} or base node {BASE_BOTTOM_NODE!r} not found"
-        )
+        raise mast_node_or_base_node(MAST_AXIS_NODE, BASE_BOTTOM_NODE)
     mast = nodes[MAST_AXIS_NODE]
     return (
         sum(extent(mast, 0)) / 2.0,
@@ -346,7 +361,7 @@ def regular_diagonals(
             (d for d in on_side if not _rising(d)), key=lambda d: extent(d, 0)[0]
         )
         if len(rising) < _MIN_RISING_DIAGONALS or not falling:
-            raise ValueError("the jib side diagonals were not found")
+            raise jib_side_diagonals_were_not_found()
         starts = [extent(d, 0)[0] for d in rising]
         period = (starts[-1] - starts[0]) / (len(starts) - 1)
         periods.append(period)
@@ -385,7 +400,7 @@ def paint(
     yellow_sources = set()
     for name in YELLOW_SOURCE_MATERIALS:
         if name not in material_names:
-            raise ValueError(f"the source has no material {name!r} to paint yellow")
+            raise source_has_no_material_to_paint(name)
         yellow_sources.add(material_names.index(name))
     yellow = painted[YELLOW_MATERIAL]
     for name, triangles in nodes.items():
@@ -394,7 +409,7 @@ def paint(
         ]
     deck = nodes[CAB_NODE]
     if len(cab_texels) != len(deck):
-        raise ValueError("the cab node's texture samples do not match its triangles")
+        raise cab_node_s_texture_samples()
     texel_of = {id(t): texel for t, texel in zip(deck, cab_texels, strict=False)}
     cabs = [
         piece
@@ -402,12 +417,12 @@ def paint(
         if extent(piece, 1)[0] > CAB_BOTTOM_Y and extent(piece, 1)[1] > CAB_TOP_Y
     ]
     if len(cabs) != 1:
-        raise ValueError(f"expected one operator cab on the deck, found {len(cabs)}")
+        raise expected_one_operator_cab(len(cabs))
     material_of = {}
     for t in cabs[0]:
         texel = texel_of[id(t)]
         if texel is None:
-            raise ValueError("the operator cab has no texture to find its windows")
+            raise operator_cab_has_no_texture()
         is_window = max(texel) >= WINDOW_MIN_TEXEL
         material_of[id(t)] = painted[GLASS_MATERIAL if is_window else CAB_MATERIAL]
     nodes[CAB_NODE] = [
@@ -419,7 +434,7 @@ def paint(
         if is_counterweight(c)
     ]
     if not weights:
-        raise ValueError("the counterweight below the counterjib was not found")
+        raise counterweight_below_the_counterjib()
     concrete = {id(t) for piece in weights for t in piece}
     nodes[COUNTERJIB_NODE] = [
         (*t[:3], painted[CONCRETE_MATERIAL]) if id(t) in concrete else t
@@ -458,9 +473,105 @@ def holds(component: Sequence[Triangle], point: Sequence[float]) -> bool:
     return small and all(low[k] - grow <= point[k] <= high[k] + grow for k in range(3))
 
 
+@dataclass(frozen=True)
+class _Mast:
+    y0: float
+    mast_pitch: float
+    mast_bays: int
+    y_top: float
+
+
+@dataclass(frozen=True)
+class _Head:
+    apex_pin: list[Triangle]
+    pin_centre: list[float]
+    lug: list[list[Triangle]]
+    lug_x: float
+    link_points: list[tuple[float, float, float]]
+
+
+@dataclass(frozen=True)
+class _JibPieces:
+    hook: list[list[Triangle]]
+    rope: list[list[Triangle]]
+    coils: list[list[Triangle]]
+    walkway: list[list[Triangle]]
+    diagonals: list[list[Triangle]]
+    trolley: list[list[Triangle]]
+    drum_frame: list[list[Triangle]]
+    lattice: list[list[Triangle]]
+
+
+@dataclass(frozen=True)
+class _Jib:
+    x0: float
+    jib_pitch: float
+    jib_bays: int
+    diagonal_period: float
+
+
+@dataclass(frozen=True)
+class _CounterjibPieces:
+    pendants: list[list[Triangle]]
+    lead: list[list[Triangle]]
+    struts: list[list[Triangle]]
+    winch: list[list[Triangle]]
+    deck: list[list[Triangle]]
+    weights: list[list[Triangle]]
+    cjib_lattice: list[list[Triangle]]
+
+
+@dataclass(frozen=True)
+class _Counterjib:
+    c0: float
+    cjib_pitch: float
+    cjib_sections: int
+    end_plane: float
+    feet: list[tuple[float, float, float]]
+    lead: list[list[Triangle]]
+
+
+@dataclass(frozen=True)
+class _Hoist:
+    trolley_x: float
+    rope_top: float
+    rope_bottom: float
+    rope_z: float
+
+
 def build(source: Path = SOURCE) -> KitBuild:
     """Cut the source crane into the reusable parts of the Liebherr kit."""
     document, binary = read_glb(source)
+    colours, material_names, rope_material, painted = _liebherr_materials(
+        document, binary
+    )
+    nodes = _kit_nodes(document, binary, material_names, painted)
+    parts: dict[str, KitPart] = {}
+    mast, lateral = _cut_mast(parts, nodes)
+    head = _cut_head(parts, nodes, lateral, mast.y_top)
+    jib_pieces = _sort_jib_pieces(nodes)
+    jib = _cut_jib(parts, jib_pieces, head, mast.y_top)
+    counterjib = _cut_counterjib(
+        parts, _sort_counterjib_pieces(nodes, head.apex_pin), mast.y_top
+    )
+    hoist = _cut_hoist(parts, jib_pieces, lateral, mast.y_top, rope_material)
+    measured, kit = _liebherr_kit(
+        parts, mast, head, jib, counterjib, hoist, lateral, jib_pieces
+    )
+    return KitBuild(
+        parts=parts,
+        part_order=PART_ORDER,
+        kit=kit,
+        colours=colours,
+        material_names=material_names,
+        source_extras=dict(document.get("asset", {}).get("extras", {})),
+        modified=MODIFIED,
+        measured=measured,
+        glass_material=GLASS_MATERIAL,
+    )
+
+
+def _liebherr_materials(document: dict, binary: bytes) -> tuple:
     samples = collect_material_samples(document, binary)
     colours = texture_colours(document, binary, samples)
     material_names = [
@@ -479,6 +590,12 @@ def build(source: Path = SOURCE) -> KitBuild:
         painted[name] = len(material_names)
         material_names.append(name)
         colours[painted[name]] = colour
+    return colours, material_names, rope_material, painted
+
+
+def _kit_nodes(
+    document: dict, binary: bytes, material_names: list[str], painted: dict
+) -> dict[str, list[Triangle]]:
     raw = collect_nodes(document, binary)
     cab_texels = collect_node_texels(document, binary, lambda key: key == CAB_NODE)
     check_node_table(
@@ -494,11 +611,16 @@ def build(source: Path = SOURCE) -> KitBuild:
         for name, tris in raw.items()
     }
     paint(nodes, material_names, cab_texels.get(CAB_NODE, []), painted)
-    parts: dict[str, KitPart] = {}
+    return nodes
 
-    def gather(names: Sequence[str]) -> list[Triangle]:
-        return [triangle for name in names for triangle in nodes[name]]
 
+def _gather(nodes: dict[str, list[Triangle]], names: Sequence[str]) -> list[Triangle]:
+    return [triangle for name in names for triangle in nodes[name]]
+
+
+def _cut_mast(
+    parts: dict[str, KitPart], nodes: dict[str, list[Triangle]]
+) -> tuple[_Mast, dict[str, float]]:
     # Mast: the stack of identical sections, cut exactly at each section's
     # bottom (a plane even 0.3 mm off a bottom would leave a sliver there).
     bottoms = sorted(extent(nodes[name], 1)[0] for name in MAST_NODES)
@@ -508,7 +630,9 @@ def build(source: Path = SOURCE) -> KitBuild:
     mast_pitch = round(exact_pitch, 5)
     y_top = y0 + mast_bays * mast_pitch
     mast_planes = [*bottoms, y_top]
-    mast_slabs = split_along(gather(MAST_NODES), 1, mast_planes, 0.5 * mast_pitch)
+    mast_slabs = split_along(
+        _gather(nodes, MAST_NODES), 1, mast_planes, 0.5 * mast_pitch
+    )
     # Bay 0 has no section below it, so it lacks the overlap the others share.
     assert_periodic(
         mast_slabs[1:-1],
@@ -520,7 +644,9 @@ def build(source: Path = SOURCE) -> KitBuild:
         "mast bay",
     )
     upper = (0.0, y_top, 0.0)
-    parts["base"] = KitPart("base", mast_slabs[0] + gather(BASE_NODES), [(1, y0)])
+    parts["base"] = KitPart(
+        "base", mast_slabs[0] + _gather(nodes, BASE_NODES), [(1, y0)]
+    )
     parts["mast_a"] = KitPart(
         "mast_a",
         shift(
@@ -529,17 +655,29 @@ def build(source: Path = SOURCE) -> KitBuild:
         [(1, 0.0), (1, mast_pitch)],
     )
     lateral = {
-        "slewing": lateral_centre(gather(SLEWING_NODES)),
+        "slewing": lateral_centre(_gather(nodes, SLEWING_NODES)),
         "jib": lateral_centre(nodes[JIB_NODE]),
         "counterjib": lateral_centre(nodes[COUNTERJIB_NODE]),
     }
     parts["slewing"] = KitPart(
         "slewing",
         shift(
-            mast_slabs[-1] + recentred(gather(SLEWING_NODES), lateral["slewing"]), upper
+            mast_slabs[-1]
+            + recentred(_gather(nodes, SLEWING_NODES), lateral["slewing"]),
+            upper,
         ),
         [(1, 0.0)],
     )
+    return _Mast(y0, mast_pitch, mast_bays, y_top), lateral
+
+
+def _cut_head(
+    parts: dict[str, KitPart],
+    nodes: dict[str, list[Triangle]],
+    lateral: dict[str, float],
+    y_top: float,
+) -> _Head:
+    upper = (0.0, y_top, 0.0)
     # Tower head, with the jib pendant chain taken out (the lug stays). The
     # chain is everything on the jib's centre line, from its fitting on the
     # apex pin to the lug.
@@ -550,14 +688,14 @@ def build(source: Path = SOURCE) -> KitBuild:
         else:
             head.append(component)
     if not chain:
-        raise ValueError("the jib pendant chain was not found")
+        raise jib_pendant_chain_was_not_found()
     # Every pendant hangs on one pin between the two apex plates: the piece
     # that holds the jib chain's apex end. The generated ropes start at its
     # centre, so they leave the head where the chains did.
     apex_end = end_point(min(chain, key=lambda c: extent(c, 0)[0]), 0, high=False)
     pins = [c for c in head if holds(c, apex_end)]
     if len(pins) != 1:
-        raise ValueError(f"expected one apex pin for the pendants, found {len(pins)}")
+        raise expected_one_apex_pin(len(pins))
     apex_pin = pins[0]
     head_base = [c for c in head if extent(c, 1)[1] <= HEAD_BASE_TOP_Y]
     head_top = [c for c in head if extent(c, 1)[1] > HEAD_BASE_TOP_Y]
@@ -581,6 +719,10 @@ def build(source: Path = SOURCE) -> KitBuild:
         ),
     )
     link_points = _points([recentred(link, lateral["jib"]) for link in links])
+    return _Head(apex_pin, pin_centre, lug, lug_x, link_points)
+
+
+def _sort_jib_pieces(nodes: dict[str, list[Triangle]]) -> _JibPieces:
     # Jib: sort the pieces of the one jib node.
     jib_parts = components(nodes[JIB_NODE], WELD_TOLERANCE)
     signatures = Counter(_signature(c) for c in jib_parts)
@@ -630,9 +772,26 @@ def build(source: Path = SOURCE) -> KitBuild:
         else:
             lattice.append(component)
     if len(rope) != 1 or not hook or not trolley or not coils or not walkway:
-        raise ValueError(
-            "the jib node no longer splits into hook, rope, trolley, drum and walkway"
-        )
+        raise jib_node_no_longer_splits_into()
+    return _JibPieces(
+        hook=hook,
+        rope=rope,
+        coils=coils,
+        walkway=walkway,
+        diagonals=diagonals,
+        trolley=trolley,
+        drum_frame=drum_frame,
+        lattice=lattice,
+    )
+
+
+def _cut_jib(
+    parts: dict[str, KitPart], pieces: _JibPieces, head: _Head, y_top: float
+) -> _Jib:
+    upper = (0.0, y_top, 0.0)
+    lattice, diagonals, walkway = pieces.lattice, pieces.diagonals, pieces.walkway
+    drum_frame, coils = pieces.drum_frame, pieces.coils
+    lug, lug_x = head.lug, head.lug_x
     members = sorted(
         extent(c, 0)[0]
         for c in lattice
@@ -643,7 +802,7 @@ def build(source: Path = SOURCE) -> KitBuild:
     # The first cross member sits short of the regular run; it stays in the root.
     jib_pitch, jib_steps = _regular_run(members[1:])
     if jib_steps != len(members) - 2:
-        raise ValueError("the jib cross members are not evenly spaced")
+        raise jib_cross_members_are_not_evenly()
     jib_pitch = round(jib_pitch, 4)
     x0 = round(members[1] - jib_pitch, 4)
     jib_bays = round((members[-1] - jib_pitch - x0) / jib_pitch) + 1
@@ -687,6 +846,12 @@ def build(source: Path = SOURCE) -> KitBuild:
         "jib_tip", shift(jib_slabs[-1], (tip_start, y_top, 0.0)), [(0, 0.0)]
     )
     parts["jib_lug"] = KitPart("jib_lug", shift(_flatten(lug), (lug_x, y_top, 0.0)))
+    return _Jib(x0, jib_pitch, jib_bays, diagonal_period)
+
+
+def _sort_counterjib_pieces(
+    nodes: dict[str, list[Triangle]], apex_pin: list[Triangle]
+) -> _CounterjibPieces:
     # Counterjib: a root, a repeated section and the end with winch and weights.
     cjib_parts = components(nodes[COUNTERJIB_NODE], WELD_TOLERANCE)
     pendants, lead, struts, winch, deck, weights, cjib_lattice = (
@@ -756,18 +921,30 @@ def build(source: Path = SOURCE) -> KitBuild:
         or not deck
         or not pendants
     ):
-        raise ValueError(
-            "the counterjib node no longer splits into pendants, struts, lead rope, "
-            "counterweight, winch and deck"
-        )
+        raise counterjib_node_no_longer_splits_into()
+    return _CounterjibPieces(
+        pendants=pendants,
+        lead=lead,
+        struts=struts,
+        winch=winch,
+        deck=deck,
+        weights=weights,
+        cjib_lattice=cjib_lattice,
+    )
+
+
+def _cut_counterjib(
+    parts: dict[str, KitPart], pieces: _CounterjibPieces, y_top: float
+) -> _Counterjib:
+    upper = (0.0, y_top, 0.0)
+    struts, cjib_lattice, deck = pieces.struts, pieces.cjib_lattice, pieces.deck
+    winch, weights = pieces.winch, pieces.weights
     # The generated pendant runs through the strut to its foot, and the pins
     # the struts stand on are the counterjib lugs.
     feet = [strut_foot(strut) for strut in struts]
     pins = [c for c in cjib_lattice if any(holds(c, foot) for foot in feet)]
     if len(pins) != _COUNTERJIB_STRUT_COUNT:
-        raise ValueError(
-            f"expected a pin under each counterjib strut, found {len(pins)}"
-        )
+        raise expected_a_pin_under_each_counterjib(len(pins))
     pin_ids = {id(pin) for pin in pins}
     cjib_lattice = [c for c in cjib_lattice if id(c) not in pin_ids]
     cross = sorted(
@@ -853,6 +1030,17 @@ def build(source: Path = SOURCE) -> KitBuild:
         "counterweight", shift(_flatten(weights), end_origin)
     )
     parts["cjib_lug"] = KitPart("cjib_lug", shift(_flatten(pins), end_origin))
+    return _Counterjib(c0, cjib_pitch, cjib_sections, end_plane, feet, pieces.lead)
+
+
+def _cut_hoist(
+    parts: dict[str, KitPart],
+    pieces: _JibPieces,
+    lateral: dict[str, float],
+    y_top: float,
+    rope_material: int,
+) -> _Hoist:
+    rope, trolley, hook = pieces.rope, pieces.trolley, pieces.hook
     # Trolley, hook block and the unit rope.
     rope_points = _points(rope)
     rope_top = max(p[1] for p in rope_points)
@@ -876,6 +1064,40 @@ def build(source: Path = SOURCE) -> KitBuild:
         for name in names:
             parts[name].triangles = recentred(parts[name].triangles, lateral[group])
     check_measured(lateral, EXPECTED_LATERAL, MODEL_ID)
+    return _Hoist(trolley_x, rope_top, rope_bottom, rope_z)
+
+
+def _liebherr_kit(
+    parts: dict[str, KitPart],
+    mast: _Mast,
+    head: _Head,
+    jib: _Jib,
+    counterjib: _Counterjib,
+    hoist: _Hoist,
+    lateral: dict[str, float],
+    jib_pieces: _JibPieces,
+) -> tuple[dict, dict]:
+    y0, mast_pitch, mast_bays, y_top = (
+        mast.y0,
+        mast.mast_pitch,
+        mast.mast_bays,
+        mast.y_top,
+    )
+    pin_centre, lug_x, link_points = head.pin_centre, head.lug_x, head.link_points
+    x0, jib_pitch, jib_bays = jib.x0, jib.jib_pitch, jib.jib_bays
+    c0, cjib_pitch, cjib_sections = (
+        counterjib.c0,
+        counterjib.cjib_pitch,
+        counterjib.cjib_sections,
+    )
+    end_plane, feet, lead = counterjib.end_plane, counterjib.feet, counterjib.lead
+    trolley_x, rope_top, rope_bottom, rope_z = (
+        hoist.trolley_x,
+        hoist.rope_top,
+        hoist.rope_bottom,
+        hoist.rope_z,
+    )
+    trolley, hook = jib_pieces.trolley, jib_pieces.hook
     tip_length = round(extent(parts["jib_tip"].triangles, 0)[1], 4)
     lug_bay = round((lug_x - x0) / jib_pitch - 0.5)
     lead_points = _points(lead)
@@ -901,7 +1123,7 @@ def build(source: Path = SOURCE) -> KitBuild:
         "jib_first_bay": x0,
         "jib_pitch": jib_pitch,
         "jib_bays": jib_bays,
-        "diagonal_period": diagonal_period,
+        "diagonal_period": jib.diagonal_period,
         "counterjib_first": c0,
         "counterjib_pitch": cjib_pitch,
         "counterjib_sections": cjib_sections,
@@ -998,14 +1220,4 @@ def build(source: Path = SOURCE) -> KitBuild:
         "pendant_thickness": PENDANT_THICKNESS,
         "rope_radius": ROPE_RADIUS,
     }
-    return KitBuild(
-        parts=parts,
-        part_order=PART_ORDER,
-        kit=kit,
-        colours=colours,
-        material_names=material_names,
-        source_extras=dict(document.get("asset", {}).get("extras", {})),
-        modified=MODIFIED,
-        measured=measured,
-        glass_material=GLASS_MATERIAL,
-    )
+    return measured, kit

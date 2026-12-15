@@ -3,6 +3,11 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 
+from ..errors import (
+    credential_target_is_invalid,
+    windows_credential_manager_is_unavailable,
+)
+
 _CRED_TYPE_GENERIC = 1
 _CRED_PERSIST_LOCAL_MACHINE = 2
 _ERROR_NOT_FOUND = 1168
@@ -57,7 +62,7 @@ class WindowsCredentialStore:
             self._api.CredFree.argtypes = [ctypes.c_void_p]
             self._api.CredFree.restype = None
         except AttributeError as exc:
-            raise OSError("Windows Credential Manager is unavailable") from exc
+            raise windows_credential_manager_is_unavailable() from exc
 
     def write_password(self, target: str, username: str, password: str) -> None:
         _validate_target(target)
@@ -108,4 +113,4 @@ class WindowsCredentialStore:
 
 def _validate_target(target: str) -> None:
     if not target or "\x00" in target:
-        raise ValueError("Credential target is invalid")
+        raise credential_target_is_invalid()

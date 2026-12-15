@@ -1,11 +1,17 @@
 from collections.abc import Callable
 from copy import deepcopy
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 from ...application.dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ...application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ...application.dtos.paste_ref_remap_dto import PasteRefRemap
 from ...domain.entities.identity_refs import BidRef
+from ..errors import (
+    annotation_restore_returned_annotations_for_requested,
+    cannot_recreate_takeoffs_with_cyclic_parent,
+    insert_returned_identities_for_requested_s,
+)
+from ..utils.keyword_options import reject_unknown_options
 
 TakeoffInsertFn = Callable[[BidRef, list[InsertTakeoffSpec]], list[str]]
 TakeoffDeleteFn = Callable[[str, list[str]], bool]
@@ -43,10 +49,8 @@ def _require_complete_insert(
 ) -> list[str]:
     result = list(inserted_uids)
     if len(result) != expected_count:
-        raise ValueError(
-            f"{item_label} insert returned "
-            f"{len(result)} identities for {expected_count} requested "
-            f"{item_label.lower()}s"
+        raise insert_returned_identities_for_requested_s(
+            item_label, len(result), expected_count, item_label.lower()
         )
     return result
 
@@ -249,7 +253,7 @@ def _insert_takeoffs_with_source_parent_remap(
             or str(source_parent_uids[i]) in source_to_new
         ]
         if not ready:
-            raise ValueError("Cannot recreate takeoffs with cyclic parent references")
+            raise cannot_recreate_takeoffs_with_cyclic_parent()
         specs = []
         for i in ready:
             source_uid = str(source_uids[i])
@@ -281,6 +285,15 @@ def _insert_takeoffs_with_source_parent_remap(
     return new_uids
 
 
+class PasteTakeoffsCommandOptions(TypedDict, total=False):
+    source_bid_uid: str | None
+    takeoff_extras: dict[str, dict[str, Any]] | None
+    insert_takeoffs_fn: TakeoffInsertFn | None
+    delete_takeoffs_fn: TakeoffDeleteFn | None
+    prepare_specs_fn: TakeoffSpecsPrepareFn | None
+    selection_owner_is_current_fn: SelectionOwnerIsCurrentFn | None
+
+
 class PasteTakeoffsCommand:
     def __init__(
         self,
@@ -290,17 +303,18 @@ class PasteTakeoffsCommand:
         plan_view,
         source_uids: list[str],
         source_parent_uids: list[str],
-        source_bid_uid: str | None = None,
-        takeoff_extras: dict[str, dict[str, Any]] | None = None,
-        insert_takeoffs_fn: TakeoffInsertFn | None = None,
-        delete_takeoffs_fn: TakeoffDeleteFn | None = None,
-        prepare_specs_fn: TakeoffSpecsPrepareFn | None = None,
-        selection_owner_is_current_fn: SelectionOwnerIsCurrentFn | None = None,
+        **options: Unpack[PasteTakeoffsCommandOptions],
     ) -> None:
+        reject_unknown_options(
+            "PasteTakeoffsCommand.__init__", options, PasteTakeoffsCommandOptions
+        )
+        takeoff_extras = options.get("takeoff_extras")
+        insert_takeoffs_fn = options.get("insert_takeoffs_fn")
+        delete_takeoffs_fn = options.get("delete_takeoffs_fn")
         self._pasted_takeoffs = deepcopy(pasted_takeoffs)
         self._bid_ref = bid_ref
         self._plan_view = plan_view
-        self._source_bid_uid = source_bid_uid or bid_ref.bid_uid
+        self._source_bid_uid = options.get("source_bid_uid") or bid_ref.bid_uid
         self._current_uids: list[str] = [t.uid for t in self._pasted_takeoffs]
         self._source_uids: list[str] = [str(uid) for uid in source_uids]
         self._source_parent_uids: list[str] = [str(uid) for uid in source_parent_uids]
@@ -313,9 +327,11 @@ class PasteTakeoffsCommand:
         self._delete_takeoffs_fn = delete_takeoffs_fn or _default_delete_takeoffs(
             write_svc
         )
-        self._prepare_specs_fn = prepare_specs_fn or _identity_takeoff_specs
+        self._prepare_specs_fn = (
+            options.get("prepare_specs_fn") or _identity_takeoff_specs
+        )
         self._selection_owner_is_current = (
-            selection_owner_is_current_fn or _selection_owner_is_current
+            options.get("selection_owner_is_current_fn") or _selection_owner_is_current
         )
 
     def get_uid_remap(self) -> dict[str, str]:
@@ -384,10 +400,8 @@ class DeleteAnnotationsCommand:
         if not restored:
             return False
         if len(restored) != len(self._saved):
-            raise ValueError(
-                "Annotation restore returned "
-                f"{len(restored)} annotations for {len(self._saved)} requested "
-                "annotations"
+            raise annotation_restore_returned_annotations_for_requested(
+                len(restored), len(self._saved)
             )
         self._history.rebind([item.uid for item in restored])
         if self._selection_owner_is_current():
@@ -409,6 +423,14 @@ class DeleteAnnotationsCommand:
         return success
 
 
+class PasteAnnotationsCommandOptions(TypedDict, total=False):
+    sibling_takeoff_cmd: PasteTakeoffsCommand | None
+    insert_annotations_fn: AnnotationInsertFn | None
+    delete_annotations_fn: AnnotationDeleteFn | None
+    prepare_specs_fn: AnnotationSpecsPrepareFn | None
+    selection_owner_is_current_fn: SelectionOwnerIsCurrentFn | None
+
+
 class PasteAnnotationsCommand:
     def __init__(
         self,
@@ -417,29 +439,30 @@ class PasteAnnotationsCommand:
         bid_ref: BidRef,
         write_svc,
         plan_view,
-        sibling_takeoff_cmd: PasteTakeoffsCommand | None = None,
-        insert_annotations_fn: AnnotationInsertFn | None = None,
-        delete_annotations_fn: AnnotationDeleteFn | None = None,
-        prepare_specs_fn: AnnotationSpecsPrepareFn | None = None,
-        selection_owner_is_current_fn: SelectionOwnerIsCurrentFn | None = None,
         *,
         history,
+        **options: Unpack[PasteAnnotationsCommandOptions],
     ) -> None:
+        reject_unknown_options(
+            "PasteAnnotationsCommand.__init__", options, PasteAnnotationsCommandOptions
+        )
         self._history = history
         self._specs = list(specs)
         self._current_uids = list(new_uids)
         self._bid_ref = bid_ref
         self._plan_view = plan_view
-        self._sibling_takeoff_cmd = sibling_takeoff_cmd
-        self._insert_annotations_fn = (
-            insert_annotations_fn or _default_insert_annotations(write_svc)
+        self._sibling_takeoff_cmd = options.get("sibling_takeoff_cmd")
+        self._insert_annotations_fn = options.get(
+            "insert_annotations_fn"
+        ) or _default_insert_annotations(write_svc)
+        self._delete_annotations_fn = options.get(
+            "delete_annotations_fn"
+        ) or _default_delete_annotations(write_svc)
+        self._prepare_specs_fn = (
+            options.get("prepare_specs_fn") or _identity_annotation_specs
         )
-        self._delete_annotations_fn = (
-            delete_annotations_fn or _default_delete_annotations(write_svc)
-        )
-        self._prepare_specs_fn = prepare_specs_fn or _identity_annotation_specs
         self._selection_owner_is_current = (
-            selection_owner_is_current_fn or _selection_owner_is_current
+            options.get("selection_owner_is_current_fn") or _selection_owner_is_current
         )
 
     def undo(self) -> bool:

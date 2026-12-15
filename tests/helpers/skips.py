@@ -143,15 +143,23 @@ SWITCHES = (
 )
 
 
+def _not_a_runtime_skip_reason(reason) -> ValueError:
+    return ValueError(f"not a runtime skip reason: {reason!r}")
+
+
+def _not_a_skip_reason(reason) -> ValueError:
+    return ValueError(f"not a skip reason: {reason!r}")
+
+
 def skip_now(reason: str) -> None:
     if reason not in RUNTIME_REASONS:
-        raise ValueError(f"not a runtime skip reason: {reason!r}")
+        raise _not_a_runtime_skip_reason(reason)
     raise unittest.SkipTest(reason)
 
 
 def unless(condition, reason: str):
     if reason not in REASONS:
-        raise ValueError(f"not a skip reason: {reason!r}")
+        raise _not_a_skip_reason(reason)
     if not callable(condition):
         return unittest.skipUnless(bool(condition), reason)
 

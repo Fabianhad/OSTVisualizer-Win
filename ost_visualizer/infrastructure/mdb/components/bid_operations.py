@@ -1,5 +1,6 @@
 import datetime
 import uuid
+from dataclasses import dataclass
 
 import pyodbc
 
@@ -28,6 +29,7 @@ from ...database.settings_cardinality import (
     persist_next_bid_number,
     require_writable_bid_number_allocator,
 )
+from ...database.sql_text import bracketed
 from ..bid_settings_contract import fetch_optional_bid_settings_row
 from ..raw_bid_integrity import BID_RELATIONSHIPS
 from ..schema_contract import BID_SECTIONS, BID_TAIL_SECTIONS, PAGE_SECTIONS
@@ -79,6 +81,124 @@ _BID_SCOPED_POST = (
 )
 
 
+_DELETE_BIDS_CASCADE_CHUNK_SELECT_SQL = (
+    "(SELECT UID FROM [BidPages] WHERE BidUID IN ({placeholders_sql}))"
+)
+_DEL_BID_SQL = "DELETE FROM {table} WHERE {bid_filter}"
+_DEL_PAGE_SQL = "DELETE FROM {table} WHERE BidPageUID IN {page_subquery}"
+_DEL_TAKEOFF_LINK_SQL = (
+    "DELETE FROM {table} WHERE {reference_column} IN (SELECT [UID] FROM "
+    "[BidTakeoffs] WHERE BidUID IN ({placeholders_sql}))"
+)
+_DEL_CHILD_BY_BID_PARENT_SQL = (
+    "DELETE FROM {child_table} WHERE {child_fk} IN (SELECT [UID] FROM "
+    "{parent_table} WHERE BidUID IN ({placeholders_sql}))"
+)
+_DELETE_BIDS_CASCADE_CHUNK_DELETE_SQL = (
+    "DELETE FROM [BidPercents] WHERE [BidTakeoffUID] IN (SELECT [UID] FROM "
+    "[BidTakeoffs] WHERE BidUID IN ({placeholders_sql}))"
+)
+_DELETE_BIDS_CASCADE_CHUNK_UPDATE_SQL = (
+    "UPDATE [BidSettings] SET [BidPageSelectedUID]=NULL WHERE "
+    "[BidPageSelectedUID] IN {page_subquery}"
+)
+_DELETE_BIDS_CASCADE_CHUNK_DELETE_2_SQL = (
+    "DELETE FROM [ConditionSetStyles] WHERE [ConditionStyleUID] IN (SELECT "
+    "[UID] FROM [BidConditions] WHERE BidUID IN ({placeholders_sql}))"
+)
+_DELETE_BIDS_CASCADE_CHUNK_DELETE_3_SQL = (
+    "DELETE FROM [BidTakeoffs] WHERE BidUID IN ({placeholders_sql})"
+)
+_DELETE_BIDS_CASCADE_CHUNK_DELETE_4_SQL = (
+    "DELETE FROM [Bids] WHERE UID IN ({placeholders_sql})"
+)
+_DUPLICATE_BID_SELECT_SQL = "SELECT {bid_cols_sql} FROM [Bids] WHERE UID = ?"
+_DUPLICATE_BID_SELECT_2_SQL = "SELECT {page_cols_sql} FROM [BidPages] WHERE BidUID = ?"
+_CREATE_BID_SQL = "SELECT {layer_select} FROM [BidLayers] WHERE [IsTemplate] <> 0"
+_SELECT_SQL = "SELECT {cols_sql} FROM {table} WHERE {uid_col} = ?"
+_DUPLICATED_CHILD_REFERENCES_SQL = (
+    "SELECT [UID], {column} FROM {table} WHERE [UID] IN ({uid_sql}) AND "
+    "{column} IS NOT NULL AND {column}<>0"
+)
+_DUPLICATED_REFERENCE_UIDS_SQL = (
+    "SELECT DISTINCT {column} FROM {table} WHERE [BidUID]=? AND {column} IS "
+    "NOT NULL AND {column}<>0"
+)
+_COPY_PAGE_TABLE_ROWS_SQL = (
+    "SELECT {selected_columns} FROM {table} AS [page_child] INNER JOIN "
+    "[BidPages] AS [owner_page] ON [page_child].[BidPageUID] = "
+    "[owner_page].[UID] WHERE [owner_page].[BidUID] = ?"
+)
+_COPY_AREA_COUNT_ROWS_SQL = (
+    "SELECT {selected_columns} FROM {table} AS [count_row] INNER JOIN "
+    "[BidAreas] AS [owner_area] ON "
+    "[count_row].[BidAreaUID]=[owner_area].[UID] WHERE "
+    "[owner_area].[BidUID]=?"
+)
+_REQUIRE_DUPLICABLE_BID_RELATIONSHIPS_SELECT_SQL = (
+    "SELECT [child].[UID], [child].{child_column} FROM {child_table} AS "
+    "[child] WHERE [child].[BidUID] = ? AND [child].{child_column} IS NOT "
+    "NULL AND [child].{child_column} <> 0"
+)
+_REQUIRE_DUPLICABLE_BID_RELATIONSHIPS_SELECT_2_SQL = (
+    "SELECT {parent_column} FROM {parent_table} WHERE [BidUID] = ?"
+)
+_REQUIRE_DUPLICABLE_BID_RELATIONSHIPS_SELECT_3_SQL = (
+    "SELECT [UID], [ParentUID] FROM {table} WHERE [BidUID] = ?"
+)
+_REQUIRE_DUPLICABLE_INDIRECT_PAGE_RELATIONSHIPS_SELECT_SQL = (
+    "SELECT {child_uid_sql}, [child].{child_column} FROM {child_table} AS "
+    "[child] INNER JOIN [BidPages] AS [owner_page] ON "
+    "[child].[BidPageUID]=[owner_page].[UID] WHERE [owner_page].[BidUID]=? "
+    "AND [child].{child_column} IS NOT NULL AND [child].{child_column} <> 0"
+)
+_REQUIRE_DUPLICABLE_INDIRECT_PAGE_RELATIONSHIPS_SELECT_2_SQL = (
+    "SELECT {parent_column} FROM {parent_table} WHERE [BidUID]=?"
+)
+_UPDATE_PAGE_OWNED_RELATIONSHIP_SQL = (
+    "UPDATE {table} SET {set_column}=? WHERE {set_column}=? AND [BidPageUID] "
+    "IN (SELECT [UID] FROM [BidPages] WHERE [BidUID]=?)"
+)
+_UPDATE_IF_COLUMNS_SQL = "UPDATE {table} SET {set_column}=? WHERE {where_clause}"
+
+
+def _bidtypareacounts_uid_references_missing_bidtypareas_uid(
+    missing_row, missing_row_2
+) -> DanglingBidOwnedReferenceError:
+    return DanglingBidOwnedReferenceError(
+        "BidTypAreaCounts.UID="
+        f"{missing_row}"
+        " references missing BidTypAreas.UID="
+        f"{missing_row_2}"
+        " through BidTypAreaUID.",
+    )
+
+
+def _uid_references_missing_uid_through(
+    child_table, missing_row, parent_table, missing_row_2, child_column
+) -> DanglingBidOwnedReferenceError:
+    return DanglingBidOwnedReferenceError(
+        f"{child_table}"
+        ".UID="
+        f"{missing_row}"
+        " references missing "
+        f"{parent_table}"
+        ".UID="
+        f"{missing_row_2}"
+        " through "
+        f"{child_column}"
+        ".",
+    )
+
+
+def _references_unavailable_source_bidpages_uid(
+    table, old_page_uid
+) -> DanglingBidOwnedReferenceError:
+    return DanglingBidOwnedReferenceError(
+        f"{table} references unavailable source BidPages.UID={old_page_uid}.",
+    )
+
+
 def _require_new_folder_support(schema, new_folders) -> None:
     if new_folders and schema.optional_table_missing("BidPageFolders"):
         raise RuntimeError(BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT)
@@ -90,6 +210,45 @@ def _require_new_folder_support(schema, new_folders) -> None:
         )
     ):
         raise RuntimeError(BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_2)
+
+
+@dataclass(frozen=True)
+class _NewBidDefaults:
+    next_bid_no: int
+    scale_style: object
+    sf1: object
+    sf2: object
+    pw: object
+    ph: object
+    mb: object
+    ti: object
+
+
+def _resolve_new_bid_folder_uid(raw_uid, local_folder_uid_map: dict[str, int]):
+    if raw_uid and str(raw_uid) in local_folder_uid_map:
+        return local_folder_uid_map[str(raw_uid)]
+    if raw_uid:
+        try:
+            return int(raw_uid)
+        except (ValueError, TypeError):
+            return None
+    return None
+
+
+def _require_duplicable_bid_source_references(cursor, schema, bid_uid, bid_data):
+    for column, table in (
+        ("JobStatusUID", "JobStatuses"),
+        ("EstimatorUID", "Employees"),
+        ("PrManagerUID", "Employees"),
+        ("JobSiteManagerUID", "Employees"),
+    ):
+        if column in bid_data:
+            require_optional_existing_unique_master_data_uid(
+                cursor, table, bid_data[column]
+            )
+    if not schema.optional_table_missing("BidSettings"):
+        schema.require_column("BidSettings", "BidUID")
+        fetch_optional_bid_settings_row(cursor, bid_uid, ("BidUID",))
 
 
 class BidOperationsMixin(AccessIdentityAllocationMixin):
@@ -128,8 +287,8 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
 
     def _delete_bids_cascade_chunk(self, cursor, schema, uids: list[int]) -> None:
         placeholders_sql = placeholders(uids)
-        page_subquery = (
-            f"(SELECT UID FROM [BidPages] WHERE BidUID IN ({placeholders_sql}))"
+        page_subquery = _DELETE_BIDS_CASCADE_CHUNK_SELECT_SQL.format(
+            placeholders_sql=placeholders_sql
         )
         bid_filter = f"BidUID IN ({placeholders_sql})"
 
@@ -138,7 +297,10 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 table, "BidUID"
             ):
                 return
-            cursor.execute(f"DELETE FROM [{table}] WHERE {bid_filter}", *uids)
+            cursor.execute(
+                _DEL_BID_SQL.format(table=bracketed(table), bid_filter=bid_filter),
+                *uids,
+            )
 
         def _del_page(table: str) -> None:
             if (
@@ -150,7 +312,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             ):
                 return
             cursor.execute(
-                f"DELETE FROM [{table}] WHERE BidPageUID IN {page_subquery}",
+                _DEL_PAGE_SQL.format(
+                    table=bracketed(table), page_subquery=page_subquery
+                ),
                 *uids,
             )
 
@@ -166,9 +330,11 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 if not schema.column_exists(table, reference_column):
                     continue
                 cursor.execute(
-                    f"DELETE FROM [{table}] WHERE [{reference_column}] IN "
-                    f"(SELECT [UID] FROM [BidTakeoffs] "
-                    f"WHERE BidUID IN ({placeholders_sql}))",
+                    _DEL_TAKEOFF_LINK_SQL.format(
+                        table=bracketed(table),
+                        reference_column=bracketed(reference_column),
+                        placeholders_sql=placeholders_sql,
+                    ),
                     *uids,
                 )
 
@@ -184,9 +350,12 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             ):
                 return
             cursor.execute(
-                f"DELETE FROM [{child_table}] WHERE [{child_fk}] IN "
-                f"(SELECT [UID] FROM [{parent_table}] "
-                f"WHERE BidUID IN ({placeholders_sql}))",
+                _DEL_CHILD_BY_BID_PARENT_SQL.format(
+                    child_table=bracketed(child_table),
+                    child_fk=bracketed(child_fk),
+                    parent_table=bracketed(parent_table),
+                    placeholders_sql=placeholders_sql,
+                ),
                 *uids,
             )
 
@@ -198,8 +367,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             and schema.column_exists("BidTakeoffs", "BidUID")
         ):
             cursor.execute(
-                "DELETE FROM [BidPercents] WHERE [BidTakeoffUID] IN "
-                f"(SELECT [UID] FROM [BidTakeoffs] WHERE BidUID IN ({placeholders_sql}))",
+                _DELETE_BIDS_CASCADE_CHUNK_DELETE_SQL.format(
+                    placeholders_sql=placeholders_sql
+                ),
                 *uids,
             )
         if (
@@ -210,8 +380,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             and schema.column_exists("BidPages", "BidUID")
         ):
             cursor.execute(
-                "UPDATE [BidSettings] SET [BidPageSelectedUID]=NULL "
-                f"WHERE [BidPageSelectedUID] IN {page_subquery}",
+                _DELETE_BIDS_CASCADE_CHUNK_UPDATE_SQL.format(
+                    page_subquery=page_subquery
+                ),
                 *uids,
             )
         for table in TAKEOFF_REFERENCE_TABLES:
@@ -248,21 +419,29 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             and schema.column_exists("BidConditions", "BidUID")
         ):
             cursor.execute(
-                "DELETE FROM [ConditionSetStyles] WHERE [ConditionStyleUID] IN "
-                f"(SELECT [UID] FROM [BidConditions] WHERE BidUID IN ({placeholders_sql}))",
+                _DELETE_BIDS_CASCADE_CHUNK_DELETE_2_SQL.format(
+                    placeholders_sql=placeholders_sql
+                ),
                 *uids,
             )
         if not schema.optional_table_missing("BidTakeoffs"):
             if schema.column_exists("BidTakeoffs", "BidUID"):
                 cursor.execute(
-                    f"DELETE FROM [BidTakeoffs] WHERE BidUID IN ({placeholders_sql})",
+                    _DELETE_BIDS_CASCADE_CHUNK_DELETE_3_SQL.format(
+                        placeholders_sql=placeholders_sql
+                    ),
                     *uids,
                 )
             else:
                 _del_page("BidTakeoffs")
         for table in _BID_SCOPED_POST:
             _del_bid(table)
-        cursor.execute(f"DELETE FROM [Bids] WHERE UID IN ({placeholders_sql})", *uids)
+        cursor.execute(
+            _DELETE_BIDS_CASCADE_CHUNK_DELETE_4_SQL.format(
+                placeholders_sql=placeholders_sql
+            ),
+            *uids,
+        )
 
     def duplicate_bid(self, db_path: str, bid_uid: str) -> str | None:
         try:
@@ -273,8 +452,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 require_unique_bid_owned_uid_matches(cursor, "Bids", (bid_uid,))
                 bid_cols = sorted(schema.get_columns("Bids"))
                 cursor.execute(
-                    f"SELECT {', '.join(f'[{c}]' for c in bid_cols)} "
-                    "FROM [Bids] WHERE UID = ?",
+                    _DUPLICATE_BID_SELECT_SQL.format(
+                        bid_cols_sql=", ".join(f"[{c}]" for c in bid_cols)
+                    ),
                     bid_uid,
                 )
                 cols = [d[0] for d in cursor.description]
@@ -282,19 +462,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 if not source_row:
                     return None
                 bid_data = dict(zip(cols, source_row, strict=False))
-                for column, table in (
-                    ("JobStatusUID", "JobStatuses"),
-                    ("EstimatorUID", "Employees"),
-                    ("PrManagerUID", "Employees"),
-                    ("JobSiteManagerUID", "Employees"),
-                ):
-                    if column in bid_data:
-                        require_optional_existing_unique_master_data_uid(
-                            cursor, table, bid_data[column]
-                        )
-                if not schema.optional_table_missing("BidSettings"):
-                    schema.require_column("BidSettings", "BidUID")
-                    fetch_optional_bid_settings_row(cursor, bid_uid, ("BidUID",))
+                _require_duplicable_bid_source_references(
+                    cursor, schema, bid_uid, bid_data
+                )
                 skipped_derived_uids = self._require_duplicable_bid_relationships(
                     cursor, schema, int(bid_uid)
                 )
@@ -425,49 +595,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     schema=schema,
                 )
                 duplicated_uid_maps["BidNamedViews"] = named_view_uid_map
-                page_cols = sorted(schema.get_columns("BidPages"))
-                cursor.execute(
-                    f"SELECT {', '.join(f'[{c}]' for c in page_cols)} "
-                    "FROM [BidPages] WHERE BidUID = ?",
-                    bid_uid,
+                page_uid_map = self._copy_duplicated_bid_pages(
+                    cursor, schema, bid_uid, new_bid_uid
                 )
-                page_rows = cursor.fetchall()
-                require_valid_unique_bid_owned_uids(
-                    (page_row[page_cols.index("UID")] for page_row in page_rows),
-                    "BidPages",
-                )
-                page_uid_map = {}
-                insert_page_cols = list(page_cols)
-                new_page_uids = self._next_uids_preserving_references(
-                    cursor, schema, "BidPages", len(page_rows)
-                )
-                for page_row, new_page_uid_int in zip(
-                    page_rows, new_page_uids, strict=False
-                ):
-                    page_data = dict(zip(page_cols, page_row, strict=False))
-                    old_page_uid = str(int(page_data["UID"]))
-                    if "GUID" in page_data:
-                        page_data["GUID"] = "{" + str(uuid.uuid4()).upper() + "}"
-                    page_values = [
-                        (
-                            new_page_uid_int
-                            if c == "UID"
-                            else new_bid_uid
-                            if c == "BidUID"
-                            else page_data[c]
-                        )
-                        for c in insert_page_cols
-                    ]
-                    self._execute_insert_values(
-                        cursor,
-                        schema,
-                        "BidPages",
-                        dict(zip(insert_page_cols, page_values, strict=False)),
-                        ("UID", "BidUID"),
-                        "duplicate_bid_page",
-                    )
-                    new_page_uid = str(new_page_uid_int)
-                    page_uid_map[old_page_uid] = new_page_uid
                 duplicated_uid_maps["BidPages"] = page_uid_map
                 for table in PAGE_SECTIONS:
                     duplicated_uid_maps.setdefault(table, {}).update(
@@ -504,6 +634,53 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             self.logger.exception("Failed to duplicate bid %s in %s", bid_uid, db_path)
             return None
 
+    def _copy_duplicated_bid_pages(
+        self, cursor, schema, bid_uid: str, new_bid_uid: str
+    ) -> dict[str, str]:
+        page_cols = sorted(schema.get_columns("BidPages"))
+        cursor.execute(
+            _DUPLICATE_BID_SELECT_2_SQL.format(
+                page_cols_sql=", ".join(f"[{c}]" for c in page_cols)
+            ),
+            bid_uid,
+        )
+        page_rows = cursor.fetchall()
+        require_valid_unique_bid_owned_uids(
+            (page_row[page_cols.index("UID")] for page_row in page_rows),
+            "BidPages",
+        )
+        page_uid_map = {}
+        insert_page_cols = list(page_cols)
+        new_page_uids = self._next_uids_preserving_references(
+            cursor, schema, "BidPages", len(page_rows)
+        )
+        for page_row, new_page_uid_int in zip(page_rows, new_page_uids, strict=False):
+            page_data = dict(zip(page_cols, page_row, strict=False))
+            old_page_uid = str(int(page_data["UID"]))
+            if "GUID" in page_data:
+                page_data["GUID"] = "{" + str(uuid.uuid4()).upper() + "}"
+            page_values = [
+                (
+                    new_page_uid_int
+                    if c == "UID"
+                    else new_bid_uid
+                    if c == "BidUID"
+                    else page_data[c]
+                )
+                for c in insert_page_cols
+            ]
+            self._execute_insert_values(
+                cursor,
+                schema,
+                "BidPages",
+                dict(zip(insert_page_cols, page_values, strict=False)),
+                ("UID", "BidUID"),
+                "duplicate_bid_page",
+            )
+            new_page_uid = str(new_page_uid_int)
+            page_uid_map[old_page_uid] = new_page_uid
+        return page_uid_map
+
     def create_bid(
         self, db_path: str, project_uid: str | None, updates: dict[str, object]
     ) -> str | None:
@@ -519,48 +696,10 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     )
                 new_folders = self._require_valid_new_bid_folder_references(updates)
                 _require_new_folder_support(schema, new_folders)
-                job_status_uid = updates.get("job_status_uid")
-                if schema.column_exists("Bids", "JobStatusUID"):
-                    job_status_uid = require_optional_existing_unique_master_data_uid(
-                        cursor, "JobStatuses", job_status_uid
-                    )
-                estimator_uid = updates.get("estimator_uid")
-                if schema.column_exists("Bids", "EstimatorUID"):
-                    estimator_uid = require_optional_existing_unique_master_data_uid(
-                        cursor, "Employees", estimator_uid
-                    )
-                settings_row = None
-                settings_select = ", ".join(
-                    [
-                        schema.optional_column("Settings", "NextBidNo", "1"),
-                        schema.optional_column("Settings", "ScaleStyle", "1"),
-                        schema.optional_column("Settings", "ScaleFactor1", "0.125"),
-                        schema.optional_column("Settings", "ScaleFactor2", "12"),
-                        schema.optional_column("Settings", "PageWidth", "42"),
-                        schema.optional_column("Settings", "PageHeight", "30"),
-                        schema.optional_column("Settings", "MeasureBase", "0"),
-                        schema.optional_column("Settings", "TakeoffIncrements", "1"),
-                    ]
+                job_status_uid, estimator_uid = self._new_bid_master_data_uids(
+                    cursor, schema, updates
                 )
-                settings_row = fetch_optional_global_settings_row(
-                    cursor,
-                    settings_select,
-                    table_sql=self._global_settings_read_table_sql(),
-                )
-                if settings_row:
-                    next_bid_no = normalize_next_bid_number(settings_row.NextBidNo)
-                    def_scale_style = settings_row.ScaleStyle or 1
-                    def_sf1 = settings_row.ScaleFactor1 or 0.125
-                    def_sf2 = settings_row.ScaleFactor2 or 12.0
-                    def_pw = settings_row.PageWidth or 42.0
-                    def_ph = settings_row.PageHeight or 30.0
-                    def_mb = settings_row.MeasureBase or 0
-                    def_ti = settings_row.TakeoffIncrements or 1.0
-                else:
-                    next_bid_no = 1
-                    def_scale_style, def_sf1, def_sf2 = 1, 0.125, 12.0
-                    def_pw, def_ph = 42.0, 30.0
-                    def_mb, def_ti = 0, 1.0
+                settings_row, defaults = self._fetch_new_bid_defaults(cursor, schema)
                 new_bid_uid = self._next_uid_preserving_references(
                     cursor, schema, "Bids"
                 )
@@ -576,7 +715,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                         "UID": new_bid_uid,
                         "BidProjectUID": int(project_uid) if project_uid else None,
                         "GUID": new_guid,
-                        "BidNo": next_bid_no,
+                        "BidNo": defaults.next_bid_no,
                         "JobName": updates.get("job_name", "") or "",
                         "JobStatusUID": job_status_uid,
                         "EstimatorUID": estimator_uid,
@@ -584,13 +723,15 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                         "BidDate": updates.get("bid_date"),
                         "JobID": updates.get("job_id", "") or "",
                         "CreateDateTime": now,
-                        "MeasureBase": updates.get("measure_base", def_mb),
-                        "TakeoffIncrements": updates.get("takeoff_increments", def_ti),
-                        "ScaleStyle": updates.get("scale_style", def_scale_style),
-                        "ScaleFactor1": updates.get("scale_factor1", def_sf1),
-                        "ScaleFactor2": updates.get("scale_factor2", def_sf2),
-                        "PageWidth": updates.get("page_width", def_pw),
-                        "PageHeight": updates.get("page_height", def_ph),
+                        "MeasureBase": updates.get("measure_base", defaults.mb),
+                        "TakeoffIncrements": updates.get(
+                            "takeoff_increments", defaults.ti
+                        ),
+                        "ScaleStyle": updates.get("scale_style", defaults.scale_style),
+                        "ScaleFactor1": updates.get("scale_factor1", defaults.sf1),
+                        "ScaleFactor2": updates.get("scale_factor2", defaults.sf2),
+                        "PageWidth": updates.get("page_width", defaults.pw),
+                        "PageHeight": updates.get("page_height", defaults.ph),
                         "HoursPerDay": 8,
                         "LegendFlags": 41,
                         "BidType": 0,
@@ -602,191 +743,27 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     ("UID", "JobName"),
                     "create_bid",
                 )
-                template_rows = []
-                if not schema.optional_table_missing(
-                    "BidLayers"
-                ) and schema.column_exists("BidLayers", "IsTemplate"):
-                    layer_select = ", ".join(
-                        [
-                            schema.optional_column("BidLayers", "UID", "NULL"),
-                            schema.optional_column("BidLayers", "Name", "NULL"),
-                            schema.optional_column("BidLayers", "Show", "-1"),
-                            schema.optional_column("BidLayers", "IsLocked", "0"),
-                            schema.optional_column("BidLayers", "Sequence", "0"),
-                        ]
-                    )
-                    cursor.execute(
-                        f"SELECT {layer_select} FROM [BidLayers] WHERE [IsTemplate] <> 0"
-                    )
-                    template_rows = cursor.fetchall()
-                template_uids = iter(
-                    self._next_uids_preserving_references(
-                        cursor, schema, "BidLayers", len(template_rows)
-                    )
-                )
-                for i, (tpl, assigned_uid) in enumerate(
-                    zip(template_rows, template_uids, strict=False)
-                ):
-                    show_val = -1 if tpl.Show in (True, -1, 1) else 0
-                    locked_val = -1 if tpl.IsLocked in (True, -1, 1) else 0
-                    self._execute_insert_values(
-                        cursor,
-                        schema,
-                        "BidLayers",
-                        {
-                            "UID": assigned_uid,
-                            "BidUID": new_bid_uid,
-                            "Name": tpl.Name,
-                            "Show": show_val,
-                            "IsLocked": locked_val,
-                            "Sequence": tpl.Sequence if tpl.Sequence is not None else i,
-                            "IsTemplate": 0,
-                        },
-                        ("UID", "BidUID", "Name"),
-                        "create_bid_layer",
-                    )
+                self._insert_new_bid_template_layers(cursor, schema, new_bid_uid)
                 pages = updates.get("pages", [])
-                first_page_uid = None
-                local_folder_uid_map: dict[str, int] = {}
-                if new_folders:
-                    folder_uids = iter(
-                        self._next_uids_preserving_references(
-                            cursor, schema, "BidPageFolders", len(new_folders)
-                        )
-                    )
-                    for nf, assigned_uid in zip(new_folders, folder_uids, strict=False):
-                        raw_parent = nf.get("parent_uid")
-                        if raw_parent and str(raw_parent) in local_folder_uid_map:
-                            parent_val = local_folder_uid_map[str(raw_parent)]
-                        elif raw_parent:
-                            try:
-                                parent_val = int(raw_parent)
-                            except (ValueError, TypeError):
-                                parent_val = None
-                        else:
-                            parent_val = None
-                        self._execute_insert_values(
-                            cursor,
-                            schema,
-                            "BidPageFolders",
-                            {
-                                "UID": assigned_uid,
-                                "BidUID": new_bid_uid,
-                                "Name": nf.get("name")
-                                or SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
-                                "ParentUID": parent_val,
-                            },
-                            ("UID", "BidUID", "Name"),
-                            "create_bid_page_folder",
-                        )
-                        local_uid = nf.get("local_uid")
-                        if local_uid:
-                            local_folder_uid_map[str(local_uid)] = assigned_uid
-                writable_pages = [
-                    page for page in pages if page.get("width") is not None
-                ]
-                page_uids = iter(
-                    self._next_uids_preserving_references(
-                        cursor, schema, "BidPages", len(writable_pages)
-                    )
+                local_folder_uid_map = self._insert_new_bid_folders(
+                    cursor, schema, new_bid_uid, new_folders
                 )
-                has_legends = not schema.optional_table_missing("BidLegends")
-                legend_uids = iter(
-                    self._next_uids_preserving_references(
-                        cursor,
-                        schema,
-                        "BidLegends",
-                        len(writable_pages) if has_legends else 0,
-                    )
+                first_page_uid = self._insert_new_bid_pages(
+                    cursor,
+                    schema,
+                    new_bid_uid,
+                    pages,
+                    local_folder_uid_map,
+                    updates,
+                    defaults,
                 )
-                for page_counter, (page, page_uid) in enumerate(
-                    zip(writable_pages, page_uids, strict=False)
-                ):
-                    if first_page_uid is None:
-                        first_page_uid = page_uid
-                    page_guid = "{" + str(uuid.uuid4()).upper() + "}"
-                    raw_folder = page.get("folder_uid")
-                    if raw_folder and str(raw_folder) in local_folder_uid_map:
-                        folder_uid_val = local_folder_uid_map[str(raw_folder)]
-                    elif raw_folder:
-                        try:
-                            folder_uid_val = int(raw_folder)
-                        except (ValueError, TypeError):
-                            folder_uid_val = None
-                    else:
-                        folder_uid_val = None
-                    self._execute_insert_values(
-                        cursor,
-                        schema,
-                        "BidPages",
-                        {
-                            "UID": page_uid,
-                            "BidUID": new_bid_uid,
-                            "SheetNo": page.get("sheet_no") or "",
-                            "Name": page.get("name") or "",
-                            "Width": page["width"],
-                            "Height": page["height"],
-                            "ScaleFactor1": page.get("scale_factor1", def_sf1),
-                            "ScaleFactor2": page.get("scale_factor2", def_sf2),
-                            "Show": page.get("show_mode", 0),
-                            "RasterDrawMethod": 1,
-                            "ScaleStyle": updates.get("scale_style", def_scale_style),
-                            "GUID": page_guid,
-                            "Index1": page.get("index") or 1,
-                            "Sequence": page.get("sequence") or (page_counter + 1),
-                            "MultiPageCount": page.get("multi_page_count") or 0,
-                            "ImagePath": page.get("image_path") or "",
-                            "OverlayImagePath": page.get("overlay_path") or "",
-                            "BidPageFolderUID": folder_uid_val,
-                        },
-                        ("UID", "BidUID"),
-                        "create_bid_page",
-                    )
-                    if has_legends:
-                        self._execute_insert_values(
-                            cursor,
-                            schema,
-                            "BidLegends",
-                            {
-                                "UID": next(legend_uids),
-                                "BidUID": new_bid_uid,
-                                "BidPageUID": page_uid,
-                                "FontName": "Arial",
-                                "FontSize": 10,
-                                "MoveToCorner": -1,
-                            },
-                            ("UID", "BidUID", "BidPageUID"),
-                            "create_bid_legend",
-                        )
-                if not schema.optional_table_missing("BidSettings"):
-                    self._execute_insert_values(
-                        cursor,
-                        schema,
-                        "BidSettings",
-                        {
-                            "UID": new_bid_uid,
-                            "BidUID": new_bid_uid,
-                            "BidPageSelectedUID": first_page_uid,
-                        },
-                        ("BidUID",),
-                        "create_bid_settings",
-                    )
-                if first_page_uid is not None:
-                    self._execute_update_values(
-                        cursor,
-                        schema,
-                        "Bids",
-                        {"CoverSheetSelItemUID": first_page_uid},
-                        ("UID",),
-                        "[UID] = ?",
-                        [new_bid_uid],
-                        "create_bid_cover_sheet_selection",
-                        allow_empty=True,
-                    )
+                self._insert_new_bid_settings_and_selection(
+                    cursor, schema, new_bid_uid, first_page_uid
+                )
                 persist_next_bid_number(
                     cursor,
                     settings_row,
-                    next_bid_no + 1,
+                    defaults.next_bid_no + 1,
                     table_sql=self._global_settings_write_table_sql(),
                 )
                 return str(new_bid_uid)
@@ -797,6 +774,247 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 "Failed to create bid in %s for project %s", db_path, project_uid
             )
             return None
+
+    @staticmethod
+    def _new_bid_master_data_uids(cursor, schema, updates: dict[str, object]):
+        job_status_uid = updates.get("job_status_uid")
+        if schema.column_exists("Bids", "JobStatusUID"):
+            job_status_uid = require_optional_existing_unique_master_data_uid(
+                cursor, "JobStatuses", job_status_uid
+            )
+        estimator_uid = updates.get("estimator_uid")
+        if schema.column_exists("Bids", "EstimatorUID"):
+            estimator_uid = require_optional_existing_unique_master_data_uid(
+                cursor, "Employees", estimator_uid
+            )
+        return job_status_uid, estimator_uid
+
+    def _fetch_new_bid_defaults(self, cursor, schema):
+        settings_select = ", ".join(
+            [
+                schema.optional_column("Settings", "NextBidNo", "1"),
+                schema.optional_column("Settings", "ScaleStyle", "1"),
+                schema.optional_column("Settings", "ScaleFactor1", "0.125"),
+                schema.optional_column("Settings", "ScaleFactor2", "12"),
+                schema.optional_column("Settings", "PageWidth", "42"),
+                schema.optional_column("Settings", "PageHeight", "30"),
+                schema.optional_column("Settings", "MeasureBase", "0"),
+                schema.optional_column("Settings", "TakeoffIncrements", "1"),
+            ]
+        )
+        settings_row = fetch_optional_global_settings_row(
+            cursor,
+            settings_select,
+            table_sql=self._global_settings_read_table_sql(),
+        )
+        if settings_row:
+            defaults = _NewBidDefaults(
+                next_bid_no=normalize_next_bid_number(settings_row.NextBidNo),
+                scale_style=settings_row.ScaleStyle or 1,
+                sf1=settings_row.ScaleFactor1 or 0.125,
+                sf2=settings_row.ScaleFactor2 or 12.0,
+                pw=settings_row.PageWidth or 42.0,
+                ph=settings_row.PageHeight or 30.0,
+                mb=settings_row.MeasureBase or 0,
+                ti=settings_row.TakeoffIncrements or 1.0,
+            )
+        else:
+            defaults = _NewBidDefaults(
+                next_bid_no=1,
+                scale_style=1,
+                sf1=0.125,
+                sf2=12.0,
+                pw=42.0,
+                ph=30.0,
+                mb=0,
+                ti=1.0,
+            )
+        return settings_row, defaults
+
+    def _insert_new_bid_template_layers(self, cursor, schema, new_bid_uid) -> None:
+        template_rows = []
+        if not schema.optional_table_missing("BidLayers") and schema.column_exists(
+            "BidLayers", "IsTemplate"
+        ):
+            layer_select = ", ".join(
+                [
+                    schema.optional_column("BidLayers", "UID", "NULL"),
+                    schema.optional_column("BidLayers", "Name", "NULL"),
+                    schema.optional_column("BidLayers", "Show", "-1"),
+                    schema.optional_column("BidLayers", "IsLocked", "0"),
+                    schema.optional_column("BidLayers", "Sequence", "0"),
+                ]
+            )
+            cursor.execute(_CREATE_BID_SQL.format(layer_select=layer_select))
+            template_rows = cursor.fetchall()
+        template_uids = iter(
+            self._next_uids_preserving_references(
+                cursor, schema, "BidLayers", len(template_rows)
+            )
+        )
+        for i, (tpl, assigned_uid) in enumerate(
+            zip(template_rows, template_uids, strict=False)
+        ):
+            show_val = -1 if tpl.Show in (True, -1, 1) else 0
+            locked_val = -1 if tpl.IsLocked in (True, -1, 1) else 0
+            self._execute_insert_values(
+                cursor,
+                schema,
+                "BidLayers",
+                {
+                    "UID": assigned_uid,
+                    "BidUID": new_bid_uid,
+                    "Name": tpl.Name,
+                    "Show": show_val,
+                    "IsLocked": locked_val,
+                    "Sequence": tpl.Sequence if tpl.Sequence is not None else i,
+                    "IsTemplate": 0,
+                },
+                ("UID", "BidUID", "Name"),
+                "create_bid_layer",
+            )
+
+    def _insert_new_bid_folders(
+        self, cursor, schema, new_bid_uid, new_folders
+    ) -> dict[str, int]:
+        local_folder_uid_map: dict[str, int] = {}
+        if not new_folders:
+            return local_folder_uid_map
+        folder_uids = iter(
+            self._next_uids_preserving_references(
+                cursor, schema, "BidPageFolders", len(new_folders)
+            )
+        )
+        for nf, assigned_uid in zip(new_folders, folder_uids, strict=False):
+            parent_val = _resolve_new_bid_folder_uid(
+                nf.get("parent_uid"), local_folder_uid_map
+            )
+            self._execute_insert_values(
+                cursor,
+                schema,
+                "BidPageFolders",
+                {
+                    "UID": assigned_uid,
+                    "BidUID": new_bid_uid,
+                    "Name": nf.get("name") or SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+                    "ParentUID": parent_val,
+                },
+                ("UID", "BidUID", "Name"),
+                "create_bid_page_folder",
+            )
+            local_uid = nf.get("local_uid")
+            if local_uid:
+                local_folder_uid_map[str(local_uid)] = assigned_uid
+        return local_folder_uid_map
+
+    def _insert_new_bid_pages(
+        self,
+        cursor,
+        schema,
+        new_bid_uid,
+        pages,
+        local_folder_uid_map: dict[str, int],
+        updates: dict[str, object],
+        defaults: _NewBidDefaults,
+    ):
+        first_page_uid = None
+        writable_pages = [page for page in pages if page.get("width") is not None]
+        page_uids = iter(
+            self._next_uids_preserving_references(
+                cursor, schema, "BidPages", len(writable_pages)
+            )
+        )
+        has_legends = not schema.optional_table_missing("BidLegends")
+        legend_uids = iter(
+            self._next_uids_preserving_references(
+                cursor,
+                schema,
+                "BidLegends",
+                len(writable_pages) if has_legends else 0,
+            )
+        )
+        for page_counter, (page, page_uid) in enumerate(
+            zip(writable_pages, page_uids, strict=False)
+        ):
+            if first_page_uid is None:
+                first_page_uid = page_uid
+            page_guid = "{" + str(uuid.uuid4()).upper() + "}"
+            folder_uid_val = _resolve_new_bid_folder_uid(
+                page.get("folder_uid"), local_folder_uid_map
+            )
+            self._execute_insert_values(
+                cursor,
+                schema,
+                "BidPages",
+                {
+                    "UID": page_uid,
+                    "BidUID": new_bid_uid,
+                    "SheetNo": page.get("sheet_no") or "",
+                    "Name": page.get("name") or "",
+                    "Width": page["width"],
+                    "Height": page["height"],
+                    "ScaleFactor1": page.get("scale_factor1", defaults.sf1),
+                    "ScaleFactor2": page.get("scale_factor2", defaults.sf2),
+                    "Show": page.get("show_mode", 0),
+                    "RasterDrawMethod": 1,
+                    "ScaleStyle": updates.get("scale_style", defaults.scale_style),
+                    "GUID": page_guid,
+                    "Index1": page.get("index") or 1,
+                    "Sequence": page.get("sequence") or (page_counter + 1),
+                    "MultiPageCount": page.get("multi_page_count") or 0,
+                    "ImagePath": page.get("image_path") or "",
+                    "OverlayImagePath": page.get("overlay_path") or "",
+                    "BidPageFolderUID": folder_uid_val,
+                },
+                ("UID", "BidUID"),
+                "create_bid_page",
+            )
+            if has_legends:
+                self._execute_insert_values(
+                    cursor,
+                    schema,
+                    "BidLegends",
+                    {
+                        "UID": next(legend_uids),
+                        "BidUID": new_bid_uid,
+                        "BidPageUID": page_uid,
+                        "FontName": "Arial",
+                        "FontSize": 10,
+                        "MoveToCorner": -1,
+                    },
+                    ("UID", "BidUID", "BidPageUID"),
+                    "create_bid_legend",
+                )
+        return first_page_uid
+
+    def _insert_new_bid_settings_and_selection(
+        self, cursor, schema, new_bid_uid, first_page_uid
+    ) -> None:
+        if not schema.optional_table_missing("BidSettings"):
+            self._execute_insert_values(
+                cursor,
+                schema,
+                "BidSettings",
+                {
+                    "UID": new_bid_uid,
+                    "BidUID": new_bid_uid,
+                    "BidPageSelectedUID": first_page_uid,
+                },
+                ("BidUID",),
+                "create_bid_settings",
+            )
+        if first_page_uid is not None:
+            self._execute_update_values(
+                cursor,
+                schema,
+                "Bids",
+                {"CoverSheetSelItemUID": first_page_uid},
+                ("UID",),
+                "[UID] = ?",
+                [new_bid_uid],
+                "create_bid_cover_sheet_selection",
+                allow_empty=True,
+            )
 
     @staticmethod
     def _require_valid_new_bid_folder_references(
@@ -876,8 +1094,11 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 return uid_map
             cols = sorted(schema.get_columns(table))
             cursor.execute(
-                f"SELECT {', '.join(f'[{c}]' for c in cols)} "
-                f"FROM [{table}] WHERE [{uid_col}] = ?",
+                _SELECT_SQL.format(
+                    cols_sql=", ".join(f"[{c}]" for c in cols),
+                    table=bracketed(table),
+                    uid_col=bracketed(uid_col),
+                ),
                 old_uid,
             )
             binary_cols = {d[0] for d in cursor.description if d[1] is bytearray}
@@ -1030,9 +1251,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         for uid_chunk in self._iter_access_chunks(normalized_uids):
             uid_sql = placeholders(uid_chunk)
             cursor.execute(
-                f"SELECT [UID], [{column}] FROM [{table}] "
-                f"WHERE [UID] IN ({uid_sql}) AND [{column}] IS NOT NULL "
-                f"AND [{column}]<>0",
+                _DUPLICATED_CHILD_REFERENCES_SQL.format(
+                    column=bracketed(column), table=bracketed(table), uid_sql=uid_sql
+                ),
                 *uid_chunk,
             )
             for row in cursor.fetchall():
@@ -1044,8 +1265,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         cursor, table: str, column: str, bid_uid: str
     ) -> set[str]:
         cursor.execute(
-            f"SELECT DISTINCT [{column}] FROM [{table}] "
-            f"WHERE [BidUID]=? AND [{column}] IS NOT NULL AND [{column}]<>0",
+            _DUPLICATED_REFERENCE_UIDS_SQL.format(
+                column=bracketed(column), table=bracketed(table)
+            ),
             bid_uid,
         )
         return {str(int(row[0])) for row in cursor.fetchall()}
@@ -1068,10 +1290,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             cols = sorted(schema.get_columns(table))
             selected_columns = ", ".join(f"[page_child].[{column}]" for column in cols)
             cursor.execute(
-                f"SELECT {selected_columns} FROM [{table}] AS [page_child] "
-                "INNER JOIN [BidPages] AS [owner_page] ON "
-                "[page_child].[BidPageUID] = [owner_page].[UID] "
-                "WHERE [owner_page].[BidUID] = ?",
+                _COPY_PAGE_TABLE_ROWS_SQL.format(
+                    selected_columns=selected_columns, table=bracketed(table)
+                ),
                 source_bid_uid,
             )
             binary_cols = {
@@ -1094,9 +1315,8 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 old_page_uid = str(int(row_data["BidPageUID"]))
                 new_page_uid = page_uid_map.get(old_page_uid)
                 if new_page_uid is None:
-                    raise DanglingBidOwnedReferenceError(
-                        f"{table} references unavailable source BidPages.UID="
-                        f"{old_page_uid}."
+                    raise _references_unavailable_source_bidpages_uid(
+                        table, old_page_uid
                     )
                 row_data["BidPageUID"] = new_page_uid
                 if "BidUID" in row_data:
@@ -1148,10 +1368,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         cols = sorted(schema.get_columns(table))
         selected_columns = ", ".join(f"[count_row].[{column}]" for column in cols)
         cursor.execute(
-            f"SELECT {selected_columns} FROM [{table}] AS [count_row] "
-            "INNER JOIN [BidAreas] AS [owner_area] ON "
-            "[count_row].[BidAreaUID]=[owner_area].[UID] "
-            "WHERE [owner_area].[BidUID]=?",
+            _COPY_AREA_COUNT_ROWS_SQL.format(
+                selected_columns=selected_columns, table=bracketed(table)
+            ),
             source_bid_uid,
         )
         binary_cols = {
@@ -1237,19 +1456,20 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             }.issubset(parent_columns):
                 continue
             cursor.execute(
-                f"SELECT [child].[UID], [child].[{relationship.child_column}] "
-                f"FROM [{relationship.child_table}] AS [child] "
-                "WHERE [child].[BidUID] = ? AND "
-                f"[child].[{relationship.child_column}] IS NOT NULL AND "
-                f"[child].[{relationship.child_column}] <> 0",
+                _REQUIRE_DUPLICABLE_BID_RELATIONSHIPS_SELECT_SQL.format(
+                    child_column=bracketed(relationship.child_column),
+                    child_table=bracketed(relationship.child_table),
+                ),
                 bid_uid,
             )
             child_rows = cursor.fetchall()
             if not child_rows:
                 continue
             cursor.execute(
-                f"SELECT [{relationship.parent_column}] "
-                f"FROM [{relationship.parent_table}] WHERE [BidUID] = ?",
+                _REQUIRE_DUPLICABLE_BID_RELATIONSHIPS_SELECT_2_SQL.format(
+                    parent_column=bracketed(relationship.parent_column),
+                    parent_table=bracketed(relationship.parent_table),
+                ),
                 bid_uid,
             )
             parent_uids = {int(row[0]) for row in cursor.fetchall()}
@@ -1261,11 +1481,12 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     ).update(str(int(row[0])) for row in missing_rows)
                     continue
                 missing_row = missing_rows[0]
-                raise DanglingBidOwnedReferenceError(
-                    f"{relationship.child_table}.UID={int(missing_row[0])} "
-                    f"references missing {relationship.parent_table}.UID="
-                    f"{int(missing_row[1])} "
-                    f"through {relationship.child_column}."
+                raise _uid_references_missing_uid_through(
+                    relationship.child_table,
+                    int(missing_row[0]),
+                    relationship.parent_table,
+                    int(missing_row[1]),
+                    relationship.child_column,
                 )
         self._require_duplicable_indirect_area_counts(cursor, schema, bid_uid)
         self._require_duplicable_indirect_page_relationships(cursor, schema, bid_uid)
@@ -1281,7 +1502,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             if not {"UID", "BidUID", "ParentUID"}.issubset(columns):
                 continue
             cursor.execute(
-                f"SELECT [UID], [ParentUID] FROM [{table}] WHERE [BidUID] = ?",
+                _REQUIRE_DUPLICABLE_BID_RELATIONSHIPS_SELECT_3_SQL.format(
+                    table=bracketed(table)
+                ),
                 bid_uid,
             )
             require_acyclic_bid_owned_parent_graph(
@@ -1332,9 +1555,8 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             None,
         )
         if missing_row is not None:
-            raise DanglingBidOwnedReferenceError(
-                f"BidTypAreaCounts.UID={int(missing_row[0])} references missing "
-                f"BidTypAreas.UID={int(missing_row[2])} through BidTypAreaUID."
+            raise _bidtypareacounts_uid_references_missing_bidtypareas_uid(
+                int(missing_row[0]), int(missing_row[2])
             )
 
     @staticmethod
@@ -1387,22 +1609,21 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 "[child].[UID]" if "UID" in child_columns else "NULL AS [UID]"
             )
             cursor.execute(
-                f"SELECT {child_uid_sql}, "
-                f"[child].[{relationship.child_column}] "
-                f"FROM [{relationship.child_table}] AS [child] "
-                "INNER JOIN [BidPages] AS [owner_page] ON "
-                "[child].[BidPageUID]=[owner_page].[UID] "
-                "WHERE [owner_page].[BidUID]=? "
-                f"AND [child].[{relationship.child_column}] IS NOT NULL "
-                f"AND [child].[{relationship.child_column}] <> 0",
+                _REQUIRE_DUPLICABLE_INDIRECT_PAGE_RELATIONSHIPS_SELECT_SQL.format(
+                    child_uid_sql=child_uid_sql,
+                    child_column=bracketed(relationship.child_column),
+                    child_table=bracketed(relationship.child_table),
+                ),
                 bid_uid,
             )
             child_rows = cursor.fetchall()
             if not child_rows:
                 continue
             cursor.execute(
-                f"SELECT [{relationship.parent_column}] "
-                f"FROM [{relationship.parent_table}] WHERE [BidUID]=?",
+                _REQUIRE_DUPLICABLE_INDIRECT_PAGE_RELATIONSHIPS_SELECT_2_SQL.format(
+                    parent_column=bracketed(relationship.parent_column),
+                    parent_table=bracketed(relationship.parent_table),
+                ),
                 bid_uid,
             )
             parent_uids = {int(row[0]) for row in cursor.fetchall()}
@@ -1416,10 +1637,12 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     if missing_row[0] is not None
                     else "<unidentified-row>"
                 )
-                raise DanglingBidOwnedReferenceError(
-                    f"{relationship.child_table}.UID={child_uid} references missing "
-                    f"{relationship.parent_table}.UID={int(missing_row[1])} "
-                    f"through {relationship.child_column}."
+                raise _uid_references_missing_uid_through(
+                    relationship.child_table,
+                    child_uid,
+                    relationship.parent_table,
+                    int(missing_row[1]),
+                    relationship.child_column,
                 )
 
     def _remap_duplicated_cover_sheet_selection(
@@ -1472,8 +1695,11 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 return uid_map
             cols = sorted(schema.get_columns(table))
             cursor.execute(
-                f"SELECT {', '.join(f'[{c}]' for c in cols)} "
-                f"FROM [{table}] WHERE [{uid_col}] = ?",
+                _SELECT_SQL.format(
+                    cols_sql=", ".join(f"[{c}]" for c in cols),
+                    table=bracketed(table),
+                    uid_col=bracketed(uid_col),
+                ),
                 old_uid,
             )
             binary_cols = {d[0] for d in cursor.description if d[1] is bytearray}
@@ -1573,9 +1799,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 )
             return
         cursor.execute(
-            f"UPDATE [{table}] SET [{set_column}]=? "
-            f"WHERE [{set_column}]=? AND [BidPageUID] IN "
-            "(SELECT [UID] FROM [BidPages] WHERE [BidUID]=?)",
+            _UPDATE_PAGE_OWNED_RELATIONSHIP_SQL.format(
+                table=bracketed(table), set_column=bracketed(set_column)
+            ),
             set_value,
             old_value,
             bid_uid,
@@ -1605,7 +1831,11 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             return
         where_clause = " AND ".join(f"[{column}]=?" for column in where_columns)
         cursor.execute(
-            f"UPDATE [{table}] SET [{set_column}]=? WHERE {where_clause}",
+            _UPDATE_IF_COLUMNS_SQL.format(
+                table=bracketed(table),
+                set_column=bracketed(set_column),
+                where_clause=where_clause,
+            ),
             set_value,
             *where_values,
         )

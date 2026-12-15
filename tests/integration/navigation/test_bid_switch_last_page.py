@@ -22,9 +22,13 @@ from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 SELECTED_PAGE_INDEX = 8
 
 
+def _access_database_creation_failed() -> AssertionError:
+    return AssertionError("Access database creation failed")
+
+
 def seed_two_bids(path, image_path):
     if not access.DatabaseCreator().create_database(Path(path), "LastPage"):
-        raise AssertionError("Access database creation failed")
+        raise _access_database_creation_failed()
     connections = access.MdbConnectionManager()
     try:
         writer = access.MdbWriter(connections)

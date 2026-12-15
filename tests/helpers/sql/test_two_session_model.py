@@ -19,6 +19,7 @@ from tests.helpers.sql.two_session_model import (
     TwoSessionModel,
     collection,
     entity,
+    perform,
     random_sequence,
 )
 
@@ -32,6 +33,43 @@ def _request(*resources):
         resources=resources or (collection("takeoff"),),
         payload={"test": str(uuid.uuid4())},
     )
+
+
+_LIVE_FIELDS = {
+    "page": ("name",),
+    "condition": ("name",),
+    "cover_sheet": ("estimator",),
+    "layer": ("name", "order", "show"),
+    "takeoff": ("x",),
+}
+_SEEDED_LIVE = {
+    "page": [("P0",), ("P1",)],
+    "condition": [("C0",), ("C1",)],
+    "cover_sheet": [("E",)],
+    "layer": [("Layer A", 0, True), ("Layer B", 1, True)],
+    "takeoff": [(0,), (1,), (2,)],
+}
+_ACTION_RESULTS = {
+    "wait": {},
+    "create_takeoff": {"takeoff": [(0,), (1,), (2,), (4,)]},
+    "edit_takeoff": {"takeoff": [(0,), (2,), (4,)]},
+    "delete_takeoffs": {"takeoff": [(0,)]},
+    "rename_page": {"page": [("P1",), ("R4",)]},
+    "rename_condition": {"condition": [("C1",), ("R4",)]},
+    "toggle_layer": {"layer": [("Layer A", 0, False), ("Layer B", 1, True)]},
+    "create_condition": {"condition": [("C0",), ("C1",), ("N4",)]},
+    "delete_page": {"page": [("P1",)], "takeoff": [(1,)]},
+    "delete_condition": {"condition": [("C1",)], "takeoff": [(1,)]},
+    "cover_sheet": {"cover_sheet": [("E4",)]},
+}
+
+
+def _live_values(model):
+    values = {kind: [] for kind in _LIVE_FIELDS}
+    for (kind, _uid), row in model.database.snapshot().items():
+        if kind in _LIVE_FIELDS:
+            values[kind].append(tuple(row[field] for field in _LIVE_FIELDS[kind]))
+    return {kind: sorted(rows) for kind, rows in values.items()}
 
 
 class TurnstileTests(unittest.TestCase):
@@ -150,6 +188,26 @@ class TwoSessionModelTests(unittest.TestCase):
         self.assertTrue(model.settle())
         self.assertEqual(a.reconciliation.local, model.database.snapshot())
         self.assertEqual(b.reconciliation.local, model.database.snapshot())
+
+    def test_each_presentation_action_commits_its_own_write(self):
+        for name, changed in _ACTION_RESULTS.items():
+            with self.subTest(action=name):
+                model = TwoSessionModel()
+                self.addCleanup(model.close)
+                model.seed_bid()
+                client = model.add_client("A")
+                model.open(client)
+                perform(model, client, name, 4)
+                self.assertTrue(model.settle())
+                self.assertEqual(_live_values(model), {**_SEEDED_LIVE, **changed})
+
+    def test_an_unknown_action_is_refused(self):
+        model = TwoSessionModel()
+        self.addCleanup(model.close)
+        model.seed_bid()
+        client = model.add_client("A")
+        with self.assertRaisesRegex(AssertionError, "unknown operation teleport"):
+            perform(model, client, "teleport", 0)
 
     def test_a_seed_always_gives_the_same_sequence(self):
         self.assertEqual(random_sequence(7), random_sequence(7))

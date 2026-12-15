@@ -4,6 +4,8 @@ from typing import Protocol
 
 import pyodbc
 
+from ..errors import this_database_cursor_does_not_accept
+
 
 class ICursorOwner(Protocol):
     def _unregister_cursor(self, cursor: CursorLease) -> None: ...
@@ -73,7 +75,7 @@ class ConnectionWrapper:
 
     def cursor(self, *args, **cursor_options) -> CursorLease:
         if not self._accepts_cursor_options and (args or cursor_options):
-            raise TypeError("This database cursor does not accept cursor options")
+            raise this_database_cursor_does_not_accept()
         raw_cursor = (
             self._conn.cursor(*args, **cursor_options)
             if self._accepts_cursor_options

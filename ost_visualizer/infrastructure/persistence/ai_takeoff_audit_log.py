@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ...application.dtos.ai_takeoff_audit_dtos import AuditEntry
+from ..errors import invalid_audit_key
 
 AUDIT_MAX_BYTES = 10 * 1024 * 1024
 AUDIT_KEEP_FILES = 5
@@ -86,7 +87,7 @@ class AiTakeoffAuditLog:
     def record(self, bid_key: str | None, entry: AuditEntry) -> None:
         name = UNKEYED_AUDIT_NAME if bid_key is None else str(bid_key)
         if name != UNKEYED_AUDIT_NAME and not _KEY_PATTERN.fullmatch(name):
-            raise ValueError("Invalid audit key")
+            raise invalid_audit_key()
         now = float(self._clock())
         line = (
             json.dumps(

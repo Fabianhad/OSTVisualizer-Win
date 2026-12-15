@@ -6,6 +6,9 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ost_visualizer.application.interfaces.i_page_rendering_service import (
+    IPageRenderingService,
+)
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     ImageBackgroundItem,
@@ -16,6 +19,9 @@ from ost_visualizer.presentation.components.plan_view.components.page_loader imp
     VISUAL_KIND_PAGE,
 )
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
+from tests.helpers.call_recorder import bound_call_options
+
+_FIXTURE_LOAD_1 = "load-1"
 
 _FRAME_BLUE_MIN = 150
 _FRAME_OTHER_MAX = 140
@@ -33,72 +39,48 @@ class FakeVisibleFrameRenderingService:
         self._next_id += 1
         return request_id
 
-    def render_frame_async(
-        self,
-        file_path,
-        page_index,
-        scale,
-        rotation,
-        frame_x_pts,
-        frame_y_pts,
-        frame_w_pts,
-        frame_h_pts,
-        callback,
-        priority=1,
-        invert=False,
-        bitonal=False,
-        tint_rgb=None,
-    ):
-        render_options = {
-            "file_path": file_path,
-            "page_index": page_index,
-            "scale": scale,
-            "rotation": rotation,
-            "frame_x_pts": frame_x_pts,
-            "frame_y_pts": frame_y_pts,
-            "frame_w_pts": frame_w_pts,
-            "frame_h_pts": frame_h_pts,
-            "callback": callback,
-            "priority": priority,
-            "invert": invert,
-            "bitonal": bitonal,
-            "tint_rgb": tint_rgb,
-        }
+    def render_frame_async(self, *args, **call_options):
+        render_options = bound_call_options(
+            IPageRenderingService.render_frame_async, *args, **call_options
+        )
         request_id = self._request_id("frame")
         self.frame_calls.append((request_id, render_options))
         return request_id
 
-    def render_composite_frame_async(
-        self,
-        page,
-        bid_ref,
-        scale,
-        rotation,
-        frame_x_pts,
-        frame_y_pts,
-        frame_w_pts,
-        frame_h_pts,
-        callback,
-        priority=1,
-    ):
-        render_options = {
-            "page": page,
-            "bid_ref": bid_ref,
-            "scale": scale,
-            "rotation": rotation,
-            "frame_x_pts": frame_x_pts,
-            "frame_y_pts": frame_y_pts,
-            "frame_w_pts": frame_w_pts,
-            "frame_h_pts": frame_h_pts,
-            "callback": callback,
-            "priority": priority,
-        }
+    def render_composite_frame_async(self, *args, **call_options):
+        render_options = bound_call_options(
+            IPageRenderingService.render_composite_frame_async, *args, **call_options
+        )
         request_id = self._request_id("composite-frame")
         self.composite_frame_calls.append((request_id, render_options))
         return request_id
 
     def cancel_request(self, request_id):
         self.cancelled_requests.append(request_id)
+
+
+_LIFECYCLE_BASE_SETUP = (0, "base.pdf", VISUAL_KIND_PAGE, True)
+_LIFECYCLE_KIND_SETUP = {
+    "composite": (2, "base.pdf", VISUAL_KIND_COMPOSITE, True),
+    "overlay": (1, "", VISUAL_KIND_OVERLAY, False),
+}
+
+
+def _install_visible_frame_view_hooks(view):
+    view.transform = lambda: QtGui.QTransform().scale(4.0, 4.0)
+    view.viewportTransform = lambda: QtGui.QTransform(4.0, 0.0, 0.0, 4.0, 0.0, 0.0)
+    view._device_pixel_ratio = lambda: 1.0
+    view._overlay_move_suppresses_normal_tiles = lambda: False
+    view._cancel_optional_base_correction = lambda: None
+    view._update_optional_overlay_base_coverage = lambda _view_m11, _generation_id: None
+
+    def QTransform():
+        return QtGui.QTransform()
+
+    view._overlay_pdf_tile_transform = QTransform
+    view._viewport_scene_rect = QtCore.QRectF(0.0, 0.0, 50.0, 50.0)
+    view.mapToScene = lambda _rect: QtGui.QPolygonF(view._viewport_scene_rect)
+    view.viewport = lambda: SimpleNamespace(rect=lambda: QtCore.QRect(0, 0, 50, 50))
 
 
 def _visible_frame_lifecycle_view(
@@ -110,21 +92,9 @@ def _visible_frame_lifecycle_view(
     view = TakeoffPlanView.__new__(TakeoffPlanView)
     view._scene = QtWidgets.QGraphicsScene()
     view._scene_scale = 2.0
-    if kind == "composite":
-        image_show_mode = 2
-        image_path = "base.pdf"
-        loaded_visual_kind = VISUAL_KIND_COMPOSITE
-        can_zoom_rerender = True
-    elif kind == "overlay":
-        image_show_mode = 1
-        image_path = ""
-        loaded_visual_kind = VISUAL_KIND_OVERLAY
-        can_zoom_rerender = False
-    else:
-        image_show_mode = 0
-        image_path = "base.pdf"
-        loaded_visual_kind = VISUAL_KIND_PAGE
-        can_zoom_rerender = True
+    image_show_mode, image_path, loaded_visual_kind, can_zoom_rerender = (
+        _LIFECYCLE_KIND_SETUP.get(kind, _LIFECYCLE_BASE_SETUP)
+    )
     source_width, source_height = source_size
     stored_width, stored_height = stored_size or source_size
     view._current_page = Page(
@@ -161,25 +131,12 @@ def _visible_frame_lifecycle_view(
     view._current_rotation = 0
     view._current_flip_x = False
     view._current_flip_y = False
-    view._current_load_token = "load-1"
+    view._current_load_token = _FIXTURE_LOAD_1
     view._current_render_identity = {"page": "page-1", "kind": kind}
     view._current_bid_ref = None
     view._overlay_move_normal_visuals_hidden = False
     view._rendering_service = FakeVisibleFrameRenderingService()
-    view.transform = lambda: QtGui.QTransform().scale(4.0, 4.0)
-    view.viewportTransform = lambda: QtGui.QTransform(4.0, 0.0, 0.0, 4.0, 0.0, 0.0)
-    view._device_pixel_ratio = lambda: 1.0
-    view._overlay_move_suppresses_normal_tiles = lambda: False
-    view._cancel_optional_base_correction = lambda: None
-    view._update_optional_overlay_base_coverage = lambda _view_m11, _generation_id: None
-
-    def QTransform():
-        return QtGui.QTransform()
-
-    view._overlay_pdf_tile_transform = QTransform
-    view._viewport_scene_rect = QtCore.QRectF(0.0, 0.0, 50.0, 50.0)
-    view.mapToScene = lambda _rect: QtGui.QPolygonF(view._viewport_scene_rect)
-    view.viewport = lambda: SimpleNamespace(rect=lambda: QtCore.QRect(0, 0, 50, 50))
+    _install_visible_frame_view_hooks(view)
     background = ImageBackgroundItem(
         QtGui.QImage(20, 20, QtGui.QImage.Format.Format_ARGB32),
         source_width * view._scene_scale,
@@ -192,8 +149,8 @@ def _visible_frame_lifecycle_view(
 
 def _visible_frame_result_image(frame_options):
     return QtGui.QImage(
-        max(1, math.ceil(frame_options["frame_w_pts"] * frame_options["scale"])),
-        max(1, math.ceil(frame_options["frame_h_pts"] * frame_options["scale"])),
+        max(1, math.ceil(frame_options["frame"].w_pts * frame_options["scale"])),
+        max(1, math.ceil(frame_options["frame"].h_pts * frame_options["scale"])),
         QtGui.QImage.Format.Format_ARGB32,
     )
 

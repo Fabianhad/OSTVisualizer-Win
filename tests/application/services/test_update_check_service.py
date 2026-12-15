@@ -6,6 +6,14 @@ from ost_visualizer.application.services.update_check_service import UpdateCheck
 from ost_visualizer.domain.entities.version_info import VersionInfo
 
 
+def _unexpected_exception_log() -> AssertionError:
+    return AssertionError("unexpected exception log")
+
+
+def _unexpected_error_log() -> AssertionError:
+    return AssertionError("unexpected error log")
+
+
 class UpdateCheckServiceVersionTests(unittest.TestCase):
     def setUp(self):
         self.client = Mock()
@@ -260,10 +268,10 @@ class UpdateCheckServiceStrictnessTests(unittest.TestCase):
             self.warnings.append(message % args)
 
         def exception(self, message, *args):
-            raise AssertionError("unexpected exception log")
+            raise _unexpected_exception_log()
 
         def error(self, message, *args, exc_info=False):
-            raise AssertionError("unexpected error log")
+            raise _unexpected_error_log()
 
     def test_components_must_be_plain_integers_not_any_float_spelling(self):
         logger = self._Logger()

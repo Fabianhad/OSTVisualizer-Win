@@ -28,6 +28,7 @@ from ..database.bid_owned_identity import (
 )
 from ..database.connection_wrapper import ConnectionWrapper
 from ..database.schema_inspector_contract import IDatabaseSchemaInspector
+from ..database.sql_text import bracketed
 from .components.annotation_operations import AnnotationOperationsMixin
 from .components.bid_operations import BidOperationsMixin
 from .components.bulk_write_helpers import AccessBulkWriteMixin
@@ -41,6 +42,16 @@ from .components.settings_operations import SettingsOperationsMixin
 from .components.takeoff_operations import TakeoffOperationsMixin
 from .connection_manager import MdbConnectionManager
 from .schema_compatibility import MdbSchemaInspector, UnsupportedMdbSchemaError
+
+_VERIFY_TAKEOFF_REASSIGNMENT_SQL = (
+    "SELECT [UID], [BidPageUID], [BidConditionUID] FROM [BidTakeoffs] WHERE "
+    "[BidUID]=? AND [UID] IN ({placeholders})"
+)
+_VERIFY_PLAN_ITEMS_EXIST_SQL = (
+    "SELECT [UID] FROM [BidTakeoffs] WHERE [ParentUID] IN ({placeholders})"
+)
+_EXECUTE_INSERT_VALUES_SQL = "INSERT INTO {table} ({col_list}) VALUES ({placeholders})"
+_EXECUTE_UPDATE_VALUES_SQL = "UPDATE {table} SET {set_clause} WHERE {where_sql}"
 
 
 def _raise_recorded_error(error: BaseException | None) -> None:
@@ -164,8 +175,7 @@ class MdbWriter(
             for chunk in self._iter_access_chunks(tuple(expected)):
                 placeholders = ",".join("?" for _uid in chunk)
                 cursor.execute(
-                    "SELECT [UID], [BidPageUID], [BidConditionUID] FROM [BidTakeoffs] "
-                    f"WHERE [BidUID]=? AND [UID] IN ({placeholders})",
+                    _VERIFY_TAKEOFF_REASSIGNMENT_SQL.format(placeholders=placeholders),
                     int(bid_uid),
                     *chunk,
                 )
@@ -206,9 +216,9 @@ class MdbWriter(
                     for uid_chunk in self._iter_access_chunks(normalized_takeoffs):
                         placeholders = ",".join("?" for _uid in uid_chunk)
                         cursor.execute(
-                            "SELECT [UID] FROM [BidTakeoffs] "
-                            "WHERE [ParentUID] IN "
-                            f"({placeholders})",
+                            _VERIFY_PLAN_ITEMS_EXIST_SQL.format(
+                                placeholders=placeholders
+                            ),
                             *uid_chunk,
                         )
                         if any(
@@ -292,7 +302,9 @@ class MdbWriter(
         col_list = ", ".join(f"[{column}]" for column in filtered)
         placeholders = ", ".join("?" for _ in filtered)
         cursor.execute(
-            f"INSERT INTO [{table}] ({col_list}) VALUES ({placeholders})",
+            _EXECUTE_INSERT_VALUES_SQL.format(
+                table=bracketed(table), col_list=col_list, placeholders=placeholders
+            ),
             list(filtered.values()),
         )
 
@@ -321,7 +333,9 @@ class MdbWriter(
             )
         set_clause = ", ".join(f"[{column}]=?" for column in filtered)
         cursor.execute(
-            f"UPDATE [{table}] SET {set_clause} WHERE {where_sql}",
+            _EXECUTE_UPDATE_VALUES_SQL.format(
+                table=bracketed(table), set_clause=set_clause, where_sql=where_sql
+            ),
             list(filtered.values()) + params,
         )
         return True

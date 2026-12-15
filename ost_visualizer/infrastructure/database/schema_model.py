@@ -4,6 +4,12 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..errors import (
+    unsupported_access_table_definition,
+    unsupported_access_type,
+    unsupported_column_definition,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
@@ -86,7 +92,7 @@ def schema_model_from_access_ddl(
     for statement in table_ddl:
         match = _TABLE_PATTERN.match(statement.strip())
         if match is None:
-            raise ValueError("Unsupported Access table definition")
+            raise unsupported_access_table_definition()
         table_name, body = match.groups()
         columns: list[SchemaColumn] = []
         for raw_line in body.splitlines():
@@ -95,7 +101,7 @@ def schema_model_from_access_ddl(
                 continue
             column_match = _COLUMN_PATTERN.match(line)
             if column_match is None:
-                raise ValueError(f"Unsupported column definition in {table_name}")
+                raise unsupported_column_definition(table_name)
             column_name, declaration = column_match.groups()
             upper_declaration = declaration.upper()
             primary_key = "PRIMARY KEY" in upper_declaration
@@ -186,4 +192,4 @@ def sql_server_type_for_access(access_type: str) -> str:
     varchar_match = re.fullmatch(r"VARCHAR\((\d+)\)", normalized)
     if varchar_match:
         return f"nvarchar({varchar_match.group(1)})"
-    raise ValueError(f"Unsupported Access type: {access_type}")
+    raise unsupported_access_type(access_type)

@@ -11,6 +11,7 @@ from ....domain.services.file_manager_service import FileManager
 from ....domain.services.uom_service import normalize_condition_uoms_for_system
 from ...dtos.collaboration_dtos import ConcurrencyToken, ResourceRef
 from ...dtos.user_workspace_state_dtos import UserBidWorkspaceState
+from ...errors import sql_bid_loads_must_run_through
 
 
 @dataclass(frozen=True)
@@ -42,9 +43,7 @@ class LoadBidUseCase:
             self.logger.warning("Cannot load bid: empty bid UID")
             return False
         if self._sql_workspace.uses_sql_workspace(bid_ref.file_path):
-            raise RuntimeError(
-                "SQL bid loads must run through the background navigation service"
-            )
+            raise sql_bid_loads_must_run_through()
         bid_data = self.prepare(bid_ref)
         return self.apply_prepared(bid_ref, bid_data)
 

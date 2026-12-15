@@ -8,7 +8,10 @@ from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, JobStatus
 from ost_visualizer.domain.entities.employee import Employee
 from ost_visualizer.presentation.dialogs.areas_dialog import BidAreasDialog
-from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
+from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
+    CoverSheetDialog,
+    CoverSheetDialogSources,
+)
 from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
 from ost_visualizer.presentation.dialogs.job_statuses_dialog import JobStatusesDialog
 from tests.helpers.workspace_state import make_workspace_state_model
@@ -53,10 +56,12 @@ class NestedParentCompletionTests(unittest.TestCase):
                                 job_statuses=statuses,
                             ),
                             make_workspace_state_model(),
-                            save_employees_async_fn=queue,
-                            save_job_statuses_async_fn=queue,
-                            reload_employees_fn=reload_employees,
-                            reload_job_statuses_fn=reload_statuses,
+                            sources=CoverSheetDialogSources(
+                                save_employees_async_fn=queue,
+                                save_job_statuses_async_fn=queue,
+                                reload_employees_fn=reload_employees,
+                                reload_job_statuses_fn=reload_statuses,
+                            ),
                         )
                         parent.edit_project_name.setText("Parent draft")
                         draft_combo = (
@@ -160,16 +165,18 @@ class NestedParentCompletionTests(unittest.TestCase):
                         None,
                         CoverSheetData("bid", "1", "Job", "", "", "", "", ""),
                         make_workspace_state_model(),
-                        reload_bid_areas_fn=lambda: [
-                            BidArea(
-                                uid="area",
-                                bid_uid="bid",
-                                name="Old",
-                                parent_uid="",
-                                sequence=0,
-                            )
-                        ],
-                        save_bid_areas_fn=lambda changes: {},
+                        sources=CoverSheetDialogSources(
+                            reload_bid_areas_fn=lambda: [
+                                BidArea(
+                                    uid="area",
+                                    bid_uid="bid",
+                                    name="Old",
+                                    parent_uid="",
+                                    sequence=0,
+                                )
+                            ],
+                            save_bid_areas_fn=lambda changes: {},
+                        ),
                     )
 
                     def refresh(*, parent=parent):

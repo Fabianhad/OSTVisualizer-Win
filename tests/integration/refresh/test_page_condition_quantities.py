@@ -13,6 +13,10 @@ from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
 )
 
 
+def _mdb_refresh_must_not_use() -> AssertionError:
+    return AssertionError("MDB refresh must not use the SQL memory path")
+
+
 class _SidebarProjection:
     def __init__(self, page_combo):
         self._page_combo = page_combo
@@ -22,7 +26,7 @@ class _SidebarProjection:
         self.calls = []
 
     def load_takeoff_sidebar_from_memory(self, *_args):
-        raise AssertionError("MDB refresh must not use the SQL memory path")
+        raise _mdb_refresh_must_not_use()
 
     def load_takeoff_sidebar(self, bid_ref, bid_data_cache):
         self._page_combo.load_bid(bid_data_cache[bid_ref])

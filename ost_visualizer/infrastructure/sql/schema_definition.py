@@ -9,11 +9,33 @@ from ...application.dtos.collaboration_resource_catalog import (
 )
 from ..database.annotation_storage import ANNOTATION_TYPE_BY_TABLE
 from ..database.schema_model import DatabaseSchemaModel, render_sql_server_schema
+from ..database.sql_text import bracketed
 from ..mdb.database_creator import get_reference_schema_model
 
 SQL_SNAPSHOT_ISOLATION_REQUIREMENT = "ALLOW_SNAPSHOT_ISOLATION=ON"
 SQL_CHANGE_TRACKING_RETENTION_DAYS = 7
 SQL_CHANGE_TRACKING_AUTO_CLEANUP_REQUIREMENT = "CHANGE_TRACKING_AUTO_CLEANUP=ON"
+
+
+_SEED_ENTITY_VERSION_SQL = (
+    "INSERT INTO [ostv].[EntityVersions] ([ResourceType], [ResourceId], "
+    "[BidUID]) SELECT N'{resource_type}', CONVERT(nvarchar(128), "
+    "{uid_column}), {bid_sql} FROM [dbo].{table}{where_sql}"
+)
+_SEED_ANNOTATION_SQL = (
+    "INSERT INTO [ostv].[EntityVersions] ([ResourceType], [ResourceId], "
+    "[BidUID]) SELECT N'annotation', N'{annotation_type}/' + "
+    "CONVERT(nvarchar(100), [UID]), CONVERT(int, [BidUID]) FROM [dbo].{table}"
+)
+_SEED_STATIC_COLLECTION_SQL = (
+    "INSERT INTO [ostv].[EntityVersions] ([ResourceType], [ResourceId], "
+    "[BidUID]) VALUES (N'{resource_type}', N'{resource_id}', NULL)"
+)
+_SEED_BID_COLLECTION_SQL = (
+    "INSERT INTO [ostv].[EntityVersions] ([ResourceType], [ResourceId], "
+    "[BidUID]) SELECT N'{resource_type}', CONVERT(nvarchar(128), [UID]), "
+    "CONVERT(int, [UID]) FROM [dbo].[Bids]"
+)
 
 
 @dataclass(frozen=True)
@@ -657,39 +679,29 @@ def _seed_entity_version(
 ) -> str:
     bid_sql = f"CONVERT(int, [{bid_column}])" if bid_column else "NULL"
     where_sql = f" WHERE {where}" if where else ""
-    return (
-        "INSERT INTO [ostv].[EntityVersions] "
-        "([ResourceType], [ResourceId], [BidUID]) "
-        f"SELECT N'{resource_type}', CONVERT(nvarchar(128), [{uid_column}]), "
-        f"{bid_sql} FROM [dbo].[{table}]{where_sql}"
+    return _SEED_ENTITY_VERSION_SQL.format(
+        resource_type=resource_type,
+        uid_column=bracketed(uid_column),
+        bid_sql=bid_sql,
+        table=bracketed(table),
+        where_sql=where_sql,
     )
 
 
 def _seed_annotation(table: str, annotation_type: str) -> str:
-    return (
-        "INSERT INTO [ostv].[EntityVersions] "
-        "([ResourceType], [ResourceId], [BidUID]) "
-        f"SELECT N'annotation', N'{annotation_type}/' + "
-        "CONVERT(nvarchar(100), [UID]), "
-        f"CONVERT(int, [BidUID]) FROM [dbo].[{table}]"
+    return _SEED_ANNOTATION_SQL.format(
+        annotation_type=annotation_type, table=bracketed(table)
     )
 
 
 def _seed_static_collection(resource_type: str, resource_id: str) -> str:
-    return (
-        "INSERT INTO [ostv].[EntityVersions] "
-        "([ResourceType], [ResourceId], [BidUID]) VALUES "
-        f"(N'{resource_type}', N'{resource_id}', NULL)"
+    return _SEED_STATIC_COLLECTION_SQL.format(
+        resource_type=resource_type, resource_id=resource_id
     )
 
 
 def _seed_bid_collection(resource_type: str) -> str:
-    return (
-        "INSERT INTO [ostv].[EntityVersions] "
-        "([ResourceType], [ResourceId], [BidUID]) "
-        f"SELECT N'{resource_type}', CONVERT(nvarchar(128), [UID]), "
-        "CONVERT(int, [UID]) FROM [dbo].[Bids]"
-    )
+    return _SEED_BID_COLLECTION_SQL.format(resource_type=resource_type)
 
 
 def render_sql_table(table: SqlTableDefinition) -> str:

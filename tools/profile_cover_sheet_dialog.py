@@ -12,8 +12,12 @@ from PySide6 import QtWidgets
 
 from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, CoverSheetPage
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
+from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
+    CoverSheetDialog,
+    CoverSheetDialogSources,
+)
 from tools.console import echo
+from tools.errors import bid_was_not_found
 
 
 class _IconProvider:
@@ -81,7 +85,7 @@ def _measure(
         _IconProvider(),
         None,
         data,
-        pdf_page_sizes_fn=counted_page_sizes,
+        sources=CoverSheetDialogSources(pdf_page_sizes_fn=counted_page_sizes),
     )
     construction_seconds = time.perf_counter() - started
     try:
@@ -136,7 +140,7 @@ def _profile_mdb(path: Path, bid_uid: str) -> dict[str, float | int]:
     finally:
         reader.close_connection(str(path))
     if data is None:
-        raise ValueError(f"Bid {bid_uid} was not found in {path}")
+        raise bid_was_not_found(bid_uid, path)
     return _measure(
         data,
         lambda _path: [],

@@ -13,6 +13,8 @@ from ...application.dtos.ai_takeoff_dtos import (
     ERROR_INVALID_ARGUMENT,
     ERROR_NOT_FOUND,
     AiTakeoffRequestError,
+    ElementOptions,
+    RegionSearchOptions,
     error_result,
     ok_result,
 )
@@ -95,33 +97,37 @@ class AiTakeoffWriteCommands:
         return lambda: proposal.find_regions(
             snapshot,
             arguments.get("bbox_pts"),
-            gap_close_in=arguments.get("gap_close_in"),
-            seed_pts=arguments.get("seed_pts"),
-            max_gap_in=arguments.get("max_gap_in"),
-            min_width=arguments.get("min_width"),
-            exclude_dashed=arguments.get("exclude_dashed"),
-            exclude_thin_curves=arguments.get("exclude_thin_curves"),
-            colors=arguments.get("colors"),
-            min_area_sf=arguments.get("min_area_sf"),
-            symbol_max_pts=arguments.get("symbol_max_pts"),
-            cursor=arguments.get("cursor"),
-            limit=arguments.get("limit"),
-            boundary_kinds=arguments.get("boundary_kinds"),
+            options=RegionSearchOptions(
+                gap_close_in=arguments.get("gap_close_in"),
+                seed_pts=arguments.get("seed_pts"),
+                max_gap_in=arguments.get("max_gap_in"),
+                min_width=arguments.get("min_width"),
+                exclude_dashed=arguments.get("exclude_dashed"),
+                exclude_thin_curves=arguments.get("exclude_thin_curves"),
+                colors=arguments.get("colors"),
+                min_area_sf=arguments.get("min_area_sf"),
+                symbol_max_pts=arguments.get("symbol_max_pts"),
+                cursor=arguments.get("cursor"),
+                limit=arguments.get("limit"),
+                boundary_kinds=arguments.get("boundary_kinds"),
+            ),
         )
 
     def _propose_element(self, arguments: dict) -> Callable[[], dict]:
         return self._proposal.plan_element(
             arguments.get("kind"),
             arguments.get("page_uid"),
-            polygon_ost=arguments.get("polygon_ost"),
-            region_id=arguments.get("region_id"),
-            holes_ost=arguments.get("holes_ost"),
-            thickness_in=arguments.get("thickness_in"),
-            top_elev_in=arguments.get("top_elev_in"),
-            level_id=arguments.get("level_id"),
-            name=arguments.get("name"),
-            summary=arguments.get("summary"),
-            condition_uid=arguments.get("condition_uid"),
+            options=ElementOptions(
+                polygon_ost=arguments.get("polygon_ost"),
+                region_id=arguments.get("region_id"),
+                holes_ost=arguments.get("holes_ost"),
+                thickness_in=arguments.get("thickness_in"),
+                top_elev_in=arguments.get("top_elev_in"),
+                level_id=arguments.get("level_id"),
+                name=arguments.get("name"),
+                summary=arguments.get("summary"),
+                condition_uid=arguments.get("condition_uid"),
+            ),
         )
 
     def _apply_changeset(self, arguments: dict) -> dict:

@@ -16,6 +16,14 @@ from ost_visualizer.domain.entities.database_descriptor import (
 )
 
 
+def _connection_unavailable() -> OSError:
+    return OSError("connection unavailable")
+
+
+def _test_did_not_release_navigation_work() -> TimeoutError:
+    return TimeoutError("test did not release navigation work")
+
+
 class _Registry:
     def __init__(self, descriptors):
         self.descriptors = {item.database_id: item for item in descriptors}
@@ -72,7 +80,7 @@ class _NavigationFixture(unittest.TestCase):
                 executed.append(value)
             started.set()
             if not release.wait(2.0):
-                raise TimeoutError("test did not release navigation work")
+                raise _test_did_not_release_navigation_work()
             return value
 
         return work, started, release
@@ -239,7 +247,7 @@ class NavigationLoadServiceTests(_NavigationFixture):
         completed = []
 
         def fail():
-            raise OSError("connection unavailable")
+            raise _connection_unavailable()
 
         with self.assertLogs(
             "ost_visualizer.application.services.navigation_load_service",

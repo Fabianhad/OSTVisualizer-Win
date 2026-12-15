@@ -53,6 +53,7 @@ def compute_curved_linear_vertices(
     gen_curve_pts_fn,
     gen_thick_curve_offsets_fn,
     thickness: float,
+    *,
     num_segments: int = 24,
 ) -> list[tuple[float, float]] | None:
     curve_pts = gen_curve_pts_fn(x1, y1, x2, y2, cx, cy, num_segments)

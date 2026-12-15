@@ -1,3 +1,5 @@
+from typing import TypedDict, Unpack
+
 from .....application.dtos.scene_data_dto import (
     SceneElevationCalloutEntry,
     SceneTakeoff2DEntry,
@@ -18,6 +20,7 @@ from .....domain.services.elevation_callout_service import resolve_elevation_cal
 from ....texts import (
     TWO_D_TAKEOFF_PROCESSOR_LABEL_TAKEOFF,
 )
+from ....utils.keyword_options import reject_unknown_options
 from ...core.geometry.ost_linear_geom import (
     gen_curve_pts,
     gen_thick_curve_offsets,
@@ -46,6 +49,14 @@ Point = tuple[float, float]
 Ring = list[list[float]]
 
 
+class TwoDTakeoffStyleOptions(TypedDict, total=False):
+    display_mode: str
+    grayscale_enabled: bool
+    page_area_selections: dict[str, str | None] | None
+    elevation_callout_settings: ElevationCalloutSettings
+    elevation_callout_color: str
+
+
 def process_takeoffs_2d_for_threejs(
     bid_conditions: dict[str, Condition],
     bid_takeoffs: list[Takeoff],
@@ -55,16 +66,23 @@ def process_takeoffs_2d_for_threejs(
     *,
     include_elevation_callouts: bool,
     inactive_object_color: str,
-    display_mode: str = Config.DISPLAY_MODE_SOLID,
-    grayscale_enabled: bool = True,
-    page_area_selections: dict[str, str | None] | None = None,
-    elevation_callout_settings: ElevationCalloutSettings = (
-        DEFAULT_ELEVATION_CALLOUT_SETTINGS
-    ),
-    elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
+    **options: Unpack[TwoDTakeoffStyleOptions],
 ) -> tuple[list[SceneTakeoff2DEntry], list[SceneElevationCalloutEntry]]:
+    reject_unknown_options(
+        "process_takeoffs_2d_for_threejs", options, TwoDTakeoffStyleOptions
+    )
+    page_area_selections = options.get("page_area_selections")
+    elevation_callout_settings = options.get(
+        "elevation_callout_settings", DEFAULT_ELEVATION_CALLOUT_SETTINGS
+    )
+    elevation_callout_color = options.get(
+        "elevation_callout_color", Config.DEFAULT_ELEVATION_CALLOUT_COLOR
+    )
     _hierarchy_map, color_map = color_service.get_color_mapping(
-        bid_conditions, bid_takeoffs, display_mode, grayscale_enabled
+        bid_conditions,
+        bid_takeoffs,
+        options.get("display_mode", Config.DISPLAY_MODE_SOLID),
+        options.get("grayscale_enabled", True),
     )
     coord_system = OSTCoordinateSystem(page_info)
     exportable_takeoffs, area_holes_map = (

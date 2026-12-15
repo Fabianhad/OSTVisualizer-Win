@@ -1,6 +1,5 @@
 import unittest
 from types import SimpleNamespace
-from xml.etree.ElementTree import fromstring
 
 from ost_visualizer.infrastructure.mdb.components.legend_position import (
     rescale_legend_position,
@@ -11,6 +10,9 @@ from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
 )
 from ost_visualizer.infrastructure.mdb.components.serialization import (
     parse_position_storage,
+)
+from ost_visualizer.infrastructure.mdb.xml_documents import (
+    parse_xml_text,
 )
 from tests.infrastructure.mdb.components.scale_position_support import (
     _Cursor as _scale_position_support__Cursor,
@@ -27,7 +29,7 @@ class PageScaleGeometryStorageTests(unittest.TestCase):
             b'FontSize="12"/><Extension dX="9"/></Legends>'
         )
         scaled = rescale_legend_position(payload, 2.0)
-        root = fromstring(scaled)
+        root = parse_xml_text(scaled)
         self.assertEqual(root.attrib, {"dX": "2", "dY": "4", "Custom": "7"})
         self.assertEqual(
             root.find("Legend").attrib, {"dX": "6", "dY": "8", "FontSize": "12"}
@@ -92,7 +94,7 @@ class PageScaleGeometryStorageTests(unittest.TestCase):
             parse_position_storage(numeric)[0], 1234.567, delta=0.0022
         )
         self.assertAlmostEqual(
-            float(fromstring(legend).attrib["dX"]), 1234.567, delta=0.0022
+            float(parse_xml_text(legend).attrib["dX"]), 1234.567, delta=0.0022
         )
         self.assertAlmostEqual(
             parse_overlay_rect_storage(overlay)[0], 1234.567, delta=0.0000022
@@ -112,7 +114,7 @@ class PageScaleLegendCharacterTests(unittest.TestCase):
             b'<Legends dX="2" dY="4" Title="&#8364; 5 caf\xe9">'
             b'<Legend dX="6" dY="8" /></Legends>',
         )
-        root = fromstring(scaled.decode("latin-1"))
+        root = parse_xml_text(scaled.decode("latin-1"))
         self.assertEqual(root.attrib["Title"], "\u20ac 5 caf\u00e9")
         self.assertEqual(
             rescale_legend_position(scaled, 0.5),

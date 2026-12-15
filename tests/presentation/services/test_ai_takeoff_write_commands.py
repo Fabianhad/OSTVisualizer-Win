@@ -18,6 +18,8 @@ from ost_visualizer.application.dtos.ai_takeoff_audit_dtos import (
 from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     AI_TAKEOFF_COMMANDS,
     AiTakeoffRequestError,
+    ElementOptions,
+    RegionSearchOptions,
     error_result,
     ok_result,
 )
@@ -450,7 +452,12 @@ class WriteCommandBridgeTests(BridgeTestCase):
         _name, args, kwargs = self.proposal.calls[-1]
         self.assertEqual(args[1], [0, 0, 1, 1])
         self.assertEqual(
-            kwargs, {"gap_close_in": None, "seed_pts": [0.5, 0.5], **filters}
+            kwargs,
+            {
+                "options": RegionSearchOptions(
+                    gap_close_in=None, seed_pts=[0.5, 0.5], **filters
+                )
+            },
         )
         rendered = self.call("render_3d", {})
         self.assertEqual(rendered["status"], "ok")
@@ -553,7 +560,9 @@ class WriteCommandBridgeTests(BridgeTestCase):
         self.assertEqual(result["data"], {"changeset_id": "cs-2", "status": "proposed"})
         name, args, kwargs = self.proposal.calls[-1]
         self.assertEqual((name, args), ("propose_element", ("slab", "p1")))
-        self.assertEqual((kwargs["region_id"], kwargs["thickness_in"]), ("r1", 6))
+        self.assertEqual(
+            kwargs, {"options": ElementOptions(region_id="r1", thickness_in=6)}
+        )
 
     def test_an_undo_finishing_after_the_client_left_writes_nothing(self):
         client = self.send_held_undo()

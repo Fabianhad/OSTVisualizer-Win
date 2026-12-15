@@ -778,77 +778,92 @@ class UnsupportedConditionTypeError(ValueError):
     """The condition type is not one of the supported takeoff condition types."""
 
 
+def _unsupported_condition_type(condition_type) -> UnsupportedConditionTypeError:
+    return UnsupportedConditionTypeError(f"Unsupported condition type {condition_type}")
+
+
 def is_supported_condition_type(condition_type: int) -> bool:
     return condition_type in SUPPORTED_CONDITION_TYPES
 
 
+@dataclass(frozen=True)
+class ConditionQuantityRequest:
+    condition_type: int
+    calc_type1: int
+    calc_type2: int
+    calc_type3: int
+    uom1: int
+    uom2: int
+    uom3: int
+    width: float
+    height: float
+    depth: float
+    thickness: float
+    position: list[float] | None = None
+    hole_positions: list[list[float]] | None = None
+    attachment_footprint: float = 0.0
+    attachment_perimeter: float = 0.0
+    rise: float = 0.0
+    run: float = 0.0
+    grid_size1: float = 0.0
+    grid_size2: float = 0.0
+    gap: float = 0.0
+    curve: int = -1
+    round_quantity: bool = False
+    round_up: float = 0.0
+
+
 def calculate_condition_quantities(
-    condition_type: int,
-    calc_type1: int,
-    calc_type2: int,
-    calc_type3: int,
-    uom1: int,
-    uom2: int,
-    uom3: int,
-    width: float,
-    height: float,
-    depth: float,
-    thickness: float,
-    position: list[float] | None = None,
-    hole_positions: list[list[float]] | None = None,
-    attachment_footprint: float = 0.0,
-    attachment_perimeter: float = 0.0,
-    rise: float = 0.0,
-    run: float = 0.0,
-    grid_size1: float = 0.0,
-    grid_size2: float = 0.0,
-    gap: float = 0.0,
-    curve: int = -1,
-    round_quantity: bool = False,
-    round_up: float = 0.0,
+    request: ConditionQuantityRequest,
 ) -> tuple[float, float, float]:
-    if not is_supported_condition_type(condition_type):
-        raise UnsupportedConditionTypeError(
-            f"Unsupported condition type {condition_type}"
-        )
-    pos = position or []
+    if not is_supported_condition_type(request.condition_type):
+        raise _unsupported_condition_type(request.condition_type)
+    pos = request.position or []
     slope = _calc_slope_factor(
-        rise,
-        run,
-        use_absolute=condition_type == Condition.TYPE_AREA,
+        request.rise,
+        request.run,
+        use_absolute=request.condition_type == Condition.TYPE_AREA,
     )
-    if condition_type == Condition.TYPE_LINEAR:
-        length_inches = _calc_linear_length(pos, curve) * slope
-    elif condition_type == Condition.TYPE_AREA:
+    if request.condition_type == Condition.TYPE_LINEAR:
+        length_inches = _calc_linear_length(pos, request.curve) * slope
+    elif request.condition_type == Condition.TYPE_AREA:
         polygon_area = _calc_polygon_area_sq_inches(pos) * slope
         polygon_perimeter = _calc_polygon_perimeter(pos) * slope
         bbox_w, bbox_h = calculate_bounding_box_inches(pos)
         hole_area = 0.0
         hole_perim = 0.0
-        if hole_positions:
-            for hp in hole_positions:
+        if request.hole_positions:
+            for hp in request.hole_positions:
                 hole_area += _calc_polygon_area_sq_inches(hp) * slope
                 hole_perim += _calc_polygon_perimeter(hp) * slope
     results = []
-    for calc_type, uom in ((calc_type1, uom1), (calc_type2, uom2), (calc_type3, uom3)):
-        if condition_type in (Condition.TYPE_COUNT, Condition.TYPE_ATTACHMENT):
-            raw = _calc_raw_for_count(calc_type, width, height, depth)
-        elif condition_type == Condition.TYPE_LINEAR:
-            raw = _calc_raw_for_linear(calc_type, height, thickness, length_inches)
+    for calc_type, uom in (
+        (request.calc_type1, request.uom1),
+        (request.calc_type2, request.uom2),
+        (request.calc_type3, request.uom3),
+    ):
+        if request.condition_type in (Condition.TYPE_COUNT, Condition.TYPE_ATTACHMENT):
+            raw = _calc_raw_for_count(
+                calc_type, request.width, request.height, request.depth
+            )
+        elif request.condition_type == Condition.TYPE_LINEAR:
+            raw = _calc_raw_for_linear(
+                calc_type, request.height, request.thickness, length_inches
+            )
         else:
             raw = _calc_raw_for_area(
                 calc_type,
                 _AreaMeasures(
-                    thickness=thickness,
+                    thickness=request.thickness,
                     polygon_area=polygon_area,
                     hole_area=hole_area,
                     polygon_perimeter=polygon_perimeter,
                     hole_perimeter=hole_perim,
-                    attachment_footprint=attachment_footprint,
-                    attachment_perimeter=attachment_perimeter,
-                    grid_size1=grid_size1,
-                    grid_size2=grid_size2,
-                    gap=gap,
+                    attachment_footprint=request.attachment_footprint,
+                    attachment_perimeter=request.attachment_perimeter,
+                    grid_size1=request.grid_size1,
+                    grid_size2=request.grid_size2,
+                    gap=request.gap,
                     bbox_w=bbox_w,
                     bbox_h=bbox_h,
                 ),
@@ -857,8 +872,8 @@ def calculate_condition_quantities(
             convert_and_round_quantity(
                 raw,
                 uom,
-                round_quantity=round_quantity,
-                round_up=round_up,
+                round_quantity=request.round_quantity,
+                round_up=request.round_up,
             )
         )
     return (results[0], results[1], results[2])

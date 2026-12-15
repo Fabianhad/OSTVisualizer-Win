@@ -3,8 +3,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
+
+
+def _could_not_open(path) -> AssertionError:
+    return AssertionError(f"could not open {path}")
 
 
 def _write_two_page_pdf(path: Path) -> Path:
@@ -60,7 +67,7 @@ def _random_page_content(rng: random.Random) -> str:
 def _fresh(path: Path) -> ost_pdf.PDFRenderer:
     renderer = ost_pdf.PDFRenderer()
     if not renderer.open(str(path)):
-        raise AssertionError(f"could not open {path}")
+        raise _could_not_open(path)
     return renderer
 
 
@@ -137,7 +144,7 @@ class PdfPageReuseTests(unittest.TestCase):
         self.assertEqual(_render_bytes(reused), _render_bytes(expected))
 
     def test_reused_pages_match_fresh_renderers_on_random_pages(self):
-        rng = random.Random(20261009)
+        rng = NonCryptographicRandom(20261009)
         for seed in range(6):
             path = write_content_pdf(
                 self.directory / f"random_{seed}.pdf",

@@ -12,6 +12,59 @@ from tests.helpers.mdb.import_export_support import (
     _connect_access_or_skip as _import_export_support__connect_access_or_skip,
 )
 
+_UID_GAP_PAGE_SETTINGS = (
+    (86, 451, 81),
+    (87, 450, 82),
+    (88, 449, 83),
+    (89, 448, 84),
+    (90, 447, 85),
+    (91, 444, 86),
+    (92, 440, 87),
+    (93, 436, 88),
+    (94, 428, 89),
+    (906, 183, 0),
+    (907, 409, 94),
+    (908, 410, 93),
+    (909, 417, 92),
+    (910, 418, 91),
+    (911, 424, 90),
+)
+
+
+def _uid_gap_ost_xml():
+    settings = _UID_GAP_PAGE_SETTINGS
+    page_uids = sorted({452} | {page_uid for _uid, page_uid, _area in settings})
+    pages = []
+    for page_uid in page_uids:
+        nested = []
+        for uid, settings_page_uid, area_uid in settings:
+            if settings_page_uid != page_uid:
+                continue
+            area_attr = "" if area_uid == 0 else f' BidAreaUID="{area_uid}"'
+            nested.append(
+                f'<BidPageSetting UID="{uid}" BidPageUID="{settings_page_uid}"'
+                f'{area_attr} BidAreaSelected="2"/>'
+            )
+        if nested:
+            pages.append(
+                f'<BidPage UID="{page_uid}" BidUID="80" Name="P{page_uid}">'
+                f"<BidPageSettings>{''.join(nested)}</BidPageSettings>"
+                f"</BidPage>"
+            )
+        else:
+            pages.append(f'<BidPage UID="{page_uid}" BidUID="80" Name="P{page_uid}"/>')
+    areas = "".join(
+        f'<BidArea UID="{area_uid}" BidUID="80" Name="A{area_uid}" '
+        f'Sequence="{area_uid}"/>'
+        for area_uid in range(81, 95)
+    )
+    return (
+        '<XML_ROOT><Bid UID="80" JobName="Mini">'
+        f"<BidAreas>{areas}</BidAreas>"
+        f"<BidPages>{''.join(pages)}</BidPages>"
+        "</Bid></XML_ROOT>"
+    )
+
 
 class ImportAcceptanceRelationshipTests(unittest.TestCase):
     @skips.requires_access_driver
@@ -218,56 +271,7 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
 
     @skips.requires_access_driver
     def test_access_page_area_insert_uses_explicit_uid_after_imported_uid_gap(self):
-        settings = [
-            (86, 451, 81),
-            (87, 450, 82),
-            (88, 449, 83),
-            (89, 448, 84),
-            (90, 447, 85),
-            (91, 444, 86),
-            (92, 440, 87),
-            (93, 436, 88),
-            (94, 428, 89),
-            (906, 183, 0),
-            (907, 409, 94),
-            (908, 410, 93),
-            (909, 417, 92),
-            (910, 418, 91),
-            (911, 424, 90),
-        ]
-        page_uids = sorted({452} | {page_uid for _uid, page_uid, _area in settings})
-        pages = []
-        for page_uid in page_uids:
-            nested = []
-            for uid, settings_page_uid, area_uid in settings:
-                if settings_page_uid != page_uid:
-                    continue
-                area_attr = "" if area_uid == 0 else f' BidAreaUID="{area_uid}"'
-                nested.append(
-                    f'<BidPageSetting UID="{uid}" BidPageUID="{settings_page_uid}"'
-                    f'{area_attr} BidAreaSelected="2"/>'
-                )
-            if nested:
-                pages.append(
-                    f'<BidPage UID="{page_uid}" BidUID="80" Name="P{page_uid}">'
-                    f"<BidPageSettings>{''.join(nested)}</BidPageSettings>"
-                    f"</BidPage>"
-                )
-            else:
-                pages.append(
-                    f'<BidPage UID="{page_uid}" BidUID="80" Name="P{page_uid}"/>'
-                )
-        areas = "".join(
-            f'<BidArea UID="{area_uid}" BidUID="80" Name="A{area_uid}" '
-            f'Sequence="{area_uid}"/>'
-            for area_uid in range(81, 95)
-        )
-        xml = (
-            '<XML_ROOT><Bid UID="80" JobName="Mini">'
-            f"<BidAreas>{areas}</BidAreas>"
-            f"<BidPages>{''.join(pages)}</BidPages>"
-            "</Bid></XML_ROOT>"
-        )
+        xml = _uid_gap_ost_xml()
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             temp_path = Path(temp_dir)
             ost_path = temp_path / "mini.ost"
@@ -283,31 +287,8 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
                 )
             finally:
                 writer._conn_manager.close()
-            conn = _import_export_support__connect_access_or_skip(self, db_path)
-            cursor = conn.cursor()
-            try:
-                cursor.execute("SELECT [UID] FROM [BidPages] WHERE [Name]='P452'")
-                page_uid = int(cursor.fetchone()[0])
-                with self.assertRaises(pyodbc.IntegrityError):
-                    cursor.execute(
-                        "INSERT INTO [BidPageSettings] "
-                        "([BidPageUID], [BidAreaUID], [BidAreaSelected]) "
-                        "VALUES (?, NULL, 1)",
-                        page_uid,
-                    )
-                conn.rollback()
-            finally:
-                cursor.close()
-                conn.close()
-            conn = _import_export_support__connect_access_or_skip(self, db_path)
-            cursor = conn.cursor()
-            try:
-                cursor.execute("SELECT [UID] FROM [BidPageSettings]")
-                imported_uids = sorted(int(row[0]) for row in cursor.fetchall())
-            finally:
-                conn.rollback()
-                cursor.close()
-                conn.close()
+            page_uid = self._assert_autonumber_insert_collides(db_path)
+            imported_uids = self._imported_page_setting_uids(db_path)
             # The imported identities keep the source file's gap: they are not
             # a contiguous run, which is what defeats the Access autonumber.
             self.assertEqual(len(imported_uids), 15)
@@ -320,24 +301,58 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
                 self.assertTrue(writer.save_page_area(str(db_path), str(page_uid), "0"))
             finally:
                 writer._conn_manager.close()
-            conn = _import_export_support__connect_access_or_skip(self, db_path)
-            cursor = conn.cursor()
-            try:
+            self._assert_saved_page_area_uid(db_path, page_uid, imported_uids)
+
+    def _assert_autonumber_insert_collides(self, db_path):
+        conn = _import_export_support__connect_access_or_skip(self, db_path)
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT [UID] FROM [BidPages] WHERE [Name]='P452'")
+            page_uid = int(cursor.fetchone()[0])
+            with self.assertRaises(pyodbc.IntegrityError):
                 cursor.execute(
-                    "SELECT [UID], [BidAreaUID], [BidAreaSelected] "
-                    "FROM [BidPageSettings] WHERE [BidPageUID]=?",
+                    "INSERT INTO [BidPageSettings] "
+                    "([BidPageUID], [BidAreaUID], [BidAreaSelected]) "
+                    "VALUES (?, NULL, 1)",
                     page_uid,
                 )
-                row = cursor.fetchone()
-                # Explicit identity: one past the highest imported UID.
-                self.assertEqual(
-                    (int(row[0]), row[1], int(row[2])),
-                    (imported_uids[-1] + 1, None, 1),
-                )
-            finally:
-                conn.rollback()
-                cursor.close()
-                conn.close()
+            conn.rollback()
+        finally:
+            cursor.close()
+            conn.close()
+        return page_uid
+
+    def _imported_page_setting_uids(self, db_path):
+        conn = _import_export_support__connect_access_or_skip(self, db_path)
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT [UID] FROM [BidPageSettings]")
+            imported_uids = sorted(int(row[0]) for row in cursor.fetchall())
+        finally:
+            conn.rollback()
+            cursor.close()
+            conn.close()
+        return imported_uids
+
+    def _assert_saved_page_area_uid(self, db_path, page_uid, imported_uids):
+        conn = _import_export_support__connect_access_or_skip(self, db_path)
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "SELECT [UID], [BidAreaUID], [BidAreaSelected] "
+                "FROM [BidPageSettings] WHERE [BidPageUID]=?",
+                page_uid,
+            )
+            row = cursor.fetchone()
+            # Explicit identity: one past the highest imported UID.
+            self.assertEqual(
+                (int(row[0]), row[1], int(row[2])),
+                (imported_uids[-1] + 1, None, 1),
+            )
+        finally:
+            conn.rollback()
+            cursor.close()
+            conn.close()
 
     def test_database_creator_does_not_add_non_ost_page_area_selection_uniqueness(self):
         class FakeCursor:

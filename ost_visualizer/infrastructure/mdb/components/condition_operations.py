@@ -22,6 +22,8 @@ from ...database.bid_owned_identity import (
     require_existing_unique_bid_owned_uid_matches,
     require_unique_bid_owned_uid_matches,
 )
+from ...database.sql_text import bracketed
+from ...errors import condition_was_not_found_in_bid
 from .constants import (
     TAKEOFF_ANNOTATION_REFERENCE_COLUMNS,
     TAKEOFF_SELF_REFERENCE_COLUMNS,
@@ -29,12 +31,64 @@ from .constants import (
 from .identity_allocation import AccessIdentityAllocationMixin
 from .serialization import coerce_binary_column_value, encode_text_blob
 
+_LOAD_CONDITION_ROWS_SQL = (
+    "SELECT {select_cols} FROM [BidConditions] WHERE [BidUID] = ? AND {where_sql}"
+)
+_DELETE_CONDITIONS_SELECT_SQL = (
+    "SELECT [UID] FROM [BidTakeoffs] WHERE {where_sql} AND [BidUID]=?"
+)
+_DELETE_CONDITIONS_UPDATE_SQL = (
+    "UPDATE [BidTakeoffs] SET {reference_column}=NULL WHERE [BidUID]=? AND {where_sql}"
+)
+_DELETE_CONDITION_CASCADE_CHUNK_SELECT_SQL = (
+    "(SELECT [UID] FROM [BidTakeoffs] WHERE [BidConditionUID] IN "
+    "({placeholders}) AND [BidUID] = ?)"
+)
+_DELETE_CONDITION_CASCADE_CHUNK_DELETE_SQL = (
+    "DELETE FROM {child} WHERE {reference_column} IN {takeoff_subquery}"
+)
+_DELETE_CONDITION_CASCADE_CHUNK_DELETE_2_SQL = (
+    "DELETE FROM [BidPercents] WHERE [BidTakeoffUID] IN {takeoff_subquery}"
+)
+_DELETE_CONDITION_CASCADE_CHUNK_DELETE_3_SQL = (
+    "DELETE FROM [BidPercents] WHERE [BidLaborActivityUID] IN (SELECT [UID] "
+    "FROM [BidLaborActivity] WHERE [BidConditionUID] IN ({placeholders}) AND "
+    "[BidUID]=?)"
+)
+_DELETE_CONDITION_CASCADE_CHUNK_DELETE_4_SQL = (
+    "DELETE FROM [AffectDPCTypGroupViews] WHERE [BidTypGroupViewUID] IN "
+    "(SELECT [UID] FROM [BidTypGroupViews] WHERE [BidConditionUID] IN "
+    "({placeholders}) AND [BidUID]=?)"
+)
+_DELETE_CONDITION_CASCADE_CHUNK_DELETE_5_SQL = (
+    "DELETE FROM [BidTypGroupViews] WHERE [BidConditionUID] IN "
+    "({placeholders}) AND [BidUID]=?"
+)
+_DELETE_CONDITION_CASCADE_CHUNK_DELETE_6_SQL = (
+    "DELETE FROM {table} WHERE [BidConditionUID] IN ({placeholders}) AND [BidUID]=?"
+)
+_DELETE_CONDITION_CASCADE_CHUNK_DELETE_7_SQL = (
+    "DELETE FROM [BidConditionUser] WHERE [ConditionUID] IN ({placeholders})"
+)
+_DELETE_CONDITION_CASCADE_CHUNK_DELETE_8_SQL = (
+    "DELETE FROM [BidTakeoffs] WHERE [BidConditionUID] IN ({placeholders}) "
+    "AND [BidUID] = ?"
+)
+_DELETE_CONDITION_CASCADE_CHUNK_DELETE_9_SQL = (
+    "DELETE FROM [BidLaborActivity] WHERE [BidConditionUID] IN "
+    "({placeholders}) AND [BidUID] = ?"
+)
+_DELETE_CONDITION_CASCADE_CHUNK_DELETE_10_SQL = (
+    "DELETE FROM [ConditionSetStyles] WHERE [ConditionStyleUID] IN ({placeholders})"
+)
+_DELETE_CONDITION_CASCADE_CHUNK_DELETE_11_SQL = (
+    "DELETE FROM [BidConditions] WHERE [UID] IN ({placeholders}) AND [BidUID] = ?"
+)
+
 
 def _require_source_condition(source_row, condition_uid, source_bid_uid) -> None:
     if source_row is None:
-        raise ValueError(
-            f"Condition {condition_uid} was not found in bid {source_bid_uid}"
-        )
+        raise condition_was_not_found_in_bid(condition_uid, source_bid_uid)
 
 
 def _require_temporary_numbers_fit(temp_offset: int) -> None:
@@ -100,8 +154,9 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
         for uid_chunk in self._iter_access_chunks(normalized_uids):
             where_sql, where_params = self._uid_where_clause("UID", uid_chunk)
             cursor.execute(
-                f"SELECT {select_cols} FROM [BidConditions] "
-                f"WHERE [BidUID] = ? AND {where_sql}",
+                _LOAD_CONDITION_ROWS_SQL.format(
+                    select_cols=select_cols, where_sql=where_sql
+                ),
                 int(bid_uid),
                 *where_params,
             )
@@ -413,8 +468,7 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                             "BidConditionUID", cond_chunk
                         )
                         cursor.execute(
-                            "SELECT [UID] FROM [BidTakeoffs] "
-                            f"WHERE {where_sql} AND [BidUID]=?",
+                            _DELETE_CONDITIONS_SELECT_SQL.format(where_sql=where_sql),
                             *where_params,
                             bid_int,
                         )
@@ -432,9 +486,10 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                                 reference_column, uid_chunk
                             )
                             cursor.execute(
-                                "UPDATE [BidTakeoffs] "
-                                f"SET [{reference_column}]=NULL "
-                                f"WHERE [BidUID]=? AND {where_sql}",
+                                _DELETE_CONDITIONS_UPDATE_SQL.format(
+                                    reference_column=bracketed(reference_column),
+                                    where_sql=where_sql,
+                                ),
                                 bid_int,
                                 *where_params,
                             )
@@ -459,9 +514,8 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
         condition_uids: list[int],
     ) -> None:
         placeholders = ",".join("?" * len(condition_uids))
-        takeoff_subquery = (
-            "(SELECT [UID] FROM [BidTakeoffs] "
-            f"WHERE [BidConditionUID] IN ({placeholders}) AND [BidUID] = ?)"
+        takeoff_subquery = _DELETE_CONDITION_CASCADE_CHUNK_SELECT_SQL.format(
+            placeholders=placeholders
         )
         sub_params = (*condition_uids, bid_uid)
         for child in ("BidDimensions", "BidALines", "BidArrows"):
@@ -471,16 +525,20 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                 if not schema.column_exists(child, reference_column):
                     continue
                 cursor.execute(
-                    f"DELETE FROM [{child}] WHERE [{reference_column}] IN "
-                    f"{takeoff_subquery}",
+                    _DELETE_CONDITION_CASCADE_CHUNK_DELETE_SQL.format(
+                        child=bracketed(child),
+                        reference_column=bracketed(reference_column),
+                        takeoff_subquery=takeoff_subquery,
+                    ),
                     *sub_params,
                 )
         if not schema.optional_table_missing("BidPercents") and schema.column_exists(
             "BidPercents", "BidTakeoffUID"
         ):
             cursor.execute(
-                f"DELETE FROM [BidPercents] WHERE [BidTakeoffUID] IN "
-                f"{takeoff_subquery}",
+                _DELETE_CONDITION_CASCADE_CHUNK_DELETE_2_SQL.format(
+                    takeoff_subquery=takeoff_subquery
+                ),
                 *sub_params,
             )
         if (
@@ -492,10 +550,9 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
             and schema.column_exists("BidLaborActivity", "BidUID")
         ):
             cursor.execute(
-                "DELETE FROM [BidPercents] WHERE [BidLaborActivityUID] IN "
-                "(SELECT [UID] FROM [BidLaborActivity] "
-                f"WHERE [BidConditionUID] IN ({placeholders}) "
-                "AND [BidUID]=?)",
+                _DELETE_CONDITION_CASCADE_CHUNK_DELETE_3_SQL.format(
+                    placeholders=placeholders
+                ),
                 *sub_params,
             )
         if (
@@ -507,11 +564,9 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
             and schema.column_exists("BidTypGroupViews", "BidUID")
         ):
             cursor.execute(
-                "DELETE FROM [AffectDPCTypGroupViews] "
-                "WHERE [BidTypGroupViewUID] IN "
-                "(SELECT [UID] FROM [BidTypGroupViews] "
-                f"WHERE [BidConditionUID] IN ({placeholders}) "
-                "AND [BidUID]=?)",
+                _DELETE_CONDITION_CASCADE_CHUNK_DELETE_4_SQL.format(
+                    placeholders=placeholders
+                ),
                 *sub_params,
             )
         if (
@@ -520,9 +575,9 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
             and schema.column_exists("BidTypGroupViews", "BidUID")
         ):
             cursor.execute(
-                "DELETE FROM [BidTypGroupViews] "
-                f"WHERE [BidConditionUID] IN ({placeholders}) "
-                "AND [BidUID]=?",
+                _DELETE_CONDITION_CASCADE_CHUNK_DELETE_5_SQL.format(
+                    placeholders=placeholders
+                ),
                 *sub_params,
             )
         for table in ("BidTakeoffTotals", "BidTypicalGroupTotals"):
@@ -533,17 +588,18 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
             ):
                 continue
             cursor.execute(
-                f"DELETE FROM [{table}] "
-                f"WHERE [BidConditionUID] IN ({placeholders}) "
-                "AND [BidUID]=?",
+                _DELETE_CONDITION_CASCADE_CHUNK_DELETE_6_SQL.format(
+                    table=bracketed(table), placeholders=placeholders
+                ),
                 *sub_params,
             )
         if not schema.optional_table_missing(
             "BidConditionUser"
         ) and schema.column_exists("BidConditionUser", "ConditionUID"):
             cursor.execute(
-                "DELETE FROM [BidConditionUser] "
-                f"WHERE [ConditionUID] IN ({placeholders})",
+                _DELETE_CONDITION_CASCADE_CHUNK_DELETE_7_SQL.format(
+                    placeholders=placeholders
+                ),
                 *condition_uids,
             )
         if not schema.optional_table_missing("BidTakeoffs"):
@@ -551,8 +607,9 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                 schema, "BidTakeoffs", ("BidConditionUID", "BidUID")
             )
             cursor.execute(
-                f"DELETE FROM [BidTakeoffs] WHERE [BidConditionUID] IN "
-                f"({placeholders}) AND [BidUID] = ?",
+                _DELETE_CONDITION_CASCADE_CHUNK_DELETE_8_SQL.format(
+                    placeholders=placeholders
+                ),
                 *condition_uids,
                 bid_uid,
             )
@@ -560,8 +617,9 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
             "BidLaborActivity"
         ) and schema.column_exists("BidLaborActivity", "BidConditionUID"):
             cursor.execute(
-                f"DELETE FROM [BidLaborActivity] WHERE [BidConditionUID] IN "
-                f"({placeholders}) AND [BidUID] = ?",
+                _DELETE_CONDITION_CASCADE_CHUNK_DELETE_9_SQL.format(
+                    placeholders=placeholders
+                ),
                 *condition_uids,
                 bid_uid,
             )
@@ -570,8 +628,9 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                 "ConditionSetStyles"
             ) and schema.column_exists("ConditionSetStyles", "ConditionStyleUID"):
                 cursor.execute(
-                    f"DELETE FROM [ConditionSetStyles] WHERE [ConditionStyleUID] IN "
-                    f"({placeholders})",
+                    _DELETE_CONDITION_CASCADE_CHUNK_DELETE_10_SQL.format(
+                        placeholders=placeholders
+                    ),
                     *condition_uids,
                 )
         except Exception as exc:
@@ -583,8 +642,9 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                 exc,
             )
         cursor.execute(
-            f"DELETE FROM [BidConditions] WHERE [UID] IN ({placeholders}) "
-            "AND [BidUID] = ?",
+            _DELETE_CONDITION_CASCADE_CHUNK_DELETE_11_SQL.format(
+                placeholders=placeholders
+            ),
             *condition_uids,
             bid_uid,
         )

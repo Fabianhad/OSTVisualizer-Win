@@ -7,9 +7,9 @@ class _RecordingUomService(UOMDomainService):
     def __init__(self):
         self.quantity_calls = []
 
-    def calculate_condition_quantities(self, *args, **kwargs):
-        self.quantity_calls.append((args, kwargs))
-        return super().calculate_condition_quantities(*args, **kwargs)
+    def calculate_condition_quantities(self, request):
+        self.quantity_calls.append((request, vars(request)))
+        return super().calculate_condition_quantities(request)
 
 
 def _area_fixture(thickness=12.0):

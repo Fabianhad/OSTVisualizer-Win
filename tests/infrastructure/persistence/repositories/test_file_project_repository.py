@@ -34,12 +34,32 @@ FileProjectRepository = file_project_repository.FileProjectRepository
 MdbFileParser = file_project_repository.MdbFileParser
 
 
+def _bad_layer_sequence() -> ValueError:
+    return ValueError("bad layer sequence")
+
+
+def _unexpected_layer_failure() -> RuntimeError:
+    return RuntimeError("unexpected layer failure")
+
+
+def _database_is_locked() -> OSError:
+    return OSError("database is locked")
+
+
+def _test_did_not_release_the_blocked() -> TimeoutError:
+    return TimeoutError("test did not release the blocked reload")
+
+
+def _test_did_not_release_the_older() -> TimeoutError:
+    return TimeoutError("test did not release the older reload")
+
+
 class FakeMdbReaderWithLayerFailure:
     def get_bid_data(self, file_path, bid_uid):
         return ({}, [], {}, {}, {}, {}, [], {}, None, {}, None, None)
 
     def get_bid_layers_for_sidebar(self, file_path, bid_uid):
-        raise ValueError("bad layer sequence")
+        raise _bad_layer_sequence()
 
 
 class FakeLifecycleParser:
@@ -75,7 +95,7 @@ class MdbFileParserTests(unittest.TestCase):
                 if parse_count == _BLOCKED_RELOAD_PARSE:
                     reload_started.set()
                     if not release_reload.wait(2.0):
-                        raise TimeoutError("test did not release the blocked reload")
+                        raise _test_did_not_release_the_blocked()
                     display_name = "Stale reload"
                 elif parse_count == _REPLACEMENT_PARSE:
                     display_name = "Replacement"
@@ -132,7 +152,7 @@ class MdbFileParserTests(unittest.TestCase):
                 if parse_count == _BLOCKED_RELOAD_PARSE:
                     older_reload_started.set()
                     if not release_older_reload.wait(2.0):
-                        raise TimeoutError("test did not release the older reload")
+                        raise _test_did_not_release_the_older()
                     display_name = "Older refresh"
                 elif parse_count == _REPLACEMENT_PARSE:
                     display_name = "Newer refresh"
@@ -387,7 +407,7 @@ class MdbFileParserTests(unittest.TestCase):
     def test_bid_load_does_not_swallow_unexpected_layer_failures(self):
         class _Reader(FakeMdbReaderWithLayerFailure):
             def get_bid_layers_for_sidebar(self, file_path, bid_uid):
-                raise RuntimeError("unexpected layer failure")
+                raise _unexpected_layer_failure()
 
         parser = MdbFileParser(parser=_Reader())
         with self.assertRaisesRegex(RuntimeError, "unexpected layer failure"):
@@ -596,7 +616,7 @@ class RepositoryDetailTests(unittest.TestCase):
             def parse(self, file_path):
                 self.parse_count += 1
                 if self.parse_count > 1:
-                    raise OSError("database is locked")
+                    raise _database_is_locked()
                 return FileLoadResult(
                     success=True,
                     parsed_hierarchy=HierarchyFileEntry(

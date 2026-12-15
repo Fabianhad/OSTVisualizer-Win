@@ -259,3 +259,203 @@ class MeshFactoryDropStubUnionTests(unittest.TestCase):
                 self.assertEqual(wall.faces, self._plain_wall(takeoff).faces)
                 self.assertTrue(stub.faces)
                 self.assertIs(metadata, wall.metadata)
+
+
+def _mesh_summary(mesh):
+    xs = [vertex[0] for vertex in mesh.vertices]
+    ys = [vertex[1] for vertex in mesh.vertices]
+    zs = [vertex[2] for vertex in mesh.vertices]
+    return (
+        len(mesh.vertices),
+        len(mesh.faces),
+        round(sum(xs), 6),
+        round(sum(ys), 6),
+        round(sum(zs), 6),
+        round(min(zs), 6),
+        round(max(zs), 6),
+        mesh.metadata.get("type"),
+    )
+
+
+_WALL_AND_STUB_SUMMARIES = {
+    ("straight", 4.0, 0.0, 0.0, False): (
+        (8, 12, 400.0, 0.0, 64.0, 3.0, 13.0, "linear"),
+        (8, 12, 792.0, 0.0, 120.0, 13.0, 17.0, "drop_stub"),
+    ),
+    ("straight", 4.0, 0.0, 0.0, True): (
+        (8, 12, 400.0, 0.0, -16.0, -7.0, 3.0, "linear"),
+        (8, 12, 792.0, 0.0, 40.0, 3.0, 7.0, "drop_stub"),
+    ),
+    ("straight", 4.0, 1.0, 12.0, False): (
+        (8, 12, 400.0, 0.0, 97.333333, 3.0, 21.333333, "linear"),
+        (8, 12, 792.0, 0.0, 186.0, 21.166667, 25.333333, "drop_stub"),
+    ),
+    ("straight", 4.0, 1.0, 12.0, True): (
+        (8, 12, 400.0, 0.0, 17.333333, -7.0, 11.333333, "linear"),
+        (8, 12, 792.0, 0.0, 106.0, 11.166667, 15.333333, "drop_stub"),
+    ),
+    ("straight", 4.0, -1.0, 12.0, False): (
+        (8, 12, 400.0, 0.0, 97.333333, 3.0, 21.333333, "linear"),
+        (8, 12, 792.0, 0.0, 120.666667, 13.0, 17.166667, "drop_stub"),
+    ),
+    ("straight", 4.0, -1.0, 12.0, True): (
+        (8, 12, 400.0, 0.0, 17.333333, -7.0, 11.333333, "linear"),
+        (8, 12, 792.0, 0.0, 40.666667, 3.0, 7.166667, "drop_stub"),
+    ),
+    ("straight", -4.0, 0.0, 0.0, False): (
+        (8, 12, 400.0, 0.0, 64.0, 3.0, 13.0, "linear"),
+        (8, 12, 792.0, 0.0, 8.0, -1.0, 3.0, "drop_stub"),
+    ),
+    ("straight", -4.0, 0.0, 0.0, True): (
+        (8, 12, 400.0, 0.0, -16.0, -7.0, 3.0, "linear"),
+        (8, 12, 792.0, 0.0, -72.0, -11.0, -7.0, "drop_stub"),
+    ),
+    ("straight", -4.0, 1.0, 12.0, False): (
+        (8, 12, 400.0, 0.0, 97.333333, 3.0, 21.333333, "linear"),
+        (8, 12, 792.0, 0.0, 74.0, 7.166667, 11.333333, "drop_stub"),
+    ),
+    ("straight", -4.0, 1.0, 12.0, True): (
+        (8, 12, 400.0, 0.0, 17.333333, -7.0, 11.333333, "linear"),
+        (8, 12, 792.0, 0.0, -6.0, -2.833333, 1.333333, "drop_stub"),
+    ),
+    ("straight", -4.0, -1.0, 12.0, False): (
+        (8, 12, 400.0, 0.0, 97.333333, 3.0, 21.333333, "linear"),
+        (8, 12, 792.0, 0.0, 8.666667, -1.0, 3.166667, "drop_stub"),
+    ),
+    ("straight", -4.0, -1.0, 12.0, True): (
+        (8, 12, 400.0, 0.0, 17.333333, -7.0, 11.333333, "linear"),
+        (8, 12, 792.0, 0.0, -71.333333, -11.0, -6.833333, "drop_stub"),
+    ),
+    ("curved", 4.0, 0.0, 0.0, False): (
+        (100, 196, 5000.0, 1265.270368, 800.0, 3.0, 13.0, "curved"),
+        (8, 12, 786.289156, 12.252897, 120.0, 13.0, 17.0, "curved_drop_stub"),
+    ),
+    ("curved", 4.0, 0.0, 0.0, True): (
+        (100, 196, 5000.0, 1265.270368, -200.0, -7.0, 3.0, "curved"),
+        (8, 12, 786.289156, 12.252897, 40.0, 3.0, 7.0, "curved_drop_stub"),
+    ),
+    ("curved", 4.0, 1.0, 12.0, False): (
+        (100, 196, 5000.0, 1265.270368, 1216.666667, 3.0, 21.333333, "curved"),
+        (
+            8,
+            12,
+            786.289156,
+            12.252897,
+            185.277778,
+            20.986111,
+            25.333333,
+            "curved_drop_stub",
+        ),
+    ),
+    ("curved", 4.0, 1.0, 12.0, True): (
+        (100, 196, 5000.0, 1265.270368, 216.666667, -7.0, 11.333333, "curved"),
+        (
+            8,
+            12,
+            786.289156,
+            12.252897,
+            105.277778,
+            10.986111,
+            15.333333,
+            "curved_drop_stub",
+        ),
+    ),
+    ("curved", 4.0, -1.0, 12.0, False): (
+        (100, 196, 5000.0, 1265.270368, 1216.666667, 3.0, 21.333333, "curved"),
+        (8, 12, 786.289156, 12.252897, 121.388889, 13.0, 17.347222, "curved_drop_stub"),
+    ),
+    ("curved", 4.0, -1.0, 12.0, True): (
+        (100, 196, 5000.0, 1265.270368, 216.666667, -7.0, 11.333333, "curved"),
+        (8, 12, 786.289156, 12.252897, 41.388889, 3.0, 7.347222, "curved_drop_stub"),
+    ),
+    ("curved", -4.0, 0.0, 0.0, False): (
+        (100, 196, 5000.0, 1265.270368, 800.0, 3.0, 13.0, "curved"),
+        (8, 12, 786.289156, 12.252897, 8.0, -1.0, 3.0, "curved_drop_stub"),
+    ),
+    ("curved", -4.0, 0.0, 0.0, True): (
+        (100, 196, 5000.0, 1265.270368, -200.0, -7.0, 3.0, "curved"),
+        (8, 12, 786.289156, 12.252897, -72.0, -11.0, -7.0, "curved_drop_stub"),
+    ),
+    ("curved", -4.0, 1.0, 12.0, False): (
+        (100, 196, 5000.0, 1265.270368, 1216.666667, 3.0, 21.333333, "curved"),
+        (
+            8,
+            12,
+            786.289156,
+            12.252897,
+            73.277778,
+            6.986111,
+            11.333333,
+            "curved_drop_stub",
+        ),
+    ),
+    ("curved", -4.0, 1.0, 12.0, True): (
+        (100, 196, 5000.0, 1265.270368, 216.666667, -7.0, 11.333333, "curved"),
+        (
+            8,
+            12,
+            786.289156,
+            12.252897,
+            -6.722222,
+            -3.013889,
+            1.333333,
+            "curved_drop_stub",
+        ),
+    ),
+    ("curved", -4.0, -1.0, 12.0, False): (
+        (100, 196, 5000.0, 1265.270368, 1216.666667, 3.0, 21.333333, "curved"),
+        (8, 12, 786.289156, 12.252897, 9.388889, -1.0, 3.347222, "curved_drop_stub"),
+    ),
+    ("curved", -4.0, -1.0, 12.0, True): (
+        (100, 196, 5000.0, 1265.270368, 216.666667, -7.0, 11.333333, "curved"),
+        (
+            8,
+            12,
+            786.289156,
+            12.252897,
+            -70.611111,
+            -11.0,
+            -6.652778,
+            "curved_drop_stub",
+        ),
+    ),
+}
+
+
+class MeshFactoryWallAndDropStubGeometryTests(unittest.TestCase):
+    union_target = MeshFactoryDropStubUnionTests.union_target
+
+    def test_wall_and_drop_stub_follow_drop_sign_slope_and_top_anchor(self):
+        positions = {
+            "straight": ([0, 0, 100, 0], -1),
+            "curved": ([0, 0, 100, 0, 50, 20], 0),
+        }
+        for key, expected in _WALL_AND_STUB_SUMMARIES.items():
+            shape, drop_value, rise, run, is_top = key
+            with self.subTest(case=key):
+                position, curve = positions[shape]
+                condition = Condition(
+                    uid="wall",
+                    condition_type=Condition.TYPE_LINEAR,
+                    height=10.0,
+                    thickness=2.0,
+                    z_value=3.0,
+                    is_top=is_top,
+                    rise=rise,
+                    run=run,
+                    drop_run=True,
+                    drop_value=drop_value,
+                )
+                takeoff = Takeoff(
+                    uid="wall-takeoff",
+                    condition_uid="wall",
+                    position=list(position),
+                    curve=curve,
+                )
+                combined = MeshData(vertices=[(0.0, 0.0, 0.0)] * 3, faces=[(0, 1, 2)])
+                with patch(self.union_target, return_value=combined) as union:
+                    MeshFactory(
+                        _export_support__IdentityMeshCoordinateSystem()
+                    ).create_mesh_for_takeoff(takeoff, condition)
+                wall, stub, _metadata = union.call_args.args
+                self.assertEqual((_mesh_summary(wall), _mesh_summary(stub)), expected)

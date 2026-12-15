@@ -1,5 +1,11 @@
+from typing import Unpack
+
+from ..utils.keyword_options import reject_unknown_options
 from ..windows.view_window import ViewWindow
-from .detached_page_view_manager import DetachedPageViewManager
+from .detached_page_view_manager import (
+    DetachedPageViewManager,
+    DetachedPageViewManagerOptions,
+)
 
 
 class QtViewWindowManager(DetachedPageViewManager):
@@ -14,12 +20,11 @@ class QtViewWindowManager(DetachedPageViewManager):
         color_service,
         infrastructure_provider,
         ui_access_manager,
-        write_service=None,
-        annotation_write_service=None,
-        saved_window_state_provider=None,
-        parent_window=None,
-        logger=None,
+        **options: Unpack[DetachedPageViewManagerOptions],
     ):
+        reject_unknown_options(
+            "QtViewWindowManager.__init__", options, DetachedPageViewManagerOptions
+        )
         super().__init__(
             event_bus=event_bus,
             icon_provider=icon_provider,
@@ -31,9 +36,5 @@ class QtViewWindowManager(DetachedPageViewManager):
             infrastructure_provider=infrastructure_provider,
             ui_access_manager=ui_access_manager,
             window_factory=ViewWindow,
-            write_service=write_service,
-            annotation_write_service=annotation_write_service,
-            saved_window_state_provider=saved_window_state_provider,
-            parent_window=parent_window,
-            logger=logger,
+            **options,
         )

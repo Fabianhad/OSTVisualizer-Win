@@ -85,6 +85,14 @@ from tests.presentation.dialogs.options.preference_support import (
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _no_native_window_in_test() -> RuntimeError:
+    return RuntimeError("no native window in test")
+
+
+def _destroyed_color_dialog() -> AssertionError:
+    return AssertionError("destroyed color dialog must not be read")
+
+
 class DialogPreferenceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -256,7 +264,7 @@ class DialogPreferenceTests(unittest.TestCase):
                 pass
 
             def winId(self):
-                raise RuntimeError("no native window in test")
+                raise _no_native_window_in_test()
 
             def setWindowTitle(self, title):
                 self.window_title = title
@@ -306,7 +314,7 @@ class DialogPreferenceTests(unittest.TestCase):
                 pass
 
             def winId(self):
-                raise RuntimeError("no native window in test")
+                raise _no_native_window_in_test()
 
             def setWindowTitle(self, _title):
                 pass
@@ -341,7 +349,7 @@ class DialogPreferenceTests(unittest.TestCase):
                 return QtWidgets.QDialog.DialogCode.Accepted
 
             def currentColor(self):
-                raise AssertionError("destroyed color dialog must not be read")
+                raise _destroyed_color_dialog()
 
         with mock.patch.object(
             color_button_module.QtWidgets,

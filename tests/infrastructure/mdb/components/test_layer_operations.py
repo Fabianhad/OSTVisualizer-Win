@@ -18,6 +18,7 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
     BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE,
     IncoherentBidOwnedScopeError,
 )
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.components.constants import (
     LAYER_REFERENCE_TABLES,
 )
@@ -42,6 +43,74 @@ from tests.helpers.mdb.real_write_contract import RealContractOps
 from tests.paths import REPO_ROOT
 
 _HIDDEN_LAYER_UID = 202
+
+
+_LAYER_DB_SQL = "INSERT INTO BidLayers VALUES ({joined_sql})"
+_LAYER_ROWS_SQL = "SELECT {columns} FROM BidLayers ORDER BY UID"
+_INSERT_SQL = "INSERT INTO {table} VALUES (?, ?)"
+_SELECT_SQL = "SELECT UID, BidLayerUID FROM {table} ORDER BY UID"
+_INSERT_2_SQL = "INSERT INTO BidLayers VALUES ({marks})"
+_INSERT_3_SQL = "INSERT INTO BidLayers VALUES ({duplicate}, NULL, 'dup', -1, 9, -1, -1)"
+_INSERT_4_SQL = "INSERT INTO BidLayers VALUES ({duplicate}, 7, 'dup', -1, 9, 0, 0)"
+_CREATE_DATABASE_SQL = (
+    "INSERT INTO {table} ([UID], [BidUID], [BidLayerUID]) VALUES (?, ?, ?)"
+)
+
+
+def _was_not_raised(label, error_type_name) -> AssertionError:
+    return AssertionError(f"{label}: {error_type_name} was not raised")
+
+
+def _database_creation_failed() -> AssertionError:
+    return AssertionError("database creation failed")
+
+
+def _assertion_error_message(label, rows, expected) -> AssertionError:
+    return AssertionError(f"{label}: {rows} != {expected}")
+
+
+def _returned_expected(label, actual, expected) -> AssertionError:
+    return AssertionError(f"{label}: returned {actual!r}, expected {expected!r}")
+
+
+def _renumbering_failed() -> RuntimeError:
+    return RuntimeError("renumbering failed")
+
+
+def _numeric_text_parameter(parameter, query) -> AssertionError:
+    return AssertionError(f"numeric text parameter {parameter!r} in {query}")
+
+
+def _inserted_layer_uid(new_uid) -> AssertionError:
+    return AssertionError(f"inserted layer uid {new_uid!r}")
+
+
+def _failed_delete_changed_the_layers() -> AssertionError:
+    return AssertionError("a failed delete changed the layers")
+
+
+def _failed_delete_left_cleared_references() -> AssertionError:
+    return AssertionError("a failed delete left cleared references")
+
+
+def _failed_insert_left_shifted_sequences() -> AssertionError:
+    return AssertionError("a failed insert left shifted sequences")
+
+
+def _inserted_default_layer_uid(new_uid) -> AssertionError:
+    return AssertionError(f"inserted default layer uid {new_uid!r}")
+
+
+def _lock_lookup_failed() -> RuntimeError:
+    return RuntimeError("lock lookup failed")
+
+
+def _insert_failed() -> RuntimeError:
+    return RuntimeError("insert failed")
+
+
+def _shift_failed() -> RuntimeError:
+    return RuntimeError("shift failed")
 
 
 class _StrictTestCase(unittest.TestCase):
@@ -617,12 +686,12 @@ def _layer_db(layers, columns=_LAYER_COLUMNS, bids=(7, 8)):
     conn.executemany("INSERT INTO Bids VALUES (?)", [(uid,) for uid in bids])
     conn.execute(f"CREATE TABLE BidLayers ({columns})")
     width = len(columns.split(","))
-    conn.executemany(f"INSERT INTO BidLayers VALUES ({', '.join('?' * width)})", layers)
+    conn.executemany(_LAYER_DB_SQL.format(joined_sql=", ".join("?" * width)), layers)
     return conn
 
 
 def _layer_rows(conn, columns="UID, Show, Sequence, Name"):
-    return conn.execute(f"SELECT {columns} FROM BidLayers ORDER BY UID").fetchall()
+    return conn.execute(_LAYER_ROWS_SQL.format(columns=columns)).fetchall()
 
 
 class _RaisingMutationErrorOps(_SqliteDuplicateOps):
@@ -1036,7 +1105,7 @@ class LayerInsertAndDeleteSemanticsTests(_StrictTestCase):
         class _FailingLockCursor(_SqliteCursorWrapper):
             def execute(self, query, *params):
                 if "[IsLocked] <> 0" in query:
-                    raise RuntimeError("lock lookup failed")
+                    raise _lock_lookup_failed()
                 return super().execute(query, *params)
 
         class _FailingLockConnection(_SqliteConnectionWrapper):
@@ -1069,15 +1138,13 @@ class LayerInsertAndDeleteSemanticsTests(_StrictTestCase):
         for table in LAYER_REFERENCE_TABLES:
             conn.execute(f"CREATE TABLE {table} (UID INTEGER, BidLayerUID INTEGER)")
             conn.executemany(
-                f"INSERT INTO {table} VALUES (?, ?)", [(100, 2), (101, 3), (102, 4)]
+                _INSERT_SQL.format(table=table), [(100, 2), (101, 3), (102, 4)]
             )
         self.assertIsTrue(_SqliteMdbOps(conn).delete_layer("bid.mdb", "2"))
         self.assertEqual(_layer_rows(conn, "UID, Sequence"), [(1, 1), (3, 2), (4, 3)])
         for table in LAYER_REFERENCE_TABLES:
             self.assertEqual(
-                conn.execute(
-                    f"SELECT UID, BidLayerUID FROM {table} ORDER BY UID"
-                ).fetchall(),
+                conn.execute(_SELECT_SQL.format(table=table)).fetchall(),
                 [(100, None), (101, 3), (102, 4)],
                 table,
             )
@@ -1643,7 +1710,7 @@ class LayerWriteColumnContractTests(_StrictTestCase):
                             for c, v in zip(_ALL_LAYER_COLUMN_NAMES, row, strict=False)
                             if c != dropped
                         ]
-                        conn.execute(f"INSERT INTO BidLayers VALUES ({marks})", values)
+                        conn.execute(_INSERT_2_SQL.format(marks=marks), values)
                     before = conn.execute("SELECT * FROM BidLayers").fetchall()
                     with self.assertRaisesRegex(
                         RuntimeError, f"Missing BidLayers.{dropped}$"
@@ -1900,7 +1967,7 @@ class _NumericTextRejectingCursor(_SqliteCursorWrapper):
     def execute(self, query, *params):
         for parameter in params:
             if isinstance(parameter, str) and parameter.strip().lstrip("-").isdigit():
-                raise AssertionError(f"numeric text parameter {parameter!r} in {query}")
+                raise _numeric_text_parameter(parameter, query)
         return super().execute(query, *params)
 
 
@@ -1957,9 +2024,7 @@ class LayerParameterTypingTests(_StrictTestCase):
         for duplicate in ("30", "31"):
             with self.subTest(duplicate=duplicate):
                 conn = self._db()
-                conn.execute(
-                    f"INSERT INTO BidLayers VALUES ({duplicate}, NULL, 'dup', -1, 9, -1, -1)"
-                )
+                conn.execute(_INSERT_3_SQL.format(duplicate=duplicate))
                 before = _layer_rows(conn, "UID, Sequence")
                 with self.assertRaisesRegex(
                     RuntimeError, f"BidLayers contains duplicate UID {duplicate}"
@@ -1973,9 +2038,7 @@ class LayerParameterTypingTests(_StrictTestCase):
         for duplicate in ("1", "3"):
             with self.subTest(duplicate=duplicate):
                 conn = self._db()
-                conn.execute(
-                    f"INSERT INTO BidLayers VALUES ({duplicate}, 7, 'dup', -1, 9, 0, 0)"
-                )
+                conn.execute(_INSERT_4_SQL.format(duplicate=duplicate))
                 before = _layer_rows(conn, "UID, Sequence")
                 with self.assertRaisesRegex(
                     RuntimeError, f"BidLayers contains duplicate UID {duplicate}"
@@ -2105,7 +2168,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
 
         db_path = Path(folder) / "layers.mdb"
         if not access.DatabaseCreator().create_database(db_path, "Layers"):
-            raise AssertionError("database creation failed")
+            raise _database_creation_failed()
         connection = access._connect_mdb(db_path)
         cursor = connection.cursor()
         try:
@@ -2144,8 +2207,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
             )
             for table, uid, bid_uid, layer_uid in annotation_rows if references else ():
                 cursor.execute(
-                    f"INSERT INTO [{table}] ([UID], [BidUID], [BidLayerUID]) "
-                    "VALUES (?, ?, ?)",
+                    _CREATE_DATABASE_SQL.format(table=bracketed(table)),
                     uid,
                     bid_uid,
                     layer_uid,
@@ -2210,7 +2272,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
     def _expect_rows(cls, db_path, sql, expected, label):
         rows = cls._query(db_path, sql)
         if rows != expected:
-            raise AssertionError(f"{label}: {rows} != {expected}")
+            raise _assertion_error_message(label, rows, expected)
 
     @staticmethod
     def _expect_raises(error_type, call, label):
@@ -2218,12 +2280,12 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
             call()
         except error_type:
             return
-        raise AssertionError(f"{label}: {error_type.__name__} was not raised")
+        raise _was_not_raised(label, error_type.__name__)
 
     @staticmethod
     def _expect_result(actual, expected, label):
         if actual is not expected:
-            raise AssertionError(f"{label}: returned {actual!r}, expected {expected!r}")
+            raise _returned_expected(label, actual, expected)
 
     @classmethod
     def _bid_layer_lifecycle_through_real_access(cls):
@@ -2368,7 +2430,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
             # insert shifts only the later layers of that bid
             new_uid = run(lambda w, p: w.insert_layer(p, "11", "New", 1))
             if new_uid is None or int(new_uid) in (101, 102, 103, 104, 201, 202):
-                raise AssertionError(f"inserted layer uid {new_uid!r}")
+                raise _inserted_layer_uid(new_uid)
             cls._expect_rows(
                 db_path,
                 bid_layers,
@@ -2426,7 +2488,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
 
                 def execute(self, sql, *parameters):
                     if "[Sequence] = [Sequence] - 1" in sql:
-                        raise RuntimeError("renumbering failed")
+                        raise _renumbering_failed()
                     return self._cursor.execute(sql, *parameters)
 
                 def __getattr__(self, attribute):
@@ -2468,9 +2530,9 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
                 for row in before_layers
             ]
             if cls._query(db_path, bid_layers) != hidden_202:
-                raise AssertionError("a failed delete changed the layers")
+                raise _failed_delete_changed_the_layers()
             if sorted(cls._query(db_path, references), key=repr) != before_references:
-                raise AssertionError("a failed delete left cleared references")
+                raise _failed_delete_left_cleared_references()
             cls._expect_result(
                 run(lambda w, p: w.update_layer_show(p, "202", True)), True, "restore"
             )
@@ -2517,7 +2579,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
             # a failing insert leaves the sequences it had already shifted alone
             class _FailingInsertWriter(MdbWriter):
                 def _execute_insert_values(self, *_arguments):
-                    raise RuntimeError("insert failed")
+                    raise _insert_failed()
 
             before_layers = cls._query(db_path, bid_layers)
             cls._fail_then_commit_elsewhere(
@@ -2531,7 +2593,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
                 for row in before_layers
             ]
             if cls._query(db_path, bid_layers) != hidden_202:
-                raise AssertionError("a failed insert left shifted sequences")
+                raise _failed_insert_left_shifted_sequences()
 
     @classmethod
     def _default_layer_lifecycle_through_real_access(cls):
@@ -2613,7 +2675,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
             )
             new_uid = run(lambda w, p: w.insert_default_layer(p, "DNew", 1))
             if new_uid is None or int(new_uid) in (1, 2, 3, 4, 101):
-                raise AssertionError(f"inserted default layer uid {new_uid!r}")
+                raise _inserted_default_layer_uid(new_uid)
             cls._expect_rows(
                 db_path,
                 templates,
@@ -2805,7 +2867,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
 class _FailingRenumberCursor(_SqliteCursorWrapper):
     def execute(self, query, *params):
         if "[Sequence] = [Sequence] - 1" in query:
-            raise RuntimeError("renumbering failed")
+            raise _renumbering_failed()
         return super().execute(query, *params)
 
 
@@ -2842,7 +2904,7 @@ class LayerFailurePropagationTests(_StrictTestCase):
         class _FailingShiftCursor(_SqliteCursorWrapper):
             def execute(self, query, *params):
                 if "[Sequence] = [Sequence] + 1" in query:
-                    raise RuntimeError("shift failed")
+                    raise _shift_failed()
                 return super().execute(query, *params)
 
         class _FailingShiftConnection(_SqliteConnectionWrapper):

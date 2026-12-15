@@ -23,6 +23,10 @@ Release-facing changes to OST Visualizer, newest first.
 
 ### Changed
 
+- **Safer imports and license checks.** Importing an OST or OSP file that
+  carries an XML document type declaration is refused with an import error
+  instead of being read, which blocks entity tricks hidden in a crafted file.
+  License activation and checks only talk to the license server over HTTPS.
 - **Overlay pages export sharp.** Exporting a page to PDF with its overlay
   showing no longer turns the page into a picture. The drawing prints in
   red and the overlay in blue, lines both drawings share print black, and the

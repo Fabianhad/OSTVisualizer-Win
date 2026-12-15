@@ -30,6 +30,18 @@ OTHER_SYSTEM_UUID = uuid.UUID("10213243-5465-7687-98A9-BACBDCEDFE0F")
 INSTALLATION_UUID = uuid.UUID("AABBCCDD-EEFF-4011-9234-56789ABCDEF0")
 
 
+def _temporary_read_failure() -> OSError:
+    return OSError("temporary read failure")
+
+
+def _identity_must_not_be_rewritten() -> AssertionError:
+    return AssertionError("identity must not be rewritten")
+
+
+def _machine_identity_directory_is_read() -> PermissionError:
+    return PermissionError("machine identity directory is read-only")
+
+
 class FixedSystemUuidReader:
     def __init__(self, value):
         self.value = value
@@ -292,10 +304,10 @@ class HwidV1Tests(unittest.TestCase):
 
         class FailingRepository:
             def load(self):
-                raise OSError("temporary read failure")
+                raise _temporary_read_failure()
 
             def create_if_absent(self, identity):
-                raise AssertionError("identity must not be rewritten")
+                raise _identity_must_not_be_rewritten()
 
         generator = HWIDGenerator(
             identity_repository=FailingRepository(),
@@ -422,7 +434,7 @@ class HwidV1Tests(unittest.TestCase):
                 return None
 
             def create_if_absent(self, _identity):
-                raise PermissionError("machine identity directory is read-only")
+                raise _machine_identity_directory_is_read()
 
         generator = HWIDGenerator(
             identity_repository=PermissionDeniedRepository(),

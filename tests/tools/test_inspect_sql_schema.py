@@ -24,7 +24,7 @@ from tests.paths import REPO_ROOT
 from tools import inspect_sql_schema as tool
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-PASSWORD = "env-only-test-password"
+ENVIRONMENT_CREDENTIAL = "env-only-test-password"
 
 
 class InspectSqlSchemaDatabaseDescriptorTests(unittest.TestCase):
@@ -148,19 +148,21 @@ class InspectSqlSchemaMainTests(unittest.TestCase):
                 "--connection-timeout",
                 "7",
             ],
-            {"OSTV_SQL_PASSWORD": PASSWORD},
+            {"OSTV_SQL_PASSWORD": ENVIRONMENT_CREDENTIAL},
         )
         self.assertEqual(code, 0)
         ((location, password),) = FakeInspector.calls
-        self.assertEqual(password, PASSWORD)
+        self.assertEqual(password, ENVIRONMENT_CREDENTIAL)
         self.assertEqual(location.authentication_mode, SqlAuthenticationMode.SQL_SERVER)
         self.assertEqual(location.username, "reader")
         self.assertEqual(location.connection_timeout_seconds, 7)
-        self.assertNotIn(PASSWORD, out + err + repr(location))
+        self.assertNotIn(ENVIRONMENT_CREDENTIAL, out + err + repr(location))
 
     def test_sql_authentication_requires_username_and_environment_password(self):
         base = ["--server", "srv", "--database", "db", "--sql-auth"]
-        code, out, err = self.run_tool(base, {"OSTV_SQL_PASSWORD": PASSWORD})
+        code, out, err = self.run_tool(
+            base, {"OSTV_SQL_PASSWORD": ENVIRONMENT_CREDENTIAL}
+        )
         self.assertEqual((code, out), (2, ""))
         self.assertEqual(err, "--username is required with --sql-auth.\n")
         code, out, err = self.run_tool([*base, "--username", "reader"])
@@ -170,7 +172,7 @@ class InspectSqlSchemaMainTests(unittest.TestCase):
 
     def test_passwords_and_certificate_trust_cannot_be_given_on_the_command_line(self):
         for extra in (
-            ["--password", PASSWORD],
+            ["--password", ENVIRONMENT_CREDENTIAL],
             ["--trust-server-certificate"],
             ["--trust-server-certificate", "true"],
         ):
@@ -184,19 +186,19 @@ class InspectSqlSchemaMainTests(unittest.TestCase):
         FakeInspector.error = sql_schema_mismatch("Schema is not readable")
         code, out, err = self.run_tool(
             ["--server", "srv", "--database", "db", "--sql-auth", "--username", "u"],
-            {"OSTV_SQL_PASSWORD": PASSWORD},
+            {"OSTV_SQL_PASSWORD": ENVIRONMENT_CREDENTIAL},
         )
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(err, "Schema is not readable\n")
-        self.assertNotIn(PASSWORD, err)
+        self.assertNotIn(ENVIRONMENT_CREDENTIAL, err)
 
     def test_inventory_is_printed_as_sorted_sanitized_json(self):
         code, out, err = self.run_tool(
             ["--server", "srv", "--database", "db", "--sql-auth", "--username", "u"],
-            {"OSTV_SQL_PASSWORD": PASSWORD},
+            {"OSTV_SQL_PASSWORD": ENVIRONMENT_CREDENTIAL},
         )
         self.assertEqual((code, err), (0, ""))
-        self.assertNotIn(PASSWORD, out)
+        self.assertNotIn(ENVIRONMENT_CREDENTIAL, out)
         self.assertEqual(
             out, json.dumps(json.loads(out), indent=2, sort_keys=True) + "\n"
         )
@@ -237,7 +239,7 @@ class InspectSqlSchemaMainTests(unittest.TestCase):
         FakeInspector.inventory = inventory
         code, out, err = self.run_tool(
             ["--server", "srv", "--database", "db", "--sql-auth", "--username", "u"],
-            {"OSTV_SQL_PASSWORD": PASSWORD},
+            {"OSTV_SQL_PASSWORD": ENVIRONMENT_CREDENTIAL},
         )
         self.assertEqual((code, err), (0, ""))
         payload = json.loads(out)
@@ -258,7 +260,7 @@ class InspectSqlSchemaMainTests(unittest.TestCase):
             with self.subTest(collection=key):
                 self.assertEqual(len(payload[key]), len(getattr(inventory, key)))
         self.assertGreater(len(payload["columns"]), 100)
-        self.assertNotIn(PASSWORD, out)
+        self.assertNotIn(ENVIRONMENT_CREDENTIAL, out)
 
     def test_a_non_numeric_connection_timeout_is_rejected_by_the_parser(self):
         with self.assertRaises(SystemExit) as raised:

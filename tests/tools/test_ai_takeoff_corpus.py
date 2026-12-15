@@ -39,6 +39,7 @@ from tools.ai_takeoff_corpus import (
     sheet_number,
     text_lines,
 )
+from tools.executables import git_executable
 
 _LARGE_FILE_BYTES = 50_000_000
 _MAX_SAMPLE_BYTES = 1_000_000
@@ -54,6 +55,10 @@ NATIVE_CRASH = (
 )
 WIDTH = 2592.0
 HEIGHT = 1728.0
+
+
+def _copy_sample_keeps_selecting() -> AssertionError:
+    return AssertionError("copy_sample keeps selecting")
 
 
 def _line(text, left=100.0, top=100.0, height=10.0):
@@ -623,7 +628,7 @@ class OutputFolderTests(unittest.TestCase):
             "x/hand_values.csv",
         ]
         checked = subprocess.run(
-            ["git", "check-ignore", "--no-index", *names],
+            [git_executable(), "check-ignore", "--no-index", *names],
             cwd=corpus.REPO_ROOT,
             capture_output=True,
             text=True,
@@ -2805,7 +2810,7 @@ class CopySampleContractTests(unittest.TestCase):
         def counted(rows, count, **kwargs):
             rounds.append([row["rel"] for row in rows])
             if len(rounds) > _MAX_SELECTION_ROUNDS:
-                raise AssertionError("copy_sample keeps selecting")
+                raise _copy_sample_keeps_selecting()
             return real(rows, count, **kwargs)
 
         with tempfile.TemporaryDirectory() as directory:

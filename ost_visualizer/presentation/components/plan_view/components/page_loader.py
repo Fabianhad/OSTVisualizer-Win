@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QGraphicsPixmapItem
 from shiboken6 import isValid
 
 from .....application.dtos.render_result_dto import RenderResult
+from .....application.interfaces.i_page_rendering_service import RenderFrame
 from .....application.render_quality import (
     CONSTRAINED_RENDER_SCALE_FLOOR,
     INTERACTIVE_PDF_RENDER_SCALE,
@@ -1003,10 +1004,12 @@ class PageLoaderMixin:
                 bid_ref=self._current_bid_ref,
                 scale=context["scale"],
                 rotation=context["rotation"],
-                frame_x_pts=context["frame_x_pts"],
-                frame_y_pts=context["frame_y_pts"],
-                frame_w_pts=context["frame_w_pts"],
-                frame_h_pts=context["frame_h_pts"],
+                frame=RenderFrame(
+                    context["frame_x_pts"],
+                    context["frame_y_pts"],
+                    context["frame_w_pts"],
+                    context["frame_h_pts"],
+                ),
                 callback=on_frame_loaded,
                 priority=RenderPriority.VISIBLE_FRAME,
             )
@@ -1028,10 +1031,12 @@ class PageLoaderMixin:
                 page_index=context["page_index"],
                 scale=context["scale"],
                 rotation=context["rotation"],
-                frame_x_pts=context["frame_x_pts"],
-                frame_y_pts=context["frame_y_pts"],
-                frame_w_pts=context["frame_w_pts"],
-                frame_h_pts=context["frame_h_pts"],
+                frame=RenderFrame(
+                    context["frame_x_pts"],
+                    context["frame_y_pts"],
+                    context["frame_w_pts"],
+                    context["frame_h_pts"],
+                ),
                 callback=on_frame_loaded,
                 priority=RenderPriority.VISIBLE_FRAME,
                 invert=page.invert,

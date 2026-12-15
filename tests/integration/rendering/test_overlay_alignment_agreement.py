@@ -10,6 +10,7 @@ from ost_visualizer.application.dtos.annotation_caption_dto import (
     AnnotationCaptionSettingsDto,
 )
 from ost_visualizer.application.dtos.page_export_data_dto import PageExportData
+from ost_visualizer.application.interfaces.i_pdf_exporter import PdfElevationCallouts
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.services.coordinate_transformation_service import (
@@ -47,6 +48,10 @@ _TOLERANCE_PTS = 0.5
 _MARK = 8.0
 _MARKS = ((60.0, 60.0), (340.0, 80.0), (200.0, 250.0))
 _TRUE_PLACEMENT = OverlayPlacement(14.0, -9.0, 384.0, 291.0, math.radians(2.0))
+
+
+def _pdfium_could_not_open(path) -> AssertionError:
+    return AssertionError(f"PDFium could not open {path}")
 
 
 def _write_pdf(path, width, height, centers):
@@ -119,7 +124,7 @@ def _image_pixels(image: QImage):
 def _pdf_pixels(path):
     renderer = ost_pdf.PDFRenderer()
     if not renderer.open(str(path)):
-        raise AssertionError(f"PDFium could not open {path}")
+        raise _pdfium_could_not_open(path)
     try:
         page = renderer.render_page(0, _SCALE, 0)
         stride = page.stride
@@ -200,7 +205,7 @@ class OverlayAlignmentAgreementTests(unittest.TestCase):
             "condition",
             False,
             AnnotationCaptionSettingsDto(False, ()),
-            False,
+            PdfElevationCallouts(enabled=False),
             inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
         )
         self.assertTrue(result.success, result.error_message)

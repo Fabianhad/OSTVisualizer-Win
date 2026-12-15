@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Protocol
 
 from ...domain.entities.annotation import BidAnnotation
@@ -11,6 +12,13 @@ from ..dtos.export_dto import ExportProgressCallback, ExportResultDto
 from ..dtos.page_export_data_dto import PageExportData
 
 
+@dataclass(frozen=True)
+class PdfElevationCallouts:
+    enabled: bool
+    settings: ElevationCalloutSettings = DEFAULT_ELEVATION_CALLOUT_SETTINGS
+    color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR
+
+
 class IPDFExporter(Protocol):
     def export(
         self,
@@ -19,11 +27,7 @@ class IPDFExporter(Protocol):
         display_mode: str,
         grayscale_enabled: bool,
         caption_settings: AnnotationCaptionSettingsDto,
-        elevation_callouts_enabled: bool,
-        elevation_callout_settings: ElevationCalloutSettings = (
-            DEFAULT_ELEVATION_CALLOUT_SETTINGS
-        ),
-        elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
+        elevation_callouts: PdfElevationCallouts,
         *,
         inactive_object_color: str,
         page_area_selections: dict[str, str | None] | None = None,

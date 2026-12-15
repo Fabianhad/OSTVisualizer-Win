@@ -1,13 +1,15 @@
 import dataclasses
 import math
 import os
-import random
 import threading
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
 
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.domain.services.ai_planar_regions import point_in_ring, ring_area
 from ost_visualizer.presentation.services.ai_region_raster import (
     RASTER_MAX_SIDE_PX,
@@ -261,7 +263,7 @@ def _mask(rows):
 
 
 def _random_masks(count):
-    rng = random.Random(1234)
+    rng = NonCryptographicRandom(1234)
     cases = []
     while len(cases) < count:
         width, height = rng.randint(2, 9), rng.randint(2, 8)

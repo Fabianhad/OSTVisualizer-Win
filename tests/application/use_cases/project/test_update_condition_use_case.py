@@ -10,6 +10,7 @@ from ost_visualizer.application.dtos.update_condition_dto import (
 from ost_visualizer.application.use_cases.project.update_condition_use_case import (
     UpdateConditionUseCase,
 )
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.components.condition_operations import (
     ConditionOperationsMixin,
 )
@@ -18,6 +19,9 @@ from ost_visualizer.shared.texts import (
 )
 
 TARGET_UPDATE_MARKER = "<target update>"
+
+
+_EXECUTE_UPDATE_VALUES_SQL = "UPDATE {table} SET {assignments} WHERE {where_sql}"
 
 
 class _Schema:
@@ -160,7 +164,9 @@ class _SqliteConditionWriter(_ConditionWriter):
     ):
         assignments = ", ".join(f"[{column}] = ?" for column in values)
         cursor.execute(
-            f"UPDATE [{table}] SET {assignments} WHERE {where_sql}",
+            _EXECUTE_UPDATE_VALUES_SQL.format(
+                table=bracketed(table), assignments=assignments, where_sql=where_sql
+            ),
             *values.values(),
             *params,
         )

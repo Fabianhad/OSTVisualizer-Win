@@ -8,6 +8,7 @@ from PySide6.QtTest import QTest
 
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
+from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialogCallbacks
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     MasterLayersDialog as _master_data_support_MasterLayersDialog,
@@ -51,8 +52,10 @@ class LayerCheckboxParityTests(unittest.TestCase):
         dialog = _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=[self._layer("layer-1", "Layer 1", 1, show=True)],
-            reload_fn=lambda: [self._layer("layer-1", "Layer 1", 1, show=True)],
-            update_show_fn=update_show,
+            callbacks=LayersDialogCallbacks(
+                reload_fn=lambda: [self._layer("layer-1", "Layer 1", 1, show=True)],
+                update_show_fn=update_show,
+            ),
         )
         try:
             dialog.show()
@@ -97,8 +100,10 @@ class LayerCheckboxParityTests(unittest.TestCase):
         dialog = _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=[self._layer("layer-1", "Layer 1", 1, show=True)],
-            reload_fn=lambda: [self._layer("layer-1", "Layer 1", 1, show=True)],
-            update_show_fn=update_show,
+            callbacks=LayersDialogCallbacks(
+                reload_fn=lambda: [self._layer("layer-1", "Layer 1", 1, show=True)],
+                update_show_fn=update_show,
+            ),
         )
         try:
             dialog.show()

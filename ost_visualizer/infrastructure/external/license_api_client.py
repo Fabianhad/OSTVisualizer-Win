@@ -3,7 +3,6 @@ import logging
 import ssl
 import time
 import urllib.error
-import urllib.request
 from typing import Any
 
 from ...application.dtos.license_activation_identity_dto import (
@@ -12,6 +11,7 @@ from ...application.dtos.license_activation_identity_dto import (
 from ...application.interfaces.i_license_activation_identity_provider import (
     ILicenseActivationIdentityProvider,
 )
+from .https_transport import https_opener, https_request, require_https
 
 _HTTP_SERVER_ERROR_MIN = 500
 
@@ -27,7 +27,7 @@ class LicenseApiClient:
         timeout: int = 10,
         logger: logging.Logger | None = None,
     ):
-        self.base_url = base_url.rstrip("/")
+        self.base_url = require_https(base_url).rstrip("/")
         self.timeout = timeout
         self.logger = logger or logging.getLogger(__name__)
         self._activation_identity_provider = activation_identity_provider
@@ -60,10 +60,10 @@ class LicenseApiClient:
 
     def check_version(self) -> tuple[bool, dict[str, Any] | None]:
         url = f"{self.base_url}/version"
-        request = urllib.request.Request(url, method="GET")
+        request = https_request(url, method="GET")
         try:
-            with urllib.request.urlopen(
-                request, timeout=self.timeout, context=self._ssl_context
+            with https_opener(self._ssl_context).open(
+                request, timeout=self.timeout
             ) as response:
                 response_data = self._decode_json_object(response.read(), "version")
                 return (
@@ -82,15 +82,15 @@ class LicenseApiClient:
         url = f"{self.base_url}/{endpoint}"
         json_data = json.dumps(payload).encode("utf-8")
         for attempt in range(2):
-            request = urllib.request.Request(
+            request = https_request(
                 url,
                 data=json_data,
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(
-                    request, timeout=self.timeout, context=self._ssl_context
+                with https_opener(self._ssl_context).open(
+                    request, timeout=self.timeout
                 ) as response:
                     response_data = self._decode_json_object(response.read(), endpoint)
                     return (

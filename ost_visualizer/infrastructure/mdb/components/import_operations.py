@@ -21,6 +21,7 @@ from ...database.settings_cardinality import (
     persist_next_bid_number,
     require_writable_bid_number_allocator,
 )
+from ...database.sql_text import bracketed
 from ..raw_bid_integrity import BID_RELATIONSHIPS
 from ..schema_contract import PAGE_SECTIONS, RAW_BID_TABLES
 from .constants import BID_TABLES_WRITE_ORDER, NUMERIC_TYPE_SUBSTRINGS
@@ -30,6 +31,14 @@ from .serialization import (
     encode_annotation_text,
     encode_text_blob,
 )
+
+_GET_MAX_UID_SELECT_SQL = "SELECT MAX(UID) FROM {table}"
+_GET_MAX_UID_SELECT_2_SQL = "SELECT MAX({child_column}) FROM {child_table}"
+_LOAD_EXISTING_UID_CANDIDATES_BY_COLUMN_SQL = "SELECT [UID], {column} FROM {table}"
+_LOAD_EXISTING_EMPLOYEE_UID_CANDIDATES_BY_KEY_SQL = (
+    "SELECT {columns_sql} FROM [Employees]"
+)
+_INSERT_RAW_ROW_SQL = "INSERT INTO {table} ({col_names}) VALUES ({placeholders})"
 
 
 class ImportOperationsMixin(AccessIdentityAllocationMixin):
@@ -98,7 +107,9 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
         try:
             for table in tables_to_check:
                 try:
-                    cursor.execute(f"SELECT MAX(UID) FROM [{table}]")
+                    cursor.execute(
+                        _GET_MAX_UID_SELECT_SQL.format(table=bracketed(table))
+                    )
                     row = cursor.fetchone()
                     if row and row[0] is not None:
                         val = int(row[0])
@@ -125,8 +136,10 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
                     continue
                 try:
                     cursor.execute(
-                        f"SELECT MAX([{relationship.child_column}]) "
-                        f"FROM [{relationship.child_table}]"
+                        _GET_MAX_UID_SELECT_2_SQL.format(
+                            child_column=bracketed(relationship.child_column),
+                            child_table=bracketed(relationship.child_table),
+                        )
                     )
                     row = cursor.fetchone()
                     if row and row[0] is not None:
@@ -438,7 +451,11 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
             return {}
         cursor = connection.cursor()
         try:
-            cursor.execute(f"SELECT [UID], [{column}] FROM [{table}]")
+            cursor.execute(
+                _LOAD_EXISTING_UID_CANDIDATES_BY_COLUMN_SQL.format(
+                    column=bracketed(column), table=bracketed(table)
+                )
+            )
             rows = cursor.fetchall()
         except pyodbc.Error:
             rows = []
@@ -465,8 +482,9 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
         cursor = connection.cursor()
         try:
             cursor.execute(
-                f"SELECT {', '.join(f'[{column}]' for column in columns)} "
-                "FROM [Employees]"
+                _LOAD_EXISTING_EMPLOYEE_UID_CANDIDATES_BY_KEY_SQL.format(
+                    columns_sql=", ".join(f"[{column}]" for column in columns)
+                )
             )
             rows = cursor.fetchall()
             require_unique_master_data_uids((row[0] for row in rows), "Employees")
@@ -570,7 +588,11 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
         cursor = connection.cursor()
         try:
             cursor.execute(
-                f"INSERT INTO [{table}] ({col_names}) VALUES ({placeholders})",
+                _INSERT_RAW_ROW_SQL.format(
+                    table=bracketed(table),
+                    col_names=col_names,
+                    placeholders=placeholders,
+                ),
                 values,
             )
         finally:
@@ -599,21 +621,29 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
                 return None
             return parse_ost_datetime(value)
         if "longbinary" in type_name or "memo" in type_name:
-            if not value or value == "":
-                return None
-            if table in ANNOTATION_TEXT_BLOB_TABLES and column == "Name":
-                return encode_annotation_text(value)
-            return encode_text_blob(value)
+            return self._convert_access_blob_value(value, table, column)
         is_numeric = any(t in type_name for t in NUMERIC_TYPE_SUBSTRINGS)
         if is_numeric:
-            if value == "":
-                return None
-            if value == "0":
-                return 0
-            try:
-                if "." in value:
-                    return float(value)
-                return int(value)
-            except (ValueError, TypeError):
-                return None
+            return self._convert_access_numeric_value(value)
         return value
+
+    @staticmethod
+    def _convert_access_blob_value(value: str, table: str, column: str) -> Any:
+        if not value or value == "":
+            return None
+        if table in ANNOTATION_TEXT_BLOB_TABLES and column == "Name":
+            return encode_annotation_text(value)
+        return encode_text_blob(value)
+
+    @staticmethod
+    def _convert_access_numeric_value(value: str) -> Any:
+        if value == "":
+            return None
+        if value == "0":
+            return 0
+        try:
+            if "." in value:
+                return float(value)
+            return int(value)
+        except (ValueError, TypeError):
+            return None

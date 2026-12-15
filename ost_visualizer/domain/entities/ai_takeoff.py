@@ -5,6 +5,19 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ..errors import (
+    ai_takeoff_value_not_integer,
+    ai_takeoff_value_not_list,
+    ai_takeoff_value_not_number,
+    ai_takeoff_value_not_text,
+    has_unexpected_fields,
+    must_be_a_short_identifier,
+    must_be_finite,
+    registration_transform_must_have_six_numbers,
+    unknown_assumption_impact,
+    unknown_assumption_status,
+    unsupported_sidecar_schema_version,
+)
 from .database_descriptor import DatabaseBackend
 
 _AFFINE_TRANSFORM_SIZE = 6
@@ -129,7 +142,7 @@ class SheetRegistration:
         )
         transform = values["transform"]
         if not isinstance(transform, list) or len(transform) != _AFFINE_TRANSFORM_SIZE:
-            raise ValueError("registration transform must have six numbers")
+            raise registration_transform_must_have_six_numbers()
         return cls(
             page_uid=_uid(values, "page_uid"),
             level_uid=_uid(values, "level_uid"),
@@ -165,9 +178,9 @@ class Assumption:
         impact = _text(values, "impact")
         status = _text(values, "status")
         if impact not in ASSUMPTION_IMPACTS:
-            raise ValueError("unknown assumption impact")
+            raise unknown_assumption_impact()
         if status not in ASSUMPTION_STATUSES:
-            raise ValueError("unknown assumption status")
+            raise unknown_assumption_status()
         return cls(
             uid=_uid(values, "uid"),
             value=_text(values, "value"),
@@ -201,7 +214,7 @@ class AiTakeoffSidecar:
     def from_dict(cls, data: Any) -> "AiTakeoffSidecar":
         values = _exact(data, _SIDECAR_KEYS, "sidecar")
         if _integer(values, "schema_version") != SIDECAR_SCHEMA_VERSION:
-            raise ValueError("unsupported sidecar schema version")
+            raise unsupported_sidecar_schema_version()
         return cls(
             bid_key=_text(values, "bid_key"),
             fingerprint=SidecarFingerprint.from_dict(values["fingerprint"]),
@@ -234,35 +247,35 @@ class SidecarLoad:
 
 def _exact(data: Any, keys: set, label: str) -> Mapping:
     if not isinstance(data, Mapping) or set(data) != keys:
-        raise ValueError(f"{label} has unexpected fields")
+        raise has_unexpected_fields(label)
     return data
 
 
 def _items(values: Mapping, key: str) -> list:
     items = values[key]
     if not isinstance(items, list):
-        raise ValueError(f"{key} must be a list")
+        raise ai_takeoff_value_not_list(key)
     return items
 
 
 def _text(values: Mapping, key: str) -> str:
     value = values[key]
     if not isinstance(value, str):
-        raise ValueError(f"{key} must be text")
+        raise ai_takeoff_value_not_text(key)
     return value
 
 
 def _uid(values: Mapping, key: str) -> str:
     value = _text(values, key)
     if not _UID_PATTERN.fullmatch(value):
-        raise ValueError(f"{key} must be a short identifier")
+        raise must_be_a_short_identifier(key)
     return value
 
 
 def _integer(values: Mapping, key: str) -> int:
     value = values[key]
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"{key} must be an integer")
+        raise ai_takeoff_value_not_integer(key)
     return value
 
 
@@ -272,8 +285,8 @@ def _number(values: Mapping, key: str) -> float:
 
 def _finite(value: Any, key: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"{key} must be a number")
+        raise ai_takeoff_value_not_number(key)
     number = float(value)
     if not math.isfinite(number):
-        raise ValueError(f"{key} must be finite")
+        raise must_be_finite(key)
     return number

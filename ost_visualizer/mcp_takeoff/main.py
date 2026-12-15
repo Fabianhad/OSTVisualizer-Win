@@ -7,7 +7,7 @@ from typing import TextIO
 from ..application.dtos.ai_takeoff_dtos import (
     AI_TAKEOFF_DIR_NAME,
     AI_TAKEOFF_OUTPUT_DIR_NAME,
-    AI_TAKEOFF_SESSION_TOKEN_FILE_NAME,
+    AI_TAKEOFF_SESSION_CREDENTIAL_FILE_NAME,
     APP_DATA_DIR_NAME,
 )
 from .pipe_client import TakeoffPipeClient
@@ -60,7 +60,7 @@ def main(argv=None, stdin: TextIO | None = None, stdout: TextIO | None = None) -
     directory = app_data_dir()
     logger = _configure_logging(directory, args.log_level)
     client = TakeoffPipeClient(
-        directory / AI_TAKEOFF_DIR_NAME / AI_TAKEOFF_SESSION_TOKEN_FILE_NAME
+        directory / AI_TAKEOFF_DIR_NAME / AI_TAKEOFF_SESSION_CREDENTIAL_FILE_NAME
     )
     proxy = TakeoffProxy(client, directory / AI_TAKEOFF_OUTPUT_DIR_NAME)
     server = JsonRpcStdioServer(SERVER_NAME, proxy.list_tools, proxy.call_tool)

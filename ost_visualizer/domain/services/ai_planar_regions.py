@@ -33,6 +33,16 @@ class RegionSearchTimeout(Exception):
     """The region search passed its deadline."""
 
 
+def _region_search_ran_out_of_time() -> RegionSearchTimeout:
+    return RegionSearchTimeout("The region search ran out of time")
+
+
+def _more_than_line_segments_use(max_region_segments) -> RegionTooComplex:
+    return RegionTooComplex(
+        f"More than {max_region_segments} line segments; use a smaller bounding box.",
+    )
+
+
 @dataclass
 class PairingWork:
     registered: int = 0
@@ -43,7 +53,7 @@ class PairingWork:
 
 def check_deadline(deadline: float | None) -> None:
     if deadline is not None and time.monotonic() >= deadline:
-        raise RegionSearchTimeout("The region search ran out of time")
+        raise _region_search_ran_out_of_time()
 
 
 @dataclass(frozen=True)
@@ -645,9 +655,7 @@ def _canonical_segments(
 
 def check_segment_count(count: int) -> None:
     if count > MAX_REGION_SEGMENTS:
-        raise RegionTooComplex(
-            f"More than {MAX_REGION_SEGMENTS} line segments; use a smaller bounding box."
-        )
+        raise _more_than_line_segments_use(MAX_REGION_SEGMENTS)
 
 
 def find_planar_regions(

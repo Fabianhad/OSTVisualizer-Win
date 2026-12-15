@@ -25,14 +25,28 @@ from ost_visualizer.infrastructure.mdb.components.settings_operations import (
     SettingsOperationsMixin,
 )
 from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
+from tests.helpers.call_recorder import bound_call_options
 from tests.helpers.workspace_state import (
     with_workspace_state,
 )
 
 _INDEX_COLUMN = 6
+_COVER_SHEET_DIALOG_INIT = CoverSheetDialog.__init__
 
 
 CoverSheetDialog = with_workspace_state(CoverSheetDialog)
+
+
+def _position_update_failed() -> pyodbc.Error:
+    return pyodbc.Error("position update failed")
+
+
+def _expected_an_editable_cover_sheet_combo() -> AssertionError:
+    return AssertionError("Expected an editable Cover Sheet combo")
+
+
+def _missing(table, column) -> RuntimeError:
+    return RuntimeError(f"Missing {table}.{column}")
 
 
 def _app():
@@ -61,7 +75,7 @@ class _FakeSchema:
 
     def require_column(self, table, column):
         if not self.column_exists(table, column):
-            raise RuntimeError(f"Missing {table}.{column}")
+            raise _missing(table, column)
 
     def optional_table_missing(self, _table):
         return False
@@ -257,7 +271,7 @@ class _PageScaleOps(PageOperationsMixin):
 
 class _FailingPositionScaleOps(_PageScaleOps):
     def _rescale_page_positions(self, _cursor, _schema, _page_uid, _factor):
-        raise pyodbc.Error("position update failed")
+        raise _position_update_failed()
 
 
 class _FakeLogger:
@@ -435,52 +449,24 @@ class _FakeIconProvider:
 class _FakeCoverSheetDialog:
     instance = None
 
-    def __init__(
-        self,
-        icon_provider,
-        parent,
-        cover_sheet_data,
-        workspace_state_model,
-        used_employee_uids=None,
-        has_license=True,
-        context=None,
-        save_job_statuses_fn=None,
-        save_job_statuses_async_fn=None,
-        reload_job_statuses_fn=None,
-        save_employees_fn=None,
-        save_employees_async_fn=None,
-        save_pay_classes_fn=None,
-        save_pay_classes_async_fn=None,
-        reload_employees_fn=None,
-        save_bid_areas_fn=None,
-        save_bid_areas_async_fn=None,
-        reload_bid_areas_fn=None,
-        refresh_fn=None,
-        save_cover_sheet_async_fn=None,
-        get_used_area_uids_fn=None,
-        pdf_page_sizes_fn=None,
-        pdf_page_naming_fn=None,
-        bid_ref=None,
-        create_mode=False,
-        pages_with_takeoffs=None,
-        pages_requiring_delete_confirmation=None,
-        pdf_metadata_pool=None,
-        employee_usage_fn=None,
-        pay_class_usage_fn=None,
-        job_status_usage_fn=None,
-        event_bus=None,
-        database_id="",
-    ):
+    def __init__(self, *args, **call_options):
+        dialog_options = bound_call_options(
+            _COVER_SHEET_DIALOG_INIT, *args, **call_options
+        )
+        sources = dialog_options["sources"]
         self.deleted = False
-        self.save_async = save_cover_sheet_async_fn
+        self.save_async = sources.save_cover_sheet_async_fn
         self.async_save_functions = {
-            "save_job_statuses_async_fn": save_job_statuses_async_fn,
-            "save_employees_async_fn": save_employees_async_fn,
-            "save_pay_classes_async_fn": save_pay_classes_async_fn,
-            "save_bid_areas_async_fn": save_bid_areas_async_fn,
-            "save_cover_sheet_async_fn": save_cover_sheet_async_fn,
+            name: getattr(sources, name)
+            for name in (
+                "save_job_statuses_async_fn",
+                "save_employees_async_fn",
+                "save_pay_classes_async_fn",
+                "save_bid_areas_async_fn",
+                "save_cover_sheet_async_fn",
+            )
         }
-        self.pdf_page_naming_fn = pdf_page_naming_fn
+        self.pdf_page_naming_fn = sources.pdf_page_naming_fn
         type(self).instance = self
 
     def deleteLater(self):
@@ -616,7 +602,7 @@ def _combo_editor(dialog, item, column):
 def _select_combo(dialog, item, column, combo_index):
     combo = _combo_editor(dialog, item, column)
     if combo is None:
-        raise AssertionError("Expected an editable Cover Sheet combo")
+        raise _expected_an_editable_cover_sheet_combo()
     combo.setCurrentIndex(combo_index)
     model_index = dialog.plan_tree.indexFromItem(item, column)
     dialog.plan_tree.itemDelegateForColumn(column).setModelData(

@@ -4,6 +4,13 @@ import uuid
 from dataclasses import dataclass
 from enum import StrEnum
 
+from ..errors import (
+    invalid_machine_identity_version,
+    machine_identity_not_an_object,
+    machine_identity_source_invalid,
+    machine_identity_uuid_invalid,
+)
+
 HWID_VERSION = "v1"
 HWID_DIGEST_LENGTH = 64
 HWID_EXTERNAL_LENGTH = len(HWID_VERSION) + 1 + HWID_DIGEST_LENGTH
@@ -35,19 +42,19 @@ class MachineIdentity:
 
     def __post_init__(self) -> None:
         if self.version != HWID_VERSION:
-            raise ValueError("Invalid machine identity version")
+            raise invalid_machine_identity_version()
         if not isinstance(self.source, HardwareIdentitySource):
-            raise ValueError("Invalid machine identity source")
+            raise machine_identity_source_invalid()
         if not isinstance(self.identifier, str):
-            raise ValueError("Invalid machine identity UUID")
+            raise machine_identity_uuid_invalid()
         try:
             identifier = uuid.UUID(self.identifier)
         except ValueError as exc:
-            raise ValueError("Invalid machine identity UUID") from exc
+            raise machine_identity_uuid_invalid() from exc
         if self.identifier != str(identifier).upper() or not is_usable_identity_uuid(
             identifier
         ):
-            raise ValueError("Invalid machine identity UUID")
+            raise machine_identity_uuid_invalid()
 
     @classmethod
     def create(
@@ -64,11 +71,11 @@ class MachineIdentity:
     @classmethod
     def from_dict(cls, data: dict) -> "MachineIdentity":
         if not isinstance(data, dict):
-            raise ValueError("Invalid machine identity: expected JSON object")
+            raise machine_identity_not_an_object()
         try:
             source = HardwareIdentitySource(data.get("source"))
         except (TypeError, ValueError) as exc:
-            raise ValueError("Invalid machine identity source") from exc
+            raise machine_identity_source_invalid() from exc
         return cls(data.get("version"), source, data.get("identifier"))
 
     def to_dict(self) -> dict:

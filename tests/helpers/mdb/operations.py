@@ -3,6 +3,7 @@ from contextlib import contextmanager
 
 import pyodbc
 
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.components.annotation_operations import (
     AnnotationOperationsMixin,
 )
@@ -34,6 +35,25 @@ from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
     TakeoffOperationsMixin,
 )
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
+
+_EXECUTE_INSERT_VALUES_SQL = (
+    "INSERT INTO {table} ({columns_sql}) VALUES ({placeholders})"
+)
+_EXECUTE_UPDATE_VALUES_SQL = "UPDATE {table} SET {assignments} WHERE {where_sql}"
+
+
+def _query_used_parameters_limit(len_params, max_parameters) -> AssertionError:
+    return AssertionError(
+        f"Query used {len_params} parameters; limit is {max_parameters}."
+    )
+
+
+def _missing(table_name, column_name) -> RuntimeError:
+    return RuntimeError(f"Missing {table_name}.{column_name}")
+
+
+def _forced_chunk_failure() -> RuntimeError:
+    return RuntimeError("forced chunk failure")
 
 
 class _SqliteCursorWrapper:
@@ -90,9 +110,7 @@ class _ParameterLimitedSqliteCursorWrapper(_SqliteCursorWrapper):
     def execute(self, query, *params):
         self.parameter_counts.append(len(params))
         if len(params) > self._max_parameters:
-            raise AssertionError(
-                f"Query used {len(params)} parameters; limit is {self._max_parameters}."
-            )
+            raise _query_used_parameters_limit(len(params), self._max_parameters)
         return super().execute(query, *params)
 
 
@@ -147,7 +165,7 @@ class _SqliteSchema:
 
     def require_column(self, table_name, column_name):
         if not self.column_exists(table_name, column_name):
-            raise RuntimeError(f"Missing {table_name}.{column_name}")
+            raise _missing(table_name, column_name)
 
     def get_columns(self, table_name):
         return {
@@ -215,9 +233,11 @@ class _SqliteDuplicateOps(_SqliteMdbOps):
         columns = list(persisted)
         placeholders = ", ".join("?" for _column in columns)
         cursor.execute(
-            f"INSERT INTO [{table}] "
-            f"({', '.join(f'[{column}]' for column in columns)}) "
-            f"VALUES ({placeholders})",
+            _EXECUTE_INSERT_VALUES_SQL.format(
+                table=bracketed(table),
+                columns_sql=", ".join(f"[{column}]" for column in columns),
+                placeholders=placeholders,
+            ),
             *(persisted[column] for column in columns),
         )
 
@@ -244,7 +264,9 @@ class _SqliteDuplicateOps(_SqliteMdbOps):
         columns = list(persisted)
         assignments = ", ".join(f"[{column}]=?" for column in columns)
         cursor.execute(
-            f"UPDATE [{table}] SET {assignments} WHERE {where_sql}",
+            _EXECUTE_UPDATE_VALUES_SQL.format(
+                table=bracketed(table), assignments=assignments, where_sql=where_sql
+            ),
             *(persisted[column] for column in columns),
             *where_params,
         )
@@ -291,7 +313,7 @@ class _RecordingSchema:
 
     def require_column(self, table, column):
         if not self.column_exists(table, column):
-            raise RuntimeError(f"Missing {table}.{column}")
+            raise _missing(table, column)
 
     def optional_table_missing(self, table):
         return table not in self.columns_by_table
@@ -318,7 +340,7 @@ class _RecordingCursor:
             self.ops.fail_on_execute is not None
             and self.ops.execute_count == self.ops.fail_on_execute
         ):
-            raise RuntimeError("forced chunk failure")
+            raise _forced_chunk_failure()
         if self.ops.fail_once_hy001 and not self.ops.failed_hy001:
             self.ops.failed_hy001 = True
             raise pyodbc.OperationalError(

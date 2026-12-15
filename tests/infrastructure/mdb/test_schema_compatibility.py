@@ -15,6 +15,10 @@ from tests.helpers.mdb.schema_support import (
 )
 
 
+def _connection_lost() -> RuntimeError:
+    return RuntimeError("connection lost")
+
+
 class SchemaCompatibilityCompatibilityTests(unittest.TestCase):
     def test_optional_column_uses_existing_column(self):
         inspector = MdbSchemaInspector(
@@ -299,7 +303,7 @@ class SchemaInspectorCatalogQueryTests(unittest.TestCase):
     def test_non_odbc_errors_while_listing_are_not_swallowed(self):
         class _BrokenCursor(_RecordingCursor):
             def tables(self, **kwargs):
-                raise RuntimeError("connection lost")
+                raise _connection_lost()
 
         class _BrokenConnection(_RecordingConnection):
             def cursor(self):
@@ -315,7 +319,7 @@ class SchemaInspectorCatalogQueryTests(unittest.TestCase):
             def columns(self, **kwargs):
                 if not self._connection.column_calls:
                     self._connection.column_calls.append(kwargs)
-                    raise RuntimeError("connection lost")
+                    raise _connection_lost()
                 return super().columns(**kwargs)
 
         class _FlakyConnection(_RecordingConnection):

@@ -16,6 +16,7 @@ from ost_visualizer.application.dtos.annotation_caption_dto import (
     AnnotationCaptionSettingsDto,
 )
 from ost_visualizer.application.dtos.page_export_data_dto import PageExportData
+from ost_visualizer.application.interfaces.i_pdf_exporter import PdfElevationCallouts
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.services.coordinate_transformation_service import (
@@ -55,6 +56,10 @@ _OVERLAY_CONTENT = (
     b"0 G 8 w 200 20 m 200 280 l S\n"
     b"BT /F1 20 Tf 0 g 220 100 Td (OVERLAYMARK) Tj ET\n"
 )
+
+
+def _pdfium_could_not_open(path) -> AssertionError:
+    return AssertionError(f"PDFium could not open {path}")
 
 
 def _gray_image(width, height, value=0):
@@ -165,7 +170,7 @@ class _Rendered:
 def _render(path, scale=1.0):
     renderer = ost_pdf.PDFRenderer()
     if not renderer.open(str(path)):
-        raise AssertionError(f"PDFium could not open {path}")
+        raise _pdfium_could_not_open(path)
     try:
         return _Rendered(renderer.render_page(0, scale, 0))
     finally:
@@ -175,7 +180,7 @@ def _render(path, scale=1.0):
 def _render_page(path, page_index, scale=1.0):
     renderer = ost_pdf.PDFRenderer()
     if not renderer.open(str(path)):
-        raise AssertionError(f"PDFium could not open {path}")
+        raise _pdfium_could_not_open(path)
     try:
         return _Rendered(renderer.render_page(page_index, scale, 0))
     finally:
@@ -185,7 +190,7 @@ def _render_page(path, page_index, scale=1.0):
 def _text(path, page_index=0):
     renderer = ost_pdf.PDFRenderer()
     if not renderer.open(str(path)):
-        raise AssertionError(f"PDFium could not open {path}")
+        raise _pdfium_could_not_open(path)
     try:
         return "".join(run.text for run in renderer.extract_text_runs(page_index))
     finally:
@@ -195,7 +200,7 @@ def _text(path, page_index=0):
 def _page_count(path):
     renderer = ost_pdf.PDFRenderer()
     if not renderer.open(str(path)):
-        raise AssertionError(f"PDFium could not open {path}")
+        raise _pdfium_could_not_open(path)
     try:
         return renderer.page_count()
     finally:
@@ -279,7 +284,7 @@ def _export(exporter, pages, output):
         "condition",
         False,
         AnnotationCaptionSettingsDto(False, ()),
-        False,
+        PdfElevationCallouts(enabled=False),
         inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
     )
 

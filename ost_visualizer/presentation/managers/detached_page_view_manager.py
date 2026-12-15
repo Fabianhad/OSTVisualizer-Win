@@ -2,6 +2,7 @@ import logging
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
+from typing import TypedDict, Unpack
 
 from PySide6 import QtWidgets
 from PySide6.QtCore import QByteArray, Qt
@@ -45,12 +46,14 @@ from ...domain.repositories.i_annotation_view_repository import (
 )
 from ...domain.services.project_data_service import ProjectDataService
 from ..coordinators.remote_plan_update_pipeline import RemotePlanUpdatePipeline
+from ..errors import detached_view_manager_initialization_cleanup_failed
 from ..services.annotation_write_coordinator import AnnotationWriteCoordinator
 from ..services.undo_redo_service import UndoRedoService
 from ..texts import (
     DETACHED_PAGE_VIEW_MANAGER_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     DETACHED_PAGE_VIEW_MANAGER_TITLE_SET_SCALE,
 )
+from ..utils.keyword_options import reject_unknown_options
 from ..utils.messagebox import (
     show_warning,
 )
@@ -102,6 +105,14 @@ class _DetachedPlanSnapshot:
     identity: _DetachedPlanIdentity | None = None
 
 
+class DetachedPageViewManagerOptions(TypedDict, total=False):
+    write_service: object
+    annotation_write_service: object
+    saved_window_state_provider: Callable[[], DetachedWindowState] | None
+    parent_window: QtWidgets.QWidget | None
+    logger: logging.Logger | None
+
+
 class DetachedPageViewManager(IShutdownAware):
     def __init__(
         self,
@@ -114,13 +125,14 @@ class DetachedPageViewManager(IShutdownAware):
         color_service: IColorService,
         infrastructure_provider: IInfrastructureServiceProvider,
         ui_access_manager,
+        *,
         window_factory: Callable[..., QtWidgets.QMainWindow],
-        write_service=None,
-        annotation_write_service=None,
-        saved_window_state_provider: Callable[[], DetachedWindowState] | None = None,
-        parent_window: QtWidgets.QWidget | None = None,
-        logger: logging.Logger | None = None,
+        **options: Unpack[DetachedPageViewManagerOptions],
     ):
+        reject_unknown_options(
+            "DetachedPageViewManager.__init__", options, DetachedPageViewManagerOptions
+        )
+        parent_window = options.get("parent_window")
         self.event_bus = event_bus
         self.icon_provider = icon_provider
         self.repository = repository
@@ -128,13 +140,13 @@ class DetachedPageViewManager(IShutdownAware):
         self.config_model = config_model
         self._coord_factory = coord_factory
         self.parent_window = parent_window
-        self.logger = logger or logging.getLogger(__name__)
+        self.logger = options.get("logger") or logging.getLogger(__name__)
         self._color_service = color_service
         self._infrastructure_provider = infrastructure_provider
         self._window_factory = window_factory
-        self._write_service = write_service
-        self._annotation_write_service = annotation_write_service
-        self._saved_window_state_provider = saved_window_state_provider
+        self._write_service = options.get("write_service")
+        self._annotation_write_service = options.get("annotation_write_service")
+        self._saved_window_state_provider = options.get("saved_window_state_provider")
         self._ui_access_manager = ui_access_manager
         self._access_listener_registered = False
         self._window: QtWidgets.QMainWindow | None = None
@@ -204,9 +216,8 @@ class DetachedPageViewManager(IShutdownAware):
                 cleanup_errors.append(cleanup_error)
             self._refresh_signaler = None
             if cleanup_errors:
-                raise ExceptionGroup(
-                    "Detached-view manager initialization cleanup failed",
-                    [initialization_error, *cleanup_errors],
+                raise detached_view_manager_initialization_cleanup_failed(
+                    [initialization_error, *cleanup_errors]
                 ) from initialization_error
             raise
 
@@ -633,26 +644,18 @@ class DetachedPageViewManager(IShutdownAware):
 
     def _on_remote_plan_projection_requested(
         self,
+        *,
         database_id: str,
         bid_uid: str,
         runtime_generation: int,
         families: tuple[str, ...],
-        condition_uids: tuple[str, ...],
         condition_changed_fields: tuple[str, ...] | None,
         condition_change_operations: tuple[str, ...],
         areas_changed: bool,
-        resource_uids_by_family: dict[str, tuple[str, ...]],
         barrier: RemoteProjectionBarrier,
         affected_page_uids_by_family: dict[str, tuple[str, ...]] | None = None,
-        mesh_scene_unchanged: bool = False,
-        page_texture_only: bool = False,
+        **_event_data,
     ) -> None:
-        del (
-            condition_uids,
-            resource_uids_by_family,
-            mesh_scene_unchanged,
-            page_texture_only,
-        )
         plan_families = {
             CollaborationResourceFamily.ANNOTATIONS.value,
             CollaborationResourceFamily.LAYERS.value,

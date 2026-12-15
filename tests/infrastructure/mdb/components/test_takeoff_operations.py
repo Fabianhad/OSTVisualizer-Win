@@ -7,6 +7,7 @@ from typing import ClassVar
 import pyodbc
 
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from ost_visualizer.infrastructure.mdb.raw_bid_integrity import BID_RELATIONSHIPS
 from tests.helpers.mdb.operations import (
@@ -31,6 +32,24 @@ _RETRY_FAILURE_INDEX = 12
 _EXHAUSTED_EXECUTION_INDEX = 4
 _GENERIC_FAILURE_INDEX = 7
 _ROW_RETRY_FAILURE_INDEX = 20
+
+
+_INSERT_SQL = (
+    "\n                INSERT INTO {table}\n                    (UID, "
+    "BidTakeoffFromUID, BidTakeoffToUID)\n                VALUES (?, ?, ?)\n   "
+    "             "
+)
+_SELECT_SQL = "SELECT UID, BidTakeoffFromUID, BidTakeoffToUID FROM {table} ORDER BY UID"
+_UPDATE_SQL = "UPDATE BidTakeoffs SET {child_column}=8 WHERE UID=7"
+_INSERT_2_SQL = "INSERT INTO {child_table} VALUES (70, 8)"
+_SELECT_2_SQL = "SELECT {expected_column} FROM BidTakeoffs ORDER BY UID"
+_ROWS_SELECT_SQL = "SELECT {columns} FROM BidTakeoffs WHERE {where} ORDER BY UID"
+_ROWS_SELECT_2_SQL = "SELECT {columns} FROM BidTakeoffs ORDER BY UID"
+_SNAPSHOT_SQL = "SELECT * FROM {table} ORDER BY UID"
+
+
+def _must_not_connect() -> AssertionError:
+    return AssertionError("must not connect")
 
 
 class _SchemaCheckedTakeoffOps(_SqliteDuplicateOps):
@@ -248,11 +267,7 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
                 """
             )
             conn.executemany(
-                f"""
-                INSERT INTO [{table}]
-                    (UID, BidTakeoffFromUID, BidTakeoffToUID)
-                VALUES (?, ?, ?)
-                """,
+                _INSERT_SQL.format(table=bracketed(table)),
                 (
                     (index * 10 + 1, 1, 2),
                     (index * 10 + 2, 2, 3),
@@ -271,10 +286,7 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
                 # Rows ending at the deleted takeoff and rows starting at it are
                 # both removed; the link between two survivors remains.
                 self.assertEqual(
-                    conn.execute(
-                        f"SELECT UID, BidTakeoffFromUID, BidTakeoffToUID "
-                        f"FROM [{table}] ORDER BY UID"
-                    ).fetchall(),
+                    conn.execute(_SELECT_SQL.format(table=bracketed(table))).fetchall(),
                     [(index * 10 + 3, 1, 3)],
                 )
 
@@ -368,12 +380,14 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
                     "BidPageUID, Position) VALUES (7, 1, 5, 3, X'00')"
                 )
                 if child_table == "BidTakeoffs":
-                    conn.execute(f"UPDATE BidTakeoffs SET {child_column}=8 WHERE UID=7")
+                    conn.execute(_UPDATE_SQL.format(child_column=child_column))
                 else:
                     conn.execute(
                         f"CREATE TABLE [{child_table}] (UID INTEGER, {child_column} INTEGER)"
                     )
-                    conn.execute(f"INSERT INTO [{child_table}] VALUES (70, 8)")
+                    conn.execute(
+                        _INSERT_2_SQL.format(child_table=bracketed(child_table))
+                    )
                 result = _SqliteDuplicateOps(conn).insert_takeoffs(
                     "malformed.mdb",
                     "1",
@@ -627,7 +641,7 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     conn.execute(
-                        f"SELECT [{expected_column}] FROM BidTakeoffs ORDER BY UID"
+                        _SELECT_2_SQL.format(expected_column=bracketed(expected_column))
                     ).fetchall(),
                     [
                         (10 if expected_column == "BidConditionUID" else 30,),
@@ -684,7 +698,7 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
                 original = 10 if expected_column == "BidConditionUID" else 30
                 self.assertEqual(
                     conn.execute(
-                        f"SELECT [{expected_column}] FROM BidTakeoffs ORDER BY UID"
+                        _SELECT_2_SQL.format(expected_column=bracketed(expected_column))
                     ).fetchall(),
                     [(original,), (original,)],
                 )
@@ -695,7 +709,7 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     conn.execute(
-                        f"SELECT [{expected_column}] FROM BidTakeoffs ORDER BY UID"
+                        _SELECT_2_SQL.format(expected_column=bracketed(expected_column))
                     ).fetchall(),
                     [(int(same_bid_target),), (int(same_bid_target),)],
                 )
@@ -1449,7 +1463,7 @@ class TakeoffInsertPersistenceTests(unittest.TestCase):
     @staticmethod
     def rows(conn, columns, where="UID<>7"):
         return conn.execute(
-            f"SELECT {columns} FROM BidTakeoffs WHERE {where} ORDER BY UID"
+            _ROWS_SELECT_SQL.format(columns=columns, where=where)
         ).fetchall()
 
     def test_insert_persists_every_typed_value_and_allocates_consecutive_uids(self):
@@ -1638,7 +1652,7 @@ class TakeoffInsertPersistenceTests(unittest.TestCase):
     def test_empty_batch_returns_empty_without_opening_the_database(self):
         class Unreachable(RealContractOps):
             def _connection(self, _db_path):
-                raise AssertionError("must not connect")
+                raise _must_not_connect()
 
         self.assertEqual(
             Unreachable(self.database()).insert_takeoffs("x.mdb", "1", []), []
@@ -1766,9 +1780,7 @@ class TakeoffFieldSavePersistenceTests(unittest.TestCase):
 
     @staticmethod
     def rows(conn, columns):
-        return conn.execute(
-            f"SELECT {columns} FROM BidTakeoffs ORDER BY UID"
-        ).fetchall()
+        return conn.execute(_ROWS_SELECT_2_SQL.format(columns=columns)).fetchall()
 
     def test_curve_change_stores_unrounded_geometry_and_flag_for_one_takeoff(self):
         conn = self.database()
@@ -1973,7 +1985,7 @@ class TakeoffFieldSavePersistenceTests(unittest.TestCase):
     def test_text_property_save_of_nothing_succeeds_without_connecting(self):
         class Unreachable(RealContractOps):
             def _connection(self, _db_path):
-                raise AssertionError("must not connect")
+                raise _must_not_connect()
 
         self.assertIs(
             Unreachable(self.database()).save_takeoff_text_properties("x.mdb", []), True
@@ -2031,7 +2043,7 @@ class TakeoffFieldSavePersistenceTests(unittest.TestCase):
     def test_relationship_updates_reject_unsupported_columns_before_connecting(self):
         class Unreachable(RealContractOps):
             def _connection(self, _db_path):
-                raise AssertionError("must not connect")
+                raise _must_not_connect()
 
         ops = Unreachable(self.database())
         with self.assertLogs("test", level="ERROR") as logs:
@@ -2347,7 +2359,7 @@ class TakeoffChunkedWriteRecoveryTests(unittest.TestCase):
 
         def snapshot():
             return [
-                conn.execute(f"SELECT * FROM {table} ORDER BY UID").fetchall()
+                conn.execute(_SNAPSHOT_SQL.format(table=table)).fetchall()
                 for table in ("BidTakeoffs", "BidDimensions", "BidPercents")
             ]
 

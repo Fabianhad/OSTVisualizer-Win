@@ -28,7 +28,10 @@ from ost_visualizer.presentation.actions.action_ids import (
     ACTION_SHOW_OVERLAY_IMAGE,
 )
 from ost_visualizer.presentation.components.menu_builder import MenuBuilder
-from ost_visualizer.presentation.controllers.menu_controller import MenuController
+from ost_visualizer.presentation.controllers.menu_controller import (
+    MenuController,
+    MenuDependencies,
+)
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
@@ -60,6 +63,7 @@ from ost_visualizer.presentation.texts import (
     VIEW_TOOLBAR_LABEL,
 )
 from ost_visualizer.presentation.utils.messagebox import DB_LOCKED_HINT
+from tests.helpers.call_recorder import bound_call_options
 from tests.helpers.sql.database_foundation_support import (
     _app as _database_foundation_support__app,
     _IconProvider as _database_foundation_support__IconProvider,
@@ -79,6 +83,46 @@ from tests.presentation.managers.surface_access_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _sql_backend_must_not_ask() -> AssertionError:
+    return AssertionError("the SQL backend must not ask for a file name")
+
+
+def _rejected_type_dialog() -> AssertionError:
+    return AssertionError("rejected type dialog must not be read")
+
+
+def _no_name_dialog_without_a_chosen() -> AssertionError:
+    return AssertionError("no name dialog without a chosen backend")
+
+
+def _destroyed_type_dialog() -> AssertionError:
+    return AssertionError("destroyed type dialog must not be read")
+
+
+def _destroyed_name_dialog() -> AssertionError:
+    return AssertionError("destroyed name dialog must not be read")
+
+
+def _exec_failed() -> RuntimeError:
+    return RuntimeError("exec failed")
+
+
+def _cleanup_failed() -> RuntimeError:
+    return RuntimeError("cleanup failed")
+
+
+def _name_dialog_must_not_open_without() -> AssertionError:
+    return AssertionError("name dialog must not open without a backend")
+
+
+def _destroyed_dialog_must_not_be_read() -> AssertionError:
+    return AssertionError("a destroyed dialog must not be read")
+
+
+def _must_not_read_after_the_window() -> AssertionError:
+    return AssertionError("must not read after the window died")
 
 
 class _Action:
@@ -215,51 +259,25 @@ class MenuControllerPreferenceTests(unittest.TestCase):
         captured = {}
 
         class FakeDialog:
-            def __init__(
-                self,
-                icon_provider,
-                parent,
-                cover_sheet_data,
-                workspace_state_model,
-                used_employee_uids=None,
-                has_license=True,
-                context=None,
-                save_job_statuses_fn=None,
-                save_job_statuses_async_fn=None,
-                reload_job_statuses_fn=None,
-                save_employees_fn=None,
-                save_employees_async_fn=None,
-                save_pay_classes_fn=None,
-                save_pay_classes_async_fn=None,
-                reload_employees_fn=None,
-                save_bid_areas_fn=None,
-                save_bid_areas_async_fn=None,
-                reload_bid_areas_fn=None,
-                refresh_fn=None,
-                save_cover_sheet_async_fn=None,
-                get_used_area_uids_fn=None,
-                pdf_page_sizes_fn=None,
-                pdf_page_naming_fn=None,
-                bid_ref=None,
-                create_mode=False,
-                pages_with_takeoffs=None,
-                pages_requiring_delete_confirmation=None,
-                pdf_metadata_pool=None,
-                employee_usage_fn=None,
-                pay_class_usage_fn=None,
-                job_status_usage_fn=None,
-                event_bus=None,
-                database_id="",
-            ):
-                captured.update(
-                    save_job_statuses_fn=save_job_statuses_fn,
-                    save_job_statuses_async_fn=save_job_statuses_async_fn,
-                    save_employees_async_fn=save_employees_async_fn,
-                    save_pay_classes_async_fn=save_pay_classes_async_fn,
-                    save_cover_sheet_async_fn=save_cover_sheet_async_fn,
-                    create_mode=create_mode,
-                    database_id=database_id,
+            def __init__(self, *args, **call_options):
+                dialog_options = bound_call_options(
+                    CoverSheetDialog.__init__, *args, **call_options
                 )
+                sources = dialog_options["sources"]
+                captured.update(
+                    {
+                        name: getattr(sources, name)
+                        for name in (
+                            "save_job_statuses_fn",
+                            "save_job_statuses_async_fn",
+                            "save_employees_async_fn",
+                            "save_pay_classes_async_fn",
+                            "save_cover_sheet_async_fn",
+                            "database_id",
+                        )
+                    }
+                )
+                captured["create_mode"] = dialog_options["create_mode"]
 
             def deleteLater(self):
                 pass
@@ -731,7 +749,7 @@ class MenuControllerPreferenceTests(unittest.TestCase):
         def execute(dialog, _event_bus):
             self.assertIsNotNone(dialog)
             self.assertTrue(
-                captured["save_job_statuses_async_fn"](
+                captured["sources"].save_job_statuses_async_fn(
                     {"updated": ["job"]},
                     lambda success, mapping: completions.append(
                         ("job_statuses", success, mapping)
@@ -739,13 +757,13 @@ class MenuControllerPreferenceTests(unittest.TestCase):
                 )
             )
             self.assertTrue(
-                captured["save_cover_sheet_async_fn"](
+                captured["sources"].save_cover_sheet_async_fn(
                     {"job_name": "New"},
                     lambda success: completions.append(("cover_sheet", success)),
                 )
             )
             self.assertTrue(
-                captured["save_employees_async_fn"](
+                captured["sources"].save_employees_async_fn(
                     {"updated": ["employee"]},
                     lambda success, mapping: completions.append(
                         ("employees", success, mapping)
@@ -753,7 +771,7 @@ class MenuControllerPreferenceTests(unittest.TestCase):
                 )
             )
             self.assertTrue(
-                captured["save_pay_classes_async_fn"](
+                captured["sources"].save_pay_classes_async_fn(
                     {"updated": ["pay class"]},
                     lambda success, mapping: completions.append(
                         ("pay_classes", success, mapping)
@@ -1402,7 +1420,7 @@ class MenuControllerSqlDialogTests(unittest.TestCase):
 
         class _ForbiddenNameDialog:
             def __init__(self, *_args):
-                raise AssertionError("the SQL backend must not ask for a file name")
+                raise _sql_backend_must_not_ask()
 
         with (
             patch(
@@ -1539,7 +1557,7 @@ class MenuControllerSqlDialogTests(unittest.TestCase):
                 return QtWidgets.QDialog.DialogCode.Rejected
 
             def selected_backend(self):
-                raise AssertionError("rejected type dialog must not be read")
+                raise _rejected_type_dialog()
 
             def cleanup(self):
                 pass
@@ -1561,7 +1579,7 @@ class MenuControllerSqlDialogTests(unittest.TestCase):
 
         class _ForbiddenNameDialog:
             def __init__(self, *_args):
-                raise AssertionError("no name dialog without a chosen backend")
+                raise _no_name_dialog_without_a_chosen()
 
         with (
             patch(
@@ -1702,7 +1720,7 @@ class MenuControllerSqlDialogTests(unittest.TestCase):
                 return QtWidgets.QDialog.DialogCode.Accepted
 
             def selected_backend(self):
-                raise AssertionError("destroyed type dialog must not be read")
+                raise _destroyed_type_dialog()
 
             def cleanup(self):
                 pass
@@ -1751,7 +1769,7 @@ class MenuControllerSqlDialogTests(unittest.TestCase):
                 return QtWidgets.QDialog.DialogCode.Accepted
 
             def textValue(self):
-                raise AssertionError("destroyed name dialog must not be read")
+                raise _destroyed_name_dialog()
 
         controller = SimpleNamespace(
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
@@ -2348,21 +2366,23 @@ class _RealMenuHarness:
         self.controller = MenuController(
             self.window,
             self.icon_provider,
-            self.config_service,
-            self.ui_state,
-            self.handlers,
-            self.access,
-            project_data_service=self.project_data,
-            export_service=self.export_service,
-            project_read_service=self.read_service,
-            project_write_service=self.write_service,
-            infrastructure_provider=self.infrastructure,
-            event_bus=self.event_bus,
-            file_loading_service=self.file_loading,
-            create_new_database_fn=self.created_databases.append,
-            deferred_persistence_manager=self.deferred,
-            workspace_state_model=self.workspace_model,
-            shared_actions=self.shared_actions,
+            MenuDependencies(
+                config_service=self.config_service,
+                ui_state_manager=self.ui_state,
+                handlers=self.handlers,
+                ui_access_manager=self.access,
+                project_data_service=self.project_data,
+                export_service=self.export_service,
+                project_read_service=self.read_service,
+                project_write_service=self.write_service,
+                infrastructure_provider=self.infrastructure,
+                event_bus=self.event_bus,
+                file_loading_service=self.file_loading,
+                create_new_database_fn=self.created_databases.append,
+                deferred_persistence_manager=self.deferred,
+                workspace_state_model=self.workspace_model,
+                shared_actions=self.shared_actions,
+            ),
         )
         self.menu_bar = self.controller.create_menu()
         self.window.setMenuBar(self.menu_bar)
@@ -2514,6 +2534,153 @@ def _real_menu_stack(index):
     return stack
 
 
+def _real_menu_scenario_ost_active(h):
+    h.monitor.active = True
+    h.access.refresh()
+
+
+def _real_menu_scenario_locked(h):
+    h.project_data.locked = True
+
+
+def _real_menu_scenario_read_only(h):
+    h.capabilities.database_editable = False
+
+
+def _real_menu_scenario_page_locked(h):
+    h.capabilities.locked_pages = {"page-1"}
+
+
+def _real_menu_scenario_no_license(h):
+    h.license.valid = False
+
+
+def _real_menu_scenario_area_placement(h):
+    h.access.set_area_placement_active(True, surface_id="main-plan")
+
+
+def _real_menu_scenario_inline_text(h):
+    h.access.set_text_annotation_edit_active(True, surface_id="main-plan")
+
+
+def _real_menu_scenario_hidden_annotation_layer(h):
+    h.project_data.annotation_layer_visible = False
+
+
+def _real_menu_scenario_no_selected_bid(h):
+    h.env.selected_bid_ref = None
+
+
+def _real_menu_scenario_bid_not_loaded(h):
+    h.env.current_bid_ref = BidRef("db.mdb", "99")
+
+
+def _real_menu_scenario_summary(h):
+    h.env.takeoff_active = False
+    h.env.summary_active = True
+
+
+def _real_menu_scenario_not_takeoff(h):
+    h.env.takeoff_active = False
+
+
+def _real_menu_scenario_root_project(h):
+    h.env.selected_project_uid = "1"
+
+
+def _real_menu_scenario_no_page(h):
+    h.env.active_page_uid = None
+
+
+def _real_menu_scenario_no_images(h):
+    h.env.page.image_path = ""
+    h.env.page.overlay_image_path = ""
+
+
+def _real_menu_scenario_no_overlay(h):
+    h.env.page.overlay_image_path = ""
+
+
+def _real_menu_scenario_no_original(h):
+    h.env.page.image_path = ""
+
+
+def _real_menu_scenario_no_plan_view(h):
+    h.env.plan_view = None
+
+
+def _real_menu_scenario_no_selected_takeoffs(h):
+    h.env.plan_view.has_selected_takeoffs = False
+
+
+def _real_menu_scenario_no_objects(h):
+    h.env.plan_view.has_takeoff_objects = False
+
+
+def _real_menu_scenario_plan_without_page(h):
+    h.env.plan_view.current_page_uid = ""
+
+
+def _real_menu_scenario_nothing_to_navigate(h):
+    h.env.viewer_renderable = False
+
+
+def _real_menu_scenario_stack_on_plan(h):
+    h.env.viewer_renderable = False
+    h.env.view_stack = _real_menu_stack(1)
+
+
+def _real_menu_scenario_stack_on_plan_without_page(h):
+    h.env.view_stack = _real_menu_stack(1)
+    h.env.plan_view.current_page_uid = ""
+
+
+def _real_menu_scenario_stack_on_3d(h):
+    h.env.view_stack = _real_menu_stack(0)
+    h.env.viewer_renderable = False
+
+
+def _real_menu_scenario_annotation_window_unavailable(h):
+    h.env.can_open_annotation_window = False
+
+
+def _real_menu_scenario_annotation_window_open(h):
+    h.env.can_open_annotation_window = False
+    h.env.annotation_window_open = True
+
+
+def _real_menu_scenario_first_page(h):
+    h.env.can_previous = False
+
+
+def _real_menu_scenario_last_page(h):
+    h.env.can_next = False
+
+
+def _real_menu_scenario_no_master_database(h):
+    h.env.master_file_path = None
+
+
+def _real_menu_scenario_nothing_to_renumber(h):
+    h.env.can_renumber = False
+
+
+def _real_menu_scenario_no_selected_pages(h):
+    h.env.selected_page_uids = []
+
+
+def _real_menu_scenario_no_takeoffs(h):
+    h.env.takeoffs = []
+
+
+def _real_menu_scenario_no_conditions(h):
+    h.env.conditions = {}
+
+
+def _real_menu_scenario_zero_size_page(h):
+    h.env.page.width_pts = 0
+
+
 class MenuControllerRealMenuProjectionTests(unittest.TestCase):
     """The real MenuController (real __init__, MenuBuilder menus and
     UIAccessManager with its Feature matrix) over fakes of the window, the handlers
@@ -2529,132 +2696,25 @@ class MenuControllerRealMenuProjectionTests(unittest.TestCase):
         self.app.processEvents()
 
     def _scenarios(self):
-        def ost_active(h):
-            h.monitor.active = True
-            h.access.refresh()
-
-        def locked(h):
-            h.project_data.locked = True
-
-        def read_only(h):
-            h.capabilities.database_editable = False
-
-        def page_locked(h):
-            h.capabilities.locked_pages = {"page-1"}
-
-        def no_license(h):
-            h.license.valid = False
-
-        def area_placement(h):
-            h.access.set_area_placement_active(True, surface_id="main-plan")
-
-        def inline_text(h):
-            h.access.set_text_annotation_edit_active(True, surface_id="main-plan")
-
-        def hidden_annotation_layer(h):
-            h.project_data.annotation_layer_visible = False
-
-        def no_selected_bid(h):
-            h.env.selected_bid_ref = None
-
-        def bid_not_loaded(h):
-            h.env.current_bid_ref = BidRef("db.mdb", "99")
-
-        def summary(h):
-            h.env.takeoff_active = False
-            h.env.summary_active = True
-
-        def not_takeoff(h):
-            h.env.takeoff_active = False
-
-        def root_project(h):
-            h.env.selected_project_uid = "1"
-
-        def no_page(h):
-            h.env.active_page_uid = None
-
-        def no_images(h):
-            h.env.page.image_path = ""
-            h.env.page.overlay_image_path = ""
-
-        def no_overlay(h):
-            h.env.page.overlay_image_path = ""
-
-        def no_original(h):
-            h.env.page.image_path = ""
-
-        def no_plan_view(h):
-            h.env.plan_view = None
-
-        def no_selected_takeoffs(h):
-            h.env.plan_view.has_selected_takeoffs = False
-
-        def no_objects(h):
-            h.env.plan_view.has_takeoff_objects = False
-
-        def plan_without_page(h):
-            h.env.plan_view.current_page_uid = ""
-
-        def nothing_to_navigate(h):
-            h.env.viewer_renderable = False
-
-        def stack_on_plan(h):
-            h.env.viewer_renderable = False
-            h.env.view_stack = _real_menu_stack(1)
-
-        def stack_on_plan_without_page(h):
-            h.env.view_stack = _real_menu_stack(1)
-            h.env.plan_view.current_page_uid = ""
-
-        def stack_on_3d(h):
-            h.env.view_stack = _real_menu_stack(0)
-            h.env.viewer_renderable = False
-
-        def annotation_window_unavailable(h):
-            h.env.can_open_annotation_window = False
-
-        def annotation_window_open(h):
-            h.env.can_open_annotation_window = False
-            h.env.annotation_window_open = True
-
-        def first_page(h):
-            h.env.can_previous = False
-
-        def last_page(h):
-            h.env.can_next = False
-
-        def no_master_database(h):
-            h.env.master_file_path = None
-
-        def nothing_to_renumber(h):
-            h.env.can_renumber = False
-
-        def no_selected_pages(h):
-            h.env.selected_page_uids = []
-
-        def no_takeoffs(h):
-            h.env.takeoffs = []
-
-        def no_conditions(h):
-            h.env.conditions = {}
-
-        def zero_size_page(h):
-            h.env.page.width_pts = 0
-
         no_export_content = {"export_as_html", "export_as_xlsx"}
         # (label, setup, disabled keys, annotation tools placeable)
         return [
             ("baseline", lambda h: None, set(), True),
             (
                 "summary tab",
-                summary,
+                _real_menu_scenario_summary,
                 _REAL_MENU_TAKEOFF_ONLY_GATED | _REAL_MENU_TREE_KEYS,
                 False,
             ),
-            ("other takeoff tab", not_takeoff, _REAL_MENU_TAKEOFF_ONLY_GATED, False),
+            (
+                "other takeoff tab",
+                _real_menu_scenario_not_takeoff,
+                _REAL_MENU_TAKEOFF_ONLY_GATED,
+                False,
+            ),
             (
                 "no license",
-                no_license,
+                _real_menu_scenario_no_license,
                 {
                     "new_database",
                     "menu:import",
@@ -2672,7 +2732,7 @@ class MenuControllerRealMenuProjectionTests(unittest.TestCase):
             ),
             (
                 "OST active",
-                ost_active,
+                _real_menu_scenario_ost_active,
                 {
                     "menu:import",
                     "show_cover_sheet",
@@ -2688,7 +2748,7 @@ class MenuControllerRealMenuProjectionTests(unittest.TestCase):
             ),
             (
                 "locked active Bid",
-                locked,
+                _real_menu_scenario_locked,
                 {"show_areas", "select_objects_in_current_area"}
                 | _REAL_MENU_PAGE_IMAGE_KEYS
                 | _REAL_MENU_TRANSFORM_KEYS
@@ -2697,7 +2757,7 @@ class MenuControllerRealMenuProjectionTests(unittest.TestCase):
             ),
             (
                 "read-only SQL database",
-                read_only,
+                _real_menu_scenario_read_only,
                 {"menu:import", "show_cover_sheet", "show_areas"}
                 | _REAL_MENU_TREE_KEYS
                 | _REAL_MENU_PAGE_IMAGE_KEYS
@@ -2708,26 +2768,31 @@ class MenuControllerRealMenuProjectionTests(unittest.TestCase):
             ),
             (
                 "Page locked by another client",
-                page_locked,
+                _real_menu_scenario_page_locked,
                 {"show_areas"} | _REAL_MENU_PAGE_IMAGE_KEYS,
                 True,
             ),
             (
                 "area placement in progress",
-                area_placement,
+                _real_menu_scenario_area_placement,
                 _REAL_MENU_EDIT_BLOCKED_BY_PLACEMENT,
                 False,
             ),
             (
                 "inline text edit in progress",
-                inline_text,
+                _real_menu_scenario_inline_text,
                 _REAL_MENU_EDIT_BLOCKED_BY_PLACEMENT,
                 False,
             ),
-            ("annotation layer hidden", hidden_annotation_layer, set(), False),
+            (
+                "annotation layer hidden",
+                _real_menu_scenario_hidden_annotation_layer,
+                set(),
+                False,
+            ),
             (
                 "no selected Bid",
-                no_selected_bid,
+                _real_menu_scenario_no_selected_bid,
                 {
                     "show_cover_sheet",
                     "show_areas",
@@ -2741,64 +2806,74 @@ class MenuControllerRealMenuProjectionTests(unittest.TestCase):
             ),
             (
                 "selected Bid is not the loaded Bid",
-                bid_not_loaded,
+                _real_menu_scenario_bid_not_loaded,
                 _REAL_MENU_EXPORT_KEYS,
                 True,
             ),
-            ("database root selected", root_project, {"menu:import"}, True),
+            (
+                "database root selected",
+                _real_menu_scenario_root_project,
+                {"menu:import"},
+                True,
+            ),
             (
                 "no active Page",
-                no_page,
+                _real_menu_scenario_no_page,
                 _REAL_MENU_PAGE_IMAGE_KEYS,
                 True,
             ),
             (
                 "Page without sources",
-                no_images,
+                _real_menu_scenario_no_images,
                 {"show_original_image", "remove_overlay_image", "show_overlay_image"},
                 True,
             ),
             (
                 "Page without overlay",
-                no_overlay,
+                _real_menu_scenario_no_overlay,
                 {"remove_overlay_image", "show_overlay_image"},
                 True,
             ),
-            ("Page without original", no_original, {"show_original_image"}, True),
+            (
+                "Page without original",
+                _real_menu_scenario_no_original,
+                {"show_original_image"},
+                True,
+            ),
             (
                 "no plan view",
-                no_plan_view,
+                _real_menu_scenario_no_plan_view,
                 _REAL_MENU_TRANSFORM_KEYS | {"select_objects_in_current_area"},
                 True,
             ),
             (
                 "no selected takeoffs.",
-                no_selected_takeoffs,
+                _real_menu_scenario_no_selected_takeoffs,
                 _REAL_MENU_TRANSFORM_KEYS,
                 True,
             ),
             (
                 "no takeoff objects",
-                no_objects,
+                _real_menu_scenario_no_objects,
                 {"select_objects_in_current_area"},
                 True,
             ),
             (
                 "plan view without Page",
-                plan_without_page,
+                _real_menu_scenario_plan_without_page,
                 {"select_objects_in_current_area"},
                 True,
             ),
             (
                 "nothing renderable",
-                nothing_to_navigate,
+                _real_menu_scenario_nothing_to_navigate,
                 {"zoom_in", "zoom_out", "reset_view", "pan_tool", "zoom_tool"},
                 True,
             ),
-            ("plan stack with Page", stack_on_plan, set(), True),
+            ("plan stack with Page", _real_menu_scenario_stack_on_plan, set(), True),
             (
                 "plan stack without Page",
-                stack_on_plan_without_page,
+                _real_menu_scenario_stack_on_plan_without_page,
                 {
                     "zoom_in",
                     "zoom_out",
@@ -2811,40 +2886,60 @@ class MenuControllerRealMenuProjectionTests(unittest.TestCase):
             ),
             (
                 "3D stack without content",
-                stack_on_3d,
+                _real_menu_scenario_stack_on_3d,
                 {"zoom_in", "zoom_out", "reset_view", "pan_tool", "zoom_tool"},
                 True,
             ),
             (
                 "annotation window unavailable",
-                annotation_window_unavailable,
+                _real_menu_scenario_annotation_window_unavailable,
                 {"annotation_window"},
                 True,
             ),
-            ("annotation window open", annotation_window_open, set(), True),
-            ("first Page", first_page, {"previous_page"}, True),
-            ("last Page", last_page, {"next_page"}, True),
+            (
+                "annotation window open",
+                _real_menu_scenario_annotation_window_open,
+                set(),
+                True,
+            ),
+            ("first Page", _real_menu_scenario_first_page, {"previous_page"}, True),
+            ("last Page", _real_menu_scenario_last_page, {"next_page"}, True),
             (
                 "no database context for master data",
-                no_master_database,
+                _real_menu_scenario_no_master_database,
                 set(_REAL_MENU_MASTER_KEYS),
                 True,
             ),
-            ("nothing to renumber", nothing_to_renumber, {"renumber_conditions"}, True),
+            (
+                "nothing to renumber",
+                _real_menu_scenario_nothing_to_renumber,
+                {"renumber_conditions"},
+                True,
+            ),
             (
                 "no selected Pages",
-                no_selected_pages,
+                _real_menu_scenario_no_selected_pages,
                 no_export_content | {"export_as_pdf"},
                 True,
             ),
             (
                 "no takeoffs.",
-                no_takeoffs,
+                _real_menu_scenario_no_takeoffs,
                 no_export_content | {"export_summary_csv"},
                 True,
             ),
-            ("no conditions.", no_conditions, {"export_summary_csv"}, True),
-            ("Page without size", zero_size_page, {"export_as_pdf"}, True),
+            (
+                "no conditions.",
+                _real_menu_scenario_no_conditions,
+                {"export_summary_csv"},
+                True,
+            ),
+            (
+                "Page without size",
+                _real_menu_scenario_zero_size_page,
+                {"export_as_pdf"},
+                True,
+            ),
         ]
 
     def test_menu_projection_follows_access_matrix_and_context(self):
@@ -2946,20 +3041,22 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
         bare = MenuController(
             SimpleNamespace(),
             None,
-            harness.config_service,
-            harness.ui_state,
-            harness.handlers,
-            harness.access,
-            project_data_service=harness.project_data,
-            export_service=harness.export_service,
-            project_read_service=None,
-            project_write_service=None,
-            infrastructure_provider=None,
-            event_bus=None,
-            file_loading_service=None,
-            create_new_database_fn=None,
-            deferred_persistence_manager=None,
-            workspace_state_model=None,
+            MenuDependencies(
+                config_service=harness.config_service,
+                ui_state_manager=harness.ui_state,
+                handlers=harness.handlers,
+                ui_access_manager=harness.access,
+                project_data_service=harness.project_data,
+                export_service=harness.export_service,
+                project_read_service=None,
+                project_write_service=None,
+                infrastructure_provider=None,
+                event_bus=None,
+                file_loading_service=None,
+                create_new_database_fn=None,
+                deferred_persistence_manager=None,
+                workspace_state_model=None,
+            ),
         )
         self.assertEqual(bare._shared_actions, {})
         self.assertIsNone(bare.menu_bar)
@@ -4384,18 +4481,18 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
         (dialog,) = run.dialogs
         options = dialog.kwargs
         self.assertIs(options["has_license"], True)
-        self.assertIs(options["event_bus"], run.controller._event_bus)
-        self.assertEqual(options["database_id"], "db.mdb")
+        self.assertIs(options["sources"].event_bus, run.controller._event_bus)
+        self.assertEqual(options["sources"].database_id, "db.mdb")
         self.assertIs(options["create_mode"], True)
         self.assertIs(
             options["workspace_state_model"], run.controller._workspace_state_model
         )
-        self.assertEqual(options["pdf_page_sizes_fn"]("x.pdf"), ["x.pdf"])
+        self.assertEqual(options["sources"].pdf_page_sizes_fn("x.pdf"), ["x.pdf"])
         # The new-bid Cover Sheet names imported pages from the current option.
-        self.assertEqual(options["pdf_page_naming_fn"](), "file_name")
-        self.assertEqual(options["employee_usage_fn"](), {"read-usage"})
-        self.assertEqual(options["pay_class_usage_fn"](), {"read-usage"})
-        self.assertEqual(options["job_status_usage_fn"](), {"read-usage"})
+        self.assertEqual(options["sources"].pdf_page_naming_fn(), "file_name")
+        self.assertEqual(options["sources"].employee_usage_fn(), {"read-usage"})
+        self.assertEqual(options["sources"].pay_class_usage_fn(), {"read-usage"})
+        self.assertEqual(options["sources"].job_status_usage_fn(), {"read-usage"})
         usage_calls = [entry for entry in run.log if entry[0] == "read_usage"]
         self.assertEqual(
             usage_calls,
@@ -4405,16 +4502,22 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
                 ("read_usage", "db.mdb", "job_statuses"),
             ],
         )
-        self.assertIs(options["reload_job_statuses_fn"](), run.job_statuses)
-        reloaded = options["reload_employees_fn"]()
+        self.assertIs(options["sources"].reload_job_statuses_fn(), run.job_statuses)
+        reloaded = options["sources"].reload_employees_fn()
         self.assertEqual(reloaded, (run.employees, run.pay_classes))
-        self.assertIsNone(options["save_job_statuses_async_fn"])
-        self.assertIsNone(options["save_employees_async_fn"])
-        self.assertIsNone(options["save_pay_classes_async_fn"])
-        self.assertIsNone(options["save_cover_sheet_async_fn"])
-        self.assertEqual(options["save_job_statuses_fn"]("ch-1"), "saved-statuses")
-        self.assertEqual(options["save_employees_fn"]("ch-2"), "saved-employees")
-        self.assertEqual(options["save_pay_classes_fn"]("ch-3"), "saved-pay-classes")
+        self.assertIsNone(options["sources"].save_job_statuses_async_fn)
+        self.assertIsNone(options["sources"].save_employees_async_fn)
+        self.assertIsNone(options["sources"].save_pay_classes_async_fn)
+        self.assertIsNone(options["sources"].save_cover_sheet_async_fn)
+        self.assertEqual(
+            options["sources"].save_job_statuses_fn("ch-1"), "saved-statuses"
+        )
+        self.assertEqual(
+            options["sources"].save_employees_fn("ch-2"), "saved-employees"
+        )
+        self.assertEqual(
+            options["sources"].save_pay_classes_fn("ch-3"), "saved-pay-classes"
+        )
         saved = [entry for entry in run.log if entry[0].startswith("save_")]
         self.assertEqual(
             saved,
@@ -4442,9 +4545,9 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
                 run = self._launch(access=access, flush_ok=flush_ok)
                 options = run.dialogs[0].kwargs
                 results = [
-                    options["save_job_statuses_fn"]("a"),
-                    options["save_employees_fn"]("b"),
-                    options["save_pay_classes_fn"]("c"),
+                    options["sources"].save_job_statuses_fn("a"),
+                    options["sources"].save_employees_fn("b"),
+                    options["sources"].save_pay_classes_fn("c"),
                 ]
                 writes = [e for e in run.log if e[0].startswith("save_")]
                 flushes = [e for e in run.log if e[0] == "flush"]
@@ -4472,12 +4575,12 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
 
         run = self._launch(sql=True, lease_session=Session())
         options = run.dialogs[0].kwargs
-        self.assertEqual(options["employee_usage_fn"](), {"queue-usage"})
-        self.assertEqual(options["pay_class_usage_fn"](), {"queue-usage"})
-        self.assertEqual(options["job_status_usage_fn"](), {"queue-usage"})
-        self.assertIs(options["reload_job_statuses_fn"](), run.job_statuses)
+        self.assertEqual(options["sources"].employee_usage_fn(), {"queue-usage"})
+        self.assertEqual(options["sources"].pay_class_usage_fn(), {"queue-usage"})
+        self.assertEqual(options["sources"].job_status_usage_fn(), {"queue-usage"})
+        self.assertIs(options["sources"].reload_job_statuses_fn(), run.job_statuses)
         self.assertEqual(
-            options["reload_employees_fn"](), (run.employees, run.pay_classes)
+            options["sources"].reload_employees_fn(), (run.employees, run.pay_classes)
         )
         usage = [e for e in run.log if e[0] == "snapshot_usage"]
         self.assertEqual(
@@ -4494,7 +4597,7 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
             "save_pay_classes_async_fn",
             "save_cover_sheet_async_fn",
         ):
-            self.assertTrue(callable(options[name]), name)
+            self.assertTrue(callable(getattr(options["sources"], name)), name)
 
     def test_license_state_is_read_at_dialog_creation(self):
         for licensed in (True, False):
@@ -4669,16 +4772,16 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
 
         access_run = self._launch()
         access_run.log.clear()
-        access_run.dialogs[0].kwargs["reload_job_statuses_fn"]()
-        access_run.dialogs[0].kwargs["reload_employees_fn"]()
+        access_run.dialogs[0].kwargs["sources"].reload_job_statuses_fn()
+        access_run.dialogs[0].kwargs["sources"].reload_employees_fn()
         self.assertEqual(
             access_run.log,
             [("read_job_statuses", "db.mdb"), ("read_employees", "db.mdb")],
         )
         sql_run = self._launch(sql=True, lease_session=Session())
         sql_run.log.clear()
-        sql_run.dialogs[0].kwargs["reload_job_statuses_fn"]()
-        sql_run.dialogs[0].kwargs["reload_employees_fn"]()
+        sql_run.dialogs[0].kwargs["sources"].reload_job_statuses_fn()
+        sql_run.dialogs[0].kwargs["sources"].reload_employees_fn()
         self.assertEqual(
             sql_run.log,
             [
@@ -4707,7 +4810,7 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
         signature = inspect.signature(CoverSheetDialog.__init__)
         bound = signature.bind(None, *dialog.args, **dialog.kwargs)
         self.assertIs(bound.arguments["create_mode"], True)
-        self.assertEqual(bound.arguments["database_id"], "db.mdb")
+        self.assertEqual(bound.arguments["sources"].database_id, "db.mdb")
 
 
 class MenuControllerDialogLifecycleTests(unittest.TestCase):
@@ -4797,11 +4900,11 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
                 pass
 
             def exec(self):
-                raise RuntimeError("exec failed")
+                raise _exec_failed()
 
             def cleanup(self):
                 events.append("cleanup")
-                raise RuntimeError("cleanup failed")
+                raise _cleanup_failed()
 
         controller = MenuController.__new__(MenuController)
         controller.icon_provider = None
@@ -5029,7 +5132,7 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
         class FailingCleanup(type_dialog):
             def cleanup(self):
                 events.append("type-cleanup")
-                raise RuntimeError("cleanup failed")
+                raise _cleanup_failed()
 
         with self.assertRaisesRegex(RuntimeError, "cleanup failed"):
             self._run_new_database(
@@ -5064,7 +5167,7 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
 
         class NoNameDialog(name_dialog):
             def __init__(self, parent):
-                raise AssertionError("name dialog must not open without a backend")
+                raise _name_dialog_must_not_open_without()
 
         self._run_new_database(controller, NoChoice, NoNameDialog, events=events)
         self.assertNotIn("create-sql", events)
@@ -5077,7 +5180,7 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
 
         class NoNameDialog(name_dialog):
             def __init__(self, parent):
-                raise AssertionError("name dialog must not open without a backend")
+                raise _name_dialog_must_not_open_without()
 
         self._run_new_database(controller, type_dialog, NoNameDialog, events=events)
         self.assertNotIn("create-sql", events)
@@ -5116,7 +5219,7 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
                 return QtWidgets.QDialog.DialogCode.Accepted
 
             def selected_backend(self):
-                raise AssertionError("a destroyed dialog must not be read")
+                raise _destroyed_dialog_must_not_be_read()
 
             def cleanup(self):
                 pass
@@ -5139,7 +5242,7 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
                 return QtWidgets.QDialog.DialogCode.Accepted
 
             def textValue(self):
-                raise AssertionError("must not read after the window died")
+                raise _must_not_read_after_the_window()
 
         self._run_new_database(controller, type_dialog, WindowKiller, events=events)
         self.assertFalse(

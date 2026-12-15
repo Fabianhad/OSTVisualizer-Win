@@ -21,18 +21,24 @@ from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
 from ost_visualizer.infrastructure.mdb.raw_bid_integrity import (
     validate_raw_bid_integrity,
 )
+from ost_visualizer.infrastructure.mdb.xml_documents import (
+    parse_xml_text,
+)
 from ost_visualizer.shared.texts import (
     OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
     OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
 )
+from tests.helpers.hostile_xml import hostile_documents
 from tests.helpers.mdb.import_export_support import (
     _CapturingImportWriter as _import_export_support__CapturingImportWriter,
     _create_import_schema as _import_export_support__create_import_schema,
     _orphan_named_view_hotlink_xml as _import_export_support__orphan_named_view_hotlink_xml,
     _SqliteMdbWriter as _import_export_support__SqliteMdbWriter,
 )
+
+_SELECT_SQL = "SELECT BidTakeoffFromUID, BidTakeoffToUID, Position FROM {table}"
 
 
 class OstImporterRelationshipTests(unittest.TestCase):
@@ -702,9 +708,7 @@ class OstImporterRelationshipTests(unittest.TestCase):
         }
         for table, geometry in expected_geometry.items():
             with self.subTest(table=table):
-                row = connection.execute(
-                    f"SELECT BidTakeoffFromUID, BidTakeoffToUID, Position FROM {table}"
-                ).fetchone()
+                row = connection.execute(_SELECT_SQL.format(table=table)).fetchone()
                 self.assertEqual(row, (None, None, geometry))
         warning = logs.output[0]
         self.assertIn("6 missing annotation takeoff attachment reference(s)", warning)
@@ -1034,7 +1038,7 @@ class OstImporterRelationshipTests(unittest.TestCase):
                 self.subTest(bid_uid=bid_uid),
                 tempfile.TemporaryDirectory() as temp_dir,
             ):
-                root = ET.fromstring(
+                root = parse_xml_text(
                     _import_export_support__orphan_named_view_hotlink_xml()
                 )
                 bid = root.find("Bid")
@@ -1104,7 +1108,7 @@ class OstImporterRelationshipTests(unittest.TestCase):
                 self.subTest(attributes=invalid_attributes),
                 tempfile.TemporaryDirectory() as temp_dir,
             ):
-                root = ET.fromstring(
+                root = parse_xml_text(
                     _import_export_support__orphan_named_view_hotlink_xml()
                 )
                 bid = root.find("Bid")
@@ -2540,3 +2544,25 @@ class OstImportResultTests(unittest.TestCase):
         self.assertIsInstance(result, ImportResult)
         self.assertTrue(result)
         self.assertIs(result.status, ImportStatus.SUCCESS)
+
+
+class OstImporterHostileXmlTests(unittest.TestCase):
+    def test_a_doctype_entity_expansion_or_external_entity_is_a_damaged_file(self):
+        for label, document in hostile_documents("XML_ROOT").items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as temp:
+                ost_path = Path(temp) / "hostile.ost"
+                ost_path.write_text(document, encoding="utf-8")
+                with (
+                    self.assertRaisesRegex(
+                        ValueError,
+                        "^"
+                        + re.escape(OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED)
+                        + "$",
+                    ),
+                    self.assertLogs(
+                        "ost_visualizer.infrastructure.mdb.importers.ost_importer",
+                        level="ERROR",
+                    ) as logs,
+                ):
+                    OstImporter(None)._parse_ost_xml(str(ost_path))
+                self.assertIn("is not valid XML", "\n".join(logs.output))

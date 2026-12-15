@@ -11,6 +11,10 @@ CALIBRATED_64_RECT = (-1.103146, 0.0, 2686.161423, 1919.474692)
 CALIBRATED_96_RECT = (0.0, 0.0, 4031.370174, 2879.550124)
 
 
+def _not_a_number() -> RuntimeError:
+    return RuntimeError("not a number")
+
+
 def _page(overlay_rect, **changes):
     values = {
         "uid": "page",
@@ -590,7 +594,7 @@ class PageCoordinateSizeGuardTests(unittest.TestCase):
 class PageConversionErrorHandlingTests(unittest.TestCase):
     class Exploding:
         def __float__(self):
-            raise RuntimeError("not a number")
+            raise _not_a_number()
 
     def page(self, **changes):
         values = {

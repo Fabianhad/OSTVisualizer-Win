@@ -41,6 +41,79 @@ from tests.integration.mdb.text_style_support import (
 )
 
 
+def _creation_config():
+    return Config(
+        default_text_font=FontDefinition("Arial", "Bold Italic", 14, 700, True, True),
+        default_area_label_font=FontDefinition("Arial", "Bold", 10, 700, False, False),
+        default_style_label_font=FontDefinition(
+            "Arial", "Regular", 12, 400, False, True
+        ),
+        default_text_color="#123456",
+        default_area_label_color="#112233",
+        default_style_label_color="#445566",
+        inactive_object_color="#2468ac",
+    )
+
+
+def _label_extras(creation_config):
+    return {
+        "FontName": creation_config.default_area_label_font.family,
+        "FontColor": hex_color_to_int(creation_config.default_area_label_color),
+        "FontSize": creation_config.default_area_label_font.point_size,
+        "FontBold": True,
+        "FontItalic": False,
+        "FontUnderline": False,
+        "NameFontName": creation_config.default_style_label_font.family,
+        "NameFontColor": hex_color_to_int(creation_config.default_style_label_color),
+        "NameFontSize": creation_config.default_style_label_font.point_size,
+        "NameFontBold": False,
+        "NameFontItalic": False,
+        "NameFontUnderline": True,
+    }
+
+
+def _text_properties(creation_config):
+    return {
+        "Text": "Configured text",
+        "FontName": creation_config.default_text_font.family,
+        "FontColor": hex_color_to_int(creation_config.default_text_color),
+        "FontSize": creation_config.default_text_font.point_size,
+        "FontBold": True,
+        "FontItalic": True,
+        "FontUnderline": True,
+        "TextAlign": 0,
+    }
+
+
+def _first_page_uid(path, bid_uid):
+    connection = pyodbc.connect(
+        f"DRIVER={{{_text_style_support__ACCESS_DRIVER}}};DBQ={path};",
+        autocommit=True,
+    )
+    try:
+        cursor = connection.cursor()
+        cursor.execute("SELECT [UID] FROM [BidPages] WHERE [BidUID]=?", bid_uid)
+        return str(cursor.fetchone()[0])
+    finally:
+        connection.close()
+
+
+_EXPLICIT_TAKEOFF_TEXT_STYLE = {
+    "dimension_font_name": "Arial",
+    "dimension_font_color": 0xCCBBAA,
+    "dimension_font_size": 18,
+    "dimension_font_bold": False,
+    "dimension_font_italic": True,
+    "dimension_font_underline": True,
+    "name_font_name": "Arial",
+    "name_font_color": 0xFFEEDD,
+    "name_font_size": 16,
+    "name_font_bold": True,
+    "name_font_italic": False,
+    "name_font_underline": False,
+}
+
+
 class TakeoffTextStylePersistenceTests(unittest.TestCase):
     @skips.requires_access
     def test_live_mdb_creation_and_explicit_text_styles_survive_reload(self):
@@ -48,73 +121,10 @@ class TakeoffTextStylePersistenceTests(unittest.TestCase):
         # end-to-end contract in a clean process so the complete suite cannot
         # exhaust it with earlier, deliberately long-lived manager tests.
         if os.environ.get("OSTV_LIVE_MDB_STYLE_CHILD") != "1":
-            environment = os.environ.copy()
-            environment["OSTV_LIVE_MDB_STYLE_CHILD"] = "1"
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "unittest",
-                    (
-                        "tests.integration.mdb.test_takeoff_text_style_roundtrip."
-                        "TakeoffTextStylePersistenceTests."
-                        "test_live_mdb_creation_and_explicit_text_styles_survive_reload"
-                    ),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                env=environment,
-                check=False,
-            )
-            self.assertEqual(
-                result.returncode,
-                0,
-                f"isolated Access contract failed:\n{result.stdout}\n{result.stderr}",
-            )
+            self._run_in_isolated_child()
             return
         self._app = QApplication.instance() or QApplication([])
-        creation_config = Config(
-            default_text_font=FontDefinition(
-                "Arial", "Bold Italic", 14, 700, True, True
-            ),
-            default_area_label_font=FontDefinition(
-                "Arial", "Bold", 10, 700, False, False
-            ),
-            default_style_label_font=FontDefinition(
-                "Arial", "Regular", 12, 400, False, True
-            ),
-            default_text_color="#123456",
-            default_area_label_color="#112233",
-            default_style_label_color="#445566",
-            inactive_object_color="#2468ac",
-        )
-        label_extras = {
-            "FontName": creation_config.default_area_label_font.family,
-            "FontColor": hex_color_to_int(creation_config.default_area_label_color),
-            "FontSize": creation_config.default_area_label_font.point_size,
-            "FontBold": True,
-            "FontItalic": False,
-            "FontUnderline": False,
-            "NameFontName": creation_config.default_style_label_font.family,
-            "NameFontColor": hex_color_to_int(
-                creation_config.default_style_label_color
-            ),
-            "NameFontSize": creation_config.default_style_label_font.point_size,
-            "NameFontBold": False,
-            "NameFontItalic": False,
-            "NameFontUnderline": True,
-        }
-        text_properties = {
-            "Text": "Configured text",
-            "FontName": creation_config.default_text_font.family,
-            "FontColor": hex_color_to_int(creation_config.default_text_color),
-            "FontSize": creation_config.default_text_font.point_size,
-            "FontBold": True,
-            "FontItalic": True,
-            "FontUnderline": True,
-            "TextAlign": 0,
-        }
+        creation_config = _creation_config()
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             path = Path(temp_dir) / "font_color_contract.mdb"
             self.assertTrue(DatabaseCreator().create_database(path, "Font Contract"))
@@ -122,150 +132,23 @@ class TakeoffTextStylePersistenceTests(unittest.TestCase):
             writer = MdbWriter(connections)
             reader = MdbReader(connections)
             try:
-                bid_uid = writer.create_bid(
-                    str(path),
-                    None,
-                    {
-                        "job_name": "Font Contract",
-                        "pages": [
-                            {
-                                "name": "Page 1",
-                                "width": 42.0,
-                                "height": 30.0,
-                                "scale_factor1": 1.0,
-                                "scale_factor2": 1.0,
-                            }
-                        ],
-                    },
-                )
-                self.assertIsNotNone(bid_uid)
-                connection = pyodbc.connect(
-                    f"DRIVER={{{_text_style_support__ACCESS_DRIVER}}};DBQ={path};",
-                    autocommit=True,
-                )
-                try:
-                    cursor = connection.cursor()
-                    cursor.execute(
-                        "SELECT [UID] FROM [BidPages] WHERE [BidUID]=?", bid_uid
-                    )
-                    page_uid = str(cursor.fetchone()[0])
-                finally:
-                    connection.close()
+                bid_uid = self._create_font_contract_bid(writer, path)
+                page_uid = _first_page_uid(path, bid_uid)
                 settings_before = _text_style_support__project_settings_snapshot(path)
-                condition_uid = writer.insert_condition(
-                    str(path),
-                    bid_uid,
-                    CreateConditionSpec(
-                        name="Configured area",
-                        condition_type=Condition.TYPE_AREA,
-                        display_dimension=True,
-                        display_name=True,
-                        calc_type1=11,
-                        uom1=4,
-                    ),
+                condition_uid, takeoff_uids, annotation_uids = (
+                    self._insert_configured_items(
+                        writer, path, bid_uid, page_uid, creation_config
+                    )
                 )
-                self.assertIsNotNone(condition_uid)
-                takeoff_uids = writer.insert_takeoffs(
-                    str(path),
-                    bid_uid,
-                    [
-                        InsertTakeoffSpec(
-                            condition_uid=condition_uid,
-                            page_uid=page_uid,
-                            area_uid=None,
-                            position=[
-                                0.0,
-                                0.0,
-                                12.0,
-                                0.0,
-                                12.0,
-                                12.0,
-                                0.0,
-                                12.0,
-                            ],
-                            raw_extras=label_extras,
-                        )
-                    ],
-                )
-                annotation_uids = writer.insert_annotations(
-                    str(path),
-                    bid_uid,
-                    [
-                        InsertAnnotationSpec(
-                            page_uid=page_uid,
-                            annotation_type=ANNOTATION_TYPE_TEXT,
-                            position=[10.0, 10.0, 200.0, 60.0],
-                            color=creation_config.default_text_color,
-                            width=0.0,
-                            properties=text_properties,
-                        )
-                    ],
-                )
-                self.assertEqual(len(takeoff_uids), 1)
-                self.assertEqual(len(annotation_uids), 1)
-                first_load = reader.get_bid_data(str(path), bid_uid)
-                created_takeoff = first_load[1][0]
-                self.assertEqual(
-                    (
-                        created_takeoff.dimension_font_name,
-                        created_takeoff.dimension_font_color,
-                        created_takeoff.dimension_font_size,
-                        created_takeoff.dimension_font_bold,
-                        created_takeoff.dimension_font_italic,
-                        created_takeoff.dimension_font_underline,
-                    ),
-                    ("Arial", 0x332211, 10, True, False, False),
-                )
-                self.assertEqual(
-                    (
-                        created_takeoff.name_font_name,
-                        created_takeoff.name_font_color,
-                        created_takeoff.name_font_size,
-                        created_takeoff.name_font_bold,
-                        created_takeoff.name_font_italic,
-                        created_takeoff.name_font_underline,
-                    ),
-                    ("Arial", 0x665544, 12, False, False, True),
-                )
-                created_text = next(
-                    annotation
-                    for annotation in first_load[6]
-                    if annotation.uid == annotation_uids[0]
-                )
-                self.assertEqual(created_text.color, creation_config.default_text_color)
-                self.assertEqual(
-                    (
-                        created_text.properties["FontName"],
-                        created_text.properties["FontColor"],
-                        created_text.properties["FontSize"],
-                        created_text.properties["FontBold"],
-                        created_text.properties["FontItalic"],
-                        created_text.properties["FontUnderline"],
-                    ),
-                    ("Arial", 0x563412, 14, True, True, True),
+                self._assert_created_styles(
+                    reader.get_bid_data(str(path), bid_uid),
+                    annotation_uids,
+                    creation_config,
                 )
                 self.assertTrue(
                     writer.save_takeoff_text_properties(
                         str(path),
-                        [
-                            (
-                                takeoff_uids[0],
-                                {
-                                    "dimension_font_name": "Arial",
-                                    "dimension_font_color": 0xCCBBAA,
-                                    "dimension_font_size": 18,
-                                    "dimension_font_bold": False,
-                                    "dimension_font_italic": True,
-                                    "dimension_font_underline": True,
-                                    "name_font_name": "Arial",
-                                    "name_font_color": 0xFFEEDD,
-                                    "name_font_size": 16,
-                                    "name_font_bold": True,
-                                    "name_font_italic": False,
-                                    "name_font_underline": False,
-                                },
-                            )
-                        ],
+                        [(takeoff_uids[0], dict(_EXPLICIT_TAKEOFF_TEXT_STYLE))],
                     )
                 )
                 current_config = Config(
@@ -274,68 +157,222 @@ class TakeoffTextStylePersistenceTests(unittest.TestCase):
                     inactive_object_color="#0a0b0c",
                 )
                 reloaded = reader.get_bid_data(str(path), bid_uid)
-                persisted_takeoff = reloaded[1][0]
-                self.assertEqual(
-                    (
-                        persisted_takeoff.dimension_font_color,
-                        persisted_takeoff.dimension_font_size,
-                        persisted_takeoff.dimension_font_bold,
-                        persisted_takeoff.dimension_font_italic,
-                        persisted_takeoff.dimension_font_underline,
-                    ),
-                    (0xCCBBAA, 18, False, True, True),
+                persisted_takeoff = self._assert_persisted_styles(
+                    reloaded, annotation_uids, creation_config
                 )
-                self.assertEqual(
-                    (
-                        persisted_takeoff.name_font_color,
-                        persisted_takeoff.name_font_size,
-                        persisted_takeoff.name_font_bold,
-                        persisted_takeoff.name_font_italic,
-                        persisted_takeoff.name_font_underline,
-                    ),
-                    (0xFFEEDD, 16, True, False, False),
+                self._assert_rendered_labels(
+                    persisted_takeoff, reloaded, condition_uid, current_config
                 )
-                persisted_text = next(
-                    annotation
-                    for annotation in reloaded[6]
-                    if annotation.uid == annotation_uids[0]
-                )
-                self.assertEqual(
-                    persisted_text.color, creation_config.default_text_color
-                )
-                renderer = TakeoffRenderer(
-                    _text_style_support__IdentityCoordinateSystem(), ColorService()
-                )
-                rendered = renderer.create_all_path_items(
-                    [persisted_takeoff],
-                    reloaded[0],
-                    {condition_uid: ColorWithOpacity("#778899", 0.65)},
-                    inactive_object_color=current_config.inactive_object_color,
-                )
-                graphics_items = rendered[0][1]
-                if not isinstance(graphics_items, list):
-                    graphics_items = [graphics_items]
-                dimension_label = next(
-                    item
-                    for item in graphics_items
-                    if isinstance(item, QGraphicsTextItem)
-                    and item.data(3) == "display_dimension"
-                )
-                name_label = next(
-                    item
-                    for item in graphics_items
-                    if isinstance(item, QGraphicsTextItem)
-                    and item.data(3) == "display_name"
-                )
-                self.assertEqual(dimension_label.defaultTextColor().name(), "#aabbcc")
-                self.assertEqual(dimension_label.font().pointSize(), 18)
-                self.assertTrue(dimension_label.font().italic())
-                self.assertEqual(name_label.defaultTextColor().name(), "#ddeeff")
-                self.assertEqual(name_label.font().pointSize(), 16)
-                self.assertTrue(name_label.font().bold())
                 self.assertEqual(
                     _text_style_support__project_settings_snapshot(path),
                     settings_before,
                 )
             finally:
                 connections.close_database(str(path))
+
+    def _run_in_isolated_child(self):
+        environment = os.environ.copy()
+        environment["OSTV_LIVE_MDB_STYLE_CHILD"] = "1"
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                (
+                    "tests.integration.mdb.test_takeoff_text_style_roundtrip."
+                    "TakeoffTextStylePersistenceTests."
+                    "test_live_mdb_creation_and_explicit_text_styles_survive_reload"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=environment,
+            check=False,
+        )
+        self.assertEqual(
+            result.returncode,
+            0,
+            f"isolated Access contract failed:\n{result.stdout}\n{result.stderr}",
+        )
+
+    def _create_font_contract_bid(self, writer, path):
+        bid_uid = writer.create_bid(
+            str(path),
+            None,
+            {
+                "job_name": "Font Contract",
+                "pages": [
+                    {
+                        "name": "Page 1",
+                        "width": 42.0,
+                        "height": 30.0,
+                        "scale_factor1": 1.0,
+                        "scale_factor2": 1.0,
+                    }
+                ],
+            },
+        )
+        self.assertIsNotNone(bid_uid)
+        return bid_uid
+
+    def _insert_configured_items(
+        self, writer, path, bid_uid, page_uid, creation_config
+    ):
+        condition_uid = writer.insert_condition(
+            str(path),
+            bid_uid,
+            CreateConditionSpec(
+                name="Configured area",
+                condition_type=Condition.TYPE_AREA,
+                display_dimension=True,
+                display_name=True,
+                calc_type1=11,
+                uom1=4,
+            ),
+        )
+        self.assertIsNotNone(condition_uid)
+        takeoff_uids = writer.insert_takeoffs(
+            str(path),
+            bid_uid,
+            [
+                InsertTakeoffSpec(
+                    condition_uid=condition_uid,
+                    page_uid=page_uid,
+                    area_uid=None,
+                    position=[
+                        0.0,
+                        0.0,
+                        12.0,
+                        0.0,
+                        12.0,
+                        12.0,
+                        0.0,
+                        12.0,
+                    ],
+                    raw_extras=_label_extras(creation_config),
+                )
+            ],
+        )
+        annotation_uids = writer.insert_annotations(
+            str(path),
+            bid_uid,
+            [
+                InsertAnnotationSpec(
+                    page_uid=page_uid,
+                    annotation_type=ANNOTATION_TYPE_TEXT,
+                    position=[10.0, 10.0, 200.0, 60.0],
+                    color=creation_config.default_text_color,
+                    width=0.0,
+                    properties=_text_properties(creation_config),
+                )
+            ],
+        )
+        self.assertEqual(len(takeoff_uids), 1)
+        self.assertEqual(len(annotation_uids), 1)
+        return condition_uid, takeoff_uids, annotation_uids
+
+    def _assert_created_styles(self, first_load, annotation_uids, creation_config):
+        created_takeoff = first_load[1][0]
+        self.assertEqual(
+            (
+                created_takeoff.dimension_font_name,
+                created_takeoff.dimension_font_color,
+                created_takeoff.dimension_font_size,
+                created_takeoff.dimension_font_bold,
+                created_takeoff.dimension_font_italic,
+                created_takeoff.dimension_font_underline,
+            ),
+            ("Arial", 0x332211, 10, True, False, False),
+        )
+        self.assertEqual(
+            (
+                created_takeoff.name_font_name,
+                created_takeoff.name_font_color,
+                created_takeoff.name_font_size,
+                created_takeoff.name_font_bold,
+                created_takeoff.name_font_italic,
+                created_takeoff.name_font_underline,
+            ),
+            ("Arial", 0x665544, 12, False, False, True),
+        )
+        created_text = next(
+            annotation
+            for annotation in first_load[6]
+            if annotation.uid == annotation_uids[0]
+        )
+        self.assertEqual(created_text.color, creation_config.default_text_color)
+        self.assertEqual(
+            (
+                created_text.properties["FontName"],
+                created_text.properties["FontColor"],
+                created_text.properties["FontSize"],
+                created_text.properties["FontBold"],
+                created_text.properties["FontItalic"],
+                created_text.properties["FontUnderline"],
+            ),
+            ("Arial", 0x563412, 14, True, True, True),
+        )
+
+    def _assert_persisted_styles(self, reloaded, annotation_uids, creation_config):
+        persisted_takeoff = reloaded[1][0]
+        self.assertEqual(
+            (
+                persisted_takeoff.dimension_font_color,
+                persisted_takeoff.dimension_font_size,
+                persisted_takeoff.dimension_font_bold,
+                persisted_takeoff.dimension_font_italic,
+                persisted_takeoff.dimension_font_underline,
+            ),
+            (0xCCBBAA, 18, False, True, True),
+        )
+        self.assertEqual(
+            (
+                persisted_takeoff.name_font_color,
+                persisted_takeoff.name_font_size,
+                persisted_takeoff.name_font_bold,
+                persisted_takeoff.name_font_italic,
+                persisted_takeoff.name_font_underline,
+            ),
+            (0xFFEEDD, 16, True, False, False),
+        )
+        persisted_text = next(
+            annotation
+            for annotation in reloaded[6]
+            if annotation.uid == annotation_uids[0]
+        )
+        self.assertEqual(persisted_text.color, creation_config.default_text_color)
+        return persisted_takeoff
+
+    def _assert_rendered_labels(
+        self, persisted_takeoff, reloaded, condition_uid, current_config
+    ):
+        renderer = TakeoffRenderer(
+            _text_style_support__IdentityCoordinateSystem(), ColorService()
+        )
+        rendered = renderer.create_all_path_items(
+            [persisted_takeoff],
+            reloaded[0],
+            {condition_uid: ColorWithOpacity("#778899", 0.65)},
+            inactive_object_color=current_config.inactive_object_color,
+        )
+        graphics_items = rendered[0][1]
+        if not isinstance(graphics_items, list):
+            graphics_items = [graphics_items]
+        dimension_label = next(
+            item
+            for item in graphics_items
+            if isinstance(item, QGraphicsTextItem)
+            and item.data(3) == "display_dimension"
+        )
+        name_label = next(
+            item
+            for item in graphics_items
+            if isinstance(item, QGraphicsTextItem) and item.data(3) == "display_name"
+        )
+        self.assertEqual(dimension_label.defaultTextColor().name(), "#aabbcc")
+        self.assertEqual(dimension_label.font().pointSize(), 18)
+        self.assertTrue(dimension_label.font().italic())
+        self.assertEqual(name_label.defaultTextColor().name(), "#ddeeff")
+        self.assertEqual(name_label.font().pointSize(), 16)
+        self.assertTrue(name_label.font().bold())

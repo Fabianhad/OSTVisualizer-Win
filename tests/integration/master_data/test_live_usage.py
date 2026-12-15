@@ -18,13 +18,23 @@ from ost_visualizer.infrastructure.mdb.components.settings_reader import (
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
-from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
+from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
+    CoverSheetDialog,
+    CoverSheetDialogSources,
+)
 from ost_visualizer.presentation.dialogs.employee_detail_dialog import (
     EmployeeDetailDialog,
 )
-from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
-from ost_visualizer.presentation.dialogs.job_statuses_dialog import JobStatusesDialog
+from ost_visualizer.presentation.dialogs.employees_dialog import (
+    EmployeesDialog,
+    EmployeesDialogSources,
+)
+from ost_visualizer.presentation.dialogs.job_statuses_dialog import (
+    JobStatusesDialog,
+    JobStatusesDialogCallbacks,
+)
 from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
+    PayrollClassDialogSources,
     PayrollClassListDialog,
 )
 from tests.helpers.dialog_log import records_for_shown_box
@@ -79,6 +89,18 @@ class _SqliteSettingsReader(SettingsReaderMixin):
         return _import_export_support__SqliteSchema(self._connection_ref)
 
 
+_CALLBACK_GROUPS = {
+    EmployeesDialog: ("sources", EmployeesDialogSources),
+    PayrollClassListDialog: ("sources", PayrollClassDialogSources),
+    JobStatusesDialog: ("callbacks", JobStatusesDialogCallbacks),
+}
+
+
+def _callback_options(cls, **callbacks):
+    name, group = _CALLBACK_GROUPS[cls]
+    return {name: group(**callbacks)}
+
+
 class MasterDataActionUsageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -118,8 +140,7 @@ class MasterDataActionUsageTests(unittest.TestCase):
                 dialog = cls(
                     _master_data_support_FakeIconProvider(),
                     make_workspace_state_model(),
-                    save_fn=save,
-                    used_uids_fn=usage,
+                    **_callback_options(cls, save_fn=save, used_uids_fn=usage),
                     **kwargs,
                 )
                 usage.assert_not_called()
@@ -336,7 +357,7 @@ class MasterDataActionUsageTests(unittest.TestCase):
                 dialog = cls(
                     _master_data_support_FakeIconProvider(),
                     make_workspace_state_model(),
-                    used_uids_fn=usage,
+                    **_callback_options(cls, used_uids_fn=usage),
                     **kwargs,
                 )
                 try:
@@ -383,9 +404,11 @@ class MasterDataActionUsageTests(unittest.TestCase):
             None,
             data,
             make_workspace_state_model(),
-            employee_usage_fn=employee_usage,
-            pay_class_usage_fn=pay_usage,
-            job_status_usage_fn=status_usage,
+            sources=CoverSheetDialogSources(
+                employee_usage_fn=employee_usage,
+                pay_class_usage_fn=pay_usage,
+                job_status_usage_fn=status_usage,
+            ),
         )
         parent.edit_project_name.setText("Unsaved job")
 
@@ -459,8 +482,7 @@ class MasterDataActionUsageTests(unittest.TestCase):
                 dialog = cls(
                     _master_data_support_FakeIconProvider(),
                     make_workspace_state_model(),
-                    used_uids_fn=usage,
-                    save_fn=save,
+                    **_callback_options(cls, used_uids_fn=usage, save_fn=save),
                     **kwargs,
                 )
                 try:

@@ -46,6 +46,7 @@ from ...shared.texts import (
     COLLABORATION_STORE_MESSAGE_THE_SQL_DATABASE_WAS_REPLACED_SINCE,
     WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY,
 )
+from ..errors import sql_changelog_contains_invalid_changed_field
 from .connection_manager import SqlConnectionManager, begin_snapshot_transaction
 from .database_metadata_contract import DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
 from .descriptor_connection import SqlDescriptorConnectionFactory
@@ -64,6 +65,91 @@ if TYPE_CHECKING:
 _MAX_CHANGE_BATCH = 500
 _LOCK_STATUS_SESSION_EXPIRED = -2
 _LOCK_STATUS_HELD_BY_OTHER_OWNER = -3
+
+
+_ACQUIRE_LOCKS_SQL = (
+    "SET NOCOUNT ON; DECLARE @Requested TABLE ([Ordinal] int NOT NULL "
+    "PRIMARY KEY, [ResourceType] nvarchar(64) NOT NULL, [ResourceId] "
+    "nvarchar(128) NOT NULL, [BidUID] int NULL, [LockToken] uniqueidentifier "
+    "NOT NULL); INSERT INTO @Requested SELECT [Ordinal], [ResourceType], "
+    "[ResourceId], [BidUID], [LockToken] FROM OPENJSON(?) WITH ([Ordinal] "
+    "int '$.ordinal', [ResourceType] nvarchar(64) '$.resource_type', "
+    "[ResourceId] nvarchar(128) '$.resource_id', [BidUID] int '$.bid_uid', "
+    "[LockToken] uniqueidentifier '$.lock_token'); DECLARE @LockResults "
+    "TABLE ([Ordinal] int NOT NULL PRIMARY KEY, [Result] int NOT NULL); "
+    "DECLARE @Ordinal int=0, @Count int, @Resource nvarchar(255), @Result "
+    "int; SELECT @Count=COUNT(*) FROM @Requested; WHILE @Ordinal<@Count "
+    "BEGIN SELECT @Resource=N'OSTV:' + [ResourceType] + N':' + [ResourceId] "
+    "FROM @Requested WHERE [Ordinal]=@Ordinal; EXEC "
+    "@Result=sys.sp_getapplock @Resource=@Resource, @LockMode=N'Exclusive', "
+    "@LockOwner=N'Transaction', @LockTimeout=10000; INSERT INTO @LockResults "
+    "VALUES (@Ordinal, @Result); IF @Result<0 BREAK; SET "
+    "@Ordinal=@Ordinal+1; END; IF EXISTS (SELECT 1 FROM @LockResults WHERE "
+    "[Result]<0) SELECT -1 AS [Status], -1 AS [Ordinal], NULL AS [Owner], "
+    "NULL AS [LockToken]; ELSE BEGIN UPDATE [ostv].[Sessions] SET "
+    "[DisconnectedAt]=SYSUTCDATETIME(), [CloseReason]=N'expired' WHERE "
+    "[DisconnectedAt] IS NULL AND [LastHeartbeatAt]<DATEADD(second, "
+    "{minus_collaboration_stale_seconds}, SYSUTCDATETIME()); DELETE presence "
+    "FROM [ostv].[Presence] presence JOIN [ostv].[Sessions] sessions ON "
+    "sessions.[SessionId]=presence.[SessionId] WHERE "
+    "sessions.[DisconnectedAt] IS NOT NULL; DELETE locks FROM [ostv].[Locks] "
+    "locks LEFT JOIN [ostv].[Sessions] sessions ON "
+    "sessions.[SessionId]=locks.[OwnerSessionId] WHERE "
+    "locks.[ExpiresAt]<=SYSUTCDATETIME() OR sessions.[DisconnectedAt] IS NOT "
+    "NULL; DELETE FROM [ostv].[Sessions] WHERE [DisconnectedAt]<DATEADD(day, "
+    "-30, SYSUTCDATETIME()); IF NOT EXISTS (SELECT 1 FROM [ostv].[Sessions] "
+    "WHERE [SessionId]=? AND [DisconnectedAt] IS NULL AND "
+    "[LastHeartbeatAt]>=DATEADD(second, {minus_collaboration_stale_seconds}, "
+    "SYSUTCDATETIME())) SELECT -2, -1, NULL, NULL; ELSE IF EXISTS (SELECT 1 "
+    "FROM @Requested requested JOIN [ostv].[Locks] locks ON "
+    "locks.[ResourceType]=requested.[ResourceType] AND "
+    "locks.[ResourceId]=requested.[ResourceId] JOIN [ostv].[Sessions] "
+    "sessions ON sessions.[SessionId]=locks.[OwnerSessionId] WHERE "
+    "locks.[OwnerSessionId]<>? AND locks.[ExpiresAt]>SYSUTCDATETIME()) "
+    "SELECT TOP (1) -3, requested.[Ordinal], sessions.[DisplayName], NULL "
+    "FROM @Requested requested JOIN [ostv].[Locks] locks ON "
+    "locks.[ResourceType]=requested.[ResourceType] AND "
+    "locks.[ResourceId]=requested.[ResourceId] JOIN [ostv].[Sessions] "
+    "sessions ON sessions.[SessionId]=locks.[OwnerSessionId] WHERE "
+    "locks.[OwnerSessionId]<>? AND locks.[ExpiresAt]>SYSUTCDATETIME() ORDER "
+    "BY requested.[Ordinal]; ELSE BEGIN UPDATE locks SET "
+    "[LastRenewedAt]=SYSUTCDATETIME(), [ExpiresAt]=DATEADD(second, "
+    "{collaboration_lock_seconds}, SYSUTCDATETIME()) FROM [ostv].[Locks] "
+    "locks JOIN @Requested requested ON "
+    "requested.[ResourceType]=locks.[ResourceType] AND "
+    "requested.[ResourceId]=locks.[ResourceId] WHERE "
+    "locks.[OwnerSessionId]=?; INSERT INTO [ostv].[Locks] ([ResourceType], "
+    "[ResourceId], [BidUID], [OwnerSessionId], [LockToken], "
+    "[OperationDescription], [LastRenewedAt], [ExpiresAt]) SELECT "
+    "requested.[ResourceType], requested.[ResourceId], requested.[BidUID], "
+    "?, requested.[LockToken], ?, SYSUTCDATETIME(), DATEADD(second, "
+    "{collaboration_lock_seconds}, SYSUTCDATETIME()) FROM @Requested "
+    "requested WHERE NOT EXISTS (SELECT 1 FROM [ostv].[Locks] locks WHERE "
+    "locks.[ResourceType]=requested.[ResourceType] AND "
+    "locks.[ResourceId]=requested.[ResourceId]); SELECT 0, "
+    "requested.[Ordinal], NULL, CONVERT(nvarchar(36), locks.[LockToken]) "
+    "FROM @Requested requested JOIN [ostv].[Locks] locks ON "
+    "locks.[ResourceType]=requested.[ResourceType] AND "
+    "locks.[ResourceId]=requested.[ResourceId] ORDER BY requested.[Ordinal]; "
+    "END END"
+)
+_POLL_CHANGES_SQL = (
+    "SELECT TOP ({batch_limit}) WITH TIES ct.[SYS_CHANGE_VERSION], "
+    "ct.[SYS_CHANGE_OPERATION], CONVERT(nvarchar(36), ct.[TransactionId]) "
+    "FROM CHANGETABLE(CHANGES [ostv].[ChangeTransactions], ?) ct WHERE "
+    "ct.[SYS_CHANGE_VERSION] <= ? ORDER BY ct.[SYS_CHANGE_VERSION]"
+)
+_LOAD_TRANSACTION_CHANGES_SQL = (
+    "WITH MarkerVersions ([TransactionId], [CommitVersion]) AS (SELECT * "
+    "FROM (VALUES {values_sql}) marker_values ([TransactionId], "
+    "[CommitVersion])) SELECT l.[Sequence], m.[CommitVersion], "
+    "CONVERT(nvarchar(36), l.[TransactionId]), CONVERT(nvarchar(36), "
+    "l.[SourceSessionId]), l.[BidUID], l.[ResourceType], l.[ResourceId], "
+    "l.[Operation], l.[ResultVersion], l.[ChangedFields], l.[Payload], "
+    "l.[SourceKind] FROM MarkerVersions m LEFT JOIN [ostv].[ChangeLog] l ON "
+    "l.[TransactionId]=m.[TransactionId] ORDER BY m.[CommitVersion], "
+    "l.[Sequence]"
+)
 
 
 def _canonical_uuid_text(value) -> str:
@@ -349,87 +435,10 @@ class SqlCollaborationStore(ICollaborationStore):
             try:
                 with lease.cursor() as cursor:
                     cursor.execute(
-                        "SET NOCOUNT ON; DECLARE @Requested TABLE ("
-                        "[Ordinal] int NOT NULL PRIMARY KEY, "
-                        "[ResourceType] nvarchar(64) NOT NULL, "
-                        "[ResourceId] nvarchar(128) NOT NULL, [BidUID] int NULL, "
-                        "[LockToken] uniqueidentifier NOT NULL); INSERT INTO "
-                        "@Requested SELECT [Ordinal], [ResourceType], [ResourceId], "
-                        "[BidUID], [LockToken] FROM OPENJSON(?) WITH ("
-                        "[Ordinal] int '$.ordinal', "
-                        "[ResourceType] nvarchar(64) '$.resource_type', "
-                        "[ResourceId] nvarchar(128) '$.resource_id', "
-                        "[BidUID] int '$.bid_uid', "
-                        "[LockToken] uniqueidentifier '$.lock_token'); "
-                        "DECLARE @LockResults TABLE ([Ordinal] int NOT NULL "
-                        "PRIMARY KEY, [Result] int NOT NULL); DECLARE @Ordinal int=0, "
-                        "@Count int, @Resource nvarchar(255), @Result int; "
-                        "SELECT @Count=COUNT(*) FROM @Requested; WHILE @Ordinal<@Count "
-                        "BEGIN SELECT @Resource=N'OSTV:' + [ResourceType] + N':' + "
-                        "[ResourceId] FROM @Requested WHERE [Ordinal]=@Ordinal; "
-                        "EXEC @Result=sys.sp_getapplock @Resource=@Resource, "
-                        "@LockMode=N'Exclusive', @LockOwner=N'Transaction', "
-                        "@LockTimeout=10000; INSERT INTO @LockResults VALUES "
-                        "(@Ordinal, @Result); IF @Result<0 BREAK; "
-                        "SET @Ordinal=@Ordinal+1; END; "
-                        "IF EXISTS (SELECT 1 FROM @LockResults WHERE [Result]<0) "
-                        "SELECT -1 AS [Status], -1 AS [Ordinal], NULL AS [Owner], "
-                        "NULL AS [LockToken]; ELSE BEGIN UPDATE [ostv].[Sessions] "
-                        "SET [DisconnectedAt]=SYSUTCDATETIME(), "
-                        "[CloseReason]=N'expired' WHERE [DisconnectedAt] IS NULL "
-                        f"AND [LastHeartbeatAt]<DATEADD(second, {-COLLABORATION_STALE_SECONDS}, "
-                        "SYSUTCDATETIME()); DELETE presence FROM [ostv].[Presence] "
-                        "presence JOIN [ostv].[Sessions] sessions ON "
-                        "sessions.[SessionId]=presence.[SessionId] WHERE "
-                        "sessions.[DisconnectedAt] IS NOT NULL; DELETE locks FROM "
-                        "[ostv].[Locks] locks LEFT JOIN [ostv].[Sessions] sessions "
-                        "ON sessions.[SessionId]=locks.[OwnerSessionId] WHERE "
-                        "locks.[ExpiresAt]<=SYSUTCDATETIME() OR "
-                        "sessions.[DisconnectedAt] IS NOT NULL; DELETE FROM "
-                        "[ostv].[Sessions] WHERE [DisconnectedAt]<DATEADD(day, -30, "
-                        "SYSUTCDATETIME()); IF NOT EXISTS (SELECT 1 FROM "
-                        "[ostv].[Sessions] WHERE [SessionId]=? AND "
-                        "[DisconnectedAt] IS NULL AND [LastHeartbeatAt]>=DATEADD("
-                        f"second, {-COLLABORATION_STALE_SECONDS}, SYSUTCDATETIME())) "
-                        "SELECT -2, -1, NULL, NULL; ELSE IF EXISTS (SELECT 1 FROM "
-                        "@Requested requested JOIN [ostv].[Locks] locks ON "
-                        "locks.[ResourceType]=requested.[ResourceType] AND "
-                        "locks.[ResourceId]=requested.[ResourceId] JOIN "
-                        "[ostv].[Sessions] sessions ON "
-                        "sessions.[SessionId]=locks.[OwnerSessionId] WHERE "
-                        "locks.[OwnerSessionId]<>? AND "
-                        "locks.[ExpiresAt]>SYSUTCDATETIME()) SELECT TOP (1) -3, "
-                        "requested.[Ordinal], sessions.[DisplayName], NULL FROM "
-                        "@Requested requested JOIN [ostv].[Locks] locks ON "
-                        "locks.[ResourceType]=requested.[ResourceType] AND "
-                        "locks.[ResourceId]=requested.[ResourceId] JOIN "
-                        "[ostv].[Sessions] sessions ON "
-                        "sessions.[SessionId]=locks.[OwnerSessionId] WHERE "
-                        "locks.[OwnerSessionId]<>? AND "
-                        "locks.[ExpiresAt]>SYSUTCDATETIME() ORDER BY "
-                        "requested.[Ordinal]; ELSE BEGIN UPDATE locks SET "
-                        "[LastRenewedAt]=SYSUTCDATETIME(), "
-                        f"[ExpiresAt]=DATEADD(second, {COLLABORATION_LOCK_SECONDS}, "
-                        "SYSUTCDATETIME()) FROM [ostv].[Locks] locks JOIN @Requested "
-                        "requested ON requested.[ResourceType]=locks.[ResourceType] "
-                        "AND requested.[ResourceId]=locks.[ResourceId] WHERE "
-                        "locks.[OwnerSessionId]=?; INSERT INTO [ostv].[Locks] "
-                        "([ResourceType], [ResourceId], [BidUID], [OwnerSessionId], "
-                        "[LockToken], [OperationDescription], [LastRenewedAt], "
-                        "[ExpiresAt]) SELECT requested.[ResourceType], "
-                        "requested.[ResourceId], requested.[BidUID], ?, "
-                        "requested.[LockToken], ?, SYSUTCDATETIME(), DATEADD(second, "
-                        f"{COLLABORATION_LOCK_SECONDS}, SYSUTCDATETIME()) FROM "
-                        "@Requested requested WHERE NOT EXISTS (SELECT 1 FROM "
-                        "[ostv].[Locks] locks WHERE "
-                        "locks.[ResourceType]=requested.[ResourceType] AND "
-                        "locks.[ResourceId]=requested.[ResourceId]); SELECT 0, "
-                        "requested.[Ordinal], NULL, CONVERT(nvarchar(36), "
-                        "locks.[LockToken]) FROM @Requested requested JOIN "
-                        "[ostv].[Locks] locks ON "
-                        "locks.[ResourceType]=requested.[ResourceType] AND "
-                        "locks.[ResourceId]=requested.[ResourceId] ORDER BY "
-                        "requested.[Ordinal]; END END",
+                        _ACQUIRE_LOCKS_SQL.format(
+                            minus_collaboration_stale_seconds=-COLLABORATION_STALE_SECONDS,
+                            collaboration_lock_seconds=COLLABORATION_LOCK_SECONDS,
+                        ),
                         payload,
                         session_id,
                         session_id,
@@ -596,14 +605,7 @@ class SqlCollaborationStore(ICollaborationStore):
                         delivered_through_version = after_version
                     else:
                         cursor.execute(
-                            f"SELECT TOP ({batch_limit}) WITH TIES "
-                            "ct.[SYS_CHANGE_VERSION], "
-                            "ct.[SYS_CHANGE_OPERATION], "
-                            "CONVERT(nvarchar(36), ct.[TransactionId]) "
-                            "FROM CHANGETABLE(CHANGES "
-                            "[ostv].[ChangeTransactions], ?) ct "
-                            "WHERE ct.[SYS_CHANGE_VERSION] <= ? "
-                            "ORDER BY ct.[SYS_CHANGE_VERSION]",
+                            _POLL_CHANGES_SQL.format(batch_limit=batch_limit),
                             after_version,
                             high_water_version,
                         )
@@ -773,17 +775,7 @@ class SqlCollaborationStore(ICollaborationStore):
         )
         parameters = tuple(value for marker in markers for value in marker)
         cursor.execute(
-            "WITH MarkerVersions ([TransactionId], [CommitVersion]) AS ("
-            f"SELECT * FROM (VALUES {values_sql}) marker_values "
-            "([TransactionId], [CommitVersion])) "
-            "SELECT l.[Sequence], m.[CommitVersion], "
-            "CONVERT(nvarchar(36), l.[TransactionId]), "
-            "CONVERT(nvarchar(36), l.[SourceSessionId]), l.[BidUID], "
-            "l.[ResourceType], l.[ResourceId], l.[Operation], "
-            "l.[ResultVersion], l.[ChangedFields], l.[Payload], l.[SourceKind] "
-            "FROM MarkerVersions m LEFT JOIN [ostv].[ChangeLog] l ON "
-            "l.[TransactionId]=m.[TransactionId] "
-            "ORDER BY m.[CommitVersion], l.[Sequence]",
+            _LOAD_TRANSACTION_CHANGES_SQL.format(values_sql=values_sql),
             *parameters,
         )
         rows = tuple(cursor.fetchall())
@@ -852,7 +844,7 @@ def _change_from_row(row) -> DatabaseChange:
         if not isinstance(parsed, list) or not all(
             isinstance(value, str) for value in parsed
         ):
-            raise ValueError("SQL ChangeLog contains invalid changed-field data")
+            raise sql_changelog_contains_invalid_changed_field()
         changed_fields = tuple(parsed)
     return DatabaseChange(
         sequence=int(row[0]),

@@ -14,6 +14,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
 from tools.console import echo
 
 ROOT = Path(__file__).resolve().parents[1]
+_SECOND_ROUND_REVIEWED = "second pass reviewed"
 
 
 def inventory():
@@ -79,7 +80,7 @@ def inventory():
                         ),
                         "review_note": reviewed.get(prefix + node.name, ""),
                         "second_pass_status": (
-                            "second pass reviewed"
+                            _SECOND_ROUND_REVIEWED
                             if prefix + node.name in second_pass
                             else "not selected or pending"
                         ),
@@ -159,7 +160,7 @@ def main():
     echo(
         "Second-pass tests:",
         sum(
-            method["second_pass_status"] == "second pass reviewed"
+            method["second_pass_status"] == _SECOND_ROUND_REVIEWED
             for entry in result["modules"].values()
             for method in entry["methods"]
         ),

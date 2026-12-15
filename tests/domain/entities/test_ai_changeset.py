@@ -58,6 +58,10 @@ from ost_visualizer.shared.texts import (
 SQUARE = (0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0)
 
 
+def _registry_unavailable() -> LookupError:
+    return LookupError("registry unavailable")
+
+
 def _changeset(**overrides):
     values = {
         "uid": "cs-1",
@@ -497,7 +501,7 @@ class ChangesetEntityTests(unittest.TestCase):
         registered = {access.database_id: access}
 
         def failing_lookup(_database_id):
-            raise LookupError("registry unavailable")
+            raise _registry_unavailable()
 
         self.assertEqual(apply_block_for(registered.get, access.database_id), "")
         for label, resolve, database_id in (

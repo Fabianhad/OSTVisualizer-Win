@@ -13,12 +13,140 @@ from unittest.mock import Mock, call, patch
 
 import pyodbc
 
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb import database_creator
 from ost_visualizer.infrastructure.mdb.schema_contract import DEFAULT_LAYER_ROWS
 from tests.helpers import skips
 from tests.paths import REPO_ROOT
 
 _SYSTEM_ROOT_VARIABLE = "SystemRoot"
+
+
+_CREATED_DATABASE_HOLDS_EXACTLY_THE_SEED_ROWS_SQL = "SELECT COUNT(*) FROM {table}"
+
+
+def _database_is_missing(db_path_name) -> AssertionError:
+    return AssertionError(f"the database {db_path_name} is missing")
+
+
+def _is_not_a_complete_database(db_path_name, names) -> AssertionError:
+    return AssertionError(f"{db_path_name} is not a complete database: {names}")
+
+
+def _ddl_failed() -> RuntimeError:
+    return RuntimeError("ddl failed")
+
+
+def _cursor_close_failed() -> RuntimeError:
+    return RuntimeError("cursor close failed")
+
+
+def _rollback_failed() -> RuntimeError:
+    return RuntimeError("rollback failed")
+
+
+def _successful_schema_should_not_roll_back() -> AssertionError:
+    return AssertionError("successful schema should not roll back")
+
+
+def _metadata_failed() -> RuntimeError:
+    return RuntimeError("metadata failed")
+
+
+def _dao_close_failed() -> RuntimeError:
+    return RuntimeError("DAO close failed")
+
+
+def _schema_failed() -> RuntimeError:
+    return RuntimeError("schema failed")
+
+
+def _seed_data_should_not_roll_back() -> AssertionError:
+    return AssertionError("seed data should not roll back")
+
+
+def _dao_metadata_failed() -> RuntimeError:
+    return RuntimeError("dao metadata failed")
+
+
+def _leftover_files(leftovers) -> AssertionError:
+    return AssertionError(f"leftover files: {leftovers}")
+
+
+def _creation_after_an_interrupt_failed() -> AssertionError:
+    return AssertionError("creation after an interrupt failed")
+
+
+def _late_creator_reported(outcome) -> AssertionError:
+    return AssertionError(f"the late creator reported {outcome!r}")
+
+
+def _rival_s_database_was_modified() -> AssertionError:
+    return AssertionError("the rival's database was modified")
+
+
+def _database_was_not_created() -> AssertionError:
+    return AssertionError("the database was not created")
+
+
+def _database_name_was_not_forwarded() -> AssertionError:
+    return AssertionError("database name was not forwarded to seeding")
+
+
+def _half_built_database_remains(stage) -> AssertionError:
+    return AssertionError(f"{stage}: half-built database remains")
+
+
+def _round_error(index, results, outputs) -> AssertionError:
+    return AssertionError(f"round {index}: {results} {outputs}")
+
+
+def _unexpected_tables(tables) -> AssertionError:
+    return AssertionError(f"unexpected tables: {tables}")
+
+
+def _seeded_row_counts(populated) -> AssertionError:
+    return AssertionError(f"seeded row counts: {populated}")
+
+
+def _created_not(created, started, finished) -> AssertionError:
+    return AssertionError(f"Created={created} not in {started}..{finished}")
+
+
+def _settings_row(actual_settings) -> AssertionError:
+    return AssertionError(f"Settings row: {actual_settings}")
+
+
+def _unexpected_settings_values(unseeded) -> AssertionError:
+    return AssertionError(f"unexpected Settings values: {unseeded}")
+
+
+def _bidprojects_rows(projects) -> AssertionError:
+    return AssertionError(f"BidProjects rows: {projects}")
+
+
+def _bidlayers_rows(layers) -> AssertionError:
+    return AssertionError(f"BidLayers rows: {layers}")
+
+
+def _schemaregistry_rows(registry) -> AssertionError:
+    return AssertionError(f"SchemaRegistry rows: {registry}")
+
+
+def _creation_failed(index) -> AssertionError:
+    return AssertionError(f"creation {index} failed")
+
+
+def _interrupt_was_swallowed(stage) -> AssertionError:
+    return AssertionError(f"{stage}: interrupt was swallowed")
+
+
+def _rival_could_not_create_its_database() -> AssertionError:
+    return AssertionError("the rival could not create its database")
+
+
+def _round_workers_not_ready(index) -> AssertionError:
+    return AssertionError(f"round {index}: workers not ready")
 
 
 class SystemExecutableTests(unittest.TestCase):
@@ -50,7 +178,7 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
                 self.closed = False
 
             def execute(self, _sql):
-                raise RuntimeError("ddl failed")
+                raise _ddl_failed()
 
             def close(self):
                 self.closed = True
@@ -91,10 +219,10 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
     def test_database_creator_preserves_schema_error_across_cleanup_failures(self):
         class FakeCursor:
             def execute(self, _sql):
-                raise RuntimeError("ddl failed")
+                raise _ddl_failed()
 
             def close(self):
-                raise RuntimeError("cursor close failed")
+                raise _cursor_close_failed()
 
         class FakeConnection:
             def __init__(self):
@@ -104,7 +232,7 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
                 return FakeCursor()
 
             def rollback(self):
-                raise RuntimeError("rollback failed")
+                raise _rollback_failed()
 
             def close(self):
                 self.closed = True
@@ -136,7 +264,7 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
                 pass
 
             def close(self):
-                raise RuntimeError("cursor close failed")
+                raise _cursor_close_failed()
 
         class FakeConnection:
             def __init__(self):
@@ -149,7 +277,7 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
                 pass
 
             def rollback(self):
-                raise AssertionError("successful schema should not roll back")
+                raise _successful_schema_should_not_roll_back()
 
             def close(self):
                 self.closed = True
@@ -178,10 +306,10 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
     def test_database_creator_preserves_metadata_error_when_dao_close_fails(self):
         class FakeDatabase:
             def TableDefs(self, _table_name):
-                raise RuntimeError("metadata failed")
+                raise _metadata_failed()
 
             def Close(self):
-                raise RuntimeError("DAO close failed")
+                raise _dao_close_failed()
 
         engine = SimpleNamespace(OpenDatabase=lambda _path: FakeDatabase())
         creator = database_creator.DatabaseCreator(
@@ -263,7 +391,7 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
             def _create_schema(
                 self, db_path, progress_callback=None, *, seed_name=None
             ):
-                raise RuntimeError("schema failed")
+                raise _schema_failed()
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "partial.mdb"
@@ -288,7 +416,7 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
                 seed_name=None,
             ):
                 if seed_name != "Created":
-                    raise AssertionError("database name was not forwarded to seeding")
+                    raise _database_name_was_not_forwarded()
                 self._report_progress(progress_callback, "Creating schema tables")
                 self._report_progress(
                     progress_callback, "Writing schema field metadata"
@@ -419,7 +547,7 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
                 self.committed = True
 
             def rollback(self):
-                raise AssertionError("seed data should not roll back")
+                raise _seed_data_should_not_roll_back()
 
             def close(self):
                 self.closed = True
@@ -1300,7 +1428,7 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
                 self, db_path, progress_callback=None, *, seed_name=None
             ):
                 self._report_progress(progress_callback, "Creating schema tables")
-                raise RuntimeError("dao metadata failed")
+                raise _dao_metadata_failed()
 
         reports = []
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1323,7 +1451,7 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
             def _create_schema(
                 self, db_path, progress_callback=None, *, seed_name=None
             ):
-                raise RuntimeError("schema failed")
+                raise _schema_failed()
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "stuck.mdb"
@@ -1587,15 +1715,15 @@ class DatabaseCreatorRealAccessInterruptTests(unittest.TestCase):
                     except KeyboardInterrupt:
                         pass
                     else:
-                        raise AssertionError(f"{stage}: interrupt was swallowed")
+                        raise _interrupt_was_swallowed(stage)
                 if db_path.exists():
-                    raise AssertionError(f"{stage}: half-built database remains")
+                    raise _half_built_database_remains(stage)
             leftovers = sorted(path.name for path in Path(folder).iterdir())
             if leftovers:
-                raise AssertionError(f"leftover files: {leftovers}")
+                raise _leftover_files(leftovers)
             good_path = Path(folder) / "good.mdb"
             if not database_creator.DatabaseCreator().create_database(good_path, "Ok"):
-                raise AssertionError("creation after an interrupt failed")
+                raise _creation_after_an_interrupt_failed()
 
     @skips.requires_access
     def test_interrupted_creations_remove_the_file_and_release_its_locks(self):
@@ -1765,7 +1893,7 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
     @staticmethod
     def _assert_valid_database(db_path):
         if not db_path.exists():
-            raise AssertionError(f"the database {db_path.name} is missing")
+            raise _database_is_missing(db_path.name)
         connection = database_creator.pyodbc.connect(
             f"DRIVER={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={db_path};",
             autocommit=True,
@@ -1777,7 +1905,7 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
         finally:
             connection.close()
         if "Bids" not in names:
-            raise AssertionError(f"{db_path.name} is not a complete database: {names}")
+            raise _is_not_a_complete_database(db_path.name, names)
 
     @classmethod
     def _rival_finishes_before_adox_runs(cls):
@@ -1792,7 +1920,7 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
                     if not database_creator.DatabaseCreator().create_database(
                         db_path, "Rival"
                     ):
-                        raise AssertionError("the rival could not create its database")
+                        raise _rival_could_not_create_its_database()
                     state["bytes"] = db_path.read_bytes()
                 return real_run(command, **options)
 
@@ -1801,9 +1929,9 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
                     db_path, "Loser"
                 )
             if outcome is not False:
-                raise AssertionError(f"the late creator reported {outcome!r}")
+                raise _late_creator_reported(outcome)
             if db_path.read_bytes() != state["bytes"]:
-                raise AssertionError("the rival's database was modified")
+                raise _rival_s_database_was_modified()
             cls._assert_valid_database(db_path)
 
     @classmethod
@@ -1837,7 +1965,7 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
                         if time.monotonic() > deadline or any(
                             w.poll() is not None for w in workers
                         ):
-                            raise AssertionError(f"round {index}: workers not ready")
+                            raise _round_workers_not_ready(index)
                     go.write_text("go")
                     outputs = [w.communicate(timeout=120) for w in workers]
                 finally:
@@ -1852,7 +1980,7 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
                     "False",
                     "True",
                 ]:
-                    raise AssertionError(f"round {index}: {results} {outputs}")
+                    raise _round_error(index, results, outputs)
                 cls._assert_valid_database(db_path)
 
     @skips.requires_access
@@ -1895,7 +2023,7 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
             if not database_creator.DatabaseCreator().create_database(
                 db_path, "Seed Check"
             ):
-                raise AssertionError("the database was not created")
+                raise _database_was_not_created()
             finished = datetime.datetime.now()
             connection = pyodbc.connect(
                 f"DRIVER={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={db_path};",
@@ -1918,10 +2046,14 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
                 )
                 golden = json.loads(_GOLDEN_DDL.read_text(encoding="utf-8"))["tables"]
                 if tables != sorted(name for name, _columns in golden):
-                    raise AssertionError(f"unexpected tables: {tables}")
+                    raise _unexpected_tables(tables)
                 populated = {}
                 for table in tables:
-                    cursor.execute(f"SELECT COUNT(*) FROM [{table}]")
+                    cursor.execute(
+                        _CREATED_DATABASE_HOLDS_EXACTLY_THE_SEED_ROWS_SQL.format(
+                            table=bracketed(table)
+                        )
+                    )
                     count = cursor.fetchone()[0]
                     if count:
                         populated[table] = count
@@ -1932,7 +2064,7 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
                     "SchemaRegistry": len(database_creator._SCHEMA_VERSIONS),
                 }
                 if populated != expected_counts:
-                    raise AssertionError(f"seeded row counts: {populated}")
+                    raise _seeded_row_counts(populated)
                 (settings,) = rows("SELECT * FROM [Settings]")
                 created = settings.pop("Created")
                 if not (
@@ -1940,9 +2072,7 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
                     <= created
                     <= finished + datetime.timedelta(seconds=2)
                 ):
-                    raise AssertionError(
-                        f"Created={created} not in {started}..{finished}"
-                    )
+                    raise _created_not(created, started, finished)
                 expected_settings = {
                     "UID": 1,
                     "Name": "Seed Check",
@@ -1978,20 +2108,20 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
                     if column in expected_settings
                 }
                 if actual_settings != expected_settings:
-                    raise AssertionError(f"Settings row: {actual_settings}")
+                    raise _settings_row(actual_settings)
                 unseeded = {
                     column: value
                     for column, value in settings.items()
                     if column not in expected_settings and value is not None
                 }
                 if unseeded:
-                    raise AssertionError(f"unexpected Settings values: {unseeded}")
+                    raise _unexpected_settings_values(unseeded)
                 projects = [
                     (row["UID"], row["Name"], row["Description"])
                     for row in rows("SELECT * FROM [BidProjects]")
                 ]
                 if projects != [(1, "Deleted Bids", None)]:
-                    raise AssertionError(f"BidProjects rows: {projects}")
+                    raise _bidprojects_rows(projects)
                 layers = [
                     (
                         row["UID"],
@@ -2011,7 +2141,7 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
                     )
                 ]
                 if layers != expected_layers:
-                    raise AssertionError(f"BidLayers rows: {layers}")
+                    raise _bidlayers_rows(layers)
                 registry = [
                     (row["UID"], row["Version"], row["Product"])
                     for row in rows("SELECT * FROM [SchemaRegistry] ORDER BY [UID]")
@@ -2023,7 +2153,7 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
                     )
                 ]
                 if registry != expected_registry:
-                    raise AssertionError(f"SchemaRegistry rows: {registry}")
+                    raise _schemaregistry_rows(registry)
             finally:
                 connection.close()
 
@@ -2163,7 +2293,7 @@ class DatabaseCreatorCleanupContractTests(unittest.TestCase):
             def _create_schema(
                 self, db_path, progress_callback=None, *, seed_name=None
             ):
-                raise RuntimeError("schema failed")
+                raise _schema_failed()
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "failed.mdb"
@@ -2681,7 +2811,7 @@ class DatabaseCreatorRealAccessClientTaskTests(unittest.TestCase):
                 if not database_creator.DatabaseCreator().create_database(
                     db_path, f"Created {index}"
                 ):
-                    raise AssertionError(f"creation {index + 1} failed")
+                    raise _creation_failed(index + 1)
                 for _ in range(3):
                     connection = pyodbc.connect(f"{driver}{db_path};")
                     try:

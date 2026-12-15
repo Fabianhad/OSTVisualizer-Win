@@ -21,6 +21,17 @@ from tests.helpers.mdb.operations import (
 )
 from tests.paths import REPO_ROOT
 
+_UPDATE_T_SQL = "UPDATE [T] SET [A]=?, [B]=? WHERE [UID] {in_clause}"
+_DELETE_T_SQL = "DELETE FROM [T] WHERE [UID] {in_clause}"
+
+
+def _assertion_error_message(label, actual, expected) -> AssertionError:
+    return AssertionError(f"{label}: {actual!r} != {expected!r}")
+
+
+def _database_creation_failed() -> AssertionError:
+    return AssertionError("database creation failed")
+
 
 class BulkWriteHelpersPersistenceTests(unittest.TestCase):
     def test_takeoff_bulk_uid_normalization_deduplicates_in_order(self):
@@ -246,9 +257,9 @@ class BulkWriteDefaultChunkingTests(unittest.TestCase):
         chunks = [uids[:size], uids[size : 2 * size], uids[2 * size :]]
         self.assertEqual([len(chunk) for chunk in chunks], [size, size, 1])
         in_clause = "IN (" + ",".join("?" * size) + ")"
-        update_in = f"UPDATE [T] SET [A]=?, [B]=? WHERE [UID] {in_clause}"
+        update_in = _UPDATE_T_SQL.format(in_clause=in_clause)
         update_one = "UPDATE [T] SET [A]=?, [B]=? WHERE [UID]=?"
-        delete_in = f"DELETE FROM [T] WHERE [UID] {in_clause}"
+        delete_in = _DELETE_T_SQL.format(in_clause=in_clause)
         ops = _RecordingTakeoffOps()
         cursor = _RecordingConnection(ops).cursor()
         ops._execute_uid_in_update_chunks(cursor, "T", "UID", {"A": 7, "B": None}, uids)
@@ -305,12 +316,12 @@ class BulkWriteRealAccessTests(unittest.TestCase):
 
         def expect(actual, expected, label):
             if actual != expected:
-                raise AssertionError(f"{label}: {actual!r} != {expected!r}")
+                raise _assertion_error_message(label, actual, expected)
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             path = Path(folder) / "bulk.mdb"
             if not access.DatabaseCreator().create_database(path, "Bulk"):
-                raise AssertionError("database creation failed")
+                raise _database_creation_failed()
             connection = access._connect_mdb(path)
             try:
                 cursor = connection.cursor()

@@ -22,6 +22,14 @@ from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from tests.helpers.sql.collaboration import _PermissionProbe
 
 
+def _access_does_not_require_a_sql() -> AssertionError:
+    return AssertionError("Access does not require a SQL permission probe")
+
+
+def _access_has_an_immediate_local_grant() -> AssertionError:
+    return AssertionError("Access has an immediate local grant")
+
+
 class DatabaseCapabilityServiceCollaborationTests(unittest.TestCase):
     def test_resource_lock_projection_is_targeted_and_bid_delete_sees_children(self):
         descriptors = DatabaseDescriptorRegistry()
@@ -269,7 +277,7 @@ class DatabaseCapabilityServiceDatabaseDescriptorTests(unittest.TestCase):
     ):
         class _PermissionProbe:
             def can_edit(self, _database_id):
-                raise AssertionError("Access does not require a SQL permission probe")
+                raise _access_does_not_require_a_sql()
 
         registry = DatabaseDescriptorRegistry()
         service = DatabaseCapabilityService(registry, _PermissionProbe())
@@ -333,7 +341,7 @@ class DatabaseCapabilityBoundarySecondPassTests(unittest.TestCase):
 
         class ForbiddenProbe:
             def can_edit(self, _database_id):
-                raise AssertionError("Access has an immediate local grant")
+                raise _access_has_an_immediate_local_grant()
 
         service = DatabaseCapabilityService(registry, ForbiddenProbe())
         self.assertIs(service.mark_connected(access.database_id), True)

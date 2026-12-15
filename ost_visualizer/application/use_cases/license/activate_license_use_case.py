@@ -59,49 +59,54 @@ class ActivateLicenseUseCase:
                 ),
             )
         if success and response is not None:
-            signed_response, contract_error = parse_signed_success_response(
-                response, success_field="success", operation="activate"
-            )
-            if contract_error:
-                self.logger.warning("License activation response contract failed")
-                return contract_error
-            if signed_response is None:
-                return self._failure_result(response)
-            if not self.model.verify_response_signature(
-                cleaned_key,
-                signed_response.expiry_date_text,
-                hwid,
-                signed_response.signature,
-            ):
-                self.logger.warning(
-                    "License activation response signature verification failed"
-                )
-                return create_error_result(
-                    operation_status=LicenseOperationStatus.FAILED,
-                    message=ACTIVATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RESPONSE_COULD_NOT,
-                )
-            try:
-                self.model.update(
-                    license_key=cleaned_key,
-                    expiry_date=signed_response.expiry_date,
-                    signature=signed_response.signature,
-                    hwid=hwid,
-                    hwid_version=HWID_VERSION,
-                    signed_expiry_date=signed_response.expiry_date_text,
-                )
-            except (OSError, ValueError) as exc:
-                self._log_local_verification_failure(exc)
-                return create_error_result(
-                    operation_status=LicenseOperationStatus.FAILED,
-                    message=(
-                        ACTIVATE_LICENSE_USE_CASE_MESSAGE_ACTIVATION_SUCCEEDED_BUT_THE_LICENSE_COULD
-                    ),
-                )
-            return build_success_result(
-                expiry_date=signed_response.expiry_date,
-                success_message=ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATED_VALID_UNTIL,
-            )
+            return self._apply_success_response(cleaned_key, hwid, response)
         return self._failure_result(response)
+
+    def _apply_success_response(
+        self, cleaned_key: str, hwid: str, response: dict
+    ) -> LicenseOperationResultDto:
+        signed_response, contract_error = parse_signed_success_response(
+            response, success_field="success", operation="activate"
+        )
+        if contract_error:
+            self.logger.warning("License activation response contract failed")
+            return contract_error
+        if signed_response is None:
+            return self._failure_result(response)
+        if not self.model.verify_response_signature(
+            cleaned_key,
+            signed_response.expiry_date_text,
+            hwid,
+            signed_response.signature,
+        ):
+            self.logger.warning(
+                "License activation response signature verification failed"
+            )
+            return create_error_result(
+                operation_status=LicenseOperationStatus.FAILED,
+                message=ACTIVATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RESPONSE_COULD_NOT,
+            )
+        try:
+            self.model.update(
+                license_key=cleaned_key,
+                expiry_date=signed_response.expiry_date,
+                signature=signed_response.signature,
+                hwid=hwid,
+                hwid_version=HWID_VERSION,
+                signed_expiry_date=signed_response.expiry_date_text,
+            )
+        except (OSError, ValueError) as exc:
+            self._log_local_verification_failure(exc)
+            return create_error_result(
+                operation_status=LicenseOperationStatus.FAILED,
+                message=(
+                    ACTIVATE_LICENSE_USE_CASE_MESSAGE_ACTIVATION_SUCCEEDED_BUT_THE_LICENSE_COULD
+                ),
+            )
+        return build_success_result(
+            expiry_date=signed_response.expiry_date,
+            success_message=ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATED_VALID_UNTIL,
+        )
 
     def _log_identity_unavailable(self, error: Exception) -> None:
         self.logger.error("License activation identity unavailable: %s", error)

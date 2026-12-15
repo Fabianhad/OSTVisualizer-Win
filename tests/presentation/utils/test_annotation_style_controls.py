@@ -414,6 +414,73 @@ class AnnotationStyleControlsPreferenceTests(unittest.TestCase):
         finally:
             parent.deleteLater()
 
+    def test_font_style_menus_keep_their_entry_order_and_initial_checks(self):
+        _preferences_support__app()
+        current = AnnotationStyle(
+            "#ff0000",
+            4.0,
+            font_size=14,
+            font_bold=False,
+            font_italic=True,
+            font_underline=True,
+            text_align=1,
+        )
+
+        def entries(menu):
+            return [
+                (
+                    type(action).__name__,
+                    action.text(),
+                    action.isSeparator(),
+                    action.isCheckable(),
+                    action.isChecked(),
+                )
+                for action in menu.actions()
+            ]
+
+        parent = QtWidgets.QWidget()
+        try:
+            text_menu = create_annotation_style_menu(
+                parent, lambda: current, lambda **_: current, annotation_type="text"
+            )
+            self.assertEqual(
+                entries(text_menu),
+                [
+                    ("QWidgetAction", "", False, False, False),
+                    ("QAction", "Font Size", False, False, False),
+                    ("QAction", "", True, False, False),
+                    ("QAction", "Select Font Color...", False, False, False),
+                    ("QAction", "Bold", False, True, False),
+                    ("QAction", "Italic", False, True, True),
+                    ("QAction", "Underline", False, True, True),
+                    ("QAction", "Alignment", False, False, False),
+                ],
+            )
+            size_menu = _preferences_support__submenu_by_title(text_menu, "Font Size")
+            self.assertEqual(
+                [action.data() for action in size_menu.actions() if action.isChecked()],
+                [14],
+            )
+            alignment_menu = _preferences_support__submenu_by_title(
+                text_menu, "Alignment"
+            )
+            self.assertEqual(
+                [action.isChecked() for action in alignment_menu.actions()],
+                [False, True, False],
+            )
+            dimension_menu = create_annotation_style_menu(
+                parent,
+                lambda: current,
+                lambda **_: current,
+                annotation_type="dimension",
+            )
+            self.assertEqual(
+                [entry[1] for entry in entries(dimension_menu)],
+                ["", "Font Size", "", "Select Color...", "Bold", "Italic", "Underline"],
+            )
+        finally:
+            parent.deleteLater()
+
     def test_dimension_annotation_style_button_exposes_font_controls_without_widths(
         self,
     ):

@@ -1,11 +1,34 @@
 from types import SimpleNamespace
-from typing import ClassVar
+from typing import ClassVar, NamedTuple
 
 from ost_visualizer.presentation.components.mesh_view import ost_renderer
 from ost_visualizer.presentation.visualization.assets.tower_crane_asset import (
     tower_crane_kit_metadata,
     tower_crane_kit_parts,
 )
+
+
+class _PlanTextureCall(NamedTuple):
+    pixels_rgba: object
+    width_px: object
+    height_px: object
+    page_width: object
+    page_height: object
+    plane_x: object
+    plane_y: object
+    plane_z: object
+    opacity: object
+    visible: object
+    flip_u: object
+    flip_v: object
+
+
+def _model_layout_needs_12_matrix_values() -> ValueError:
+    return ValueError("A model layout needs 12 matrix values per component")
+
+
+def _model_instance_layout_does_not_exist() -> ValueError:
+    return ValueError("Model instance layout does not exist")
 
 
 class FakeColorService:
@@ -40,13 +63,13 @@ class FakeMeshScene:
 
     def add_model_layout(self, components, matrices):
         if len(matrices) != 12 * len(components):
-            raise ValueError("A model layout needs 12 matrix values per component")
+            raise _model_layout_needs_12_matrix_values()
         self.model_layouts.append((list(components), list(matrices)))
         return len(self.model_layouts) - 1
 
     def add_model_instance(self, position, rotation, tint, layout=-1):
         if not -1 <= layout < len(self.model_layouts):
-            raise ValueError("Model instance layout does not exist")
+            raise _model_instance_layout_does_not_exist()
         self.model_instance_layouts.append(layout)
         self.model_instances.append(
             (
@@ -201,37 +224,8 @@ class FakeMeshRenderer:
     def clear_plan_texture(self):
         self.clear_plan_texture_calls += 1
 
-    def set_plan_texture(
-        self,
-        pixels_rgba,
-        width_px,
-        height_px,
-        page_width,
-        page_height,
-        plane_x,
-        plane_y,
-        plane_z,
-        opacity,
-        visible,
-        flip_u,
-        flip_v,
-    ):
-        self.plan_texture_calls.append(
-            (
-                pixels_rgba,
-                width_px,
-                height_px,
-                page_width,
-                page_height,
-                plane_x,
-                plane_y,
-                plane_z,
-                opacity,
-                visible,
-                flip_u,
-                flip_v,
-            )
-        )
+    def set_plan_texture(self, *args, **call_options):
+        self.plan_texture_calls.append(_PlanTextureCall(*args, **call_options))
 
     def set_plan_texture_visibility(self, visible):
         self.plan_texture_visibility_calls.append(bool(visible))

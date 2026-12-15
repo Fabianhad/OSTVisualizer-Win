@@ -10,6 +10,20 @@ from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
 _CONTENT_SCAN_QUERY = 2
 
 
+def _missing_required_column(table, column) -> AssertionError:
+    return AssertionError(f"Missing required column {table}.{column}")
+
+
+def _query_used_parameters_limit(len_params, parameter_limit) -> AssertionError:
+    return AssertionError(
+        f"Query used {len_params} parameters; limit is {parameter_limit}"
+    )
+
+
+def _content_scan_failed(query) -> RuntimeError:
+    return RuntimeError(f"content scan failed: {query}")
+
+
 class _Schema:
     @staticmethod
     def optional_table_missing(_table):
@@ -44,7 +58,7 @@ class _SelectiveSchema:
     def require_column(self, table, column):
         self.require_column_calls.append((table, column))
         if column not in self._columns_by_table.get(table, ()):
-            raise AssertionError(f"Missing required column {table}.{column}")
+            raise _missing_required_column(table, column)
 
     def get_columns(self, table):
         return self._columns_by_table.get(table, ())
@@ -68,10 +82,7 @@ class _LimitedReadCursor:
 
     def execute(self, query, *params):
         if len(params) > self._owner.parameter_limit:
-            raise AssertionError(
-                f"Query used {len(params)} parameters; "
-                f"limit is {self._owner.parameter_limit}"
-            )
+            raise _query_used_parameters_limit(len(params), self._owner.parameter_limit)
         self._owner.queries.append((query, len(params)))
         self._cursor.execute(query, params)
         return self
@@ -133,7 +144,7 @@ class _FailingContentConnection:
         elif self.query_count == _CONTENT_SCAN_QUERY:
             self.rows = [(1,)]
         else:
-            raise RuntimeError(f"content scan failed: {query}")
+            raise _content_scan_failed(query)
         return self
 
     def fetchall(self):

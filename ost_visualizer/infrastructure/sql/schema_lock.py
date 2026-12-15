@@ -6,6 +6,7 @@ from ...shared.texts import (
     SCHEMA_LOCK_MESSAGE_ANOTHER_SESSION_IS_CHANGING_THE_SAME,
     SCHEMA_LOCK_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME,
 )
+from ..errors import unsupported_sql_application_lock_mode
 from .errors import SqlErrorCode, SqlErrorDetails, SqlInfrastructureError
 
 SQL_SCHEMA_LOCK_RESOURCE = "OSTVisualizer.SchemaInitialization"
@@ -33,7 +34,7 @@ def acquire_resource_transaction_locks(
     cursor, resources: tuple[tuple[ResourceRef, str], ...]
 ) -> None:
     if any(mode not in {"Shared", "Exclusive"} for _resource, mode in resources):
-        raise ValueError("Unsupported SQL application-lock mode")
+        raise unsupported_sql_application_lock_mode()
     payload = json.dumps(
         [
             {

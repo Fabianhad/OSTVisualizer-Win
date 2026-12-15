@@ -95,6 +95,10 @@ SECOND_CONFLICT_DURING_RECOVERY = (
 )
 
 
+def _closed_dialog() -> RuntimeError:
+    return RuntimeError("closed dialog")
+
+
 class _FailFirstLocalProjection(_Reconciliation):
     def __init__(self):
         super().__init__()
@@ -555,7 +559,7 @@ class RecoveryRetryDetailTests(_SecondPassBase):
         coordinator, runtime = self.ready_coordinator()
 
         def broken(_result):
-            raise RuntimeError("closed dialog")
+            raise _closed_dialog()
 
         with self.assertLogs(COORDINATOR_LOGGER, level="ERROR") as logged:
             coordinator._complete_mutation_request(

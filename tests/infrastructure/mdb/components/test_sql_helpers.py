@@ -3,6 +3,8 @@ import unittest
 
 from ost_visualizer.infrastructure.mdb.components.sql_helpers import placeholders
 
+_SELECT_SQL = "SELECT UID, Name FROM Item WHERE UID IN ({wanted}) ORDER BY UID"
+
 
 class PlaceholdersTests(unittest.TestCase):
     def test_returns_one_comma_separated_marker_per_value(self):
@@ -41,8 +43,7 @@ class PlaceholdersTests(unittest.TestCase):
         )
         wanted = [4, 2, 99]
         rows = connection.execute(
-            f"SELECT UID, Name FROM Item WHERE UID IN ({placeholders(wanted)}) "
-            "ORDER BY UID",
+            _SELECT_SQL.format(wanted=placeholders(wanted)),
             wanted,
         ).fetchall()
         self.assertEqual(rows, [(2, "b"), (4, "d")])

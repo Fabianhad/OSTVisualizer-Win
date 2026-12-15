@@ -547,6 +547,27 @@ class LowerLayerUserTextTests(unittest.TestCase):
             ],
         )
 
+    def test_a_people_sentence_in_an_error_a_factory_returns_is_caught(self):
+        source = """
+        def database_busy() -> ValueError:
+            return ValueError("The database could not be opened right now.")
+        def session_expired(message) -> SqlInfrastructureError:
+            return SqlInfrastructureError(
+                SqlErrorDetails(SqlErrorCode.SESSION_EXPIRED, "Reconnect before editing the bid.")
+            )
+        def page_missing(page_uid) -> ValueError:
+            return ValueError(f"Page {page_uid} does not exist")
+        def build_message() -> str:
+            return ValueError
+        """
+        self.assertEqual(
+            self.found(source),
+            [
+                "The database could not be opened right now.",
+                "Reconnect before editing the bid.",
+            ],
+        )
+
     def test_a_factory_defined_in_another_module_is_followed(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             root = Path(folder)

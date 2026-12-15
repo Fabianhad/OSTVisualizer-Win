@@ -7,7 +7,9 @@ import secrets
 import threading
 import warnings
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 from PySide6 import QtCore
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -18,7 +20,7 @@ from ...application.dtos.ai_takeoff_dtos import (
     AI_TAKEOFF_COMMAND_ARGUMENTS,
     AI_TAKEOFF_COMMANDS,
     AI_TAKEOFF_DIR_NAME,
-    AI_TAKEOFF_SESSION_TOKEN_FILE_NAME,
+    AI_TAKEOFF_SESSION_CREDENTIAL_FILE_NAME,
     APP_DATA_DIR_NAME,
     COMMAND_GET_QUANTITIES,
     COMMAND_LIST_ASSUMPTIONS,
@@ -44,11 +46,12 @@ from ..texts import (
     AI_TAKEOFF_BRIDGE_MESSAGE_NO_COMPLETE_REQUEST_WAS_RECEIVED_IN,
     AI_TAKEOFF_BRIDGE_MESSAGE_OST_VISUALIZER_IS_BUSY_WITH_OTHER,
     AI_TAKEOFF_BRIDGE_MESSAGE_REQUEST_TOO_LARGE,
-    AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_TOKEN_REJECTED,
+    AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_CREDENTIAL_REJECTED,
     AI_TAKEOFF_BRIDGE_MESSAGE_THE_COMMAND_FAILED,
     AI_TAKEOFF_BRIDGE_MESSAGE_THIS_COMMAND_IS_NOT_AVAILABLE,
     AI_TAKEOFF_BRIDGE_MESSAGE_UNKNOWN_OR_MALFORMED_ARGUMENTS,
 )
+from ..utils.keyword_options import reject_unknown_options
 from .ai_takeoff_crop_renderer import render_crop_png
 from .ai_takeoff_write_commands import DeferredReply
 
@@ -65,8 +68,34 @@ def ai_takeoff_session_token_path() -> Path:
         Path.home()
         / APP_DATA_DIR_NAME
         / AI_TAKEOFF_DIR_NAME
-        / AI_TAKEOFF_SESSION_TOKEN_FILE_NAME
+        / AI_TAKEOFF_SESSION_CREDENTIAL_FILE_NAME
     )
+
+
+def _new_session_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def _ignore_audit(_tool: str, _arguments: dict, _outcome: str) -> None:
+    return None
+
+
+class TakeoffCommandBridgeOptions(TypedDict, total=False):
+    server_name: str
+    token_factory: Callable[[], str]
+    parent: QtCore.QObject | None
+    max_workers: int
+    max_connections: int
+    idle_timeout_ms: int
+    write_commands: object
+    audit: Callable[[str, dict, str], None]
+
+
+@dataclass(frozen=True)
+class _ValidatedRequest:
+    command: str
+    handler: Callable[[dict], object]
+    arguments: dict
 
 
 class TakeoffCommandBridge(QtCore.QObject):
@@ -79,31 +108,31 @@ class TakeoffCommandBridge(QtCore.QObject):
         pdf_source,
         access_allowed: Callable[[], bool],
         token_path: Path,
-        server_name: str = AI_TAKEOFF_BRIDGE_SERVER_NAME,
-        token_factory: Callable[[], str] = lambda: secrets.token_urlsafe(32),
-        parent: QtCore.QObject | None = None,
-        max_workers: int = MAX_CONCURRENT_WORKERS,
-        max_connections: int = MAX_OPEN_CONNECTIONS,
-        idle_timeout_ms: int = IDLE_REQUEST_TIMEOUT_MS,
-        write_commands=None,
-        audit: Callable[[str, dict, str], None] = lambda _tool, _arguments, _outcome: (
-            None
-        ),
+        **options: Unpack[TakeoffCommandBridgeOptions],
     ):
-        super().__init__(parent)
+        reject_unknown_options(
+            "TakeoffCommandBridge.__init__", options, TakeoffCommandBridgeOptions
+        )
+        super().__init__(options.get("parent"))
         self._read_service = read_service
         self._pdf_source = pdf_source
         self._access_allowed = access_allowed
         self._token_path = Path(token_path)
-        self._server_name = server_name
-        self._token_factory = token_factory
+        self._server_name = options.get("server_name", AI_TAKEOFF_BRIDGE_SERVER_NAME)
+        self._token_factory = options.get("token_factory", _new_session_token)
         self._token: str | None = None
         self._buffers: dict = {}
         self._open_sockets: set = set()
         self._active_workers = 0
-        self._max_workers = max(1, int(max_workers))
-        self._max_connections = max(1, int(max_connections))
-        self._idle_timeout_ms = max(1, int(idle_timeout_ms))
+        self._max_workers = max(
+            1, int(options.get("max_workers", MAX_CONCURRENT_WORKERS))
+        )
+        self._max_connections = max(
+            1, int(options.get("max_connections", MAX_OPEN_CONNECTIONS))
+        )
+        self._idle_timeout_ms = max(
+            1, int(options.get("idle_timeout_ms", IDLE_REQUEST_TIMEOUT_MS))
+        )
         self._server: QLocalServer | None = QLocalServer(self)
         self._server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
         self._server.newConnection.connect(self._on_new_connection)
@@ -117,9 +146,10 @@ class TakeoffCommandBridge(QtCore.QObject):
             COMMAND_LIST_LEVELS: self._list_levels,
             COMMAND_LIST_ASSUMPTIONS: self._list_assumptions,
         }
+        write_commands = options.get("write_commands")
         if write_commands is not None:
             self._commands.update(write_commands.handlers())
-        self._audit = audit
+        self._audit = options.get("audit", _ignore_audit)
 
     @property
     def commands(self) -> tuple:
@@ -310,24 +340,23 @@ class TakeoffCommandBridge(QtCore.QObject):
         self._handle(socket, line)
 
     def _handle(self, socket: QLocalSocket, line: bytes) -> None:
+        request = self._validate_request(line)
+        if not isinstance(request, _ValidatedRequest):
+            self._respond(socket, request)
+            return
+        self._dispatch(socket, request)
+
+    def _validate_request(self, line: bytes) -> _ValidatedRequest | dict:
         try:
             request = json.loads(line.decode("utf-8"))
         except (UnicodeError, ValueError, RecursionError):
-            self._respond(
-                socket,
-                error_result(
-                    ERROR_INVALID_ARGUMENT, AI_TAKEOFF_BRIDGE_MESSAGE_MALFORMED_REQUEST
-                ),
+            return error_result(
+                ERROR_INVALID_ARGUMENT, AI_TAKEOFF_BRIDGE_MESSAGE_MALFORMED_REQUEST
             )
-            return
         if not isinstance(request, dict):
-            self._respond(
-                socket,
-                error_result(
-                    ERROR_INVALID_ARGUMENT, AI_TAKEOFF_BRIDGE_MESSAGE_MALFORMED_REQUEST
-                ),
+            return error_result(
+                ERROR_INVALID_ARGUMENT, AI_TAKEOFF_BRIDGE_MESSAGE_MALFORMED_REQUEST
             )
-            return
         token = request.get("token")
         if (
             self._token is None
@@ -337,24 +366,17 @@ class TakeoffCommandBridge(QtCore.QObject):
                 self._token.encode("utf-8", "surrogatepass"),
             )
         ):
-            self._respond(
-                socket,
-                error_result(
-                    ERROR_UNAUTHORIZED, AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_TOKEN_REJECTED
-                ),
+            return error_result(
+                ERROR_UNAUTHORIZED,
+                AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_CREDENTIAL_REJECTED,
             )
-            return
         command = request.get("command")
         handler = self._commands.get(command) if isinstance(command, str) else None
         if handler is None:
-            self._respond(
-                socket,
-                error_result(
-                    ERROR_UNKNOWN_COMMAND,
-                    AI_TAKEOFF_BRIDGE_MESSAGE_THIS_COMMAND_IS_NOT_AVAILABLE,
-                ),
+            return error_result(
+                ERROR_UNKNOWN_COMMAND,
+                AI_TAKEOFF_BRIDGE_MESSAGE_THIS_COMMAND_IS_NOT_AVAILABLE,
             )
-            return
         arguments = request.get("arguments")
         if arguments is None:
             arguments = {}
@@ -362,25 +384,22 @@ class TakeoffCommandBridge(QtCore.QObject):
             not isinstance(arguments, dict)
             or not set(arguments) <= AI_TAKEOFF_COMMAND_ARGUMENTS[command]
         ):
-            self._respond(
-                socket,
-                error_result(
-                    ERROR_INVALID_ARGUMENT,
-                    AI_TAKEOFF_BRIDGE_MESSAGE_UNKNOWN_OR_MALFORMED_ARGUMENTS,
-                ),
+            return error_result(
+                ERROR_INVALID_ARGUMENT,
+                AI_TAKEOFF_BRIDGE_MESSAGE_UNKNOWN_OR_MALFORMED_ARGUMENTS,
             )
-            return
         if not self._access_allowed():
-            self._respond(
-                socket,
-                error_result(
-                    ERROR_FEATURE_DENIED,
-                    AI_TAKEOFF_BRIDGE_MESSAGE_AI_TAKEOFF_IS_NOT_ENABLED_OR,
-                ),
+            return error_result(
+                ERROR_FEATURE_DENIED,
+                AI_TAKEOFF_BRIDGE_MESSAGE_AI_TAKEOFF_IS_NOT_ENABLED_OR,
             )
-            return
+        return _ValidatedRequest(command, handler, arguments)
+
+    def _dispatch(self, socket: QLocalSocket, request: _ValidatedRequest) -> None:
+        command = request.command
+        arguments = request.arguments
         try:
-            worker_job = handler(arguments)
+            worker_job = request.handler(arguments)
         except AiTakeoffRequestError as exc:
             self._reply(socket, command, arguments, error_result(exc.code, exc.message))
             return

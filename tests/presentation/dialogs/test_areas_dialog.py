@@ -5,7 +5,10 @@ from unittest.mock import Mock, patch
 from PySide6 import QtWidgets
 
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.presentation.dialogs.areas_dialog import BidAreasDialog
+from ost_visualizer.presentation.dialogs.areas_dialog import (
+    BidAreasDialog,
+    BidAreasSaveCallbacks,
+)
 from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -64,7 +67,7 @@ class AreasDialogRepeatedSaveTests(unittest.TestCase):
             Mock(),
             make_workspace_state_model(),
             bid_areas=[],
-            save_fn=save,
+            save_callbacks=BidAreasSaveCallbacks(save_fn=save),
             bid_ref=BidRef("test.mdb", "7"),
         )
         try:
@@ -148,7 +151,9 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[self._area()],
-            save_fn=lambda changes: save_calls.append(changes) or {},
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda changes: save_calls.append(changes) or {}
+            ),
         )
         try:
             item = dialog.tree.topLevelItem(0)
@@ -392,8 +397,9 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[],
-            save_fn=lambda _changes: {},
-            on_saved_fn=lambda: saved.append("saved"),
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda _changes: {}, on_saved_fn=lambda: saved.append("saved")
+            ),
         )
         try:
             dialog._on_new()
@@ -417,8 +423,12 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[],
-            save_fn=lambda changes: save_calls.append(changes) or {"new_0": "area-2"},
-            on_saved_fn=lambda: saved.append("saved"),
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda changes: (
+                    save_calls.append(changes) or {"new_0": "area-2"}
+                ),
+                on_saved_fn=lambda: saved.append("saved"),
+            ),
         )
         try:
             dialog._on_new()
@@ -443,12 +453,14 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[],
-            save_fn=lambda _changes: WriteReloadResult(
-                {"new_0": "area-2"},
-                write_success=True,
-                reload_success=False,
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda _changes: WriteReloadResult(
+                    {"new_0": "area-2"},
+                    write_success=True,
+                    reload_success=False,
+                ),
+                on_saved_fn=lambda: saved.append("saved"),
             ),
-            on_saved_fn=lambda: saved.append("saved"),
         )
         try:
             dialog._on_new()
@@ -471,7 +483,11 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[self._area()],
-            save_fn=lambda changes: save_calls.append(changes) or {"new_0": "area-2"},
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda changes: (
+                    save_calls.append(changes) or {"new_0": "area-2"}
+                )
+            ),
         )
         try:
             dialog._on_new()
@@ -501,7 +517,9 @@ class AreaDialogEditingTests(unittest.TestCase):
                 BidArea("area-2", "bid-1", "", "Area 2", 2),
                 BidArea("area-3", "bid-1", "", "Area 3", 3),
             ],
-            save_fn=lambda changes: save_calls.append(changes) or {},
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda changes: save_calls.append(changes) or {}
+            ),
         )
         try:
             dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
@@ -527,7 +545,11 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[self._area()],
-            save_fn=lambda changes: save_calls.append(changes) or {"new_0": "area-2"},
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda changes: (
+                    save_calls.append(changes) or {"new_0": "area-2"}
+                )
+            ),
         )
         try:
             dialog._on_new()
@@ -570,7 +592,9 @@ class AreaDialogEditingTests(unittest.TestCase):
                     sequence=2,
                 ),
             ],
-            save_fn=lambda changes: save_calls.append(changes) or {},
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda changes: save_calls.append(changes) or {}
+            ),
         )
         try:
             item = dialog.tree.topLevelItem(1)
@@ -602,7 +626,9 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[self._area()],
-            save_fn=lambda changes: save_calls.append(changes) or {},
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda changes: save_calls.append(changes) or {}
+            ),
         )
         try:
             item = dialog.tree.topLevelItem(0)
@@ -629,7 +655,9 @@ class AreaDialogEditingTests(unittest.TestCase):
                 self._area(),
                 BidArea("area-2", "bid-1", "", "Area 2", 2),
             ],
-            save_fn=lambda changes: save_calls.append(changes) or {},
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda changes: save_calls.append(changes) or {}
+            ),
             used_uids_fn=lambda: {"area-2"},
         )
         try:
@@ -680,7 +708,7 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[self._area()],
-            save_fn=save_fn,
+            save_callbacks=BidAreasSaveCallbacks(save_fn=save_fn),
         )
         try:
             item = dialog.tree.topLevelItem(0)
@@ -707,7 +735,9 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[self._area()],
-            save_fn=lambda changes: save_calls.append(changes) or {},
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda changes: save_calls.append(changes) or {}
+            ),
         )
         try:
             item = dialog.tree.topLevelItem(0)
@@ -739,7 +769,7 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[self._area()],
-            save_fn=save_fn,
+            save_callbacks=BidAreasSaveCallbacks(save_fn=save_fn),
         )
         try:
             item = dialog.tree.topLevelItem(0)
@@ -768,7 +798,11 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[],
-            save_fn=lambda changes: save_calls.append(changes) or {"new_0": "area-2"},
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda changes: (
+                    save_calls.append(changes) or {"new_0": "area-2"}
+                )
+            ),
         )
         try:
             dialog._on_new()
@@ -799,9 +833,11 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[],
-            save_fn=call_save_fn,
-            save_async_fn=lambda changes, _completed: (
-                async_calls.append(changes) or False
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=call_save_fn,
+                save_async_fn=lambda changes, _completed: (
+                    async_calls.append(changes) or False
+                ),
             ),
         )
         try:
@@ -870,8 +906,10 @@ class AreaDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=[],
-            save_async_fn=lambda changes, completed: session.submit_mutation(
-                rejected_immediately, completed
+            save_callbacks=BidAreasSaveCallbacks(
+                save_async_fn=lambda changes, completed: session.submit_mutation(
+                    rejected_immediately, completed
+                )
             ),
         )
         session.bind_dialog(dialog)
@@ -910,9 +948,17 @@ class BidAreasDialogMultiSelectDeleteTests(unittest.TestCase):
         ]
         save_calls = []
         options.setdefault("save_fn", lambda changes: save_calls.append(changes) or {})
+        save_callbacks = BidAreasSaveCallbacks(
+            **{
+                name: options.pop(name)
+                for name in ("save_fn", "save_async_fn", "on_saved_fn")
+                if name in options
+            }
+        )
         dialog = _master_data_support_MasterBidAreasDialog(
             _master_data_support_FakeIconProvider(),
             bid_areas=areas,
+            save_callbacks=save_callbacks,
             used_uids_fn=lambda: set(used),
             **options,
         )

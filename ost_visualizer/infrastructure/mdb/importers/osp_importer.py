@@ -21,6 +21,7 @@ from ....shared.texts import (
     OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED,
 )
 from ...app_paths import get_default_working_dir
+from ..xml_documents import parse_xml_file
 from .ost_importer import OstImporter
 
 _DIRECT_IMAGE_MEMBER_DEPTH = 2
@@ -44,6 +45,62 @@ _WINDOWS_DEVICE_NAMES = frozenset(
 
 class _OspFormatError(ValueError):
     """Raised when an OSP archive violates the supported package format."""
+
+
+def _image_staging_content_address_collision(dest_path_name) -> _OspFormatError:
+    return _OspFormatError(
+        f"image staging content-address collision for {dest_path_name!r}"
+    )
+
+
+def _unsafe_cab_member_path(member_name) -> _OspFormatError:
+    return _OspFormatError(f"unsafe CAB member path: {member_name!r}")
+
+
+def _archive_must_contain_exactly_one_top(len_ost_members) -> _OspFormatError:
+    return _OspFormatError(
+        "archive must contain exactly one top-level .ost file; found "
+        f"{len_ost_members}",
+    )
+
+
+def _image_staging_name_is_a_reserved(member_name) -> _OspFormatError:
+    return _OspFormatError(
+        f"image staging name is a reserved device name: {member_name!r}"
+    )
+
+
+def _duplicate_or_conflicting_cab_member(member_name) -> _OspFormatError:
+    return _OspFormatError(f"duplicate or conflicting CAB member: {member_name!r}")
+
+
+def _unsupported_member_under(image_member_root, member_name) -> _OspFormatError:
+    return _OspFormatError(
+        f"unsupported member under {image_member_root}: {member_name!r}"
+    )
+
+
+def _osp_archive_could_not_be_extracted() -> _OspFormatError:
+    return _OspFormatError("the OSP archive could not be extracted")
+
+
+def _embedded_ost_member_was_not_extracted(ost_member_name) -> _OspFormatError:
+    return _OspFormatError(f"embedded OST member was not extracted: {ost_member_name}")
+
+
+def _image_member_was_not_extracted(member_name) -> _OspFormatError:
+    return _OspFormatError(f"image member was not extracted: {member_name}")
+
+
+def _image_staging_destination_collision_between(
+    member_name, conflicting_member
+) -> _OspFormatError:
+    return _OspFormatError(
+        "image staging destination collision between "
+        f"{member_name!r}"
+        " and "
+        f"{conflicting_member!r}",
+    )
 
 
 @dataclass(frozen=True)
@@ -144,7 +201,7 @@ def _cab_member_destination(root: Path, member_name: str) -> Path:
         any(_ends_in_dot_or_space(part) for part in _windows_path_parts(member_name))
         or root.resolve() not in destination.resolve().parents
     ):
-        raise _OspFormatError(f"unsafe CAB member path: {member_name!r}")
+        raise _unsafe_cab_member_path(member_name)
     return destination
 
 
@@ -173,14 +230,12 @@ def _inspect_package(member_names: Iterable[str]) -> _OspPackage:
     image_members_by_path: dict[str, str] = {}
     for raw_name in member_names:
         if not _is_safe_cab_member_name(raw_name):
-            raise _OspFormatError(f"unsafe CAB member path: {raw_name!r}")
+            raise _unsafe_cab_member_path(raw_name)
         parts = _windows_path_parts(raw_name)
         member_name = "\\".join(parts)
         member_key = member_name.casefold()
         if member_key in seen_names:
-            raise _OspFormatError(
-                f"duplicate or conflicting CAB member: {member_name!r}"
-            )
+            raise _duplicate_or_conflicting_cab_member(member_name)
         seen_names.add(member_key)
         normalized_names.append(member_name)
         if len(parts) == 1 and PureWindowsPath(member_name).suffix.lower() == ".ost":
@@ -190,15 +245,10 @@ def _inspect_package(member_names: Iterable[str]) -> _OspPackage:
         if len(parts) < _DIRECT_IMAGE_MEMBER_DEPTH or not _is_supported_image_path(
             member_name
         ):
-            raise _OspFormatError(
-                f"unsupported member under {_IMAGE_MEMBER_ROOT}: {member_name!r}"
-            )
+            raise _unsupported_member_under(_IMAGE_MEMBER_ROOT, member_name)
         image_members_by_path[member_key] = member_name
     if len(ost_members) != 1:
-        raise _OspFormatError(
-            "archive must contain exactly one top-level .ost file; "
-            f"found {len(ost_members)}"
-        )
+        raise _archive_must_contain_exactly_one_top(len(ost_members))
     return _OspPackage(
         member_names=tuple(normalized_names),
         ost_member_name=ost_members[0],
@@ -280,12 +330,10 @@ class OspImporter:
             if not ost_cab.extract_cab(
                 osp_file_path, _cab_extract_output_dir(tmp_path)
             ):
-                raise _OspFormatError("the OSP archive could not be extracted")
+                raise _osp_archive_could_not_be_extracted()
             ost_path = _cab_member_path(tmp_path, package.ost_member_name)
             if not ost_path.is_file():
-                raise _OspFormatError(
-                    f"embedded OST member was not extracted: {package.ost_member_name}"
-                )
+                raise _embedded_ost_member_was_not_extracted(package.ost_member_name)
             bid_name = ost_path.stem
             dest_dir = get_default_working_dir() / bid_name
             self._extract_images(
@@ -305,7 +353,7 @@ class OspImporter:
         dest_dir: Path,
         image_members_by_path: dict[str, str],
     ) -> None:
-        tree = ET.parse(str(ost_path))
+        tree = parse_xml_file(str(ost_path))
         image_refs = self._collect_image_references(
             tree.getroot(), image_members_by_path
         )
@@ -352,9 +400,7 @@ class OspImporter:
         for image_ref in image_refs:
             source_path = _cab_member_path(tmp_path, image_ref.member_name)
             if not source_path.is_file():
-                raise _OspFormatError(
-                    f"image member was not extracted: {image_ref.member_name}"
-                )
+                raise _image_member_was_not_extracted(image_ref.member_name)
         copied_paths: dict[str, str] = {}
         destinations_by_member: dict[str, str] = {}
         members_by_destination: dict[str, str] = {}
@@ -370,9 +416,8 @@ class OspImporter:
                 destination_key = str(dest_path).casefold()
                 conflicting_member = members_by_destination.get(destination_key)
                 if conflicting_member is not None and conflicting_member != member_key:
-                    raise _OspFormatError(
-                        "image staging destination collision between "
-                        f"{image_ref.member_name!r} and {conflicting_member!r}"
+                    raise _image_staging_destination_collision_between(
+                        image_ref.member_name, conflicting_member
                     )
                 dest_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(str(source_path), str(dest_path))
@@ -436,9 +481,7 @@ def _resolve_image_member(
 def _image_destination_relative_path(member_name: str) -> Path:
     member_parts = _windows_path_parts(member_name)
     if any(_is_windows_device_name(part) for part in member_parts):
-        raise _OspFormatError(
-            f"image staging name is a reserved device name: {member_name!r}"
-        )
+        raise _image_staging_name_is_a_reserved(member_name)
     filename = member_parts[-1]
     if len(member_parts) == _DIRECT_IMAGE_MEMBER_DEPTH:
         return Path(filename)
@@ -458,9 +501,7 @@ def _non_conflicting_image_destination(source_path: Path, dest_path: Path) -> Pa
         )
         if not candidate.exists() or _files_have_same_content(source_path, candidate):
             return candidate
-    raise _OspFormatError(
-        f"image staging content-address collision for {dest_path.name!r}"
-    )
+    raise _image_staging_content_address_collision(dest_path.name)
 
 
 def _files_have_same_content(first: Path, second: Path) -> bool:

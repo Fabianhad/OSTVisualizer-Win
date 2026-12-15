@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ....domain.services.notes_tags import FEET_PER_METRE
+from ...errors import tower_crane_layout_mirrors_or_flattens
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -217,5 +218,5 @@ def build_tower_crane_layout(spec: TowerCraneSpec, kit: Mapping) -> TowerCraneLa
         )
     for part, matrix in items:
         if _determinant(matrix) <= 0.0:
-            raise ValueError(f"tower crane layout mirrors or flattens {part}")
+            raise tower_crane_layout_mirrors_or_flattens(part)
     return TowerCraneLayout(tuple(items), _bounds(items, kit["parts"]))

@@ -16,6 +16,10 @@ from tests.helpers.sql.database_foundation_support import (
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _callback_failed() -> RuntimeError:
+    return RuntimeError("callback failed")
+
+
 class QtVoidCallbackLifecycleTests(unittest.TestCase):
     def test_shared_void_callback_cleanup_releases_callback(self):
         calls = []
@@ -82,7 +86,7 @@ class QtCallbackBridgeSqlDialogTests(unittest.TestCase):
         bridge.request_callback(lambda ok, msg: results.append((ok, msg)), False, "bad")
 
         def failing(_ok, _message):
-            raise RuntimeError("callback failed")
+            raise _callback_failed()
 
         with self.assertLogs(
             "ost_visualizer.presentation.utils.qt_callback_bridge"

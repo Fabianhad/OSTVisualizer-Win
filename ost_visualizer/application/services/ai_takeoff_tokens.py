@@ -3,9 +3,9 @@ import json
 from collections.abc import Iterable
 from dataclasses import asdict
 
-TOKEN_CLOSED = "closed"
-TOKEN_MISSING = "missing"
-TOKEN_UNKNOWN = "unknown"
+DIGEST_CLOSED = "closed"
+DIGEST_MISSING = "missing"
+DIGEST_UNKNOWN = "unknown"
 _PAGE_FIELDS = (
     "scale_factor1",
     "scale_factor2",
@@ -36,41 +36,55 @@ class ProjectDataTokenReader:
             or str(bid_ref.file_path) != str(database_id)
             or str(bid_ref.bid_uid) != str(bid_uid)
         ):
-            return dict.fromkeys(resources, TOKEN_CLOSED)
+            return dict.fromkeys(resources, DIGEST_CLOSED)
         return {resource: self._token(resource) for resource in resources}
 
     def _token(self, resource: str) -> str:
         kind, _separator, uid = resource.partition(":")
-        if kind == "page":
-            page = self._project_data.get_page(uid)
-            if page is None:
-                return TOKEN_MISSING
-            values = asdict(page)
-            return _digest({name: values.get(name) for name in _PAGE_FIELDS})
-        if kind == "page_takeoffs":
-            takeoffs = self._project_data.get_page_takeoffs(uid)
-            return _digest(
-                sorted(
-                    (str(item.uid), str(item.condition_uid), list(item.position))
-                    for item in takeoffs
-                )
+        token_for = {
+            "page": self._page_token,
+            "page_takeoffs": self._page_takeoffs_token,
+            "takeoff": self._takeoff_token,
+            "condition_takeoffs": self._condition_takeoffs_token,
+            "condition": self._condition_token,
+        }.get(kind)
+        if token_for is None:
+            return DIGEST_UNKNOWN
+        return token_for(uid)
+
+    def _page_token(self, uid: str) -> str:
+        page = self._project_data.get_page(uid)
+        if page is None:
+            return DIGEST_MISSING
+        values = asdict(page)
+        return _digest({name: values.get(name) for name in _PAGE_FIELDS})
+
+    def _page_takeoffs_token(self, uid: str) -> str:
+        takeoffs = self._project_data.get_page_takeoffs(uid)
+        return _digest(
+            sorted(
+                (str(item.uid), str(item.condition_uid), list(item.position))
+                for item in takeoffs
             )
-        if kind == "takeoff":
-            for takeoff in self._project_data.get_all_takeoffs():
-                if str(takeoff.uid) == uid:
-                    return _digest(asdict(takeoff))
-            return TOKEN_MISSING
-        if kind == "condition_takeoffs":
-            return _digest(
-                sorted(
-                    str(takeoff.uid)
-                    for takeoff in self._project_data.get_all_takeoffs()
-                    if str(takeoff.condition_uid) == uid
-                )
+        )
+
+    def _takeoff_token(self, uid: str) -> str:
+        for takeoff in self._project_data.get_all_takeoffs():
+            if str(takeoff.uid) == uid:
+                return _digest(asdict(takeoff))
+        return DIGEST_MISSING
+
+    def _condition_takeoffs_token(self, uid: str) -> str:
+        return _digest(
+            sorted(
+                str(takeoff.uid)
+                for takeoff in self._project_data.get_all_takeoffs()
+                if str(takeoff.condition_uid) == uid
             )
-        if kind == "condition":
-            condition = self._project_data.get_bid_conditions().get(uid)
-            if condition is None:
-                return TOKEN_MISSING
-            return _digest(asdict(condition))
-        return TOKEN_UNKNOWN
+        )
+
+    def _condition_token(self, uid: str) -> str:
+        condition = self._project_data.get_bid_conditions().get(uid)
+        if condition is None:
+            return DIGEST_MISSING
+        return _digest(asdict(condition))

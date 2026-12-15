@@ -20,13 +20,37 @@ from tests.sql_server.python.ostv_sql_admin.environment_support import (
     windows_safe_replace,
 )
 
+_FIXTURE_ADMIN_PW = "admin-pw"
+_FIXTURE_ADMIN_TEST_CREDENTIAL = "admin-test-password"
+_FIXTURE_BOOTSTRAP_PW_1 = "Bootstrap-Pw-1"
+_FIXTURE_CLIENT_PW = "client-pw"
+_FIXTURE_CLIENT_TEST_CREDENTIAL = "client-test-password"
+_FIXTURE_DIFFERENT_PW_2 = "Different-Pw-2"
+_FIXTURE_GENERATED_BY_SETUP = "<GENERATED_BY_SETUP>"
+
 _FAILING_WRITE = 2
 
 
 KEY_A = "A" * 43 + "="
 KEY_B = "B" * 43 + "="
 KEY_C = "C" * 43 + "="
-PASSWORD = "unique-bootstrap-secret"
+BOOTSTRAP_CREDENTIAL = "unique-bootstrap-secret"
+
+
+def _write_failed(len_writes) -> OSError:
+    return OSError(f"write {len_writes} failed")
+
+
+def _second_write_failed() -> OSError:
+    return OSError("second write failed")
+
+
+def _second_endpoint_write_failed() -> OSError:
+    return OSError("second endpoint write failed")
+
+
+def _restricting_the_record_failed() -> OSError:
+    return OSError("restricting the record failed")
 
 
 def _values(state_root: Path, **overrides: str) -> dict[str, str]:
@@ -71,7 +95,7 @@ class SqlAdminHostStateTests(unittest.TestCase):
                     port=11433,
                     database="OSTVisualizer",
                     username="OSTV_PROVISIONER",
-                    password="admin-test-password",
+                    password=_FIXTURE_ADMIN_TEST_CREDENTIAL,
                     encrypt=True,
                     trust_server_certificate=False,
                     ownership_marker="marker",
@@ -81,7 +105,7 @@ class SqlAdminHostStateTests(unittest.TestCase):
                     port=11433,
                     database="OSTVisualizer",
                     username="OSTV_CLIENT",
-                    password="client-test-password",
+                    password=_FIXTURE_CLIENT_TEST_CREDENTIAL,
                     encrypt=True,
                     trust_server_certificate=False,
                     ownership_marker="marker",
@@ -105,7 +129,7 @@ class SqlAdminHostStateTests(unittest.TestCase):
                     nonlocal writes
                     writes += 1
                     if writes == _FAILING_WRITE:
-                        raise OSError("second endpoint write failed")
+                        raise _second_endpoint_write_failed()
                     common.write_secret(path, secret)
 
                 with (
@@ -157,7 +181,7 @@ class SqlAdminHostStateTests(unittest.TestCase):
                 nonlocal calls
                 calls += 1
                 if calls == _FAILING_WRITE:
-                    raise OSError("second write failed")
+                    raise _second_write_failed()
                 original_write(path, content)
 
             with (
@@ -235,9 +259,13 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
             host_state.verify_public_dns()
 
     def reset_fixture(self):
-        secret = _secret(database="master", username="sa", password=PASSWORD)
+        secret = _secret(
+            database="master", username="sa", password=BOOTSTRAP_CREDENTIAL
+        )
         admin_secret = _secret(
-            username="OSTV_PROVISIONER", password=PASSWORD, database="OSTVisualizer"
+            username="OSTV_PROVISIONER",
+            password=BOOTSTRAP_CREDENTIAL,
+            database="OSTVisualizer",
         )
         values = {"OSTV_CONTAINER_NAME": "owned", "OSTV_DEPLOYMENT_ID": "deployment"}
         labels = (
@@ -247,7 +275,7 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
         return secret, admin_secret, values, labels
 
     def test_sa_reset_does_not_print_or_put_password_in_arguments(self):
-        password = PASSWORD
+        password = BOOTSTRAP_CREDENTIAL
         secret, admin_secret, values, labels = self.reset_fixture()
         output = io.StringIO()
         with (
@@ -317,10 +345,10 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
         bootstrap_cases = {
             "wrong user": _secret(
-                database="master", username="admin", password=PASSWORD
+                database="master", username="admin", password=BOOTSTRAP_CREDENTIAL
             ),
             "wrong database": _secret(
-                database="Other", username="sa", password=PASSWORD
+                database="Other", username="sa", password=BOOTSTRAP_CREDENTIAL
             ),
         }
         for label, bad in bootstrap_cases.items():
@@ -340,7 +368,9 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
                     host_state.reset_sa_password()
                 self.assertEqual(run.call_count, 1)
         other_marker = _secret(
-            database="OSTVisualizer", ownership_marker="different", password=PASSWORD
+            database="OSTVisualizer",
+            ownership_marker="different",
+            password=BOOTSTRAP_CREDENTIAL,
         )
         with (
             patch.object(host_state, "load_environment", return_value=values),
@@ -394,7 +424,9 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
         )
         with patch.object(host_state.subprocess, "run", return_value=completed) as run:
             output = host_state._run_command(
-                ("docker", "ps"), environment={"A": "1"}, secrets=(PASSWORD,)
+                ("docker", "ps"),
+                environment={"A": "1"},
+                secrets=(BOOTSTRAP_CREDENTIAL,),
             )
         self.assertEqual(output, "ok")
         self.assertEqual(run.call_args.args[0], ("docker", "ps"))
@@ -403,16 +435,16 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
         self.assertIs(run.call_args.kwargs["text"], True)
         self.assertIs(run.call_args.kwargs["capture_output"], True)
         failed = subprocess.CompletedProcess(
-            ("docker",), 1, stdout="", stderr=f"denied for {PASSWORD}\n"
+            ("docker",), 1, stdout="", stderr=f"denied for {BOOTSTRAP_CREDENTIAL}\n"
         )
         with (
             patch.object(host_state.subprocess, "run", return_value=failed),
             self.assertRaises(RuntimeError) as raised,
         ):
-            host_state._run_command(("docker", "ps"), secrets=(PASSWORD,))
+            host_state._run_command(("docker", "ps"), secrets=(BOOTSTRAP_CREDENTIAL,))
         self.assertIn("without changing the requested target", str(raised.exception))
         self.assertIn("denied for <redacted>", str(raised.exception))
-        self.assertNotIn(PASSWORD, str(raised.exception))
+        self.assertNotIn(BOOTSTRAP_CREDENTIAL, str(raised.exception))
 
     def test_peer_creation_refuses_bad_names_and_addresses_before_touching_files(self):
         values = self.environment_values()
@@ -724,7 +756,7 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
             calls.append(path.name)
             if len(calls) == _FAILING_WRITE:
                 path.write_text("partial client configuration", encoding="utf-8")
-                raise OSError("second write failed")
+                raise _second_write_failed()
             original_write(path, content)
 
         with (
@@ -768,10 +800,12 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
         admin = _secret(
             server="old.example.internal",
             username="OSTV_PROVISIONER",
-            password="admin-pw",
+            password=_FIXTURE_ADMIN_PW,
         )
         client = _secret(
-            server="old.example.internal", password="client-pw", **client_overrides
+            server="old.example.internal",
+            password=_FIXTURE_CLIENT_PW,
+            **client_overrides,
         )
         common.write_secret(directory / "admin.json", admin)
         common.write_secret(directory / "client.json", client)
@@ -804,7 +838,7 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
         def fail_second(path, secret):
             writes.append(path.name)
             if len(writes) == _FAILING_WRITE:
-                raise OSError("second endpoint write failed")
+                raise _second_endpoint_write_failed()
             common.write_secret(path, secret)
 
         with (
@@ -824,7 +858,7 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
             if len(writes) == 1:
                 common.write_secret(path, secret)
                 return
-            raise OSError(f"write {len(writes)} failed")
+            raise _write_failed(len(writes))
 
         with (
             patch.object(
@@ -859,7 +893,9 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
         self,
     ):
         directory = self.state_root / "secrets/container"
-        bootstrap = _secret(database="master", username="sa", password="Bootstrap-Pw-1")
+        bootstrap = _secret(
+            database="master", username="sa", password=_FIXTURE_BOOTSTRAP_PW_1
+        )
         common.write_secret(directory / "bootstrap.json", bootstrap)
         common.write_secret(
             directory / "admin.json", _secret(username="OSTV_PROVISIONER")
@@ -876,7 +912,7 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
         self.assertIn("OSTV_SA_PASSWORD=Bootstrap-Pw-1", lines)
         self.assertEqual(len(lines), 24)
         self.assertNotIn("Bootstrap-Pw-1", json.dumps(result))
-        self.values["OSTV_SA_PASSWORD"] = "Bootstrap-Pw-1"
+        self.values["OSTV_SA_PASSWORD"] = _FIXTURE_BOOTSTRAP_PW_1
         self.assertEqual(
             host_state.sync_bootstrap_password()["status"], "bootstrap-synchronized"
         )
@@ -890,20 +926,22 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
         common.write_secret(directory / "admin.json", admin)
         common.write_secret(
             directory / "bootstrap.json",
-            _secret(database="master", username="sa", password="Bootstrap-Pw-1"),
+            _secret(database="master", username="sa", password=_FIXTURE_BOOTSTRAP_PW_1),
         )
-        self.values["OSTV_SA_PASSWORD"] = "Different-Pw-2"
+        self.values["OSTV_SA_PASSWORD"] = _FIXTURE_DIFFERENT_PW_2
         with self.assertRaisesRegex(
             RuntimeError, "disagrees with the private configuration"
         ):
             host_state.sync_bootstrap_password()
         self.assertEqual(env_path.read_text(encoding="utf-8"), env_text)
-        self.values["OSTV_SA_PASSWORD"] = "<GENERATED_BY_SETUP>"
+        self.values["OSTV_SA_PASSWORD"] = _FIXTURE_GENERATED_BY_SETUP
         for username, database in (("admin", "master"), ("sa", "OSTVisualizer")):
             common.write_secret(
                 directory / "bootstrap.json",
                 _secret(
-                    database=database, username=username, password="Bootstrap-Pw-1"
+                    database=database,
+                    username=username,
+                    password=_FIXTURE_BOOTSTRAP_PW_1,
                 ),
             )
             with self.assertRaisesRegex(
@@ -915,7 +953,7 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
             _secret(
                 database="master",
                 username="sa",
-                password="Bootstrap-Pw-1",
+                password=_FIXTURE_BOOTSTRAP_PW_1,
                 ownership_marker="foreign",
             ),
         )
@@ -924,7 +962,7 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
         self.assertEqual(env_path.read_text(encoding="utf-8"), env_text)
         common.write_secret(
             directory / "bootstrap.json",
-            _secret(database="master", username="sa", password="Bootstrap-Pw-1"),
+            _secret(database="master", username="sa", password=_FIXTURE_BOOTSTRAP_PW_1),
         )
         env_path.write_text(
             env_text.replace("OSTV_SA_PASSWORD=<GENERATED_BY_SETUP>\n", ""),
@@ -946,7 +984,7 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
             calls.append(path.name)
             original_write(path, content)
             if len(calls) == 1:
-                raise OSError("restricting the record failed")
+                raise _restricting_the_record_failed()
 
         with (
             patch.object(

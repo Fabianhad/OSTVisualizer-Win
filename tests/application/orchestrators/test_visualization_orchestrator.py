@@ -6,6 +6,10 @@ from ost_visualizer.application.orchestrators.visualization_orchestrator import 
 )
 
 
+def _renderer_busy() -> RuntimeError:
+    return RuntimeError("renderer busy")
+
+
 class FakeCleanupObject:
     def __init__(self):
         self.cleanup_calls = 0
@@ -46,7 +50,7 @@ class VisualizationOrchestratorLifecycleTests(unittest.TestCase):
         def cleanup():
             calls.append("cleanup")
             if len(calls) == 1:
-                raise RuntimeError("renderer busy")
+                raise _renderer_busy()
 
         service = SimpleNamespace(cleanup=cleanup)
         orchestrator = VisualizationOrchestrator()

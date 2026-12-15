@@ -8,6 +8,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.infrastructure.mdb.importers import (
     osp_importer as osp_importer_module,
 )
+from ost_visualizer.infrastructure.mdb.xml_documents import (
+    parse_xml_file,
+)
 from ost_visualizer.infrastructure.pdf_metadata_provider import (
     NativePdfMetadataProvider,
 )
@@ -18,6 +21,10 @@ from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 CORPUS_ENV_VAR = "OSTV_PRESENTATION_CORPUS_DIR"
 DEFAULT_CORPUS_DIR = TESTS_ROOT / "presentation_corpus"
 CORPUS_SUFFIXES = {".ost", ".osp", ".pdf", ".mdb"}
+
+
+def _could_not_write(name) -> AssertionError:
+    return AssertionError(f"could not write {name}")
 
 
 def _corpus_root() -> Path:
@@ -43,7 +50,7 @@ def _file_problem(path: Path) -> str | None:
     suffix = path.suffix.lower()
     if suffix == ".ost":
         try:
-            ET.parse(path)
+            parse_xml_file(path)
         except ET.ParseError as exc:
             return f"not XML: {exc}"
         return None
@@ -88,7 +95,7 @@ def _write_osp(folder: Path, members: dict[str, bytes], name: str) -> Path:
     if not osp_importer_module.ost_cab.create_cab_with_names(
         sources, list(members), str(archive)
     ):
-        raise AssertionError(f"could not write {name}")
+        raise _could_not_write(name)
     for source in sources:
         Path(source).unlink()
     return archive

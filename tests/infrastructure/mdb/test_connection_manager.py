@@ -34,6 +34,42 @@ from ost_visualizer.shared.texts import (
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _not_a_driver_error_of_type(error_type):
+    return error_type("not a driver error")
+
+
+def _cannot_open_any_more_tables() -> pyodbc.OperationalError:
+    return pyodbc.OperationalError("Cannot open any more tables")
+
+
+def _validation_failed_after_statement() -> ValueError:
+    return ValueError("validation failed after statement")
+
+
+def _validation_failed() -> ValueError:
+    return ValueError("validation failed")
+
+
+def _parse_failed() -> ValueError:
+    return ValueError("parse failed")
+
+
+def _body_failed() -> ValueError:
+    return ValueError("body failed")
+
+
+def _not_a_driver_error() -> ValueError:
+    return ValueError("not a driver error")
+
+
+def _outer_failed() -> ValueError:
+    return ValueError("outer failed")
+
+
+def _close_failed() -> pyodbc.OperationalError:
+    return pyodbc.OperationalError("close failed")
+
+
 class _Abort(BaseException):
     # A BaseException that is neither KeyboardInterrupt nor SystemExit.
     pass
@@ -159,7 +195,7 @@ class _FakeConnection:
             self.max_active_cursors is not None
             and self.counts.active_cursors >= self.max_active_cursors
         ):
-            raise pyodbc.OperationalError("Cannot open any more tables")
+            raise _cannot_open_any_more_tables()
         return _FakeCursor(self)
 
     def commit(self) -> None:
@@ -356,7 +392,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
             writer._connection("rollback-error.mdb") as connection,
         ):
             connection.cursor().execute("INSERT_PENDING")
-            raise ValueError("validation failed after statement")
+            raise _validation_failed_after_statement()
         with writer._connection("rollback-error.mdb") as connection:
             self.assertIsNot(connection._conn, first_connection)
             visible = connection.cursor().execute("SELECT_VISIBLE_ROWS").fetchall()
@@ -375,7 +411,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
             writer._connection("rollback-reuse.mdb") as connection,
         ):
             connection.cursor().execute("INSERT_PENDING")
-            raise ValueError("validation failed")
+            raise _validation_failed()
         with writer._connection("rollback-reuse.mdb") as connection:
             visible = connection.cursor().execute("SELECT_VISIBLE_ROWS").fetchall()
             self.assertEqual(visible, [])
@@ -496,7 +532,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
             connection.cursor() as cursor,
         ):
             cursor.execute("SELECT").fetchall()
-            raise ValueError("parse failed")
+            raise _parse_failed()
         self.assert_cursors_released()
         self.assertEqual(self.connect.counts.active_connections, 1)
         manager.close()
@@ -790,7 +826,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         def fail_once():
             close_attempts.append(True)
             if len(close_attempts) == 1:
-                raise pyodbc.OperationalError("close failed")
+                raise _close_failed()
             original_close()
 
         connection.close = fail_once
@@ -1084,7 +1120,7 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
             writer._connection("rollback-hy000.mdb") as connection,
         ):
             connection.cursor().execute("INSERT_PENDING")
-            raise ValueError("validation failed after statement")
+            raise _validation_failed_after_statement()
         self.assertIs(raised.exception, failure)
         self.assertEqual(self.connect.counts.rollbacks, 1)
         with writer._connection("rollback-hy000.mdb") as connection:
@@ -1294,7 +1330,7 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                     writer._connection(path) as connection,
                 ):
                     connection.cursor().execute("INSERT_PENDING")
-                    raise ValueError("validation failed")
+                    raise _validation_failed()
                 self.assertIs(raised.exception, interrupt)
                 self.assertTrue(handle.closed)
                 self.assertEqual(self._committed_by_next_write(writer, path), 1)
@@ -1439,7 +1475,7 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
             manager.connection(path),
         ):
             writer_connection.rollback_error = failure
-            raise ValueError("body failed")
+            raise _body_failed()
         self.assertIs(raised.exception, failure)
         self.assertIsInstance(raised.exception.__context__, ValueError)
         self.assertTrue(writer_connection.closed)
@@ -1463,7 +1499,7 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                     with contextlib.suppress(pyodbc.Error):
                         connection.rollback()
                     self.assertTrue(connection.rollback_failed)
-                    raise error_type("not a driver error")
+                    raise _not_a_driver_error_of_type(error_type)
                 self.assertFalse(handle.closed)
                 manager.close()
         self.assert_all_resources_released()
@@ -1493,7 +1529,7 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
             manager.connection(path, autocommit=False),
         ):
             handle.unhealthy = True
-            raise ValueError("not a driver error")
+            raise _not_a_driver_error()
         self.assertFalse(handle.closed)
         manager.close()
         self.assert_all_resources_released()
@@ -2246,7 +2282,7 @@ class MdbConnectionManagerNestedLeaseEvictionTests(unittest.TestCase):
             with manager.connection("nested-error.mdb") as inner:
                 self._fail_inner_cursor_cleanup(inner)
             self.assertFalse(shared.closed)
-            raise ValueError("outer failed")
+            raise _outer_failed()
         self.assertTrue(shared.closed)
         self.assertEqual(len(closes), 1)
         self.assertEqual(manager._unhealthy_connection_ids, set())
@@ -3518,7 +3554,23 @@ class MdbConnectionManagerLockDisciplineTests(unittest.TestCase):
     def test_all_guarded_state_and_driver_calls_stay_under_the_documented_locks(self):
         manager = self._audited_manager()
         writer = MdbWriter(conn_manager=manager)
-        failure = pyodbc.OperationalError("HY000", "rollback refused")
+        self._exercise_audited_leases(manager, writer)
+        self._exercise_audited_evictions(manager, writer)
+        self._exercise_audited_cleanup_failures(manager)
+        self._exercise_audited_blocking_and_maintenance(manager)
+        self._exercise_audited_teardown(manager, writer)
+        manager.close()
+        self.assertEqual(manager.audit.violations, [])
+        # The audit really looked: every guarded structure was touched by the
+        # manager's own code, and the driver was called to connect and to close.
+        self.assertGreater(manager.audit.observed, 0)
+        expected = set(_AuditedManager._DICTS) | set(_AuditedManager._SETS)
+        expected.add("_write_blocked")
+        self.assertEqual(expected - manager.audit.structures, set())
+        self.assertEqual({"connect", "close"} - manager.audit.driver_calls, set())
+        self.assertEqual(self.connect.counts.active_connections, 0)
+
+    def _exercise_audited_leases(self, manager, writer) -> None:
         # Plain, nested, writer and borrowed-writer leases.
         with manager.connection("audit.mdb"):
             with manager.connection("audit.mdb"):
@@ -3532,6 +3584,9 @@ class MdbConnectionManagerLockDisciplineTests(unittest.TestCase):
             lease.cursor().execute("INSERT_PENDING")
         with manager.connection("audit.mdb"):
             pass
+
+    def _exercise_audited_evictions(self, manager, writer) -> None:
+        failure = pyodbc.OperationalError("HY000", "rollback refused")
         # Connection error, statement error and failed rollback evictions.
         with (
             self.assertRaises(pyodbc.OperationalError),
@@ -3550,6 +3605,8 @@ class MdbConnectionManagerLockDisciplineTests(unittest.TestCase):
             manager.connection("audit.mdb") as lease,
         ):
             lease._conn.rollback_error = failure
+
+    def _exercise_audited_cleanup_failures(self, manager) -> None:
         # Cursor-cleanup failure under a nested lease (deferred close), a
         # failed idle probe and a condemned nested lease.
         with manager.connection("audit.mdb"):
@@ -3565,6 +3622,8 @@ class MdbConnectionManagerLockDisciplineTests(unittest.TestCase):
             lease._conn.unhealthy = True
         with manager.connection("audit.mdb"):
             pass
+
+    def _exercise_audited_blocking_and_maintenance(self, manager) -> None:
         # Preferences, write blocking and maintenance.
         manager.use_committed_writer_for_reads("audit.mdb")
         manager.set_write_blocked(True)
@@ -3598,6 +3657,8 @@ class MdbConnectionManagerLockDisciplineTests(unittest.TestCase):
             manager.maintenance("audit.mdb"),
         ):
             pass
+
+    def _exercise_audited_teardown(self, manager, writer) -> None:
         # Pool teardown, including a close that fails and is retried.
         with writer._connection("audit.mdb"):
             pass
@@ -3618,16 +3679,6 @@ class MdbConnectionManagerLockDisciplineTests(unittest.TestCase):
             manager.connection("other.mdb"),
         ):
             pass
-        manager.close()
-        self.assertEqual(manager.audit.violations, [])
-        # The audit really looked: every guarded structure was touched by the
-        # manager's own code, and the driver was called to connect and to close.
-        self.assertGreater(manager.audit.observed, 0)
-        expected = set(_AuditedManager._DICTS) | set(_AuditedManager._SETS)
-        expected.add("_write_blocked")
-        self.assertEqual(expected - manager.audit.structures, set())
-        self.assertEqual({"connect", "close"} - manager.audit.driver_calls, set())
-        self.assertEqual(self.connect.counts.active_connections, 0)
 
 
 class MdbConnectionManagerCrossThreadWaitTests(unittest.TestCase):

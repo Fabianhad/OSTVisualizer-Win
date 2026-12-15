@@ -26,6 +26,10 @@ from tests.helpers import skips
 from tests.integration.cursor.cursor_trace_support import NativeCursor
 
 
+def _injected_initialization_failure() -> RuntimeError:
+    return RuntimeError("injected initialization failure")
+
+
 class HotlinkCursorLifecycleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -232,7 +236,7 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
         plan.activate_annotation_placement("hotlink")
 
         def fail_build(_dialog):
-            raise RuntimeError("injected initialization failure")
+            raise _injected_initialization_failure()
 
         with (
             patch.object(

@@ -33,6 +33,22 @@ from tests.helpers.sql.cleanup_support import (
 )
 
 
+def _sql_read_opened_an_access_connection() -> AssertionError:
+    return AssertionError("a SQL read opened an Access connection")
+
+
+def _sql_read_closed_access_handles() -> AssertionError:
+    return AssertionError("a SQL read closed Access handles")
+
+
+def _parse_failed() -> RuntimeError:
+    return RuntimeError("parse failed")
+
+
+def _read_failed() -> RuntimeError:
+    return RuntimeError("read failed")
+
+
 class ReaderRouterSqlCleanupTests(unittest.TestCase):
     def test_database_reader_router_preserves_access_schema_and_error_contract(self):
         reader = DatabaseProjectReader(
@@ -218,7 +234,7 @@ class ReaderRouterSqlCleanupTests(unittest.TestCase):
         self.assertIsNone(reader._active_backend.get())
 
         def failing_parse(_active_reader, _locator):
-            raise RuntimeError("parse failed")
+            raise _parse_failed()
 
         with (
             patch.object(
@@ -517,19 +533,19 @@ class ReaderRouterBackendDispatchTests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "read failed"),
             reader._connection(descriptor.database_id),
         ):
-            raise RuntimeError("read failed")
+            raise _read_failed()
         self.assertIsNone(reader._active_backend.get())
 
 
 class _ForbiddenAccessConnections:
     def connection(self, *_args, **_kwargs):
-        raise AssertionError("a SQL read opened an Access connection")
+        raise _sql_read_opened_an_access_connection()
 
     def close(self):
-        raise AssertionError("a SQL read closed Access handles")
+        raise _sql_read_closed_access_handles()
 
     def close_database(self, _locator):
-        raise AssertionError("a SQL read closed Access handles")
+        raise _sql_read_closed_access_handles()
 
 
 class ReaderRouterStrictSqlLeaseTests(unittest.TestCase):
@@ -600,7 +616,7 @@ class ReaderRouterStrictSqlLeaseTests(unittest.TestCase):
                     self.assertRaisesRegex(RuntimeError, "parse failed"),
                     reader._connection(descriptor.database_id),
                 ):
-                    raise RuntimeError("parse failed")
+                    raise _parse_failed()
                 self.assertIsNone(reader._active_backend.get())
                 raw = server.connections[0]
                 self.assertEqual((raw.commits, raw.rollbacks), (1, 1))

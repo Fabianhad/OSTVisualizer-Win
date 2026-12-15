@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
@@ -48,6 +48,23 @@ from .employee_detail_dialog import EmployeeDetailDialog
 _DIALOG_WINDOW_STATE_KEY = "employees"
 
 
+@dataclass(frozen=True)
+class EmployeesDialogSources:
+    save_fn: object = None
+    save_async_fn: object = None
+    pay_classes_save_fn: object = None
+    pay_classes_save_async_fn: object = None
+    used_uids_fn: object = None
+    pay_class_usage_fn: object = None
+    reload_pay_classes_fn: object = None
+    reload_employees_fn: object = None
+    event_bus: object = None
+    database_id: str = ""
+
+
+_NO_SOURCES = EmployeesDialogSources()
+
+
 class EmployeesDialog(QtWidgets.QDialog):
     _UID_ROLE = QtCore.Qt.ItemDataRole.UserRole
 
@@ -56,34 +73,26 @@ class EmployeesDialog(QtWidgets.QDialog):
         icon_provider,
         workspace_state_model,
         parent: QtWidgets.QWidget | None = None,
+        *,
         employees: list[Employee] | None = None,
         selected_uid: str = "",
         used_uids: set[str] | None = None,
         pay_classes: list[PayClass] | None = None,
         initial_first_name: str | None = None,
-        save_fn=None,
-        save_async_fn=None,
-        pay_classes_save_fn=None,
-        pay_classes_save_async_fn=None,
         menu_mode: bool = False,
-        used_uids_fn=None,
-        pay_class_usage_fn=None,
-        reload_pay_classes_fn=None,
-        reload_employees_fn=None,
-        event_bus=None,
-        database_id: str = "",
+        sources: EmployeesDialogSources = _NO_SOURCES,
     ):
         super().__init__(parent)
-        self._master_data_event_bus = event_bus
-        self._master_data_database_id = database_id
-        self._reload_pay_classes_fn = reload_pay_classes_fn
-        self._reload_employees_fn = reload_employees_fn
+        self._master_data_event_bus = sources.event_bus
+        self._master_data_database_id = sources.database_id
+        self._reload_pay_classes_fn = sources.reload_pay_classes_fn
+        self._reload_employees_fn = sources.reload_employees_fn
         self.icon_provider = icon_provider
-        self._save_fn = save_fn
-        self._save_async_fn = save_async_fn
-        self._pay_class_usage_fn = pay_class_usage_fn
-        self._pay_classes_save_fn = pay_classes_save_fn
-        self._pay_classes_save_async_fn = pay_classes_save_async_fn
+        self._save_fn = sources.save_fn
+        self._save_async_fn = sources.save_async_fn
+        self._pay_class_usage_fn = sources.pay_class_usage_fn
+        self._pay_classes_save_fn = sources.pay_classes_save_fn
+        self._pay_classes_save_async_fn = sources.pay_classes_save_async_fn
         self._menu_mode = menu_mode
         self._workspace_state_model = workspace_state_model
         self._save_done: bool = False
@@ -91,7 +100,7 @@ class EmployeesDialog(QtWidgets.QDialog):
         self._new_counter: int = 0
         self._selected_uid: str | None = selected_uid or None
         self._used_uids: set[str] = used_uids or set()
-        self._used_uids_fn = used_uids_fn
+        self._used_uids_fn = sources.used_uids_fn
         self._interactive_requested: bool = True
         self._interactive: bool = True
         self._active_detail_dialog = None
@@ -123,11 +132,11 @@ class EmployeesDialog(QtWidgets.QDialog):
         )
         if initial_first_name is not None:
             self._on_new_with_first_name(initial_first_name)
-        if event_bus is not None:
+        if sources.event_bus is not None:
             callback = self._on_master_data_changed
-            event_bus.subscribe(AppEvents.REMOTE_MASTER_DATA_CHANGED, callback)
+            sources.event_bus.subscribe(AppEvents.REMOTE_MASTER_DATA_CHANGED, callback)
             self.destroyed.connect(
-                lambda: event_bus.unsubscribe(
+                lambda: sources.event_bus.unsubscribe(
                     AppEvents.REMOTE_MASTER_DATA_CHANGED, callback
                 )
             )
@@ -220,6 +229,12 @@ class EmployeesDialog(QtWidgets.QDialog):
         main_layout.setSpacing(RELAXED_SPACING)
         content_row = QtWidgets.QHBoxLayout()
         content_row.setSpacing(RELAXED_SPACING)
+        self._build_employee_tree()
+        content_row.addWidget(self.tree, 1)
+        content_row.addLayout(self._build_button_column())
+        main_layout.addLayout(content_row, 1)
+
+    def _build_employee_tree(self) -> None:
         self.tree = QtWidgets.QTreeWidget()
         self.tree.setColumnCount(4)
         self.tree.setHeaderLabels(
@@ -253,7 +268,8 @@ class EmployeesDialog(QtWidgets.QDialog):
         self.tree.sortByColumn(0, QtCore.Qt.SortOrder.AscendingOrder)
         self.tree.itemSelectionChanged.connect(self._update_button_states)
         self.tree.itemDoubleClicked.connect(self._on_item_double_clicked)
-        content_row.addWidget(self.tree, 1)
+
+    def _build_button_column(self) -> QtWidgets.QVBoxLayout:
         btn_layout = QtWidgets.QVBoxLayout()
         btn_layout.setSpacing(COMPACT_SPACING)
         self.btn_select = QtWidgets.QPushButton(
@@ -288,8 +304,7 @@ class EmployeesDialog(QtWidgets.QDialog):
         self.btn_delete.clicked.connect(self._on_delete)
         btn_layout.addWidget(self.btn_delete)
         btn_layout.addStretch()
-        content_row.addLayout(btn_layout)
-        main_layout.addLayout(content_row, 1)
+        return btn_layout
 
     def _populate(self, select_uid: str | None = None) -> None:
         target_uid = select_uid or self._selected_uid

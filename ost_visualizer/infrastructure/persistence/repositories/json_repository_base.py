@@ -5,6 +5,8 @@ import os
 import uuid
 from pathlib import Path
 
+from ...errors import invalid_json, unable_to_read
+
 
 class JsonRepositoryBase:
     def __init__(
@@ -24,11 +26,9 @@ class JsonRepositoryBase:
         except FileNotFoundError:
             raise
         except json.JSONDecodeError as exc:
-            raise ValueError(f"Invalid JSON in {self._file_path}") from exc
+            raise invalid_json(self._file_path) from exc
         except OSError as exc:
-            raise OSError(
-                f"Unable to read {self._entity_name} {self._file_path}"
-            ) from exc
+            raise unable_to_read(self._entity_name, self._file_path) from exc
 
     def _save_json(self, data: dict) -> None:
         temp_path = self._new_temp_path()

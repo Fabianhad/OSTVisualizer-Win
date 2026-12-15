@@ -67,6 +67,23 @@ from tests.infrastructure.sql.test_writer import (
     _StrictMutationServer,
 )
 
+_SELECT_DATABASE_METADATA_SQL = (
+    "SELECT m.[DatabaseGuid] FROM [ostv].[DatabaseMetadata] m WHERE "
+    "{expected_database_metadata_predicate}"
+)
+
+
+def _connection_probe_was_not_released() -> AssertionError:
+    return AssertionError("Connection probe was not released")
+
+
+def _unexpected_fetchone_query(last_sql) -> AssertionError:
+    return AssertionError(f"Unexpected fetchone query: {last_sql}")
+
+
+def _feed_reads_require_one_transaction() -> AssertionError:
+    return AssertionError("Feed reads require one transaction.")
+
 
 class _StoreCursor:
     def __init__(self, fetchone=None, fetchall=None):
@@ -211,7 +228,7 @@ class SqlSessionConnectCancellationTests(unittest.TestCase):
         def connect(*args, **kwargs):
             entered.set()
             if not release.wait(5):
-                raise AssertionError("Connection probe was not released")
+                raise _connection_probe_was_not_released()
             return raw
 
         def run():
@@ -482,7 +499,7 @@ class CollaborationStoreCollaborationTests(unittest.TestCase):
                     return (1,)
                 if "CHANGE_TRACKING_CURRENT_VERSION" in self.last_sql:
                     return (12,)
-                raise AssertionError(f"Unexpected fetchone query: {self.last_sql}")
+                raise _unexpected_fetchone_query(self.last_sql)
 
             def fetchall(self):
                 if "CHANGETABLE" in self.last_sql:
@@ -519,7 +536,7 @@ class CollaborationStoreCollaborationTests(unittest.TestCase):
             @contextmanager
             def connection(self, _request, *, autocommit=False):
                 if autocommit:
-                    raise AssertionError("Feed reads require one transaction.")
+                    raise _feed_reads_require_one_transaction()
                 owner = self
 
                 class _Lease:
@@ -2010,8 +2027,9 @@ class StoreStrictIdentityStatementTests(unittest.TestCase):
         )
         self.assertEqual(
             fixture.server.statements(1)[0],
-            "SELECT m.[DatabaseGuid] FROM [ostv].[DatabaseMetadata] m WHERE "
-            + EXPECTED_DATABASE_METADATA_PREDICATE,
+            _SELECT_DATABASE_METADATA_SQL.format(
+                expected_database_metadata_predicate=EXPECTED_DATABASE_METADATA_PREDICATE
+            ),
         )
 
 

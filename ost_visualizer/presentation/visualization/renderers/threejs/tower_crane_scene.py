@@ -8,6 +8,7 @@ from .....domain.dtos.tower_crane_placement_dto import (
     INCHES_PER_METRE,
     TowerCranePlacement,
 )
+from ....errors import there_is_no_tower_crane_kit
 from ....texts import (
     TOWER_CRANE_SCENE_LOG_TOWER_CRANE_COULD_NOT_BE_LAID,
     TOWER_CRANE_SCENE_LOG_TOWER_CRANE_KIT_IS_MISSING_OR,
@@ -40,7 +41,7 @@ def _to_export(point: tuple[float, float, float]) -> list[float]:
 
 def _require_tower_crane_kit(kit, model_id: str):
     if kit is None:
-        raise ValueError(f"there is no tower crane kit for {model_id!r}")
+        raise there_is_no_tower_crane_kit(model_id)
     return kit
 
 

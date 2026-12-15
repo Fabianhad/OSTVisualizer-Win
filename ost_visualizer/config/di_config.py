@@ -29,6 +29,7 @@ from ..application.services.remote_change_reconciliation_service import (
 )
 from ..application.services.sql_collaboration_coordinator import (
     SqlCollaborationCoordinator,
+    SqlCollaborationServices,
 )
 from ..application.services.sql_workspace_state_service import SqlWorkspaceStateService
 from ..domain.aggregates.config_aggregate import ConfigAggregate
@@ -154,18 +155,11 @@ def configure_application(log_dir: Path | None = None) -> ServiceContainer:
         return EventBus()
 
     def view_manager_factory(
-        event_bus,
-        repository,
+        *,
         project_data_service,
-        config_model,
         parent_window,
-        logger,
-        icon_provider,
-        ui_access_manager,
         view_kind="annotation",
-        write_service=None,
-        annotation_write_service=None,
-        saved_window_state_provider=None,
+        **manager_options,
     ):
         coord_factory = infrastructure_provider.get_coordinate_transformer_factory()
         color_service = infrastructure_provider.get_color_service()
@@ -178,20 +172,12 @@ def configure_application(log_dir: Path | None = None) -> ServiceContainer:
             else QtViewWindowManager
         )
         return manager_cls(
-            event_bus=event_bus,
-            icon_provider=icon_provider,
-            repository=repository,
             project_data=project_data_service,
-            config_model=config_model,
             coord_factory=coord_factory,
             color_service=color_service,
             infrastructure_provider=infrastructure_provider,
-            ui_access_manager=ui_access_manager,
-            write_service=write_service,
-            annotation_write_service=annotation_write_service,
-            saved_window_state_provider=saved_window_state_provider,
             parent_window=parent_window,
-            logger=logger,
+            **manager_options,
         )
 
     def repository_factory():
@@ -223,20 +209,22 @@ def configure_application(log_dir: Path | None = None) -> ServiceContainer:
         descriptor_registry, credential_store, sql_connections
     )
     collaboration = SqlCollaborationCoordinator(
-        descriptor_registry=descriptor_registry,
-        store=SqlCollaborationStore(
-            descriptor_registry,
-            credential_store,
-            remote_change_reader,
-            sql_connections,
+        services=SqlCollaborationServices(
+            descriptor_registry=descriptor_registry,
+            store=SqlCollaborationStore(
+                descriptor_registry,
+                credential_store,
+                remote_change_reader,
+                sql_connections,
+            ),
+            remote_reader=remote_change_reader,
+            dispatcher=QtCallbackBridge(),
+            reconciliation=reconciliation,
+            capability_service=database_capability_service,
+            session_registry=session_registry,
+            concurrency_tokens=concurrency_tokens,
+            local_drafts=local_drafts,
         ),
-        remote_reader=remote_change_reader,
-        dispatcher=QtCallbackBridge(),
-        reconciliation=reconciliation,
-        capability_service=database_capability_service,
-        session_registry=session_registry,
-        concurrency_tokens=concurrency_tokens,
-        local_drafts=local_drafts,
         event_bus=event_bus,
         supported_schema_version=SQL_SCHEMA_V1.version,
         pending_mutations=pending_mutations,

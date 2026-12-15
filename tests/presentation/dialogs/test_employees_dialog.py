@@ -13,6 +13,7 @@ from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
 from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialogSources
 from ost_visualizer.presentation.dtos.employee_edit_dtos import EmployeeRecord
 from ost_visualizer.presentation.texts import (
     EMPLOYEES_DIALOG_BUTTON_CANCEL,
@@ -29,6 +30,10 @@ from tests.presentation.dialogs.master_data_support import (
 )
 
 
+def _destroyed_employee_detail() -> AssertionError:
+    return AssertionError("destroyed employee detail must not be read")
+
+
 class EmployeeCreatedProjectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -39,7 +44,7 @@ class EmployeeCreatedProjectionTests(unittest.TestCase):
         parent = EmployeesDialog(
             Mock(spec=IWindowIconProvider),
             make_workspace_state_model(),
-            save_fn=lambda changes: {"new_1": "10"},
+            sources=EmployeesDialogSources(save_fn=lambda changes: {"new_1": "10"}),
         )
         try:
             employee = EmployeeRecord("new_1", is_new=True, first_name="New")
@@ -90,7 +95,7 @@ class EmployeesDialogEditingTests(unittest.TestCase):
                     last_name="Lee",
                 )
             ],
-            save_fn=save_fn,
+            sources=EmployeesDialogSources(save_fn=save_fn),
             menu_mode=True,
         )
 
@@ -205,7 +210,7 @@ class EmployeesDialogEditingTests(unittest.TestCase):
                 return QtWidgets.QDialog.DialogCode.Rejected
 
             def get_pay_classes(self):
-                raise AssertionError("destroyed employee detail must not be read")
+                raise _destroyed_employee_detail()
 
             def cleanup(self):
                 pass
@@ -412,8 +417,10 @@ class EmployeesDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterEmployeesDialog(
             _master_data_support_FakeIconProvider(),
             employees=[],
-            save_async_fn=lambda _changes, completed: (
-                callbacks.append(completed) or True
+            sources=EmployeesDialogSources(
+                save_async_fn=lambda _changes, completed: (
+                    callbacks.append(completed) or True
+                )
             ),
             menu_mode=True,
         )
@@ -452,8 +459,10 @@ class EmployeesDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterEmployeesDialog(
             _master_data_support_FakeIconProvider(),
             employees=[],
-            save_async_fn=lambda changes, completed: (
-                submitted.append(changes) or callbacks.append(completed) or True
+            sources=EmployeesDialogSources(
+                save_async_fn=lambda changes, completed: (
+                    submitted.append(changes) or callbacks.append(completed) or True
+                )
             ),
             menu_mode=True,
         )
@@ -484,8 +493,10 @@ class EmployeesDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterEmployeesDialog(
             _master_data_support_FakeIconProvider(),
             employees=[Employee(uid="emp-1", first_name="Ava")],
-            save_async_fn=lambda _changes, completed: (
-                callbacks.append(completed) or True
+            sources=EmployeesDialogSources(
+                save_async_fn=lambda _changes, completed: (
+                    callbacks.append(completed) or True
+                )
             ),
             menu_mode=True,
         )

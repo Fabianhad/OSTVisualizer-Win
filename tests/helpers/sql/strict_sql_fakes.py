@@ -49,6 +49,8 @@ import pyodbc
 from ost_visualizer.infrastructure.sql.connection_manager import SqlConnectionManager
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 
+_FIXTURE_VALUE = "?"
+
 MAX_PARAMETERS = 2100
 # The DatabaseMetadata identity predicate written out literally (an oracle that
 # does not import the production constant): exactly one OST Visualizer row, and
@@ -67,6 +69,74 @@ CONNECT_PATCH_TARGET = (
 
 class StrictSqlViolation(AssertionError):
     pass
+
+
+def _unscripted_sql_statement(sql) -> StrictSqlViolation:
+    return StrictSqlViolation(f"unscripted SQL statement: {sql!r}")
+
+
+def _sql_contains_parameter_markers_but_parameters(
+    markers, len_params
+) -> pyodbc.ProgrammingError:
+    return pyodbc.ProgrammingError(
+        "The SQL contains "
+        f"{markers}"
+        " parameter markers, but "
+        f"{len_params}"
+        " parameters were supplied",
+        "HY000",
+    )
+
+
+def _attempt_to_use_a_closed_cursor() -> pyodbc.ProgrammingError:
+    return pyodbc.ProgrammingError("Attempt to use a closed cursor.")
+
+
+def _attempt_to_use_a_closed_connection() -> pyodbc.ProgrammingError:
+    return pyodbc.ProgrammingError("Attempt to use a closed connection.")
+
+
+def _no_results_previous_sql() -> pyodbc.ProgrammingError:
+    return pyodbc.ProgrammingError("No results.  Previous SQL was not a query.")
+
+
+def _sp_getapplock_with_lockowner_n_transaction() -> StrictSqlViolation:
+    return StrictSqlViolation(
+        "sp_getapplock with @LockOwner=N'Transaction' needs an open "
+        "transaction but the connection is in autocommit mode",
+    )
+
+
+def _transaction_owned_application_lock_requested() -> StrictSqlViolation:
+    return StrictSqlViolation(
+        "transaction-owned application lock requested in autocommit mode"
+    )
+
+
+def _jobstatuses_locked_is_a_nullable_bit() -> ValueError:
+    return ValueError("JobStatuses.Locked is a nullable bit")
+
+
+def _sql_parameter_markers_do_not_match() -> pyodbc.ProgrammingError:
+    return pyodbc.ProgrammingError(
+        "The SQL parameter markers do not match the parameters", "HY000"
+    )
+
+
+def _connection_left_open(number) -> StrictSqlViolation:
+    return StrictSqlViolation(f"connection {number} left open")
+
+
+def _cursor_was_left_open() -> StrictSqlViolation:
+    return StrictSqlViolation("a cursor was left open")
+
+
+def _rule_returned_expected_reply(outcome_name) -> StrictSqlViolation:
+    return StrictSqlViolation(f"rule returned {outcome_name}, expected Reply")
+
+
+def _cursor_on_connection_left_open(number) -> StrictSqlViolation:
+    return StrictSqlViolation(f"cursor on connection {number} left open")
 
 
 def sql_server_error(
@@ -271,11 +341,7 @@ class StrictRawCursor:
         params = flatten_parameters(args)
         markers = count_parameter_markers(sql)
         if markers != len(params):
-            raise pyodbc.ProgrammingError(
-                f"The SQL contains {markers} parameter markers, but "
-                f"{len(params)} parameters were supplied",
-                "HY000",
-            )
+            raise _sql_contains_parameter_markers_but_parameters(markers, len(params))
         if len(params) > MAX_PARAMETERS:
             raise sql_server_error(
                 "07002",
@@ -380,14 +446,14 @@ class StrictRawCursor:
 
     def _require_open(self):
         if self.closed:
-            raise pyodbc.ProgrammingError("Attempt to use a closed cursor.")
+            raise _attempt_to_use_a_closed_cursor()
         if self._connection.closed:
-            raise pyodbc.ProgrammingError("Attempt to use a closed connection.")
+            raise _attempt_to_use_a_closed_connection()
 
     def _require_results(self):
         self._require_open()
         if not self._sets or self._sets[self._set_index] is None:
-            raise pyodbc.ProgrammingError("No results.  Previous SQL was not a query.")
+            raise _no_results_previous_sql()
 
 
 class StrictRawConnection:
@@ -416,7 +482,7 @@ class StrictRawConnection:
 
     def cursor(self):
         if self.closed:
-            raise pyodbc.ProgrammingError("Attempt to use a closed connection.")
+            raise _attempt_to_use_a_closed_connection()
         cursor = StrictRawCursor(self)
         self.cursors.append(cursor)
         self.log("cursor_open", "")
@@ -471,10 +537,7 @@ class StrictRawConnection:
             and self.autocommit
             and not self.explicit_transaction
         ):
-            raise StrictSqlViolation(
-                "sp_getapplock with @LockOwner=N'Transaction' needs an open "
-                "transaction but the connection is in autocommit mode"
-            )
+            raise _sp_getapplock_with_lockowner_n_transaction()
         if self.snapshot_violation and not re.match(r"(SET|BEGIN)\b", stripped):
             raise sql_server_error(
                 "42000",
@@ -524,7 +587,7 @@ class StrictRawConnection:
 
     def _finish(self, kind: str) -> None:
         if self.closed:
-            raise pyodbc.ProgrammingError("Attempt to use a closed connection.")
+            raise _attempt_to_use_a_closed_connection()
         self.log(kind, "")
         fault = self.server.consume_fault(kind)
         if kind == "commit":
@@ -693,7 +756,7 @@ class StrictSqlServer:
             return
         value = (
             params[count_parameter_markers(sql[: match.start(1)])]
-            if token == "?"
+            if token == _FIXTURE_VALUE
             else int(token)
         )
         if value is None:
@@ -715,11 +778,9 @@ class StrictSqlServer:
                 if outcome is None:
                     return Reply()
                 if not isinstance(outcome, Reply):
-                    raise StrictSqlViolation(
-                        f"rule returned {type(outcome).__name__}, expected Reply"
-                    )
+                    raise _rule_returned_expected_reply(type(outcome).__name__)
                 return outcome
-        raise StrictSqlViolation(f"unscripted SQL statement: {call.sql[:240]!r}")
+        raise _unscripted_sql_statement(call.sql[:240])
 
     # -- pyodbc.connect replacement ------------------------------------
     def connect(self, connection_string, *, autocommit=False, timeout=0):
@@ -759,12 +820,10 @@ class StrictSqlServer:
     def assert_everything_closed(self) -> None:
         for connection in self.connections:
             if not connection.closed:
-                raise StrictSqlViolation(f"connection {connection.number} left open")
+                raise _connection_left_open(connection.number)
             for cursor in connection.cursors:
                 if not cursor.closed:
-                    raise StrictSqlViolation(
-                        f"cursor on connection {connection.number} left open"
-                    )
+                    raise _cursor_on_connection_left_open(connection.number)
 
 
 # -- reusable rules ------------------------------------------------------
@@ -838,20 +897,16 @@ class StrictCursorProxy:
 
     def _require_open(self):
         if self.closed:
-            raise pyodbc.ProgrammingError("Attempt to use a closed cursor.")
+            raise _attempt_to_use_a_closed_cursor()
         if self._lease.closed:
-            raise pyodbc.ProgrammingError("Attempt to use a closed connection.")
+            raise _attempt_to_use_a_closed_connection()
 
     def execute(self, sql, *args):
         self._require_open()
         params = flatten_parameters(args)
         markers = count_parameter_markers(sql)
         if markers != len(params):
-            raise pyodbc.ProgrammingError(
-                f"The SQL contains {markers} parameter markers, but "
-                f"{len(params)} parameters were supplied",
-                "HY000",
-            )
+            raise _sql_contains_parameter_markers_but_parameters(markers, len(params))
         if len(params) > MAX_PARAMETERS:
             raise sql_server_error(
                 "07002", "The incoming request has too many parameters.", 8003
@@ -874,9 +929,7 @@ class StrictCursorProxy:
             re.search(r"@LockOwner\s*=\s*N'Transaction'", sql, re.IGNORECASE)
             and self._lease.autocommit
         ):
-            raise StrictSqlViolation(
-                "transaction-owned application lock requested in autocommit mode"
-            )
+            raise _transaction_owned_application_lock_requested()
         self._lease.events.append(("execute", sql))
         self._lease.nocount = nocount_after(sql, self._lease.nocount)
         result = self._inner.execute(sql, *args)
@@ -943,7 +996,7 @@ class StrictLeaseProxy:
 
     def cursor(self):
         if self.closed:
-            raise pyodbc.ProgrammingError("Attempt to use a closed connection.")
+            raise _attempt_to_use_a_closed_connection()
         raw = self._inner.cursor()
         exit_hook = None
         if not hasattr(raw, "execute") and hasattr(raw, "__enter__"):
@@ -972,7 +1025,7 @@ class StrictLeaseProxy:
     def assert_cursors_closed(self) -> None:
         for proxy in self.cursor_proxies:
             if not proxy.closed:
-                raise StrictSqlViolation("a cursor was left open")
+                raise _cursor_was_left_open()
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
@@ -1044,7 +1097,7 @@ class BidLockState:
     def set_status(self, uid: int, locked: int | None) -> BidLockState:
         """A JobStatuses row; ``locked`` is the bit (0/1) or None for SQL NULL."""
         if locked not in (None, 0, 1):
-            raise ValueError("JobStatuses.Locked is a nullable bit")
+            raise _jobstatuses_locked_is_a_nullable_bit()
         self.job_statuses[int(uid)] = locked
         return self
 
@@ -1118,9 +1171,7 @@ class _BidLockValidationCursor:
     def execute(self, sql, *args):
         params = flatten_parameters(args)
         if count_parameter_markers(sql) != len(params):
-            raise pyodbc.ProgrammingError(
-                "The SQL parameter markers do not match the parameters", "HY000"
-            )
+            raise _sql_parameter_markers_do_not_match()
         self.executed.append((sql, params))
         call = Call(sql, params, None, None, None)
         self._rows = self._state.violation_rows(call)

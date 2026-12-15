@@ -42,6 +42,14 @@ from tests.helpers.import_workflow import (
 )
 
 
+def _source_is_unreadable() -> OSError:
+    return OSError("source is unreadable")
+
+
+def _queue_closed() -> RuntimeError:
+    return RuntimeError("queue closed")
+
+
 class _OspCapableImportService(_import_workflow_FakeImportService):
     def __init__(self):
         super().__init__()
@@ -862,7 +870,7 @@ class ImportHandlerRefreshTests(unittest.TestCase):
         service = _import_workflow_FakeImportService()
 
         def failing_import(*_args, **_kwargs):
-            raise OSError("source is unreadable")
+            raise _source_is_unreadable()
 
         service.import_ost = failing_import
         handler = self._make_handler(service)
@@ -1011,7 +1019,7 @@ class ImportHandlerRefreshTests(unittest.TestCase):
         service.sql_collaboration = True
 
         def failing_queue(*_args):
-            raise RuntimeError("queue closed")
+            raise _queue_closed()
 
         service.queue_project_import = failing_queue
         handler = self._make_handler(service)

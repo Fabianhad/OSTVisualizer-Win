@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from ...domain.entities.identity_refs import BidRef
@@ -125,6 +125,115 @@ def _database_changes_complete(hydrated, database_changes) -> bool:
     )
 
 
+_CONDITION_TYPE_RESOURCE_TYPES = frozenset(
+    {
+        CollaborationResourceType.CONDITION_TYPE.value,
+        CollaborationResourceType.CONDITION_TYPES_COLLECTION.value,
+    }
+)
+
+
+def _condition_types_only(changes) -> bool:
+    hierarchy_change_types = {
+        change.resource.resource_type
+        for change in changes
+        if change.resource.resource_type in HIERARCHY_RESOURCE_TYPES
+    }
+    return bool(hierarchy_change_types) and (
+        hierarchy_change_types.issubset(_CONDITION_TYPE_RESOURCE_TYPES)
+    )
+
+
+@dataclass(frozen=True)
+class _HierarchyChangeKind:
+    condition_types_only: bool
+    condition_family_changed: bool
+
+
+@dataclass
+class _ActiveBidProjection:
+    bid_uid: int
+    active_changes: tuple
+    conditions: dict | None
+    folders: dict | None
+    areas: list | None
+    layer_name_only: bool
+    previous_layers: list
+    families: set[str] = field(default_factory=set)
+    affected_page_uids_by_family: dict[str, tuple[str, ...]] = field(
+        default_factory=dict
+    )
+
+    @property
+    def condition_family_projected(self) -> bool:
+        return self.conditions is not None and self.folders is not None
+
+
+@dataclass(frozen=True)
+class _RenderingImpact:
+    layer_rendering_unchanged: bool
+    page_texture_only: bool
+    mesh_scene_unchanged: bool
+
+
+@dataclass(frozen=True)
+class _ConditionChangeSummary:
+    condition_changes: tuple
+    changed_fields: list[str]
+    change_operations: list[str]
+    unclassified_collection: bool
+    projection_changed: bool
+
+    @classmethod
+    def of(cls, active_changes, *, catalog_changed: bool) -> _ConditionChangeSummary:
+        condition_changes = tuple(
+            change
+            for change in active_changes
+            if change.resource.resource_type
+            == CollaborationResourceType.CONDITION.value
+        )
+        condition_collection_changes = tuple(
+            change
+            for change in active_changes
+            if change.resource.resource_type
+            == CollaborationResourceType.CONDITIONS_COLLECTION.value
+        )
+        condition_folder_changes = tuple(
+            change
+            for change in active_changes
+            if change.resource.resource_type
+            == CollaborationResourceType.CONDITION_FOLDER.value
+        )
+        changed_fields = sorted(
+            {field for change in condition_changes for field in change.changed_fields}
+        )
+        if catalog_changed:
+            changed_fields.append("condition_type_catalog")
+            changed_fields.sort()
+        change_operations = sorted(
+            {change.operation.value for change in condition_changes}
+        )
+        unclassified_collection = bool(
+            condition_collection_changes
+            and not condition_changes
+            and not condition_folder_changes
+        )
+        return cls(
+            condition_changes=condition_changes,
+            changed_fields=changed_fields,
+            change_operations=change_operations,
+            unclassified_collection=unclassified_collection,
+            projection_changed=bool(condition_changes or unclassified_collection),
+        )
+
+    @property
+    def plan_refresh_required(self) -> bool:
+        return self.projection_changed and condition_changes_require_plan_refresh(
+            self.changed_fields,
+            self.change_operations,
+        )
+
+
 class RemoteChangeReconciliationService:
     def __init__(
         self,
@@ -159,22 +268,7 @@ class RemoteChangeReconciliationService:
         batch = hydrated.batch
         conflicts = self._drafts.conflicts_for_changes(batch.database_id, batch.changes)
         if conflicts:
-            for conflict in conflicts:
-                resource = conflict.changed_resource
-                plan = self._conflict_resolution.plan(conflict)
-                self._event_bus.publish(
-                    AppEvents.SYNCHRONIZATION_CONFLICT,
-                    database_id=batch.database_id,
-                    resource_type=resource.resource_type,
-                    resource_id=resource.resource_id,
-                    bid_uid=str(resource.bid_uid or ""),
-                    message=(
-                        REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION
-                    ),
-                    blocks_database=False,
-                    draft_id=plan.draft_id,
-                    allowed_actions=[action.value for action in plan.actions],
-                )
+            self._publish_draft_conflicts(batch.database_id, conflicts)
             return ReconciliationResult(applied=False)
         if any(
             change.resource.resource_type not in SUPPORTED_REMOTE_RESOURCE_TYPES
@@ -185,18 +279,7 @@ class RemoteChangeReconciliationService:
                 failure_kind=ReconciliationFailureKind.MALFORMED_PAYLOAD,
             )
         active_ref = self._project_data.get_current_bid_ref()
-        condition_type_resource_types = {
-            CollaborationResourceType.CONDITION_TYPE.value,
-            CollaborationResourceType.CONDITION_TYPES_COLLECTION.value,
-        }
-        hierarchy_change_types = {
-            change.resource.resource_type
-            for change in batch.changes
-            if change.resource.resource_type in HIERARCHY_RESOURCE_TYPES
-        }
-        condition_types_only = bool(hierarchy_change_types) and (
-            hierarchy_change_types.issubset(condition_type_resource_types)
-        )
+        condition_types_only = _condition_types_only(batch.changes)
         condition_family_changed = any(
             change.resource.resource_type in CONDITION_RESOURCE_TYPES
             for change in batch.changes
@@ -208,24 +291,74 @@ class RemoteChangeReconciliationService:
             )
         self._replace_database_snapshots(hydrated)
         if active_ref is None or active_ref.file_path != batch.database_id:
-            if hydrated.hierarchy_file is not None:
-                self._project_data.replace_database_hierarchy(
-                    hydrated.hierarchy_file,
-                    hydrated.cdn_types,
-                )
-            self._replace_database_settings(hydrated)
-            self._concurrency_tokens.apply_remote_changes(
-                batch.database_id, batch.changes
+            return self._apply_without_active_bid(
+                hydrated, projection_barrier, condition_types_only
             )
-            if hydrated.hierarchy_file is not None and not condition_types_only:
-                self._event_bus.publish(
-                    AppEvents.REMOTE_HIERARCHY_CHANGED,
-                    database_id=batch.database_id,
-                    defer_plan_projection=projection_barrier is not None,
-                )
-            self._publish_database_settings_changed(hydrated)
-            return ReconciliationResult(applied=True)
-        bid_uid = int(active_ref.bid_uid)
+        projection = self._replace_active_bid_content(
+            hydrated, projection_barrier, int(active_ref.bid_uid)
+        )
+        if projection is None:
+            return ReconciliationResult(applied=False)
+        self._finish_active_bid_projection(
+            hydrated,
+            projection_barrier,
+            projection,
+            _HierarchyChangeKind(
+                condition_types_only=condition_types_only,
+                condition_family_changed=condition_family_changed,
+            ),
+            local_completion=local_completion,
+        )
+        return ReconciliationResult(applied=True)
+
+    def _publish_draft_conflicts(self, database_id: str, conflicts) -> None:
+        for conflict in conflicts:
+            resource = conflict.changed_resource
+            plan = self._conflict_resolution.plan(conflict)
+            self._event_bus.publish(
+                AppEvents.SYNCHRONIZATION_CONFLICT,
+                database_id=database_id,
+                resource_type=resource.resource_type,
+                resource_id=resource.resource_id,
+                bid_uid=str(resource.bid_uid or ""),
+                message=(
+                    REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION
+                ),
+                blocks_database=False,
+                draft_id=plan.draft_id,
+                allowed_actions=[action.value for action in plan.actions],
+            )
+
+    def _apply_without_active_bid(
+        self,
+        hydrated: HydratedDatabaseChangeBatch,
+        projection_barrier: RemoteProjectionBarrier | None,
+        condition_types_only: bool,
+    ) -> ReconciliationResult:
+        batch = hydrated.batch
+        if hydrated.hierarchy_file is not None:
+            self._project_data.replace_database_hierarchy(
+                hydrated.hierarchy_file,
+                hydrated.cdn_types,
+            )
+        self._replace_database_settings(hydrated)
+        self._concurrency_tokens.apply_remote_changes(batch.database_id, batch.changes)
+        if hydrated.hierarchy_file is not None and not condition_types_only:
+            self._event_bus.publish(
+                AppEvents.REMOTE_HIERARCHY_CHANGED,
+                database_id=batch.database_id,
+                defer_plan_projection=projection_barrier is not None,
+            )
+        self._publish_database_settings_changed(hydrated)
+        return ReconciliationResult(applied=True)
+
+    def _replace_active_bid_content(
+        self,
+        hydrated: HydratedDatabaseChangeBatch,
+        projection_barrier: RemoteProjectionBarrier | None,
+        bid_uid: int,
+    ) -> _ActiveBidProjection | None:
+        batch = hydrated.batch
         active_changes = tuple(
             change
             for change in batch.changes
@@ -240,12 +373,12 @@ class RemoteChangeReconciliationService:
                 BidRef(batch.database_id, str(bid_uid)), conditions, folders
             )
         ):
-            return ReconciliationResult(applied=False)
+            return None
         areas = hydrated.areas_by_bid.get(bid_uid)
         if areas is not None and not self._project_data.replace_bid_areas(
             BidRef(batch.database_id, str(bid_uid)), areas
         ):
-            return ReconciliationResult(applied=False)
+            return None
         layer_name_only = bool(active_changes) and all(
             change.resource.resource_type == CollaborationResourceType.LAYER.value
             and change.operation == ChangeOperation.UPDATE
@@ -257,45 +390,77 @@ class RemoteChangeReconciliationService:
             if layer_name_only
             else []
         )
+        projection = _ActiveBidProjection(
+            bid_uid=bid_uid,
+            active_changes=active_changes,
+            conditions=conditions,
+            folders=folders,
+            areas=areas,
+            layer_name_only=layer_name_only,
+            previous_layers=previous_layers,
+        )
         bid_data = hydrated.bid_data_by_bid.get(bid_uid)
-        families = set()
-        affected_page_uids_by_family: dict[str, tuple[str, ...]] = {}
-        if bid_data is not None:
-            families = {
-                BID_CONTENT_FAMILY_BY_RESOURCE_TYPE[change.resource.resource_type]
-                for change in active_changes
-                if change.resource.resource_type in BID_CONTENT_FAMILY_BY_RESOURCE_TYPE
-            }
-            if CollaborationResourceFamily.ANNOTATIONS.value in families:
-                annotation_page_uids = self._resolve_annotation_page_ownership(
-                    active_changes,
-                    self._project_data.get_all_annotations(),
-                    bid_data.bid_annotations,
-                )
-                if annotation_page_uids is not None:
-                    affected_page_uids_by_family[
-                        CollaborationResourceFamily.ANNOTATIONS.value
-                    ] = annotation_page_uids
-            if CollaborationResourceFamily.TAKEOFFS.value in families:
-                affected_page_uids_by_family[
-                    CollaborationResourceFamily.TAKEOFFS.value
-                ] = self._resolve_takeoff_page_ownership(
-                    active_changes,
-                    self._project_data.get_all_takeoffs(),
-                    bid_data.bid_takeoffs,
-                )
-            if projection_barrier is not None and "takeoffs" in families:
-                transient_takeoff_uids = (
-                    projection_barrier.resource_uid_aliases_by_family.get(
-                        "takeoffs", ()
-                    )
-                )
-                if transient_takeoff_uids:
-                    self._project_data.remove_transient_takeoffs(transient_takeoff_uids)
-            if families and not self._project_data.replace_remote_bid_families(
-                BidRef(batch.database_id, str(bid_uid)), bid_data, families
-            ):
-                return ReconciliationResult(applied=False)
+        if bid_data is not None and not self._replace_bid_families(
+            batch.database_id, projection_barrier, bid_data, projection
+        ):
+            return None
+        return projection
+
+    def _replace_bid_families(
+        self,
+        database_id: str,
+        projection_barrier: RemoteProjectionBarrier | None,
+        bid_data,
+        projection: _ActiveBidProjection,
+    ) -> bool:
+        active_changes = projection.active_changes
+        families = {
+            BID_CONTENT_FAMILY_BY_RESOURCE_TYPE[change.resource.resource_type]
+            for change in active_changes
+            if change.resource.resource_type in BID_CONTENT_FAMILY_BY_RESOURCE_TYPE
+        }
+        projection.families = families
+        if CollaborationResourceFamily.ANNOTATIONS.value in families:
+            annotation_page_uids = self._resolve_annotation_page_ownership(
+                active_changes,
+                self._project_data.get_all_annotations(),
+                bid_data.bid_annotations,
+            )
+            if annotation_page_uids is not None:
+                projection.affected_page_uids_by_family[
+                    CollaborationResourceFamily.ANNOTATIONS.value
+                ] = annotation_page_uids
+        if CollaborationResourceFamily.TAKEOFFS.value in families:
+            projection.affected_page_uids_by_family[
+                CollaborationResourceFamily.TAKEOFFS.value
+            ] = self._resolve_takeoff_page_ownership(
+                active_changes,
+                self._project_data.get_all_takeoffs(),
+                bid_data.bid_takeoffs,
+            )
+        if projection_barrier is not None and "takeoffs" in families:
+            transient_takeoff_uids = (
+                projection_barrier.resource_uid_aliases_by_family.get("takeoffs", ())
+            )
+            if transient_takeoff_uids:
+                self._project_data.remove_transient_takeoffs(transient_takeoff_uids)
+        return not (
+            families
+            and not self._project_data.replace_remote_bid_families(
+                BidRef(database_id, str(projection.bid_uid)), bid_data, families
+            )
+        )
+
+    def _finish_active_bid_projection(
+        self,
+        hydrated: HydratedDatabaseChangeBatch,
+        projection_barrier: RemoteProjectionBarrier | None,
+        projection: _ActiveBidProjection,
+        hierarchy_change: _HierarchyChangeKind,
+        *,
+        local_completion: bool,
+    ) -> None:
+        batch = hydrated.batch
         if hydrated.hierarchy_file is not None:
             self._project_data.replace_database_hierarchy(
                 hydrated.hierarchy_file,
@@ -304,103 +469,140 @@ class RemoteChangeReconciliationService:
         self._replace_database_settings(hydrated)
         self._concurrency_tokens.apply_remote_changes(batch.database_id, batch.changes)
         if hydrated.hierarchy_file is not None:
-            if condition_types_only and not condition_family_changed:
-                self._event_bus.publish(
-                    AppEvents.CONDITIONS_CHANGED,
-                    database_id=batch.database_id,
-                    bid_uid=str(bid_uid),
-                    condition_uids=[],
-                    changed_fields=["condition_type_catalog"],
-                    change_operations=[],
-                    defer_plan_projection=False,
-                    invalidates_undo=False,
-                    local_completion=local_completion,
-                )
-            elif not condition_types_only:
-                self._event_bus.publish(
-                    AppEvents.REMOTE_HIERARCHY_CHANGED,
-                    database_id=batch.database_id,
-                    defer_plan_projection=projection_barrier is not None,
-                    condition_family_projected=(
-                        conditions is not None and folders is not None
-                    ),
-                )
-        self._publish_database_settings_changed(hydrated)
-        condition_changes = tuple(
-            change
-            for change in active_changes
-            if change.resource.resource_type
-            == CollaborationResourceType.CONDITION.value
-        )
-        condition_collection_changes = tuple(
-            change
-            for change in active_changes
-            if change.resource.resource_type
-            == CollaborationResourceType.CONDITIONS_COLLECTION.value
-        )
-        condition_folder_changes = tuple(
-            change
-            for change in active_changes
-            if change.resource.resource_type
-            == CollaborationResourceType.CONDITION_FOLDER.value
-        )
-        condition_changed_fields = sorted(
-            {field for change in condition_changes for field in change.changed_fields}
-        )
-        if condition_types_only and condition_family_changed:
-            condition_changed_fields.append("condition_type_catalog")
-            condition_changed_fields.sort()
-        condition_change_operations = sorted(
-            {change.operation.value for change in condition_changes}
-        )
-        unclassified_condition_collection = bool(
-            condition_collection_changes
-            and not condition_changes
-            and not condition_folder_changes
-        )
-        condition_projection_changed = bool(
-            condition_changes or unclassified_condition_collection
-        )
-        if conditions is not None and folders is not None:
-            self._event_bus.publish(
-                AppEvents.CONDITIONS_CHANGED,
-                database_id=batch.database_id,
-                bid_uid=str(bid_uid),
-                condition_uids=sorted(
-                    {change.resource.resource_id for change in condition_changes}
-                ),
-                changed_fields=(
-                    condition_changed_fields
-                    if condition_projection_changed
-                    else [CollaborationResourceType.CONDITION_FOLDER.value]
-                ),
-                change_operations=condition_change_operations,
-                defer_plan_projection=projection_barrier is not None,
-                invalidates_undo=(
-                    not local_completion
-                    or ChangeOperation.DELETE.value in condition_change_operations
-                ),
+            self._publish_active_hierarchy_change(
+                batch.database_id,
+                projection_barrier,
+                projection,
+                hierarchy_change,
                 local_completion=local_completion,
             )
-        if areas is not None:
+        self._publish_database_settings_changed(hydrated)
+        condition_summary = _ConditionChangeSummary.of(
+            projection.active_changes,
+            catalog_changed=(
+                hierarchy_change.condition_types_only
+                and hierarchy_change.condition_family_changed
+            ),
+        )
+        if projection.condition_family_projected:
+            self._publish_conditions_changed(
+                batch.database_id,
+                projection_barrier,
+                projection,
+                condition_summary,
+                local_completion=local_completion,
+            )
+        if projection.areas is not None:
             self._event_bus.publish(
                 AppEvents.REMOTE_AREAS_CHANGED,
                 takeoff_family_pending=CollaborationResourceFamily.TAKEOFFS.value
-                in families,
+                in projection.families,
                 summary_refresh_required=(
-                    not (conditions is not None and folders is not None)
-                    and CollaborationResourceFamily.TAKEOFFS.value not in families
+                    not projection.condition_family_projected
+                    and CollaborationResourceFamily.TAKEOFFS.value
+                    not in projection.families
                 ),
                 database_id=batch.database_id,
-                bid_uid=str(bid_uid),
-                area_uids=sorted(str(area.uid) for area in areas),
+                bid_uid=str(projection.bid_uid),
+                area_uids=sorted(str(area.uid) for area in projection.areas),
                 defer_plan_projection=projection_barrier is not None,
                 local_completion=local_completion,
             )
+        rendering = self._rendering_impact(projection)
+        resource_uids_by_family: dict[str, list[str]] = {}
+        if projection.families:
+            resource_uids_by_family = self._publish_bid_content_changed(
+                batch.database_id,
+                projection_barrier,
+                projection,
+                rendering,
+                local_completion=local_completion,
+            )
+        if projection_barrier is not None and (
+            condition_summary.plan_refresh_required
+            or projection.areas is not None
+            or bool(projection.families)
+        ):
+            self._request_plan_projection(
+                batch.database_id,
+                projection_barrier,
+                projection,
+                condition_summary,
+                (rendering, resource_uids_by_family),
+            )
+
+    def _publish_active_hierarchy_change(
+        self,
+        database_id: str,
+        projection_barrier: RemoteProjectionBarrier | None,
+        projection: _ActiveBidProjection,
+        hierarchy_change: _HierarchyChangeKind,
+        *,
+        local_completion: bool,
+    ) -> None:
+        if (
+            hierarchy_change.condition_types_only
+            and not hierarchy_change.condition_family_changed
+        ):
+            self._event_bus.publish(
+                AppEvents.CONDITIONS_CHANGED,
+                database_id=database_id,
+                bid_uid=str(projection.bid_uid),
+                condition_uids=[],
+                changed_fields=["condition_type_catalog"],
+                change_operations=[],
+                defer_plan_projection=False,
+                invalidates_undo=False,
+                local_completion=local_completion,
+            )
+        elif not hierarchy_change.condition_types_only:
+            self._event_bus.publish(
+                AppEvents.REMOTE_HIERARCHY_CHANGED,
+                database_id=database_id,
+                defer_plan_projection=projection_barrier is not None,
+                condition_family_projected=projection.condition_family_projected,
+            )
+
+    def _publish_conditions_changed(
+        self,
+        database_id: str,
+        projection_barrier: RemoteProjectionBarrier | None,
+        projection: _ActiveBidProjection,
+        condition_summary: _ConditionChangeSummary,
+        *,
+        local_completion: bool,
+    ) -> None:
+        self._event_bus.publish(
+            AppEvents.CONDITIONS_CHANGED,
+            database_id=database_id,
+            bid_uid=str(projection.bid_uid),
+            condition_uids=sorted(
+                {
+                    change.resource.resource_id
+                    for change in condition_summary.condition_changes
+                }
+            ),
+            changed_fields=(
+                condition_summary.changed_fields
+                if condition_summary.projection_changed
+                else [CollaborationResourceType.CONDITION_FOLDER.value]
+            ),
+            change_operations=condition_summary.change_operations,
+            defer_plan_projection=projection_barrier is not None,
+            invalidates_undo=(
+                not local_completion
+                or ChangeOperation.DELETE.value in condition_summary.change_operations
+            ),
+            local_completion=local_completion,
+        )
+
+    def _rendering_impact(self, projection: _ActiveBidProjection) -> _RenderingImpact:
+        active_changes = projection.active_changes
         layer_rendering_unchanged = (
-            layer_name_only
+            projection.layer_name_only
             and layer_rename_preserves_rendering(
-                previous_layers, self._project_data.get_bid_layer_snapshot()
+                projection.previous_layers,
+                self._project_data.get_bid_layer_snapshot(),
             )
         )
         page_texture_only = bool(active_changes) and all(
@@ -419,107 +621,124 @@ class RemoteChangeReconciliationService:
                 for change in active_changes
             )
         )
-        if families:
-            image_sources_unchanged = layer_rendering_unchanged or (
-                bool(active_changes)
-                and all(
-                    change.resource.resource_type
-                    == CollaborationResourceType.PAGE.value
-                    and change.operation == ChangeOperation.UPDATE
-                    and bool(change.changed_fields)
-                    and set(change.changed_fields).issubset(
-                        {
-                            "scale",
-                            "name",
-                            "overlay_rect",
-                            "overlay_placement",
-                            "invert",
-                            "bitonal",
-                            "show_mode",
-                        }
-                    )
-                    for change in active_changes
-                )
-            )
-            resource_uids_by_family = {
-                family: sorted(
+        return _RenderingImpact(
+            layer_rendering_unchanged=layer_rendering_unchanged,
+            page_texture_only=page_texture_only,
+            mesh_scene_unchanged=mesh_scene_unchanged,
+        )
+
+    def _publish_bid_content_changed(
+        self,
+        database_id: str,
+        projection_barrier: RemoteProjectionBarrier | None,
+        projection: _ActiveBidProjection,
+        rendering: _RenderingImpact,
+        *,
+        local_completion: bool,
+    ) -> dict[str, list[str]]:
+        active_changes = projection.active_changes
+        image_sources_unchanged = rendering.layer_rendering_unchanged or (
+            bool(active_changes)
+            and all(
+                change.resource.resource_type == CollaborationResourceType.PAGE.value
+                and change.operation == ChangeOperation.UPDATE
+                and bool(change.changed_fields)
+                and set(change.changed_fields).issubset(
                     {
-                        change.resource.resource_id
-                        for change in active_changes
-                        if BID_CONTENT_FAMILY_BY_RESOURCE_TYPE.get(
-                            change.resource.resource_type
-                        )
-                        == family
-                        and change.resource.resource_type
-                        in BID_CONTENT_ENTITY_RESOURCE_TYPES
+                        "scale",
+                        "name",
+                        "overlay_rect",
+                        "overlay_placement",
+                        "invert",
+                        "bitonal",
+                        "show_mode",
                     }
-                    | set(
-                        ()
-                        if projection_barrier is None
-                        else projection_barrier.resource_uid_aliases_by_family.get(
-                            family, ()
-                        )
+                )
+                for change in active_changes
+            )
+        )
+        resource_uids_by_family = {
+            family: sorted(
+                {
+                    change.resource.resource_id
+                    for change in active_changes
+                    if BID_CONTENT_FAMILY_BY_RESOURCE_TYPE.get(
+                        change.resource.resource_type
+                    )
+                    == family
+                    and change.resource.resource_type
+                    in BID_CONTENT_ENTITY_RESOURCE_TYPES
+                }
+                | set(
+                    ()
+                    if projection_barrier is None
+                    else projection_barrier.resource_uid_aliases_by_family.get(
+                        family, ()
                     )
                 )
-                for family in families
-            }
-            self._event_bus.publish(
-                AppEvents.REMOTE_BID_CONTENT_CHANGED,
-                area_family_projected=areas is not None,
-                condition_family_projected=conditions is not None
-                and folders is not None,
-                database_id=batch.database_id,
-                bid_uid=str(bid_uid),
-                families=sorted(families),
-                resource_uids_by_family=resource_uids_by_family,
-                affected_page_uids_by_family=affected_page_uids_by_family,
-                defer_plan_projection=projection_barrier is not None,
-                local_completion=local_completion,
-                image_sources_unchanged=image_sources_unchanged,
-                mesh_scene_unchanged=mesh_scene_unchanged,
-                page_texture_only=page_texture_only,
             )
-        condition_projection_required = (
-            condition_projection_changed
-            and condition_changes_require_plan_refresh(
-                condition_changed_fields,
-                condition_change_operations,
+            for family in projection.families
+        }
+        self._event_bus.publish(
+            AppEvents.REMOTE_BID_CONTENT_CHANGED,
+            area_family_projected=projection.areas is not None,
+            condition_family_projected=projection.condition_family_projected,
+            database_id=database_id,
+            bid_uid=str(projection.bid_uid),
+            families=sorted(projection.families),
+            resource_uids_by_family=resource_uids_by_family,
+            affected_page_uids_by_family=projection.affected_page_uids_by_family,
+            defer_plan_projection=projection_barrier is not None,
+            local_completion=local_completion,
+            image_sources_unchanged=image_sources_unchanged,
+            mesh_scene_unchanged=rendering.mesh_scene_unchanged,
+            page_texture_only=rendering.page_texture_only,
+        )
+        return resource_uids_by_family
+
+    def _request_plan_projection(
+        self,
+        database_id: str,
+        projection_barrier: RemoteProjectionBarrier,
+        projection: _ActiveBidProjection,
+        condition_summary: _ConditionChangeSummary,
+        content: tuple[_RenderingImpact, dict[str, list[str]]],
+    ) -> None:
+        rendering, resource_uids_by_family = content
+        projected_families = tuple(sorted(projection.families))
+        projected_condition_uids = tuple(
+            sorted(
+                {
+                    change.resource.resource_id
+                    for change in condition_summary.condition_changes
+                }
             )
         )
-        plan_projection_required = (
-            condition_projection_required or areas is not None or bool(families)
+        if condition_summary.unclassified_collection:
+            projected_condition_uids = tuple(sorted(projection.conditions or ()))
+        self._event_bus.publish(
+            AppEvents.REMOTE_PLAN_PROJECTION_REQUESTED,
+            mesh_scene_unchanged=rendering.mesh_scene_unchanged,
+            page_texture_only=rendering.page_texture_only,
+            database_id=database_id,
+            bid_uid=str(projection.bid_uid),
+            runtime_generation=projection_barrier.runtime_generation,
+            families=projected_families,
+            condition_uids=projected_condition_uids,
+            condition_changed_fields=(
+                tuple(condition_summary.changed_fields)
+                if condition_summary.projection_changed
+                else None
+            ),
+            condition_change_operations=tuple(condition_summary.change_operations),
+            areas_changed=projection.areas is not None,
+            resource_uids_by_family={
+                family: tuple(resource_uids_by_family[family])
+                for family in projected_families
+            },
+            barrier=projection_barrier,
+            affected_page_uids_by_family=projection.affected_page_uids_by_family,
         )
-        if projection_barrier is not None and plan_projection_required:
-            projected_families = tuple(sorted(families))
-            projected_condition_uids = tuple(
-                sorted({change.resource.resource_id for change in condition_changes})
-            )
-            if unclassified_condition_collection:
-                projected_condition_uids = tuple(sorted(conditions or ()))
-            self._event_bus.publish(
-                AppEvents.REMOTE_PLAN_PROJECTION_REQUESTED,
-                mesh_scene_unchanged=mesh_scene_unchanged,
-                page_texture_only=page_texture_only,
-                database_id=batch.database_id,
-                bid_uid=str(bid_uid),
-                runtime_generation=projection_barrier.runtime_generation,
-                families=projected_families,
-                condition_uids=projected_condition_uids,
-                condition_changed_fields=(
-                    tuple(condition_changed_fields)
-                    if condition_projection_changed
-                    else None
-                ),
-                condition_change_operations=tuple(condition_change_operations),
-                areas_changed=areas is not None,
-                resource_uids_by_family={
-                    family: tuple(resource_uids_by_family[family])
-                    for family in projected_families
-                },
-                barrier=projection_barrier,
-                affected_page_uids_by_family=affected_page_uids_by_family,
-            )
-        return ReconciliationResult(applied=True)
 
     @staticmethod
     def _resolve_takeoff_page_ownership(

@@ -31,6 +31,7 @@ from ost_visualizer.application.services.remote_change_reconciliation_service im
 )
 from ost_visualizer.application.services.sql_collaboration_coordinator import (
     SqlCollaborationCoordinator,
+    SqlCollaborationServices,
 )
 from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
 from ost_visualizer.domain.entities.database_descriptor import (
@@ -65,6 +66,50 @@ _MAX_TIMEOUT_SECONDS = 120
 _MAX_TEXT_LENGTH = 512
 
 
+def _spawned_client_stack_did_not_shut() -> RuntimeError:
+    return RuntimeError("The spawned client stack did not shut down cleanly")
+
+
+def _exceeds_its_bounded_result_size(name) -> ValueError:
+    return ValueError(f"{name} exceeds its bounded result size")
+
+
+def _process_id_cannot_be_negative() -> ValueError:
+    return ValueError("process_id cannot be negative")
+
+
+def _client_result_payload_has_unexpected_fields() -> ValueError:
+    return ValueError("Client result payload has unexpected fields")
+
+
+def _timeout_seconds_must_be_between_0() -> ValueError:
+    return ValueError("timeout_seconds must be between 0 and 120")
+
+
+def _two_client_runs_require_distinct_client() -> ValueError:
+    return ValueError("Two-client runs require distinct client identities")
+
+
+def _spawned_sql_clients_returned_invalid_identities() -> RuntimeError:
+    return RuntimeError("Spawned SQL clients returned invalid identities")
+
+
+def _spawned_sql_client_did_not_exit() -> RuntimeError:
+    return RuntimeError("A spawned SQL client did not exit within the timeout")
+
+
+def _sql_client_failed(client_id, error) -> RuntimeError:
+    return RuntimeError(f"SQL client {client_id} failed: {error}")
+
+
+def _sql_client_did_not_clean_up(client_id) -> RuntimeError:
+    return RuntimeError(f"SQL client {client_id} did not clean up completely")
+
+
+def _timed_out_waiting_for_a_spawned() -> RuntimeError:
+    return RuntimeError("Timed out waiting for a spawned SQL client")
+
+
 class ClientScenario(StrEnum):
     FOUNDATION_PROBE = "foundation_probe"
     FAIL = "fail"
@@ -94,14 +139,14 @@ class ClientProcessResult:
         _bounded_text(self.stack_identity, "stack_identity")
         _bounded_text(self.error, "error")
         if self.process_id < 0:
-            raise ValueError("process_id cannot be negative")
+            raise _process_id_cannot_be_negative()
         self._validate_values(self.cleanup_errors, "cleanup_errors")
         self._validate_values(self.remaining_resources, "remaining_resources")
 
     @staticmethod
     def _validate_values(values: tuple[str, ...], name: str) -> None:
         if len(values) > _MAX_RESULT_VALUES:
-            raise ValueError(f"{name} exceeds its bounded result size")
+            raise _exceeds_its_bounded_result_size(name)
         for value in values:
             _bounded_text(value, name)
 
@@ -127,7 +172,7 @@ class ClientProcessResult:
             "error",
         }
         if set(payload) != known_fields:
-            raise ValueError("Client result payload has unexpected fields")
+            raise _client_result_payload_has_unexpected_fields()
         result = cls(**payload)
         result.validate()
         return result
@@ -140,19 +185,15 @@ class TwoClientRunResult:
     def assert_clean(self) -> None:
         for client in self.clients:
             if client.error:
-                raise RuntimeError(
-                    f"SQL client {client.client_id} failed: {client.error}"
-                )
+                raise _sql_client_failed(client.client_id, client.error)
             if client.cleanup_errors or client.remaining_resources:
-                raise RuntimeError(
-                    f"SQL client {client.client_id} did not clean up completely"
-                )
+                raise _sql_client_did_not_clean_up(client.client_id)
 
 
 class TwoClientProcessHarness:
     def __init__(self, *, timeout_seconds: float = 10.0) -> None:
         if timeout_seconds <= 0 or timeout_seconds > _MAX_TIMEOUT_SECONDS:
-            raise ValueError("timeout_seconds must be between 0 and 120")
+            raise _timeout_seconds_must_be_between_0()
         self._timeout_seconds = timeout_seconds
         self._context = multiprocessing.get_context("spawn")
 
@@ -168,7 +209,7 @@ class TwoClientProcessHarness:
         first.validate()
         second.validate()
         if first.client_id == second.client_id:
-            raise ValueError("Two-client runs require distinct client identities")
+            raise _two_client_runs_require_distinct_client()
         barrier = self._context.Barrier(2, timeout=self._timeout_seconds)
         result_queue = self._context.Queue(maxsize=2)
         processes = (
@@ -185,7 +226,7 @@ class TwoClientProcessHarness:
                 payload = result_queue.get(timeout=self._timeout_seconds)
                 results.append(ClientProcessResult.from_payload(payload))
         except queue.Empty as exc:
-            raise RuntimeError("Timed out waiting for a spawned SQL client") from exc
+            raise _timed_out_waiting_for_a_spawned() from exc
         finally:
             try:
                 if len(started_processes) == len(processes):
@@ -197,7 +238,7 @@ class TwoClientProcessHarness:
                 result_queue.join_thread()
         by_client = {result.client_id: result for result in results}
         if set(by_client) != {first.client_id, second.client_id}:
-            raise RuntimeError("Spawned SQL clients returned invalid identities")
+            raise _spawned_sql_clients_returned_invalid_identities()
         ordered = (by_client[first.client_id], by_client[second.client_id])
         return TwoClientRunResult(ordered)
 
@@ -219,7 +260,7 @@ class TwoClientProcessHarness:
         alive = tuple(process for process in processes if process.is_alive())
         if alive:
             self._terminate(alive)
-            raise RuntimeError("A spawned SQL client did not exit within the timeout")
+            raise _spawned_sql_client_did_not_exit()
 
     def _terminate(self, processes: tuple[BaseProcess, ...]) -> None:
         for process in processes:
@@ -330,15 +371,17 @@ def _construct_independent_application_stack() -> None:
     )
     bridge = QtCallbackBridge()
     coordinator = SqlCollaborationCoordinator(
-        descriptors,
-        store,
-        remote_reader,
-        bridge,
-        reconciliation,
-        capabilities,
-        sessions,
-        tokens,
-        drafts,
+        SqlCollaborationServices(
+            descriptors,
+            store,
+            remote_reader,
+            bridge,
+            reconciliation,
+            capabilities,
+            sessions,
+            tokens,
+            drafts,
+        ),
         event_bus,
         SQL_SCHEMA_V1.version,
         pending_mutations=PendingMutationRegistry(),
@@ -350,9 +393,9 @@ def _construct_independent_application_stack() -> None:
     )
     application.processEvents()
     if shutdown_results != [(True, "")]:
-        raise RuntimeError("The spawned client stack did not shut down cleanly")
+        raise _spawned_client_stack_did_not_shut()
 
 
 def _bounded_text(value: str, name: str) -> None:
     if len(value) > _MAX_TEXT_LENGTH:
-        raise ValueError(f"{name} exceeds its bounded result size")
+        raise _exceeds_its_bounded_result_size(name)

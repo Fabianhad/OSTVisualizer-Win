@@ -15,6 +15,22 @@ GENERIC_FAILURE = (
 )
 
 
+def _invalid_response() -> ValueError:
+    return ValueError("invalid response")
+
+
+def _winerror_10054_connection_reset() -> OSError:
+    return OSError("[WinError 10054] connection reset")
+
+
+def _dispatch_failed() -> RuntimeError:
+    return RuntimeError("dispatch failed")
+
+
+def _join_failed() -> RuntimeError:
+    return RuntimeError("join failed")
+
+
 class LicenseThreadManagerTests(unittest.TestCase):
     def _join(self, thread):
         thread.join(timeout=2.0)
@@ -23,7 +39,7 @@ class LicenseThreadManagerTests(unittest.TestCase):
     def test_license_thread_manager_removes_thread_when_callback_dispatch_fails(self):
         class RaisingBridge:
             def request_callback(self, _callback, _success, _message):
-                raise RuntimeError("dispatch failed")
+                raise _dispatch_failed()
 
         manager = LicenseThreadManager(logging.getLogger("test"))
         self.addCleanup(manager.cleanup)
@@ -138,7 +154,7 @@ class LicenseThreadManagerTests(unittest.TestCase):
                 return True
 
             def join(self, timeout=None):
-                raise RuntimeError("join failed")
+                raise _join_failed()
 
         class RecordingThread:
             name = "recording"
@@ -172,7 +188,7 @@ class LicenseThreadManagerTests(unittest.TestCase):
                 queued.append((callback, success, message))
 
         def operation():
-            raise ValueError("invalid response")
+            raise _invalid_response()
 
         manager = LicenseThreadManager(logging.getLogger("test"))
         self.addCleanup(manager.cleanup)
@@ -683,7 +699,7 @@ class LicenseThreadManagerMessageTests(unittest.TestCase):
         bridge = self._Bridge()
 
         def boom():
-            raise OSError("[WinError 10054] connection reset")
+            raise _winerror_10054_connection_reset()
 
         thread = manager.spawn_with_bridge(
             boom,
@@ -890,7 +906,7 @@ class LicenseThreadManagerJoinFailureReportingTests(unittest.TestCase):
                 return True
 
             def join(self, timeout=None):
-                raise RuntimeError("join failed")
+                raise _join_failed()
 
         logger = self._Logger()
         manager = LicenseThreadManager(logger)

@@ -126,6 +126,50 @@ from tests.presentation.managers.permission_support import _License
 _FIRST_PARENT_MAX_X = 20.0
 
 
+def _queue_unavailable() -> RuntimeError:
+    return RuntimeError("queue unavailable")
+
+
+def _queued_takeoff_placement_requires() -> ValueError:
+    return ValueError("A queued takeoff placement requires at least one takeoff")
+
+
+def _cleanup_step_failed() -> OSError:
+    return OSError("cleanup step failed")
+
+
+def _selection_boom() -> RuntimeError:
+    return RuntimeError("selection boom")
+
+
+def _test_must_supply_its_annotation_writer() -> AssertionError:
+    return AssertionError("The test must supply its annotation writer")
+
+
+def _picker_must_not_open() -> AssertionError:
+    return AssertionError("the picker must not open")
+
+
+def _stale_hotlink_dialog_result() -> AssertionError:
+    return AssertionError("stale hotlink dialog result must not be read")
+
+
+def _plan_projection_failed() -> RuntimeError:
+    return RuntimeError("plan projection failed")
+
+
+def _bus_unavailable() -> OSError:
+    return OSError("bus unavailable")
+
+
+def _pending_release_failed() -> RuntimeError:
+    return RuntimeError("pending release failed")
+
+
+def _unsupported_fake_property_kind(property_kind) -> AssertionError:
+    return AssertionError(f"Unsupported fake property kind: {property_kind}")
+
+
 def _named_view_annotation(uid: str, name: str) -> BidAnnotation:
     return BidAnnotation(
         uid=uid,
@@ -729,7 +773,7 @@ class FakeWriteService:
             )
         if success and annotation_positions:
             if self.annotation_write_service is None:
-                raise AssertionError("The test must supply its annotation writer")
+                raise _test_must_supply_its_annotation_writer()
             success = self.annotation_write_service.save_annotation_positions(
                 database_id,
                 list(annotation_positions),
@@ -810,7 +854,7 @@ class FakeWriteService:
                 if not success:
                     break
         else:
-            raise AssertionError(f"Unsupported fake property kind: {property_kind}")
+            raise _unsupported_fake_property_kind(property_kind)
         return MutationExecutionResult(
             outcome_status=(
                 MutationOutcomeStatus.COMMITTED
@@ -5906,7 +5950,7 @@ class PlanViewActionHandlerOnHotlinkPlacementRequestedTests(
 
         class ForbiddenDialog:
             def __init__(self, named_views, parent=None):
-                raise AssertionError("the picker must not open")
+                raise _picker_must_not_open()
 
         with patch.object(handler_module, "SelectNamedViewDialog", ForbiddenDialog):
             handler.on_hotlink_placement_requested([9.0, 11.0], "p1")
@@ -5936,7 +5980,7 @@ class PlanViewActionHandlerOnHotlinkPlacementRequestedTests(
                 return handler_module.QtWidgets.QDialog.DialogCode.Accepted
 
             def result_data(self):
-                raise AssertionError("stale hotlink dialog result must not be read")
+                raise _stale_hotlink_dialog_result()
 
             def deleteLater(self):
                 pass
@@ -6033,7 +6077,7 @@ class PlanViewActionHandlerOnHotlinkPlacementRequestedTests(
                 return handler_module.QtWidgets.QDialog.DialogCode.Accepted
 
             def result_data(self):
-                raise AssertionError("stale hotlink dialog result must not be read")
+                raise _stale_hotlink_dialog_result()
 
             def deleteLater(self):
                 pass
@@ -7344,7 +7388,7 @@ class PlanViewActionHandlerOnTakeoffCreatedTests(_PlanViewActionHandlerFixture):
     def test_failed_pending_projection_removes_preview_before_queueing_sql(self):
         class FailingEventBus:
             def publish(self, _event_name, **_event_payload):
-                raise RuntimeError("plan projection failed")
+                raise _plan_projection_failed()
 
         data = FakeProjectData()
         write = FakeWriteService()
@@ -14426,7 +14470,7 @@ class PlanViewActionHandlerLateCompletionTests(_SqlFlowFixture):
                 handler, _plan_view, write, _data, undo = self._flow_setup()
 
                 def broken(*args, **kwargs):
-                    raise RuntimeError("queue unavailable")
+                    raise _queue_unavailable()
 
                 setattr(write, method, broken)
                 with self.assertRaisesRegex(RuntimeError, "queue unavailable"):
@@ -14439,7 +14483,7 @@ class PlanViewActionHandlerLateCompletionTests(_SqlFlowFixture):
         plan_view.selected = {"t1"}
 
         def broken(*args, **kwargs):
-            raise RuntimeError("queue unavailable")
+            raise _queue_unavailable()
 
         write.queue_plan_properties = broken
         with self.assertRaisesRegex(RuntimeError, "queue unavailable"):
@@ -14756,7 +14800,7 @@ class _PayloadValidatingWriteService(FakeWriteService):
         int(bid_uid)
         self.callbacks.append(callback)
         if not specs:
-            raise ValueError("A queued takeoff placement requires at least one takeoff")
+            raise _queued_takeoff_placement_requires()
         self.validated.append("placement")
         return super().queue_takeoff_placement(
             database_id, bid_uid, specs, operation_id, callback
@@ -16639,7 +16683,7 @@ class PlanViewActionHandlerPlacementPreviewTests(_PlanViewActionHandlerFixture):
         handler, plan_view, write, data, undo = self._handler()
 
         def broken(*args, **kwargs):
-            raise RuntimeError("queue unavailable")
+            raise _queue_unavailable()
 
         write.queue_takeoff_placement = broken
         with self.assertRaisesRegex(RuntimeError, "queue unavailable"):
@@ -17947,7 +17991,7 @@ class PlanViewActionHandlerPlacementCompletionGapTests(_PlanViewActionHandlerFix
         failures = []
 
         def broken_queue(*args, **kwargs):
-            raise RuntimeError("queue unavailable")
+            raise _queue_unavailable()
 
         def broken_publish(event, **payload):
             if (
@@ -17955,7 +17999,7 @@ class PlanViewActionHandlerPlacementCompletionGapTests(_PlanViewActionHandlerFix
                 and payload["pending"] is False
             ):
                 failures.append(payload)
-                raise OSError("bus unavailable")
+                raise _bus_unavailable()
 
         write.queue_takeoff_placement = broken_queue
         handler._event_bus.publish = broken_publish
@@ -20153,7 +20197,7 @@ class PlanViewActionHandlerQueueExceptionCleanupTests(_PlanViewActionHandlerFixt
         handle = self._grant_lease(handler, write, plan_view)
 
         def broken(*_args, **_kwargs):
-            raise OSError("cleanup step failed")
+            raise _cleanup_step_failed()
 
         plan_view.restore_flushed_positions = broken
         ended = []
@@ -20767,7 +20811,7 @@ class PlanViewActionHandlerA3GapTests(_PlanViewActionHandlerFixture):
         bid = handler._ui_state.get_selected_bid_ref()
 
         def explode():
-            raise RuntimeError("selection boom")
+            raise _selection_boom()
 
         plan_view.begin_deferred_selection = explode
         with self.assertRaisesRegex(RuntimeError, "selection boom"):
@@ -20792,7 +20836,7 @@ class PlanViewActionHandlerA3GapTests(_PlanViewActionHandlerFixture):
 
         def failing(*args, **kwargs):
             if args[3] is False:
-                raise RuntimeError("pending release failed")
+                raise _pending_release_failed()
             return original(*args, **kwargs)
 
         handler._set_plan_items_pending = failing

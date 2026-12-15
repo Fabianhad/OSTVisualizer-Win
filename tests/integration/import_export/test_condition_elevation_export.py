@@ -1,7 +1,6 @@
 import shutil
 import tempfile
 import unittest
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import create_autospec, patch
@@ -10,6 +9,9 @@ from ost_visualizer.application.interfaces.i_uom_service import IUOMService
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
+from ost_visualizer.infrastructure.mdb.xml_documents import (
+    parse_xml_file,
+)
 from ost_visualizer.presentation.handlers import export_handler as export_handler_module
 from ost_visualizer.presentation.visualization.exporters import (
     osp_exporter as osp_exporter_module,
@@ -52,7 +54,7 @@ def _raw_bid_data():
 
 
 def _condition_names(ost_path):
-    root = ET.parse(ost_path).getroot()
+    root = parse_xml_file(ost_path).getroot()
     return [
         element.get("Name")
         for element in root.findall("./Bid/BidConditions/BidCondition")
@@ -171,7 +173,7 @@ class ConditionElevationExportEndToEndTests(unittest.TestCase):
             "export_as_ost",
             config=Config(ost_osp_export_drop_condition_elevation=True),
         )
-        root = ET.parse(destination).getroot()
+        root = parse_xml_file(destination).getroot()
         conditions = root.findall("./Bid/BidConditions/BidCondition")
         collided = [c for c in conditions if c.get("Name") == EXPORTED_NAMES[0]]
         self.assertEqual(len(collided), 2)

@@ -8,6 +8,7 @@ from ...shared.texts import (
     CLIENT_PERMISSIONS_MESSAGE_SQL_EDITING_REQUIRES_THE_CONFIGURED_USER,
     CLIENT_PERMISSIONS_MESSAGE_THIS_SQL_DATABASE_IS_NOT_WRITABLE,
 )
+from ..errors import sql_mutation_context_requires_both_session
 from .database_metadata_contract import DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
 from .errors import SqlErrorCode, SqlErrorDetails, SqlInfrastructureError
 from .schema_definition import (
@@ -49,6 +50,57 @@ SQL_CLIENT_PROTECTED_OSTV_TABLES = tuple(
 )
 
 
+_REQUIRE_SQL_CLIENT_EDITABILITY_SQL = (
+    "{context_sql}/* ostv_permission_snapshot */ SELECT "
+    "COALESCE(IS_ROLEMEMBER(?, USER_NAME()), 0), COALESCE(IS_ROLEMEMBER(?, "
+    "USER_NAME()), 0), COALESCE(HAS_PERMS_BY_NAME(?, N'SCHEMA', N'VIEW "
+    "DEFINITION'), 0), COALESCE(HAS_PERMS_BY_NAME(?, N'SCHEMA', N'VIEW "
+    "DEFINITION'), 0), CASE WHEN COALESCE((SELECT p.[default_schema_name] "
+    "FROM sys.database_principals p WHERE p.[name]=USER_NAME()), N'')=N'dbo' "
+    "THEN 1 ELSE 0 END, m.[SchemaVersion], sm.[Checksum], "
+    "CONVERT(nvarchar(128), DATABASEPROPERTYEX(DB_NAME(), "
+    "N'Updateability')), m.[WriterMode], a.[AdapterState], "
+    "a.[ResourceCatalogChecksum], CASE WHEN EXISTS (SELECT 1 FROM "
+    "sys.change_tracking_databases WHERE database_id=DB_ID()) THEN 1 ELSE 0 "
+    "END, CASE WHEN EXISTS (SELECT 1 FROM sys.change_tracking_tables WHERE "
+    "object_id=OBJECT_ID(N'ostv.ChangeTransactions')) THEN 1 ELSE 0 END, "
+    "CASE WHEN EXISTS (SELECT 1 FROM sys.databases WHERE database_id=DB_ID() "
+    "AND snapshot_isolation_state=1) THEN 1 ELSE 0 END, CASE WHEN EXISTS "
+    "(SELECT 1 FROM sys.change_tracking_databases WHERE database_id=DB_ID() "
+    "AND retention_period={sql_change_tracking_retention_days} AND "
+    "retention_period_units_desc=N'DAYS' AND is_auto_cleanup_on=1) THEN 1 "
+    "ELSE 0 END, permissions.[WritableCount], "
+    "permissions.[InvalidWritableCount], permissions.[ProtectedWriteCount], "
+    "COALESCE(HAS_PERMS_BY_NAME({marker_name}, N'OBJECT', N'SELECT'), 0), "
+    "COALESCE(HAS_PERMS_BY_NAME({marker_name}, N'OBJECT', N'INSERT'), 0), "
+    "COALESCE(HAS_PERMS_BY_NAME({marker_name}, N'OBJECT', N'UPDATE'), 0), "
+    "COALESCE(HAS_PERMS_BY_NAME({marker_name}, N'OBJECT', N'DELETE'), 0), "
+    "COALESCE(HAS_PERMS_BY_NAME({marker_name}, N'OBJECT', N'VIEW CHANGE "
+    "TRACKING'), 0) FROM [ostv].[DatabaseMetadata] m JOIN "
+    "[ostv].[SchemaMigrations] sm ON sm.[Version]=m.[SchemaVersion] JOIN "
+    "[ostv].[ExternalAdapterState] a ON a.[SingletonId]=1 CROSS JOIN (SELECT "
+    "COALESCE(SUM(CASE WHEN t.[name] IN ({writable_placeholders}) THEN 1 "
+    "ELSE 0 END), 0) AS [WritableCount], COALESCE(SUM(CASE WHEN t.[name] IN "
+    "({writable_placeholders}) AND NOT (COALESCE(HAS_PERMS_BY_NAME(N'ostv.' "
+    "+ QUOTENAME(t.[name]), N'OBJECT', N'SELECT'), 0)=1 AND "
+    "COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + QUOTENAME(t.[name]), N'OBJECT', "
+    "N'INSERT'), 0)=1 AND COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + "
+    "QUOTENAME(t.[name]), N'OBJECT', N'UPDATE'), 0)=1 AND "
+    "COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + QUOTENAME(t.[name]), N'OBJECT', "
+    "N'DELETE'), 0)=1) THEN 1 ELSE 0 END), 0) AS [InvalidWritableCount], "
+    "COALESCE(SUM(CASE WHEN t.[name] IN ({protected_placeholders}) AND "
+    "(COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + QUOTENAME(t.[name]), N'OBJECT', "
+    "N'INSERT'), 0)=1 OR COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + "
+    "QUOTENAME(t.[name]), N'OBJECT', N'UPDATE'), 0)=1 OR "
+    "COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + QUOTENAME(t.[name]), N'OBJECT', "
+    "N'DELETE'), 0)=1) THEN 1 ELSE 0 END), 0) AS [ProtectedWriteCount] FROM "
+    "sys.tables t JOIN sys.schemas s ON s.[schema_id]=t.[schema_id] WHERE "
+    "s.[name]=N'ostv' AND t.[name] IN ({writable_placeholders}, "
+    "{protected_placeholders})) permissions WHERE "
+    "{database_metadata_current_database_predicate}"
+)
+
+
 def _sql_integer_values_match(row, expected: tuple[int, ...]) -> bool:
     if row is None:
         return False
@@ -62,7 +114,7 @@ def require_sql_client_editability(
     cursor, *, session_id: str = "", transaction_id: str = ""
 ) -> None:
     if bool(session_id) != bool(transaction_id):
-        raise ValueError("SQL mutation context requires both session identities")
+        raise sql_mutation_context_requires_both_session()
     context_sql = ""
     context_parameters: tuple[str, ...] = ()
     if session_id:
@@ -77,62 +129,14 @@ def require_sql_client_editability(
     protected_placeholders = ", ".join("?" for _ in SQL_CLIENT_PROTECTED_OSTV_TABLES)
     marker_name = "N'ostv.' + QUOTENAME(?)"
     cursor.execute(
-        context_sql + "/* ostv_permission_snapshot */ SELECT "
-        "COALESCE(IS_ROLEMEMBER(?, USER_NAME()), 0), "
-        "COALESCE(IS_ROLEMEMBER(?, USER_NAME()), 0), "
-        "COALESCE(HAS_PERMS_BY_NAME(?, N'SCHEMA', N'VIEW DEFINITION'), 0), "
-        "COALESCE(HAS_PERMS_BY_NAME(?, N'SCHEMA', N'VIEW DEFINITION'), 0), "
-        "CASE WHEN COALESCE((SELECT p.[default_schema_name] "
-        "FROM sys.database_principals p WHERE p.[name]=USER_NAME()), N'')="
-        "N'dbo' THEN 1 ELSE 0 END, "
-        "m.[SchemaVersion], sm.[Checksum], "
-        "CONVERT(nvarchar(128), DATABASEPROPERTYEX(DB_NAME(), N'Updateability')), "
-        "m.[WriterMode], a.[AdapterState], a.[ResourceCatalogChecksum], "
-        "CASE WHEN EXISTS (SELECT 1 FROM sys.change_tracking_databases "
-        "WHERE database_id=DB_ID()) THEN 1 ELSE 0 END, "
-        "CASE WHEN EXISTS (SELECT 1 FROM sys.change_tracking_tables "
-        "WHERE object_id=OBJECT_ID(N'ostv.ChangeTransactions')) THEN 1 ELSE 0 END, "
-        "CASE WHEN EXISTS (SELECT 1 FROM sys.databases WHERE "
-        "database_id=DB_ID() AND snapshot_isolation_state=1) THEN 1 ELSE 0 END, "
-        "CASE WHEN EXISTS (SELECT 1 FROM sys.change_tracking_databases "
-        "WHERE database_id=DB_ID() "
-        f"AND retention_period={SQL_CHANGE_TRACKING_RETENTION_DAYS} AND "
-        "retention_period_units_desc=N'DAYS' AND is_auto_cleanup_on=1) "
-        "THEN 1 ELSE 0 END, permissions.[WritableCount], "
-        "permissions.[InvalidWritableCount], permissions.[ProtectedWriteCount], "
-        f"COALESCE(HAS_PERMS_BY_NAME({marker_name}, N'OBJECT', N'SELECT'), 0), "
-        f"COALESCE(HAS_PERMS_BY_NAME({marker_name}, N'OBJECT', N'INSERT'), 0), "
-        f"COALESCE(HAS_PERMS_BY_NAME({marker_name}, N'OBJECT', N'UPDATE'), 0), "
-        f"COALESCE(HAS_PERMS_BY_NAME({marker_name}, N'OBJECT', N'DELETE'), 0), "
-        f"COALESCE(HAS_PERMS_BY_NAME({marker_name}, N'OBJECT', "
-        "N'VIEW CHANGE TRACKING'), 0) "
-        "FROM [ostv].[DatabaseMetadata] m "
-        "JOIN [ostv].[SchemaMigrations] sm ON sm.[Version]=m.[SchemaVersion] "
-        "JOIN [ostv].[ExternalAdapterState] a ON a.[SingletonId]=1 "
-        "CROSS JOIN (SELECT "
-        f"COALESCE(SUM(CASE WHEN t.[name] IN ({writable_placeholders}) "
-        "THEN 1 ELSE 0 END), 0) AS [WritableCount], "
-        f"COALESCE(SUM(CASE WHEN t.[name] IN ({writable_placeholders}) AND NOT ("
-        "COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + QUOTENAME(t.[name]), "
-        "N'OBJECT', N'SELECT'), 0)=1 AND "
-        "COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + QUOTENAME(t.[name]), "
-        "N'OBJECT', N'INSERT'), 0)=1 AND "
-        "COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + QUOTENAME(t.[name]), "
-        "N'OBJECT', N'UPDATE'), 0)=1 AND "
-        "COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + QUOTENAME(t.[name]), "
-        "N'OBJECT', N'DELETE'), 0)=1) THEN 1 ELSE 0 END), 0) "
-        "AS [InvalidWritableCount], "
-        f"COALESCE(SUM(CASE WHEN t.[name] IN ({protected_placeholders}) AND ("
-        "COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + QUOTENAME(t.[name]), "
-        "N'OBJECT', N'INSERT'), 0)=1 OR "
-        "COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + QUOTENAME(t.[name]), "
-        "N'OBJECT', N'UPDATE'), 0)=1 OR "
-        "COALESCE(HAS_PERMS_BY_NAME(N'ostv.' + QUOTENAME(t.[name]), "
-        "N'OBJECT', N'DELETE'), 0)=1) THEN 1 ELSE 0 END), 0) "
-        "AS [ProtectedWriteCount] FROM sys.tables t JOIN sys.schemas s "
-        "ON s.[schema_id]=t.[schema_id] WHERE s.[name]=N'ostv' AND "
-        f"t.[name] IN ({writable_placeholders}, {protected_placeholders})) "
-        "permissions WHERE " + DATABASE_METADATA_CURRENT_DATABASE_PREDICATE,
+        _REQUIRE_SQL_CLIENT_EDITABILITY_SQL.format(
+            context_sql=context_sql,
+            sql_change_tracking_retention_days=SQL_CHANGE_TRACKING_RETENTION_DAYS,
+            marker_name=marker_name,
+            writable_placeholders=writable_placeholders,
+            protected_placeholders=protected_placeholders,
+            database_metadata_current_database_predicate=DATABASE_METADATA_CURRENT_DATABASE_PREDICATE,
+        ),
         *context_parameters,
         *SQL_CLIENT_DATABASE_ROLES,
         *SQL_CLIENT_SCHEMA_VISIBILITY,

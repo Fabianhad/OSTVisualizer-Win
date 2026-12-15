@@ -4,7 +4,6 @@ import hashlib
 import os
 import tempfile
 import unittest
-import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -14,10 +13,15 @@ from ost_visualizer.infrastructure.mdb.importers import (
     osp_importer as osp_importer_module,
 )
 from ost_visualizer.infrastructure.mdb.importers.osp_importer import OspImporter
+from ost_visualizer.infrastructure.mdb.xml_documents import (
+    parse_xml_file,
+    parse_xml_text,
+)
 from ost_visualizer.shared.texts import (
     OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED,
 )
 from tests.helpers import skips
+from tests.helpers.hostile_xml import hostile_documents
 from tests.helpers.import_workflow import (
     FakeImporter as _import_workflow_FakeImporter,
     FakeOspCab as _import_workflow_FakeOspCab,
@@ -31,6 +35,30 @@ _FAILING_COPY_CALL = 2
 
 
 _SYSTEM_DRIVE_VARIABLE = "SystemDrive"
+
+
+def _cab_listing_unreadable() -> OSError:
+    return OSError("cab listing unreadable")
+
+
+def _cleanup_blocked() -> OSError:
+    return OSError("cleanup blocked")
+
+
+def _importer_exploded() -> RuntimeError:
+    return RuntimeError("importer exploded")
+
+
+def _disk_full() -> OSError:
+    return OSError("disk full")
+
+
+def _parent_unusable() -> OSError:
+    return OSError("parent unusable")
+
+
+def _not_an_os_error() -> ValueError:
+    return ValueError("not an os error")
 
 
 class _StagedOstRecorder(_import_workflow_FakeImporter):
@@ -184,7 +212,7 @@ class OspImporterHelperTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ost_path = Path(folder, "Project.ost")
             ost_path.write_text(original, encoding="utf-8")
-            tree = ET.parse(ost_path)
+            tree = parse_xml_file(ost_path)
             importer = OspImporter(_import_workflow_FakeImporter())
             importer._rewrite_image_paths(tree, ost_path, {"C:\\zzz.png": "D:\\x.png"})
             self.assertEqual(ost_path.read_text(encoding="utf-8"), original)
@@ -197,7 +225,7 @@ class OspImporterHelperTests(unittest.TestCase):
                     "": "D:\\blank.png",
                 },
             )
-            pages = ET.parse(ost_path).getroot().findall("BidPage")
+            pages = parse_xml_file(ost_path).getroot().findall("BidPage")
             self.assertEqual(
                 [
                     (page.get("ImagePath"), page.get("OverlayImagePath"))
@@ -419,7 +447,7 @@ class OspImporterImageAndPackageTests(unittest.TestCase):
     ):
         class RaisingImporter(_import_workflow_FakeImporter):
             def import_ost(self, source_path, target_path, project_uid=None):
-                raise RuntimeError("importer exploded")
+                raise _importer_exploded()
 
         fake_cab = _import_workflow_FakeOspCab()
         original_cab = osp_importer_module.ost_cab
@@ -554,7 +582,7 @@ class OspImporterImageAndPackageTests(unittest.TestCase):
         original_rmtree = osp_importer_module.shutil.rmtree
 
         def failing_rmtree(_path):
-            raise OSError("cleanup blocked")
+            raise _cleanup_blocked()
 
         try:
             osp_importer_module.ost_cab = fake_cab
@@ -940,7 +968,7 @@ class _MissingImageExtractCab(_import_workflow_FakeOspCab):
 
 class _UnreadableListingCab(_import_workflow_FakeOspCab):
     def list_cab(self, _source_path):
-        raise OSError("cab listing unreadable")
+        raise _cab_listing_unreadable()
 
 
 class _ReturningImporter(_import_workflow_FakeImporter):
@@ -1102,7 +1130,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
 
         def flaky_copy(source, destination):
             if copied:
-                raise OSError("disk full")
+                raise _disk_full()
             copied.append(destination)
             return real_copy(source, destination)
 
@@ -1132,7 +1160,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
         def flaky_copy(source, destination):
             calls.append(destination)
             if len(calls) == _FAILING_COPY_CALL:
-                raise OSError("disk full")
+                raise _disk_full()
 
         with (
             patch.object(osp_importer_module.shutil, "copy2", flaky_copy),
@@ -1168,7 +1196,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
                 tmp_path, ost_path, dest_dir, _image_members(member)
             )
         self.assertEqual(copy.call_count, 1)
-        page = ET.parse(ost_path).getroot().find(".//BidPage")
+        page = parse_xml_file(ost_path).getroot().find(".//BidPage")
         self.assertEqual(page.get("ImagePath"), str(dest_dir / "plan.pdf"))
         self.assertEqual(page.get("OverlayImagePath"), str(dest_dir / "plan.pdf"))
         self.assertEqual([path.name for path in dest_dir.iterdir()], ["plan.pdf"])
@@ -1226,7 +1254,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
             "TempImages!.tmp\\over.pdf", "TempImages!.tmp\\img.pdf"
         )
         collect = OspImporter(_import_workflow_FakeImporter())._collect_image_references
-        resolved_overlay = ET.fromstring(
+        resolved_overlay = parse_xml_text(
             _page_xml(("ImagePath", ""), ("OverlayImagePath", "C:\\x\\over.pdf"))
         )
         refs = collect(resolved_overlay, members)
@@ -1234,7 +1262,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
             [(ref.original_path, ref.member_name) for ref in refs],
             [("C:\\x\\over.pdf", "TempImages!.tmp\\over.pdf")],
         )
-        unsupported_first = ET.fromstring(
+        unsupported_first = parse_xml_text(
             _page_xml(
                 ("ImagePath", "C:\\x\\notes.txt"),
                 ("OverlayImagePath", "C:\\x\\over.pdf"),
@@ -1243,7 +1271,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
         with self.assertNoLogs(osp_importer_module.logger, level="WARNING"):
             refs = collect(unsupported_first, members)
         self.assertEqual([ref.original_path for ref in refs], ["C:\\x\\over.pdf"])
-        missing_first = ET.fromstring(
+        missing_first = parse_xml_text(
             _page_xml(
                 ("ImagePath", "C:\\x\\gone.pdf"),
                 ("OverlayImagePath", "C:\\x\\over.pdf"),
@@ -1293,7 +1321,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
             parent = location.get("dir")
             seen.append(parent)
             if parent is not None:
-                raise OSError("parent unusable")
+                raise _parent_unusable()
             return real_mkdtemp(prefix=prefix, dir=str(folder))
 
         with (
@@ -1622,7 +1650,7 @@ class OspImporterRealArchiveTests(unittest.TestCase):
         staged_image = work / "Project" / "plan.pdf"
         self.assertEqual(staged_image.read_bytes(), b"%PDF packaged drawing")
         self.assertEqual(
-            ET.fromstring(staged_text).find(".//BidPage").get("ImagePath"),
+            parse_xml_text(staged_text).find(".//BidPage").get("ImagePath"),
             str(staged_image),
         )
         self.assertFalse(staged_path.parent.exists())
@@ -1708,7 +1736,7 @@ class OspImporterSecondPassTests(unittest.TestCase):
         def mkdtemp(prefix=None, **location):
             parent = location.get("dir")
             if parent is not None:
-                raise ValueError("not an os error")
+                raise _not_an_os_error()
             return real_mkdtemp(prefix=prefix, dir=str(folder))
 
         with (
@@ -1949,7 +1977,7 @@ class OspImporterSecondPassContractTests(unittest.TestCase):
     def test_unresolved_image_warning_is_a_warning_and_the_result_is_a_list(self):
         members = _image_members("TempImages!.tmp\\over.pdf")
         collect = OspImporter(_import_workflow_FakeImporter())._collect_image_references
-        root = ET.fromstring(
+        root = parse_xml_text(
             _page_xml(
                 ("ImagePath", "C:\\x\\gone.pdf"),
                 ("OverlayImagePath", "C:\\x\\over.pdf"),
@@ -2375,13 +2403,13 @@ class OspImporterReservedAndDeviceNameTests(unittest.TestCase):
     def test_only_page_rows_contribute_image_references_and_rewrites(self):
         members = _image_members("TempImages!.tmp\\plan.pdf")
         importer = OspImporter(_import_workflow_FakeImporter())
-        root = ET.fromstring(
+        root = parse_xml_text(
             "<Root><Other ImagePath='C:\\x\\plan.pdf'/>"
             "<BidPage ImagePath='C:\\x\\plan.pdf'/></Root>"
         )
         refs = importer._collect_image_references(root, members)
         self.assertEqual([ref.original_path for ref in refs], ["C:\\x\\plan.pdf"])
-        only_other = ET.fromstring("<Root><Other ImagePath='C:\\x\\plan.pdf'/></Root>")
+        only_other = parse_xml_text("<Root><Other ImagePath='C:\\x\\plan.pdf'/></Root>")
         with self.assertNoLogs(osp_importer_module.logger, level="WARNING"):
             self.assertEqual(
                 importer._collect_image_references(only_other, members), []
@@ -2394,9 +2422,11 @@ class OspImporterReservedAndDeviceNameTests(unittest.TestCase):
                 encoding="utf-8",
             )
             importer._rewrite_image_paths(
-                ET.parse(ost_path), ost_path, {"C:\\x\\plan.pdf": "D:\\staged.pdf"}
+                parse_xml_file(ost_path),
+                ost_path,
+                {"C:\\x\\plan.pdf": "D:\\staged.pdf"},
             )
-            parsed = ET.parse(ost_path).getroot()
+            parsed = parse_xml_file(ost_path).getroot()
             self.assertEqual(parsed.find("Other").get("ImagePath"), "C:\\x\\plan.pdf")
             self.assertEqual(parsed.find("BidPage").get("ImagePath"), "D:\\staged.pdf")
 
@@ -2750,8 +2780,27 @@ class OspImportResultTests(unittest.TestCase):
 
         class RaisingImporter(_import_workflow_FakeImporter):
             def import_ost(self, source_path, target_path, project_uid=None):
-                raise RuntimeError("importer exploded")
+                raise _importer_exploded()
 
         self._use_cab(_import_workflow_FakeOspCab())
         result = self._import(RaisingImporter())
         self.assertEqual((result.status, result.message), (ImportStatus.UNEXPECTED, ""))
+
+
+class OspImporterHostileXmlTests(unittest.TestCase):
+    def test_a_doctype_entity_expansion_or_external_entity_is_corrupt_ost_data(self):
+        for label, document in hostile_documents("XML_ROOT").items():
+            with self.subTest(label=label):
+                fake_cab = _import_workflow_FakeOspCab(ost_xml=document)
+                importer = _import_workflow_FakeImporter()
+                with (
+                    patch.object(osp_importer_module, "ost_cab", fake_cab),
+                    self.assertLogs(osp_importer_module.logger, level="ERROR") as logs,
+                ):
+                    result = OspImporter(importer).import_osp(
+                        "hostile.osp", "target.mdb", "project-1"
+                    )
+                self.assertFalse(result)
+                self.assertIn("embedded OST data is corrupt", "\n".join(logs.output))
+                self.assertEqual(importer.calls, [])
+                self.assertFalse(fake_cab.root.exists())

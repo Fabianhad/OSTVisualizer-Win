@@ -42,6 +42,15 @@ from tools.manage_sql_development import (
     write_secrets_atomic,
 )
 
+_FIXTURE_FROM_THE_FILE = "from-the-file"
+_FIXTURE_FROM_THE_STORE = "from-the-store"
+_FIXTURE_PREVIOUS = "previous"
+_FIXTURE_STALE = "stale"
+
+_FIXTURE_RUNTIME_ONLY_TEST_VALUE_DROP_LOGIN = (
+    "runtime-only-test-value'; DROP LOGIN sa;--"
+)
+
 MARKER = "b264d6f1-c518-4898-9a34-e124159195cb"
 
 
@@ -757,7 +766,7 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
 
     def test_login_password_is_sent_as_a_parameter_never_inside_the_sql_text(self):
         connection = FakeConnection()
-        password = "runtime-only-test-value'; DROP LOGIN sa;--"
+        password = _FIXTURE_RUNTIME_ONLY_TEST_VALUE_DROP_LOGIN
         sql_development._set_login_password(connection, password)
         ((sql, params),) = connection.executed
         self.assertEqual(params, (password,))
@@ -1413,13 +1422,13 @@ class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
     def test_an_existing_credential_target_is_acceptable_once_ownership_is_recorded(
         self,
     ):
-        self.provision_with(store_password="from-the-store", registry=True)
+        self.provision_with(store_password=_FIXTURE_FROM_THE_STORE, registry=True)
         self.calls["_client_login_accepts"].assert_called_once_with("from-the-store")
 
     def test_the_credential_store_password_wins_over_the_secrets_file(self):
         self.provision_with(
-            store_password="from-the-store",
-            secrets_password="from-the-file",
+            store_password=_FIXTURE_FROM_THE_STORE,
+            secrets_password=_FIXTURE_FROM_THE_FILE,
             login_exists=True,
             accepts=True,
         )
@@ -1430,7 +1439,7 @@ class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
 
     def test_the_secrets_file_password_is_used_when_the_store_has_none(self):
         self.provision_with(
-            secrets_password="from-the-file", login_exists=True, accepts=True
+            secrets_password=_FIXTURE_FROM_THE_FILE, login_exists=True, accepts=True
         )
         self.calls["_client_login_accepts"].assert_called_once_with("from-the-file")
 
@@ -1441,7 +1450,7 @@ class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
     def test_a_stored_password_the_server_rejects_needs_explicit_rotation(self):
         with self.assertRaisesRegex(RuntimeError, "RotateClientPassword"):
             self.provision_with(
-                secrets_password="stale", login_exists=True, accepts=False
+                secrets_password=_FIXTURE_STALE, login_exists=True, accepts=False
             )
         self.calls["_configure_client_login_and_permissions"].assert_not_called()
         self.store.write_password.assert_not_called()
@@ -1478,7 +1487,7 @@ class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
         self.calls["_set_login_password"].reset_mock()
         with self.assertRaisesRegex(OSError, "store unavailable"):
             self.provision_with(
-                secrets_password="previous",
+                secrets_password=_FIXTURE_PREVIOUS,
                 login_exists=True,
                 accepts=True,
                 rotate=True,

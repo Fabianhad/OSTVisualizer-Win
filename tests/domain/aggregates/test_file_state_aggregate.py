@@ -6,6 +6,14 @@ from ost_visualizer.domain.entities.file_state import FileEntry, FileState
 from tests.helpers import skips
 
 
+def _disk_unavailable() -> OSError:
+    return OSError("disk unavailable")
+
+
+def _temporary_read_failure() -> OSError:
+    return OSError("temporary read failure")
+
+
 class FileStateOwnershipTests(unittest.TestCase):
     def test_failed_file_state_save_preserves_authoritative_in_memory_entries(self):
         original = FileEntry("C:/projects/active.mdb", is_checked=True)
@@ -15,7 +23,7 @@ class FileStateOwnershipTests(unittest.TestCase):
                 return FileState(file_entries=[original])
 
             def save(self, _state):
-                raise OSError("disk unavailable")
+                raise _disk_unavailable()
 
         aggregate = FileStateAggregate(_FailingRepository())
         with self.assertRaises(OSError):
@@ -62,7 +70,7 @@ class FileStateOwnershipTests(unittest.TestCase):
                 self.load_count += 1
                 if self.load_count == 1:
                     return FileState(file_entries=[original])
-                raise OSError("temporary read failure")
+                raise _temporary_read_failure()
 
             def save(self, _state):
                 pass

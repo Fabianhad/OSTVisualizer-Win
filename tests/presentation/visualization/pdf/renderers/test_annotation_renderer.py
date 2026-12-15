@@ -1246,3 +1246,115 @@ class ArcBezierSixtyDegreeTests(unittest.TestCase):
                         places=6,
                     )
                     start = end
+
+
+_GEOMETRY_BRANCH_CASES = {
+    "cloud": ("cloud", [0, 0, 10, 0, 10, 10], {}, ["points"], [6]),
+    "polygon odd": ("polygon", [0, 0, 10, 0, 10], {}, ["points"], [5]),
+    "ink odd": ("ink", [7, 0, 0, 10, 0, 10, 10], {}, ["points"], [7, 6]),
+    "ink even": ("ink", [0, 0, 10, 0], {}, ["points"], [4, 4]),
+    "highlight": (
+        "highlight",
+        [0, 0, 10, 0, 10, 5, 0, 5, 9],
+        {},
+        ["highlight"],
+        [9, 8],
+    ),
+    "highlight short": ("highlight", [0, 0, 10], {}, [], [3]),
+    "oval rotated": ("oval", [0, 0, 20, 10, math.pi / 6], {}, ["oval"], [5, 4]),
+    "oval plain": ("oval", [0, 0, 20, 10], {}, ["oval"], [4, 4]),
+    "oval short": ("oval", [0, 0, 20], {}, [], [3]),
+    "rect corners": ("rect", [0, 0, 20, 0, 20, 10, 0, 10, 0.5], {}, ["shape"], [9, 8]),
+    "rect bounds": ("rect", [5, 7, 1, 2], {}, ["bounds"], [4, 4]),
+    "rect six": ("rect", [5, 7, 1, 2, 3, 9], {}, ["bounds"], [6, 6]),
+    "rect short": ("rect", [5, 7, 1], {}, [], [3]),
+    "line": ("line", [1, 2, 3, 4], {}, ["line"], [4]),
+    "arrow short": ("arrow", [1, 2, 3], {}, [], [3]),
+    "dimension": ("dimension", [0, 0, 120, 0], {}, ["dimension"], [4, 4]),
+    "text": ("text", [5, 6, 40, 20, math.pi / 2], {"Text": "Hi"}, ["text"], [5]),
+    "text short": ("text", [5, 6, 40], {}, [], [3]),
+    "namedview": ("namedview", [0, 0, 10, 0, 10, 5, 0, 5], {}, ["namedview"], [8]),
+    "namedview short": ("namedview", [0, 0, 10, 0, 10, 5, 0], {}, [], [7]),
+    "hotlink": ("hotlink", [3, 4], {"BidPageViewUID": "v1"}, ["hotlink"], [2]),
+    "hotlink short": ("hotlink", [3], {}, [], [1]),
+    "callout": ("callout", [1, 2, 3, 4], {}, [], [4]),
+}
+
+
+class AnnotationGeometryBranchTests(unittest.TestCase):
+    @staticmethod
+    def _geometry(kind, position, properties):
+        transformed = []
+
+        def transform(coords):
+            transformed.append(len(coords))
+            return [value * 2 + 1 for value in coords]
+
+        annotation = BidAnnotation(
+            uid="geometry",
+            annotation_type=kind,
+            position=list(position),
+            color="#123456",
+            width=2.0,
+            properties=dict(properties),
+            page_uid="page",
+        )
+        return calculate_annotation_geometry(annotation, transform), transformed
+
+    def test_each_type_adds_only_its_own_entry_and_transforms_in_order(self):
+        common = {"type", "color", "width", "transformed_position"}
+        for name, case in _GEOMETRY_BRANCH_CASES.items():
+            kind, position, properties, entries, transform_sizes = case
+            with self.subTest(case=name):
+                geometry, transformed = self._geometry(kind, position, properties)
+                self.assertEqual(
+                    list(geometry)[:4],
+                    ["type", "color", "width", "transformed_position"],
+                )
+                self.assertEqual(sorted(set(geometry) - common), entries)
+                self.assertEqual(transformed, transform_sizes)
+                self.assertEqual(
+                    geometry["transformed_position"],
+                    [value * 2 + 1 for value in position],
+                )
+
+    def test_box_and_view_entries_keep_their_values(self):
+        oval, _ = self._geometry("oval", [0, 0, 20, 10, math.pi / 6], {})
+        self.assertAlmostEqual(oval["oval"]["cx"], 21.0)
+        self.assertAlmostEqual(oval["oval"]["cy"], 11.0)
+        self.assertAlmostEqual(oval["oval"]["rotation_deg"], 30.0)
+        rect, _ = self._geometry("rect", [0, 0, 20, 0, 20, 10, 0, 10, 0.5], {})
+        self.assertEqual(rect["shape"]["corners"], [(1, 1), (41, 1), (41, 21), (1, 21)])
+        self.assertAlmostEqual(rect["shape"]["rotation"], math.degrees(0.5))
+        bounds, _ = self._geometry("rect", [5, 7, 1, 2], {})
+        self.assertEqual(
+            bounds["bounds"], {"min_x": 3, "max_x": 11, "min_y": 5, "max_y": 15}
+        )
+        ink, _ = self._geometry("ink", [7, 0, 0, 10, 0, 10, 10], {})
+        self.assertEqual(ink["points"], [(1, 1), (21, 1), (21, 21)])
+        view, _ = self._geometry("namedview", [0, 0, 10, 0, 10, 5, 0, 5], {"Text": "V"})
+        self.assertEqual(
+            view["namedview"],
+            {
+                "content": "V",
+                "min_x": 1,
+                "min_y": 1,
+                "max_x": 21,
+                "max_y": 11,
+                "width": 20,
+                "height": 10,
+            },
+        )
+        hotlink, _ = self._geometry("hotlink", [3, 4], {"BidPageViewUID": "v1"})
+        self.assertEqual(
+            hotlink["hotlink"],
+            {
+                "uid": "geometry",
+                "bid_page_uid": "page",
+                "center_x": 7,
+                "center_y": 9,
+                "target_view_uid": "v1",
+                "color": "#123456",
+                "width": 2.0,
+            },
+        )

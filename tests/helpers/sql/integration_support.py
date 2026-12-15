@@ -32,6 +32,71 @@ _CREATE_PROCEDURE = "[ostv_it].[CreateDatabase]"
 _DROP_PROCEDURE = "[ostv_it].[DropDatabase]"
 
 
+def _refusing_a_database_name_outside() -> RuntimeError:
+    return RuntimeError("Refusing a database name outside the OSTV_IT_ test scope.")
+
+
+def _local_sql_integration_harness_accepts() -> RuntimeError:
+    return RuntimeError(
+        "The local SQL integration harness accepts only an explicit "
+        "localhost TCP target.",
+    )
+
+
+def _ostv_sql_test_server_contains() -> RuntimeError:
+    return RuntimeError("OSTV_SQL_TEST_SERVER contains an invalid TCP port.")
+
+
+def _set_ostv_sql_integration_1() -> RuntimeError:
+    return RuntimeError(
+        "Set OSTV_SQL_INTEGRATION=1 to run disposable SQL integration tests."
+    )
+
+
+def _set_ostv_sql_destructive_tests_1() -> RuntimeError:
+    return RuntimeError(
+        "Set OSTV_SQL_DESTRUCTIVE_TESTS=1 to authorize destructive "
+        "disposable SQL tests.",
+    )
+
+
+def _ostv_sql_test_server() -> RuntimeError:
+    return RuntimeError("OSTV_SQL_TEST_SERVER is not configured.")
+
+
+def _ostv_sql_test_server_marker() -> RuntimeError:
+    return RuntimeError("OSTV_SQL_TEST_SERVER_MARKER is not configured.")
+
+
+def _ostv_sql_test_auth() -> RuntimeError:
+    return RuntimeError("OSTV_SQL_TEST_AUTH must be 'windows' or 'sql'.")
+
+
+def _sql_authentication_requires_ostv_sql_test() -> RuntimeError:
+    return RuntimeError(
+        "SQL authentication requires OSTV_SQL_TEST_USER and "
+        "OSTV_SQL_TEST_CREDENTIAL_TARGET.",
+    )
+
+
+def _disposable_database_still_exists_after() -> RuntimeError:
+    return RuntimeError(
+        "The disposable database still exists after the drop procedure ran."
+    )
+
+
+def _refusing_disposable_sql_access_because() -> RuntimeError:
+    return RuntimeError(
+        "Refusing disposable SQL access because the server marker is invalid."
+    )
+
+
+def _refusing_disposable_sql_access_because_2() -> RuntimeError:
+    return RuntimeError(
+        "Refusing disposable SQL access because the database marker is invalid."
+    )
+
+
 @dataclass(frozen=True, repr=False)
 class DisposableSqlConfiguration:
     location: SqlServerDatabaseLocation
@@ -47,24 +112,19 @@ class DisposableSqlConfiguration:
     @classmethod
     def from_environment(cls) -> DisposableSqlConfiguration:
         if os.environ.get("OSTV_SQL_INTEGRATION") != "1":
-            raise RuntimeError(
-                "Set OSTV_SQL_INTEGRATION=1 to run disposable SQL integration tests."
-            )
+            raise _set_ostv_sql_integration_1()
         if os.environ.get("OSTV_SQL_DESTRUCTIVE_TESTS") != "1":
-            raise RuntimeError(
-                "Set OSTV_SQL_DESTRUCTIVE_TESTS=1 to authorize destructive "
-                "disposable SQL tests."
-            )
+            raise _set_ostv_sql_destructive_tests_1()
         server = os.environ.get("OSTV_SQL_TEST_SERVER", "").strip()
         if not server:
-            raise RuntimeError("OSTV_SQL_TEST_SERVER is not configured.")
+            raise _ostv_sql_test_server()
         _require_local_test_server(server)
         marker = os.environ.get("OSTV_SQL_TEST_SERVER_MARKER", "").strip()
         if not marker:
-            raise RuntimeError("OSTV_SQL_TEST_SERVER_MARKER is not configured.")
+            raise _ostv_sql_test_server_marker()
         mode = os.environ.get("OSTV_SQL_TEST_AUTH", "windows").strip().casefold()
         if mode not in {"windows", "sql"}:
-            raise RuntimeError("OSTV_SQL_TEST_AUTH must be 'windows' or 'sql'.")
+            raise _ostv_sql_test_auth()
         authentication = (
             SqlAuthenticationMode.SQL_SERVER
             if mode == "sql"
@@ -75,10 +135,7 @@ class DisposableSqlConfiguration:
         if authentication == SqlAuthenticationMode.SQL_SERVER and (
             not username or not password
         ):
-            raise RuntimeError(
-                "SQL authentication requires OSTV_SQL_TEST_USER and "
-                "OSTV_SQL_TEST_CREDENTIAL_TARGET."
-            )
+            raise _sql_authentication_requires_ostv_sql_test()
         return cls(
             SqlServerDatabaseLocation(
                 server=server,
@@ -178,9 +235,7 @@ class DisposableSqlDatabase(AbstractContextManager):
                 self.configuration.server_marker,
             )
         if self._database_exists():
-            raise RuntimeError(
-                "The disposable database still exists after the drop procedure ran."
-            )
+            raise _disposable_database_still_exists_after()
 
     def _verify_server_marker(self) -> None:
         request = self._master_request(read_only=True)
@@ -197,9 +252,7 @@ class DisposableSqlDatabase(AbstractContextManager):
         if row is None or not secrets.compare_digest(
             str(row[0]), self.configuration.server_marker
         ):
-            raise RuntimeError(
-                "Refusing disposable SQL access because the server marker is invalid."
-            )
+            raise _refusing_disposable_sql_access_because()
 
     def _verify_database_marker(self) -> None:
         target = replace(self.configuration.location, database=self.database_name)
@@ -219,9 +272,7 @@ class DisposableSqlDatabase(AbstractContextManager):
             )
             row = cursor.fetchone()
         if row is None or not secrets.compare_digest(str(row[0]), self.run_marker):
-            raise RuntimeError(
-                "Refusing disposable SQL access because the database marker is invalid."
-            )
+            raise _refusing_disposable_sql_access_because_2()
 
     def _database_exists(self) -> bool:
         request = self._master_request(read_only=True)
@@ -288,7 +339,7 @@ def _require_test_database_name(database_name: str) -> None:
         not _SAFE_DATABASE_NAME.fullmatch(database_name)
         or len(database_name) > _MAX_DATABASE_NAME_LENGTH
     ):
-        raise RuntimeError("Refusing a database name outside the OSTV_IT_ test scope.")
+        raise _refusing_a_database_name_outside()
 
 
 def _require_local_test_server(server: str) -> None:
@@ -297,10 +348,7 @@ def _require_local_test_server(server: str) -> None:
         server.strip(),
     )
     if match is None:
-        raise RuntimeError(
-            "The local SQL integration harness accepts only an explicit localhost "
-            "TCP target."
-        )
+        raise _local_sql_integration_harness_accepts()
     port = match.group(2)
     if port is not None and not 1 <= int(port) <= _MAX_TCP_PORT:
-        raise RuntimeError("OSTV_SQL_TEST_SERVER contains an invalid TCP port.")
+        raise _ostv_sql_test_server_contains()

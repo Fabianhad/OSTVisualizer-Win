@@ -3,6 +3,7 @@ import json
 import logging
 import unittest
 import urllib.error
+import urllib.request
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -139,7 +140,8 @@ class ImmediateThreadManager:
 
 
 class _WireRecorder:
-    """Stands in for urllib.request.urlopen: the only network boundary.
+    """Stands in for urllib.request.OpenerDirector.open, through which every
+    urllib request is sent: the only network boundary.
     Every request is recorded as (method, url, decoded JSON body); the answer is
     an HTTP 4xx response carrying the supplied JSON body, like the real server.
     """
@@ -149,7 +151,7 @@ class _WireRecorder:
         self._status = status
         self._body = body
 
-    def __call__(self, request, timeout=None, context=None):
+    def __call__(self, request, data=None, timeout=None):
         self.requests.append(
             (request.get_method(), request.full_url, json.loads(request.data))
         )
@@ -206,7 +208,7 @@ class LicenseActivationContractTests(unittest.TestCase):
             publisher,
             model=model,
         )
-        with patch("urllib.request.urlopen", wire):
+        with patch.object(urllib.request.OpenerDirector, "open", wire):
             orchestrator.initialize()
         # Exactly one POST (a 4xx is not retried), carrying the versioned
         # activation_identity next to the canonical HWID.
@@ -279,7 +281,7 @@ class LicenseActivationContractTests(unittest.TestCase):
             publisher,
             model=model,
         )
-        with patch("urllib.request.urlopen", wire):
+        with patch.object(urllib.request.OpenerDirector, "open", wire):
             orchestrator.initialize()
         self.assertEqual(wire.requests, [])
         self.assertEqual(validate.calls, [None])

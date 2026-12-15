@@ -86,6 +86,28 @@ from tests.presentation.utils.dialog_lifecycle_support import (
 )
 
 
+def _unexpected_modal_call_patch(name) -> AssertionError:
+    return AssertionError(
+        f"unexpected modal call {name}: patch it in the test that expects it"
+    )
+
+
+def _on_committed_failed() -> RuntimeError:
+    return RuntimeError("on_committed failed")
+
+
+def _unexpected_queue_failure() -> LookupError:
+    return LookupError("unexpected queue failure")
+
+
+def _exec_failed() -> RuntimeError:
+    return RuntimeError("exec failed")
+
+
+def _cleanup_failed_too() -> ValueError:
+    return ValueError("cleanup failed too")
+
+
 class BidLockPermissionTests(unittest.TestCase):
     def test_project_delete_resolves_multi_selection_database_not_active_bid(self):
         ui_state = UIStateManager(
@@ -1605,7 +1627,7 @@ class ProjectWriteHandlerCommittedCallbackFailureTests(
 
         def on_committed(result):
             calls.append(result.operation_id)
-            raise RuntimeError("on_committed failed")
+            raise _on_committed_failed()
 
         complete, key = self._submit(handler, "database", on_committed)
         committed = self._committed()
@@ -1635,7 +1657,7 @@ class ProjectWriteHandlerCommittedCallbackFailureTests(
 
         def on_committed(result):
             calls.append(result.operation_id)
-            raise RuntimeError("on_committed failed")
+            raise _on_committed_failed()
 
         complete, _key = self._submit(handler, runtime.database_id, on_committed)
         committed = QueuedMutationResult(
@@ -2416,7 +2438,7 @@ class ProjectWriteHandlerSecondPassSubmitTests(unittest.TestCase):
         harness = _SecondPassHierarchy(sql=True)
 
         def broken(_callback):
-            raise LookupError("unexpected queue failure")
+            raise _unexpected_queue_failure()
 
         with self.assertRaises(LookupError):
             harness.handler._submit_sql_hierarchy_operation(
@@ -4051,7 +4073,7 @@ class ProjectWriteHandlerSecondPassRemainingTests(unittest.TestCase):
             def exec(self):
                 events.append("exec")
                 if self.raise_in_exec:
-                    raise RuntimeError("exec failed")
+                    raise _exec_failed()
                 return QtWidgets.QDialog.DialogCode.Accepted
 
             def cleanup(self):
@@ -4105,11 +4127,11 @@ class ProjectWriteHandlerSecondPassRemainingTests(unittest.TestCase):
                 pass
 
             def exec(self):
-                raise RuntimeError("exec failed")
+                raise _exec_failed()
 
             def cleanup(self):
                 events.append("cleanup")
-                raise ValueError("cleanup failed too")
+                raise _cleanup_failed_too()
 
         harness = _SecondPassHierarchy(sql=False)
         with (
@@ -4493,9 +4515,7 @@ class ProjectWriteHandlerPasteOutcomeFromResultTests(unittest.TestCase):
 
 def _second_pass_unexpected_modal(name):
     def refuse(*_args, **_kwargs):
-        raise AssertionError(
-            f"unexpected modal call {name}: patch it in the test that expects it"
-        )
+        raise _unexpected_modal_call_patch(name)
 
     return refuse
 

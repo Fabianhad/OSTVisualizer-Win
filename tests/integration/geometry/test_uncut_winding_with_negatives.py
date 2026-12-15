@@ -16,6 +16,7 @@ from ost_visualizer.presentation.visualization.meshing.mesh_builder import (
     process_takeoffs_to_meshes,
 )
 from ost_visualizer.presentation.visualization.renderers.threejs.threejs_renderer import (
+    ThreejsSceneOptions,
     visualize_with_threejs,
 )
 from ost_visualizer.presentation.visualization.services.color_service import (
@@ -180,11 +181,13 @@ def _html(takeoffs, folder):
         _IdentityMeshCoordinateSystem(),
         ColorService(),
         TakeoffDomainService(),
-        output_path=str(path),
-        auto_open=False,
-        pages=[],
-        include_elevation_callouts=False,
-        **_OPTIONS,
+        ThreejsSceneOptions(
+            output_path=str(path),
+            auto_open=False,
+            pages=[],
+            include_elevation_callouts=False,
+            **_OPTIONS,
+        ),
     )
     text = path.read_text(encoding="utf-8")
     scene = json.loads(

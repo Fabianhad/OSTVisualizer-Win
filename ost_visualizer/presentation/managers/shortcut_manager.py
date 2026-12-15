@@ -20,6 +20,7 @@ from ..actions.action_ids import (
     ACTION_SELECT_ALL,
     ACTION_UNDO,
 )
+from ..errors import unknown_shortcut
 
 
 class ShortcutId(Enum):
@@ -100,7 +101,7 @@ class ShortcutManager:
     ) -> QtGui.QShortcut:
         spec = ShortcutManager.spec(shortcut_id_or_action_key)
         if spec is None:
-            raise ValueError(f"Unknown shortcut: {shortcut_id_or_action_key}")
+            raise unknown_shortcut(shortcut_id_or_action_key)
         shortcut = QtGui.QShortcut(QtGui.QKeySequence(spec.sequence), parent)
         shortcut.setContext(context)
 

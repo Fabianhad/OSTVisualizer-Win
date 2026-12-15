@@ -17,6 +17,14 @@ from ost_visualizer.presentation.utils.annotation_defaults import (
 )
 
 
+def _destroyed_color_dialog() -> AssertionError:
+    return AssertionError("destroyed color dialog must not be read")
+
+
+def _destroyed_font_dialog() -> AssertionError:
+    return AssertionError("destroyed font dialog must not be read")
+
+
 class FontsColorsTabTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -129,7 +137,7 @@ class FontsColorsTabTests(unittest.TestCase):
                 return QtWidgets.QDialog.DialogCode.Accepted
 
             def currentColor(self):
-                raise AssertionError("destroyed color dialog must not be read")
+                raise _destroyed_color_dialog()
 
         with mock.patch(
             "ost_visualizer.presentation.dialogs.options.fonts_colors_tab."
@@ -212,7 +220,7 @@ class FontsColorsTabTests(unittest.TestCase):
                 return QtWidgets.QDialog.DialogCode.Accepted
 
             def selected_font(self):
-                raise AssertionError("destroyed font dialog must not be read")
+                raise _destroyed_font_dialog()
 
         with mock.patch(
             "ost_visualizer.presentation.dialogs.options.fonts_colors_tab.FontDialog",

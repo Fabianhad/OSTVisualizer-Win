@@ -7,6 +7,7 @@ from ...domain.entities.takeoff import (
     find_takeoff_parent_cycle_uids,
     find_takeoff_parent_page_mismatches,
 )
+from ..errors import cannot_export_invalid_takeoff_graph
 from .reference_validation import is_present_uid
 from .schema_contract import (
     BID_SECTIONS,
@@ -650,9 +651,8 @@ def prepare_raw_bid_data_for_export(raw_data: RawBidData) -> RawBidData:
         _clear_missing_export_references(prepared)
     resolution = resolve_takeoff_graph(prepared)
     if resolution.fatal_issues:
-        raise ValueError(
-            "Cannot export invalid takeoff graph: "
-            f"{format_integrity_issues(resolution.fatal_issues)}"
+        raise cannot_export_invalid_takeoff_graph(
+            format_integrity_issues(resolution.fatal_issues)
         )
     while _prune_export_orphans(prepared):
         _clear_missing_export_references(prepared)

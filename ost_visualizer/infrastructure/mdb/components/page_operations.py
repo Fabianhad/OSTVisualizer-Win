@@ -20,6 +20,14 @@ from ...database.bid_owned_identity import (
     require_existing_bid_scoped_uid_match,
     require_single_bid_scope_for_uids,
 )
+from ...database.sql_text import bracketed
+from ...errors import (
+    overlay_placement_needs_a_positive_size,
+    overlay_rotation_must_be_finite,
+    page_does_not_exist,
+    page_name_is_longer_than_characters,
+    page_requires_finite_positive_scale_factors,
+)
 from .constants import PAGE_CONTENT_TABLES
 from .legend_position import (
     require_storable_scaled_values,
@@ -33,25 +41,30 @@ from .overlay_rect import (
 )
 from .serialization import parse_position_storage, serialize_position_for_table
 
+_RESCALE_PAGE_POSITIONS_SELECT_SQL = (
+    "SELECT UID, Position FROM {table} WHERE BidPageUID=?"
+)
+_RESCALE_PAGE_POSITIONS_UPDATE_SQL = "UPDATE {table} SET [Position]=? WHERE [UID]=?"
+
 
 def _require_page_name_length(name: str) -> None:
     if len(name) > PAGE_NAME_MAX_LENGTH:
-        raise ValueError(f"Page name is longer than {PAGE_NAME_MAX_LENGTH} characters")
+        raise page_name_is_longer_than_characters(PAGE_NAME_MAX_LENGTH)
 
 
 def _require_page_row(row, page_uid) -> None:
     if row is None:
-        raise ValueError(f"Page {page_uid} does not exist")
+        raise page_does_not_exist(page_uid)
 
 
 def _require_finite_rotations(rotation: float, deskew: float) -> None:
     if not math.isfinite(rotation) or not math.isfinite(deskew):
-        raise ValueError("Overlay rotation must be finite")
+        raise overlay_rotation_must_be_finite()
 
 
 def _require_positive_overlay_size(rect_w: float, rect_h: float) -> None:
     if rect_w <= 0.0 or rect_h <= 0.0:
-        raise ValueError("Overlay placement needs a positive size")
+        raise overlay_placement_needs_a_positive_size()
 
 
 def _require_page_settings_table(schema) -> None:
@@ -109,11 +122,11 @@ class PageOperationsMixin:
         )
         row = cursor.fetchone()
         if row is None:
-            raise ValueError(f"Page {page_uid} does not exist")
+            raise page_does_not_exist(page_uid)
         source_ratio = overlay_units_per_sheet_inch(row[0], row[1])
         target_ratio = overlay_units_per_sheet_inch(sf1, sf2)
         if source_ratio is None or target_ratio is None:
-            raise ValueError(f"Page {page_uid} requires finite positive scale factors")
+            raise page_requires_finite_positive_scale_factors(page_uid)
         factor = target_ratio / source_ratio
         if abs(factor - 1.0) > SCALE_EPSILON:
             if rescale_overlay:
@@ -135,7 +148,7 @@ class PageOperationsMixin:
         )
         row = cursor.fetchone()
         if row is None:
-            raise ValueError(f"Page {page_uid} does not exist")
+            raise page_does_not_exist(page_uid)
         raw_rect = row[0]
         if not raw_rect:
             return
@@ -211,7 +224,7 @@ class PageOperationsMixin:
             ):
                 continue
             cursor.execute(
-                f"SELECT UID, Position FROM [{table}] WHERE BidPageUID=?",
+                _RESCALE_PAGE_POSITIONS_SELECT_SQL.format(table=bracketed(table)),
                 page_uid,
             )
             rows = cursor.fetchall()
@@ -255,7 +268,7 @@ class PageOperationsMixin:
                     position, scaled, exact=annotation_type is not None
                 )
                 cursor.execute(
-                    f"UPDATE [{table}] SET [Position]=? WHERE [UID]=?",
+                    _RESCALE_PAGE_POSITIONS_UPDATE_SQL.format(table=bracketed(table)),
                     serialize_position_for_table(
                         table, scaled, preserve_indices=preserve_indices
                     ),
@@ -452,11 +465,9 @@ class PageOperationsMixin:
             )
             row = cursor.fetchone()
             if row is None:
-                raise ValueError(f"Page {page_uid} does not exist")
+                raise page_does_not_exist(page_uid)
             if overlay_units_per_sheet_inch(row[0], row[1]) is None:
-                raise ValueError(
-                    f"Page {page_uid} requires finite positive scale factors"
-                )
+                raise page_requires_finite_positive_scale_factors(page_uid)
             return self._execute_update_values(
                 cursor,
                 schema,

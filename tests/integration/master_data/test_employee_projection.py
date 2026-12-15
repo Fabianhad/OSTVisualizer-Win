@@ -10,7 +10,10 @@ from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.dialogs.employee_detail_dialog import (
     EmployeeDetailDialog,
 )
-from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
+from ost_visualizer.presentation.dialogs.employees_dialog import (
+    EmployeesDialog,
+    EmployeesDialogSources,
+)
 from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
     PayrollClassListDialog,
 )
@@ -37,9 +40,9 @@ class EmployeeNestedProjectionTests(unittest.TestCase):
             make_workspace_state_model(),
             employees=[Employee("employee", first_name="Name", pay_class_uid="1")],
             pay_classes=list(classes),
-            event_bus=bus,
-            database_id="db",
-            reload_pay_classes_fn=reload_classes,
+            sources=EmployeesDialogSources(
+                event_bus=bus, database_id="db", reload_pay_classes_fn=reload_classes
+            ),
         )
         executed = []
 
@@ -174,9 +177,9 @@ class EmployeeNestedProjectionTests(unittest.TestCase):
             make_workspace_state_model(),
             employees=list(employees),
             pay_classes=classes,
-            event_bus=bus,
-            database_id="db",
-            reload_employees_fn=reload_employees,
+            sources=EmployeesDialogSources(
+                event_bus=bus, database_id="db", reload_employees_fn=reload_employees
+            ),
         )
         executed = []
 

@@ -122,6 +122,7 @@ from ost_visualizer.presentation.windows.annotation_view_window import (
 from ost_visualizer.presentation.windows.components.window import (
     DetachedPageViewWindow,
     DetachedPageViewWindowConfig,
+    DetachedWindowPreferences,
 )
 from ost_visualizer.presentation.windows.view_window import (
     _VIEW_WINDOW_CONFIG,
@@ -162,10 +163,78 @@ _WINDOW_MODULE = "ost_visualizer.presentation.windows.components.window"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _failed_2(name) -> RuntimeError:
+    return RuntimeError(f"{name} failed")
+
+
+def _handlers_failed() -> RuntimeError:
+    return RuntimeError("handlers failed")
+
+
+def _block_failed() -> RuntimeError:
+    return RuntimeError("block failed")
+
+
+def _cleanup_failed() -> RuntimeError:
+    return RuntimeError("cleanup failed")
+
+
+def _stop_failed() -> RuntimeError:
+    return RuntimeError("stop failed")
+
+
+def _deletelater_failed() -> RuntimeError:
+    return RuntimeError("deleteLater failed")
+
+
+def _combo_cleanup_failed() -> RuntimeError:
+    return RuntimeError("combo cleanup failed")
+
+
+def _popup_cleanup_failed() -> RuntimeError:
+    return RuntimeError("popup cleanup failed")
+
+
+def _load_failed() -> RuntimeError:
+    return RuntimeError("load failed")
+
+
+def _prefetch_failed() -> RuntimeError:
+    return RuntimeError("prefetch failed")
+
+
+def _queue_exploded() -> RuntimeError:
+    return RuntimeError("queue exploded")
+
+
+def _delete_exploded() -> RuntimeError:
+    return RuntimeError("delete exploded")
+
+
+def _not_a_dependency_failure() -> ValueError:
+    return ValueError("not a dependency failure")
+
+
+def _cleanup_step_failed() -> OSError:
+    return OSError("cleanup step failed")
+
+
+def _stale_hotlink_dialog_result() -> AssertionError:
+    return AssertionError("stale hotlink dialog result must not be read")
+
+
+def _transient_unsubscribe_failure() -> RuntimeError:
+    return RuntimeError("transient unsubscribe failure")
+
+
+def _bus_down() -> RuntimeError:
+    return RuntimeError("bus down")
+
+
 class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
-    def test_detached_page_window_cleanup_releases_renderer_references(self):
+    @staticmethod
+    def _cleanup_window_fixture(retained):
         window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
-        retained = object()
         plan_view = CleanupPlanView()
         plan_view.page_geometry_ready.fail_disconnect = True
         plan_view.fail_disable_geometry_edit_leasing = True
@@ -225,31 +294,20 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         window.view = retained
         window.page_data = retained
         window.icon_provider = retained
-        with self.assertLogs(window.logger, level="ERROR") as logs:
-            DetachedPageViewWindow.cleanup(window)
-        self.assertTrue(window._is_closing)
-        self.assertTrue(plan_view.cleaned)
-        self.assertTrue(plan_view.blocked)
-        self.assertTrue(scale_combo.cleaned)
-        self.assertTrue(page_combo.cleaned)
-        self.assertTrue(named_view_combo.cleaned)
-        self.assertEqual(released_leases, [lease])
-        joined_logs = "\n".join(logs.output)
-        self.assertIn(
-            "Failed to disconnect page geometry during detached-window cleanup",
-            joined_logs,
+        return SimpleNamespace(
+            window=window,
+            plan_view=plan_view,
+            page_combo=page_combo,
+            named_view_combo=named_view_combo,
+            scale_combo=scale_combo,
+            timer_calls=timer_calls,
+            released_leases=released_leases,
+            lease=lease,
         )
-        self.assertIn(
-            "Failed to release the geometry edit lease during detached-window cleanup",
-            joined_logs,
-        )
-        # The retained event bus has no unsubscribe(), so that step is logged
-        # and the bus stays referenced for a later retry.
-        self.assertIn(
-            "Failed to unsubscribe edit lease loss during detached-window cleanup",
-            joined_logs,
-        )
-        self.assertIs(window.event_bus, retained)
+
+    def _assert_cleanup_disconnects(
+        self, window, plan_view, page_combo, named_view_combo
+    ):
         for signal_name, handler_name in (
             ("page_geometry_ready", "_on_page_geometry_ready"),
             ("page_fully_loaded", "_on_page_loaded"),
@@ -289,6 +347,8 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
             ],
             ["_on_named_view_combo_changed"],
         )
+
+    def _assert_cleanup_releases_references(self, window):
         self.assertIsNone(window.plan_view)
         self.assertIsNone(window._annotation_write_coordinator)
         self.assertIsNone(window._annotation_style_getter)
@@ -315,6 +375,47 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         self.assertIsNone(window._file_path)
         self.assertIsNone(window._project_write_svc)
         self.assertIsNone(window._ann_write_svc)
+
+    def test_detached_page_window_cleanup_releases_renderer_references(self):
+        retained = object()
+        fixture = self._cleanup_window_fixture(retained)
+        window = fixture.window
+        plan_view = fixture.plan_view
+        scale_combo = fixture.scale_combo
+        page_combo = fixture.page_combo
+        named_view_combo = fixture.named_view_combo
+        released_leases = fixture.released_leases
+        lease = fixture.lease
+        timer_calls = fixture.timer_calls
+        with self.assertLogs(window.logger, level="ERROR") as logs:
+            DetachedPageViewWindow.cleanup(window)
+        self.assertTrue(window._is_closing)
+        self.assertTrue(plan_view.cleaned)
+        self.assertTrue(plan_view.blocked)
+        self.assertTrue(scale_combo.cleaned)
+        self.assertTrue(page_combo.cleaned)
+        self.assertTrue(named_view_combo.cleaned)
+        self.assertEqual(released_leases, [lease])
+        joined_logs = "\n".join(logs.output)
+        self.assertIn(
+            "Failed to disconnect page geometry during detached-window cleanup",
+            joined_logs,
+        )
+        self.assertIn(
+            "Failed to release the geometry edit lease during detached-window cleanup",
+            joined_logs,
+        )
+        # The retained event bus has no unsubscribe(), so that step is logged
+        # and the bus stays referenced for a later retry.
+        self.assertIn(
+            "Failed to unsubscribe edit lease loss during detached-window cleanup",
+            joined_logs,
+        )
+        self.assertIs(window.event_bus, retained)
+        self._assert_cleanup_disconnects(
+            window, plan_view, page_combo, named_view_combo
+        )
+        self._assert_cleanup_releases_references(window)
         self.assertEqual(
             timer_calls,
             ["show-stop", "show-delete", "focus-stop", "focus-delete"],
@@ -329,7 +430,7 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
                 self.attempts += 1
                 self.assert_event_type = event_type
                 if self.attempts == 1:
-                    raise RuntimeError("transient unsubscribe failure")
+                    raise _transient_unsubscribe_failure()
 
         event_bus = TransientEventBus()
         window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
@@ -3293,7 +3394,7 @@ class DetachedPageViewWindowOnHotlinkPlacementRequestedTests(
                 return QtWidgets.QDialog.DialogCode.Accepted
 
             def result_data(self):
-                raise AssertionError("stale hotlink dialog result must not be read")
+                raise _stale_hotlink_dialog_result()
 
             def deleteLater(self):
                 pass
@@ -3373,7 +3474,7 @@ class DetachedPageViewWindowLoadPageContentTests(
         plan_view = FakeDetachedLoadPlanView()
 
         def fail_load(**_page_options):
-            raise RuntimeError("load failed")
+            raise _load_failed()
 
         plan_view.load_page = fail_load
         window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
@@ -3479,7 +3580,7 @@ class DetachedPageViewWindowLoadPageContentTests(
                 plan_view = FakeDetachedLoadPlanView()
 
                 def fail_load(**_page_options):
-                    raise RuntimeError("load failed")
+                    raise _load_failed()
 
                 plan_view.load_page = fail_load
                 window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
@@ -3501,7 +3602,7 @@ class DetachedPageViewWindowLoadPageContentTests(
         plan_view = FakeDetachedLoadPlanView()
 
         def fail_prefetch(*_args):
-            raise RuntimeError("prefetch failed")
+            raise _prefetch_failed()
 
         plan_view.prefetch_nearby_pages = fail_prefetch
         window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
@@ -4501,10 +4602,7 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
         mismatched = sorted(signals(shared) - signals(real))
         self.assertIn("positions_flushed(QVariantList)", mismatched)
 
-    def test_constructor_defaults_and_plan_view_configuration(self):
-        window = _recording_window(self)
-        plan_view = window.plan_view
-        self.assertIsInstance(plan_view, _RecordingPlanView)
+    def _assert_constructor_defaults(self, window):
         self.assertEqual(window.logger.name, DetachedPageViewWindow.__module__)
         self.assertEqual(window._navigation_source, "restore")
         self.assertEqual(window._pages_with_takeoffs, set())
@@ -4585,20 +4683,8 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
         self.assertFalse(window._initial_show_fullscreen)
         self.assertIs(window._access_state.can_edit_annotations, False)
         self.assertIsNotNone(window._annotation_clipboard_svc)
-        self.assertEqual(plan_view.constructor_args[0].name, "colors")
-        self.assertEqual(len(plan_view.constructor_args), 7)
-        self.assertEqual(window.windowTitle(), _ANNOTATION_WINDOW_CONFIG.window_title)
-        flags = window.windowFlags()
-        for flag in (
-            QtCore.Qt.WindowType.WindowMinimizeButtonHint,
-            QtCore.Qt.WindowType.WindowMaximizeButtonHint,
-            QtCore.Qt.WindowType.WindowCloseButtonHint,
-        ):
-            self.assertTrue(flags & flag)
-        self.assertTrue(
-            window.testAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
-        )
-        self.assertEqual(window.icon_provider.windows, [window])
+
+    def _assert_plan_view_configuration(self, window, plan_view):
         self.assertEqual(
             plan_view.calls_named("set_selection_enabled"), [((True,), {})]
         )
@@ -4684,6 +4770,27 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
         self.assertEqual(
             plan_view.calls_named("set_cursor_mode")[-1], ((CURSOR_MODE_SELECT,), {})
         )
+
+    def test_constructor_defaults_and_plan_view_configuration(self):
+        window = _recording_window(self)
+        plan_view = window.plan_view
+        self.assertIsInstance(plan_view, _RecordingPlanView)
+        self._assert_constructor_defaults(window)
+        self.assertEqual(plan_view.constructor_args[0].name, "colors")
+        self.assertEqual(len(plan_view.constructor_args), 7)
+        self.assertEqual(window.windowTitle(), _ANNOTATION_WINDOW_CONFIG.window_title)
+        flags = window.windowFlags()
+        for flag in (
+            QtCore.Qt.WindowType.WindowMinimizeButtonHint,
+            QtCore.Qt.WindowType.WindowMaximizeButtonHint,
+            QtCore.Qt.WindowType.WindowCloseButtonHint,
+        ):
+            self.assertTrue(flags & flag)
+        self.assertTrue(
+            window.testAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        )
+        self.assertEqual(window.icon_provider.windows, [window])
+        self._assert_plan_view_configuration(window, plan_view)
         self.assertTrue(window._btn_select.isChecked())
         self.assertIsNotNone(window._hotlink_adapter)
         self.assertIs(window._show_timer.parent(), window)
@@ -5456,7 +5563,9 @@ class DetachedWindowNavigationTests(unittest.TestCase):
             "snap_to_right_angle_enabled": 1,
             "snap_to_right_angle_threshold_px": "14",
         }
-        window.apply_config_preferences(**options)
+        window.apply_config_preferences(
+            preferences=DetachedWindowPreferences(**options)
+        )
         self.assertEqual(labels, [(True, True)])
         self.assertEqual(
             (
@@ -5559,7 +5668,9 @@ class DetachedWindowNavigationTests(unittest.TestCase):
         )
         window.plan_view = None
         window.apply_config_preferences(
-            **dict(options, roping_selection_method="Other")
+            preferences=DetachedWindowPreferences(
+                **dict(options, roping_selection_method="Other")
+            )
         )
         self.assertEqual(window._roping_selection_method, "Other")
         self.assertEqual(len(plan_view.calls), 9)
@@ -6179,7 +6290,7 @@ class DetachedWindowLoadAndToolTests(unittest.TestCase):
         plan_view = window.plan_view
 
         def failing_load(*args, **kwargs):
-            raise RuntimeError("load failed")
+            raise _load_failed()
 
         plan_view.load_page = failing_load
         window._update_combo_to_page = lambda uid: self.fail("no combo update")
@@ -6844,7 +6955,7 @@ class DetachedWindowSqlQueueTests(_DetachedPageViewManagerLifecycleFixture):
         window, _plan_view, queued, undo = self._fixture()
 
         def explode(*_args, **_kwargs):
-            raise RuntimeError("queue exploded")
+            raise _queue_exploded()
 
         queued.queue_plan_geometry = explode
         with self.assertRaisesRegex(RuntimeError, "queue exploded"):
@@ -7151,7 +7262,7 @@ class DetachedWindowSqlQueueTests(_DetachedPageViewManagerLifecycleFixture):
         window, _plan_view, queued, undo = self._fixture()
 
         def explode(*_args, **_kwargs):
-            raise RuntimeError("delete exploded")
+            raise _delete_exploded()
 
         queued.queue_plan_items_delete = explode
         with self.assertRaisesRegex(RuntimeError, "delete exploded"):
@@ -7167,7 +7278,7 @@ class _FailingSignal:
 
     def disconnect(self, *_args):
         self._calls.append(self._name)
-        raise RuntimeError(f"{self._name} failed")
+        raise _failed_2(self._name)
 
 
 class _FailingCleanupPlanView:
@@ -7201,18 +7312,18 @@ class _FailingCleanupPlanView:
 
     def set_context_menu_command_handlers(self, *_args):
         self.calls.append("set_context_menu_command_handlers")
-        raise RuntimeError("handlers failed")
+        raise _handlers_failed()
 
     def disable_geometry_edit_leasing(self):
         self.calls.append("disable_geometry_edit_leasing")
 
     def blockSignals(self, _blocked):
         self.calls.append("blockSignals")
-        raise RuntimeError("block failed")
+        raise _block_failed()
 
     def cleanup(self):
         self.calls.append("cleanup")
-        raise RuntimeError("cleanup failed")
+        raise _cleanup_failed()
 
 
 class _FailingTimer:
@@ -7222,11 +7333,11 @@ class _FailingTimer:
 
     def stop(self):
         self._log.append(f"{self._name}.stop")
-        raise RuntimeError("stop failed")
+        raise _stop_failed()
 
     def deleteLater(self):
         self._log.append(f"{self._name}.deleteLater")
-        raise RuntimeError("deleteLater failed")
+        raise _deletelater_failed()
 
 
 class _FailingCombo:
@@ -7238,11 +7349,11 @@ class _FailingCombo:
 
     def cleanup(self):
         self._log.append(f"{self._name}.cleanup")
-        raise RuntimeError("combo cleanup failed")
+        raise _combo_cleanup_failed()
 
     def cleanup_popup(self):
         self._log.append(f"{self._name}.cleanup_popup")
-        raise RuntimeError("popup cleanup failed")
+        raise _popup_cleanup_failed()
 
 
 class DetachedWindowCleanupSecondPassTests(unittest.TestCase):
@@ -7491,7 +7602,7 @@ class DetachedWindowCleanupSecondPassTests(unittest.TestCase):
             def unsubscribe(self, event_type, callback):
                 self.calls += 1
                 if self.calls == 1:
-                    raise RuntimeError("bus down")
+                    raise _bus_down()
 
         bus = Bus()
         window = _recording_window(self, event_bus=EventBus())
@@ -7724,7 +7835,7 @@ class DetachedWindowHotlinkHistoryDependencyTests(
             raise AnnotationHistoryDependencyError(HOTLINK_VIEW_UNAVAILABLE_MESSAGE)
 
         def other(*_args):
-            raise ValueError("not a dependency failure")
+            raise _not_a_dependency_failure()
 
         with patch(_WARNING_TARGET) as warning:
             with self.assertRaises(AnnotationHistoryDependencyError):
@@ -9446,7 +9557,7 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
         self,
     ):
         def explode(*_args, **_kwargs):
-            raise RuntimeError("queue exploded")
+            raise _queue_exploded()
 
         window, _, queued, undo = self._sql()
         queued.queue_plan_properties = explode
@@ -11391,7 +11502,7 @@ class DetachedPageViewWindowQueueExceptionCleanupTests(
         handle = self._grant_lease(window, plan_view, queued_write)
 
         def broken(*_args, **_kwargs):
-            raise OSError("cleanup step failed")
+            raise _cleanup_step_failed()
 
         plan_view.restore_flushed_positions = broken
         ended = []

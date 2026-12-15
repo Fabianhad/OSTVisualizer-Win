@@ -17,6 +17,22 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 
 
+def _sql_navigation_must_not_execute_synchronously() -> AssertionError:
+    return AssertionError("SQL navigation must not execute synchronously")
+
+
+def _prepare_failed() -> RuntimeError:
+    return RuntimeError("prepare failed")
+
+
+def _projection_failed() -> RuntimeError:
+    return RuntimeError("projection failed")
+
+
+def _mdb_navigation_must_remain_immediate() -> AssertionError:
+    return AssertionError("MDB navigation must remain immediate")
+
+
 class _Registry:
     def __init__(self, descriptors):
         self._descriptors = {item.database_id: item for item in descriptors}
@@ -72,10 +88,10 @@ class ProjectOperationsNavigationWorkflowTests(unittest.TestCase):
                     return True
 
                 def prepare(self, _requested):
-                    raise AssertionError("MDB navigation must remain immediate")
+                    raise _mdb_navigation_must_remain_immediate()
 
                 def apply_prepared(self, _requested, _result):
-                    raise AssertionError("MDB navigation must remain immediate")
+                    raise _mdb_navigation_must_remain_immediate()
 
             operations = ProjectOperationsService(SimpleNamespace(), service)
             operations.configure_use_cases(
@@ -112,7 +128,7 @@ class ProjectOperationsNavigationWorkflowTests(unittest.TestCase):
                 return True
 
             def execute(self, _requested):
-                raise AssertionError("SQL navigation must not execute synchronously")
+                raise _sql_navigation_must_not_execute_synchronously()
 
         operations = ProjectOperationsService(SimpleNamespace(), self.service)
         operations.configure_use_cases(
@@ -154,7 +170,7 @@ class ProjectOperationsNavigationWorkflowTests(unittest.TestCase):
 
         class _UseCase:
             def prepare(self, _requested):
-                raise RuntimeError("prepare failed")
+                raise _prepare_failed()
 
             def apply_prepared(self, requested, result):
                 applied.append((requested, result))
@@ -185,7 +201,7 @@ class ProjectOperationsNavigationWorkflowTests(unittest.TestCase):
                 return BidLoadResult()
 
             def apply_prepared(self, _requested, _result):
-                raise RuntimeError("projection failed")
+                raise _projection_failed()
 
         with self.assertLogs(
             "ost_visualizer.application.services.project_operations_service",

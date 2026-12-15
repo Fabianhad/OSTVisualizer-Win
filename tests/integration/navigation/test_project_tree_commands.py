@@ -15,6 +15,7 @@ from ost_visualizer.presentation.components.project_tree_view import (
 )
 from ost_visualizer.presentation.handlers.file_operation_handler import (
     FileOperationHandler,
+    FileOperationHandlerServices,
 )
 from ost_visualizer.presentation.handlers.project_write_handler import (
     ProjectWriteHandler,
@@ -195,18 +196,20 @@ class ProjectTreeCommandWorkflowTests(unittest.TestCase):
             file_state_model=SimpleNamespace(
                 file_entries=[], update_entries=lambda _entries: None
             ),
-            cleanup_deleted_files_use_case=SimpleNamespace(),
-            file_loading_service=SimpleNamespace(),
-            working_directory_service=SimpleNamespace(),
-            unload_file_fn=lambda file_path: unloaded.append(file_path) or True,
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _path: True,
-                cancel_for_file=lambda _path: None,
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(),
+                file_loading_service=SimpleNamespace(),
+                working_directory_service=SimpleNamespace(),
+                unload_file_fn=lambda file_path: unloaded.append(file_path) or True,
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda _path: True,
+                    cancel_for_file=lambda _path: None,
+                ),
+                ui_access_manager=SimpleNamespace(),
+                sql_collaboration_coordinator=SimpleNamespace(),
+                ui_state_manager=ui_state,
             ),
-            ui_access_manager=SimpleNamespace(),
-            sql_collaboration_coordinator=SimpleNamespace(),
             workspace_state_model=SimpleNamespace(),
-            ui_state_manager=ui_state,
         )
         self.view.on_close_database = handler.unload_file_path
         self.view.on_can_close_database = lambda _file_path: True

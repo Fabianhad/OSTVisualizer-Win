@@ -20,6 +20,18 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _usage_read_failed() -> RuntimeError:
+    return RuntimeError("usage read failed")
+
+
+def _quantities_must_not_be_computed_without() -> AssertionError:
+    return AssertionError("quantities must not be computed without a page")
+
+
+def _empty_partial_update_must_not_compute() -> AssertionError:
+    return AssertionError("empty partial update must not compute quantities")
+
+
 def _app():
     app = QtWidgets.QApplication.instance()
     if app is None:
@@ -108,7 +120,7 @@ class SidebarCoordinatorConditionBehaviorTests(unittest.TestCase):
         layer = SimpleNamespace(uid="9", name="Walls")
 
         def unreadable(_path, _bid_uid):
-            raise RuntimeError("usage read failed")
+            raise _usage_read_failed()
 
         coordinator = SidebarCoordinator(
             SimpleNamespace(
@@ -320,7 +332,7 @@ class SidebarQuantityProjectionTests(unittest.TestCase):
         sidebar_calls = []
 
         def compute_quantities(*_args, **_kwargs):
-            raise AssertionError("quantities must not be computed without a page")
+            raise _quantities_must_not_be_computed_without()
 
         coordinator = SidebarCoordinator(
             project_read_service=SimpleNamespace(),
@@ -368,7 +380,7 @@ class SidebarQuantityProjectionTests(unittest.TestCase):
         sidebar_calls = []
 
         def compute_quantities(*_args, **_kwargs):
-            raise AssertionError("empty partial update must not compute quantities")
+            raise _empty_partial_update_must_not_compute()
 
         coordinator = SidebarCoordinator(
             project_read_service=SimpleNamespace(),

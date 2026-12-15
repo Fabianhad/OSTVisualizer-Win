@@ -39,13 +39,17 @@ _SET_ACCESS = (
 )
 
 
+def _used_without_the_lock(base_name, name) -> AssertionError:
+    return AssertionError(f"{base_name}.{name} used without the lock")
+
+
 def _guarded_class(base, access_names):
     def wrap(name):
         original = getattr(base, name)
 
         def method(self, *args, **options):
             if not self._guard_lock.locked():
-                raise AssertionError(f"{base.__name__}.{name} used without the lock")
+                raise _used_without_the_lock(base.__name__, name)
             return original(self, *args, **options)
 
         method.__name__ = name

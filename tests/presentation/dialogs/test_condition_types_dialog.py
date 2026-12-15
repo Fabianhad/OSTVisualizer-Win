@@ -9,12 +9,17 @@ from ost_visualizer.application.services.project_write_service import (
     WriteReloadResult,
 )
 from ost_visualizer.domain.entities.cdn_type import CdnType
+from ost_visualizer.presentation.dialogs.condition_types_dialog import (
+    ConditionTypesDialogCallbacks,
+)
 from ost_visualizer.presentation.texts import (
+    CONDITION_TYPES_DIALOG_MESSAGE_CONDITION_TYPE_ALREADY_EXISTS,
     CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_DELETE_CONDITION_TYPE,
     CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_RENAME_CONDITION_TYPE,
     CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION,
     CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES,
     CONDITION_TYPES_DIALOG_TITLE_DELETE_CONDITION_TYPE,
+    CONDITION_TYPES_DIALOG_TITLE_DUPLICATE_CONDITION_TYPE,
 )
 from tests.helpers.raised import Raised
 from tests.presentation.dialogs.master_data_support import (
@@ -22,6 +27,10 @@ from tests.presentation.dialogs.master_data_support import (
     MasterConditionTypesDialog as _master_data_support_MasterConditionTypesDialog,
     _app as _master_data_support__app,
 )
+
+
+def _write_unavailable() -> RuntimeError:
+    return RuntimeError("write unavailable")
 
 
 class ConditionTypeDialogEditingTests(unittest.TestCase):
@@ -36,8 +45,10 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
         return _master_data_support_MasterConditionTypesDialog(
             _master_data_support_FakeIconProvider(),
             condition_types=[CdnType(uid="type-1", name="Concrete")],
-            save_fn=lambda _changes: {},
-            reload_fn=lambda: [CdnType(uid="type-1", name="Concrete")],
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda _changes: {},
+                reload_fn=lambda: [CdnType(uid="type-1", name="Concrete")],
+            ),
             menu_mode=menu_mode,
         )
 
@@ -117,9 +128,11 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
                 dialog = _master_data_support_MasterConditionTypesDialog(
                     _master_data_support_FakeIconProvider(),
                     condition_types=persisted,
-                    save_fn=save,
-                    save_async_fn=queue if asynchronous else None,
-                    reload_fn=lambda *, persisted=persisted: list(persisted),
+                    callbacks=ConditionTypesDialogCallbacks(
+                        save_fn=save,
+                        save_async_fn=queue if asynchronous else None,
+                        reload_fn=lambda *, persisted=persisted: list(persisted),
+                    ),
                 )
                 try:
                     dialog.show()
@@ -196,9 +209,11 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
                         _master_data_support_FakeIconProvider(),
                         condition_types=persisted,
                         current_uid="b",
-                        save_fn=save,
-                        save_async_fn=queue if asynchronous else None,
-                        reload_fn=lambda *, persisted=persisted: list(persisted),
+                        callbacks=ConditionTypesDialogCallbacks(
+                            save_fn=save,
+                            save_async_fn=queue if asynchronous else None,
+                            reload_fn=lambda *, persisted=persisted: list(persisted),
+                        ),
                     )
                     try:
                         dialog.edit_find.setText("Match")
@@ -267,7 +282,7 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
 
     def test_condition_type_rename_rolls_back_when_save_fails(self):
         def raising_save(_changes):
-            raise RuntimeError("write unavailable")
+            raise _write_unavailable()
 
         for label, save_fn in (
             ("returns_false", lambda _changes: False),
@@ -278,9 +293,11 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
                 dialog = _master_data_support_MasterConditionTypesDialog(
                     _master_data_support_FakeIconProvider(),
                     condition_types=[CdnType(uid="type-1", name="Concrete")],
-                    save_fn=save_fn,
-                    reload_fn=lambda *, reload_calls=reload_calls: (
-                        reload_calls.append("reload") or []
+                    callbacks=ConditionTypesDialogCallbacks(
+                        save_fn=save_fn,
+                        reload_fn=lambda *, reload_calls=reload_calls: (
+                            reload_calls.append("reload") or []
+                        ),
                     ),
                     menu_mode=True,
                 )
@@ -318,9 +335,11 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterConditionTypesDialog(
             _master_data_support_FakeIconProvider(),
             condition_types=[],
-            save_fn=lambda _changes: self.fail("sync save must not run"),
-            save_async_fn=async_save,
-            reload_fn=list,
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda _changes: self.fail("sync save must not run"),
+                save_async_fn=async_save,
+                reload_fn=list,
+            ),
             menu_mode=True,
         )
         try:
@@ -355,11 +374,13 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterConditionTypesDialog(
             _master_data_support_FakeIconProvider(),
             condition_types=[],
-            save_fn=lambda _changes: self.fail("sync save must not run"),
-            save_async_fn=lambda changes, _completed: (
-                async_calls.append(changes) or False
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda _changes: self.fail("sync save must not run"),
+                save_async_fn=lambda changes, _completed: (
+                    async_calls.append(changes) or False
+                ),
+                reload_fn=list,
             ),
-            reload_fn=list,
             menu_mode=True,
         )
         try:
@@ -400,9 +421,11 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterConditionTypesDialog(
             _master_data_support_FakeIconProvider(),
             condition_types=[],
-            save_fn=lambda _changes: self.fail("sync save must not run"),
-            save_async_fn=queue,
-            reload_fn=lambda: list(persisted),
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda _changes: self.fail("sync save must not run"),
+                save_async_fn=queue,
+                reload_fn=lambda: list(persisted),
+            ),
             menu_mode=True,
         )
         try:
@@ -429,8 +452,10 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterConditionTypesDialog(
             _master_data_support_FakeIconProvider(),
             condition_types=[CdnType(uid="type-1", name="Concrete")],
-            save_fn=lambda _changes: False,
-            reload_fn=lambda: reload_calls.append("reload") or [],
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda _changes: False,
+                reload_fn=lambda: reload_calls.append("reload") or [],
+            ),
             menu_mode=True,
         )
         try:
@@ -466,14 +491,16 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterConditionTypesDialog(
             _master_data_support_FakeIconProvider(),
             condition_types=[CdnType(uid="type-1", name="Concrete")],
-            save_fn=lambda _changes: False,
-            blocked_delete_uids_fn=lambda uids: (
-                validate_calls.append(list(uids)) or set()
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda _changes: False,
+                blocked_delete_uids_fn=lambda uids: (
+                    validate_calls.append(list(uids)) or set()
+                ),
+                delete_fn=lambda uids: (
+                    delete_calls.append(list(uids)) or WriteReloadResult({}, True, True)
+                ),
+                reload_fn=list,
             ),
-            delete_fn=lambda uids: (
-                delete_calls.append(list(uids)) or WriteReloadResult({}, True, True)
-            ),
-            reload_fn=list,
             menu_mode=True,
         )
         try:
@@ -499,10 +526,12 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterConditionTypesDialog(
             _master_data_support_FakeIconProvider(),
             condition_types=[CdnType(uid="type-1", name="Concrete")],
-            save_fn=lambda _changes: self.fail("delete_fn owns deletion"),
-            blocked_delete_uids_fn=lambda _uids: {"type-1"},
-            delete_fn=lambda uids: delete_calls.append(list(uids)) or True,
-            reload_fn=list,
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda _changes: self.fail("delete_fn owns deletion"),
+                blocked_delete_uids_fn=lambda _uids: {"type-1"},
+                delete_fn=lambda uids: delete_calls.append(list(uids)) or True,
+                reload_fn=list,
+            ),
             menu_mode=True,
         )
         try:
@@ -531,8 +560,9 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterConditionTypesDialog(
             _master_data_support_FakeIconProvider(),
             condition_types=[CdnType(uid="type-1", name="Concrete")],
-            save_fn=lambda changes: save_calls.append(changes) or {},
-            reload_fn=list,
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda changes: save_calls.append(changes) or {}, reload_fn=list
+            ),
             menu_mode=True,
         )
         try:
@@ -573,12 +603,14 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterConditionTypesDialog(
             _master_data_support_FakeIconProvider(),
             condition_types=[CdnType(uid="type-1", name="Concrete")],
-            save_fn=lambda _changes: {},
-            blocked_delete_uids_fn=lambda _uids: (_ for _ in ()).throw(
-                RuntimeError("validation unavailable")
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda _changes: {},
+                blocked_delete_uids_fn=lambda _uids: (_ for _ in ()).throw(
+                    RuntimeError("validation unavailable")
+                ),
+                delete_fn=lambda uids: delete_calls.append(list(uids)),
+                reload_fn=list,
             ),
-            delete_fn=lambda uids: delete_calls.append(list(uids)),
-            reload_fn=list,
             menu_mode=True,
         )
         try:
@@ -613,8 +645,9 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
         dialog = _master_data_support_MasterConditionTypesDialog(
             _master_data_support_FakeIconProvider(),
             condition_types=[CdnType(uid="type-1", name="Concrete")],
-            save_fn=lambda changes: save_calls.append(changes) or {},
-            reload_fn=list,
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda changes: save_calls.append(changes) or {}, reload_fn=list
+            ),
         )
         try:
             item = dialog.tree.topLevelItem(0)
@@ -625,6 +658,92 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
             dialog._on_item_changed(item, 0)
             self.assertFalse(dialog.btn_select.isEnabled())
             self.assertFalse(dialog.btn_delete.isEnabled())
+            self.assertEqual(save_calls, [])
+        finally:
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()
+
+    def test_condition_type_rename_to_blank_restores_the_name_without_saving(self):
+        save_calls = []
+        dialog = _master_data_support_MasterConditionTypesDialog(
+            _master_data_support_FakeIconProvider(),
+            condition_types=[CdnType(uid="type-1", name="Concrete")],
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda changes: save_calls.append(changes) or {}, reload_fn=list
+            ),
+            menu_mode=True,
+        )
+        try:
+            item = dialog.tree.topLevelItem(0)
+            dialog._set_item_text(item, "   ")
+            dialog._on_item_changed(item, 0)
+            self.assertEqual(item.text(0), "Concrete")
+            self.assertEqual(save_calls, [])
+        finally:
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()
+
+    def test_condition_type_rename_to_duplicate_warns_and_restores_the_name(self):
+        save_calls = []
+        dialog = _master_data_support_MasterConditionTypesDialog(
+            _master_data_support_FakeIconProvider(),
+            condition_types=[
+                CdnType(uid="type-1", name="Concrete"),
+                CdnType(uid="type-2", name="Asphalt"),
+            ],
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda changes: save_calls.append(changes) or {}, reload_fn=list
+            ),
+            menu_mode=True,
+        )
+        try:
+            item = next(
+                dialog.tree.topLevelItem(index)
+                for index in range(dialog.tree.topLevelItemCount())
+                if dialog.tree.topLevelItem(index).text(0) == "Concrete"
+            )
+            dialog._set_item_text(item, " Asphalt ")
+            with patch(
+                "ost_visualizer.presentation.dialogs."
+                "condition_types_dialog.show_warning"
+            ) as warning:
+                dialog._on_item_changed(item, 0)
+            warning.assert_called_once_with(
+                dialog,
+                CONDITION_TYPES_DIALOG_TITLE_DUPLICATE_CONDITION_TYPE,
+                CONDITION_TYPES_DIALOG_MESSAGE_CONDITION_TYPE_ALREADY_EXISTS.format(
+                    name="Asphalt"
+                ),
+                validation=True,
+            )
+            self.assertEqual(item.text(0), "Concrete")
+            self.assertEqual(save_calls, [])
+        finally:
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()
+
+    def test_condition_type_pending_row_edited_while_locked_is_removed(self):
+        save_calls = []
+        dialog = _master_data_support_MasterConditionTypesDialog(
+            _master_data_support_FakeIconProvider(),
+            condition_types=[CdnType(uid="type-1", name="Concrete")],
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda changes: save_calls.append(changes) or {}, reload_fn=list
+            ),
+            menu_mode=True,
+        )
+        try:
+            dialog._on_new()
+            item = dialog._pending_new_item
+            self.assertIsNotNone(item)
+            dialog._is_interactive = False
+            dialog._set_item_text(item, "Asphalt")
+            dialog._on_item_changed(item, 0)
+            self.assertIsNone(dialog._pending_new_item)
+            self.assertEqual(dialog.tree.topLevelItemCount(), 1)
             self.assertEqual(save_calls, [])
         finally:
             dialog.close()

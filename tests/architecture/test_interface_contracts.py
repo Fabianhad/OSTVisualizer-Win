@@ -123,6 +123,12 @@ from ost_visualizer.infrastructure.sql.write_schema import CurrentSqlWriteSchema
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _type_checking_block_holds_only_imports(module_name, unparse) -> TypeError:
+    return TypeError(
+        f"{module_name}: a TYPE_CHECKING block holds only imports, not {unparse!r}"
+    )
+
+
 def _call_shape(member):
     signature = inspect.signature(member)
     return tuple(
@@ -174,9 +180,8 @@ def _imported_names(module, statement):
                 yield alias.asname, importlib.import_module(alias.name)
         return
     if not isinstance(statement, ast.ImportFrom):
-        raise TypeError(
-            f"{module.__name__}: a TYPE_CHECKING block holds only imports, "
-            f"not {ast.unparse(statement)!r}"
+        raise _type_checking_block_holds_only_imports(
+            module.__name__, ast.unparse(statement)
         )
     source = "." * statement.level + (statement.module or "")
     package = module.__name__ if hasattr(module, "__path__") else module.__package__

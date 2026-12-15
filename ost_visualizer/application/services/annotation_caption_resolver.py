@@ -21,6 +21,7 @@ from ...domain.services.uom_service import (
     UOM_EACH,
     UOM_LINEAR_FEET,
     UOM_SQUARE_FEET,
+    ConditionQuantityRequest,
 )
 from ...shared.texts import (
     ANNOTATION_CAPTION_RESOLVER_LABEL_CU_YD,
@@ -346,27 +347,29 @@ class AnnotationCaptionResolver:
         uoms: tuple[int, int, int],
     ) -> tuple[float, float, float]:
         return self._uom_service.calculate_condition_quantities(
-            condition_type=condition.condition_type,
-            calc_type1=calc_types[0],
-            calc_type2=calc_types[1],
-            calc_type3=calc_types[2],
-            uom1=uoms[0],
-            uom2=uoms[1],
-            uom3=uoms[2],
-            width=condition.width,
-            height=condition.height,
-            depth=condition.depth,
-            thickness=condition.thickness,
-            position=takeoff.position,
-            hole_positions=hole_positions,
-            rise=condition.rise,
-            run=condition.run,
-            grid_size1=condition.grid_size1,
-            grid_size2=condition.grid_size2,
-            gap=condition.gap,
-            curve=takeoff.curve,
-            round_quantity=False,
-            round_up=0.0,
+            ConditionQuantityRequest(
+                condition_type=condition.condition_type,
+                calc_type1=calc_types[0],
+                calc_type2=calc_types[1],
+                calc_type3=calc_types[2],
+                uom1=uoms[0],
+                uom2=uoms[1],
+                uom3=uoms[2],
+                width=condition.width,
+                height=condition.height,
+                depth=condition.depth,
+                thickness=condition.thickness,
+                position=takeoff.position,
+                hole_positions=hole_positions,
+                rise=condition.rise,
+                run=condition.run,
+                grid_size1=condition.grid_size1,
+                grid_size2=condition.grid_size2,
+                gap=condition.gap,
+                curve=takeoff.curve,
+                round_quantity=False,
+                round_up=0.0,
+            )
         )
 
     @staticmethod

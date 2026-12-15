@@ -31,9 +31,10 @@ from ...dtos.condition_summary_dtos import (
     ConditionSummaryNode,
     ConditionSummaryValues,
 )
+from ...errors import unknown_summary_grouping_level
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from ....domain.entities.condition import Condition
     from ....domain.entities.condition_folder import BidConditionFolder
@@ -83,35 +84,32 @@ class ConditionSummaryService:
         )
         conditions_by_folder = self._conditions_by_folder(conditions, folders)
         children_by_parent = self._folders_by_parent(folders)
+
+        def build_grouped_nodes(
+            scoped_conditions: Sequence[Condition],
+        ) -> list[ConditionSummaryNode]:
+            return self._build_grouped_nodes(
+                scoped_conditions,
+                contexts,
+                conditions,
+                grouping,
+                page_labels,
+                page_sorts,
+                area_labels,
+                area_sorts,
+                metric,
+            )
+
         self._append_folder_nodes(
             root,
             parent_uid=_ROOT_FOLDER_UID,
             children_by_parent=children_by_parent,
             conditions_by_folder=conditions_by_folder,
-            contexts=contexts,
-            conditions=conditions,
-            grouping=grouping,
-            page_labels=page_labels,
-            page_sorts=page_sorts,
-            area_labels=area_labels,
-            area_sorts=area_sorts,
-            metric=metric,
+            build_grouped_nodes=build_grouped_nodes,
         )
         direct_conditions = conditions_by_folder.get(_ROOT_FOLDER_UID, [])
         if direct_conditions:
-            root.children.extend(
-                self._build_grouped_nodes(
-                    direct_conditions,
-                    contexts,
-                    conditions,
-                    grouping,
-                    page_labels,
-                    page_sorts,
-                    area_labels,
-                    area_sorts,
-                    metric,
-                )
-            )
+            root.children.extend(build_grouped_nodes(direct_conditions))
         return root
 
     def _build_takeoff_contexts(
@@ -181,14 +179,9 @@ class ConditionSummaryService:
         parent_uid: str | None,
         children_by_parent: dict[str | None, list[BidConditionFolder]],
         conditions_by_folder: dict[str | None, list[Condition]],
-        contexts: Sequence[_SummaryTakeoffContext],
-        conditions: dict[str, Condition],
-        grouping: ConditionSummaryGrouping,
-        page_labels: dict[str, str],
-        page_sorts: dict[str, tuple[int, str]],
-        area_labels: dict[str, str],
-        area_sorts: dict[str, tuple[int, str]],
-        metric: bool,
+        build_grouped_nodes: Callable[
+            [Sequence[Condition]], list[ConditionSummaryNode]
+        ],
     ) -> None:
         for folder in children_by_parent.get(parent_uid, []):
             folder_node = ConditionSummaryNode(
@@ -201,30 +194,11 @@ class ConditionSummaryService:
                 parent_uid=folder.uid,
                 children_by_parent=children_by_parent,
                 conditions_by_folder=conditions_by_folder,
-                contexts=contexts,
-                conditions=conditions,
-                grouping=grouping,
-                page_labels=page_labels,
-                page_sorts=page_sorts,
-                area_labels=area_labels,
-                area_sorts=area_sorts,
-                metric=metric,
+                build_grouped_nodes=build_grouped_nodes,
             )
             folder_conditions = conditions_by_folder.get(folder.uid, [])
             if folder_conditions:
-                folder_node.children.extend(
-                    self._build_grouped_nodes(
-                        folder_conditions,
-                        contexts,
-                        conditions,
-                        grouping,
-                        page_labels,
-                        page_sorts,
-                        area_labels,
-                        area_sorts,
-                        metric,
-                    )
-                )
+                folder_node.children.extend(build_grouped_nodes(folder_conditions))
             if folder_node.children:
                 parent_node.children.append(folder_node)
 
@@ -487,7 +461,7 @@ class ConditionSummaryService:
         if level == SUMMARY_GROUP_TYPE:
             condition = conditions[context.condition_uid]
             return str(condition.cdn_type_uid or "")
-        raise ValueError(f"Unknown summary grouping level: {level!r}")
+        raise unknown_summary_grouping_level(level)
 
     def _group_label(
         self,
@@ -507,7 +481,7 @@ class ConditionSummaryService:
             if first_condition.cdn_type_uid:
                 return first_condition.cdn_type_name or SUMMARY_UNASSIGNED_LABEL
             return SUMMARY_UNASSIGNED_LABEL
-        raise ValueError(f"Unknown summary grouping level: {level!r}")
+        raise unknown_summary_grouping_level(level)
 
     def _group_sort_key(
         self,
@@ -533,7 +507,7 @@ class ConditionSummaryService:
                 key, bucket, conditions, level, page_labels, area_labels
             )
             return (label.lower(), key)
-        raise ValueError(f"Unknown summary grouping level: {level!r}")
+        raise unknown_summary_grouping_level(level)
 
     def _page_metadata(
         self, pages: Sequence[Page]

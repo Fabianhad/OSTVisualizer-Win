@@ -138,6 +138,42 @@ class ClassicProfileTests(unittest.TestCase):
         self.assertEqual(build.glass_material, "GLASS")
 
     @NEEDS_SOURCE
+    def test_every_part_keeps_its_triangle_count_and_place(self):
+        build = classic.build()
+        placed = {
+            name: (
+                len(part.triangles),
+                [round(c, 3) for c in part.bounds()[0]],
+                [round(c, 3) for c in part.bounds()[1]],
+            )
+            for name, part in build.parts.items()
+        }
+        self.assertEqual(
+            placed,
+            {
+                "base": (284, [-1.173, -0.372, -1.218], [1.173, 0.604, 2.211]),
+                "mast_a": (400, [-1.173, 0.0, -1.218], [1.173, 1.601, 2.194]),
+                "mast_b": (400, [-1.173, -0.023, -1.218], [1.173, 1.636, 2.194]),
+                "slewing": (3786, [-2.483, 0.0, -4.138], [3.055, 3.938, 4.138]),
+                "head": (2704, [-1.543, 0.967, -1.218], [1.477, 12.192, 1.218]),
+                "jib_root": (126, [1.103, 5.843, -1.217], [3.152, 7.596, 1.218]),
+                "jib_a": (160, [-0.027, 5.843, -1.217], [2.023, 7.596, 1.218]),
+                "jib_b": (160, [-0.14, 5.843, -1.217], [1.997, 7.596, 1.218]),
+                "jib_tip": (126, [-0.114, 5.843, -1.217], [2.113, 7.596, 1.218]),
+                "jib_tip_b": (126, [-0.114, 5.843, -1.217], [2.113, 7.596, 1.218]),
+                "jib_lug": (606, [-0.524, 7.581, -1.279], [0.206, 7.992, 1.276]),
+                "cjib_root": (266, [-3.494, 5.944, -1.119], [-1.087, 7.519, 1.147]),
+                "cjib_section": (184, [-1.897, 5.944, -1.119], [0.0, 7.519, 1.147]),
+                "cjib_end": (242, [-1.349, 5.944, -1.119], [0.0, 7.519, 1.147]),
+                "counterweight": (72, [-0.699, 4.375, -0.822], [1.573, 7.436, 0.85]),
+                "cjib_lug": (594, [1.75, 6.548, -0.994], [2.448, 7.035, 1.005]),
+                "trolley": (596, [-0.71, 4.734, -1.178], [0.669, 5.864, 1.191]),
+                "hook_block": (264, [-0.397, -1.151, -0.156], [0.313, 0.424, 0.169]),
+                "rope": (24, [-0.03, 0.0, -0.026], [0.03, 1.0, 0.026]),
+            },
+        )
+
+    @NEEDS_SOURCE
     def test_every_source_node_must_be_assigned_to_a_part(self):
         collect = kit.collect_nodes
 

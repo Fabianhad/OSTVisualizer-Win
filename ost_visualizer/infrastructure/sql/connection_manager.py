@@ -14,6 +14,12 @@ from ...shared.texts import (
     CONNECTION_MANAGER_MESSAGE_MICROSOFT_ODBC_DRIVER_18_FOR,
 )
 from ..database.connection_wrapper import CursorLease
+from ..errors import (
+    sql_connection_lease_is_closed,
+    sql_connection_value_contains_a_null,
+    sql_server_name_is_required,
+    sql_server_username_and_password,
+)
 from .errors import (
     SqlErrorCode,
     SqlErrorDetails,
@@ -52,7 +58,7 @@ class SqlConnectionLease:
 
     def cursor(self) -> CursorLease:
         if self._closed:
-            raise RuntimeError("SQL connection lease is closed")
+            raise sql_connection_lease_is_closed()
         raw_cursor = self._connection.cursor()
         with suppress(AttributeError, pyodbc.Error):
             raw_cursor.timeout = self._command_timeout
@@ -157,7 +163,7 @@ class SqlConnectionManager:
             parts.append("Trusted_Connection=yes")
         else:
             if not location.username or not request.password:
-                raise ValueError("SQL Server username and password are required")
+                raise sql_server_username_and_password()
             parts.extend(
                 (
                     f"UID={_brace(location.username)}",
@@ -176,14 +182,14 @@ def begin_snapshot_transaction(lease: SqlConnectionLease) -> None:
 
 def _brace(value: str) -> str:
     if "\x00" in value:
-        raise ValueError("SQL connection value contains a null character")
+        raise sql_connection_value_contains_a_null()
     return "{" + value.replace("}", "}}") + "}"
 
 
 def _normalize_server(server: str) -> str:
     value = server.strip()
     if not value:
-        raise ValueError("SQL Server name is required")
+        raise sql_server_name_is_required()
     if "," in value and not value.casefold().startswith("tcp:"):
         return "tcp:" + value
     return value

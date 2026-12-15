@@ -24,6 +24,10 @@ from tests.helpers.sql.integration_support import (
 _PROGRAM_DATA_VARIABLE = "ProgramData"
 
 
+def _deliberate_test_failure() -> RuntimeError:
+    return RuntimeError("deliberate test failure")
+
+
 def _execute_batch(
     manager: SqlConnectionManager,
     request: SqlConnectionRequest,
@@ -304,7 +308,7 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
         ):
             # Positive control: the database exists until the failure unwinds.
             self.assertTrue(database._database_exists())
-            raise RuntimeError("deliberate test failure")
+            raise _deliberate_test_failure()
         master_request = SqlConnectionRequest(
             configuration.location,
             password=configuration.password,

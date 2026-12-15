@@ -19,6 +19,7 @@ from ost_visualizer.application.interfaces.i_mdb_connection_manager import (
 from ost_visualizer.application.services.base_write_service import (
     BaseWriteService,
     DatabaseMutationWriteService,
+    MutationGuards,
 )
 from tests.application.services.write_access_support import (
     OPERATION_ID,
@@ -29,6 +30,14 @@ from tests.application.services.write_access_support import (
     _MutationExecutor,
     _SessionRegistry,
 )
+
+
+def _write_failed() -> RuntimeError:
+    return RuntimeError("write failed")
+
+
+def _read_failed() -> OSError:
+    return OSError("read failed")
 
 
 class _BoundaryFixture(unittest.TestCase):
@@ -260,9 +269,11 @@ class UIAccessPlanEditingTests(_BoundaryFixture):
             lambda _recorder: True,
             operation_id=OPERATION_ID,
             request_hash="a" * 64,
-            block_bid_child_locks=True,
-            block_bid_active_editors=True,
-            captured_versions=(original,),
+            guards=MutationGuards(
+                block_bid_child_locks=True,
+                block_bid_active_editors=True,
+                captured_versions=(original,),
+            ),
         )
         self.assertEqual(len(self.executor.requests), 1)
         request = self.executor.requests[0]
@@ -301,7 +312,7 @@ class UIAccessPlanEditingTests(_BoundaryFixture):
         resource = ResourceRef("condition", "41", 7)
 
         def fail(_recorder):
-            raise RuntimeError("write failed")
+            raise _write_failed()
 
         service = self.service()
         with self.assertRaisesRegex(RuntimeError, "write failed"):
@@ -366,7 +377,7 @@ class BaseWriteRefreshTests(unittest.TestCase):
                 def reload(path, *, calls=calls, raises=raises):
                     calls.append(path)
                     if raises:
-                        raise OSError("read failed")
+                        raise _read_failed()
                     return False
 
                 service = BaseWriteService(
@@ -410,7 +421,7 @@ class BaseWriteRefreshTests(unittest.TestCase):
         service = BaseWriteService(lambda _path: False, _EventBus())
 
         def raising(_path):
-            raise OSError("read failed")
+            raise _read_failed()
 
         raising_service = BaseWriteService(raising, _EventBus())
         self.assertIs(

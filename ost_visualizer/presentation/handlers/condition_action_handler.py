@@ -1,7 +1,7 @@
 import logging
 import weakref
 from collections.abc import Callable
-from dataclasses import fields as dataclass_fields, replace
+from dataclasses import dataclass, fields as dataclass_fields, replace
 from types import SimpleNamespace
 
 from PySide6.QtCore import QSignalBlocker
@@ -33,7 +33,13 @@ from ...shared.texts import (
     CREATE_CONDITION_SPEC_DTO_LABEL_UNTITLED,
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
 )
-from ..dialogs.edit_condition_dialog import TYPE_DEFAULTS, EditConditionDialog
+from ..dialogs.edit_condition_dialog import (
+    TYPE_DEFAULTS,
+    EditConditionDialog,
+    EditConditionDialogDependencies,
+    EditConditionDialogFlags,
+)
+from ..errors import reassignment_requires_its_captured_plan_context
 from ..managers.ui_access_manager import Feature
 from ..services.modal_edit_lease_session import ModalEditLeaseSession
 from ..texts import (
@@ -102,6 +108,60 @@ logger = logging.getLogger(__name__)
 _SKIPPED_DUPLICATE = SimpleNamespace(
     value=[], refresh_failed=False, write_success=False, user_message=""
 )
+
+
+def _always_current() -> bool:
+    return True
+
+
+@dataclass
+class _ConditionCreateState:
+    bid_ref: object
+    write_service: object
+    sidebar: object
+    bid_owner: object
+    folder_uid: str
+    folder_owners: dict | None
+    folder_values: dict | None
+    synthetic: Condition
+    metric: bool
+    default_layer_uid: str | None
+    created_uid: str | None = None
+    created_refresh_failed: bool = False
+    created_owner_valid: bool = False
+    created_condition_owner: Condition | None = None
+
+
+@dataclass
+class _ConditionEditState:
+    bid_ref: object
+    write_service: object
+    sidebar: object
+    bid_owner: object
+    condition_owners: dict
+    condition_values: dict
+    lease_session: ModalEditLeaseSession | None
+    dialog: EditConditionDialog | None = None
+
+
+@dataclass(frozen=True)
+class _ConditionDuplicateRequest:
+    bid_ref: object
+    write_service: object
+    condition_uids: list
+    sidebar: object
+    reassign_takeoffs: ConditionTakeoffReassignment | None
+    context_is_current: Callable[[], bool] | None
+    options: dict
+    old_updates: list
+
+
+@dataclass(frozen=True)
+class _DuplicateReassignment:
+    property_complete: Callable | None = None
+    abort: Callable[[], None] | None = None
+    selection_is_current: Callable[[], bool] = _always_current
+    finish_is_current: Callable[[], bool] = _always_current
 
 
 class ConditionActionHandler:
@@ -501,87 +561,25 @@ class ConditionActionHandler:
             self._warn_condition_type_refresh_failed()
         return result
 
-    def on_create_requested(self, folder_uid: str = "") -> None:
-        if not self._coordinator.ui_access_manager.is_allowed(Feature.EDIT_CONDITION):
-            return
-        bid_ref, write_service = self._get_bid_ref_and_write_service()
-        if not bid_ref or not write_service:
-            return
-        bid_owner = self._capture_bid_owner(bid_ref)
-        if bid_owner is None:
-            return
-        sidebar = self._coordinator.conditions_sidebar
-        if not sidebar:
-            return
-        folder_owners = (
-            self._capture_resource_owners(
-                self._project_data.get_bid_condition_folders(), (folder_uid,)
-            )
-            if folder_uid
-            else None
-        )
-        if folder_owners == {}:
-            return
-        folder_values = (
-            {uid: replace(folder) for uid, folder in folder_owners.items()}
-            if folder_owners is not None
-            else None
-        )
-
-        def create_owner_is_current() -> bool:
-            return self._bid_owner_is_current(bid_ref, bid_owner) and (
-                not folder_uid
-                or self._resource_owners_are_current(
-                    bid_ref,
-                    folder_owners,
-                    self._project_data.get_bid_condition_folders(),
-                )
-            )
-
-        def advance_create_owner_after_save(
-            projection: CreatedConditionProjection | None = None,
-        ) -> bool:
-            nonlocal bid_owner
-            if projection is not None:
-                if (
-                    projection.previous_bid is not bid_owner
-                    or not self._bid_owner_is_current(bid_ref, projection.bid)
-                    or self._project_data.get_bid_conditions().get(
-                        projection.condition.uid
-                    )
-                    is not projection.condition
-                    or (
-                        folder_uid
-                        and self._project_data.get_bid_condition_folders().get(
-                            folder_uid
-                        )
-                        is not projection.folder
-                    )
-                ):
-                    return False
-                bid_owner = projection.bid
-            if not self._bid_owner_is_current(bid_ref, bid_owner):
-                return False
-            if folder_owners is None or folder_values is None:
-                return True
-            current = self._project_data.get_bid_condition_folders()
-            if any(
-                current.get(uid) is None or current.get(uid) != folder_values[uid]
-                for uid in folder_owners
-            ):
-                return False
-            for uid in folder_owners:
-                folder_owners[uid] = current[uid]
-                folder_values[uid] = replace(current[uid])
-            return True
-
-        uses_sql_queue = self._uses_sql_queue(bid_ref)
-        cdn_types = (
+    def _dialog_cdn_types(self, bid_ref, uses_sql_queue: bool):
+        return (
             self._project_data.get_cdn_types()
             if uses_sql_queue
             else self._read_service.get_cdn_types(bid_ref.file_path)
         )
 
+    def _dialog_bid_layers(self, bid_ref, uses_sql_queue: bool):
+        return (
+            self._project_data.get_bid_layer_snapshot()
+            if uses_sql_queue
+            else self._read_service.get_merged_bid_layers(
+                bid_ref.file_path, bid_ref.bid_uid
+            )
+        )
+
+    def _condition_type_dialog_callbacks(
+        self, bid_ref, write_service, uses_sql_queue: bool
+    ) -> dict:
         def save_condition_types(changes):
             return self._save_condition_types_from_dialog(
                 bid_ref, write_service, changes
@@ -609,13 +607,59 @@ class ConditionActionHandler:
                 bid_ref, write_service, uids
             )
 
-        all_layers = (
-            self._project_data.get_bid_layer_snapshot()
-            if uses_sql_queue
-            else self._read_service.get_merged_bid_layers(
-                bid_ref.file_path, bid_ref.bid_uid
+        return {
+            "condition_type_save_fn": save_condition_types,
+            "condition_type_save_async_fn": (
+                (
+                    lambda changes, completed: (
+                        self._save_condition_types_async_from_dialog(
+                            bid_ref,
+                            write_service,
+                            changes,
+                            completed,
+                        )
+                    )
+                )
+                if uses_sql_queue
+                else None
+            ),
+            "condition_type_reload_fn": reload_condition_types,
+            "condition_type_blocked_delete_uids_fn": blocked_condition_type_delete_uids,
+            "condition_type_delete_fn": delete_condition_types,
+        }
+
+    def on_create_requested(self, folder_uid: str = "") -> None:
+        if not self._coordinator.ui_access_manager.is_allowed(Feature.EDIT_CONDITION):
+            return
+        bid_ref, write_service = self._get_bid_ref_and_write_service()
+        if not bid_ref or not write_service:
+            return
+        bid_owner = self._capture_bid_owner(bid_ref)
+        if bid_owner is None:
+            return
+        sidebar = self._coordinator.conditions_sidebar
+        if not sidebar:
+            return
+        folder_owners = (
+            self._capture_resource_owners(
+                self._project_data.get_bid_condition_folders(), (folder_uid,)
             )
+            if folder_uid
+            else None
         )
+        if folder_owners == {}:
+            return
+        folder_values = (
+            {uid: replace(folder) for uid, folder in folder_owners.items()}
+            if folder_owners is not None
+            else None
+        )
+        uses_sql_queue = self._uses_sql_queue(bid_ref)
+        cdn_types = self._dialog_cdn_types(bid_ref, uses_sql_queue)
+        condition_type_callbacks = self._condition_type_dialog_callbacks(
+            bid_ref, write_service, uses_sql_queue
+        )
+        all_layers = self._dialog_bid_layers(bid_ref, uses_sql_queue)
         layers = {
             bl.uid: Layer(uid=bl.uid, name=bl.name, visible=bl.show)
             for bl in all_layers
@@ -626,6 +670,57 @@ class ConditionActionHandler:
                 default_layer_uid = bl.uid
                 break
         metric = self._is_metric()
+        state = _ConditionCreateState(
+            bid_ref=bid_ref,
+            write_service=write_service,
+            sidebar=sidebar,
+            bid_owner=bid_owner,
+            folder_uid=folder_uid,
+            folder_owners=folder_owners,
+            folder_values=folder_values,
+            synthetic=self._new_condition_template(default_layer_uid, metric),
+            metric=metric,
+            default_layer_uid=default_layer_uid,
+        )
+
+        def save_new_condition(_cond_uid, dto):
+            return self._save_new_condition(state, dto)
+
+        def save_new_condition_async(_cond_uid, dto, completed) -> bool:
+            return self._save_new_condition_async(state, dto, completed)
+
+        dialog = EditConditionDialog(
+            icon_provider=self._coordinator.main_window.icon_provider,
+            parent=sidebar.window(),
+            condition=state.synthetic,
+            condition_uids=["__new__"],
+            conditions_map={"__new__": state.synthetic},
+            dependencies=EditConditionDialogDependencies(
+                cdn_types=cdn_types,
+                layers=layers,
+                has_takeoffs_fn=lambda _: False,
+                save_fn=save_new_condition,
+                save_async_fn=(
+                    save_new_condition_async if self._uses_sql_queue(bid_ref) else None
+                ),
+                **condition_type_callbacks,
+                **self._layer_dialog_callbacks(bid_ref, write_service),
+                read_service=self._read_service,
+            ),
+            flags=EditConditionDialogFlags(
+                read_only=False, metric=metric, new_condition=True
+            ),
+            workspace_state_model=self._workspace_state_model,
+        )
+        dialog._dirty = True
+        dialog.set_apply_allowed(False)
+        try:
+            exec_with_ost_blocking(dialog, self._coordinator.event_bus)
+        finally:
+            delete_later_if_valid(dialog)
+        self._finish_condition_create(state)
+
+    def _new_condition_template(self, default_layer_uid, metric: bool) -> Condition:
         linear_defaults = TYPE_DEFAULTS[Condition.TYPE_LINEAR]
         next_ref_no = (
             max(
@@ -637,7 +732,7 @@ class ConditionActionHandler:
             )
             + 1
         )
-        synthetic = Condition(
+        return Condition(
             uid="__new__",
             name="",
             condition_type=Condition.TYPE_LINEAR,
@@ -674,190 +769,195 @@ class ConditionActionHandler:
             display_name=False,
             display_grid_while_drawing=False,
         )
-        created_uid = [None]
-        created_refresh_failed = [False]
-        created_owner_valid = [False]
-        created_condition_owner: list[Condition | None] = [None]
 
-        def build_spec(dto) -> CreateConditionSpec:
-            changes = dto.get_changes()
-            cond_type = changes.get("condition_type", synthetic.condition_type)
-            td = TYPE_DEFAULTS.get(cond_type, {})
-            spec = CreateConditionSpec(
-                name=CREATE_CONDITION_SPEC_DTO_LABEL_UNTITLED,
-                condition_type=cond_type,
-                thickness=self._type_default_inches(td, "thickness", metric),
-                pattern=PAT_TRANSPARENT,
-                spacing=self._type_default_inches(td, "spacing", metric),
-                width=synthetic.width,
-                color_fill=synthetic.color_fill,
-                shape=td.get("shape", -1),
-                layer_uid=default_layer_uid,
-                uom1=td.get("uom1_metric" if metric else "uom1", 0),
-                calc_type1=td.get("calc_type1", 0),
-                display_grid_while_drawing=td.get("display_grid_while_drawing", False),
-                backout=td.get("backout", False),
-                display_dimension=False,
+    def _create_owner_is_current(self, state: _ConditionCreateState) -> bool:
+        return self._bid_owner_is_current(state.bid_ref, state.bid_owner) and (
+            not state.folder_uid
+            or self._resource_owners_are_current(
+                state.bid_ref,
+                state.folder_owners,
+                self._project_data.get_bid_condition_folders(),
             )
-            spec_field_names = {f.name for f in dataclass_fields(CreateConditionSpec)}
-            spec_updates = {
-                key: val for key, val in changes.items() if key in spec_field_names
-            }
-            if spec_updates:
-                spec = replace(spec, **spec_updates)
-            spec.folder_uid = folder_uid or None
-            return spec
+        )
 
-        def save_new_condition(_cond_uid, dto):
+    def _advance_create_owner_after_save(
+        self,
+        state: _ConditionCreateState,
+        projection: CreatedConditionProjection | None = None,
+    ) -> bool:
+        if projection is not None:
             if (
-                not self._action_still_allowed(bid_ref, Feature.EDIT_CONDITION)
-                or not create_owner_is_current()
+                projection.previous_bid is not state.bid_owner
+                or not self._bid_owner_is_current(state.bid_ref, projection.bid)
+                or self._project_data.get_bid_conditions().get(projection.condition.uid)
+                is not projection.condition
+                or (
+                    state.folder_uid
+                    and self._project_data.get_bid_condition_folders().get(
+                        state.folder_uid
+                    )
+                    is not projection.folder
+                )
             ):
-                return UpdateConditionResultDto(
+                return False
+            state.bid_owner = projection.bid
+        if not self._bid_owner_is_current(state.bid_ref, state.bid_owner):
+            return False
+        folder_owners = state.folder_owners
+        folder_values = state.folder_values
+        if folder_owners is None or folder_values is None:
+            return True
+        current = self._project_data.get_bid_condition_folders()
+        if any(
+            current.get(uid) is None or current.get(uid) != folder_values[uid]
+            for uid in folder_owners
+        ):
+            return False
+        for uid in folder_owners:
+            folder_owners[uid] = current[uid]
+            folder_values[uid] = replace(current[uid])
+        return True
+
+    def _build_create_condition_spec(
+        self, state: _ConditionCreateState, dto
+    ) -> CreateConditionSpec:
+        metric = state.metric
+        changes = dto.get_changes()
+        cond_type = changes.get("condition_type", state.synthetic.condition_type)
+        td = TYPE_DEFAULTS.get(cond_type, {})
+        spec = CreateConditionSpec(
+            name=CREATE_CONDITION_SPEC_DTO_LABEL_UNTITLED,
+            condition_type=cond_type,
+            thickness=self._type_default_inches(td, "thickness", metric),
+            pattern=PAT_TRANSPARENT,
+            spacing=self._type_default_inches(td, "spacing", metric),
+            width=state.synthetic.width,
+            color_fill=state.synthetic.color_fill,
+            shape=td.get("shape", -1),
+            layer_uid=state.default_layer_uid,
+            uom1=td.get("uom1_metric" if metric else "uom1", 0),
+            calc_type1=td.get("calc_type1", 0),
+            display_grid_while_drawing=td.get("display_grid_while_drawing", False),
+            backout=td.get("backout", False),
+            display_dimension=False,
+        )
+        spec_field_names = {f.name for f in dataclass_fields(CreateConditionSpec)}
+        spec_updates = {
+            key: val for key, val in changes.items() if key in spec_field_names
+        }
+        if spec_updates:
+            spec = replace(spec, **spec_updates)
+        spec.folder_uid = state.folder_uid or None
+        return spec
+
+    def _save_new_condition(self, state: _ConditionCreateState, dto):
+        bid_ref = state.bid_ref
+        if not self._action_still_allowed(
+            bid_ref, Feature.EDIT_CONDITION
+        ) or not self._create_owner_is_current(state):
+            return UpdateConditionResultDto(
+                success=False,
+                error=CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_EDIT_ACCESS,
+            )
+        if not self._flush_deferred_for_bid(bid_ref):
+            return UpdateConditionResultDto(
+                success=False,
+                error=CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_PENDING_VISUAL_STATE,
+            )
+        spec = self._build_create_condition_spec(state, dto)
+        with QSignalBlocker(state.sidebar):
+            result = state.write_service.create_condition_result(
+                bid_ref.file_path, bid_ref.bid_uid, spec
+            )
+        if result.write_success and result.value:
+            state.created_owner_valid = self._advance_create_owner_after_save(
+                state, result.projection
+            )
+            state.created_uid = str(result.value)
+            state.created_refresh_failed = result.refresh_failed
+            if state.created_owner_valid and not result.refresh_failed:
+                state.created_condition_owner = (
+                    self._project_data.get_bid_conditions().get(state.created_uid)
+                )
+            return UpdateConditionResultDto(success=True)
+        return UpdateConditionResultDto(
+            success=False,
+            error=result.user_message
+            or CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_CONDITION,
+        )
+
+    def _save_new_condition_async(
+        self, state: _ConditionCreateState, dto, completed
+    ) -> bool:
+        bid_ref = state.bid_ref
+        if not self._action_still_allowed(
+            bid_ref, Feature.EDIT_CONDITION
+        ) or not self._create_owner_is_current(state):
+            completed(
+                UpdateConditionResultDto(
                     success=False,
                     error=CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_EDIT_ACCESS,
                 )
-            if not self._flush_deferred_for_bid(bid_ref):
-                return UpdateConditionResultDto(
+            )
+            return False
+        if not self._flush_deferred_for_bid(bid_ref):
+            completed(
+                UpdateConditionResultDto(
                     success=False,
                     error=CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_PENDING_VISUAL_STATE,
                 )
-            spec = build_spec(dto)
-            with QSignalBlocker(sidebar):
-                result = write_service.create_condition_result(
-                    bid_ref.file_path, bid_ref.bid_uid, spec
-                )
-            if result.write_success and result.value:
-                created_owner_valid[0] = advance_create_owner_after_save(
-                    result.projection
-                )
-                created_uid[0] = str(result.value)
-                created_refresh_failed[0] = result.refresh_failed
-                if created_owner_valid[0] and not result.refresh_failed:
-                    created_condition_owner[0] = (
-                        self._project_data.get_bid_conditions().get(created_uid[0])
+            )
+            return False
+        spec = self._build_create_condition_spec(state, dto)
+
+        def committed(result: QueuedMutationResult) -> None:
+            authoritative = result.authoritative_result
+            new_uids = list(authoritative.created_resource_ids if authoritative else ())
+            if len(new_uids) != 1:
+                completed(
+                    UpdateConditionResultDto(
+                        success=False,
+                        error=CONDITION_ACTION_HANDLER_MESSAGE_THE_COMMITTED_CONDITION_RESULT_WAS_INCOMPLETE,
                     )
-                return UpdateConditionResultDto(success=True)
-            return UpdateConditionResultDto(
-                success=False,
-                error=result.user_message
-                or CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_CONDITION,
+                )
+                return
+            state.created_owner_valid = self._advance_create_owner_after_save(state)
+            state.created_uid = str(new_uids[0])
+            if state.created_owner_valid:
+                state.created_condition_owner = (
+                    self._project_data.get_bid_conditions().get(state.created_uid)
+                )
+            completed(UpdateConditionResultDto(success=True))
+
+        def failed(result: QueuedMutationResult) -> None:
+            completed(
+                UpdateConditionResultDto(
+                    success=False,
+                    error=result.message
+                    or CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_CONDITION,
+                    error_presented=True,
+                )
             )
 
-        def save_new_condition_async(_cond_uid, dto, completed) -> bool:
-            if (
-                not self._action_still_allowed(bid_ref, Feature.EDIT_CONDITION)
-                or not create_owner_is_current()
-            ):
-                completed(
-                    UpdateConditionResultDto(
-                        success=False,
-                        error=CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_EDIT_ACCESS,
-                    )
-                )
-                return False
-            if not self._flush_deferred_for_bid(bid_ref):
-                completed(
-                    UpdateConditionResultDto(
-                        success=False,
-                        error=CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_PENDING_VISUAL_STATE,
-                    )
-                )
-                return False
-            spec = build_spec(dto)
-
-            def committed(result: QueuedMutationResult) -> None:
-                authoritative = result.authoritative_result
-                new_uids = list(
-                    authoritative.created_resource_ids if authoritative else ()
-                )
-                if len(new_uids) != 1:
-                    completed(
-                        UpdateConditionResultDto(
-                            success=False,
-                            error=CONDITION_ACTION_HANDLER_MESSAGE_THE_COMMITTED_CONDITION_RESULT_WAS_INCOMPLETE,
-                        )
-                    )
-                    return
-                created_owner_valid[0] = advance_create_owner_after_save()
-                created_uid[0] = str(new_uids[0])
-                if created_owner_valid[0]:
-                    created_condition_owner[0] = (
-                        self._project_data.get_bid_conditions().get(created_uid[0])
-                    )
-                completed(UpdateConditionResultDto(success=True))
-
-            def failed(result: QueuedMutationResult) -> None:
-                completed(
-                    UpdateConditionResultDto(
-                        success=False,
-                        error=result.message
-                        or CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_CONDITION,
-                        error_presented=True,
-                    )
-                )
-
-            return self._submit_sql_condition_operation(
-                bid_ref,
-                ("create_condition",),
-                CONDITION_ACTION_HANDLER_TITLE_CREATE_CONDITION,
-                lambda callback: write_service.queue_condition_create(
-                    bid_ref.file_path,
-                    bid_ref.bid_uid,
-                    spec,
-                    callback,
-                ),
-                committed,
-                failed,
-            )
-
-        dialog = EditConditionDialog(
-            icon_provider=self._coordinator.main_window.icon_provider,
-            parent=sidebar.window(),
-            condition=synthetic,
-            condition_uids=["__new__"],
-            conditions_map={"__new__": synthetic},
-            cdn_types=cdn_types,
-            layers=layers,
-            has_takeoffs_fn=lambda _: False,
-            save_fn=save_new_condition,
-            save_async_fn=(
-                save_new_condition_async if self._uses_sql_queue(bid_ref) else None
+        return self._submit_sql_condition_operation(
+            bid_ref,
+            ("create_condition",),
+            CONDITION_ACTION_HANDLER_TITLE_CREATE_CONDITION,
+            lambda callback: state.write_service.queue_condition_create(
+                bid_ref.file_path,
+                bid_ref.bid_uid,
+                spec,
+                callback,
             ),
-            condition_type_save_fn=save_condition_types,
-            condition_type_save_async_fn=(
-                (
-                    lambda changes, completed: (
-                        self._save_condition_types_async_from_dialog(
-                            bid_ref,
-                            write_service,
-                            changes,
-                            completed,
-                        )
-                    )
-                )
-                if uses_sql_queue
-                else None
-            ),
-            condition_type_reload_fn=reload_condition_types,
-            condition_type_blocked_delete_uids_fn=blocked_condition_type_delete_uids,
-            condition_type_delete_fn=delete_condition_types,
-            **self._layer_dialog_callbacks(bid_ref, write_service),
-            read_service=self._read_service,
-            read_only=False,
-            metric=metric,
-            workspace_state_model=self._workspace_state_model,
-            new_condition=True,
+            committed,
+            failed,
         )
-        dialog._dirty = True
-        dialog.set_apply_allowed(False)
-        try:
-            exec_with_ost_blocking(dialog, self._coordinator.event_bus)
-        finally:
-            delete_later_if_valid(dialog)
-        if not isValid(sidebar) or not create_owner_is_current():
+
+    def _finish_condition_create(self, state: _ConditionCreateState) -> None:
+        sidebar = state.sidebar
+        if not isValid(sidebar) or not self._create_owner_is_current(state):
             return
-        if created_refresh_failed[0]:
+        if state.created_refresh_failed:
             show_warning(
                 sidebar.window(),
                 CONDITION_ACTION_HANDLER_TITLE_REFRESH_ERROR,
@@ -865,13 +965,13 @@ class ConditionActionHandler:
             )
             return
         if (
-            created_uid[0]
-            and created_owner_valid[0]
-            and created_condition_owner[0] is not None
-            and self._project_data.get_bid_conditions().get(created_uid[0])
-            is created_condition_owner[0]
+            state.created_uid
+            and state.created_owner_valid
+            and state.created_condition_owner is not None
+            and self._project_data.get_bid_conditions().get(state.created_uid)
+            is state.created_condition_owner
         ):
-            self._coordinator.highlight_sidebar({created_uid[0]})
+            self._coordinator.highlight_sidebar({state.created_uid})
 
     def on_duplicate_requested(
         self,
@@ -892,176 +992,192 @@ class ConditionActionHandler:
         sidebar = self._coordinator.conditions_sidebar
         if reassign_takeoffs is not None:
             if context_is_current is None:
-                raise ValueError("A reassignment requires its captured Plan context.")
+                raise reassignment_requires_its_captured_plan_context()
             if not context_is_current():
                 return
-        options = {"reassign_takeoffs": reassign_takeoffs} if reassign_takeoffs else {}
-        old_updates = (
-            [
-                (uid, reassign_takeoffs.condition_uid)
-                for uid in reassign_takeoffs.takeoff_uids
-            ]
-            if reassign_takeoffs
-            else []
+        request = _ConditionDuplicateRequest(
+            bid_ref=bid_ref,
+            write_service=write_service,
+            condition_uids=condition_uids,
+            sidebar=sidebar,
+            reassign_takeoffs=reassign_takeoffs,
+            context_is_current=context_is_current,
+            options=(
+                {"reassign_takeoffs": reassign_takeoffs} if reassign_takeoffs else {}
+            ),
+            old_updates=(
+                [
+                    (uid, reassign_takeoffs.condition_uid)
+                    for uid in reassign_takeoffs.takeoff_uids
+                ]
+                if reassign_takeoffs
+                else []
+            ),
         )
         if self._uses_sql_queue(bid_ref):
-            if not self._flush_deferred_for_bid(bid_ref):
-                return
-            bid_owner = self._capture_bid_owner(bid_ref)
-            if bid_owner is None:
-                return
-            if context_is_current is not None and not context_is_current():
-                return
-            property_complete = None
-            abort = None
-
-            def finish_is_current():
-                return True
-
-            def selection_is_current():
-                return True
-
-            if reassign_takeoffs is not None:
-                plan = self._coordinator.plan_view
-                owner = plan._context_menu_owner()
-                tool_revision = plan.tool_revision
-
-                def committed_updates(result):
-                    new_uid = result.authoritative_result.created_resource_ids[0]
-                    return (
-                        [(uid, new_uid) for uid in reassign_takeoffs.takeoff_uids],
-                        tuple(
-                            ResourceRef("condition", uid, int(bid_ref.bid_uid))
-                            for uid in (reassign_takeoffs.condition_uid, new_uid)
-                        ),
-                    )
-
-                property_complete, abort = (
-                    self._coordinator._plan_view_handler.prepare_sql_property_completion(
-                        bid_ref,
-                        "takeoff_condition",
-                        [],
-                        old_updates=old_updates,
-                        plan_uids=set(reassign_takeoffs.takeoff_uids),
-                        takeoff_uids=set(reassign_takeoffs.takeoff_uids),
-                        page_uids=(reassign_takeoffs.page_uid,),
-                        committed_updates=committed_updates,
-                        preserve_selection=True,
-                        owner_is_current=lambda: (
-                            not self._coordinator._is_cleaning_up
-                            and isValid(plan)
-                            and self._coordinator.plan_view is plan
-                            and self._bid_owner_is_current(bid_ref, bid_owner)
-                        ),
-                    )
-                )
-                selection_revision = plan.selection_revision
-
-                def selection_is_current():
-                    return (
-                        isValid(plan) and plan.selection_revision == selection_revision
-                    )
-
-                def finish_is_current():
-                    return (
-                        not self._coordinator._is_cleaning_up
-                        and isValid(plan)
-                        and self._coordinator.plan_view is plan
-                        and self._ui_state.active_page_uid == reassign_takeoffs.page_uid
-                        and plan._context_menu_owner_is_current(owner)
-                        and self._project_data.get_page(reassign_takeoffs.page_uid)
-                        is owner[1]
-                        and plan.tool_revision == tool_revision
-                        and self._coordinator._is_takeoff_2d_view_active()
-                        and self._coordinator.ui_access_manager.is_allowed(
-                            Feature.EDIT_PLAN_ITEMS
-                        )
-                    )
-
-            def committed(result: QueuedMutationResult) -> None:
-                selection_owned = selection_is_current()
-                if property_complete is not None:
-                    property_complete(result)
-                authoritative = result.authoritative_result
-                new_uids = list(
-                    authoritative.created_resource_ids if authoritative else ()
-                )
-                if (
-                    new_uids
-                    and selection_owned
-                    and finish_is_current()
-                    and self._bid_interaction_still_allowed(
-                        bid_ref,
-                        bid_owner,
-                        Feature.DUPLICATE_CONDITION,
-                    )
-                ):
-                    self._finish_condition_duplicate(new_uids, sidebar)
-
-            try:
-                submitted = self._submit_sql_condition_operation(
-                    bid_ref,
-                    (
-                        (
-                            "duplicate_reassign",
-                            reassign_takeoffs.page_uid,
-                            *condition_uids,
-                        )
-                        if reassign_takeoffs
-                        else ("duplicate", *condition_uids)
-                    ),
-                    CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_CONDITIONS,
-                    lambda callback: write_service.queue_conditions_duplicate(
-                        bid_ref.file_path,
-                        bid_ref.bid_uid,
-                        condition_uids,
-                        callback,
-                        **options,
-                    ),
-                    committed,
-                    on_failed=property_complete,
-                )
-            except Exception:
-                if abort is not None:
-                    try:
-                        abort()
-                    except Exception:
-                        logger.exception(
-                            "Failed to release plan state after a queue submission error"
-                        )
-                raise
-            if not submitted and abort is not None:
-                abort()
+            self._duplicate_conditions_sql(request)
             return
+        self._duplicate_conditions_local(request)
+
+    def _duplicate_conditions_sql(self, request: _ConditionDuplicateRequest) -> None:
+        bid_ref = request.bid_ref
+        write_service = request.write_service
+        condition_uids = request.condition_uids
+        reassign_takeoffs = request.reassign_takeoffs
+        context_is_current = request.context_is_current
+        options = request.options
+        if not self._flush_deferred_for_bid(bid_ref):
+            return
+        bid_owner = self._capture_bid_owner(bid_ref)
+        if bid_owner is None:
+            return
+        if context_is_current is not None and not context_is_current():
+            return
+        reassignment = (
+            self._prepare_duplicate_reassignment(request, bid_owner)
+            if reassign_takeoffs is not None
+            else _DuplicateReassignment()
+        )
+        property_complete = reassignment.property_complete
+        abort = reassignment.abort
+
+        def committed(result: QueuedMutationResult) -> None:
+            selection_owned = reassignment.selection_is_current()
+            if property_complete is not None:
+                property_complete(result)
+            authoritative = result.authoritative_result
+            new_uids = list(authoritative.created_resource_ids if authoritative else ())
+            if (
+                new_uids
+                and selection_owned
+                and reassignment.finish_is_current()
+                and self._bid_interaction_still_allowed(
+                    bid_ref,
+                    bid_owner,
+                    Feature.DUPLICATE_CONDITION,
+                )
+            ):
+                self._finish_condition_duplicate(new_uids, request.sidebar)
+
+        try:
+            submitted = self._submit_sql_condition_operation(
+                bid_ref,
+                (
+                    (
+                        "duplicate_reassign",
+                        reassign_takeoffs.page_uid,
+                        *condition_uids,
+                    )
+                    if reassign_takeoffs
+                    else ("duplicate", *condition_uids)
+                ),
+                CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_CONDITIONS,
+                lambda callback: write_service.queue_conditions_duplicate(
+                    bid_ref.file_path,
+                    bid_ref.bid_uid,
+                    condition_uids,
+                    callback,
+                    **options,
+                ),
+                committed,
+                on_failed=property_complete,
+            )
+        except Exception:
+            if abort is not None:
+                try:
+                    abort()
+                except Exception:
+                    logger.exception(
+                        "Failed to release plan state after a queue submission error"
+                    )
+            raise
+        if not submitted and abort is not None:
+            abort()
+
+    def _prepare_duplicate_reassignment(
+        self, request: _ConditionDuplicateRequest, bid_owner
+    ) -> _DuplicateReassignment:
+        bid_ref = request.bid_ref
+        reassign_takeoffs = request.reassign_takeoffs
+        plan = self._coordinator.plan_view
+        owner = plan._context_menu_owner()
+        tool_revision = plan.tool_revision
+
+        def committed_updates(result):
+            new_uid = result.authoritative_result.created_resource_ids[0]
+            return (
+                [(uid, new_uid) for uid in reassign_takeoffs.takeoff_uids],
+                tuple(
+                    ResourceRef("condition", uid, int(bid_ref.bid_uid))
+                    for uid in (reassign_takeoffs.condition_uid, new_uid)
+                ),
+            )
+
+        property_complete, abort = (
+            self._coordinator._plan_view_handler.prepare_sql_property_completion(
+                bid_ref,
+                "takeoff_condition",
+                [],
+                old_updates=request.old_updates,
+                plan_uids=set(reassign_takeoffs.takeoff_uids),
+                takeoff_uids=set(reassign_takeoffs.takeoff_uids),
+                page_uids=(reassign_takeoffs.page_uid,),
+                committed_updates=committed_updates,
+                preserve_selection=True,
+                owner_is_current=lambda: (
+                    not self._coordinator._is_cleaning_up
+                    and isValid(plan)
+                    and self._coordinator.plan_view is plan
+                    and self._bid_owner_is_current(bid_ref, bid_owner)
+                ),
+            )
+        )
+        selection_revision = plan.selection_revision
+
+        def selection_is_current():
+            return isValid(plan) and plan.selection_revision == selection_revision
+
+        def finish_is_current():
+            return (
+                not self._coordinator._is_cleaning_up
+                and isValid(plan)
+                and self._coordinator.plan_view is plan
+                and self._ui_state.active_page_uid == reassign_takeoffs.page_uid
+                and plan._context_menu_owner_is_current(owner)
+                and self._project_data.get_page(reassign_takeoffs.page_uid) is owner[1]
+                and plan.tool_revision == tool_revision
+                and self._coordinator._is_takeoff_2d_view_active()
+                and self._coordinator.ui_access_manager.is_allowed(
+                    Feature.EDIT_PLAN_ITEMS
+                )
+            )
+
+        return _DuplicateReassignment(
+            property_complete=property_complete,
+            abort=abort,
+            selection_is_current=selection_is_current,
+            finish_is_current=finish_is_current,
+        )
+
+    def _duplicate_conditions_local(self, request: _ConditionDuplicateRequest) -> None:
+        bid_ref = request.bid_ref
+        condition_uids = request.condition_uids
+        sidebar = request.sidebar
+        reassign_takeoffs = request.reassign_takeoffs
         local_plan = (
             self._coordinator.plan_view if reassign_takeoffs is not None else None
         )
         result = self._duplicate_conditions_result(
             bid_ref,
-            write_service,
+            request.write_service,
             condition_uids,
             sidebar,
-            context_is_current=context_is_current,
-            **options,
+            context_is_current=request.context_is_current,
+            **request.options,
         )
         new_uids = list(result.value or [])
         if not new_uids:
-            logger.warning("Failed to duplicate conditions %s", condition_uids)
-            if reassign_takeoffs is not None:
-                show_warning(
-                    sidebar.window() if sidebar and isValid(sidebar) else None,
-                    CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_AND_REASSIGN_TAKEOFF,
-                    result.user_message
-                    or CONDITION_ACTION_HANDLER_MESSAGE_THE_OPERATION_COULD_NOT_COMPLETE_RELOAD,
-                )
-            elif result.user_message:
-                show_warning(
-                    sidebar.window() if sidebar and isValid(sidebar) else None,
-                    CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_CONDITIONS,
-                    result.user_message,
-                )
-            elif result is not _SKIPPED_DUPLICATE:
-                self._report_duplicate_failure(sidebar, condition_uids)
+            self._report_local_duplicate_failure(request, result)
             return
         if result.refresh_failed:
             self._warn_condition_refresh_failed(
@@ -1074,7 +1190,7 @@ class ConditionActionHandler:
         ):
             self._coordinator._plan_view_handler.record_local_condition_reassignment(
                 bid_ref,
-                old_updates,
+                request.old_updates,
                 [(uid, new_uids[0]) for uid in reassign_takeoffs.takeoff_uids],
             )
         if reassign_takeoffs is not None and (
@@ -1097,6 +1213,28 @@ class ConditionActionHandler:
             return
         self._finish_condition_duplicate(new_uids, sidebar)
 
+    def _report_local_duplicate_failure(
+        self, request: _ConditionDuplicateRequest, result
+    ) -> None:
+        condition_uids = request.condition_uids
+        sidebar = request.sidebar
+        logger.warning("Failed to duplicate conditions %s", condition_uids)
+        if request.reassign_takeoffs is not None:
+            show_warning(
+                sidebar.window() if sidebar and isValid(sidebar) else None,
+                CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_AND_REASSIGN_TAKEOFF,
+                result.user_message
+                or CONDITION_ACTION_HANDLER_MESSAGE_THE_OPERATION_COULD_NOT_COMPLETE_RELOAD,
+            )
+        elif result.user_message:
+            show_warning(
+                sidebar.window() if sidebar and isValid(sidebar) else None,
+                CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_CONDITIONS,
+                result.user_message,
+            )
+        elif result is not _SKIPPED_DUPLICATE:
+            self._report_duplicate_failure(sidebar, condition_uids)
+
     def on_paste_requested(self, condition_uids: list, target: object) -> None:
         if not condition_uids or not isinstance(target, dict):
             return
@@ -1115,63 +1253,13 @@ class ConditionActionHandler:
             return
         sidebar = self._coordinator.conditions_sidebar
         if self._uses_sql_queue(bid_ref):
-            if not self._flush_deferred_for_bid(bid_ref):
-                return
-            bid_owner = self._capture_bid_owner(bid_ref)
-            if bid_owner is None:
-                return
-            target_changes = {"folder_uid": target.get("folder_uid") or None}
-            if target_kind == "cdn_type":
-                target_changes["cdn_type_uid"] = target.get("cdn_type_uid") or None
-            if is_cut:
-
-                def committed_cut(_result: QueuedMutationResult) -> None:
-                    if sidebar and self._bid_owner_is_current(bid_ref, bid_owner):
-                        sidebar.complete_cut_paste(
-                            condition_uids,
-                            clipboard_revision,
-                        )
-                        self._coordinator.highlight_sidebar(set(condition_uids))
-
-                self._submit_sql_condition_operation(
-                    bid_ref,
-                    ("move", *condition_uids),
-                    CONDITION_ACTION_HANDLER_TITLE_MOVE_CONDITIONS,
-                    lambda callback: write_service.queue_conditions_update(
-                        bid_ref.file_path,
-                        bid_ref.bid_uid,
-                        condition_uids,
-                        target_changes,
-                        callback,
-                    ),
-                    committed_cut,
-                )
-                return
-
-            def committed(result: QueuedMutationResult) -> None:
-                authoritative = result.authoritative_result
-                new_uids = list(
-                    authoritative.created_resource_ids if authoritative else ()
-                )
-                if new_uids and self._bid_interaction_still_allowed(
-                    bid_ref,
-                    bid_owner,
-                    Feature.DUPLICATE_CONDITION,
-                ):
-                    self._finish_condition_duplicate(new_uids, sidebar)
-
-            self._submit_sql_condition_operation(
+            self._paste_conditions_sql(
                 bid_ref,
-                ("paste", *condition_uids),
-                CONDITION_ACTION_HANDLER_TITLE_PASTE_CONDITIONS,
-                lambda callback: write_service.queue_conditions_duplicate(
-                    bid_ref.file_path,
-                    bid_ref.bid_uid,
-                    condition_uids,
-                    callback,
-                    target_changes=target_changes,
-                ),
-                committed,
+                write_service,
+                condition_uids,
+                sidebar,
+                target=target,
+                clipboard_revision=clipboard_revision,
             )
             return
         if is_cut:
@@ -1184,6 +1272,83 @@ class ConditionActionHandler:
                 clipboard_revision,
             )
             return
+        self._paste_duplicate_conditions_local(
+            bid_ref, write_service, condition_uids, target, sidebar
+        )
+
+    def _paste_conditions_sql(
+        self,
+        bid_ref,
+        write_service,
+        condition_uids: list,
+        sidebar,
+        *,
+        target: dict,
+        clipboard_revision: int,
+    ) -> None:
+        target_kind = target.get("kind")
+        is_cut = bool(target.get("cut"))
+        if not self._flush_deferred_for_bid(bid_ref):
+            return
+        bid_owner = self._capture_bid_owner(bid_ref)
+        if bid_owner is None:
+            return
+        target_changes = {"folder_uid": target.get("folder_uid") or None}
+        if target_kind == "cdn_type":
+            target_changes["cdn_type_uid"] = target.get("cdn_type_uid") or None
+        if is_cut:
+
+            def committed_cut(_result: QueuedMutationResult) -> None:
+                if sidebar and self._bid_owner_is_current(bid_ref, bid_owner):
+                    sidebar.complete_cut_paste(
+                        condition_uids,
+                        clipboard_revision,
+                    )
+                    self._coordinator.highlight_sidebar(set(condition_uids))
+
+            self._submit_sql_condition_operation(
+                bid_ref,
+                ("move", *condition_uids),
+                CONDITION_ACTION_HANDLER_TITLE_MOVE_CONDITIONS,
+                lambda callback: write_service.queue_conditions_update(
+                    bid_ref.file_path,
+                    bid_ref.bid_uid,
+                    condition_uids,
+                    target_changes,
+                    callback,
+                ),
+                committed_cut,
+            )
+            return
+
+        def committed(result: QueuedMutationResult) -> None:
+            authoritative = result.authoritative_result
+            new_uids = list(authoritative.created_resource_ids if authoritative else ())
+            if new_uids and self._bid_interaction_still_allowed(
+                bid_ref,
+                bid_owner,
+                Feature.DUPLICATE_CONDITION,
+            ):
+                self._finish_condition_duplicate(new_uids, sidebar)
+
+        self._submit_sql_condition_operation(
+            bid_ref,
+            ("paste", *condition_uids),
+            CONDITION_ACTION_HANDLER_TITLE_PASTE_CONDITIONS,
+            lambda callback: write_service.queue_conditions_duplicate(
+                bid_ref.file_path,
+                bid_ref.bid_uid,
+                condition_uids,
+                callback,
+                target_changes=target_changes,
+            ),
+            committed,
+        )
+
+    def _paste_duplicate_conditions_local(
+        self, bid_ref, write_service, condition_uids: list, target: dict, sidebar
+    ) -> None:
+        target_kind = target.get("kind")
         result = self._duplicate_conditions_result(
             bid_ref, write_service, condition_uids, sidebar
         )
@@ -1402,6 +1567,13 @@ class ConditionActionHandler:
             self._project_data.get_bid_conditions(),
         ):
             return
+        self._delete_confirmed_conditions(
+            bid_ref, write_service, sidebar, confirmed_uids
+        )
+
+    def _delete_confirmed_conditions(
+        self, bid_ref, write_service, sidebar, confirmed_uids: list
+    ) -> None:
         replacement_uid = sidebar.condition_selection_after_delete(confirmed_uids)
         if not self._flush_deferred_for_bid(bid_ref):
             return
@@ -1488,6 +1660,13 @@ class ConditionActionHandler:
             self._project_data.get_bid_conditions(),
         ):
             return
+        self._renumber_confirmed_conditions(
+            bid_ref, write_service, sidebar, ordered_uids
+        )
+
+    def _renumber_confirmed_conditions(
+        self, bid_ref, write_service, sidebar, ordered_uids: list
+    ) -> None:
         if not self._flush_deferred_for_bid(bid_ref):
             return
         if self._uses_sql_queue(bid_ref):
@@ -1931,33 +2110,6 @@ class ConditionActionHandler:
         condition_values = {
             uid: replace(condition) for uid, condition in condition_owners.items()
         }
-
-        def dialog_owner_is_current() -> bool:
-            return bool(
-                self._bid_owner_is_current(bid_ref, bid_owner)
-                and self._resource_owners_are_current(
-                    bid_ref,
-                    condition_owners,
-                    self._project_data.get_bid_conditions(),
-                )
-            )
-
-        def advance_dialog_owners_after_save(condition_uid: str) -> bool:
-            if not self._bid_owner_is_current(bid_ref, bid_owner):
-                return False
-            current = self._project_data.get_bid_conditions()
-            condition_uid = str(condition_uid)
-            if current.get(condition_uid) is None or any(
-                current.get(uid) is None
-                or (uid != condition_uid and current.get(uid) != condition_values[uid])
-                for uid in condition_owners
-            ):
-                return False
-            for uid in condition_owners:
-                condition_owners[uid] = current[uid]
-                condition_values[uid] = replace(current[uid])
-            return True
-
         bid_uid = int(bid_ref.bid_uid) if str(bid_ref.bid_uid).isdecimal() else None
         edit_resources = tuple(
             ResourceRef("condition", uid, bid_uid) for uid in ordered_uids
@@ -1975,46 +2127,20 @@ class ConditionActionHandler:
             if uses_sql_queue
             else None
         )
-        cdn_types = (
-            self._project_data.get_cdn_types()
-            if uses_sql_queue
-            else self._read_service.get_cdn_types(bid_ref.file_path)
+        state = _ConditionEditState(
+            bid_ref=bid_ref,
+            write_service=write_service,
+            sidebar=sidebar,
+            bid_owner=bid_owner,
+            condition_owners=condition_owners,
+            condition_values=condition_values,
+            lease_session=lease_session,
         )
-
-        def save_condition_types(changes):
-            return self._save_condition_types_from_dialog(
-                bid_ref, write_service, changes
-            )
-
-        reload_condition_types = (
-            (lambda: list(self._project_data.get_cdn_types().values()))
-            if uses_sql_queue
-            else (
-                lambda: list(
-                    self._read_service.get_cdn_types(bid_ref.file_path).values()
-                )
-            )
+        cdn_types = self._dialog_cdn_types(bid_ref, uses_sql_queue)
+        condition_type_callbacks = self._condition_type_dialog_callbacks(
+            bid_ref, write_service, uses_sql_queue
         )
-        blocked_condition_type_delete_uids = (
-            (lambda _uids: set())
-            if uses_sql_queue
-            else lambda uids: self._blocked_condition_type_delete_uids_from_dialog(
-                bid_ref, write_service, uids
-            )
-        )
-
-        def delete_condition_types(uids):
-            return self._delete_condition_types_from_dialog(
-                bid_ref, write_service, uids
-            )
-
-        all_bid_layers = (
-            self._project_data.get_bid_layer_snapshot()
-            if uses_sql_queue
-            else self._read_service.get_merged_bid_layers(
-                bid_ref.file_path, bid_ref.bid_uid
-            )
-        )
+        all_bid_layers = self._dialog_bid_layers(bid_ref, uses_sql_queue)
         layers = {
             bl.uid: Layer(uid=bl.uid, name=bl.name, visible=bl.show)
             for bl in all_bid_layers
@@ -2026,110 +2152,10 @@ class ConditionActionHandler:
             return cond_uid in cond_uids_with_takeoffs
 
         def save_condition(cond_uid, dto):
-            if (
-                not self._action_still_allowed(bid_ref, Feature.EDIT_CONDITION)
-                or not dialog_owner_is_current()
-            ):
-                return UpdateConditionResultDto(
-                    success=False,
-                    error=CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_EDIT_ACCESS,
-                )
-            if not self._flush_deferred_for_bid(bid_ref):
-                return UpdateConditionResultDto(
-                    success=False,
-                    error=CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_PENDING_VISUAL_STATE,
-                )
-            with QSignalBlocker(sidebar):
-                result = write_service.update_condition(
-                    bid_ref.file_path,
-                    bid_ref.bid_uid,
-                    cond_uid,
-                    dto,
-                )
-                if result.success and advance_dialog_owners_after_save(cond_uid):
-                    dialog.refresh_condition_data(
-                        self._project_data.get_bid_conditions()
-                    )
-                elif result.success:
-                    result = UpdateConditionResultDto(
-                        success=False,
-                        error=(
-                            CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION
-                        ),
-                    )
-            if result.success:
-                self._coordinator.highlight_sidebar({cond_uid})
-            return result
+            return self._save_edited_condition(state, cond_uid, dto)
 
         def save_condition_async(cond_uid, dto, completed) -> bool:
-            if (
-                not self._action_still_allowed(bid_ref, Feature.EDIT_CONDITION)
-                or not dialog_owner_is_current()
-            ):
-                completed(
-                    UpdateConditionResultDto(
-                        success=False,
-                        error=CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_EDIT_ACCESS,
-                    )
-                )
-                return False
-            if not self._flush_deferred_for_bid(bid_ref):
-                completed(
-                    UpdateConditionResultDto(
-                        success=False,
-                        error=CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_PENDING_VISUAL_STATE,
-                    )
-                )
-                return False
-            owners_reconciled = False
-
-            def submit(active_lease, lease_completed) -> bool:
-                def committed(_result) -> None:
-                    nonlocal owners_reconciled
-                    owners_reconciled = advance_dialog_owners_after_save(cond_uid)
-                    lease_completed(True)
-
-                return self._submit_sql_condition_operation(
-                    bid_ref,
-                    ("edit_condition", str(cond_uid)),
-                    CONDITION_ACTION_HANDLER_TITLE_SAVE_CONDITION,
-                    lambda callback: write_service.queue_conditions_update(
-                        bid_ref.file_path,
-                        bid_ref.bid_uid,
-                        [cond_uid],
-                        dto.get_changes(),
-                        callback,
-                        edit_lease_handle=active_lease,
-                    ),
-                    committed,
-                    lambda result: lease_completed(
-                        False,
-                        result.message
-                        or CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_CONDITION,
-                    ),
-                )
-
-            def mutation_completed(success: bool, error=None) -> None:
-                ownership_rejected = False
-                if success:
-                    success = owners_reconciled and dialog_owner_is_current()
-                    ownership_rejected = not success
-                    if success:
-                        dialog.refresh_condition_data(
-                            self._project_data.get_bid_conditions()
-                        )
-                        self._coordinator.highlight_sidebar({cond_uid})
-                    else:
-                        error = CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION
-                completed(
-                    UpdateConditionResultDto(
-                        success=success,
-                        error=str(error or "") if not success else "",
-                        error_presented=not success and not ownership_rejected,
-                    )
-                )
-
-            return lease_session.submit_mutation(submit, mutation_completed)
+            return self._save_edited_condition_async(state, cond_uid, dto, completed)
 
         dialog = EditConditionDialog(
             icon_provider=self._coordinator.main_window.icon_provider,
@@ -2137,40 +2163,27 @@ class ConditionActionHandler:
             condition=selected_conds[0],
             condition_uids=ordered_uids,
             conditions_map=conditions,
-            cdn_types=cdn_types,
-            layers=layers,
-            has_takeoffs_fn=has_takeoffs,
-            save_fn=save_condition,
-            save_async_fn=(
-                save_condition_async if self._uses_sql_queue(bid_ref) else None
+            dependencies=EditConditionDialogDependencies(
+                cdn_types=cdn_types,
+                layers=layers,
+                has_takeoffs_fn=has_takeoffs,
+                save_fn=save_condition,
+                save_async_fn=(
+                    save_condition_async if self._uses_sql_queue(bid_ref) else None
+                ),
+                **condition_type_callbacks,
+                **self._layer_dialog_callbacks(bid_ref, write_service),
+                read_service=self._read_service,
             ),
-            condition_type_save_fn=save_condition_types,
-            condition_type_save_async_fn=(
-                (
-                    lambda changes, completed: (
-                        self._save_condition_types_async_from_dialog(
-                            bid_ref,
-                            write_service,
-                            changes,
-                            completed,
-                        )
-                    )
-                )
-                if uses_sql_queue
-                else None
+            flags=EditConditionDialogFlags(
+                read_only=bid_locked, metric=self._is_metric()
             ),
-            condition_type_reload_fn=reload_condition_types,
-            condition_type_blocked_delete_uids_fn=blocked_condition_type_delete_uids,
-            condition_type_delete_fn=delete_condition_types,
-            **self._layer_dialog_callbacks(bid_ref, write_service),
-            read_service=self._read_service,
-            read_only=bid_locked,
-            metric=self._is_metric(),
             workspace_state_model=self._workspace_state_model,
         )
+        state.dialog = dialog
 
         def _on_navigated(uid):
-            if not dialog_owner_is_current():
+            if not self._edit_dialog_owner_is_current(state):
                 dialog.reject()
                 return
             self._coordinator.highlight_sidebar({uid})
@@ -2187,7 +2200,11 @@ class ConditionActionHandler:
 
         def resolved(result: EditLeaseResult) -> None:
             try:
-                if result.granted and isValid(dialog) and dialog_owner_is_current():
+                if (
+                    result.granted
+                    and isValid(dialog)
+                    and self._edit_dialog_owner_is_current(state)
+                ):
                     exec_with_ost_blocking(dialog, self._coordinator.event_bus)
             finally:
                 if lease_session is not None:
@@ -2204,3 +2221,146 @@ class ConditionActionHandler:
                 operation_id="edit-condition-dialog",
                 owning_surface="condition-sidebar",
             )
+
+    def _edit_dialog_owner_is_current(self, state: _ConditionEditState) -> bool:
+        return bool(
+            self._bid_owner_is_current(state.bid_ref, state.bid_owner)
+            and self._resource_owners_are_current(
+                state.bid_ref,
+                state.condition_owners,
+                self._project_data.get_bid_conditions(),
+            )
+        )
+
+    def _advance_edit_owners_after_save(
+        self, state: _ConditionEditState, condition_uid: str
+    ) -> bool:
+        if not self._bid_owner_is_current(state.bid_ref, state.bid_owner):
+            return False
+        condition_owners = state.condition_owners
+        condition_values = state.condition_values
+        current = self._project_data.get_bid_conditions()
+        condition_uid = str(condition_uid)
+        if current.get(condition_uid) is None or any(
+            current.get(uid) is None
+            or (uid != condition_uid and current.get(uid) != condition_values[uid])
+            for uid in condition_owners
+        ):
+            return False
+        for uid in condition_owners:
+            condition_owners[uid] = current[uid]
+            condition_values[uid] = replace(current[uid])
+        return True
+
+    def _save_edited_condition(self, state: _ConditionEditState, cond_uid, dto):
+        bid_ref = state.bid_ref
+        if not self._action_still_allowed(
+            bid_ref, Feature.EDIT_CONDITION
+        ) or not self._edit_dialog_owner_is_current(state):
+            return UpdateConditionResultDto(
+                success=False,
+                error=CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_EDIT_ACCESS,
+            )
+        if not self._flush_deferred_for_bid(bid_ref):
+            return UpdateConditionResultDto(
+                success=False,
+                error=CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_PENDING_VISUAL_STATE,
+            )
+        with QSignalBlocker(state.sidebar):
+            result = state.write_service.update_condition(
+                bid_ref.file_path,
+                bid_ref.bid_uid,
+                cond_uid,
+                dto,
+            )
+            if result.success and self._advance_edit_owners_after_save(state, cond_uid):
+                state.dialog.refresh_condition_data(
+                    self._project_data.get_bid_conditions()
+                )
+            elif result.success:
+                result = UpdateConditionResultDto(
+                    success=False,
+                    error=(
+                        CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION
+                    ),
+                )
+        if result.success:
+            self._coordinator.highlight_sidebar({cond_uid})
+        return result
+
+    def _save_edited_condition_async(
+        self, state: _ConditionEditState, cond_uid, dto, completed
+    ) -> bool:
+        bid_ref = state.bid_ref
+        write_service = state.write_service
+        if not self._action_still_allowed(
+            bid_ref, Feature.EDIT_CONDITION
+        ) or not self._edit_dialog_owner_is_current(state):
+            completed(
+                UpdateConditionResultDto(
+                    success=False,
+                    error=CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_EDIT_ACCESS,
+                )
+            )
+            return False
+        if not self._flush_deferred_for_bid(bid_ref):
+            completed(
+                UpdateConditionResultDto(
+                    success=False,
+                    error=CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_PENDING_VISUAL_STATE,
+                )
+            )
+            return False
+        owners_reconciled = False
+
+        def submit(active_lease, lease_completed) -> bool:
+            def committed(_result) -> None:
+                nonlocal owners_reconciled
+                owners_reconciled = self._advance_edit_owners_after_save(
+                    state, cond_uid
+                )
+                lease_completed(True)
+
+            return self._submit_sql_condition_operation(
+                bid_ref,
+                ("edit_condition", str(cond_uid)),
+                CONDITION_ACTION_HANDLER_TITLE_SAVE_CONDITION,
+                lambda callback: write_service.queue_conditions_update(
+                    bid_ref.file_path,
+                    bid_ref.bid_uid,
+                    [cond_uid],
+                    dto.get_changes(),
+                    callback,
+                    edit_lease_handle=active_lease,
+                ),
+                committed,
+                lambda result: lease_completed(
+                    False,
+                    result.message
+                    or CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_CONDITION,
+                ),
+            )
+
+        def mutation_completed(success: bool, error=None) -> None:
+            ownership_rejected = False
+            if success:
+                success = owners_reconciled and self._edit_dialog_owner_is_current(
+                    state
+                )
+                ownership_rejected = not success
+                if success:
+                    state.dialog.refresh_condition_data(
+                        self._project_data.get_bid_conditions()
+                    )
+                    self._coordinator.highlight_sidebar({cond_uid})
+                else:
+                    error = CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION
+            completed(
+                UpdateConditionResultDto(
+                    success=success,
+                    error=str(error or "") if not success else "",
+                    error_presented=not success and not ownership_rejected,
+                )
+            )
+
+        return state.lease_session.submit_mutation(submit, mutation_completed)

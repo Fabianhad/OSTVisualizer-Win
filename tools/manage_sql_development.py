@@ -34,6 +34,36 @@ from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.schema_inspector import SqlSchemaInspector
 from ost_visualizer.infrastructure.sql.schema_validator import SqlSchemaValidator
 from tools.console import echo
+from tools.errors import (
+    client_credential_target_exists_without,
+    client_database_roles_were_not_applied,
+    configured_endpoint_is_not_the_dedicated,
+    database_ownership_marker_changed_during_teardown,
+    owned_client_login_exists,
+    owned_sql_development_secrets_file,
+    persistent_client_database_is_not_canonical,
+    refusing_to_remove_a_database_outside,
+    registry_and_secrets_ownership_markers,
+    repo_root_does_not_identify_ost,
+    requested_client_database_exists_without,
+    requested_client_login_exists_without,
+    secrets_ownership_marker_changed_during_teardown,
+    sql_development_ownership_marker_is_invalid,
+    sql_development_ownership_markers,
+    sql_development_password_is_missing,
+    sql_development_registry_ownership_is_invalid,
+    sql_development_secrets_file,
+    sql_development_secrets_file_has_invalid,
+    sql_development_secrets_file_is_unreadable,
+    sql_development_secrets_identity_is_invalid,
+    sql_server_ownership_marker,
+    teardown_found_a_pending_disposable_database,
+    teardown_found_an_active_session_using,
+    teardown_found_an_unmarked_or_unrelated,
+    teardown_found_an_unrelated_server_login,
+    temporary_login_name_is_outside,
+    windows_setup_identity_is_unavailable,
+)
 
 SERVER_HOST = socket.gethostname()
 SERVER_PORT = 1433
@@ -60,6 +90,26 @@ _SECRET_KEYS = (
     "encrypt",
     "trust_server_certificate",
     "ownership_marker",
+)
+
+
+_VERIFY_CLIENT_PERMISSIONS_SQL = (
+    "SELECT {role_membership}, (SELECT COUNT(DISTINCT s.name) FROM "
+    "sys.database_permissions p JOIN sys.schemas s ON s.schema_id=p.major_id "
+    "WHERE p.class_desc=N'SCHEMA' AND "
+    "p.grantee_principal_id=DATABASE_PRINCIPAL_ID(?) AND "
+    "p.permission_name=N'VIEW DEFINITION' AND p.state IN (N'G', N'W') AND "
+    "s.name IN ({visible_schemas})), (SELECT COUNT(*) FROM "
+    "sys.database_permissions p JOIN sys.tables t ON t.object_id=p.major_id "
+    "JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE "
+    "p.class_desc=N'OBJECT_OR_COLUMN' AND "
+    "p.grantee_principal_id=DATABASE_PRINCIPAL_ID(?) AND p.permission_name "
+    "IN (N'INSERT', N'UPDATE', N'DELETE') AND p.state=N'D' AND "
+    "s.name=N'ostv' AND t.name IN ({protected_tables}))"
+)
+_DATABASE_MARKER_SQL = (
+    "SELECT CONVERT(nvarchar(128), value) FROM "
+    "{quoted}.sys.extended_properties WHERE class=0 AND name=?"
 )
 
 
@@ -127,10 +177,7 @@ def select_client_password(
         return PasswordSelection(generate_client_password(), True)
     if login_exists:
         if not existing_password or not existing_password_works:
-            raise RuntimeError(
-                "The owned client login exists but its stored credential is invalid. "
-                "Use -RotateClientPassword to repair it explicitly."
-            )
+            raise owned_client_login_exists()
         return PasswordSelection(existing_password, False)
     return PasswordSelection(generate_client_password(), True)
 
@@ -141,21 +188,18 @@ def validate_database_ownership(
     if database_exists and (
         not actual_marker or not secrets.compare_digest(actual_marker, expected_marker)
     ):
-        raise RuntimeError(
-            "The requested client database exists without the expected ownership "
-            "marker; no changes were made to it."
-        )
+        raise requested_client_database_exists_without()
 
 
 def validate_teardown_inventory(inventory: TeardownInventory) -> None:
     if inventory.unowned_databases:
-        raise RuntimeError("Teardown found an unmarked or unrelated user database.")
+        raise teardown_found_an_unmarked_or_unrelated()
     if inventory.unexpected_logins:
-        raise RuntimeError("Teardown found an unrelated server login.")
+        raise teardown_found_an_unrelated_server_login()
     if inventory.active_sessions:
-        raise RuntimeError("Teardown found an active session using an owned resource.")
+        raise teardown_found_an_active_session_using()
     if inventory.pending_restores:
-        raise RuntimeError("Teardown found a pending disposable database restore.")
+        raise teardown_found_a_pending_disposable_database()
 
 
 def write_secrets_atomic(path: Path, value: SqlDevelopmentSecrets) -> None:
@@ -183,9 +227,9 @@ def read_secrets(path: Path) -> SqlDevelopmentSecrets | None:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise RuntimeError("The SQL development secrets file is unreadable.") from exc
+        raise sql_development_secrets_file_is_unreadable() from exc
     if not isinstance(payload, dict) or set(payload) != set(_SECRET_KEYS):
-        raise RuntimeError("The SQL development secrets file has an invalid shape.")
+        raise sql_development_secrets_file()
     string_keys = set(_SECRET_KEYS) - {
         "port",
         "encrypt",
@@ -197,7 +241,7 @@ def read_secrets(path: Path) -> SqlDevelopmentSecrets | None:
         or type(payload["encrypt"]) is not bool
         or type(payload["trust_server_certificate"]) is not bool
     ):
-        raise RuntimeError("The SQL development secrets file has invalid value types.")
+        raise sql_development_secrets_file_has_invalid()
     value = SqlDevelopmentSecrets(
         server=payload["server"],
         port=payload["port"],
@@ -254,13 +298,9 @@ def _provision(secrets_path: Path, rotate_requested: bool) -> dict[str, object]:
         _validate_registry_ownership(marker)
         login_exists = _login_exists(connection, CLIENT_LOGIN)
         if not ownership_preexisting and login_exists:
-            raise RuntimeError(
-                "The requested client login exists without a setup ownership record."
-            )
+            raise requested_client_login_exists_without()
         if not ownership_preexisting and credential_password:
-            raise RuntimeError(
-                "The client credential target exists without a setup ownership record."
-            )
+            raise client_credential_target_exists_without()
         database_created = _ensure_database_container(connection, marker)
         location = _windows_location(CLIENT_DATABASE)
         _ensure_canonical_schema(location)
@@ -363,7 +403,7 @@ def _complete_teardown(secrets_path: Path) -> dict[str, object]:
     if current is None or not secrets.compare_digest(
         current.ownership_marker, stored.ownership_marker
     ):
-        raise RuntimeError("The secrets ownership marker changed during teardown.")
+        raise secrets_ownership_marker_changed_during_teardown()
     credential_store = WindowsCredentialStore()
     credential_store.delete_password(CLIENT_CREDENTIAL_TARGET)
     credential_store.delete_password(INTEGRATION_CREDENTIAL_TARGET)
@@ -382,12 +422,12 @@ def _resolve_ownership_marker(
         value for value in (sql_marker, registry_marker, file_marker) if value
     )
     if len(set(markers)) > 1:
-        raise RuntimeError("SQL development ownership markers do not agree.")
+        raise sql_development_ownership_markers()
     marker = markers[0] if markers else str(uuid.uuid4())
     try:
         uuid.UUID(marker)
     except ValueError as exc:
-        raise RuntimeError("The SQL development ownership marker is invalid.") from exc
+        raise sql_development_ownership_marker_is_invalid() from exc
     _set_server_property(connection, ENVIRONMENT_MARKER_PROPERTY, marker)
     return marker
 
@@ -429,7 +469,7 @@ def _ensure_canonical_schema(location: SqlServerDatabaseLocation) -> None:
         inventory = inspector.inspect(location)
     report = SqlSchemaValidator(SQL_SCHEMA_V1.core_schema).validate(inventory)
     if not report.is_valid:
-        raise RuntimeError("The persistent client database is not canonical schema v1.")
+        raise persistent_client_database_is_not_canonical()
 
 
 def _configure_client_login_and_permissions(
@@ -478,20 +518,11 @@ def _verify_client_permissions(cursor) -> None:
         value for role in SQL_CLIENT_DATABASE_ROLES for value in (role, CLIENT_LOGIN)
     )
     cursor.execute(
-        f"SELECT {role_membership}, "
-        "(SELECT COUNT(DISTINCT s.name) FROM sys.database_permissions p "
-        "JOIN sys.schemas s ON s.schema_id=p.major_id "
-        "WHERE p.class_desc=N'SCHEMA' AND p.grantee_principal_id="
-        "DATABASE_PRINCIPAL_ID(?) AND p.permission_name=N'VIEW DEFINITION' "
-        "AND p.state IN (N'G', N'W') "
-        f"AND s.name IN ({visible_schemas})), "
-        "(SELECT COUNT(*) FROM sys.database_permissions p "
-        "JOIN sys.tables t ON t.object_id=p.major_id "
-        "JOIN sys.schemas s ON s.schema_id=t.schema_id "
-        "WHERE p.class_desc=N'OBJECT_OR_COLUMN' AND p.grantee_principal_id="
-        "DATABASE_PRINCIPAL_ID(?) AND p.permission_name IN "
-        "(N'INSERT', N'UPDATE', N'DELETE') AND p.state=N'D' "
-        f"AND s.name=N'ostv' AND t.name IN ({protected_tables}))",
+        _VERIFY_CLIENT_PERMISSIONS_SQL.format(
+            role_membership=role_membership,
+            visible_schemas=visible_schemas,
+            protected_tables=protected_tables,
+        ),
         *role_parameters,
         CLIENT_LOGIN,
         *SQL_CLIENT_SCHEMA_VISIBILITY,
@@ -505,7 +536,7 @@ def _verify_client_permissions(cursor) -> None:
         expected_denials,
     )
     if tuple(map(int, cursor.fetchone())) != expected:
-        raise RuntimeError("The client database roles were not applied.")
+        raise client_database_roles_were_not_applied()
 
 
 def _set_login_password(connection, password: str) -> None:
@@ -612,10 +643,10 @@ def _drop_verified_owned_database(
         marker_property = DISPOSABLE_MARKER_PROPERTY
         expected_marker = _database_marker(connection, database_name, marker_property)
     else:
-        raise RuntimeError("Refusing to remove a database outside the owned scope.")
+        raise refusing_to_remove_a_database_outside()
     actual_marker = _database_marker(connection, database_name, marker_property)
     if not actual_marker or not secrets.compare_digest(actual_marker, expected_marker):
-        raise RuntimeError("A database ownership marker changed during teardown.")
+        raise database_ownership_marker_changed_during_teardown()
     quoted = "[" + database_name.replace("]", "]]") + "]"
     cursor = connection.cursor()
     try:
@@ -640,7 +671,7 @@ def _remove_owned_master_objects(connection) -> None:
                 character.isascii() and (character.isalnum() or character == "_")
                 for character in login_name
             ):
-                raise RuntimeError("A temporary login name is outside the owned scope.")
+                raise temporary_login_name_is_outside()
             cursor.execute(f"DROP LOGIN [{login_name}]")
         cursor.execute(
             f"IF SUSER_ID(N'{CLIENT_LOGIN}') IS NOT NULL DROP LOGIN [{CLIENT_LOGIN}]; "
@@ -677,10 +708,10 @@ def _remove_owned_master_objects(connection) -> None:
 def _required_owned_secrets(path: Path) -> SqlDevelopmentSecrets:
     stored = read_secrets(path)
     if stored is None:
-        raise RuntimeError("The owned SQL development secrets file is missing.")
+        raise owned_sql_development_secrets_file()
     marker = _registry_value("OwnershipMarker")
     if not marker or not secrets.compare_digest(marker, stored.ownership_marker):
-        raise RuntimeError("The registry and secrets ownership markers do not agree.")
+        raise registry_and_secrets_ownership_markers()
     _validate_registry_ownership(marker)
     return stored
 
@@ -696,13 +727,13 @@ def _validate_secret_constants(value: SqlDevelopmentSecrets) -> None:
         or not value.encrypt
         or value.trust_server_certificate
     ):
-        raise RuntimeError("The SQL development secrets identity is invalid.")
+        raise sql_development_secrets_identity_is_invalid()
     if not value.password:
-        raise RuntimeError("The SQL development password is missing.")
+        raise sql_development_password_is_missing()
     try:
         uuid.UUID(value.ownership_marker)
     except ValueError as exc:
-        raise RuntimeError("The SQL development ownership marker is invalid.") from exc
+        raise sql_development_ownership_marker_is_invalid() from exc
 
 
 def _validate_registry_ownership(marker: str) -> None:
@@ -718,7 +749,7 @@ def _validate_registry_ownership(marker: str) -> None:
     }
     for name, value in expected.items():
         if _registry_value(name) != value:
-            raise RuntimeError("The SQL development registry ownership is invalid.")
+            raise sql_development_registry_ownership_is_invalid()
 
 
 def _write_registry_ownership(marker: str, installer_principal: str) -> None:
@@ -779,7 +810,7 @@ def _remove_user_environment() -> None:
 
 def _validated_secrets_path(repo_root: Path) -> Path:
     if not (repo_root / "ost_visualizer").is_dir():
-        raise ValueError("Repo root does not identify OST Visualizer.")
+        raise repo_root_does_not_identify_ost()
     return repo_root / ".secrets" / SECRETS_FILE_NAME
 
 
@@ -815,9 +846,7 @@ def require_owned_sql_instance(connection) -> None:
     finally:
         cursor.close()
     if row is None or str(row[0]).casefold() != INSTANCE_NAME.casefold():
-        raise RuntimeError(
-            "The configured endpoint is not the dedicated OSTVDEV SQL instance."
-        )
+        raise configured_endpoint_is_not_the_dedicated()
 
 
 def _client_login_accepts(password: str) -> bool:
@@ -875,8 +904,7 @@ def _database_marker(
     cursor = connection.cursor()
     try:
         cursor.execute(
-            f"SELECT CONVERT(nvarchar(128), value) FROM {quoted}.sys.extended_properties "
-            "WHERE class=0 AND name=?",
+            _DATABASE_MARKER_SQL.format(quoted=quoted),
             property_name,
         )
         row = cursor.fetchone()
@@ -919,7 +947,7 @@ def _set_server_property(connection, property_name: str, value: str) -> None:
 def _require_server_marker(connection, expected_marker: str) -> None:
     actual = _server_property(connection, ENVIRONMENT_MARKER_PROPERTY)
     if not actual or not secrets.compare_digest(actual, expected_marker):
-        raise RuntimeError("The SQL server ownership marker does not match.")
+        raise sql_server_ownership_marker()
 
 
 def _current_login_name(connection) -> str:
@@ -935,7 +963,7 @@ def _installer_principal() -> str:
     domain = os.environ.get("USERDOMAIN", "").strip()
     username = os.environ.get("USERNAME", "").strip()
     if not domain or not username:
-        raise RuntimeError("The Windows setup identity is unavailable.")
+        raise windows_setup_identity_is_unavailable()
     return f"{domain}\\{username}"
 
 

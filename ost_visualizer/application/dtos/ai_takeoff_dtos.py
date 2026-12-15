@@ -5,7 +5,7 @@ from typing import Any
 AI_TAKEOFF_BRIDGE_SERVER_NAME = "OSTVisualizerTakeoffBridge.v1"
 APP_DATA_DIR_NAME = ".ost_visualizer"
 AI_TAKEOFF_DIR_NAME = "ai_takeoff"
-AI_TAKEOFF_SESSION_TOKEN_FILE_NAME = "session.token"
+AI_TAKEOFF_SESSION_CREDENTIAL_FILE_NAME = "session.token"
 AI_TAKEOFF_SIDECAR_DIR_NAME = "bids"
 AI_TAKEOFF_OUTPUT_DIR_NAME = "mcp_takeoff_outputs"
 MAX_EXPOSED_TOOLS = 20
@@ -288,6 +288,35 @@ class ResultMeta:
         }
 
 
+@dataclass(frozen=True, kw_only=True)
+class RegionSearchOptions:
+    gap_close_in: Any = None
+    seed_pts: Any = None
+    max_gap_in: Any = None
+    min_width: Any = None
+    exclude_dashed: Any = None
+    colors: Any = None
+    min_area_sf: Any = None
+    symbol_max_pts: Any = None
+    cursor: Any = None
+    limit: Any = None
+    exclude_thin_curves: Any = None
+    boundary_kinds: Any = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ElementOptions:
+    polygon_ost: Any = None
+    region_id: Any = None
+    holes_ost: Any = None
+    thickness_in: Any = None
+    top_elev_in: Any = None
+    level_id: Any = None
+    name: Any = None
+    summary: Any = None
+    condition_uid: Any = None
+
+
 def ok_result(
     data: Any, status: str = STATUS_OK, meta: ResultMeta | None = None
 ) -> dict:
@@ -313,16 +342,24 @@ def decode_cursor(cursor: Any) -> int:
     if cursor is None or cursor == "":
         return 0
     if not isinstance(cursor, str) or not cursor.startswith(_CURSOR_PREFIX):
-        raise ValueError("Invalid cursor")
+        raise _invalid_cursor()
     digits = cursor[len(_CURSOR_PREFIX) :]
     if not digits.isdecimal():
-        raise ValueError("Invalid cursor")
+        raise _invalid_cursor()
     return int(digits)
+
+
+def _invalid_cursor() -> ValueError:
+    return ValueError("Invalid cursor")
+
+
+def _limit_not_integer() -> ValueError:
+    return ValueError("limit must be an integer")
 
 
 def clamp_limit(limit: Any) -> int:
     if limit is None:
         return DEFAULT_LIMIT
     if isinstance(limit, bool) or not isinstance(limit, int):
-        raise ValueError("limit must be an integer")
+        raise _limit_not_integer()
     return max(1, min(MAX_LIMIT, limit))

@@ -20,6 +20,9 @@ from ost_visualizer.shared.texts import (
     TOWER_CRANE_SPEC_MESSAGE_TROLLEY_POSITION_OUTSIDE_ITS_TRAVEL,
 )
 
+_FIXTURE_HOOKHEIGHT_1 = "hookheight=-1"
+_FIXTURE_HOOKHEIGHT_TALL = "hookheight=tall"
+
 FEET_PER_METRE = 1 / 0.3048
 # The shipped kits: every number below comes from their metadata.
 CATALOG = tower_crane_catalog()
@@ -241,7 +244,7 @@ class TowerCraneHookTests(unittest.TestCase):
             _warnings("[crane hookheight=tall]"),
             (
                 TOWER_CRANE_SPEC_MESSAGE_HOOKHEIGHT_IS_NOT_A_LENGTH_USING_THE_HOOK_ROPE.format(
-                    label="[crane]", token="hookheight=tall"
+                    label="[crane]", token=_FIXTURE_HOOKHEIGHT_TALL
                 ),
             ),
         )
@@ -249,7 +252,7 @@ class TowerCraneHookTests(unittest.TestCase):
             _warnings("[crane hookheight=-1]"),
             (
                 TOWER_CRANE_SPEC_MESSAGE_HOOKHEIGHT_IS_NOT_A_LENGTH_USING_THE_HOOK_ROPE.format(
-                    label="[crane]", token="hookheight=-1"
+                    label="[crane]", token=_FIXTURE_HOOKHEIGHT_1
                 ),
             ),
         )

@@ -66,6 +66,18 @@ from tests.helpers.startup_import import (
 )
 
 
+def _queue_closed() -> RuntimeError:
+    return RuntimeError("queue closed")
+
+
+def _winerror_231_all_pipe_instances() -> OSError:
+    return OSError("[WinError 231] All pipe instances are busy")
+
+
+def _corrupt_ost() -> RuntimeError:
+    return RuntimeError("corrupt ost")
+
+
 def _quiet_logger():
     logger = logging.getLogger("test.import_project_files_from_args")
     logger.addHandler(logging.NullHandler())
@@ -200,7 +212,7 @@ class ImportProjectFilesFromArgsTests(unittest.TestCase):
 
             class RaisingService(_startup_import_FakeImportService):
                 def queue_project_import(self, *args):
-                    raise RuntimeError("queue closed")
+                    raise _queue_closed()
 
             service = RaisingService()
             use_case = import_args_use_case.ImportProjectFilesFromArgsUseCase(
@@ -607,7 +619,7 @@ class ImportProjectFilesFromArgsTests(unittest.TestCase):
             class FailingService(_startup_import_FakeImportService):
                 def import_ost(self, source, target_db, project_uid, refresh=True):
                     if source.endswith("first.ost"):
-                        raise RuntimeError("corrupt ost")
+                        raise _corrupt_ost()
                     return super().import_ost(source, target_db, project_uid, refresh)
 
             import_service = FailingService()
@@ -1167,7 +1179,7 @@ class ImportProjectFilesFromArgsSecondPassTests(unittest.TestCase):
 
             class Service(_startup_import_FakeImportService):
                 def queue_project_import(self, *args):
-                    raise OSError("[WinError 231] All pipe instances are busy")
+                    raise _winerror_231_all_pipe_instances()
 
             logger = logging.getLogger("test.import_args.queue_failure")
             logger.propagate = False

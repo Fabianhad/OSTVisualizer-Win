@@ -17,6 +17,59 @@ _SYSTEM_UUID_OFFSET = 8
 _SYSTEM_UUID_LENGTH = 16
 
 
+def _smbios_firmware_table_header_is_malformed() -> HardwareIdentityError:
+    return HardwareIdentityError("The SMBIOS firmware table header is malformed")
+
+
+def _smbios_firmware_table_length_is_invalid() -> HardwareIdentityError:
+    return HardwareIdentityError("The SMBIOS firmware table length is invalid")
+
+
+def _smbios_firmware_table_contains_conflicting_system() -> HardwareIdentityError:
+    return HardwareIdentityError(
+        "The SMBIOS firmware table contains conflicting System UUIDs"
+    )
+
+
+def _smbios_system_uuid_field_is_truncated() -> HardwareIdentityError:
+    return HardwareIdentityError("The SMBIOS System UUID field is truncated")
+
+
+def _smbios_firmware_table_grew(size, written) -> HardwareIdentityError:
+    return HardwareIdentityError(
+        "The SMBIOS firmware table grew while it was being read "
+        "(allocated "
+        f"{size}"
+        " bytes, now requires "
+        f"{written}"
+        ")",
+    )
+
+
+def _smbios_structure_header_is_truncated() -> HardwareIdentityError:
+    return HardwareIdentityError("An SMBIOS structure header is truncated")
+
+
+def _smbios_structure_length_is_invalid() -> HardwareIdentityError:
+    return HardwareIdentityError("An SMBIOS structure length is invalid")
+
+
+def _smbios_structure_is_truncated() -> HardwareIdentityError:
+    return HardwareIdentityError("An SMBIOS structure is truncated")
+
+
+def _smbios_string_table_is_unterminated() -> HardwareIdentityError:
+    return HardwareIdentityError("An SMBIOS string table is unterminated")
+
+
+def _windows_smbios_firmware_api_is_unavailable() -> HardwareIdentityError:
+    return HardwareIdentityError("The Windows SMBIOS firmware API is unavailable")
+
+
+_TABLE_SIZE_QUERY_FAILED = "Unable to query the SMBIOS firmware table size"
+_TABLE_READ_FAILED = "Unable to read the SMBIOS firmware table"
+
+
 class SmbiosSystemUuidReader:
     def __init__(self, kernel32=None) -> None:
         self._api = (
@@ -41,9 +94,7 @@ class SmbiosSystemUuidReader:
             ]
             function.restype = wintypes.UINT
         except AttributeError as exc:
-            raise HardwareIdentityError(
-                "The Windows SMBIOS firmware API is unavailable"
-            ) from exc
+            raise _windows_smbios_firmware_api_is_unavailable() from exc
 
     def _read_raw_smbios(self) -> bytes:
         ctypes.set_last_error(0)
@@ -54,7 +105,7 @@ class SmbiosSystemUuidReader:
             0,
         )
         if not size:
-            raise _firmware_api_error("Unable to query the SMBIOS firmware table size")
+            raise _firmware_api_error(_TABLE_SIZE_QUERY_FAILED)
         buffer = ctypes.create_string_buffer(size)
         ctypes.set_last_error(0)
         written = self._api.GetSystemFirmwareTable(
@@ -64,12 +115,9 @@ class SmbiosSystemUuidReader:
             size,
         )
         if not written:
-            raise _firmware_api_error("Unable to read the SMBIOS firmware table")
+            raise _firmware_api_error(_TABLE_READ_FAILED)
         if written > size:
-            raise HardwareIdentityError(
-                "The SMBIOS firmware table grew while it was being read "
-                f"(allocated {size} bytes, now requires {written})"
-            )
+            raise _smbios_firmware_table_grew(size, written)
         return buffer.raw[:written]
 
 
@@ -87,19 +135,17 @@ def _firmware_api_error(message: str) -> HardwareIdentityError:
 
 def parse_smbios_system_uuid(raw_smbios: bytes) -> uuid.UUID | None:
     if len(raw_smbios) < _RAW_SMBIOS_HEADER_SIZE:
-        raise HardwareIdentityError("The SMBIOS firmware table header is malformed")
+        raise _smbios_firmware_table_header_is_malformed()
     major, minor, table_length = _parse_raw_header(raw_smbios)
     table_end = _RAW_SMBIOS_HEADER_SIZE + table_length
     if table_length <= 0 or table_end > len(raw_smbios):
-        raise HardwareIdentityError("The SMBIOS firmware table length is invalid")
+        raise _smbios_firmware_table_length_is_invalid()
     table = raw_smbios[_RAW_SMBIOS_HEADER_SIZE:table_end]
     identifiers = _collect_system_uuids(table, major, minor)
     if not identifiers:
         return None
     if len(identifiers) != 1:
-        raise HardwareIdentityError(
-            "The SMBIOS firmware table contains conflicting System UUIDs"
-        )
+        raise _smbios_firmware_table_contains_conflicting_system()
     return next(iter(identifiers))
 
 
@@ -121,17 +167,17 @@ def _collect_system_uuids(
     offset = 0
     while offset < len(table):
         if offset + _SMBIOS_STRUCTURE_HEADER_SIZE > len(table):
-            raise HardwareIdentityError("An SMBIOS structure header is truncated")
+            raise _smbios_structure_header_is_truncated()
         structure_type = table[offset]
         structure_length = table[offset + 1]
         if structure_length < _SMBIOS_STRUCTURE_HEADER_SIZE:
-            raise HardwareIdentityError("An SMBIOS structure length is invalid")
+            raise _smbios_structure_length_is_invalid()
         formatted_end = offset + structure_length
         if formatted_end > len(table):
-            raise HardwareIdentityError("An SMBIOS structure is truncated")
+            raise _smbios_structure_is_truncated()
         strings_end = table.find(b"\x00\x00", formatted_end)
         if strings_end < 0:
-            raise HardwareIdentityError("An SMBIOS string table is unterminated")
+            raise _smbios_string_table_is_unterminated()
         if structure_type == _SYSTEM_INFORMATION_TYPE:
             identifier = _parse_system_information_uuid(
                 table[offset:formatted_end],
@@ -153,7 +199,7 @@ def _parse_system_information_uuid(
 ) -> uuid.UUID | None:
     uuid_end = _SYSTEM_UUID_OFFSET + _SYSTEM_UUID_LENGTH
     if len(structure) < uuid_end:
-        raise HardwareIdentityError("The SMBIOS System UUID field is truncated")
+        raise _smbios_system_uuid_field_is_truncated()
     raw_uuid = structure[_SYSTEM_UUID_OFFSET:uuid_end]
     identifier = (
         uuid.UUID(bytes_le=raw_uuid)

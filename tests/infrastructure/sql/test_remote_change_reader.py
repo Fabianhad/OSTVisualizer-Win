@@ -60,6 +60,18 @@ from tests.helpers.sql.strict_sql_fakes import (
 _EXPECTED_COMMIT_VERSION = 19
 
 
+def _hydration_exploded() -> RuntimeError:
+    return RuntimeError("hydration exploded")
+
+
+def _must_not_hydrate_after_a_failed() -> AssertionError:
+    return AssertionError("must not hydrate after a failed probe")
+
+
+def _remote_hydration_must_use_autocommit_reads() -> AssertionError:
+    return AssertionError("Remote hydration must use autocommit reads.")
+
+
 class RemoteChangeReaderCollaborationTests(unittest.TestCase):
     def test_takeoff_hydration_includes_authoritative_condition_dependency(self):
         calls = []
@@ -622,7 +634,7 @@ class RemoteChangeReaderCollaborationTests(unittest.TestCase):
                 remote_reader._connections = strict_manager(connections)
 
                 def hydrate(_batch, _connection):
-                    raise AssertionError("must not hydrate after a failed probe")
+                    raise _must_not_hydrate_after_a_failed()
 
                 remote_reader.hydrate_connection = hydrate
                 with self.assertRaisesRegex(ValueError, message):
@@ -645,7 +657,7 @@ class RemoteChangeReaderCollaborationTests(unittest.TestCase):
             @contextmanager
             def connection(self, _request, *, autocommit=False):
                 if not autocommit:
-                    raise AssertionError("Remote hydration must use autocommit reads.")
+                    raise _remote_hydration_must_use_autocommit_reads()
                 self.calls += 1
                 yield object()
 
@@ -1018,7 +1030,7 @@ class RemoteChangeReaderStrictReplayTests(unittest.TestCase):
         server.on("SELECT CHANGE_TRACKING_CURRENT_VERSION()", Reply.rows((19,)))
 
         def explode():
-            raise RuntimeError("hydration exploded")
+            raise _hydration_exploded()
 
         with self.assertRaisesRegex(RuntimeError, "hydration exploded"):
             self._initial_reconciliation(server, 11, hydrate=explode)

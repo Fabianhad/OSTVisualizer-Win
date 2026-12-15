@@ -6,6 +6,7 @@ import pyodbc
 from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
 )
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
     TakeoffOperationsMixin,
 )
@@ -21,6 +22,9 @@ except ImportError:
 _ACCESS_DRIVER = "Microsoft Access Driver (*.mdb, *.accdb)"
 
 
+_PROJECT_SETTINGS_SNAPSHOT_SQL = "SELECT * FROM {table}"
+
+
 def _access_available() -> bool:
     return _ACCESS_DRIVER in pyodbc.drivers() and _win32_client is not None
 
@@ -34,7 +38,9 @@ def _project_settings_snapshot(path: Path) -> dict[str, tuple[tuple, ...]]:
         cursor = connection.cursor()
         snapshots = {}
         for table in ("Settings", "BidSettings"):
-            cursor.execute(f"SELECT * FROM [{table}]")
+            cursor.execute(
+                _PROJECT_SETTINGS_SNAPSHOT_SQL.format(table=bracketed(table))
+            )
             snapshots[table] = tuple(tuple(row) for row in cursor.fetchall())
         return snapshots
     finally:

@@ -3,6 +3,10 @@ import os
 from pathlib import Path
 
 from ....domain.services.hardware_identity import MachineIdentity
+from ...errors import (
+    machine_identity_disappeared_during_initialization,
+    pinned_machine_identity_record_is_missing,
+)
 from .json_repository_base import JsonRepositoryBase
 
 
@@ -26,7 +30,7 @@ class JsonMachineIdentityRepository(JsonRepositoryBase):
             try:
                 identity = MachineIdentity.from_dict(self._load_json())
             except FileNotFoundError as exc:
-                raise OSError("The pinned machine identity record is missing") from exc
+                raise pinned_machine_identity_record_is_missing() from exc
         self._ensure_initialized_marker()
         return identity
 
@@ -36,7 +40,7 @@ class JsonMachineIdentityRepository(JsonRepositoryBase):
             return identity
         persisted = self.load()
         if persisted is None:
-            raise OSError("Machine identity disappeared during initialization")
+            raise machine_identity_disappeared_during_initialization()
         return persisted
 
     def _ensure_initialized_marker(self) -> None:

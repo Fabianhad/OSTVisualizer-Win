@@ -26,6 +26,8 @@ from ost_visualizer.presentation.dialogs.condition_types_dialog import (
 from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
     EditConditionDialog,
     EditConditionDialog as WorkspaceEditConditionDialog,
+    EditConditionDialogDependencies,
+    EditConditionDialogFlags,
 )
 from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialog
 from ost_visualizer.presentation.texts import (
@@ -93,11 +95,13 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {},
-            {},
-            lambda _uid: False,
-            lambda _uid, _dto: True,
-            read_service=FakeReadService(),
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, _dto: True,
+                read_service=FakeReadService(),
+            ),
         )
 
     def test_edit_condition_notes_group_uses_compact_spacing(self):
@@ -141,11 +145,13 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {},
-            {},
-            lambda _uid: False,
-            save_calls,
-            read_service=FakeReadService(),
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=save_calls,
+                read_service=FakeReadService(),
+            ),
         )
         dialog._name_edit.setText("Updated Condition")
         dialog._ok_btn.click()
@@ -173,11 +179,13 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {},
-            {},
-            lambda _uid: False,
-            save_calls,
-            read_service=FakeReadService(),
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=save_calls,
+                read_service=FakeReadService(),
+            ),
         )
         self.addCleanup(delete, dialog)
         dialog._name_edit.setText("Updated Condition")
@@ -212,14 +220,16 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {
-                "type-1": CdnType(uid="type-1", name="Concrete"),
-                "type-2": CdnType(uid="type-2", name="Concrete"),
-            },
-            {},
-            lambda _uid: False,
-            lambda _uid, _dto: True,
-            read_service=FakeReadService(),
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={
+                    "type-1": CdnType(uid="type-1", name="Concrete"),
+                    "type-2": CdnType(uid="type-2", name="Concrete"),
+                },
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, _dto: True,
+                read_service=FakeReadService(),
+            ),
         )
         try:
             with patch(
@@ -256,14 +266,16 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {
-                "type-1": CdnType(uid="type-1", name="Concrete"),
-                "type-2": CdnType(uid="type-2", name="Concrete"),
-            },
-            {},
-            lambda _uid: False,
-            lambda _uid, _dto: True,
-            read_service=FakeReadService(),
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={
+                    "type-1": CdnType(uid="type-1", name="Concrete"),
+                    "type-2": CdnType(uid="type-2", name="Concrete"),
+                },
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, _dto: True,
+                read_service=FakeReadService(),
+            ),
         )
         self.addCleanup(delete, dialog)
         dialog._type_edit_identity_uid = None
@@ -379,10 +391,12 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
                 condition,
                 ["c1"],
                 {"c1": condition},
-                {},
-                {},
-                lambda _uid: False,
-                lambda _uid, _dto: True,
+                dependencies=EditConditionDialogDependencies(
+                    cdn_types={},
+                    layers={},
+                    has_takeoffs_fn=lambda _uid: False,
+                    save_fn=lambda _uid, _dto: True,
+                ),
             )
 
     def test_edit_condition_invalid_spacing_blocks_the_entire_update(self):
@@ -763,11 +777,13 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {},
-            {},
-            lambda _uid: False,
-            lambda _uid, _dto: True,
-            read_service=FakeReadService(),
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, _dto: True,
+                read_service=FakeReadService(),
+            ),
         )
         dialog.dirty_call_count = 0
         dialog._shape_combo.setCurrentIndex(
@@ -796,12 +812,14 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {},
-            {},
-            lambda _uid: False,
-            lambda _uid, _dto: self.fail("sync save must not run"),
-            save_async_fn=async_save,
-            read_service=FakeReadService(),
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, _dto: self.fail("sync save must not run"),
+                save_async_fn=async_save,
+                read_service=FakeReadService(),
+            ),
         )
         dialog._name_edit.setText("Updated Condition")
         with patch(
@@ -838,14 +856,16 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {},
-            {},
-            lambda _uid: False,
-            lambda _uid, _dto: self.fail("sync save must not run"),
-            save_async_fn=lambda _uid, _dto, completed: (
-                callbacks.append(completed) or True
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, _dto: self.fail("sync save must not run"),
+                save_async_fn=lambda _uid, _dto, completed: (
+                    callbacks.append(completed) or True
+                ),
+                read_service=FakeReadService(),
             ),
-            read_service=FakeReadService(),
         )
         dialog._name_edit.setText("Updated Condition")
         self.assertFalse(dialog._apply_changes())
@@ -880,14 +900,16 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
                     condition,
                     ["c1"],
                     {"c1": condition},
-                    {},
-                    {},
-                    lambda _uid: False,
-                    lambda _uid, _dto: self.fail("sync save must not run"),
-                    save_async_fn=lambda _uid, _dto, completed, *, callbacks=callbacks: (
-                        callbacks.append(completed) or True
+                    dependencies=EditConditionDialogDependencies(
+                        cdn_types={},
+                        layers={},
+                        has_takeoffs_fn=lambda _uid: False,
+                        save_fn=lambda _uid, _dto: self.fail("sync save must not run"),
+                        save_async_fn=lambda _uid, _dto, completed, *, callbacks=callbacks: (
+                            callbacks.append(completed) or True
+                        ),
+                        read_service=FakeReadService(),
                     ),
-                    read_service=FakeReadService(),
                 )
                 self.addCleanup(delete, dialog)
                 dialog._name_edit.setText("Updated Condition")
@@ -928,11 +950,13 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {},
-            {},
-            lambda uid: uid == "c1",
-            lambda _uid, _dto: True,
-            read_service=FakeReadService(),
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda uid: uid == "c1",
+                save_fn=lambda _uid, _dto: True,
+                read_service=FakeReadService(),
+            ),
         )
         self.assertFalse(dialog._style_combo.isEnabled())
         self.assertEqual(
@@ -1127,11 +1151,13 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {},
-            {},
-            lambda _uid: False,
-            lambda _uid, _dto: True,
-            read_service=FakeReadService(),
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, _dto: True,
+                read_service=FakeReadService(),
+            ),
         )
         dialog._display_dim_check.setChecked(True)
         self.assertTrue(dialog._display_dim_check.isChecked())
@@ -1180,15 +1206,17 @@ class ConditionNestedCompletionTests(unittest.TestCase):
                             first,
                             ["1", "2"],
                             {"1": first, "2": second},
-                            {},
-                            {},
-                            lambda uid: False,
-                            lambda uid, dto: True,
-                            make_workspace_state_model(),
-                            read_service=read,
-                            condition_type_reload_fn=reloads,
-                            layer_reload_fn=reloads,
-                            condition_type_save_async_fn=queue,
+                            dependencies=EditConditionDialogDependencies(
+                                cdn_types={},
+                                layers={},
+                                has_takeoffs_fn=lambda uid: False,
+                                save_fn=lambda uid, dto: True,
+                                read_service=read,
+                                condition_type_reload_fn=reloads,
+                                layer_reload_fn=reloads,
+                                condition_type_save_async_fn=queue,
+                            ),
+                            workspace_state_model=make_workspace_state_model(),
                         )
                         child_type = (
                             ConditionTypesDialog if kind == "type" else LayersDialog
@@ -1309,12 +1337,14 @@ class EditConditionTypeChangeAndElevationTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {},
-            {},
-            lambda _uid: False,
-            lambda _uid, _dto: True,
-            read_service=FakeReadService(),
-            metric=metric,
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, _dto: True,
+                read_service=FakeReadService(),
+            ),
+            flags=EditConditionDialogFlags(metric=metric),
         )
         self.addCleanup(delete, dialog)
         return dialog
@@ -1569,15 +1599,17 @@ class EditConditionUnknownTypeTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {},
-            {},
-            lambda _uid: has_takeoffs,
-            lambda _uid, dto: (
-                saved.append(dto.get_changes())
-                or UpdateConditionResultDto(success=True)
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: has_takeoffs,
+                save_fn=lambda _uid, dto: (
+                    saved.append(dto.get_changes())
+                    or UpdateConditionResultDto(success=True)
+                ),
+                read_service=FakeReadService(),
             ),
-            read_service=FakeReadService(),
-            metric=False,
+            flags=EditConditionDialogFlags(metric=False),
         )
         self.addCleanup(delete, dialog)
         return dialog, saved
@@ -1684,15 +1716,17 @@ class EditConditionSaveFidelityTests(unittest.TestCase):
             condition,
             [condition.uid],
             {condition.uid: condition},
-            {},
-            {},
-            lambda _uid: False,
-            lambda _uid, dto: (
-                saved.append(dto.get_changes())
-                or UpdateConditionResultDto(success=True)
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, dto: (
+                    saved.append(dto.get_changes())
+                    or UpdateConditionResultDto(success=True)
+                ),
+                read_service=ProjectReadService,
             ),
-            read_service=ProjectReadService,
-            metric=False,
+            flags=EditConditionDialogFlags(metric=False),
         )
         self.addCleanup(delete, dialog)
         return dialog, saved
@@ -1850,12 +1884,14 @@ class EditConditionElevationRuleTests(unittest.TestCase):
             condition,
             ["c1"],
             {"c1": condition},
-            {},
-            {},
-            lambda _uid: False,
-            lambda _uid, dto: saved.append(dto.get_changes()) or True,
-            read_service=FakeReadService(),
-            metric=False,
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, dto: saved.append(dto.get_changes()) or True,
+                read_service=FakeReadService(),
+            ),
+            flags=EditConditionDialogFlags(metric=False),
         )
         self.addCleanup(delete, dialog)
         dialog._elev_value_edit.setText(text)

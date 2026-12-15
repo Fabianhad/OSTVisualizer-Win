@@ -9,6 +9,30 @@ from ost_visualizer.application.orchestrators.lifecycle_orchestrator import (
 from ost_visualizer.application.service_container import ServiceContainer
 
 
+def _participant_interrupted() -> KeyboardInterrupt:
+    return KeyboardInterrupt("participant interrupted")
+
+
+def _controller_interrupted() -> KeyboardInterrupt:
+    return KeyboardInterrupt("controller interrupted")
+
+
+def _discovery_failed() -> RuntimeError:
+    return RuntimeError("discovery failed")
+
+
+def _logged_without_its_traceback() -> AssertionError:
+    return AssertionError("logged without its traceback")
+
+
+def _cleanup_boom() -> RuntimeError:
+    return RuntimeError("cleanup boom")
+
+
+def _discovery_boom() -> RuntimeError:
+    return RuntimeError("discovery boom")
+
+
 class FakeShutdownParticipant(IShutdownAware):
     def __init__(self):
         self.shutdown_calls = 0
@@ -99,7 +123,7 @@ class LifecycleOrchestratorTests(unittest.TestCase):
         class BrokenContainer:
             def get_by_interface(self, interface):
                 self.interface = interface
-                raise RuntimeError("discovery failed")
+                raise _discovery_failed()
 
         calls = []
         container = BrokenContainer()
@@ -148,7 +172,7 @@ class LifecycleShutdownDetailTests(unittest.TestCase):
 
         def error(self, message, *args, exc_info=False):
             if exc_info is not True:
-                raise AssertionError("logged without its traceback")
+                raise _logged_without_its_traceback()
             self.messages.append(message % args)
 
     def orchestrator(self, container, controller=None):
@@ -185,7 +209,7 @@ class LifecycleShutdownDetailTests(unittest.TestCase):
 
             def cleanup(self):
                 Controller.cleaned = True
-                raise RuntimeError("cleanup boom")
+                raise _cleanup_boom()
 
         bad = Participant("bad", RuntimeError("boom"))
         good = Participant("good")
@@ -208,7 +232,7 @@ class LifecycleShutdownDetailTests(unittest.TestCase):
 
             def get_by_interface(self, interface):
                 Container.calls += 1
-                raise RuntimeError("discovery boom")
+                raise _discovery_boom()
 
         orchestrator, logger = self.orchestrator(Container())
         orchestrator.shutdown()
@@ -253,7 +277,7 @@ class LifecycleInterruptPropagationTests(unittest.TestCase):
 
         def error(self, message, *args, exc_info=False):
             if exc_info is not True:
-                raise AssertionError("logged without its traceback")
+                raise _logged_without_its_traceback()
             self.messages.append(message % args)
 
     class _Container:
@@ -268,11 +292,11 @@ class LifecycleInterruptPropagationTests(unittest.TestCase):
 
     class _InterruptedParticipant:
         def shutdown(self):
-            raise KeyboardInterrupt("participant interrupted")
+            raise _participant_interrupted()
 
     def test_an_interrupt_in_any_shutdown_stage_is_not_swallowed(self):
         def interrupted_controller():
-            raise KeyboardInterrupt("controller interrupted")
+            raise _controller_interrupted()
 
         scenarios = (
             (
@@ -324,7 +348,7 @@ class LifecycleInterruptPolicyTests(unittest.TestCase):
 
         def error(self, message, *args, exc_info=False):
             if exc_info is not True:
-                raise AssertionError("logged without its traceback")
+                raise _logged_without_its_traceback()
             self.messages.append(message % args)
 
     class _Container:

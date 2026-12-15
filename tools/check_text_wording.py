@@ -27,6 +27,7 @@ from tools.console import echo
 
 _MIN_MENU_ENTRY_FIELDS = 2
 _MIN_RUNNING_TEXT_WORDS = 4
+_SENTENCE_BREAKS = ".!?:;"
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -458,7 +459,7 @@ def _words(text):
     for token in _TOKEN.findall(first_line):
         if token.startswith("{") or (token.startswith(".") and len(token) > 1):
             sentence_start = False
-        elif token in ".!?:;":
+        elif token in _SENTENCE_BREAKS:
             sentence_start = _after(token)
         else:
             stripped = token.rstrip(".!?:;")
@@ -495,6 +496,30 @@ def is_sentence_case(text):
 
 
 def mechanical_problems(text):
+    problems = _character_problems(text)
+    if any(
+        REFRESH_WORD.search(sentence)
+        and RELOADED_OBJECT.search(sentence)
+        and not IN_PLACE_OBJECT.search(sentence)
+        for sentence in SENTENCE_END.split(text)
+    ):
+        problems.append(REFRESH_PROBLEM)
+    if LOG_HINT.search(text):
+        problems.append(LOG_HINT_PROBLEM)
+    problems.extend(
+        f"British spelling {word!r} (use {BRITISH_SPELLINGS[word.lower()]!r})"
+        for word in re.findall(r"[A-Za-z][A-Za-z\-]*", text)
+        if word.lower() in BRITISH_SPELLINGS
+    )
+    for term, preferred in TERMS.items():
+        match = re.search(rf"\b{term}\b", text, re.IGNORECASE)
+        if match:
+            problems.append(f"term {match.group(0)!r} (use {preferred!r})")
+    problems.extend(_placeholder_problems(text))
+    return problems
+
+
+def _character_problems(text):
     problems = []
     if text != text.strip(" \t"):
         problems.append("leading or trailing space")
@@ -521,24 +546,11 @@ def mechanical_problems(text):
         problems.append("no space before unit")
     if "(s)" in text:
         problems.append("(s) instead of separate singular and plural strings")
-    if any(
-        REFRESH_WORD.search(sentence)
-        and RELOADED_OBJECT.search(sentence)
-        and not IN_PLACE_OBJECT.search(sentence)
-        for sentence in SENTENCE_END.split(text)
-    ):
-        problems.append(REFRESH_PROBLEM)
-    if LOG_HINT.search(text):
-        problems.append(LOG_HINT_PROBLEM)
-    problems.extend(
-        f"British spelling {word!r} (use {BRITISH_SPELLINGS[word.lower()]!r})"
-        for word in re.findall(r"[A-Za-z][A-Za-z\-]*", text)
-        if word.lower() in BRITISH_SPELLINGS
-    )
-    for term, preferred in TERMS.items():
-        match = re.search(rf"\b{term}\b", text, re.IGNORECASE)
-        if match:
-            problems.append(f"term {match.group(0)!r} (use {preferred!r})")
+    return problems
+
+
+def _placeholder_problems(text):
+    problems = []
     try:
         fields = [
             field

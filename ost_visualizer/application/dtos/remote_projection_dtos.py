@@ -4,6 +4,13 @@ import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..errors import (
+    projection_token_belongs_to_another_barrier,
+    remote_projection_registration_is_already_sealed,
+    remote_projection_surface_id_is_required,
+    remote_projection_surface_is_already_registered,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -46,14 +53,12 @@ class RemoteProjectionBarrier:
 
     def register(self, surface_id: str) -> RemoteProjectionToken:
         if not surface_id:
-            raise ValueError("A remote projection surface ID is required")
+            raise remote_projection_surface_id_is_required()
         with self._lock:
             if self._sealed:
-                raise RuntimeError("Remote projection registration is already sealed")
+                raise remote_projection_registration_is_already_sealed()
             if surface_id in self._pending:
-                raise ValueError(
-                    f"Remote projection surface is already registered: {surface_id}"
-                )
+                raise remote_projection_surface_is_already_registered(surface_id)
             token = RemoteProjectionToken(surface_id, self)
             self._pending[surface_id] = token
         return token
@@ -76,7 +81,7 @@ class RemoteProjectionBarrier:
 
     def complete(self, token: RemoteProjectionToken, success: bool) -> None:
         if token._barrier is not self:
-            raise ValueError("The projection token belongs to another barrier")
+            raise projection_token_belongs_to_another_barrier()
         callback: Callable[[bool], None] | None = None
         completed_successfully = False
         with self._lock:

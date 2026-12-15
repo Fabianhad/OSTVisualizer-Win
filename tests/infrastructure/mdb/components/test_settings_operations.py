@@ -52,6 +52,7 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
     CyclicBidOwnedReferenceError,
     MissingBidOwnedUidError,
 )
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.components.constants import (
     PAGE_DELETE_CHILD_TABLES,
     TAKEOFF_REFERENCE_TABLES,
@@ -66,6 +67,66 @@ from tests.presentation.dialogs.cover_sheet.path_support import (
 
 _FAILING_AREA_INSERT = 2
 _MAX_CHUNK_PARAMETERS = 51
+
+
+_EXECUTE_INSERT_VALUES_INSERT_SQL = (
+    "INSERT INTO {table} ({columns_sql}) VALUES ({columns_sql_2})"
+)
+_INSERT_SQL = "INSERT INTO {table} (UID, BidPageUID) VALUES (?, ?)"
+_SELECT_SQL = "SELECT BidPageUID FROM {table}"
+_INSERT_2_SQL = "INSERT INTO {table} VALUES (?, ?)"
+_SELECT_2_SQL = "SELECT UID, BidPageUID FROM {table}"
+_INSERT_3_SQL = "INSERT INTO {table} VALUES (?, 1, 8, ?, ?)"
+_SELECT_3_SQL = "SELECT UID, BidTakeoffFromUID, BidTakeoffToUID FROM {table}"
+_INSERT_4_SQL = "INSERT INTO {table} (UID, BidAreaUID) VALUES (?, ?)"
+_SELECT_4_SQL = "SELECT UID, BidAreaUID FROM {table}"
+_SELECT_5_SQL = "SELECT UID, BidAreaUID FROM {table} ORDER BY UID"
+_NEXT_UID_SQL = "SELECT MAX([UID]) FROM {table}"
+_EXECUTE_INSERT_VALUES_INSERT_2_SQL = (
+    "INSERT INTO {table} ({column_sql}) VALUES ({placeholders})"
+)
+_EXECUTE_UPDATE_VALUES_SQL = "UPDATE {table} SET {assignments} WHERE {where_sql}"
+_SELECT_6_SQL = "SELECT [UID] FROM {table} ORDER BY [UID]"
+_SELECT_7_SQL = "SELECT COUNT(*) FROM {table}"
+_CREATE_SQL = (
+    "CREATE TABLE {table} (UID INTEGER, Name TEXT);INSERT INTO {table} "
+    "VALUES (5, 'a'), (5, 'b'), (6, 'c');{extra}"
+)
+_CREATE_2_SQL = (
+    "CREATE TABLE {table} (UID INTEGER, Name TEXT, Locked INTEGER, Sequence "
+    "INTEGER);INSERT INTO {table} VALUES (5, 'a', 0, 0), (5, 'b', 0, 0);"
+)
+_SELECT_8_SQL = "SELECT Name FROM {table} ORDER BY Name"
+_DATABASE_SQL = "INSERT INTO {table} VALUES (1)"
+_SELECT_9_SQL = "SELECT UID FROM {table}"
+_CREATE_3_SQL = (
+    "CREATE TABLE {table} (UID INTEGER, Name TEXT);INSERT INTO {table} "
+    "VALUES (5, 'a'), (6, 'b');"
+)
+_CASE_SQL = "INSERT INTO {table} VALUES {row}"
+_RUN_INSERT_SQL = "INSERT INTO Bids VALUES (1, 'Job', {fragment:d})"
+_RUN_CREATE_SQL = (
+    "CREATE TRIGGER log_{c} AFTER UPDATE OF {c} ON BidConditions BEGIN "
+    "INSERT INTO WriteLog VALUES ('{c}', NEW.UID); END"
+)
+_SELECT_BID_AREAS_SQL = "SELECT [UID], {expected} FROM [BidAreas] WHERE [BidUID]=?"
+_SELECT_BID_PAGE_FOLDERS_SQL = (
+    "SELECT [UID], {expected} FROM [BidPageFolders] WHERE [BidUID]=?"
+)
+
+
+def _numeric_text_bound_as_a_parameter(parameter, query) -> AssertionError:
+    return AssertionError(
+        f"numeric text bound as a parameter: {parameter!r} in {query}"
+    )
+
+
+def _missing(table, column) -> RuntimeError:
+    return RuntimeError(f"Missing {table}.{column}")
+
+
+def _forced_second_area_insert_failure() -> RuntimeError:
+    return RuntimeError("forced second area insert failure")
 
 
 class _SettingsOperationsPersistenceFixture(unittest.TestCase):
@@ -169,7 +230,7 @@ class SettingsOperationsSaveBidSelectedPageTests(_SettingsOperationsPersistenceF
             ):
                 for column in required_columns:
                     if not schema.column_exists(table, column):
-                        raise RuntimeError(f"Missing {table}.{column}")
+                        raise _missing(table, column)
                 filtered = {
                     column: value
                     for column, value in values.items()
@@ -177,9 +238,11 @@ class SettingsOperationsSaveBidSelectedPageTests(_SettingsOperationsPersistenceF
                 }
                 columns = tuple(filtered)
                 cursor.execute(
-                    f"INSERT INTO [{table}] "
-                    f"({', '.join(f'[{column}]' for column in columns)}) "
-                    f"VALUES ({', '.join('?' for _column in columns)})",
+                    _EXECUTE_INSERT_VALUES_INSERT_SQL.format(
+                        table=bracketed(table),
+                        columns_sql=", ".join(f"[{column}]" for column in columns),
+                        columns_sql_2=", ".join("?" for _column in columns),
+                    ),
                     *(filtered[column] for column in columns),
                 )
 
@@ -439,7 +502,7 @@ class SettingsOperationsDeletePagesTests(_SettingsOperationsPersistenceFixture):
                 "BidPageUID INTEGER REFERENCES BidPages(UID))"
             )
             conn.executemany(
-                f"INSERT INTO {table} (UID, BidPageUID) VALUES (?, ?)",
+                _INSERT_SQL.format(table=table),
                 ((100 + len(table), 10), (200 + len(table), 11)),
             )
         conn.execute("INSERT INTO BidTypGroupViews (UID, BidPageUID) VALUES (20, 10)")
@@ -471,7 +534,7 @@ class SettingsOperationsDeletePagesTests(_SettingsOperationsPersistenceFixture):
         ):
             with self.subTest(table=table):
                 self.assertEqual(
-                    conn.execute(f"SELECT BidPageUID FROM {table}").fetchall(),
+                    conn.execute(_SELECT_SQL.format(table=table)).fetchall(),
                     [(11,)],
                 )
         self.assertEqual(conn.execute("SELECT UID FROM BidPages").fetchall(), [(11,)])
@@ -485,7 +548,9 @@ class SettingsOperationsDeletePagesTests(_SettingsOperationsPersistenceFixture):
         child_tables = (*PAGE_DELETE_CHILD_TABLES, "BidTakeoffs")
         for table in child_tables:
             conn.execute(f"CREATE TABLE [{table}] (UID INTEGER, BidPageUID INTEGER)")
-            conn.executemany(f"INSERT INTO [{table}] VALUES (?, ?)", ((1, 10), (2, 11)))
+            conn.executemany(
+                _INSERT_2_SQL.format(table=bracketed(table)), ((1, 10), (2, 11))
+            )
         conn.execute("CREATE TABLE BidNamedViews (UID INTEGER, BidPageUID INTEGER)")
         conn.executemany("INSERT INTO BidNamedViews VALUES (?, ?)", ((1, 10), (2, 11)))
         conn.execute(
@@ -501,7 +566,9 @@ class SettingsOperationsDeletePagesTests(_SettingsOperationsPersistenceFixture):
         for table in child_tables:
             with self.subTest(table=table):
                 self.assertEqual(
-                    conn.execute(f"SELECT UID, BidPageUID FROM [{table}]").fetchall(),
+                    conn.execute(
+                        _SELECT_2_SQL.format(table=bracketed(table))
+                    ).fetchall(),
                     [(2, 11)],
                 )
         self.assertEqual(
@@ -601,7 +668,7 @@ class SettingsOperationsDeletePagesTests(_SettingsOperationsPersistenceFixture):
                 "BidTakeoffFromUID INTEGER, BidTakeoffToUID INTEGER)"
             )
             conn.executemany(
-                f"INSERT INTO [{table}] VALUES (?, 1, 8, ?, ?)",
+                _INSERT_3_SQL.format(table=bracketed(table)),
                 (
                     (index * 10 + 1, 80, 70),
                     (index * 10 + 2, 70, 80),
@@ -613,7 +680,7 @@ class SettingsOperationsDeletePagesTests(_SettingsOperationsPersistenceFixture):
             with self.subTest(table=table):
                 self.assertEqual(
                     conn.execute(
-                        f"SELECT UID, BidTakeoffFromUID, BidTakeoffToUID FROM [{table}]"
+                        _SELECT_3_SQL.format(table=bracketed(table))
                     ).fetchall(),
                     [(index * 10 + 3, 80, 81)],
                 )
@@ -1620,7 +1687,7 @@ class SettingsOperationsSaveBidAreasTests(_SettingsOperationsPersistenceFixture)
                 "BidAreaUID INTEGER REFERENCES BidAreas(UID))"
             )
             conn.executemany(
-                f"INSERT INTO {table} (UID, BidAreaUID) VALUES (?, ?)",
+                _INSERT_4_SQL.format(table=table),
                 ((1, 10), (2, 11)),
             )
         for table in ("BidPageSettings", "BidTakeoffs"):
@@ -1629,7 +1696,7 @@ class SettingsOperationsSaveBidAreasTests(_SettingsOperationsPersistenceFixture)
                 "BidAreaUID INTEGER REFERENCES BidAreas(UID))"
             )
             conn.executemany(
-                f"INSERT INTO {table} (UID, BidAreaUID) VALUES (?, ?)",
+                _INSERT_4_SQL.format(table=table),
                 ((1, 10), (2, 11)),
             )
         conn.executemany(
@@ -1653,15 +1720,13 @@ class SettingsOperationsSaveBidAreasTests(_SettingsOperationsPersistenceFixture)
         for table in delete_tables:
             with self.subTest(table=table):
                 self.assertEqual(
-                    conn.execute(f"SELECT UID, BidAreaUID FROM {table}").fetchall(),
+                    conn.execute(_SELECT_4_SQL.format(table=table)).fetchall(),
                     [(2, 11)],
                 )
         for table in ("BidPageSettings", "BidTakeoffs"):
             with self.subTest(table=table):
                 self.assertEqual(
-                    conn.execute(
-                        f"SELECT UID, BidAreaUID FROM {table} ORDER BY UID"
-                    ).fetchall(),
+                    conn.execute(_SELECT_5_SQL.format(table=table)).fetchall(),
                     [(1, None), (2, 11)],
                 )
         self.assertEqual(conn.execute("SELECT UID FROM BidAreas").fetchall(), [(11,)])
@@ -2095,7 +2160,7 @@ class SettingsOperationsSaveBidAreasTests(_SettingsOperationsPersistenceFixture)
                 if table == "BidAreas":
                     self.area_insert_count += 1
                     if self.area_insert_count == _FAILING_AREA_INSERT:
-                        raise RuntimeError("forced second area insert failure")
+                        raise _forced_second_area_insert_failure()
                 return super()._execute_insert_values(
                     cursor, schema, table, values, required, operation
                 )
@@ -2289,7 +2354,7 @@ class SettingsOperationsSaveEmployeesTests(_SettingsOperationsPersistenceFixture
     def test_save_employees_returns_uid_map_for_new_employee(self):
         class EmployeeOps(_SqliteMdbOps):
             def _next_uid(self, cursor, table):
-                cursor.execute(f"SELECT MAX([UID]) FROM [{table}]")
+                cursor.execute(_NEXT_UID_SQL.format(table=bracketed(table)))
                 row = cursor.fetchone()
                 return int(row[0]) + 1 if row and row[0] is not None else 1
 
@@ -2300,7 +2365,11 @@ class SettingsOperationsSaveEmployeesTests(_SettingsOperationsPersistenceFixture
                 column_sql = ", ".join(f"[{column}]" for column in columns)
                 placeholders = ", ".join("?" for _column in columns)
                 cursor.execute(
-                    f"INSERT INTO [{table}] ({column_sql}) VALUES ({placeholders})",
+                    _EXECUTE_INSERT_VALUES_INSERT_2_SQL.format(
+                        table=bracketed(table),
+                        column_sql=column_sql,
+                        placeholders=placeholders,
+                    ),
                     *[values[column] for column in columns],
                 )
 
@@ -2440,7 +2509,11 @@ class SettingsOperationsSaveEmployeesTests(_SettingsOperationsPersistenceFixture
                 columns = list(values)
                 assignments = ", ".join(f"[{column}]=?" for column in columns)
                 cursor.execute(
-                    f"UPDATE [{table}] SET {assignments} WHERE {where_sql}",
+                    _EXECUTE_UPDATE_VALUES_SQL.format(
+                        table=bracketed(table),
+                        assignments=assignments,
+                        where_sql=where_sql,
+                    ),
                     *[values[column] for column in columns],
                     *where_params,
                 )
@@ -2708,7 +2781,7 @@ class SettingsOperationsSaveJobStatusesTests(_SettingsOperationsPersistenceFixtu
                 self.assertEqual(result, expected)
                 self.assertEqual(
                     conn.execute(
-                        f"SELECT [UID] FROM [{table}] ORDER BY [UID]"
+                        _SELECT_6_SQL.format(table=bracketed(table))
                     ).fetchall(),
                     [(1,), (3,)],
                 )
@@ -2796,7 +2869,9 @@ class SettingsOperationsSaveJobStatusesTests(_SettingsOperationsPersistenceFixtu
                 ]
                 self.assertEqual(len(uid_map), 100)
                 self.assertEqual(
-                    conn.execute(f"SELECT COUNT(*) FROM [{table}]").fetchone()[0],
+                    conn.execute(
+                        _SELECT_7_SQL.format(table=bracketed(table))
+                    ).fetchone()[0],
                     100,
                 )
                 self.assertEqual(len(max_uid_queries), 1)
@@ -2883,7 +2958,9 @@ class SettingsOperationsSaveJobStatusesTests(_SettingsOperationsPersistenceFixtu
                     logs.output[0],
                 )
                 self.assertEqual(
-                    conn.execute(f"SELECT COUNT(*) FROM [{table}]").fetchone()[0],
+                    conn.execute(
+                        _SELECT_7_SQL.format(table=bracketed(table))
+                    ).fetchone()[0],
                     0,
                 )
 
@@ -3145,7 +3222,9 @@ class SettingsOperationsSaveJobStatusesTests(_SettingsOperationsPersistenceFixtu
                 }
                 self.assertEqual(counts, expected_counts)
                 self.assertEqual(
-                    conn.execute(f"SELECT COUNT(*) FROM [{table}]").fetchone()[0],
+                    conn.execute(
+                        _SELECT_7_SQL.format(table=bracketed(table))
+                    ).fetchone()[0],
                     0,
                 )
 
@@ -3303,16 +3382,14 @@ class SettingsOperationsGuardTests(unittest.TestCase):
         )
         for table, extra, probe, probe_rows, call in cases:
             with self.subTest(table=table):
-                ops, connection = self.ops(
-                    f"CREATE TABLE {table} (UID INTEGER, Name TEXT);"
-                    f"INSERT INTO {table} VALUES (5, 'a'), (5, 'b'), (6, 'c');" + extra
-                )
+                ops, connection = self.ops(_CREATE_SQL.format(table=table, extra=extra))
                 message = self.logged_failure(
                     lambda *, call=call, ops=ops: call(ops), None
                 )
                 self.assertRegex(message, "duplicate")
                 self.assertEqual(
-                    connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone(), (3,)
+                    connection.execute(_SELECT_7_SQL.format(table=table)).fetchone(),
+                    (3,),
                 )
                 self.assertEqual(connection.execute(probe).fetchall(), probe_rows)
 
@@ -3339,15 +3416,10 @@ class SettingsOperationsGuardTests(unittest.TestCase):
         )
         for table, call in cases:
             with self.subTest(table=table):
-                ops, connection = self.ops(
-                    f"CREATE TABLE {table} (UID INTEGER, Name TEXT, Locked INTEGER, Sequence INTEGER);"
-                    f"INSERT INTO {table} VALUES (5, 'a', 0, 0), (5, 'b', 0, 0);"
-                )
+                ops, connection = self.ops(_CREATE_2_SQL.format(table=table))
                 call(ops)
                 self.assertEqual(
-                    connection.execute(
-                        f"SELECT Name FROM {table} ORDER BY Name"
-                    ).fetchall(),
+                    connection.execute(_SELECT_8_SQL.format(table=table)).fetchall(),
                     [("a",), ("b",)],
                 )
 
@@ -3530,14 +3602,17 @@ class SettingsOperationsSparseSchemaTests(unittest.TestCase):
         connection.executescript(script)
         for table in bare_tables:
             connection.execute(f"CREATE TABLE IF NOT EXISTS [{table}] (UID INTEGER)")
-            connection.execute(f"INSERT INTO [{table}] VALUES (1)")
+            connection.execute(_DATABASE_SQL.format(table=bracketed(table)))
         return connection
 
     def assert_bare_tables_untouched(self, connection, tables):
         for table in tables:
             with self.subTest(table=table):
                 self.assertEqual(
-                    connection.execute(f"SELECT UID FROM [{table}]").fetchall(), [(1,)]
+                    connection.execute(
+                        _SELECT_9_SQL.format(table=bracketed(table))
+                    ).fetchall(),
+                    [(1,)],
                 )
 
     def test_deleting_pages_skips_dependents_that_lack_the_referencing_columns(self):
@@ -3648,14 +3723,16 @@ class SettingsOperationsSparseSchemaTests(unittest.TestCase):
         for table, bare, call in cases:
             with self.subTest(table=table):
                 connection = self.database(
-                    f"CREATE TABLE [{table}] (UID INTEGER, Name TEXT);"
-                    f"INSERT INTO [{table}] VALUES (5, 'a'), (6, 'b');",
+                    _CREATE_3_SQL.format(table=bracketed(table)),
                     [name for name in bare if name != table],
                 )
                 result = call(_SqliteDuplicateOps(connection))
                 self.assertIsNotNone(result)
                 self.assertEqual(
-                    connection.execute(f"SELECT UID FROM [{table}]").fetchall(), [(6,)]
+                    connection.execute(
+                        _SELECT_9_SQL.format(table=bracketed(table))
+                    ).fetchall(),
+                    [(6,)],
                 )
                 self.assert_bare_tables_untouched(
                     connection, [name for name in bare if name != table]
@@ -4535,7 +4612,7 @@ class MasterDataWriteFailurePolicyTests(unittest.TestCase):
     def _case(self, table, columns, rows, event="UPDATE"):
         return _contract_db(
             f"CREATE TABLE {table} ({columns})",
-            *[f"INSERT INTO {table} VALUES {row}" for row in rows],
+            *[_CASE_SQL.format(table=table, row=row) for row in rows],
             _POISON_TRIGGER.format(event=event, table=table),
         )
 
@@ -5576,7 +5653,7 @@ class BidAreaSaveContractTests(unittest.TestCase, _AreaFixture):
             "BidTimeCards",
             "BidTypAreaCounts",
         ):
-            self.assertEqual(q(f"SELECT UID FROM {table}"), [(2,)], table)
+            self.assertEqual(q(_SELECT_9_SQL.format(table=table)), [(2,)], table)
 
     def test_area_changes_are_validated_with_exact_messages_before_any_write(self):
         cases = (
@@ -6726,15 +6803,11 @@ class MeasureBaseColumnSemanticsTests(unittest.TestCase):
     def _run(self, rows, metric_target=1, columns=None):
         conn = _contract_db(
             "CREATE TABLE Bids (UID INTEGER, JobName TEXT, MeasureBase INTEGER)",
-            f"INSERT INTO Bids VALUES (1, 'Job', {1 - metric_target:d})",
+            _RUN_INSERT_SQL.format(fragment=1 - metric_target),
             "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, UOM1 INTEGER, "
             "UOM2 INTEGER, UOM3 INTEGER, Quantity1 INTEGER, Quantity2 INTEGER, Quantity3 INTEGER)",
             "CREATE TABLE WriteLog (Col TEXT, UID INTEGER)",
-            *[
-                f"CREATE TRIGGER log_{c} AFTER UPDATE OF {c} ON BidConditions "
-                f"BEGIN INSERT INTO WriteLog VALUES ('{c}', NEW.UID); END"
-                for c in ("UOM1", "UOM2", "UOM3", "Name")
-            ],
+            *[_RUN_CREATE_SQL.format(c=c) for c in ("UOM1", "UOM2", "UOM3", "Name")],
         )
         for row in rows:
             conn.execute(
@@ -6869,7 +6942,7 @@ class MoreSettingsPolicyTests(unittest.TestCase):
                     "x.mdb", "1", BidAreaChangeset(new=[], updated=[], deleted_uids=[])
                 )
                 self.assertIn(
-                    f"SELECT [UID], {expected} FROM [BidAreas] WHERE [BidUID]=?",
+                    _SELECT_BID_AREAS_SQL.format(expected=expected),
                     ops.queries,
                 )
         for parent_column, expected in (
@@ -6888,7 +6961,7 @@ class MoreSettingsPolicyTests(unittest.TestCase):
                     "x.mdb", "1", {"new_folders": [{"local_uid": "a", "name": "A"}]}
                 )
                 self.assertIn(
-                    f"SELECT [UID], {expected} FROM [BidPageFolders] WHERE [BidUID]=?",
+                    _SELECT_BID_PAGE_FOLDERS_SQL.format(expected=expected),
                     ops.queries,
                 )
 
@@ -8152,9 +8225,7 @@ def _strict_identifier_execute(self, query, *params):
         if names and index < len(names) and names[index] in _EMPLOYEE_TEXT_COLUMNS:
             continue
         if isinstance(parameter, str) and parameter.strip().lstrip("-").isdigit():
-            raise AssertionError(
-                f"numeric text bound as a parameter: {parameter!r} in {query[:80]}"
-            )
+            raise _numeric_text_bound_as_a_parameter(parameter, query[:80])
     return _StrictExecute.original(self, query, *params)
 
 

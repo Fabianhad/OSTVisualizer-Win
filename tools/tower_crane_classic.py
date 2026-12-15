@@ -15,8 +15,14 @@ Source ``assets/models/tower_crane.source.glb``; kit
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from tools.errors import (
+    expected_two_side_braces,
+    footing_node_not_found,
+    mast_legs_node_not_found,
+)
 from tools.tower_crane_kit import (
     CONCRETE_COLOUR,
     CRANE_YELLOW,
@@ -226,9 +232,7 @@ def flip_side_braces(triangles: Sequence[Triangle]) -> list[Triangle]:
         ):
             braces.append(piece)
     if len(braces) != _SIDE_BRACE_COUNT:
-        raise ValueError(
-            f"expected two side braces in the jib tip, found {len(braces)}"
-        )
+        raise expected_two_side_braces(len(braces))
     flipped = {}
     for brace in braces:
         ends = sum(extent(brace, 0))
@@ -244,9 +248,9 @@ def flip_side_braces(triangles: Sequence[Triangle]) -> list[Triangle]:
 def base_origin(mast_legs: list[Vec3], footing: list[Vec3]) -> Vec3:
     """The mast axis (centre of the four mast legs) on top of the footing."""
     if not footing:
-        raise ValueError(f"footing node {FOOTING_NODE_PREFIX!r} not found")
+        raise footing_node_not_found(FOOTING_NODE_PREFIX)
     if not mast_legs:
-        raise ValueError(f"mast legs node {MAST_LEGS_NODE_PREFIX!r} not found")
+        raise mast_legs_node_not_found(MAST_LEGS_NODE_PREFIX)
     slab_top = max(p[1] for p in footing)
     cx = (min(p[0] for p in mast_legs) + max(p[0] for p in mast_legs)) / 2.0
     cz = (min(p[2] for p in mast_legs) + max(p[2] for p in mast_legs)) / 2.0
@@ -272,20 +276,38 @@ def measure_layout(nodes: dict[str, list[Triangle]]) -> dict:
     }
 
 
+@dataclass(frozen=True)
+class _Layout:
+    y0: float
+    mast_pitch: float
+    x0: float
+    jib_pitch: float
+    cjib_pitch: float
+    c0: float
+    y_top: float
+
+
+@dataclass(frozen=True)
+class _JibMarks:
+    tip_start: float
+    inner_lug_x: float
+    outer_lug_x: float
+
+
+@dataclass(frozen=True)
+class _Hoist:
+    sheaves: list[tuple[float, float]]
+    trolley_x: float
+    sheave_y: float
+    rope_bottom: float
+    rope_feet: list[float]
+    hook: list[Triangle]
+
+
 def build(source: Path = SOURCE) -> KitBuild:
     """Cut the source crane into the reusable parts of the classic kit."""
     document, binary = read_glb(source)
-    footing = collect_points(
-        document, binary, lambda chain: FOOTING_NODE_PREFIX in chain
-    )
-    mast_legs = collect_points(
-        document,
-        binary,
-        lambda chain: (
-            MAST_LEGS_NODE_PREFIX in chain and FOOTING_NODE_PREFIX not in chain
-        ),
-    )
-    origin = base_origin(mast_legs, footing)
+    origin = _source_origin(document, binary)
     samples = collect_material_samples(
         document, binary, skip=lambda chain: FOOTING_NODE_PREFIX in chain
     )
@@ -307,21 +329,64 @@ def build(source: Path = SOURCE) -> KitBuild:
     check_node_table(nodes, assigned)
     measured = measure_layout(nodes)
     check_measured(measured, EXPECTED, MODEL_ID)
+    layout = _expected_layout()
+    parts: dict[str, KitPart] = {}
+    _add_mast_parts(parts, nodes, layout)
+    jib = _add_jib_parts(parts, nodes, layout)
+    end_plane = _add_counterjib_parts(parts, nodes, layout)
+    hoist = _add_hoist_parts(parts, nodes, layout, material_names)
+    kit = _kit_metadata(parts, nodes, layout, jib, end_plane, hoist)
+    return KitBuild(
+        parts=parts,
+        part_order=PART_ORDER,
+        kit=kit,
+        colours=colours,
+        material_names=material_names,
+        source_extras=dict(document.get("asset", {}).get("extras", {})),
+        modified=MODIFIED,
+        measured=measured,
+        glass_material=GLASS_MATERIAL,
+    )
+
+
+def _source_origin(document: dict, binary: bytes) -> Vec3:
+    footing = collect_points(
+        document, binary, lambda chain: FOOTING_NODE_PREFIX in chain
+    )
+    mast_legs = collect_points(
+        document,
+        binary,
+        lambda chain: (
+            MAST_LEGS_NODE_PREFIX in chain and FOOTING_NODE_PREFIX not in chain
+        ),
+    )
+    return base_origin(mast_legs, footing)
+
+
+def _expected_layout() -> _Layout:
     y0, mast_pitch = EXPECTED["mast_base"], EXPECTED["mast_pitch"]
     x0, jib_pitch = EXPECTED["jib_first_bay"], EXPECTED["jib_pitch"]
     cjib_pitch = EXPECTED["counterjib_pitch"]
     c0 = EXPECTED["counterjib_first"] - COUNTERJIB_ROOT_SECTIONS * cjib_pitch
     y_top = y0 + DEFAULT_MAST_BAYS * mast_pitch
-    parts: dict[str, KitPart] = {}
+    return _Layout(y0, mast_pitch, x0, jib_pitch, cjib_pitch, c0, y_top)
 
-    def gather(names: Sequence[str]) -> list[Triangle]:
-        return [triangle for name in names for triangle in nodes[name]]
 
+def _gather(nodes: dict[str, list[Triangle]], names: Sequence[str]) -> list[Triangle]:
+    return [triangle for name in names for triangle in nodes[name]]
+
+
+def _add_mast_parts(
+    parts: dict[str, KitPart], nodes: dict[str, list[Triangle]], layout: _Layout
+) -> None:
+    y0, mast_pitch, y_top = layout.y0, layout.mast_pitch, layout.y_top
     # Mast: base stub, two alternating bays, and what is left above the last bay.
     mast_planes = [y0 + k * mast_pitch for k in range(DEFAULT_MAST_BAYS + 1)]
-    mast_slabs = split_along(gather(MAST_NODES), 1, mast_planes, 1.2 * mast_pitch)
+    mast_slabs = split_along(
+        _gather(nodes, MAST_NODES), 1, mast_planes, 1.2 * mast_pitch
+    )
     lattice_slabs = split_along(
-        gather(MAST_LATTICE_NODES), 1, mast_planes, 1.2 * mast_pitch
+        _gather(nodes, MAST_LATTICE_NODES), 1, mast_planes, 1.2 * mast_pitch
     )
     assert_periodic(
         lattice_slabs[1:-1],
@@ -342,14 +407,25 @@ def build(source: Path = SOURCE) -> KitBuild:
     upper = (0.0, y_top, 0.0)
     parts["slewing"] = KitPart(
         "slewing",
-        shift(mast_slabs[-1] + gather(RIGID_PART_NODES["slewing"]), upper),
+        shift(mast_slabs[-1] + _gather(nodes, RIGID_PART_NODES["slewing"]), upper),
         [(1, 0.0)],
     )
-    parts["head"] = KitPart("head", shift(gather(RIGID_PART_NODES["head"]), upper))
+    parts["head"] = KitPart(
+        "head", shift(_gather(nodes, RIGID_PART_NODES["head"]), upper)
+    )
+
+
+def _add_jib_parts(
+    parts: dict[str, KitPart], nodes: dict[str, list[Triangle]], layout: _Layout
+) -> _JibMarks:
+    x0, jib_pitch, y_top = layout.x0, layout.jib_pitch, layout.y_top
+    upper = (0.0, y_top, 0.0)
     # Jib: a root bay, two alternating bays and the tip bay.
     jib_planes = [x0 + i * jib_pitch for i in range(1, DEFAULT_JIB_BAYS)]
-    jib_slabs = split_along(gather(JIB_NODES), 0, jib_planes, 1.2 * jib_pitch)
-    jib_lattice = split_along(gather(JIB_LATTICE_NODES), 0, jib_planes, 1.2 * jib_pitch)
+    jib_slabs = split_along(_gather(nodes, JIB_NODES), 0, jib_planes, 1.2 * jib_pitch)
+    jib_lattice = split_along(
+        _gather(nodes, JIB_LATTICE_NODES), 0, jib_planes, 1.2 * jib_pitch
+    )
     assert_periodic(
         jib_lattice,
         range(1, DEFAULT_JIB_BAYS - 1),
@@ -380,7 +456,7 @@ def build(source: Path = SOURCE) -> KitBuild:
     def lug_side(names: Sequence[str], inner: bool) -> list[Triangle]:
         return [
             triangle
-            for component in components(gather(names))
+            for component in components(_gather(nodes, names))
             if (centre(component, 0) < mid_jib) == inner
             for triangle in component
         ]
@@ -390,13 +466,23 @@ def build(source: Path = SOURCE) -> KitBuild:
     parts["jib_lug"] = KitPart(
         "jib_lug", shift(lug_side(JIB_LUG_NODES, True), (inner_lug_x, y_top, 0.0))
     )
+    return _JibMarks(tip_start, inner_lug_x, outer_lug_x)
+
+
+def _add_counterjib_parts(
+    parts: dict[str, KitPart], nodes: dict[str, list[Triangle]], layout: _Layout
+) -> float:
+    c0, cjib_pitch, y_top = layout.c0, layout.cjib_pitch, layout.y_top
+    upper = (0.0, y_top, 0.0)
     # Counterjib: a short root, a repeated section and the end with its ballast.
     nodes[COUNTERJIB_PLATE_NODE] = plate_node(nodes[COUNTERJIB_PLATE_NODE])
     mid_sections = DEFAULT_COUNTERJIB_SECTIONS - 1 - COUNTERJIB_ROOT_SECTIONS
     cjib_planes = sorted(c0 - k * cjib_pitch for k in range(mid_sections + 1))
-    cjib_slabs = split_along(gather(COUNTERJIB_NODES), 0, cjib_planes, 1.2 * cjib_pitch)
+    cjib_slabs = split_along(
+        _gather(nodes, COUNTERJIB_NODES), 0, cjib_planes, 1.2 * cjib_pitch
+    )
     post_slabs = split_along(
-        gather(COUNTERJIB_POST_NODES), 0, cjib_planes, 1.2 * cjib_pitch
+        _gather(nodes, COUNTERJIB_POST_NODES), 0, cjib_planes, 1.2 * cjib_pitch
     )
     # Slab ``mid_sections - k`` is section ``k`` counted outward from the mast.
     assert_periodic(
@@ -424,7 +510,19 @@ def build(source: Path = SOURCE) -> KitBuild:
         "cjib_end", shift(cjib_slabs[0], end_origin), [(0, 0.0)]
     )
     for name in ("counterweight", "cjib_lug"):
-        parts[name] = KitPart(name, shift(gather(RIGID_PART_NODES[name]), end_origin))
+        parts[name] = KitPart(
+            name, shift(_gather(nodes, RIGID_PART_NODES[name]), end_origin)
+        )
+    return end_plane
+
+
+def _add_hoist_parts(
+    parts: dict[str, KitPart],
+    nodes: dict[str, list[Triangle]],
+    layout: _Layout,
+    material_names: list[str],
+) -> _Hoist:
+    y_top = layout.y_top
     # Trolley, hook block and the unit rope.
     sheaves = [
         (centre(nodes[name], 0), centre(nodes[name], 1)) for name in SHEAVE_NODES
@@ -441,14 +539,36 @@ def build(source: Path = SOURCE) -> KitBuild:
         for name in HOIST_ROPE_NODES
     ]
     parts["trolley"] = KitPart(
-        "trolley", shift(gather(RIGID_PART_NODES["trolley"]), (trolley_x, y_top, 0.0))
+        "trolley",
+        shift(_gather(nodes, RIGID_PART_NODES["trolley"]), (trolley_x, y_top, 0.0)),
     )
-    hook = gather(RIGID_PART_NODES["hook_block"])
+    hook = _gather(nodes, RIGID_PART_NODES["hook_block"])
     parts["hook_block"] = KitPart(
         "hook_block", shift(hook, (trolley_x, rope_bottom, 0.0))
     )
     rope_material = material_names.index(ROPE_MATERIAL)
     parts["rope"] = KitPart("rope", rope_triangles(rope_material), edges=False)
+    return _Hoist(sheaves, trolley_x, sheave_y, rope_bottom, rope_feet, hook)
+
+
+def _kit_metadata(
+    parts: dict[str, KitPart],
+    nodes: dict[str, list[Triangle]],
+    layout: _Layout,
+    jib: _JibMarks,
+    end_plane: float,
+    hoist: _Hoist,
+) -> dict:
+    y0, mast_pitch, y_top = layout.y0, layout.mast_pitch, layout.y_top
+    x0, jib_pitch = layout.x0, layout.jib_pitch
+    c0, cjib_pitch = layout.c0, layout.cjib_pitch
+    tip_start, inner_lug_x, outer_lug_x = (
+        jib.tip_start,
+        jib.inner_lug_x,
+        jib.outer_lug_x,
+    )
+    sheaves, sheave_y, rope_bottom = hoist.sheaves, hoist.sheave_y, hoist.rope_bottom
+    rope_feet, hook, trolley_x = hoist.rope_feet, hoist.hook, hoist.trolley_x
     inner_tie, outer_tie = nodes[JIB_TIE_NODES[0]], nodes[JIB_TIE_NODES[2]]
     cjib_tie = nodes[COUNTERJIB_TIE_NODES[0]]
     inner_bay = round((inner_lug_x - x0) / jib_pitch - 0.5)
@@ -457,7 +577,7 @@ def build(source: Path = SOURCE) -> KitBuild:
     bottom_dx = round((rope_feet[1] - rope_feet[0]) / 2.0, 4)
     jib_lateral = round(max(abs(c) for c in extent(inner_tie, 2)), 4)
     cjib_lateral = round(max(abs(c) for c in extent(cjib_tie, 2)), 4)
-    kit = {
+    return {
         "frame": "metres, Y-up, jib along +X; origin = mast axis on top of the footing",
         "mast": {
             "base_y": y0,
@@ -544,14 +664,3 @@ def build(source: Path = SOURCE) -> KitBuild:
         "pendant_thickness": PENDANT_THICKNESS,
         "rope_radius": ROPE_RADIUS,
     }
-    return KitBuild(
-        parts=parts,
-        part_order=PART_ORDER,
-        kit=kit,
-        colours=colours,
-        material_names=material_names,
-        source_extras=dict(document.get("asset", {}).get("extras", {})),
-        modified=MODIFIED,
-        measured=measured,
-        glass_material=GLASS_MATERIAL,
-    )

@@ -47,16 +47,40 @@ from ost_visualizer.presentation.texts import (
     AI_TAKEOFF_BRIDGE_MESSAGE_MALFORMED_REQUEST,
     AI_TAKEOFF_BRIDGE_MESSAGE_NO_COMPLETE_REQUEST_WAS_RECEIVED_IN,
     AI_TAKEOFF_BRIDGE_MESSAGE_REQUEST_TOO_LARGE,
-    AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_TOKEN_REJECTED,
+    AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_CREDENTIAL_REJECTED,
     AI_TAKEOFF_BRIDGE_MESSAGE_THE_COMMAND_FAILED,
     AI_TAKEOFF_BRIDGE_MESSAGE_THIS_COMMAND_IS_NOT_AVAILABLE,
     AI_TAKEOFF_BRIDGE_MESSAGE_UNKNOWN_OR_MALFORMED_ARGUMENTS,
 )
 
+_FIXTURE_BLOCKED_CREDENTIAL = "blocked-token"
+_FIXTURE_CAPPED_CREDENTIAL = "capped-token"
+_FIXTURE_CREDENTIAL_X = "token-x"
+_FIXTURE_NOPE = "nope"
+_FIXTURE_TOK = "tok\ud800"
+_FIXTURE_TOK_REJECTED = "tok\ud801"
+_FIXTURE_TOK_ACCENTED = "tok\u00e9\u4e2d"
+
 _WORKER_COUNT = 2
 _MAX_CONNECTIONS = 2
 _EXPECTED_SOCKET_COUNT = 2
 _CAPACITY_WAIT_SECONDS = 10
+
+
+def _secret_detail() -> ValueError:
+    return ValueError("secret detail")
+
+
+def _disk_full() -> ValueError:
+    return ValueError("disk full")
+
+
+def _factory_failed() -> ValueError:
+    return ValueError("factory failed")
+
+
+def _secret_detail_2() -> PermissionError:
+    return PermissionError("secret detail")
 
 
 class FakeReadService:
@@ -581,14 +605,14 @@ class BridgeRefusalTextTests(BridgeTestCase):
 
         cases = {
             "wrong token": (
-                request(token="nope"),
+                request(token=_FIXTURE_NOPE),
                 "unauthorized",
-                AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_TOKEN_REJECTED,
+                AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_CREDENTIAL_REJECTED,
             ),
             "missing token": (
                 json.dumps({"command": "list_sheets"}).encode() + b"\n",
                 "unauthorized",
-                AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_TOKEN_REJECTED,
+                AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_CREDENTIAL_REJECTED,
             ),
             "unknown command": (
                 request(command="apply_it"),
@@ -1221,7 +1245,7 @@ class BridgeRequestEdgeTests(BridgeTestCase):
 
     def test_unexpected_gui_thread_failures_are_logged_and_answered(self):
         def broken(**_kwargs):
-            raise ValueError("secret detail")
+            raise _secret_detail()
 
         self.service.list_sheets = broken
         with self.assertLogs(
@@ -1240,7 +1264,7 @@ class BridgeRequestEdgeTests(BridgeTestCase):
 
     def test_worker_failures_are_logged_and_answered(self):
         def broken(snapshot, bbox_pts=None, cursor=None, limit=None, kinds=None):
-            raise ValueError("secret detail")
+            raise _secret_detail()
 
         self.service.list_segments = broken
         with self.assertLogs(
@@ -1274,7 +1298,7 @@ class BridgeRequestEdgeTests(BridgeTestCase):
 
     def test_a_failing_audit_is_logged_and_the_reply_still_arrives(self):
         def audit(tool, arguments, outcome):
-            raise ValueError("disk full")
+            raise _disk_full()
 
         self.capped_bridge(audit=audit)
         with self.assertLogs(
@@ -1636,21 +1660,21 @@ class BridgeDirectHandlerTests(BridgeTestCase):
             ),
             (
                 "wrong token",
-                request_line(token="nope"),
+                request_line(token=_FIXTURE_NOPE),
                 "unauthorized",
-                AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_TOKEN_REJECTED,
+                AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_CREDENTIAL_REJECTED,
             ),
             (
                 "numeric token",
                 request_line(token=7),
                 "unauthorized",
-                AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_TOKEN_REJECTED,
+                AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_CREDENTIAL_REJECTED,
             ),
             (
                 "no token",
                 json.dumps({"command": "list_levels"}).encode(),
                 "unauthorized",
-                AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_TOKEN_REJECTED,
+                AI_TAKEOFF_BRIDGE_MESSAGE_SESSION_CREDENTIAL_REJECTED,
             ),
             (
                 "unknown command",
@@ -1725,7 +1749,7 @@ class BridgeDirectHandlerTests(BridgeTestCase):
         bridge._handle(
             socket,
             request_line(
-                token="capped-token",
+                token=_FIXTURE_CAPPED_CREDENTIAL,
                 command="get_quantities",
                 arguments={"group_by": "level"},
             ),
@@ -1741,7 +1765,7 @@ class BridgeDirectHandlerTests(BridgeTestCase):
         )
 
         def broken(bid_uid=None):
-            raise ValueError("secret detail")
+            raise _secret_detail()
 
         self.service.list_levels = broken
         socket = RecordingSocket()
@@ -1749,7 +1773,7 @@ class BridgeDirectHandlerTests(BridgeTestCase):
         with self.assertLogs(
             "ost_visualizer.presentation.services.ai_takeoff_bridge", logging.ERROR
         ):
-            bridge._handle(socket, request_line(token="capped-token"))
+            bridge._handle(socket, request_line(token=_FIXTURE_CAPPED_CREDENTIAL))
         (reply,) = socket.replies()
         self.assertEqual(
             (reply["status"], reply["error"]["message"]),
@@ -1775,18 +1799,18 @@ class BridgeDirectHandlerTests(BridgeTestCase):
         ):
             self.assertIs(bridge.start(), False)
         socket = RecordingSocket()
-        bridge._handle(socket, request_line(token="blocked-token"))
+        bridge._handle(socket, request_line(token=_FIXTURE_BLOCKED_CREDENTIAL))
         (reply,) = socket.replies()
         self.assertEqual(reply["status"], "unauthorized")
         self.assertEqual(self.service.calls, [])
 
     def test_a_token_with_a_lone_surrogate_is_compared_like_any_other(self):
-        self.bridge._token = "tok\ud800"
+        self.bridge._token = _FIXTURE_TOK
         accepted = RecordingSocket()
-        self.bridge._handle(accepted, request_line(token="tok\ud800"))
+        self.bridge._handle(accepted, request_line(token=_FIXTURE_TOK))
         self.assertTrue(accepted.replies()[0]["success"])
         rejected = RecordingSocket()
-        self.bridge._handle(rejected, request_line(token="tok\ud801"))
+        self.bridge._handle(rejected, request_line(token=_FIXTURE_TOK_REJECTED))
         self.assertEqual(rejected.replies()[0]["status"], "unauthorized")
         self.assertEqual(self.service.calls, [("list_levels", {"bid_uid": None})])
 
@@ -1801,7 +1825,7 @@ class BridgeDirectHandlerTests(BridgeTestCase):
             ai_takeoff_bridge.hmac, "compare_digest", side_effect=real
         ) as compared:
             socket = RecordingSocket()
-            self.bridge._handle(socket, request_line(token="token-x"))
+            self.bridge._handle(socket, request_line(token=_FIXTURE_CREDENTIAL_X))
         self.assertEqual(socket.replies()[0]["status"], "unauthorized")
         compared.assert_called_once_with(b"token-x", b"token-0")
 
@@ -2204,7 +2228,7 @@ class BridgeStartAbortTests(BridgeTestCase):
 
     def test_a_token_factory_that_fails_leaves_nothing_listening(self):
         def factory():
-            raise ValueError("factory failed")
+            raise _factory_failed()
 
         bridge = self.unstarted(factory, "factory")
         with self.assertRaises(ValueError):
@@ -2217,13 +2241,13 @@ class BridgeStartAbortTests(BridgeTestCase):
             bridge.start()
         self.assert_nothing_listening(bridge)
         socket = RecordingSocket()
-        bridge._handle(socket, request_line(token="tok\ud800"))
+        bridge._handle(socket, request_line(token=_FIXTURE_TOK))
         self.assertEqual(socket.replies()[0]["status"], "unauthorized")
         self.assertEqual(self.service.calls, [])
 
     def test_a_token_factory_with_an_os_error_is_a_failed_start(self):
         def factory():
-            raise PermissionError("secret detail")
+            raise _secret_detail_2()
 
         bridge = self.unstarted(factory, "oserror")
         with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
@@ -2398,7 +2422,7 @@ class BridgeStartAbortTests(BridgeTestCase):
         self,
     ):
         def factory():
-            raise ValueError("factory failed")
+            raise _factory_failed()
 
         self.bridge._token_factory = factory
         with self.assertRaises(ValueError):
@@ -2430,7 +2454,7 @@ class BridgeStartAbortTests(BridgeTestCase):
         self.assertIsNone(bridge._token)
 
     def test_a_token_with_non_ascii_text_is_published_as_utf8(self):
-        token = "tok\u00e9\u4e2d"
+        token = _FIXTURE_TOK_ACCENTED
         bridge = self.unstarted(lambda: token, "utf8")
         self.assertTrue(bridge.start())
         self.assertEqual(self.start_token_path.read_bytes(), token.encode("utf-8"))
@@ -2514,7 +2538,7 @@ class BridgeStartAbortTests(BridgeTestCase):
 
     def test_an_interrupt_during_the_cleanup_replaces_an_earlier_ordinary_error(self):
         def factory():
-            raise ValueError("secret detail")
+            raise _secret_detail()
 
         raised = KeyboardInterrupt()
         bridge = self.unstarted(factory, "ordinary-then-interrupt")
@@ -2859,7 +2883,7 @@ class BridgeRequestShapeTests(BridgeTestCase):
         bridge = self.capped_bridge(
             audit=lambda tool, arguments, outcome: audited.append(outcome)
         )
-        line = request_line(token="capped-token")
+        line = request_line(token=_FIXTURE_CAPPED_CREDENTIAL)
         for interrupt in (KeyboardInterrupt, SystemExit):
             with self.subTest(interrupt=interrupt.__name__, where="parsing"):
                 socket = RecordingSocket()

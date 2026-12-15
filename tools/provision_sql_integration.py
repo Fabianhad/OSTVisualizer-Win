@@ -21,6 +21,7 @@ from ost_visualizer.infrastructure.sql.connection_manager import (
 )
 from ost_visualizer.infrastructure.sql.credential_store import WindowsCredentialStore
 from tools.console import echo
+from tools.errors import sql_integration_backup_root_must_use
 from tools.manage_sql_development import require_owned_sql_instance
 
 _SERVER = "tcp:localhost"
@@ -436,7 +437,7 @@ def _validated_backup_root(value: str) -> str:
         / "SqlIntegrationBackups"
     ).resolve()
     if os.path.normcase(configured) != os.path.normcase(expected):
-        raise ValueError("The SQL integration backup root must use the dedicated path.")
+        raise sql_integration_backup_root_must_use()
     configured.mkdir(parents=True, exist_ok=True)
     return str(configured)
 

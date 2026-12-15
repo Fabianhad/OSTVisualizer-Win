@@ -6,6 +6,12 @@ from ....domain.entities.overlay import (
     InitialOverlayPlacement,
     initial_overlay_placement,
 )
+from ...errors import (
+    overlayrect_must_contain_exactly_four_values,
+    overlayrect_values_must_be_finite,
+    overlayrect_values_must_be_numeric,
+    overlayrect_width_and_height,
+)
 
 _OVERLAY_RECT_VALUE_COUNT = 4
 
@@ -25,15 +31,15 @@ def _validated_overlay_rect(
     values: Sequence[object],
 ) -> tuple[float, float, float, float]:
     if len(values) != _OVERLAY_RECT_VALUE_COUNT:
-        raise ValueError("OverlayRect must contain exactly four values")
+        raise overlayrect_must_contain_exactly_four_values()
     try:
         rect = tuple(float(value) for value in values)
     except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("OverlayRect values must be numeric") from exc
+        raise overlayrect_values_must_be_numeric() from exc
     if not all(math.isfinite(value) for value in rect):
-        raise ValueError("OverlayRect values must be finite")
+        raise overlayrect_values_must_be_finite()
     if rect[2] < 0.0 or rect[3] < 0.0:
-        raise ValueError("OverlayRect width and height cannot be negative")
+        raise overlayrect_width_and_height()
     return rect
 
 

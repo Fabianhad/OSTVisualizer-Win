@@ -1,4 +1,3 @@
-import random
 import unittest
 from dataclasses import FrozenInstanceError, fields, replace
 
@@ -6,6 +5,9 @@ from ost_visualizer.application.dtos.mesh_geometry_dto import (
     MeshGeometry,
     MeshSceneIdentity,
     normalize_scene_page_uids,
+)
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
 
@@ -59,7 +61,7 @@ class NormalizeScenePageUidsTests(unittest.TestCase):
         # seed in practice (a coincidence has probability 1/40!).
         ids = [f"page-{number:02d}" for number in range(40)]
         shuffled = ids[:]
-        random.Random(5).shuffle(shuffled)
+        NonCryptographicRandom(5).shuffle(shuffled)
         self.assertNotEqual(shuffled, ids)
         self.assertEqual(normalize_scene_page_uids(shuffled), tuple(ids))
         self.assertEqual(normalize_scene_page_uids(reversed(ids)), tuple(ids))

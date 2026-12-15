@@ -2,6 +2,7 @@ import importlib
 import os
 import unittest
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import Mock, call, patch
 
 from PySide6 import QtCore, QtWidgets
@@ -9,7 +10,10 @@ from shiboken6 import delete
 
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
+from ost_visualizer.presentation.components.page_settings_bar import (
+    PageSettingsBar,
+    PageSettingsBarAreaCallbacks,
+)
 from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -26,6 +30,10 @@ from tests.presentation.dialogs.master_data_support import (
     MasterPageSettingsBar as _master_data_support_MasterPageSettingsBar,
     _app as _master_data_support__app,
 )
+
+
+def _destroyed_area_picker() -> AssertionError:
+    return AssertionError("destroyed area picker must not be read")
 
 
 class PageAreaContinuationTests(unittest.TestCase):
@@ -64,8 +72,9 @@ class PageAreaContinuationTests(unittest.TestCase):
                         access,
                         make_workspace_state_model(),
                         get_page_fn=pages.get,
-                        load_areas_fn=load,
-                        save_areas_fn=lambda *args, **kwargs: {},
+                        area_callbacks=PageSettingsBarAreaCallbacks(
+                            load_areas_fn=load, save_areas_fn=lambda *args, **kwargs: {}
+                        ),
                     )
                     bar.load_bid_areas(BidRef("db", "bid"))
                     bar.load_page("page", 1, 1, "a")
@@ -559,8 +568,9 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterPageSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=event_bus,
-            load_areas_fn=load_areas,
-            save_areas_fn=save_areas,
+            area_callbacks=PageSettingsBarAreaCallbacks(
+                load_areas_fn=load_areas, save_areas_fn=save_areas
+            ),
             refresh_areas_fn=refresh_areas,
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             get_page_fn=lambda uid, pages={}: pages.setdefault(uid, object()),
@@ -643,8 +653,10 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterPageSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            load_areas_fn=lambda _file_path, _bid_uid: [],
-            save_areas_fn=lambda *args, **kwargs: save_calls.append((args, kwargs)),
+            area_callbacks=PageSettingsBarAreaCallbacks(
+                load_areas_fn=lambda _file_path, _bid_uid: [],
+                save_areas_fn=lambda *args, **kwargs: save_calls.append((args, kwargs)),
+            ),
             refresh_areas_fn=refresh_calls.append,
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             get_page_fn=lambda uid, pages={}: pages.setdefault(uid, object()),
@@ -692,8 +704,9 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterPageSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            load_areas_fn=load_areas,
-            save_areas_fn=lambda *args, **kwargs: None,
+            area_callbacks=PageSettingsBarAreaCallbacks(
+                load_areas_fn=load_areas, save_areas_fn=lambda *args, **kwargs: None
+            ),
             refresh_areas_fn=lambda *_args: None,
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             get_page_fn=lambda uid, pages={}: pages.setdefault(uid, object()),
@@ -729,8 +742,10 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterPageSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            load_areas_fn=lambda _file_path, _bid_uid: [],
-            save_areas_fn=lambda *_args, **_kwargs: {},
+            area_callbacks=PageSettingsBarAreaCallbacks(
+                load_areas_fn=lambda _file_path, _bid_uid: [],
+                save_areas_fn=lambda *_args, **_kwargs: {},
+            ),
             refresh_areas_fn=lambda _file_path: self.fail(
                 "destroyed page settings must not refresh areas"
             ),
@@ -747,10 +762,10 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
                 super().__init__(None)
 
             def get_selected_uid(self):
-                raise AssertionError("destroyed area picker must not be read")
+                raise _destroyed_area_picker()
 
             def has_saved_changes(self):
-                raise AssertionError("destroyed area picker must not be read")
+                raise _destroyed_area_picker()
 
             def cleanup(self):
                 picker_cleanups.append(True)
@@ -828,9 +843,11 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterPageSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            load_areas_fn=lambda _file_path, _bid_uid: [area],
-            save_areas_fn=lambda *args, **kwargs: sync_calls.append((args, kwargs)),
-            save_areas_async_fn=save_async,
+            area_callbacks=PageSettingsBarAreaCallbacks(
+                load_areas_fn=lambda _file_path, _bid_uid: [area],
+                save_areas_fn=lambda *args, **kwargs: sync_calls.append((args, kwargs)),
+                save_areas_async_fn=save_async,
+            ),
             refresh_areas_fn=refresh_calls.append,
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             get_page_fn=lambda uid, pages={}: pages.setdefault(uid, object()),
@@ -904,10 +921,12 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterPageSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            load_areas_fn=lambda _file_path, _bid_uid: [],
-            save_areas_fn=lambda *args, **kwargs: sync_calls.append((args, kwargs)),
-            save_areas_async_fn=lambda *args: async_calls.append(args),
-            uses_async_areas_fn=lambda file_path: file_path == "sql-database",
+            area_callbacks=PageSettingsBarAreaCallbacks(
+                load_areas_fn=lambda _file_path, _bid_uid: [],
+                save_areas_fn=lambda *args, **kwargs: sync_calls.append((args, kwargs)),
+                save_areas_async_fn=lambda *args: async_calls.append(args),
+                uses_async_areas_fn=lambda file_path: file_path == "sql-database",
+            ),
             refresh_areas_fn=lambda *_args: [],
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             get_page_fn=lambda uid, pages={}: pages.setdefault(uid, object()),
@@ -982,10 +1001,12 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterPageSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=event_bus,
-            load_areas_fn=lambda _file_path, _bid_uid: [
-                BidArea("area-1", "bid-1", "", "Area 1", 0)
-            ],
-            save_areas_fn=lambda *args, **kwargs: {"new_0": "area-2"},
+            area_callbacks=PageSettingsBarAreaCallbacks(
+                load_areas_fn=lambda _file_path, _bid_uid: [
+                    BidArea("area-1", "bid-1", "", "Area 1", 0)
+                ],
+                save_areas_fn=lambda *args, **kwargs: {"new_0": "area-2"},
+            ),
             refresh_areas_fn=lambda *_args: None,
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             get_page_fn=lambda uid, pages={}: pages.setdefault(uid, object()),
@@ -1024,3 +1045,171 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
             self.assertEqual(bar.area_combo.get_current_area_uid(), "area-1")
         finally:
             bar.deleteLater()
+
+
+class _AreaPickerStub:
+    captured: ClassVar[dict] = {}
+
+    def __init__(
+        self,
+        icon_provider,
+        workspace_state_model,
+        parent=None,
+        bid_areas=None,
+        save_fn=None,
+        used_uids=None,
+        used_uids_fn=None,
+        on_saved_fn=None,
+        bid_ref=None,
+        *,
+        save_async_fn=None,
+    ):
+        self.captured.update(
+            save_fn=save_fn, save_async_fn=save_async_fn, on_saved_fn=on_saved_fn
+        )
+
+    def get_selected_uid(self):
+        return None
+
+    def cleanup(self):
+        pass
+
+    def deleteLater(self):
+        pass
+
+
+class PageSettingsAreaPickerBranchTests(unittest.TestCase):
+    def setUp(self):
+        _master_data_support__app()
+        _AreaPickerStub.captured = {}
+        self.area_events = []
+        self.event_bus = EventBus()
+        self.event_bus.subscribe(
+            AppEvents.REMOTE_AREAS_CHANGED,
+            lambda **event: self.area_events.append(event),
+        )
+
+    def _bar(self, bid_ref, page_area_uid="", **kwargs):
+        bar = _master_data_support_MasterPageSettingsBar(
+            _master_data_support_FakeIconProvider(),
+            event_bus=self.event_bus,
+            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+            get_page_fn=lambda uid, pages={}: pages.setdefault(uid, object()),
+            **kwargs,
+        )
+        self.addCleanup(bar.deleteLater)
+        bar.load_bid_areas(bid_ref)
+        bar.load_page("page-1", 1.0, 1.0, page_area_uid)
+        bar.set_interactive(True)
+        return bar
+
+    def _browse(self, bar, exec_picker):
+        with (
+            patch(
+                "ost_visualizer.presentation.components.page_settings_bar."
+                "BidAreaPickerDialog",
+                _AreaPickerStub,
+            ),
+            patch(
+                "ost_visualizer.presentation.components.page_settings_bar."
+                "exec_with_ost_blocking",
+                exec_picker,
+            ),
+        ):
+            bar._on_area_browse()
+
+    def test_async_area_save_for_a_replaced_bid_completes_as_failed(self):
+        async_calls = []
+        completions = []
+        returned = []
+        bar = self._bar(
+            BidRef("sql-database", "bid-1"),
+            area_callbacks=PageSettingsBarAreaCallbacks(
+                load_areas_fn=lambda _file_path, _bid_uid: [],
+                save_areas_async_fn=lambda *args: async_calls.append(args) or True,
+            ),
+            refresh_areas_fn=lambda *_args: [],
+        )
+
+        def exec_picker(_picker, _event_bus):
+            self.assertIsNone(_AreaPickerStub.captured["save_fn"])
+            bar.load_bid_areas(BidRef("sql-database", "bid-2"))
+            returned.append(
+                _AreaPickerStub.captured["save_async_fn"](
+                    {"new": []}, lambda *args: completions.append(args)
+                )
+            )
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        self._browse(bar, exec_picker)
+        self.assertEqual(returned, [False])
+        self.assertEqual(completions, [(False, None)])
+        self.assertEqual(async_calls, [])
+
+    def test_async_area_picker_projects_sync_refresh_without_publishing(self):
+        area = BidArea("area-2", "bid-1", "", "Area 2", 1)
+        bar = self._bar(
+            BidRef("sql-database", "bid-1"),
+            area_callbacks=PageSettingsBarAreaCallbacks(
+                load_areas_fn=lambda _file_path, _bid_uid: [],
+                save_areas_fn=lambda *args, **kwargs: {"new_0": "area-2"},
+                save_areas_async_fn=lambda *args: True,
+            ),
+            refresh_areas_fn=lambda *_args: [area],
+        )
+
+        def exec_picker(_picker, _event_bus):
+            _AreaPickerStub.captured["save_fn"](SimpleNamespace(deleted_uids=[]))
+            _AreaPickerStub.captured["on_saved_fn"]()
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        self._browse(bar, exec_picker)
+        self.assertEqual(self.area_events, [])
+
+    def test_sync_area_picker_publishes_refreshed_areas_once(self):
+        area = BidArea("area-2", "bid-1", "", "Area 2", 1)
+        bar = self._bar(
+            BidRef("db.mdb", "bid-1"),
+            area_callbacks=PageSettingsBarAreaCallbacks(
+                load_areas_fn=lambda _file_path, _bid_uid: [],
+                save_areas_fn=lambda *args, **kwargs: {"new_0": "area-2"},
+            ),
+            refresh_areas_fn=lambda *_args: [area],
+        )
+
+        def exec_picker(_picker, _event_bus):
+            _AreaPickerStub.captured["save_fn"](SimpleNamespace(deleted_uids=[]))
+            _AreaPickerStub.captured["on_saved_fn"]()
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        self._browse(bar, exec_picker)
+        self.assertEqual(len(self.area_events), 1)
+        self.assertEqual(self.area_events[0]["database_id"], "db.mdb")
+        self.assertEqual(self.area_events[0]["bid_uid"], "bid-1")
+        self.assertTrue(self.area_events[0]["local_completion"])
+        self.assertTrue(self.area_events[0]["page_controls_projected"])
+
+    def test_rejected_picker_clears_page_area_removed_by_the_save(self):
+        area = BidArea("area-1", "bid-1", "", "Area 1", 1)
+        bar = self._bar(
+            BidRef("db.mdb", "bid-1"),
+            area_callbacks=PageSettingsBarAreaCallbacks(
+                load_areas_fn=lambda _file_path, _bid_uid: [area],
+                save_areas_fn=lambda *args, **kwargs: {},
+            ),
+            refresh_areas_fn=lambda *_args: [],
+        )
+        bar.load_bid_areas(BidRef("db.mdb", "bid-1"), areas=[area])
+        bar.load_page("page-1", 1.0, 1.0, "area-1")
+        area_changes = []
+        bar.area_change_requested.connect(lambda *args: area_changes.append(args))
+
+        def exec_picker(_picker, _event_bus):
+            _AreaPickerStub.captured["save_fn"](
+                SimpleNamespace(deleted_uids=["area-1"])
+            )
+            _AreaPickerStub.captured["on_saved_fn"]()
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        self._browse(bar, exec_picker)
+        self.assertEqual(area_changes, [("db.mdb", "page-1", "")])

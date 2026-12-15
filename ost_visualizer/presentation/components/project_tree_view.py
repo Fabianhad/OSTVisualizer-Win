@@ -2189,18 +2189,22 @@ class ProjectView(QtWidgets.QWidget):
                 return None
             return file_path, uid
         if kind == "bid" and file_path:
-            parent = item.parent()
-            if parent is None:
+            return self._bid_paste_target(item, file_path)
+        return None
+
+    def _bid_paste_target(
+        self, item: QtWidgets.QTreeWidgetItem, file_path: str
+    ) -> tuple[str, str | None] | None:
+        parent = item.parent()
+        if parent is None:
+            return None
+        parent_kind, parent_uid, _ = self._get_item_info(parent)
+        if parent_kind == "project":
+            if parent_uid == _DELETED_PROJECT_UID:
                 return None
-            parent_kind, parent_uid, _ = self._get_item_info(parent)
-            if parent_kind == "project":
-                if parent_uid == _DELETED_PROJECT_UID:
-                    return None
-                return file_path, parent_uid
-            if parent_kind == "file_root":
-                return file_path, None
-            if parent_kind == "status_group":
-                return file_path, None
+            return file_path, parent_uid
+        if parent_kind in {"file_root", "status_group"}:
+            return file_path, None
         return None
 
     def _on_node_expanded(self, item: QtWidgets.QTreeWidgetItem):

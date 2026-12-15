@@ -3,7 +3,6 @@ import importlib
 import inspect
 import logging
 import os
-import random
 import traceback
 import unittest
 import uuid
@@ -123,6 +122,7 @@ from ost_visualizer.presentation.coordinators.toolbar_state_coordinator import (
 )
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
+    UIEventCoordinatorServices,
     _MeshScenePublication,
     _SuspendedLayerTool,
     _TakeoffPageChoice,
@@ -136,6 +136,7 @@ from ost_visualizer.presentation.dialogs.adjust_images_dialog import (
 )
 from ost_visualizer.presentation.dialogs.areas_dialog import (
     BidAreasDialog,
+    BidAreasSaveCallbacks,
 )
 from ost_visualizer.presentation.dialogs.condition_types_dialog import (
     ConditionTypesDialog,
@@ -302,10 +303,16 @@ from ost_visualizer.application.services.project_write_service import (
 from ost_visualizer.application.services.visualization_service import (
     VisualizationService,
 )
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.domain.entities.named_view import build_named_view_from_annotation
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
 from ost_visualizer.presentation.handlers import condition_action_handler
-from ost_visualizer.presentation.handlers.cover_sheet_handler import CoverSheetHandler
+from ost_visualizer.presentation.handlers.cover_sheet_handler import (
+    CoverSheetHandler,
+    CoverSheetHandlerServices,
+)
 from tests.application.services.write_permission_support import (
     _DatabaseCapability,
     _EventBus,
@@ -332,6 +339,86 @@ from tests.presentation.managers.permission_support import _License, _UiState
 
 DEFAULT_CHAOS_SEEDS = (101, 202, 303, 404, 505)
 DEFAULT_CHAOS_STEPS = 35
+
+
+def _fixture_placement_must_start() -> AssertionError:
+    return AssertionError("fixture placement must start")
+
+
+def _current_native_scene_was_not_accepted() -> AssertionError:
+    return AssertionError("a current native scene was not accepted")
+
+
+def _dirty_mesh_pages_are_unknown(unknown_dirty_pages) -> AssertionError:
+    return AssertionError(f"dirty mesh pages are unknown: {unknown_dirty_pages}")
+
+
+def _selected_mesh_pages_are_unknown(unknown_selected_pages) -> AssertionError:
+    return AssertionError(f"selected mesh pages are unknown: {unknown_selected_pages}")
+
+
+def _viewer_refreshed_invalid_plan_pages(invalid_plan_pages) -> AssertionError:
+    return AssertionError(f"viewer refreshed invalid plan pages: {invalid_plan_pages}")
+
+
+def _dirty_mesh_page_set_remained_after() -> AssertionError:
+    return AssertionError("dirty mesh page set remained after mesh state was clean")
+
+
+def _sql_mutation_queue_is_full() -> RuntimeError:
+    return RuntimeError("The SQL mutation queue is full.")
+
+
+def _not_completed_by_the_dialog_callback() -> AssertionError:
+    return AssertionError("not completed by the dialog callback itself")
+
+
+def _failed(name) -> RuntimeError:
+    return RuntimeError(f"{name} failed")
+
+
+def _catalog_down() -> DatabaseCatalogError:
+    return DatabaseCatalogError("catalog down")
+
+
+def _bus_closed() -> RuntimeError:
+    return RuntimeError("bus closed")
+
+
+def _placement_stayed_active_after_switching() -> AssertionError:
+    return AssertionError("placement stayed active after switching to 3D")
+
+
+def _place_condition_stayed_set_after_switching() -> AssertionError:
+    return AssertionError("place condition stayed set after switching to 3D")
+
+
+def _mesh_refresh_requested_unknown_pages(pages) -> AssertionError:
+    return AssertionError(f"mesh refresh requested unknown pages: {pages}")
+
+
+def _destroyed_conflict_dialog() -> AssertionError:
+    return AssertionError("destroyed conflict dialog must not be read")
+
+
+def _snapshot_failed() -> RuntimeError:
+    return RuntimeError("snapshot failed")
+
+
+def _sql_bid_read_failed() -> DatabaseCatalogError:
+    return DatabaseCatalogError("SQL bid read failed")
+
+
+def _sql_page_deletion_must_not_run() -> AssertionError:
+    return AssertionError("SQL page deletion must not run synchronously")
+
+
+def _still_failing() -> RuntimeError:
+    return RuntimeError("still failing")
+
+
+def _transient_unsubscribe() -> RuntimeError:
+    return RuntimeError("transient unsubscribe")
 
 
 def _chaos_app():
@@ -377,7 +464,7 @@ class UIEventCoordinatorChaosHarness:
     def __init__(self, seed: int, test_case: unittest.TestCase):
         self.seed = seed
         self.test_case = test_case
-        self.rng = random.Random(seed)
+        self.rng = NonCryptographicRandom(seed)
         self.history: list[ChaosActionResult] = []
         self.coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         self.active_bid_ref = BidRef("chaos.mdb", "bid-1")
@@ -510,7 +597,7 @@ class UIEventCoordinatorChaosHarness:
         )
         cached = self.coordinator._last_mesh_scene
         if cached is None or cached.scene_identity != identity:
-            raise AssertionError("a current native scene was not accepted")
+            raise _current_native_scene_was_not_accepted()
         return ChaosActionResult("native_scene_updated")
 
     def action_toggle_detached_mesh(self) -> ChaosActionResult:
@@ -526,40 +613,32 @@ class UIEventCoordinatorChaosHarness:
         dirty_pages = set(self.coordinator._dirty_mesh_page_uids)
         unknown_dirty_pages = dirty_pages - self.known_pages
         if unknown_dirty_pages:
-            raise AssertionError(
-                f"dirty mesh pages are unknown: {sorted(unknown_dirty_pages)}"
-            )
+            raise _dirty_mesh_pages_are_unknown(sorted(unknown_dirty_pages))
         selected_pages = set(self.coordinator.project_data.selected_page_uids)
         unknown_selected_pages = selected_pages - self.known_pages
         if unknown_selected_pages:
-            raise AssertionError(
-                f"selected mesh pages are unknown: {sorted(unknown_selected_pages)}"
-            )
+            raise _selected_mesh_pages_are_unknown(sorted(unknown_selected_pages))
         invalid_plan_pages = [
             page_uid
             for page_uid in self.coordinator._viewer.plan_pages
             if page_uid not in self.known_pages and page_uid != "active"
         ]
         if invalid_plan_pages:
-            raise AssertionError(
-                f"viewer refreshed invalid plan pages: {invalid_plan_pages}"
-            )
+            raise _viewer_refreshed_invalid_plan_pages(invalid_plan_pages)
         if self.coordinator._view_stack.currentIndex() == 0:
             if self.coordinator._placement.is_active:
-                raise AssertionError("placement stayed active after switching to 3D")
+                raise _placement_stayed_active_after_switching()
             if self.coordinator.ui_state_manager.place_condition_uid is not None:
-                raise AssertionError("place condition stayed set after switching to 3D")
+                raise _place_condition_stayed_set_after_switching()
         for pages in self.coordinator.visualization_service.mesh_pages:
             unknown_pages = set(pages) - self.known_pages
             if unknown_pages:
-                raise AssertionError(f"mesh refresh requested unknown pages: {pages}")
+                raise _mesh_refresh_requested_unknown_pages(pages)
         if (
             not self.coordinator._mesh_scene_dirty
             and self.coordinator._dirty_mesh_page_uids
         ):
-            raise AssertionError(
-                "dirty mesh page set remained after mesh state was clean"
-            )
+            raise _dirty_mesh_page_set_remained_after()
 
     def _failure_message(self, index: int, action_name: str, exc: BaseException) -> str:
         return (
@@ -665,7 +744,7 @@ def _enter_real_placement(ui_state, conditions, active_uid, condition_uids):
     plan_view = _PlacementPlanViewDouble()
     placement._plan_view = plan_view
     if not placement.enter(active_uid, condition_uids):
-        raise AssertionError("fixture placement must start")
+        raise _fixture_placement_must_start()
     return placement, plan_view
 
 
@@ -1599,7 +1678,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
                 super().__init__(parent)
 
             def selected_action(self):
-                raise AssertionError("destroyed conflict dialog must not be read")
+                raise _destroyed_conflict_dialog()
 
             def set_interactive(self, _enabled):
                 pass
@@ -1876,6 +1955,26 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         self.assertEqual(coordinator._viewer.remote_requests, [])
         self.assertEqual(completed, [True])
 
+    @staticmethod
+    def _layer_tool_coordinator(plan_view, ui_state, placement, access, project_data):
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator._is_cleaning_up = False
+        coordinator.plan_view = plan_view
+        coordinator.ui_state_manager = ui_state
+        coordinator.ui_access_manager = access
+        coordinator.project_data = project_data
+        coordinator._placement = placement
+        coordinator._suspended_layer_tool = None
+        coordinator._toolbar = SimpleNamespace(set_select_checked=lambda: None)
+        coordinator._sidebar = SimpleNamespace(bid_layers_sidebar=None)
+        coordinator.conditions_sidebar = None
+        coordinator.condition_summary_tab = None
+        coordinator.event_bus = SimpleNamespace(publish=lambda *_args, **_kwargs: None)
+        coordinator._request_or_defer_mesh_refresh = lambda _pages: None
+        coordinator._update_export_menu_state = lambda: None
+        coordinator._is_takeoff_2d_view_active = lambda: True
+        return coordinator
+
     def test_secondary_layer_hide_suspends_and_restores_multi_condition_tool(self):
         bid_ref = BidRef("active.mdb", "bid-1")
         bid_owner = object()
@@ -1956,33 +2055,24 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
 
         plan_view = PlanView()
         placement = Placement(plan_view)
-        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
-        coordinator._is_cleaning_up = False
-        coordinator.plan_view = plan_view
-        coordinator.ui_state_manager = ui_state
         access = SimpleNamespace(place_allowed=True)
         access.is_allowed = lambda feature: bool(
             access.place_allowed and feature == Feature.PLACE_PLAN_ITEMS
         )
-        coordinator.ui_access_manager = access
-        coordinator.project_data = SimpleNamespace(
-            get_bid=lambda ref: bid_owner if ref == bid_ref else None,
-            get_bid_conditions=lambda: conditions,
-            get_bid_layer_snapshot=lambda: list(layers.values()),
-            is_image_layer_uid=lambda _uid: False,
-            update_layer_visibility=update_layer_visibility,
-            get_selected_page_uids=lambda: ["page-1"],
+        coordinator = self._layer_tool_coordinator(
+            plan_view,
+            ui_state,
+            placement,
+            access,
+            SimpleNamespace(
+                get_bid=lambda ref: bid_owner if ref == bid_ref else None,
+                get_bid_conditions=lambda: conditions,
+                get_bid_layer_snapshot=lambda: list(layers.values()),
+                is_image_layer_uid=lambda _uid: False,
+                update_layer_visibility=update_layer_visibility,
+                get_selected_page_uids=lambda: ["page-1"],
+            ),
         )
-        coordinator._placement = placement
-        coordinator._suspended_layer_tool = None
-        coordinator._toolbar = SimpleNamespace(set_select_checked=lambda: None)
-        coordinator._sidebar = SimpleNamespace(bid_layers_sidebar=None)
-        coordinator.conditions_sidebar = None
-        coordinator.condition_summary_tab = None
-        coordinator.event_bus = SimpleNamespace(publish=lambda *_args, **_kwargs: None)
-        coordinator._request_or_defer_mesh_refresh = lambda _pages: None
-        coordinator._update_export_menu_state = lambda: None
-        coordinator._is_takeoff_2d_view_active = lambda: True
         self.assertTrue(
             coordinator._project_layer_visibility_if_current(
                 bid_ref, bid_owner, "layer-2", False
@@ -2119,7 +2209,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
                     barrier,
                     completion,
                 )
-                raise RuntimeError("snapshot failed")
+                raise _snapshot_failed()
 
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator.ui_state_manager = SelectedUiState()
@@ -3728,6 +3818,28 @@ class UIEventCoordinatorOnConditionsChangedTests(
         self.assertFalse(toolbar.place_enabled)
         self.assertEqual(toolbar.refresh_count, 1)
 
+    @staticmethod
+    def _authoritative_placement_coordinator(
+        ui_state, project_data, plan_view, placement
+    ):
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator.main_window = FakeMainWindow()
+        coordinator.ui_state_manager = ui_state
+        coordinator.project_data = project_data
+        coordinator.plan_view = plan_view
+        coordinator._plan_view_handler = None
+        coordinator._placement = placement
+        coordinator._toolbar = FakeToolbar()
+        coordinator._undo_service = None
+        coordinator._sidebar = SimpleNamespace(
+            refresh_conditions_from_memory=lambda: None
+        )
+        coordinator._restore_sidebar_highlight = lambda _uids, reveal=False: None
+        coordinator._update_plan_view_for_active = lambda **_kwargs: None
+        coordinator._request_or_defer_mesh_refresh = lambda _pages: None
+        coordinator._update_export_menu_state = lambda: None
+        return coordinator
+
     def test_authoritative_condition_updates_preserve_active_takeoff_tool(self):
         bid_ref = BidRef("active.mdb", "bid-1")
 
@@ -3820,22 +3932,9 @@ class UIEventCoordinatorOnConditionsChangedTests(
             layer_visible=True,
             condition_type=Condition.TYPE_AREA,
         )
-        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
-        coordinator.main_window = FakeMainWindow()
-        coordinator.ui_state_manager = ui_state
-        coordinator.project_data = project_data
-        coordinator.plan_view = plan_view
-        coordinator._plan_view_handler = None
-        coordinator._placement = placement
-        coordinator._toolbar = FakeToolbar()
-        coordinator._undo_service = None
-        coordinator._sidebar = SimpleNamespace(
-            refresh_conditions_from_memory=lambda: None
+        coordinator = self._authoritative_placement_coordinator(
+            ui_state, project_data, plan_view, placement
         )
-        coordinator._restore_sidebar_highlight = lambda _uids, reveal=False: None
-        coordinator._update_plan_view_for_active = lambda **_kwargs: None
-        coordinator._request_or_defer_mesh_refresh = lambda _pages: None
-        coordinator._update_export_menu_state = lambda: None
         coordinator._on_conditions_changed(
             database_id=bid_ref.file_path,
             bid_uid=bid_ref.bid_uid,
@@ -9030,7 +9129,7 @@ class UIEventCoordinatorHandleBidSelectionTests(
         class FailingSqlProjectOperations(ImmediateNavigationOperations):
             @staticmethod
             def load_bid(_bid_ref):
-                raise DatabaseCatalogError("SQL bid read failed")
+                raise _sql_bid_read_failed()
 
         coordinator.project_operations = FailingSqlProjectOperations()
 
@@ -9328,7 +9427,7 @@ class UIEventCoordinatorDeleteCurrentPageTests(
                 return 9
 
             def delete_pages_result(self, *_args):
-                raise AssertionError("SQL page deletion must not run synchronously")
+                raise _sql_page_deletion_must_not_run()
 
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator.ui_state_manager = UiState()
@@ -13089,12 +13188,12 @@ class DialogLifecycleTests(unittest.TestCase):
                 calls.append(f"unsubscribe:{event_type.__name__}")
                 self.attempts += 1
                 if self.attempts == 1:
-                    raise RuntimeError("transient unsubscribe")
+                    raise _transient_unsubscribe()
 
         def failing(name):
             def cleanup():
                 calls.append(name)
-                raise RuntimeError(f"{name} failed")
+                raise _failed(name)
 
             return cleanup
 
@@ -14142,7 +14241,7 @@ class UIEventCoordinatorLockedBidLayerAreaTests(unittest.TestCase):
             record.saves.append((args[:-1], sorted(kwargs)))
             if locked:
                 raise ActiveBidLockedError
-            raise RuntimeError("The SQL mutation queue is full.")
+            raise _sql_mutation_queue_is_full()
 
         coordinator.ui_access_manager = SimpleNamespace(is_allowed=lambda _f: True)
         coordinator.main_window = "window"
@@ -14227,11 +14326,13 @@ class UIEventCoordinatorLockedBidLayerAreaTests(unittest.TestCase):
         dialog = _locked_bid_MasterBidAreasDialog(
             _locked_bid_FakeIconProvider(),
             bid_areas=[],
-            save_async_fn=lambda changes, completed: session.submit_mutation(
-                lambda lease, lease_completed: coordinator._save_bid_areas_async(
-                    bid_ref, changes, lease_completed, edit_lease_handle=lease
-                ),
-                completed,
+            save_callbacks=BidAreasSaveCallbacks(
+                save_async_fn=lambda changes, completed: session.submit_mutation(
+                    lambda lease, lease_completed: coordinator._save_bid_areas_async(
+                        bid_ref, changes, lease_completed, edit_lease_handle=lease
+                    ),
+                    completed,
+                )
             ),
         )
         session.bind_dialog(dialog)
@@ -15469,11 +15570,18 @@ class UIEventCoordinatorBidLockedRejectionDialogTests(unittest.TestCase):
         dialog = _locked_bid_MasterBidAreasDialog(
             _locked_bid_FakeIconProvider(),
             bid_areas=[],
-            save_async_fn=lambda changes, completed: session.submit_mutation(
-                lambda lease_handle, lease_completed: coordinator._save_bid_areas_async(
-                    bid_ref, changes, lease_completed, edit_lease_handle=lease_handle
-                ),
-                completed,
+            save_callbacks=BidAreasSaveCallbacks(
+                save_async_fn=lambda changes, completed: session.submit_mutation(
+                    lambda lease_handle, lease_completed: (
+                        coordinator._save_bid_areas_async(
+                            bid_ref,
+                            changes,
+                            lease_completed,
+                            edit_lease_handle=lease_handle,
+                        )
+                    ),
+                    completed,
+                )
             ),
         )
         session.bind_dialog(dialog)
@@ -15601,15 +15709,17 @@ class UIEventCoordinatorCoverSheetStatusFlipTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window="window",
             icon_provider=object(),
-            project_data_service=project_data,
-            project_read_service=object(),
-            project_write_service=WriteService(),
-            infrastructure_provider=object(),
-            event_bus=object(),
-            ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: bid_ref),
-            ui_access_manager=access,
-            deferred_persistence_manager=object(),
-            workspace_state_model=object(),
+            services=CoverSheetHandlerServices(
+                project_data_service=project_data,
+                project_read_service=object(),
+                project_write_service=WriteService(),
+                infrastructure_provider=object(),
+                event_bus=object(),
+                ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: bid_ref),
+                ui_access_manager=access,
+                deferred_persistence_manager=object(),
+                workspace_state_model=object(),
+            ),
         )
         handler.set_ui_event_coordinator(coordinator)
         completed = []
@@ -15709,7 +15819,26 @@ class Sp3a5aConstructionTests(unittest.TestCase):
             "plan_update_callback_bridge": SimpleNamespace(name="bridge"),
             "workspace_state_model": SimpleNamespace(name="workspace"),
         }
-        return UIEventCoordinator(**services), services
+        direct_parameters = {
+            "main_window",
+            "ui_state_manager",
+            "ui_access_manager",
+            "event_bus",
+        }
+        coordinator = UIEventCoordinator(
+            main_window=services["main_window"],
+            ui_state_manager=services["ui_state_manager"],
+            ui_access_manager=services["ui_access_manager"],
+            event_bus=services["event_bus"],
+            services=UIEventCoordinatorServices(
+                **{
+                    name: value
+                    for name, value in services.items()
+                    if name not in direct_parameters
+                }
+            ),
+        )
+        return coordinator, services
 
     def test_constructor_stores_each_collaborator_under_its_attribute(self):
         coordinator, s = self._build()
@@ -18324,46 +18453,48 @@ class Sp3a5bAuthoritativePageSelectionTests(unittest.TestCase):
         )
 
 
+@dataclass(frozen=True)
+class _Sp3a5bBuildOptions:
+    bid_ref: object = _SP3A5B_BID
+    workspace_bid: object = None
+    sql: object = False
+    selected: object = ()
+    active: object = None
+    pending_pages: object = None
+    pending_area: object = ""
+    pending_condition: object = None
+    pending_conditions: object = ()
+    resolved: object = (["p1"], "p1")
+    restore_result: object = False
+    conditions: object = None
+    placeable: object = True
+    view_2d: object = True
+
+
 class Sp3a5bActivateTakeoffWorkspaceTests(unittest.TestCase):
-    def _build(
-        self,
-        *,
-        bid_ref=_SP3A5B_BID,
-        workspace_bid=None,
-        sql=False,
-        selected=(),
-        active=None,
-        pending_pages=None,
-        pending_area="",
-        pending_condition=None,
-        pending_conditions=(),
-        resolved=(["p1"], "p1"),
-        restore_result=False,
-        conditions=None,
-        placeable=True,
-        view_2d=True,
-    ):
+    def _build(self, **overrides):
+        options = _Sp3a5bBuildOptions(**overrides)
         log = []
         coordinator = _sp3a5b_bare()
         coordinator.ui_state_manager = _Sp3a5bUiState(
-            bid_ref=bid_ref,
-            selected_page_uids=selected,
-            active_page_uid=active,
+            bid_ref=options.bid_ref,
+            selected_page_uids=options.selected,
+            active_page_uid=options.active,
             highlighted={"c-h"},
         )
-        coordinator.project_data = _Sp3a5bProjectData(conditions=conditions)
+        coordinator.project_data = _Sp3a5bProjectData(conditions=options.conditions)
         coordinator.takeoff_sidebar = _Sp3a5bRecorder(
             "takeoff_sidebar",
             log,
             {"restore_selection", "reset_expansion_memory"},
-            {"restore_selection": restore_result},
+            {"restore_selection": options.restore_result},
         )
         coordinator._page_settings_bar = _Sp3a5bRecorder("bar", log, {"load_bid_areas"})
         coordinator._project_write_service = _Sp3a5bRecorder(
             "write",
             log,
             {"uses_sql_collaboration_mutations"},
-            {"uses_sql_collaboration_mutations": sql},
+            {"uses_sql_collaboration_mutations": options.sql},
         )
         coordinator._sidebar = _Sp3a5bRecorder(
             "sidebar",
@@ -18382,12 +18513,14 @@ class Sp3a5bActivateTakeoffWorkspaceTests(unittest.TestCase):
             "main_window", log, {"notify_takeoff_workspace_activated"}
         )
         coordinator._bid_data_cache = "cache"
-        coordinator._takeoff_workspace_bid_ref = workspace_bid
-        coordinator._pending_takeoff_page_uids = pending_pages
+        coordinator._takeoff_workspace_bid_ref = options.workspace_bid
+        coordinator._pending_takeoff_page_uids = options.pending_pages
         coordinator._pending_takeoff_active_page_uid = "stale-active"
-        coordinator._pending_takeoff_selected_area_uid = pending_area
-        coordinator._pending_takeoff_place_condition_uid = pending_condition
-        coordinator._pending_takeoff_place_condition_uids = list(pending_conditions)
+        coordinator._pending_takeoff_selected_area_uid = options.pending_area
+        coordinator._pending_takeoff_place_condition_uid = options.pending_condition
+        coordinator._pending_takeoff_place_condition_uids = list(
+            options.pending_conditions
+        )
         coordinator._load_takeoff_sidebar = lambda ref: log.append(
             ("load_takeoff_sidebar", ref)
         )
@@ -18399,16 +18532,16 @@ class Sp3a5bActivateTakeoffWorkspaceTests(unittest.TestCase):
             ("restore_highlight", set(uids), reveal)
         )
         coordinator._resolve_takeoff_page_choice = lambda: (
-            log.append(("resolve",)) or _TakeoffPageChoice(*resolved)
+            log.append(("resolve",)) or _TakeoffPageChoice(*options.resolved)
         )
         coordinator.handle_active_page_changed = lambda uid: log.append(
             ("handle_active", uid)
         )
         coordinator._sync_page_info_status = lambda: log.append(("sync_page_info",))
         coordinator._is_condition_placeable = lambda uid: (
-            log.append(("placeable?", uid)) or placeable
+            log.append(("placeable?", uid)) or options.placeable
         )
-        coordinator._is_takeoff_2d_view_active = lambda: view_2d
+        coordinator._is_takeoff_2d_view_active = lambda: options.view_2d
         coordinator._reset_to_select_mode = lambda: log.append(("reset_select",))
         coordinator._sync_embedded_renderer_exposure = lambda: log.append(("expose",))
         return coordinator, log
@@ -20790,7 +20923,7 @@ class Sp3a5cOpenAreasDialogTests(_Sp3a5cOpenerHarness):
         self.assertEqual(dialog.args, ("icons",))
         self.assertIs(dialog.kwargs["bid_areas"], run.areas_read)
         self.assertEqual(dialog.kwargs["parent"], run.coordinator.main_window)
-        self.assertIsNone(dialog.kwargs["save_async_fn"])
+        self.assertIsNone(dialog.kwargs["save_callbacks"].save_async_fn)
         self.assertIs(dialog.kwargs["has_license"], True)
         self.assertEqual(dialog.kwargs["bid_ref"], bid_ref)
         self.assertEqual(dialog.kwargs["workspace_state_model"], "workspace")
@@ -20857,7 +20990,9 @@ class Sp3a5cOpenAreasDialogTests(_Sp3a5cOpenerHarness):
         run.coordinator._save_bid_areas_from_dialog = lambda *args: (
             saves.append(args) or "dialog-result"
         )
-        self.assertEqual(dialog.kwargs["save_fn"]({"changes": 1}), "dialog-result")
+        self.assertEqual(
+            dialog.kwargs["save_callbacks"].save_fn({"changes": 1}), "dialog-result"
+        )
         self.assertEqual(saves, [(bid_ref, {"changes": 1})])
         asyncs = []
         run.coordinator._save_bid_areas_async = lambda *args, **kwargs: (
@@ -20865,10 +21000,11 @@ class Sp3a5cOpenAreasDialogTests(_Sp3a5cOpenerHarness):
         )
 
         def completed(*_args):
-            raise AssertionError("not completed by the dialog callback itself")
+            raise _not_completed_by_the_dialog_callback()
 
         self.assertEqual(
-            dialog.kwargs["save_async_fn"]({"changes": 2}, completed), "submitted"
+            dialog.kwargs["save_callbacks"].save_async_fn({"changes": 2}, completed),
+            "submitted",
         )
         ((factory, passed_completed),) = lease.submitted
         self.assertIs(passed_completed, completed)
@@ -21087,19 +21223,23 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
         self.assertIs(kwargs["employees"], run.employees_read)
         self.assertIs(kwargs["pay_classes"], run.pay_classes_read)
         self.assertEqual(kwargs["parent"], coordinator.main_window)
-        self.assertEqual(kwargs["event_bus"], "bus")
-        self.assertEqual(kwargs["database_id"], "db.mdb")
+        self.assertEqual(kwargs["sources"].event_bus, "bus")
+        self.assertEqual(kwargs["sources"].database_id, "db.mdb")
         self.assertIs(kwargs["menu_mode"], True)
         self.assertEqual(kwargs["workspace_state_model"], "workspace")
-        self.assertIsNone(kwargs["save_async_fn"])
-        self.assertIsNone(kwargs["pay_classes_save_async_fn"])
-        self.assertEqual(kwargs["used_uids_fn"](), ("read-uids", "db.mdb", "employees"))
+        self.assertIsNone(kwargs["sources"].save_async_fn)
+        self.assertIsNone(kwargs["sources"].pay_classes_save_async_fn)
         self.assertEqual(
-            kwargs["pay_class_usage_fn"](), ("read-uids", "db.mdb", "pay_classes")
+            kwargs["sources"].used_uids_fn(), ("read-uids", "db.mdb", "employees")
+        )
+        self.assertEqual(
+            kwargs["sources"].pay_class_usage_fn(),
+            ("read-uids", "db.mdb", "pay_classes"),
         )
         run.reads.clear()
         self.assertEqual(
-            kwargs["reload_employees_fn"](), (run.employees_read, run.pay_classes_read)
+            kwargs["sources"].reload_employees_fn(),
+            (run.employees_read, run.pay_classes_read),
         )
         self.assertEqual(run.reads, [("read", "employees", "db.mdb")])
         args, exec_kwargs = self._exec_parts(run)
@@ -21138,14 +21278,15 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
         self.assertIs(kwargs["employees"], run.employees_project)
         self.assertIs(kwargs["pay_classes"], run.pay_classes_project)
         self.assertEqual(
-            kwargs["used_uids_fn"](), ("project-uids", "db.mdb", "employees")
+            kwargs["sources"].used_uids_fn(), ("project-uids", "db.mdb", "employees")
         )
         self.assertEqual(
-            kwargs["pay_class_usage_fn"](), ("project-uids", "db.mdb", "pay_classes")
+            kwargs["sources"].pay_class_usage_fn(),
+            ("project-uids", "db.mdb", "pay_classes"),
         )
         run.reads.clear()
         self.assertEqual(
-            kwargs["reload_employees_fn"](),
+            kwargs["sources"].reload_employees_fn(),
             (run.employees_project, run.pay_classes_project),
         )
         self.assertEqual(
@@ -21182,9 +21323,9 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
         coordinator._save_master_pay_classes = lambda *args: (
             sync_calls.append(("pay_classes", *args)) or "pay-classes-result"
         )
-        self.assertEqual(dialog.kwargs["save_fn"]({"e": 1}), "employees-result")
+        self.assertEqual(dialog.kwargs["sources"].save_fn({"e": 1}), "employees-result")
         self.assertEqual(
-            dialog.kwargs["pay_classes_save_fn"]({"p": 1}), "pay-classes-result"
+            dialog.kwargs["sources"].pay_classes_save_fn({"p": 1}), "pay-classes-result"
         )
         self.assertEqual(
             sync_calls,
@@ -21209,7 +21350,10 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
                 lease.submitted.clear()
                 async_calls.clear()
                 completed = object()
-                self.assertEqual(dialog.kwargs[key]({"c": 1}, completed), "submitted")
+                self.assertEqual(
+                    getattr(dialog.kwargs["sources"], key)({"c": 1}, completed),
+                    "submitted",
+                )
                 ((factory, passed_completed),) = lease.submitted
                 self.assertIs(passed_completed, completed)
                 self.assertEqual(factory(handle, lease_completed), "async-result")
@@ -21297,7 +21441,8 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
         self.assertEqual(kwargs["workspace_state_model"], "workspace")
         self.assertEqual(kwargs["parent"], run.coordinator.main_window)
         self.assertEqual(
-            kwargs["used_uids_fn"](), ("project-uids", "db.mdb", "job_statuses")
+            kwargs["callbacks"].used_uids_fn(),
+            ("project-uids", "db.mdb", "job_statuses"),
         )
 
     def test_access_job_status_dialog_has_no_lease_and_reads_usage_from_read_service(
@@ -21306,9 +21451,10 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
         run = self._open_job_statuses(sql=False)
         (dialog,) = run.dialogs
         self.assertEqual(run.leases, [])
-        self.assertIsNone(dialog.kwargs["save_async_fn"])
+        self.assertIsNone(dialog.kwargs["callbacks"].save_async_fn)
         self.assertEqual(
-            dialog.kwargs["used_uids_fn"](), ("read-uids", "db.mdb", "job_statuses")
+            dialog.kwargs["callbacks"].used_uids_fn(),
+            ("read-uids", "db.mdb", "job_statuses"),
         )
         args, exec_kwargs = self._exec_parts(run)
         self.assertEqual(exec_kwargs, {"lease_session": None})
@@ -21323,7 +21469,7 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
         coordinator._save_master_job_statuses = lambda *args: (
             sync_calls.append(args) or "saved"
         )
-        self.assertEqual(dialog.kwargs["save_fn"]({"j": 1}), "saved")
+        self.assertEqual(dialog.kwargs["callbacks"].save_fn({"j": 1}), "saved")
         self.assertEqual(sync_calls, [("db.mdb", {"j": 1})])
         async_calls = []
         coordinator._save_master_data_async = lambda *args, **kwargs: (
@@ -21331,7 +21477,7 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
         )
         completed = object()
         self.assertEqual(
-            dialog.kwargs["save_async_fn"]({"j": 2}, completed), "submitted"
+            dialog.kwargs["callbacks"].save_async_fn({"j": 2}, completed), "submitted"
         )
         ((factory, passed_completed),) = lease.submitted
         self.assertIs(passed_completed, completed)
@@ -21683,22 +21829,22 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         self.assertIs(kwargs["menu_mode"], True)
         self.assertIs(kwargs["workspace_state_model"], env.workspace)
         self.assertEqual(
-            kwargs["save_fn"]({"k": 1}),
+            kwargs["callbacks"].save_fn({"k": 1}),
             ("_save_master_condition_types", (env.file_path, {"k": 1}), {}),
         )
         self.assertEqual(
-            kwargs["delete_fn"](["u1"]),
+            kwargs["callbacks"].delete_fn(["u1"]),
             ("_delete_master_condition_types", (env.file_path, ["u1"]), {}),
         )
-        self.assertEqual(kwargs["blocked_delete_uids_fn"](["u1"]), set())
+        self.assertEqual(kwargs["callbacks"].blocked_delete_uids_fn(["u1"]), set())
         self.assertNotIn(("validate_delete", env.file_path, ["u1"]), env.calls)
-        self.assertEqual([item.uid for item in kwargs["reload_fn"]()], [11])
+        self.assertEqual([item.uid for item in kwargs["callbacks"].reload_fn()], [11])
 
     def test_condition_types_async_save_is_submitted_through_the_session(self):
         env = self._open("open_condition_types_dialog", "ConditionTypesDialog", True)
         completed = object()
         changes = {"k": 1}
-        returned = env.dialog.kwargs["save_async_fn"](changes, completed)
+        returned = env.dialog.kwargs["callbacks"].save_async_fn(changes, completed)
         self.assertEqual(len(env.session.submitted), 1)
         submit, done = env.session.submitted[0]
         self.assertIs(done, completed)
@@ -21725,19 +21871,19 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         self._assert_exec(env, resources)
         kwargs = env.dialog.kwargs
         self.assertEqual([item.uid for item in kwargs["condition_types"]], [12])
-        self.assertIsNone(kwargs["save_async_fn"])
+        self.assertIsNone(kwargs["callbacks"].save_async_fn)
         self.assertEqual(
-            kwargs["blocked_delete_uids_fn"]([7, 8]),
+            kwargs["callbacks"].blocked_delete_uids_fn([7, 8]),
             {"3", "4"},
         )
         self.assertIn(("validate_delete", env.file_path, [7, 8]), env.calls)
-        self.assertEqual([item.uid for item in kwargs["reload_fn"]()], [12])
+        self.assertEqual([item.uid for item in kwargs["callbacks"].reload_fn()], [12])
         self.assertEqual(
-            kwargs["save_fn"]({"k": 1}),
+            kwargs["callbacks"].save_fn({"k": 1}),
             ("_save_master_condition_types", (env.file_path, {"k": 1}), {}),
         )
         self.assertEqual(
-            kwargs["delete_fn"](["u1"]),
+            kwargs["callbacks"].delete_fn(["u1"]),
             ("_delete_master_condition_types", (env.file_path, ["u1"]), {}),
         )
 
@@ -21765,19 +21911,20 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         self.assertIs(env.dialog.args[0], env.coordinator._icon_provider)
         self.assertIs(kwargs["parent"], env.coordinator.main_window)
         self.assertEqual([item.source for item in kwargs["pay_classes"]], ["snapshot"])
-        self.assertIs(kwargs["event_bus"], env.event_bus)
-        self.assertEqual(kwargs["database_id"], env.file_path)
+        self.assertIs(kwargs["sources"].event_bus, env.event_bus)
+        self.assertEqual(kwargs["sources"].database_id, env.file_path)
         self.assertIs(kwargs["menu_mode"], True)
         self.assertIs(kwargs["workspace_state_model"], env.workspace)
         self.assertEqual(
-            [item.source for item in kwargs["reload_pay_classes_fn"]()], ["snapshot"]
+            [item.source for item in kwargs["sources"].reload_pay_classes_fn()],
+            ["snapshot"],
         )
         self.assertEqual(
-            kwargs["used_uids_fn"](),
+            kwargs["sources"].used_uids_fn(),
             ("project_data", env.file_path, "pay_classes"),
         )
         self.assertEqual(
-            kwargs["save_fn"]({"k": 1}),
+            kwargs["sources"].save_fn({"k": 1}),
             ("_save_master_pay_classes", (env.file_path, {"k": 1}), {}),
         )
 
@@ -21787,7 +21934,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         env = self._open("open_payroll_classes_dialog", "PayrollClassListDialog", True)
         completed = object()
         changes = {"k": 1}
-        returned = env.dialog.kwargs["save_async_fn"](changes, completed)
+        returned = env.dialog.kwargs["sources"].save_async_fn(changes, completed)
         submit, done = env.session.submitted[0]
         self.assertIs(done, completed)
         self.assertEqual(returned, ("submitted", submit, completed))
@@ -21820,13 +21967,14 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         kwargs = env.dialog.kwargs
         self.assertEqual([item.source for item in kwargs["pay_classes"]], ["read"])
         self.assertEqual(
-            [item.source for item in kwargs["reload_pay_classes_fn"]()], ["read"]
+            [item.source for item in kwargs["sources"].reload_pay_classes_fn()],
+            ["read"],
         )
         self.assertEqual(
-            kwargs["used_uids_fn"](),
+            kwargs["sources"].used_uids_fn(),
             ("read_service", env.file_path, "pay_classes"),
         )
-        self.assertIsNone(kwargs["save_async_fn"])
+        self.assertIsNone(kwargs["sources"].save_async_fn)
 
     def test_payroll_opener_does_nothing_without_an_editable_database(self):
         env = self._open(
@@ -21854,7 +22002,9 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         self.assertIs(env.dialog.args[0], env.coordinator._icon_provider)
         self.assertIs(kwargs["parent"], env.coordinator.main_window)
         self.assertEqual(kwargs["layers"], ["snapshot-layers", env.file_path])
-        self.assertEqual(kwargs["reload_fn"](), ["snapshot-layers", env.file_path])
+        self.assertEqual(
+            kwargs["callbacks"].reload_fn(), ["snapshot-layers", env.file_path]
+        )
         self.assertIs(kwargs["has_license"], True)
         self.assertEqual(kwargs["mode"], LayersDialogMode.DEFAULT_LAYERS)
         self.assertIs(kwargs["workspace_state_model"], env.workspace)
@@ -21866,7 +22016,9 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         self.assertEqual(env.sessions, [])
         kwargs = env.dialog.kwargs
         self.assertEqual(kwargs["layers"], ["read-layers", env.file_path])
-        self.assertEqual(kwargs["reload_fn"](), ["read-layers", env.file_path])
+        self.assertEqual(
+            kwargs["callbacks"].reload_fn(), ["read-layers", env.file_path]
+        )
         for key in (
             "insert_async_fn",
             "delete_many_async_fn",
@@ -21875,7 +22027,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
             "update_show_async_fn",
             "update_all_show_async_fn",
         ):
-            self.assertIsNone(kwargs[key], key)
+            self.assertIsNone(getattr(kwargs["callbacks"], key), key)
         self._assert_exec(
             env,
             (
@@ -21891,27 +22043,27 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         kwargs = env.dialog.kwargs
         path = env.file_path
         self.assertEqual(
-            kwargs["insert_fn"]("Name", 4),
+            kwargs["callbacks"].insert_fn("Name", 4),
             ("_insert_default_layer_from_dialog", (path, "Name", 4), {}),
         )
         self.assertEqual(
-            kwargs["delete_many_fn"](["a", "b"]),
+            kwargs["callbacks"].delete_many_fn(["a", "b"]),
             ("_delete_default_layers_from_dialog", (path, ["a", "b"]), {}),
         )
         self.assertEqual(
-            kwargs["update_show_fn"]("uid", True),
+            kwargs["callbacks"].update_show_fn("uid", True),
             ("_update_default_layer_show_from_dialog", (path, "uid", True), {}),
         )
         self.assertEqual(
-            kwargs["update_all_show_fn"](False),
+            kwargs["callbacks"].update_all_show_fn(False),
             ("_update_all_default_layers_show_from_dialog", (path, False), {}),
         )
         self.assertEqual(
-            kwargs["update_name_fn"]("uid", "New"),
+            kwargs["callbacks"].update_name_fn("uid", "New"),
             ("_update_default_layer_name_from_dialog", (path, "uid", "New"), {}),
         )
         self.assertEqual(
-            kwargs["move_fn"]("uid", "other"),
+            kwargs["callbacks"].move_fn("uid", "other"),
             ("_move_default_layer_from_dialog", (path, "uid", "other"), {}),
         )
 
@@ -21920,7 +22072,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         kwargs = env.dialog.kwargs
         session = env.session
         completed = object()
-        returned = kwargs["insert_async_fn"]("Name", 3, completed)
+        returned = kwargs["callbacks"].insert_async_fn("Name", 3, completed)
         submit, done = session.submitted[-1]
         self.assertIs(done, completed)
         self.assertEqual(returned, ("submitted", submit, completed))
@@ -21939,7 +22091,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         self.assertEqual(set(queued[2]), {"edit_lease_handle"})
         self.assertIs(queued[2]["edit_lease_handle"], handle)
         completed = object()
-        returned = kwargs["delete_many_async_fn"](["u1", "u2"], completed)
+        returned = kwargs["callbacks"].delete_many_async_fn(["u1", "u2"], completed)
         submit, done = session.submitted[-1]
         self.assertIs(done, completed)
         self.assertEqual(returned, ("submitted", submit, completed))
@@ -21985,7 +22137,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         for key, call_args, operation, values in cases:
             with self.subTest(key):
                 completed = object()
-                returned = kwargs[key](*call_args, completed)
+                returned = getattr(kwargs["callbacks"], key)(*call_args, completed)
                 submit, done = session.submitted[-1]
                 self.assertIs(done, completed)
                 self.assertEqual(returned, ("submitted", submit, completed))
@@ -23251,7 +23403,7 @@ class Sp3a5dCleanupTests(unittest.TestCase):
     ):
         class FailingBus:
             def unsubscribe(self, event_name, callback):
-                raise RuntimeError("still failing")
+                raise _still_failing()
 
         coordinator = self._coordinator()
         coordinator._is_cleaning_up = True
@@ -23427,7 +23579,7 @@ class Sp3a5eCleanupTests(unittest.TestCase):
     @staticmethod
     def _raiser(name):
         def raise_error(*_args, **_kwargs):
-            raise RuntimeError(f"{name} failed")
+            raise _failed(name)
 
         return raise_error
 
@@ -27093,6 +27245,19 @@ class _Sp3a5FRefreshUi:
         self._log.append(("ui.set_database_selected", (selected, file_path), {}))
 
 
+@dataclass(frozen=True)
+class _Sp3a5fCoordinatorOptions:
+    current_file: object = "C:/jobs/a.mdb"
+    bid_exists: object = True
+    current_bid_ref: object = None
+    conditions: object = ("c1", "c2")
+    tab_index: object = TAB_INDEX_PROJECTS
+    has_bar: object = True
+    placement_active: object = False
+    returns: object = None
+    project_file_path: object = None
+
+
 class Sp3a5FFinishRefreshTests(unittest.TestCase):
     BID = BidRef("C:/jobs/a.mdb", "bid-1")
     HAS_FILE_STATES = (
@@ -27144,21 +27309,8 @@ class Sp3a5FFinishRefreshTests(unittest.TestCase):
             if not entry[0].startswith(("data.get", "nav.compute"))
         ]
 
-    def _coordinator(
-        self,
-        log,
-        snap,
-        *,
-        current_file="C:/jobs/a.mdb",
-        bid_exists=True,
-        current_bid_ref=None,
-        conditions=("c1", "c2"),
-        tab_index=TAB_INDEX_PROJECTS,
-        has_bar=True,
-        placement_active=False,
-        returns=None,
-        project_file_path=None,
-    ):
+    def _coordinator(self, log, snap, **overrides):
+        options = _Sp3a5fCoordinatorOptions(**overrides)
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._nav = _sp3a5f_spy(
             log,
@@ -27171,7 +27323,7 @@ class Sp3a5FFinishRefreshTests(unittest.TestCase):
             log,
             "hierarchy",
             ("find_file_path_for_project",),
-            {"find_file_path_for_project": lambda: project_file_path},
+            {"find_file_path_for_project": lambda: options.project_file_path},
         )
         coordinator.project_data = _sp3a5f_spy(
             log,
@@ -27186,11 +27338,13 @@ class Sp3a5FFinishRefreshTests(unittest.TestCase):
                 "get_bid_conditions",
             ),
             {
-                "get_current_file_path": lambda: current_file,
-                "get_bid": lambda: object() if bid_exists else None,
-                "get_current_bid_ref": lambda: current_bid_ref or snap.bid_ref,
+                "get_current_file_path": lambda: options.current_file,
+                "get_bid": lambda: object() if options.bid_exists else None,
+                "get_current_bid_ref": lambda: options.current_bid_ref or snap.bid_ref,
                 "get_hierarchy": lambda: hierarchy,
-                "get_bid_conditions": lambda: {uid: object() for uid in conditions},
+                "get_bid_conditions": lambda: {
+                    uid: object() for uid in options.conditions
+                },
             },
         )
         coordinator.ui_state_manager = _Sp3a5FRefreshUi(log)
@@ -27210,10 +27364,12 @@ class Sp3a5FFinishRefreshTests(unittest.TestCase):
             ),
         )
         coordinator._viewer = _sp3a5f_spy(log, "viewer", ("clear_plan_view",))
-        coordinator._placement = SimpleNamespace(is_active=placement_active)
-        coordinator._tab_widget = SimpleNamespace(currentIndex=lambda: tab_index)
+        coordinator._placement = SimpleNamespace(is_active=options.placement_active)
+        coordinator._tab_widget = SimpleNamespace(
+            currentIndex=lambda: options.tab_index
+        )
         coordinator._page_settings_bar = (
-            _sp3a5f_spy(log, "bar", ("clear_page",)) if has_bar else None
+            _sp3a5f_spy(log, "bar", ("clear_page",)) if options.has_bar else None
         )
         defaults = {
             "_reconcile_active_placement": lambda: True,
@@ -27224,7 +27380,7 @@ class Sp3a5FFinishRefreshTests(unittest.TestCase):
                 list(snap.page_uids),
                 snap.active_page_uid,
             )
-        defaults.update(returns or {})
+        defaults.update(options.returns or {})
         _sp3a5f_stub(coordinator, log, self.SELF_STUBS, defaults)
         return coordinator
 
@@ -28564,7 +28720,7 @@ class Sp3a5FHandleBidSelectionTests(unittest.TestCase):
         log = []
 
         def request(_bid_ref, _completion):
-            raise DatabaseCatalogError("catalog down")
+            raise _catalog_down()
 
         coordinator = self._coordinator(log, previous=self.PREV, request=request)
         with self.assertLogs(_SP3A5F_MODULE, level="WARNING") as captured:
@@ -33891,51 +34047,56 @@ _sp3a5i_INTERNAL = (
 )
 
 
-def _sp3a5i_projection_fixture(
-    *,
-    layer_show=True,
-    sidebar=None,
-    cleaning=False,
-    owner_is_none=False,
-    selected=_sp3a5i_BID_REF,
-    current_owner="same",
-    layer_uids=("l1",),
-    image=False,
-    condition_layer=True,
-    changed_pages=("p1",),
-    active_page_uid="p1",
-):
+@dataclass(frozen=True)
+class _Sp3a5iProjectionOptions:
+    layer_show: object = True
+    sidebar: object = None
+    cleaning: object = False
+    owner_is_none: object = False
+    selected: object = _sp3a5i_BID_REF
+    current_owner: object = "same"
+    layer_uids: object = ("l1",)
+    image: object = False
+    condition_layer: object = True
+    changed_pages: object = ("p1",)
+    active_page_uid: object = "p1"
+
+
+def _sp3a5i_projection_fixture(**overrides):
+    options = _Sp3a5iProjectionOptions(**overrides)
     coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
     coordinator.log = []
     log = coordinator.log
-    coordinator._is_cleaning_up = cleaning
-    coordinator.owner = None if owner_is_none else object()
+    coordinator._is_cleaning_up = options.cleaning
+    coordinator.owner = None if options.owner_is_none else object()
+    current_owner = options.current_owner
     if current_owner == "same":
         current_owner = coordinator.owner
     coordinator.layers = [
-        SimpleNamespace(uid=uid, show=layer_show) for uid in layer_uids
+        SimpleNamespace(uid=uid, show=options.layer_show) for uid in options.layer_uids
     ]
     coordinator.ui_state_manager = SimpleNamespace(
-        get_selected_bid_ref=lambda: selected, active_page_uid=active_page_uid
+        get_selected_bid_ref=lambda: options.selected,
+        active_page_uid=options.active_page_uid,
     )
     conditions = {
-        "c1": Condition(uid="c1", layer_uid="l1" if condition_layer else "zzz")
+        "c1": Condition(uid="c1", layer_uid="l1" if options.condition_layer else "zzz")
     }
     coordinator.conditions = conditions
 
     def update_layer_visibility(layer_uid, show):
         log.append(("project_data.update_layer_visibility", (layer_uid, show), {}))
-        return list(changed_pages)
+        return list(options.changed_pages)
 
     coordinator.project_data = SimpleNamespace(
         get_bid=lambda ref: current_owner,
         get_bid_layer_snapshot=lambda: list(coordinator.layers),
-        is_image_layer_uid=lambda uid: image,
+        is_image_layer_uid=lambda uid: options.image,
         get_bid_conditions=lambda: conditions,
         update_layer_visibility=update_layer_visibility,
         get_selected_page_uids=lambda: ["sel-1", "sel-2"],
     )
-    coordinator._sidebar = SimpleNamespace(bid_layers_sidebar=sidebar)
+    coordinator._sidebar = SimpleNamespace(bid_layers_sidebar=options.sidebar)
     coordinator.event_bus = SimpleNamespace(
         publish=lambda event, **payload: log.append(("publish", (event,), payload))
     )
@@ -35742,7 +35903,7 @@ class Sp3a5jOrderingTests(unittest.TestCase):
         coordinator._subscriptions = []
 
         def failing_subscribe(_event, _callback):
-            raise RuntimeError("bus closed")
+            raise _bus_closed()
 
         coordinator.event_bus = SimpleNamespace(subscribe=failing_subscribe)
         with self.assertRaises(RuntimeError):

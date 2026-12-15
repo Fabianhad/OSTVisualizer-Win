@@ -1,5 +1,6 @@
 from PySide6 import QtCore, QtWidgets
 
+from ..errors import takeoff_toolbar_bindings_must_match
 from ..texts import (
     TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_NAVIGATION,
 )
@@ -16,9 +17,7 @@ class TakeoffToolbarVisibilityController(QtCore.QObject):
     ) -> None:
         super().__init__(toolbar)
         if tuple(items) != tuple(spec.key for spec in TAKEOFF_TOOLBAR_ITEMS):
-            raise ValueError(
-                "Takeoff toolbar bindings must match its ordered item catalog"
-            )
+            raise takeoff_toolbar_bindings_must_match()
         self._toolbar = toolbar
         self._items = dict(items)
         self._navigation_spacer = navigation_spacer

@@ -45,6 +45,14 @@ from tests.infrastructure.mdb.components.takeoff_hydration_support import (
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _must_not_connect_for_an_unknown() -> AssertionError:
+    return AssertionError("must not connect for an unknown database")
+
+
+def _body_failed() -> RuntimeError:
+    return RuntimeError("body failed")
+
+
 class ReaderSqlCleanupTests(unittest.TestCase):
     def test_sql_shared_annotation_reader_does_not_acknowledge_partial_data(self):
         class _ScriptedCursor:
@@ -331,7 +339,7 @@ class ReaderSqlCleanupTests(unittest.TestCase):
     def test_sql_reader_rejects_unregistered_descriptor_before_connecting(self):
         class _NeverConnects:
             def connection(self, _request, *, autocommit=False):
-                raise AssertionError("must not connect for an unknown database")
+                raise _must_not_connect_for_an_unknown()
 
         reader = SqlProjectReader(
             DatabaseDescriptorRegistry(),
@@ -524,7 +532,7 @@ class ReaderStrictSnapshotTests(unittest.TestCase):
                     self.assertRaisesRegex(RuntimeError, "body failed"),
                     reader._connection(descriptor.database_id),
                 ):
-                    raise RuntimeError("body failed")
+                    raise _body_failed()
                 raw = server.connections[0]
                 self.assertEqual((raw.commits, raw.rollbacks), (1, 1))
                 server.assert_everything_closed()

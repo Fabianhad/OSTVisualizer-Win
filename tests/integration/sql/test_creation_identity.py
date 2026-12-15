@@ -33,7 +33,9 @@ from ost_visualizer.presentation.dialogs.sql_database_dialog import (
     SqlDatabasePropertiesResult,
 )
 from ost_visualizer.presentation.handlers.file_operation_handler import (
+    FileOperationDatabaseServices,
     FileOperationHandler,
+    FileOperationHandlerServices,
 )
 from tests.helpers.sql.creation_handoff_support import (
     _CREATOR as _creation_handoff_support__CREATOR,
@@ -172,28 +174,34 @@ class CreationIdentityCreationDialogIdentityTests(unittest.TestCase):
             icon_provider=SimpleNamespace(set_window_icon=lambda _widget: None),
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=state,
-            cleanup_deleted_files_use_case=None,
-            file_loading_service=SimpleNamespace(is_loaded=lambda _locator: False),
-            working_directory_service=None,
-            unload_file_fn=lambda _locator: False,
-            deferred_persistence_manager=None,
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                stop_database_async=lambda _id, _reason, callback: callback(True, ""),
-                start_database=lambda database_id, **kwargs: (
-                    starts.append(
-                        factory.request(database_id, read_only=False)
-                        if request_on_start
-                        else database_id
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=None,
+                file_loading_service=SimpleNamespace(is_loaded=lambda _locator: False),
+                working_directory_service=None,
+                unload_file_fn=lambda _locator: False,
+                deferred_persistence_manager=None,
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    stop_database_async=lambda _id, _reason, callback: callback(
+                        True, ""
                     ),
-                    kwargs["on_initial_open"](True, ""),
-                    True,
-                )[-1],
+                    start_database=lambda database_id, **kwargs: (
+                        starts.append(
+                            factory.request(database_id, read_only=False)
+                            if request_on_start
+                            else database_id
+                        ),
+                        kwargs["on_initial_open"](True, ""),
+                        True,
+                    )[-1],
+                ),
             ),
-            database_catalog=create_autospec(IDatabaseCatalog, instance=True),
-            credential_store=credentials,
-            database_descriptor_registry=registry,
-            sql_database_creator=creator,
+            database_services=FileOperationDatabaseServices(
+                database_catalog=create_autospec(IDatabaseCatalog, instance=True),
+                credential_store=credentials,
+                database_descriptor_registry=registry,
+                sql_database_creator=creator,
+            ),
         )
         return handler, state, registry, credentials, starts, factory
 

@@ -4,6 +4,7 @@ import xml.etree.ElementTree as ET
 from ost_visualizer.infrastructure.mdb.components.legend_position import (
     rescale_legend_position,
 )
+from tests.helpers.hostile_xml import hostile_documents
 
 
 class RescaleLegendPositionInputTests(unittest.TestCase):
@@ -184,3 +185,14 @@ class RescaleLegendPositionFailureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rescale_legend_position(source, 2.0)
         self.assertEqual(source, bytearray(b'<Legends dX="nan"/>'))
+
+
+class RescaleLegendPositionHostileXmlTests(unittest.TestCase):
+    def test_a_doctype_entity_expansion_or_external_entity_is_refused(self):
+        for label, document in hostile_documents("Legends").items():
+            for value in (document, document.encode("latin-1")):
+                with (
+                    self.subTest(label=label, kind=type(value).__name__),
+                    self.assertRaises(ET.ParseError),
+                ):
+                    rescale_legend_position(value, 2.0)

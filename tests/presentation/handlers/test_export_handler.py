@@ -13,10 +13,10 @@ from ost_visualizer.application.dtos.condition_summary_dtos import (
 )
 from ost_visualizer.application.dtos.export_dto import (
     ExportErrorCode,
-    ExportProgressCallback,
     ExportRequestDto,
     ExportResultDto,
 )
+from ost_visualizer.application.interfaces.i_pdf_exporter import IPDFExporter
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
@@ -43,7 +43,16 @@ from ost_visualizer.presentation.utils.image_show_mode import (
     SHOW_ORIGINAL,
     SHOW_OVERLAY,
 )
+from tests.helpers.call_recorder import bound_call_options
 from tests.helpers.raised import Raised, fail_with
+
+
+def _project_data_must_not_be_read(name) -> AssertionError:
+    return AssertionError(f"project data must not be read: {name}")
+
+
+def _database_vanished() -> OSError:
+    return OSError("database vanished")
 
 
 class _FakeProjectData:
@@ -102,7 +111,7 @@ _INVALID_SAVE_LOCATION = (
 
 class _ForbiddenProjectData:
     def __getattr__(self, name):
-        raise AssertionError(f"project data must not be read: {name}")
+        raise _project_data_must_not_be_read(name)
 
 
 class _ImmediateProgressDialog:
@@ -458,7 +467,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
 
     def test_bid_file_export_reports_unexpected_reader_failure(self):
         def broken_reader(_path, _uid):
-            raise OSError("database vanished")
+            raise _database_vanished()
 
         handler = _make_export_handler(
             database_reader=SimpleNamespace(get_raw_bid_data=broken_reader),
@@ -864,31 +873,21 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
         def fake_get_save_file_name(_window, _title, _default_filename, _filter):
             return r"C:\tmp\out.pdf", ""
 
-        def fake_export(
-            pages_data,
-            filename,
-            display_mode,
-            grayscale_enabled,
-            caption_settings,
-            elevation_callouts_enabled,
-            elevation_callout_settings,
-            elevation_callout_color,
-            inactive_object_color,
-            page_area_selections,
-            bid_annotations,
-            on_progress: ExportProgressCallback | None = None,
-        ):
-            filenames.append(filename)
+        def fake_export(*args, **call_options):
+            export_options = bound_call_options(
+                IPDFExporter.export, *args, **call_options
+            )
+            filenames.append(export_options["output_path"])
             calls.append(
                 (
-                    display_mode,
-                    grayscale_enabled,
-                    len(pages_data),
-                    caption_settings,
-                    elevation_callouts_enabled,
-                    elevation_callout_settings,
-                    elevation_callout_color,
-                    inactive_object_color,
+                    export_options["display_mode"],
+                    export_options["grayscale_enabled"],
+                    len(export_options["pages_data"]),
+                    export_options["caption_settings"],
+                    export_options["elevation_callouts"].enabled,
+                    export_options["elevation_callouts"].settings,
+                    export_options["elevation_callouts"].color,
+                    export_options["inactive_object_color"],
                 )
             )
             return ExportResultDto(success=True, format_name="PDF", page_count=1)
@@ -991,9 +990,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             _grayscale_enabled,
             *,
             caption_settings,
-            elevation_callouts_enabled,
-            elevation_callout_settings,
-            elevation_callout_color,
+            elevation_callouts,
             inactive_object_color,
             page_area_selections,
             bid_annotations,
@@ -1001,9 +998,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
         ):
             _ = (
                 caption_settings,
-                elevation_callouts_enabled,
-                elevation_callout_settings,
-                elevation_callout_color,
+                elevation_callouts,
                 inactive_object_color,
                 page_area_selections,
                 bid_annotations,
@@ -1279,20 +1274,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 get_current_bid_ref=lambda: BidRef("bid.mdb", "bid-1"),
             )
 
-            def unexpected_pdf_export(
-                pages_data,
-                filename,
-                display_mode,
-                grayscale_enabled,
-                caption_settings,
-                elevation_callouts_enabled,
-                elevation_callout_settings,
-                elevation_callout_color,
-                inactive_object_color,
-                page_area_selections,
-                bid_annotations,
-                on_progress=None,
-            ):
+            def unexpected_pdf_export(*_args, **_call_options):
                 self.fail("source-overwrite guard must stop the exporter")
 
             pdf_exporter = SimpleNamespace(export=unexpected_pdf_export)
@@ -1375,20 +1357,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 get_current_bid_ref=lambda: BidRef("bid.mdb", "bid-1"),
             )
 
-            def unexpected_pdf_export(
-                pages_data,
-                filename,
-                display_mode,
-                grayscale_enabled,
-                caption_settings,
-                elevation_callouts_enabled,
-                elevation_callout_settings,
-                elevation_callout_color,
-                inactive_object_color,
-                page_area_selections,
-                bid_annotations,
-                on_progress=None,
-            ):
+            def unexpected_pdf_export(*_args, **_call_options):
                 self.fail("source-overwrite guard must stop the exporter")
 
             errors = []

@@ -14,6 +14,17 @@ from ...shared.texts import (
     DATABASE_DESCRIPTOR_MESSAGE_NEW_DATABASE_NAMES_MUST_FIT_WITHIN,
     DATABASE_DESCRIPTOR_MESSAGE_SQL_SERVER_CONNECTION_DETAILS_CANNOT_CONTAIN,
 )
+from ..errors import (
+    database_descriptor_is_not_for_sql,
+    database_schema_version_cannot_be_negative,
+    saved_database_location_missing,
+    saved_database_schema_version_is_invalid,
+    saved_has_an_unsupported_format,
+    saved_sql_server_value_invalid,
+    saved_sql_server_value_is_out,
+    saved_value_invalid,
+    saved_value_is_missing,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -210,7 +221,7 @@ class DatabaseDescriptor:
                 )
             identity = _IDENTITY_SEPARATOR.join(parts)
         if schema_version < 0:
-            raise ValueError("Database schema version cannot be negative")
+            raise database_schema_version_cannot_be_negative()
         stable_id = database_id or str(uuid.uuid5(_SQL_DATABASE_NAMESPACE, identity))
         return cls(
             database_id=stable_id,
@@ -230,7 +241,7 @@ class DatabaseDescriptor:
     def sql_location(self) -> SqlServerDatabaseLocation:
         if isinstance(self.location, SqlServerDatabaseLocation):
             return self.location
-        raise TypeError("Database descriptor is not for SQL Server")
+        raise database_descriptor_is_not_for_sql()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -260,7 +271,7 @@ class DatabaseDescriptor:
         backend = DatabaseBackend(raw_backend)
         location_data = data.get("location")
         if not isinstance(location_data, dict):
-            raise ValueError("Saved database location is missing")
+            raise saved_database_location_missing()
         database_id = _saved_string(
             data, "database_id", "database descriptor", required=True, strip=True
         )
@@ -317,27 +328,27 @@ def validate_sql_database_creation_name(name: str) -> None:
 def _saved_bool(data: Mapping[str, object], key: str) -> bool:
     value = data.get(key)
     if not isinstance(value, bool):
-        raise ValueError(f"Saved SQL Server {key} value is invalid")
+        raise saved_sql_server_value_invalid(key)
     return value
 
 
 def _saved_timeout(data: Mapping[str, object], key: str, *, maximum: int) -> int:
     value = data.get(key)
     if type(value) is not int:
-        raise ValueError(f"Saved SQL Server {key} value is invalid")
+        raise saved_sql_server_value_invalid(key)
     parsed = value
     if parsed < 1 or parsed > maximum:
-        raise ValueError(f"Saved SQL Server {key} value is out of range")
+        raise saved_sql_server_value_is_out(key)
     return parsed
 
 
 def _saved_schema_version(data: Mapping[str, object]) -> int:
     value = data.get("schema_version")
     if type(value) is not int:
-        raise ValueError("Saved database schema version is invalid")
+        raise saved_database_schema_version_is_invalid()
     version = value
     if version < 0:
-        raise ValueError("Saved database schema version is invalid")
+        raise saved_database_schema_version_is_invalid()
     return version
 
 
@@ -351,11 +362,11 @@ def _saved_string(
 ) -> str:
     value = data.get(key)
     if not isinstance(value, str):
-        raise ValueError(f"Saved {label} {key} value is invalid")
+        raise saved_value_invalid(label, key)
     if strip:
         value = value.strip()
     if required and not value:
-        raise ValueError(f"Saved {label} {key} value is missing")
+        raise saved_value_is_missing(label, key)
     return value
 
 
@@ -363,4 +374,4 @@ def _require_exact_keys(
     data: Mapping[str, object], expected: set[str], label: str
 ) -> None:
     if set(data) != expected:
-        raise ValueError(f"Saved {label} has an unsupported format")
+        raise saved_has_an_unsupported_format(label)

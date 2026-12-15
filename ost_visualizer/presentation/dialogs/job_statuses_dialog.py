@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from PySide6 import QtCore, QtWidgets
 
 from ...domain.entities.cover_sheet import JobStatus
@@ -32,6 +34,16 @@ class _StatusRecord(ItemRecord):
     sequence: int
 
 
+@dataclass(frozen=True)
+class JobStatusesDialogCallbacks:
+    save_fn: object = None
+    save_async_fn: object = None
+    used_uids_fn: object = None
+
+
+_NO_CALLBACKS = JobStatusesDialogCallbacks()
+
+
 class JobStatusesDialog(BasePickerDialog):
     _window_title = JOB_STATUSES_DIALOG_TITLE_JOB_STATUSES
     _button_width = JOB_STATUSES_BUTTON_WIDTH
@@ -45,14 +57,13 @@ class JobStatusesDialog(BasePickerDialog):
         icon_provider,
         workspace_state_model,
         parent: QtWidgets.QWidget | None = None,
+        *,
         job_statuses: list[JobStatus] | None = None,
         selected_uid: str = "",
         used_job_status_uids: set[str] | None = None,
         initial_name: str | None = None,
-        save_fn=None,
-        save_async_fn=None,
         menu_mode: bool = False,
-        used_uids_fn=None,
+        callbacks: JobStatusesDialogCallbacks = _NO_CALLBACKS,
     ):
         items = [
             {
@@ -70,10 +81,10 @@ class JobStatusesDialog(BasePickerDialog):
             items=items,
             selected_uid=selected_uid,
             used_uids=used_job_status_uids,
-            used_uids_fn=used_uids_fn,
+            used_uids_fn=callbacks.used_uids_fn,
             initial_name=initial_name,
-            save_fn=save_fn,
-            save_async_fn=save_async_fn,
+            save_fn=callbacks.save_fn,
+            save_async_fn=callbacks.save_async_fn,
             accept_button_text=(
                 JOB_STATUSES_DIALOG_BUTTON_OK
                 if menu_mode

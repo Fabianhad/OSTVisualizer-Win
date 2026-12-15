@@ -15,6 +15,10 @@ from tests.helpers.sql.two_client_support import (
 )
 
 
+def _second_process_could_not_start() -> RuntimeError:
+    return RuntimeError("second process could not start")
+
+
 class SqlTwoClientSupportTests(unittest.TestCase):
     def test_harness_uses_windows_spawn_and_independent_processes(self):
         harness = TwoClientProcessHarness(timeout_seconds=10)
@@ -87,7 +91,7 @@ class SqlTwoClientSupportTests(unittest.TestCase):
 
             def start(self):
                 if self.fail_start:
-                    raise RuntimeError("second process could not start")
+                    raise _second_process_could_not_start()
                 self.started = True
                 self.alive = True
 

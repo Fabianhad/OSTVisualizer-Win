@@ -16,12 +16,28 @@ _MAX_RUN_HEIGHT = 20.0
 _MAX_RUN_WIDTH = 60.0
 
 
+def _failed(file_path) -> RuntimeError:
+    return RuntimeError(f"{file_path} failed")
+
+
+def _close_should_not_be_called_when() -> AssertionError:
+    return AssertionError("close should not be called when open fails")
+
+
+def _could_not_be_parsed(file_path) -> OSError:
+    return OSError(f"{file_path} could not be parsed")
+
+
+def _unopened_document_has_no_pages() -> AssertionError:
+    return AssertionError("an unopened document has no pages to count")
+
+
 class FailingRenderer:
     def open(self, file_path):
-        raise RuntimeError(f"{file_path} failed")
+        raise _failed(file_path)
 
     def close(self):
-        raise AssertionError("close should not be called when open fails")
+        raise _close_should_not_be_called_when()
 
 
 class RecordingRenderer:
@@ -428,7 +444,7 @@ class PdfMetadataVisibleBoxOriginTests(unittest.TestCase):
 
 class UnreadableGeometryReader:
     def get_page_geometries(self, file_path):
-        raise OSError(f"{file_path} could not be parsed")
+        raise _could_not_be_parsed(file_path)
 
 
 class EmptyGeometryReader:
@@ -495,7 +511,7 @@ class _ClosedDocumentRenderer:
         type(self).closed += 1
 
     def page_count(self):
-        raise AssertionError("an unopened document has no pages to count")
+        raise _unopened_document_has_no_pages()
 
 
 class _NoPageInfoRenderer(ScriptedRenderer):

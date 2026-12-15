@@ -7,7 +7,7 @@ import time
 import unittest
 import uuid
 from contextlib import ExitStack, contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -117,34 +117,23 @@ F3_GAP_PTS = 6.0 / OST_PER_POINT
 F4_GAP_PTS = 39.0 / OST_PER_POINT
 
 
+@dataclass
 class GoldenFixture:
-    def __init__(
-        self,
-        name,
-        lines,
-        outer,
-        holes,
-        seed,
-        gap_close_in,
-        thickness_in,
-        top_elev_in,
-        overrides,
-        polygon_tol_in,
-        quantity_tol_pct,
-        find_arguments=None,
-    ):
-        self.name = name
-        self.find_arguments = find_arguments or {}
-        self.lines = lines
-        self.outer = outer
-        self.holes = holes
-        self.seed = seed
-        self.gap_close_in = gap_close_in
-        self.thickness_in = thickness_in
-        self.top_elev_in = top_elev_in
-        self.overrides = overrides
-        self.polygon_tol_in = polygon_tol_in
-        self.quantity_tol_pct = quantity_tol_pct
+    name: object
+    lines: object
+    outer: object
+    holes: object
+    seed: object
+    gap_close_in: object
+    thickness_in: object
+    top_elev_in: object
+    overrides: object
+    polygon_tol_in: object
+    quantity_tol_pct: object
+    find_arguments: object = None
+
+    def __post_init__(self):
+        self.find_arguments = self.find_arguments or {}
 
     @property
     def area_sf(self):
@@ -343,136 +332,152 @@ class M1bGoldenEndToEndTests(unittest.TestCase):
             self.assertTrue(sheets["success"], sheets)
             self.assertEqual(sheets["data"]["sheets"][0]["source"], "pdf")
             token = self.token_path().read_text(encoding="utf-8").strip()
-            regions = self.call(
-                "find_regions",
-                {
-                    "page_uid": page_uid,
-                    "bbox_pts": [80.0, 792.0 - 490.0, 480.0, 792.0 - 180.0],
-                    "gap_close_in": fixture.gap_close_in,
-                    "seed_pts": list(fixture.seed),
-                    **fixture.find_arguments,
-                },
-            )
-            self.assertTrue(regions["success"], regions)
-            (region,) = regions["data"]["regions"]
-            self.assertEqual(region["method"], "vector")
-            self.assertLessEqual(
-                hausdorff(_pairs(region["polygon_ost"]), _to_ost(fixture.outer)),
-                fixture.polygon_tol_in,
-            )
-            self.assertEqual(len(region["holes_ost"]), len(fixture.holes))
-            self.assertAlmostEqual(
-                region["area_sf"],
-                fixture.area_sf,
-                delta=fixture.area_sf * fixture.quantity_tol_pct / 100.0,
-            )
-            proposal = {
-                "kind": "slab",
-                "page_uid": page_uid,
-                "region_id": region["id"],
-                "summary": INJECTED,
-            }
-            if fixture.thickness_in is not None:
-                proposal["thickness_in"] = fixture.thickness_in
-            if fixture.top_elev_in is not None:
-                proposal["top_elev_in"] = fixture.top_elev_in
-            proposed = self.call("propose_element", proposal)
-            self.assertTrue(proposed["success"], proposed)
+            region = self._find_fixture_region(fixture, page_uid)
+            proposed = self._propose_fixture_element(fixture, page_uid, region)
             changeset_id = proposed["data"]["changeset_id"]
-            self.assertEqual(
-                {
-                    item["subject"]
-                    for item in proposed["data"]["assumptions"]
-                    if item["impact"] == "high"
-                },
-                set(fixture.overrides),
-            )
-            pending = self.call("apply_changeset", {"changeset_id": changeset_id})
-            self.assertEqual(pending["status"], "pending_approval")
-            self.assertEqual(dump_tables(self.db_path), before)
-            refused = self.call(
-                "update_assumption",
-                {"changeset_id": changeset_id, "op": "accept", "assumption_id": "a1"},
-            )
-            self.assertFalse(refused["success"])
-            dialog = win._ai_approval.dialog_for(changeset_id)
-            self.assertIsNotNone(dialog)
-            self.assertEqual(dialog.accept_button.isEnabled(), not fixture.overrides)
-            for row, item in enumerate(proposed["data"]["assumptions"]):
-                if fixture.overrides.get(item["subject"]):
-                    dialog.override_edit(row).setText(
-                        fixture.overrides[item["subject"]]
-                    )
-                    dialog.override_button(row).click()
-                elif item["subject"] in fixture.overrides:
-                    dialog.accept_assumption_button(row).click()
-            self.assertTrue(dialog.accept_button.isEnabled())
-            dialog.accept_button.click()
-            self.app.processEvents()
+            self._approve_fixture_changeset(win, fixture, proposed, before)
             applied = self.call("apply_changeset", {"changeset_id": changeset_id})
             self.assertEqual(
                 applied["status"], "applied", win._ai_approval.last_error(changeset_id)
             )
-            takeoff_uids = applied["data"]["applied"]["takeoff_uids"]
-            project = controller.get_service("project_data_service")
-            takeoffs = {
-                takeoff.uid: takeoff for takeoff in project.get_page_takeoffs(page_uid)
-            }
-            primary = [
-                takeoffs[uid] for uid in takeoff_uids if not takeoffs[uid].is_hole
-            ]
-            holes = [takeoffs[uid] for uid in takeoff_uids if takeoffs[uid].is_hole]
-            self.assertEqual(len(primary), 1)
+            self._assert_applied_fixture_takeoffs(
+                controller, fixture, page_uid, applied
+            )
+            self._assert_applied_fixture_quantities(win, fixture, applied)
+            self._assert_fixture_undo(changeset_id)
+        self.assertEqual(dump_tables(self.db_path), before)
+        self._assert_fixture_audit(token)
+
+    def _find_fixture_region(self, fixture, page_uid):
+        regions = self.call(
+            "find_regions",
+            {
+                "page_uid": page_uid,
+                "bbox_pts": [80.0, 792.0 - 490.0, 480.0, 792.0 - 180.0],
+                "gap_close_in": fixture.gap_close_in,
+                "seed_pts": list(fixture.seed),
+                **fixture.find_arguments,
+            },
+        )
+        self.assertTrue(regions["success"], regions)
+        (region,) = regions["data"]["regions"]
+        self.assertEqual(region["method"], "vector")
+        self.assertLessEqual(
+            hausdorff(_pairs(region["polygon_ost"]), _to_ost(fixture.outer)),
+            fixture.polygon_tol_in,
+        )
+        self.assertEqual(len(region["holes_ost"]), len(fixture.holes))
+        self.assertAlmostEqual(
+            region["area_sf"],
+            fixture.area_sf,
+            delta=fixture.area_sf * fixture.quantity_tol_pct / 100.0,
+        )
+        return region
+
+    def _propose_fixture_element(self, fixture, page_uid, region):
+        proposal = {
+            "kind": "slab",
+            "page_uid": page_uid,
+            "region_id": region["id"],
+            "summary": INJECTED,
+        }
+        if fixture.thickness_in is not None:
+            proposal["thickness_in"] = fixture.thickness_in
+        if fixture.top_elev_in is not None:
+            proposal["top_elev_in"] = fixture.top_elev_in
+        proposed = self.call("propose_element", proposal)
+        self.assertTrue(proposed["success"], proposed)
+        self.assertEqual(
+            {
+                item["subject"]
+                for item in proposed["data"]["assumptions"]
+                if item["impact"] == "high"
+            },
+            set(fixture.overrides),
+        )
+        return proposed
+
+    def _approve_fixture_changeset(self, win, fixture, proposed, before):
+        changeset_id = proposed["data"]["changeset_id"]
+        pending = self.call("apply_changeset", {"changeset_id": changeset_id})
+        self.assertEqual(pending["status"], "pending_approval")
+        self.assertEqual(dump_tables(self.db_path), before)
+        refused = self.call(
+            "update_assumption",
+            {"changeset_id": changeset_id, "op": "accept", "assumption_id": "a1"},
+        )
+        self.assertFalse(refused["success"])
+        dialog = win._ai_approval.dialog_for(changeset_id)
+        self.assertIsNotNone(dialog)
+        self.assertEqual(dialog.accept_button.isEnabled(), not fixture.overrides)
+        for row, item in enumerate(proposed["data"]["assumptions"]):
+            if fixture.overrides.get(item["subject"]):
+                dialog.override_edit(row).setText(fixture.overrides[item["subject"]])
+                dialog.override_button(row).click()
+            elif item["subject"] in fixture.overrides:
+                dialog.accept_assumption_button(row).click()
+        self.assertTrue(dialog.accept_button.isEnabled())
+        dialog.accept_button.click()
+        self.app.processEvents()
+
+    def _assert_applied_fixture_takeoffs(self, controller, fixture, page_uid, applied):
+        takeoff_uids = applied["data"]["applied"]["takeoff_uids"]
+        project = controller.get_service("project_data_service")
+        takeoffs = {
+            takeoff.uid: takeoff for takeoff in project.get_page_takeoffs(page_uid)
+        }
+        primary = [takeoffs[uid] for uid in takeoff_uids if not takeoffs[uid].is_hole]
+        holes = [takeoffs[uid] for uid in takeoff_uids if takeoffs[uid].is_hole]
+        self.assertEqual(len(primary), 1)
+        self.assertLessEqual(
+            hausdorff(_pairs(primary[0].position), _to_ost(fixture.outer)),
+            fixture.polygon_tol_in,
+        )
+        self.assertEqual(len(holes), len(fixture.holes))
+        for hole, expected in zip(holes, fixture.holes, strict=False):
             self.assertLessEqual(
-                hausdorff(_pairs(primary[0].position), _to_ost(fixture.outer)),
+                hausdorff(_pairs(hole.position), _to_ost(expected)),
                 fixture.polygon_tol_in,
             )
-            self.assertEqual(len(holes), len(fixture.holes))
-            for hole, expected in zip(holes, fixture.holes, strict=False):
-                self.assertLessEqual(
-                    hausdorff(_pairs(hole.position), _to_ost(expected)),
-                    fixture.polygon_tol_in,
-                )
-            thickness = fixture.thickness_in or float(
-                fixture.overrides.get("thickness", 0)
+
+    def _assert_applied_fixture_quantities(self, win, fixture, applied):
+        thickness = fixture.thickness_in or float(fixture.overrides.get("thickness", 0))
+        quantities = self.call("get_quantities", {"group_by": "condition"})
+        rows = [
+            row
+            for row in quantities["data"]["rows"]
+            if row["condition_uid"] in applied["data"]["applied"]["condition_uids"]
+        ]
+        self.assertEqual(len(rows), 1)
+        values = {item["uom"]: item["value"] for item in rows[0]["quantities"]}
+        tolerance = fixture.quantity_tol_pct / 100.0
+        self.assertAlmostEqual(
+            values["SF"], fixture.area_sf, delta=fixture.area_sf * tolerance
+        )
+        expected_cy = fixture.volume_cy(thickness)
+        self.assertAlmostEqual(values["CY"], expected_cy, delta=expected_cy * tolerance)
+        self.assertIn("@T", rows[0]["name"]["value"])
+        self.assertEqual(win._undo_service.undo_label(), f"AI: {INJECTED}")
+        if fixture.overrides:
+            assumptions = self.call("list_assumptions")
+            self.assertEqual(assumptions["data"]["sidecar_status"], "ok")
+            self.assertTrue(
+                {item["status"] for item in assumptions["data"]["assumptions"]}
+                >= {
+                    "overridden" if value else "accepted"
+                    for value in fixture.overrides.values()
+                }
             )
-            quantities = self.call("get_quantities", {"group_by": "condition"})
-            rows = [
-                row
-                for row in quantities["data"]["rows"]
-                if row["condition_uid"] in applied["data"]["applied"]["condition_uids"]
-            ]
-            self.assertEqual(len(rows), 1)
-            values = {item["uom"]: item["value"] for item in rows[0]["quantities"]}
-            tolerance = fixture.quantity_tol_pct / 100.0
-            self.assertAlmostEqual(
-                values["SF"], fixture.area_sf, delta=fixture.area_sf * tolerance
-            )
-            expected_cy = fixture.volume_cy(thickness)
-            self.assertAlmostEqual(
-                values["CY"], expected_cy, delta=expected_cy * tolerance
-            )
-            self.assertIn("@T", rows[0]["name"]["value"])
-            self.assertEqual(win._undo_service.undo_label(), f"AI: {INJECTED}")
-            if fixture.overrides:
-                assumptions = self.call("list_assumptions")
-                self.assertEqual(assumptions["data"]["sidecar_status"], "ok")
-                self.assertTrue(
-                    {item["status"] for item in assumptions["data"]["assumptions"]}
-                    >= {
-                        "overridden" if value else "accepted"
-                        for value in fixture.overrides.values()
-                    }
-                )
-            undone = self.call("undo_last_ai_changeset", {"changeset_id": changeset_id})
-            self.assertEqual(
-                undone["data"], {"changeset_id": changeset_id, "status": "undone"}
-            )
-            retried = self.call(
-                "undo_last_ai_changeset", {"changeset_id": changeset_id}
-            )
-            self.assertEqual(retried["status"], "already_undone")
-        self.assertEqual(dump_tables(self.db_path), before)
+
+    def _assert_fixture_undo(self, changeset_id):
+        undone = self.call("undo_last_ai_changeset", {"changeset_id": changeset_id})
+        self.assertEqual(
+            undone["data"], {"changeset_id": changeset_id, "status": "undone"}
+        )
+        retried = self.call("undo_last_ai_changeset", {"changeset_id": changeset_id})
+        self.assertEqual(retried["status"], "already_undone")
+
+    def _assert_fixture_audit(self, token):
         audit_dir = self.home / ".ost_visualizer" / "ai_takeoff" / "audit"
         audit = "".join(
             path.read_text(encoding="utf-8") for path in audit_dir.glob("*.jsonl")

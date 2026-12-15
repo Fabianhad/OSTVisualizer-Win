@@ -11,6 +11,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore
 
 
+def _destroyed_color_dialog() -> AssertionError:
+    return AssertionError("destroyed color dialog must not be read")
+
+
 def _app():
     app = QtWidgets.QApplication.instance()
     if app is None:
@@ -150,7 +154,7 @@ class ColorButtonConditionBehaviorTests(unittest.TestCase):
                 return QtWidgets.QDialog.DialogCode.Accepted
 
             def currentColor(self):
-                raise AssertionError("destroyed color dialog must not be read")
+                raise _destroyed_color_dialog()
 
         with patch(
             "ost_visualizer.presentation.components.color_button.QtWidgets.QColorDialog",

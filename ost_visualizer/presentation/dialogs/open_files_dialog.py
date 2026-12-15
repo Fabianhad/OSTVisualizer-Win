@@ -89,6 +89,7 @@ class OpenFilesDialog(QtWidgets.QDialog):
         credential_store: ICredentialStore | None = None,
         sql_database_creator: ISqlDatabaseCreator | None = None,
         schema_change_allowed_fn=None,
+        *,
         maintenance_allowed_fn=None,
     ):
         super().__init__(parent)

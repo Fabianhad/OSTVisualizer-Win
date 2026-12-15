@@ -31,6 +31,22 @@ from tests.paths import REPO_ROOT
 _FIRST_BULK_FOLDER_UID = 5000
 
 
+def _injected_failure_after_the_re_parenting() -> RuntimeError:
+    return RuntimeError("injected failure after the re-parenting update")
+
+
+def _assertion_error_message(label, actual, expected) -> AssertionError:
+    return AssertionError(f"{label}: {actual!r} != {expected!r}")
+
+
+def _database_creation_failed() -> AssertionError:
+    return AssertionError("database creation failed")
+
+
+def _folder_creation_failed(ids) -> AssertionError:
+    return AssertionError(f"folder creation failed: {ids}")
+
+
 class ConditionFolderOperationsPersistenceTests(unittest.TestCase):
     def test_delete_condition_folder_refuses_folder_used_by_conditions(self):
         conn = sqlite3.connect(":memory:")
@@ -829,6 +845,54 @@ class ConditionFolderDescendantUseTests(unittest.TestCase):
         self.assertEqual([row[0] for row in self._tree(conn)], [1, 7])
 
 
+class _RealAccessFailingDeleteWriter(MdbWriter):
+    def _execute_uid_in_delete_chunks(self, *args, **kwargs):
+        raise _injected_failure_after_the_re_parenting()
+
+
+def _expect_real(actual, expected, label):
+    if actual != expected:
+        raise _assertion_error_message(label, actual, expected)
+
+
+def _execute_all_real(path, statements):
+    connection = access._connect_mdb(path)
+    try:
+        cursor = connection.cursor()
+        for sql, *params in statements:
+            cursor.execute(sql, *params)
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _read_real_folder_rows(manager, source, path):
+    manager.close_database(source)
+    connection = access._connect_mdb(path)
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT [UID], [BidUID], [ParentUID], [Name], [ExpandState] "
+            "FROM [BidConditionFolders]"
+        )
+        folders = {
+            int(r[0]): (
+                int(r[1]),
+                None if r[2] is None else int(r[2]),
+                r[3],
+                r[4],
+            )
+            for r in cursor.fetchall()
+        }
+        cursor.execute("SELECT [UID], [BidConditionFolderUID] FROM [BidConditions]")
+        conditions = {
+            int(r[0]): None if r[1] is None else int(r[1]) for r in cursor.fetchall()
+        }
+    finally:
+        connection.close()
+    return folders, conditions
+
+
 class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
     """Real Access: folder scoping, in-use refusal, re-parenting and rollback.
     The sqlite stand-ins cannot show how the ACE driver binds the integer
@@ -838,97 +902,22 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
 
     @staticmethod
     def _exercise_real_access():
-
-        class FailingDeleteWriter(MdbWriter):
-            def _execute_uid_in_delete_chunks(self, *args, **kwargs):
-                raise RuntimeError("injected failure after the re-parenting update")
-
-        def expect(actual, expected, label):
-            if actual != expected:
-                raise AssertionError(f"{label}: {actual!r} != {expected!r}")
-
-        def execute_all(path, statements):
-            connection = access._connect_mdb(path)
-            try:
-                cursor = connection.cursor()
-                for sql, *params in statements:
-                    cursor.execute(sql, *params)
-                connection.commit()
-            finally:
-                connection.close()
-
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             path = Path(folder) / "folders.mdb"
             if not access.DatabaseCreator().create_database(path, "Folders"):
-                raise AssertionError("database creation failed")
+                raise _database_creation_failed()
             source = str(path)
             manager = MdbConnectionManager()
             writer = MdbWriter(manager)
 
             def read():
-                manager.close_database(source)
-                connection = access._connect_mdb(path)
-                try:
-                    cursor = connection.cursor()
-                    cursor.execute(
-                        "SELECT [UID], [BidUID], [ParentUID], [Name], [ExpandState] "
-                        "FROM [BidConditionFolders]"
-                    )
-                    folders = {
-                        int(r[0]): (
-                            int(r[1]),
-                            None if r[2] is None else int(r[2]),
-                            r[3],
-                            r[4],
-                        )
-                        for r in cursor.fetchall()
-                    }
-                    cursor.execute(
-                        "SELECT [UID], [BidConditionFolderUID] FROM [BidConditions]"
-                    )
-                    conditions = {
-                        int(r[0]): None if r[1] is None else int(r[1])
-                        for r in cursor.fetchall()
-                    }
-                finally:
-                    connection.close()
-                return folders, conditions
+                return _read_real_folder_rows(manager, source, path)
 
             try:
-                execute_all(
-                    path,
-                    [
-                        ("INSERT INTO [Bids] ([UID], [JobName]) VALUES (201, 'a')",),
-                        ("INSERT INTO [Bids] ([UID], [JobName]) VALUES (202, 'b')",),
-                    ],
+                uids = ConditionFolderOperationsRealAccessTests._seed_real(
+                    writer, source, path
                 )
-                top = writer.insert_condition_folder(source, "201", "Top")
-                mid = writer.insert_condition_folder(source, "201", "Mid", top)
-                leaf = writer.insert_condition_folder(source, "201", "Leaf", mid)
-                other = writer.insert_condition_folder(source, "202", "Other")
-                spare = writer.insert_condition_folder(source, "202", "Spare")
-                ids = (top, mid, leaf, other, spare)
-                if None in ids:
-                    raise AssertionError(f"folder creation failed: {ids}")
-                t, m, lf, o, sp = (int(value) for value in ids)
-                expect(len({t, m, lf, o, sp}), 5, "distinct folder uids")
-                for uid in (301, 302, 303):
-                    owner, home = {301: (201, lf), 302: (202, o), 303: (201, None)}[uid]
-                    execute_all(
-                        path,
-                        [
-                            (
-                                (
-                                    "INSERT INTO [BidConditions] "
-                                    "([UID], [BidUID], [BidConditionFolderUID], [Name]) "
-                                    "VALUES (?, ?, ?, 'cond')"
-                                ),
-                                uid,
-                                owner,
-                                home,
-                            )
-                        ],
-                    )
+                t, m, lf, o, sp = uids
                 folders = {
                     t: (201, None, "Top", True),
                     m: (201, t, "Mid", True),
@@ -937,150 +926,212 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
                     sp: (202, None, "Spare", True),
                 }
                 conditions = {301: lf, 302: o, 303: None}
-                expect(read(), (folders, conditions), "seed")
-                # Inserts that name an absent bid, an absent parent or a parent of
-                # another bid are refused and add nothing.
-                for args in (
-                    ("999", "N", None),
-                    ("201", "N", "999"),
-                    ("201", "N", str(o)),
-                ):
-                    expect(writer.insert_condition_folder(source, *args), None, args)
-                expect(read(), (folders, conditions), "after refused inserts")
-                expect(
-                    writer.rename_condition_folder(source, str(t), "Renamed"),
-                    True,
-                    "rename",
+                _expect_real(read(), (folders, conditions), "seed")
+                ConditionFolderOperationsRealAccessTests._exercise_real_refusals(
+                    writer, manager, source, read, (folders, conditions), uids
                 )
-                folders[t] = (201, None, "Renamed", True)
-                expect(
-                    writer.rename_condition_folder(source, "999", "X"),
-                    False,
-                    "absent rename",
+                ConditionFolderOperationsRealAccessTests._exercise_real_deletes(
+                    writer, source, path, read, (folders, conditions), uids
                 )
-                expect(read(), (folders, conditions), "after rename")
-                # Refusals: a folder holding conditions, a batch containing one,
-                # a batch spanning two bids and an absent folder delete nothing.
-                for batch in ([str(lf)], [str(m), str(lf)], [str(t), str(sp)], ["999"]):
-                    expect(writer.delete_condition_folders(source, batch), False, batch)
-                expect(read(), (folders, conditions), "after refused deletes")
-                # A failure after the re-parenting update rolls that update back.
-                failing = FailingDeleteWriter(manager)
-                expect(
-                    failing.delete_condition_folders(source, [str(m)]), False, "failed"
+                ConditionFolderOperationsRealAccessTests._exercise_real_bulk_delete(
+                    writer, source, path, read, (folders, conditions)
                 )
-                expect(read(), (folders, conditions), "after rolled back delete")
-                # A folder whose descendant holds a condition is in use too.
-                expect(
-                    writer.delete_condition_folders(source, [str(m)]),
-                    False,
-                    "descendant in use",
-                )
-                expect(read(), (folders, conditions), "after descendant refusal")
-                execute_all(
-                    path,
-                    [
-                        (
-                            (
-                                "UPDATE [BidConditions] SET [BidConditionFolderUID] = NULL "
-                                "WHERE [UID] = 301"
-                            ),
-                        )
-                    ],
-                )
-                conditions[301] = None
-                # Deleting a folder removes only it: the child folder, the grandchild
-                # and every condition survive, the child moves to the root.
-                expect(
-                    writer.delete_condition_folders(source, [str(m)]), True, "delete"
-                )
-                del folders[m]
-                folders[lf] = (201, None, "Leaf", True)
-                expect(read(), (folders, conditions), "after delete")
-                expect(
-                    writer.delete_condition_folders(source, [str(t)]),
-                    True,
-                    "delete top",
-                )
-                del folders[t]
-                expect(read(), (folders, conditions), "after delete top")
-                # A batch larger than one chunk is checked and applied completely.
-                bulk = list(range(5000, 5120))
-                execute_all(
-                    path,
-                    [
-                        (
-                            (
-                                "INSERT INTO [BidConditionFolders] "
-                                "([UID], [BidUID], [Name]) VALUES (?, 201, 'bulk')"
-                            ),
-                            uid,
-                        )
-                        for uid in bulk
-                    ],
-                )
-                # Child folders outside the batch hang under the first and last one.
-                execute_all(
-                    path,
-                    [
-                        (
-                            (
-                                "INSERT INTO [BidConditionFolders] "
-                                "([UID], [BidUID], [ParentUID], [Name]) "
-                                "VALUES (?, 201, ?, 'child')"
-                            ),
-                            child,
-                            parent,
-                        )
-                        for child, parent in ((6000, 5000), (6001, 5119))
-                    ],
-                )
-                batch = [str(uid) for uid in bulk]
-                for position in (5000, 5119):
-                    execute_all(
-                        path,
-                        [
-                            (
-                                (
-                                    "INSERT INTO [BidConditions] "
-                                    "([UID], [BidUID], [BidConditionFolderUID], [Name]) "
-                                    "VALUES (399, 201, ?, 'late')"
-                                ),
-                                position,
-                            )
-                        ],
-                    )
-                    expect(
-                        writer.delete_condition_folders(source, batch),
-                        False,
-                        f"bulk in use at {position}",
-                    )
-                    kept = read()[0]
-                    expect(
-                        sorted(u for u in kept if u >= _FIRST_BULK_FOLDER_UID),
-                        [*bulk, 6000, 6001],
-                        f"bulk kept in use at {position}",
-                    )
-                    expect(
-                        (kept[6000][1], kept[6001][1]),
-                        (5000, 5119),
-                        "children stay put when refused",
-                    )
-                    execute_all(
-                        path,
-                        [("DELETE FROM [BidConditions] WHERE [UID] = 399",)],
-                    )
-                expect(
-                    writer.delete_condition_folders(source, batch), True, "bulk delete"
-                )
-                # Raw inserts leave ExpandState at its column default (No).
-                children = {
-                    6000: (201, None, "child", False),
-                    6001: (201, None, "child", False),
-                }
-                expect(read(), (folders | children, conditions), "after bulk delete")
             finally:
                 manager.close()
+
+    @staticmethod
+    def _seed_real(writer, source, path):
+        expect = _expect_real
+        execute_all = _execute_all_real
+        execute_all(
+            path,
+            [
+                ("INSERT INTO [Bids] ([UID], [JobName]) VALUES (201, 'a')",),
+                ("INSERT INTO [Bids] ([UID], [JobName]) VALUES (202, 'b')",),
+            ],
+        )
+        top = writer.insert_condition_folder(source, "201", "Top")
+        mid = writer.insert_condition_folder(source, "201", "Mid", top)
+        leaf = writer.insert_condition_folder(source, "201", "Leaf", mid)
+        other = writer.insert_condition_folder(source, "202", "Other")
+        spare = writer.insert_condition_folder(source, "202", "Spare")
+        ids = (top, mid, leaf, other, spare)
+        if None in ids:
+            raise _folder_creation_failed(ids)
+        t, m, lf, o, sp = (int(value) for value in ids)
+        expect(len({t, m, lf, o, sp}), 5, "distinct folder uids")
+        for uid in (301, 302, 303):
+            owner, home = {301: (201, lf), 302: (202, o), 303: (201, None)}[uid]
+            execute_all(
+                path,
+                [
+                    (
+                        (
+                            "INSERT INTO [BidConditions] "
+                            "([UID], [BidUID], [BidConditionFolderUID], [Name]) "
+                            "VALUES (?, ?, ?, 'cond')"
+                        ),
+                        uid,
+                        owner,
+                        home,
+                    )
+                ],
+            )
+        return t, m, lf, o, sp
+
+    @staticmethod
+    def _exercise_real_refusals(writer, manager, source, read, state, uids):
+        expect = _expect_real
+        folders, conditions = state
+        t, m, lf, o, sp = uids
+        # Inserts that name an absent bid, an absent parent or a parent of
+        # another bid are refused and add nothing.
+        for args in (
+            ("999", "N", None),
+            ("201", "N", "999"),
+            ("201", "N", str(o)),
+        ):
+            expect(writer.insert_condition_folder(source, *args), None, args)
+        expect(read(), (folders, conditions), "after refused inserts")
+        expect(
+            writer.rename_condition_folder(source, str(t), "Renamed"),
+            True,
+            "rename",
+        )
+        folders[t] = (201, None, "Renamed", True)
+        expect(
+            writer.rename_condition_folder(source, "999", "X"),
+            False,
+            "absent rename",
+        )
+        expect(read(), (folders, conditions), "after rename")
+        # Refusals: a folder holding conditions, a batch containing one,
+        # a batch spanning two bids and an absent folder delete nothing.
+        for batch in ([str(lf)], [str(m), str(lf)], [str(t), str(sp)], ["999"]):
+            expect(writer.delete_condition_folders(source, batch), False, batch)
+        expect(read(), (folders, conditions), "after refused deletes")
+        # A failure after the re-parenting update rolls that update back.
+        failing = _RealAccessFailingDeleteWriter(manager)
+        expect(failing.delete_condition_folders(source, [str(m)]), False, "failed")
+        expect(read(), (folders, conditions), "after rolled back delete")
+        # A folder whose descendant holds a condition is in use too.
+        expect(
+            writer.delete_condition_folders(source, [str(m)]),
+            False,
+            "descendant in use",
+        )
+        expect(read(), (folders, conditions), "after descendant refusal")
+
+    @staticmethod
+    def _exercise_real_deletes(writer, source, path, read, state, uids):
+        expect = _expect_real
+        execute_all = _execute_all_real
+        folders, conditions = state
+        t, m, lf, _o, _sp = uids
+        execute_all(
+            path,
+            [
+                (
+                    (
+                        "UPDATE [BidConditions] SET [BidConditionFolderUID] = NULL "
+                        "WHERE [UID] = 301"
+                    ),
+                )
+            ],
+        )
+        conditions[301] = None
+        # Deleting a folder removes only it: the child folder, the grandchild
+        # and every condition survive, the child moves to the root.
+        expect(writer.delete_condition_folders(source, [str(m)]), True, "delete")
+        del folders[m]
+        folders[lf] = (201, None, "Leaf", True)
+        expect(read(), (folders, conditions), "after delete")
+        expect(
+            writer.delete_condition_folders(source, [str(t)]),
+            True,
+            "delete top",
+        )
+        del folders[t]
+        expect(read(), (folders, conditions), "after delete top")
+
+    @staticmethod
+    def _exercise_real_bulk_delete(writer, source, path, read, state):
+        expect = _expect_real
+        execute_all = _execute_all_real
+        folders, conditions = state
+        # A batch larger than one chunk is checked and applied completely.
+        bulk = list(range(5000, 5120))
+        execute_all(
+            path,
+            [
+                (
+                    (
+                        "INSERT INTO [BidConditionFolders] "
+                        "([UID], [BidUID], [Name]) VALUES (?, 201, 'bulk')"
+                    ),
+                    uid,
+                )
+                for uid in bulk
+            ],
+        )
+        # Child folders outside the batch hang under the first and last one.
+        execute_all(
+            path,
+            [
+                (
+                    (
+                        "INSERT INTO [BidConditionFolders] "
+                        "([UID], [BidUID], [ParentUID], [Name]) "
+                        "VALUES (?, 201, ?, 'child')"
+                    ),
+                    child,
+                    parent,
+                )
+                for child, parent in ((6000, 5000), (6001, 5119))
+            ],
+        )
+        batch = [str(uid) for uid in bulk]
+        for position in (5000, 5119):
+            execute_all(
+                path,
+                [
+                    (
+                        (
+                            "INSERT INTO [BidConditions] "
+                            "([UID], [BidUID], [BidConditionFolderUID], [Name]) "
+                            "VALUES (399, 201, ?, 'late')"
+                        ),
+                        position,
+                    )
+                ],
+            )
+            expect(
+                writer.delete_condition_folders(source, batch),
+                False,
+                f"bulk in use at {position}",
+            )
+            kept = read()[0]
+            expect(
+                sorted(u for u in kept if u >= _FIRST_BULK_FOLDER_UID),
+                [*bulk, 6000, 6001],
+                f"bulk kept in use at {position}",
+            )
+            expect(
+                (kept[6000][1], kept[6001][1]),
+                (5000, 5119),
+                "children stay put when refused",
+            )
+            execute_all(
+                path,
+                [("DELETE FROM [BidConditions] WHERE [UID] = 399",)],
+            )
+        expect(writer.delete_condition_folders(source, batch), True, "bulk delete")
+        # Raw inserts leave ExpandState at its column default (No).
+        children = {
+            6000: (201, None, "child", False),
+            6001: (201, None, "child", False),
+        }
+        expect(read(), (folders | children, conditions), "after bulk delete")
 
     @skips.requires_access
     def test_folder_writes_scope_their_rows_and_roll_back_on_real_access(self):

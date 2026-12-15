@@ -63,6 +63,34 @@ from tests.helpers.sql.database_foundation_support import (
 )
 
 
+def _bids_has_no_row_for_uid() -> MissingBidOwnedUidError:
+    return MissingBidOwnedUidError("Bids has no row for UID 9")
+
+
+def _failed_body() -> ValueError:
+    return ValueError("failed body")
+
+
+def _operation_failed() -> ValueError:
+    return ValueError("operation failed")
+
+
+def _inner_failure() -> RuntimeError:
+    return RuntimeError("inner failure")
+
+
+def _forced_composite_failure() -> RuntimeError:
+    return RuntimeError("forced composite failure")
+
+
+def _writer_queried_a_second_schema_inventory() -> AssertionError:
+    return AssertionError("writer queried a second schema inventory")
+
+
+def _sql_operation_opened_an_access_connection() -> AssertionError:
+    return AssertionError("a SQL operation opened an Access connection")
+
+
 class _RecordingCursor:
     def __init__(self, rows):
         self._rows = iter(rows)
@@ -508,7 +536,7 @@ class WriterRouterSqlCleanupTests(unittest.TestCase):
             ):
                 self.assertNotEqual(inner, outer)
                 self.assertEqual(writer._current_backend(), inner)
-                raise RuntimeError("inner failure")
+                raise _inner_failure()
             self.assertEqual(writer._current_backend(), outer)
         with self.assertRaisesRegex(RuntimeError, "backend scope"):
             writer._current_backend()
@@ -719,7 +747,7 @@ class WriterRouterSqlCleanupTests(unittest.TestCase):
 
         def operation(_recorder):
             with writer._connection("example.mdb"):
-                raise RuntimeError("forced composite failure")
+                raise _forced_composite_failure()
 
         with self.assertRaisesRegex(RuntimeError, "forced composite failure"):
             writer.execute(
@@ -918,7 +946,7 @@ class WriterRouterSqlCleanupTests(unittest.TestCase):
 
         class _NoMetadataConnection:
             def cursor(self):
-                raise AssertionError("writer queried a second schema inventory")
+                raise _writer_queried_a_second_schema_inventory()
 
         with writer._backend_scope(descriptor.database_id):
             columns, types = writer._get_table_info(_NoMetadataConnection(), "Bids")
@@ -1020,7 +1048,7 @@ class WriterRouterSqlCleanupTests(unittest.TestCase):
         )
 
         def reject_owner(_recorder):
-            raise MissingBidOwnedUidError("Bids has no row for UID 9")
+            raise _bids_has_no_row_for_uid()
 
         with self.assertLogs(writer.logger, level="ERROR"):
             result = writer.execute(request, reject_owner)
@@ -1215,7 +1243,7 @@ class WriterRouterBackendBoundaryTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "failed body"),
             writer._connection("example.mdb"),
         ):
-            raise ValueError("failed body")
+            raise _failed_body()
         self.assertEqual(connections.connection_value.commits, 1)
         self.assertEqual(connections.connection_value.rollbacks, 1)
         with self.assertRaises(RuntimeError):
@@ -1226,7 +1254,7 @@ class WriterRouterBackendBoundaryTests(unittest.TestCase):
 
         class _NoAccessManager:
             def connection(self, *_args, **_kwargs):
-                raise AssertionError("a SQL operation opened an Access connection")
+                raise _sql_operation_opened_an_access_connection()
 
         writer = DatabaseProjectWriter(
             _NoAccessManager(), registry, object(), DatabaseSessionRegistry()
@@ -1250,7 +1278,7 @@ class WriterRouterBackendBoundaryTests(unittest.TestCase):
 
         class _NoAccessManager:
             def connection(self, *_args, **_kwargs):
-                raise AssertionError("a SQL operation opened an Access connection")
+                raise _sql_operation_opened_an_access_connection()
 
         writer = DatabaseProjectWriter(
             _NoAccessManager(), registry, _cleanup_support__CredentialStore(), sessions
@@ -1359,7 +1387,7 @@ class WriterRouterBackendBoundaryTests(unittest.TestCase):
 
         def failing(_recorder):
             seen.append(writer._current_backend())
-            raise ValueError("operation failed")
+            raise _operation_failed()
 
         self.assertEqual(writer.execute(request, ok).value, "ok")
         with self.assertRaisesRegex(ValueError, "operation failed"):

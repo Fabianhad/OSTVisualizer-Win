@@ -27,6 +27,10 @@ UNEXPECTED_BID_OPEN = (
 )
 
 
+def _editor_closed_during_projection() -> RuntimeError:
+    return RuntimeError("editor closed during projection")
+
+
 class ProjectOperationsNavigationContractTests(unittest.TestCase):
     def setUp(self):
         self.navigation = Mock(spec=NavigationLoadService)
@@ -289,7 +293,7 @@ class ProjectOperationsNavigationContractTests(unittest.TestCase):
 
                 def completion(success, message, *, completed=completed):
                     completed.append((success, message))
-                    raise RuntimeError("editor closed during projection")
+                    raise _editor_closed_during_projection()
 
                 with self.assertRaisesRegex(
                     RuntimeError, "editor closed during projection"

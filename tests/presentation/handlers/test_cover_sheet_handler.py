@@ -11,7 +11,10 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 )
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.presentation.handlers.cover_sheet_handler import CoverSheetHandler
+from ost_visualizer.presentation.handlers.cover_sheet_handler import (
+    CoverSheetHandler,
+    CoverSheetHandlerServices,
+)
 from ost_visualizer.presentation.texts import (
     COVER_SHEET_HANDLER_MESSAGE_DO_YOU_WANT_TO_ADD_A,
     COVER_SHEET_HANDLER_TITLE_ADD_PAGE,
@@ -44,6 +47,9 @@ from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
+from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
+    CoverSheetDialogSources,
+)
 from ost_visualizer.presentation.services.modal_edit_lease_session import (
     ModalEditLeaseSession,
 )
@@ -59,25 +65,45 @@ from tests.presentation.dialogs.cover_sheet.path_support import (
 )
 
 
+def _unexpected_modal_call_patch(name) -> AssertionError:
+    return AssertionError(
+        f"unexpected modal call {name}: patch it in the test that expects it"
+    )
+
+
+def _queue_is_closed() -> RuntimeError:
+    return RuntimeError("queue is closed")
+
+
+def _sql_cover_sheet_reads_must_use() -> AssertionError:
+    return AssertionError("SQL cover-sheet reads must use hydrated state")
+
+
+def _denied_lease_has_no_handle() -> AssertionError:
+    return AssertionError("a denied lease has no handle to release")
+
+
 class CoverSheetContentReadFailureTests(unittest.TestCase):
     @staticmethod
     def _handler(window, read_service, selected_bid_ref, *, allowed=True):
         return CoverSheetHandler(
             window=window,
             icon_provider=object(),
-            project_data_service=object(),
-            project_read_service=read_service,
-            project_write_service=SimpleNamespace(
-                uses_sql_collaboration_mutations=lambda _file_path: False
+            services=CoverSheetHandlerServices(
+                project_data_service=object(),
+                project_read_service=read_service,
+                project_write_service=SimpleNamespace(
+                    uses_sql_collaboration_mutations=lambda _file_path: False
+                ),
+                infrastructure_provider=object(),
+                event_bus=object(),
+                ui_state_manager=SimpleNamespace(
+                    get_selected_bid_ref=lambda: selected_bid_ref
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: allowed),
+                deferred_persistence_manager=object(),
+                workspace_state_model=object(),
             ),
-            infrastructure_provider=object(),
-            event_bus=object(),
-            ui_state_manager=SimpleNamespace(
-                get_selected_bid_ref=lambda: selected_bid_ref
-            ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: allowed),
-            deferred_persistence_manager=object(),
-            workspace_state_model=object(),
         )
 
     def test_cover_sheet_stops_when_content_verification_is_unavailable(self):
@@ -320,7 +346,7 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         class WriteService:
             @staticmethod
             def queue_cover_sheet_save(database_id, bid_uid, updates, callback):
-                raise RuntimeError("queue is closed")
+                raise _queue_is_closed()
 
         handler = CoverSheetHandler.__new__(CoverSheetHandler)
         handler.window = object()
@@ -357,7 +383,7 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         class ReadService:
             @staticmethod
             def get_cover_sheet_data(*_args):
-                raise AssertionError("SQL cover-sheet reads must use hydrated state")
+                raise _sql_cover_sheet_reads_must_use()
 
         class WriteService:
             @staticmethod
@@ -372,17 +398,19 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window=object(),
             icon_provider=_path_support__FakeIconProvider(),
-            project_data_service=ProjectData(),
-            project_read_service=ReadService(),
-            project_write_service=WriteService(),
-            infrastructure_provider=SimpleNamespace(),
-            event_bus=SimpleNamespace(),
-            ui_state_manager=SimpleNamespace(
-                get_selected_bid_ref=lambda: BidRef("sql-database", "7")
+            services=CoverSheetHandlerServices(
+                project_data_service=ProjectData(),
+                project_read_service=ReadService(),
+                project_write_service=WriteService(),
+                infrastructure_provider=SimpleNamespace(),
+                event_bus=SimpleNamespace(),
+                ui_state_manager=SimpleNamespace(
+                    get_selected_bid_ref=lambda: BidRef("sql-database", "7")
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                deferred_persistence_manager=SimpleNamespace(),
+                workspace_state_model=make_workspace_state_model(),
             ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            deferred_persistence_manager=SimpleNamespace(),
-            workspace_state_model=make_workspace_state_model(),
         )
         module = importlib.import_module(
             "ost_visualizer.presentation.handlers.cover_sheet_handler"
@@ -429,19 +457,21 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window=object(),
             icon_provider=_path_support__FakeIconProvider(),
-            project_data_service=ProjectData(),
-            project_read_service=ReadService(),
-            project_write_service=WriteService(),
-            infrastructure_provider=SimpleNamespace(),
-            event_bus=SimpleNamespace(),
-            ui_state_manager=SimpleNamespace(
-                get_selected_bid_ref=lambda: BidRef("bid.mdb", "7")
+            services=CoverSheetHandlerServices(
+                project_data_service=ProjectData(),
+                project_read_service=ReadService(),
+                project_write_service=WriteService(),
+                infrastructure_provider=SimpleNamespace(),
+                event_bus=SimpleNamespace(),
+                ui_state_manager=SimpleNamespace(
+                    get_selected_bid_ref=lambda: BidRef("bid.mdb", "7")
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda _database_id: True
+                ),
+                workspace_state_model=make_workspace_state_model(),
             ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _database_id: True
-            ),
-            workspace_state_model=make_workspace_state_model(),
         )
         module = importlib.import_module(
             "ost_visualizer.presentation.handlers.cover_sheet_handler"
@@ -505,21 +535,25 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window=object(),
             icon_provider=_path_support__FakeIconProvider(),
-            project_data_service=SimpleNamespace(is_current_bid_locked=lambda: False),
-            project_read_service=SimpleNamespace(
-                get_cover_sheet_data=lambda _database_id, _bid_uid: data
+            services=CoverSheetHandlerServices(
+                project_data_service=SimpleNamespace(
+                    is_current_bid_locked=lambda: False
+                ),
+                project_read_service=SimpleNamespace(
+                    get_cover_sheet_data=lambda _database_id, _bid_uid: data
+                ),
+                project_write_service=WriteService(),
+                infrastructure_provider=SimpleNamespace(),
+                event_bus=SimpleNamespace(),
+                ui_state_manager=SimpleNamespace(
+                    get_selected_bid_ref=lambda: BidRef("bid.mdb", "7")
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda _database_id: True
+                ),
+                workspace_state_model=make_workspace_state_model(),
             ),
-            project_write_service=WriteService(),
-            infrastructure_provider=SimpleNamespace(),
-            event_bus=SimpleNamespace(),
-            ui_state_manager=SimpleNamespace(
-                get_selected_bid_ref=lambda: BidRef("bid.mdb", "7")
-            ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _database_id: True
-            ),
-            workspace_state_model=make_workspace_state_model(),
         )
         module = importlib.import_module(
             "ost_visualizer.presentation.handlers.cover_sheet_handler"
@@ -547,27 +581,29 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 handler = CoverSheetHandler(
                     window=object(),
                     icon_provider=_path_support__FakeIconProvider(),
-                    project_data_service=SimpleNamespace(
-                        is_current_bid_locked=lambda locked=locked: locked
+                    services=CoverSheetHandlerServices(
+                        project_data_service=SimpleNamespace(
+                            is_current_bid_locked=lambda locked=locked: locked
+                        ),
+                        project_read_service=SimpleNamespace(
+                            get_cover_sheet_data=lambda *_args: self.fail("no read")
+                        ),
+                        project_write_service=SimpleNamespace(
+                            uses_sql_collaboration_mutations=lambda _id: self.fail(
+                                "no save"
+                            )
+                        ),
+                        infrastructure_provider=SimpleNamespace(),
+                        event_bus=SimpleNamespace(),
+                        ui_state_manager=SimpleNamespace(
+                            get_selected_bid_ref=lambda: BidRef("bid.mdb", "7")
+                        ),
+                        ui_access_manager=SimpleNamespace(
+                            is_allowed=lambda _feature, allowed=allowed: allowed
+                        ),
+                        deferred_persistence_manager=SimpleNamespace(),
+                        workspace_state_model=make_workspace_state_model(),
                     ),
-                    project_read_service=SimpleNamespace(
-                        get_cover_sheet_data=lambda *_args: self.fail("no read")
-                    ),
-                    project_write_service=SimpleNamespace(
-                        uses_sql_collaboration_mutations=lambda _id: self.fail(
-                            "no save"
-                        )
-                    ),
-                    infrastructure_provider=SimpleNamespace(),
-                    event_bus=SimpleNamespace(),
-                    ui_state_manager=SimpleNamespace(
-                        get_selected_bid_ref=lambda: BidRef("bid.mdb", "7")
-                    ),
-                    ui_access_manager=SimpleNamespace(
-                        is_allowed=lambda _feature, allowed=allowed: allowed
-                    ),
-                    deferred_persistence_manager=SimpleNamespace(),
-                    workspace_state_model=make_workspace_state_model(),
                 )
                 with (
                     mock.patch.object(module, "confirm", return_value=confirmed),
@@ -592,21 +628,25 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window=window,
             icon_provider=_path_support__FakeIconProvider(),
-            project_data_service=SimpleNamespace(is_current_bid_locked=lambda: False),
-            project_read_service=SimpleNamespace(
-                get_cover_sheet_data=lambda _database_id, _bid_uid: data
+            services=CoverSheetHandlerServices(
+                project_data_service=SimpleNamespace(
+                    is_current_bid_locked=lambda: False
+                ),
+                project_read_service=SimpleNamespace(
+                    get_cover_sheet_data=lambda _database_id, _bid_uid: data
+                ),
+                project_write_service=WriteService(),
+                infrastructure_provider=SimpleNamespace(),
+                event_bus=SimpleNamespace(),
+                ui_state_manager=SimpleNamespace(
+                    get_selected_bid_ref=lambda: BidRef("bid.mdb", "7")
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda _database_id: True
+                ),
+                workspace_state_model=make_workspace_state_model(),
             ),
-            project_write_service=WriteService(),
-            infrastructure_provider=SimpleNamespace(),
-            event_bus=SimpleNamespace(),
-            ui_state_manager=SimpleNamespace(
-                get_selected_bid_ref=lambda: BidRef("bid.mdb", "7")
-            ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _database_id: True
-            ),
-            workspace_state_model=make_workspace_state_model(),
         )
         module = importlib.import_module(
             "ost_visualizer.presentation.handlers.cover_sheet_handler"
@@ -735,22 +775,24 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window=object(),
             icon_provider=_path_support__FakeIconProvider(),
-            project_data_service=ProjectData(),
-            project_read_service=SimpleNamespace(),
-            project_write_service=WriteService(),
-            infrastructure_provider=SimpleNamespace(
-                get_pdf_page_sizes=lambda _path: []
+            services=CoverSheetHandlerServices(
+                project_data_service=ProjectData(),
+                project_read_service=SimpleNamespace(),
+                project_write_service=WriteService(),
+                infrastructure_provider=SimpleNamespace(
+                    get_pdf_page_sizes=lambda _path: []
+                ),
+                event_bus=EventBus(),
+                ui_state_manager=SimpleNamespace(
+                    get_selected_bid_ref=lambda: BidRef("sql-database", "7")
+                ),
+                ui_access_manager=SimpleNamespace(
+                    is_allowed=lambda _feature: True,
+                    has_license=lambda: True,
+                ),
+                deferred_persistence_manager=SimpleNamespace(),
+                workspace_state_model=make_workspace_state_model(),
             ),
-            event_bus=EventBus(),
-            ui_state_manager=SimpleNamespace(
-                get_selected_bid_ref=lambda: BidRef("sql-database", "7")
-            ),
-            ui_access_manager=SimpleNamespace(
-                is_allowed=lambda _feature: True,
-                has_license=lambda: True,
-            ),
-            deferred_persistence_manager=SimpleNamespace(),
-            workspace_state_model=make_workspace_state_model(),
         )
 
         class LeaseCoordinator:
@@ -995,31 +1037,33 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window=window,
             icon_provider=_path_support__FakeIconProvider(),
-            project_data_service=SimpleNamespace(
-                is_current_bid_locked=lambda: locked,
-                get_assigned_area_uids_with_stored_takeoff=set,
-                get_master_data_uids_in_use=lambda _id, _kind: set(),
+            services=CoverSheetHandlerServices(
+                project_data_service=SimpleNamespace(
+                    is_current_bid_locked=lambda: locked,
+                    get_assigned_area_uids_with_stored_takeoff=set,
+                    get_master_data_uids_in_use=lambda _id, _kind: set(),
+                ),
+                project_read_service=SimpleNamespace(
+                    get_cover_sheet_data=lambda _database_id, _bid_uid: data,
+                    get_pages_with_takeoffs=lambda _database_id, _bid_uid: set(),
+                    get_pages_with_delete_content=lambda _database_id, _bid_uid: set(),
+                ),
+                project_write_service=WriteService(),
+                infrastructure_provider=SimpleNamespace(
+                    get_pdf_page_sizes=lambda _path: []
+                ),
+                event_bus=EventBus(),
+                ui_state_manager=SimpleNamespace(
+                    get_selected_bid_ref=lambda: BidRef("bid.mdb", "7")
+                ),
+                ui_access_manager=SimpleNamespace(
+                    is_allowed=lambda _feature: True, has_license=lambda: True
+                ),
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda _database_id: True
+                ),
+                workspace_state_model=make_workspace_state_model(),
             ),
-            project_read_service=SimpleNamespace(
-                get_cover_sheet_data=lambda _database_id, _bid_uid: data,
-                get_pages_with_takeoffs=lambda _database_id, _bid_uid: set(),
-                get_pages_with_delete_content=lambda _database_id, _bid_uid: set(),
-            ),
-            project_write_service=WriteService(),
-            infrastructure_provider=SimpleNamespace(
-                get_pdf_page_sizes=lambda _path: []
-            ),
-            event_bus=EventBus(),
-            ui_state_manager=SimpleNamespace(
-                get_selected_bid_ref=lambda: BidRef("bid.mdb", "7")
-            ),
-            ui_access_manager=SimpleNamespace(
-                is_allowed=lambda _feature: True, has_license=lambda: True
-            ),
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _database_id: True
-            ),
-            workspace_state_model=make_workspace_state_model(),
         )
         module = importlib.import_module(
             "ost_visualizer.presentation.handlers.cover_sheet_handler"
@@ -1170,29 +1214,31 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
 
             @staticmethod
             def end_collaboration_edit(handle):
-                raise AssertionError("a denied lease has no handle to release")
+                raise _denied_lease_has_no_handle()
 
         handler = CoverSheetHandler(
             window=object(),
             icon_provider=_path_support__FakeIconProvider(),
-            project_data_service=ProjectData(),
-            project_read_service=SimpleNamespace(),
-            project_write_service=SimpleNamespace(
-                uses_sql_collaboration_mutations=lambda _database_id: True
+            services=CoverSheetHandlerServices(
+                project_data_service=ProjectData(),
+                project_read_service=SimpleNamespace(),
+                project_write_service=SimpleNamespace(
+                    uses_sql_collaboration_mutations=lambda _database_id: True
+                ),
+                infrastructure_provider=SimpleNamespace(
+                    get_pdf_page_sizes=lambda _path: []
+                ),
+                event_bus=event_bus,
+                ui_state_manager=SimpleNamespace(
+                    get_selected_bid_ref=lambda: BidRef("sql-database", "7")
+                ),
+                ui_access_manager=SimpleNamespace(
+                    is_allowed=lambda _feature: True,
+                    has_license=lambda: True,
+                ),
+                deferred_persistence_manager=SimpleNamespace(),
+                workspace_state_model=make_workspace_state_model(),
             ),
-            infrastructure_provider=SimpleNamespace(
-                get_pdf_page_sizes=lambda _path: []
-            ),
-            event_bus=event_bus,
-            ui_state_manager=SimpleNamespace(
-                get_selected_bid_ref=lambda: BidRef("sql-database", "7")
-            ),
-            ui_access_manager=SimpleNamespace(
-                is_allowed=lambda _feature: True,
-                has_license=lambda: True,
-            ),
-            deferred_persistence_manager=SimpleNamespace(),
-            workspace_state_model=make_workspace_state_model(),
         )
         handler.set_ui_event_coordinator(LeaseCoordinator())
         module = importlib.import_module(
@@ -1233,15 +1279,17 @@ class CoverSheetBidAreasLockedBidTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window="window",
             icon_provider=object(),
-            project_data_service=object(),
-            project_read_service=object(),
-            project_write_service=SimpleNamespace(queue_bid_areas_save=queue),
-            infrastructure_provider=object(),
-            event_bus=object(),
-            ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: None),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            deferred_persistence_manager=object(),
-            workspace_state_model=object(),
+            services=CoverSheetHandlerServices(
+                project_data_service=object(),
+                project_read_service=object(),
+                project_write_service=SimpleNamespace(queue_bid_areas_save=queue),
+                infrastructure_provider=object(),
+                event_bus=object(),
+                ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: None),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                deferred_persistence_manager=object(),
+                workspace_state_model=object(),
+            ),
         )
         handler._present_mutation_error = lambda *args: errors.append(args)
         return handler, saves, errors
@@ -1315,15 +1363,17 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window="window",
             icon_provider=object(),
-            project_data_service=object(),
-            project_read_service=object(),
-            project_write_service=SimpleNamespace(queue_cover_sheet_save=queue),
-            infrastructure_provider=object(),
-            event_bus=object(),
-            ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: None),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            deferred_persistence_manager=object(),
-            workspace_state_model=object(),
+            services=CoverSheetHandlerServices(
+                project_data_service=object(),
+                project_read_service=object(),
+                project_write_service=SimpleNamespace(queue_cover_sheet_save=queue),
+                infrastructure_provider=object(),
+                event_bus=object(),
+                ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: None),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                deferred_persistence_manager=object(),
+                workspace_state_model=object(),
+            ),
         )
         handler._present_mutation_error = lambda *args: errors.append(args)
         return handler, saves, errors
@@ -1386,21 +1436,25 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window="window",
             icon_provider=_path_support__FakeIconProvider(),
-            project_data_service=SimpleNamespace(
-                is_current_bid_locked=lambda: False,
-                get_cover_sheet_snapshot=lambda _database_id, _bid_uid: data,
+            services=CoverSheetHandlerServices(
+                project_data_service=SimpleNamespace(
+                    is_current_bid_locked=lambda: False,
+                    get_cover_sheet_snapshot=lambda _database_id, _bid_uid: data,
+                ),
+                project_read_service=SimpleNamespace(),
+                project_write_service=SimpleNamespace(
+                    uses_sql_collaboration_mutations=lambda _database_id: True,
+                    queue_cover_sheet_save=queue,
+                ),
+                infrastructure_provider=SimpleNamespace(),
+                event_bus=SimpleNamespace(),
+                ui_state_manager=SimpleNamespace(
+                    get_selected_bid_ref=lambda: self.BID_REF
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                deferred_persistence_manager=SimpleNamespace(),
+                workspace_state_model=make_workspace_state_model(),
             ),
-            project_read_service=SimpleNamespace(),
-            project_write_service=SimpleNamespace(
-                uses_sql_collaboration_mutations=lambda _database_id: True,
-                queue_cover_sheet_save=queue,
-            ),
-            infrastructure_provider=SimpleNamespace(),
-            event_bus=SimpleNamespace(),
-            ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: self.BID_REF),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            deferred_persistence_manager=SimpleNamespace(),
-            workspace_state_model=make_workspace_state_model(),
         )
         with (
             patch(f"{self.MODULE}.confirm", return_value=True),
@@ -1447,15 +1501,17 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window="window",
             icon_provider=object(),
-            project_data_service=object(),
-            project_read_service=object(),
-            project_write_service=SimpleNamespace(queue_cover_sheet_save=queue),
-            infrastructure_provider=object(),
-            event_bus=object(),
-            ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: None),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            deferred_persistence_manager=object(),
-            workspace_state_model=object(),
+            services=CoverSheetHandlerServices(
+                project_data_service=object(),
+                project_read_service=object(),
+                project_write_service=SimpleNamespace(queue_cover_sheet_save=queue),
+                infrastructure_provider=object(),
+                event_bus=object(),
+                ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: None),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                deferred_persistence_manager=object(),
+                workspace_state_model=object(),
+            ),
         )
         errors = []
         handler._present_mutation_error = lambda *args: errors.append(args)
@@ -1471,15 +1527,17 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
             _path_support__FakeIconProvider(),
             None,
             _path_support__cover_sheet_data(),
-            save_cover_sheet_async_fn=lambda updates, completed: (
-                session.submit_mutation(
-                    lambda lease, done: handler._save_cover_sheet_async(
-                        self.BID_REF,
-                        updates,
-                        lambda success: done(success, None),
-                        edit_lease_handle=lease,
-                    ),
-                    lambda success, _value: completed(success),
+            sources=CoverSheetDialogSources(
+                save_cover_sheet_async_fn=lambda updates, completed: (
+                    session.submit_mutation(
+                        lambda lease, done: handler._save_cover_sheet_async(
+                            self.BID_REF,
+                            updates,
+                            lambda success: done(success, None),
+                            edit_lease_handle=lease,
+                        ),
+                        lambda success, _value: completed(success),
+                    )
                 )
             ),
         )
@@ -1568,15 +1626,17 @@ class CoverSheetSaveUnexpectedFailureTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window="window",
             icon_provider=object(),
-            project_data_service=object(),
-            project_read_service=object(),
-            project_write_service=SimpleNamespace(queue_cover_sheet_save=queue),
-            infrastructure_provider=object(),
-            event_bus=object(),
-            ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: None),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            deferred_persistence_manager=object(),
-            workspace_state_model=object(),
+            services=CoverSheetHandlerServices(
+                project_data_service=object(),
+                project_read_service=object(),
+                project_write_service=SimpleNamespace(queue_cover_sheet_save=queue),
+                infrastructure_provider=object(),
+                event_bus=object(),
+                ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: None),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                deferred_persistence_manager=object(),
+                workspace_state_model=object(),
+            ),
         )
         errors = []
         handler._present_mutation_error = lambda *args: errors.append(args)
@@ -1592,15 +1652,17 @@ class CoverSheetSaveUnexpectedFailureTests(unittest.TestCase):
             _path_support__FakeIconProvider(),
             None,
             _path_support__cover_sheet_data(),
-            save_cover_sheet_async_fn=lambda updates, completed: (
-                session.submit_mutation(
-                    lambda lease, done: handler._save_cover_sheet_async(
-                        self.BID_REF,
-                        updates,
-                        lambda success: done(success, None),
-                        edit_lease_handle=lease,
-                    ),
-                    lambda success, _value: completed(success),
+            sources=CoverSheetDialogSources(
+                save_cover_sheet_async_fn=lambda updates, completed: (
+                    session.submit_mutation(
+                        lambda lease, done: handler._save_cover_sheet_async(
+                            self.BID_REF,
+                            updates,
+                            lambda success: done(success, None),
+                            edit_lease_handle=lease,
+                        ),
+                        lambda success, _value: completed(success),
+                    )
                 )
             ),
         )
@@ -1680,15 +1742,17 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window="window",
             icon_provider=object(),
-            project_data_service=object(),
-            project_read_service=object(),
-            project_write_service=write_service,
-            infrastructure_provider=object(),
-            event_bus=object(),
-            ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: None),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            deferred_persistence_manager=object(),
-            workspace_state_model=object(),
+            services=CoverSheetHandlerServices(
+                project_data_service=object(),
+                project_read_service=object(),
+                project_write_service=write_service,
+                infrastructure_provider=object(),
+                event_bus=object(),
+                ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: None),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                deferred_persistence_manager=object(),
+                workspace_state_model=object(),
+            ),
         )
         prepared = []
         if with_coordinator:
@@ -1834,15 +1898,17 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
             _path_support__FakeIconProvider(),
             None,
             _path_support__cover_sheet_data(),
-            save_cover_sheet_async_fn=lambda updates, completed: (
-                session.submit_mutation(
-                    lambda lease_handle, done: handler._save_cover_sheet_async(
-                        self.BID_REF,
-                        updates,
-                        lambda success: done(success, None),
-                        edit_lease_handle=lease_handle,
-                    ),
-                    lambda success, _value: completed(success),
+            sources=CoverSheetDialogSources(
+                save_cover_sheet_async_fn=lambda updates, completed: (
+                    session.submit_mutation(
+                        lambda lease_handle, done: handler._save_cover_sheet_async(
+                            self.BID_REF,
+                            updates,
+                            lambda success: done(success, None),
+                            edit_lease_handle=lease_handle,
+                        ),
+                        lambda success, _value: completed(success),
+                    )
                 )
             ),
         )
@@ -2090,23 +2156,25 @@ class _SecondPassCoverSheetHarness:
         self.handler = CoverSheetHandler(
             window=self.window,
             icon_provider=_path_support__FakeIconProvider(),
-            project_data_service=self.project_data,
-            project_read_service=self.read,
-            project_write_service=self.write,
-            infrastructure_provider=SimpleNamespace(
-                get_pdf_page_sizes=lambda _path: []
+            services=CoverSheetHandlerServices(
+                project_data_service=self.project_data,
+                project_read_service=self.read,
+                project_write_service=self.write,
+                infrastructure_provider=SimpleNamespace(
+                    get_pdf_page_sizes=lambda _path: []
+                ),
+                event_bus=self.event_bus,
+                ui_state_manager=SimpleNamespace(
+                    get_selected_bid_ref=lambda: BidRef(self.file_path, "7")
+                ),
+                ui_access_manager=SimpleNamespace(
+                    is_allowed=lambda _feature: True, has_license=lambda: True
+                ),
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda _database_id: True
+                ),
+                workspace_state_model=make_workspace_state_model(),
             ),
-            event_bus=self.event_bus,
-            ui_state_manager=SimpleNamespace(
-                get_selected_bid_ref=lambda: BidRef(self.file_path, "7")
-            ),
-            ui_access_manager=SimpleNamespace(
-                is_allowed=lambda _feature: True, has_license=lambda: True
-            ),
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _database_id: True
-            ),
-            workspace_state_model=make_workspace_state_model(),
         )
         if sql:
             self.handler.set_ui_event_coordinator(self.coordinator)
@@ -2189,13 +2257,14 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         self.assertIs(data.pay_classes, harness.snapshot_pay_classes)
         self.assertIs(data.used_job_status_uids, harness.used_statuses)
         self.assertIs(dialog.args[1], harness.window)
-        self.assertEqual(dialog.kwargs["database_id"], "sql-database")
-        self.assertEqual(dialog.kwargs["pages_with_takeoffs"], {"p1"})
+        self.assertEqual(dialog.kwargs["sources"].database_id, "sql-database")
+        self.assertEqual(dialog.kwargs["sources"].pages_with_takeoffs, {"p1"})
         self.assertEqual(
-            dialog.kwargs["pages_requiring_delete_confirmation"], {"p1", "p2", "p3"}
+            dialog.kwargs["sources"].pages_requiring_delete_confirmation,
+            {"p1", "p2", "p3"},
         )
         self.assertTrue(dialog.kwargs["has_license"])
-        self.assertIs(dialog.kwargs["event_bus"], harness.event_bus)
+        self.assertIs(dialog.kwargs["sources"].event_bus, harness.event_bus)
 
     def test_access_open_reads_through_the_read_service_without_sql_wiring(self):
         harness = _SecondPassCoverSheetHarness(self, sql=False)
@@ -2208,11 +2277,14 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
                 ("read_delete_content", ("bid.mdb", "7")),
             ],
         )
-        self.assertEqual(dialog.kwargs["pages_with_takeoffs"], {"read-takeoff-page"})
         self.assertEqual(
-            dialog.kwargs["pages_requiring_delete_confirmation"], {"read-delete-page"}
+            dialog.kwargs["sources"].pages_with_takeoffs, {"read-takeoff-page"}
         )
-        self.assertEqual(dialog.kwargs["database_id"], "bid.mdb")
+        self.assertEqual(
+            dialog.kwargs["sources"].pages_requiring_delete_confirmation,
+            {"read-delete-page"},
+        )
+        self.assertEqual(dialog.kwargs["sources"].database_id, "bid.mdb")
         for name in (
             "save_job_statuses_async_fn",
             "reload_job_statuses_fn",
@@ -2223,13 +2295,19 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
             "reload_bid_areas_fn",
             "save_cover_sheet_async_fn",
         ):
-            self.assertIsNone(dialog.kwargs[name], name)
+            self.assertIsNone(getattr(dialog.kwargs["sources"], name), name)
         self.assertEqual(harness.requested, [])
         self.assertTrue(dialog.deleted)
         harness.calls.clear()
-        self.assertEqual(dialog.kwargs["employee_usage_fn"](), {"read-employees"})
-        self.assertEqual(dialog.kwargs["pay_class_usage_fn"](), {"read-pay_classes"})
-        self.assertEqual(dialog.kwargs["job_status_usage_fn"](), {"read-job_statuses"})
+        self.assertEqual(
+            dialog.kwargs["sources"].employee_usage_fn(), {"read-employees"}
+        )
+        self.assertEqual(
+            dialog.kwargs["sources"].pay_class_usage_fn(), {"read-pay_classes"}
+        )
+        self.assertEqual(
+            dialog.kwargs["sources"].job_status_usage_fn(), {"read-job_statuses"}
+        )
         self.assertEqual(
             harness.calls,
             [
@@ -2244,13 +2322,14 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         dialog = harness.open()
         harness.calls.clear()
         self.assertEqual(
-            dialog.kwargs["employee_usage_fn"](), {"project-data-employees"}
+            dialog.kwargs["sources"].employee_usage_fn(), {"project-data-employees"}
         )
         self.assertEqual(
-            dialog.kwargs["pay_class_usage_fn"](), {"project-data-pay_classes"}
+            dialog.kwargs["sources"].pay_class_usage_fn(), {"project-data-pay_classes"}
         )
         self.assertEqual(
-            dialog.kwargs["job_status_usage_fn"](), {"project-data-job_statuses"}
+            dialog.kwargs["sources"].job_status_usage_fn(),
+            {"project-data-job_statuses"},
         )
         self.assertEqual(
             harness.calls,
@@ -2262,12 +2341,12 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         )
         harness.calls.clear()
         self.assertIs(
-            dialog.kwargs["reload_job_statuses_fn"](), harness.snapshot_statuses
+            dialog.kwargs["sources"].reload_job_statuses_fn(), harness.snapshot_statuses
         )
-        employees, pay_classes = dialog.kwargs["reload_employees_fn"]()
+        employees, pay_classes = dialog.kwargs["sources"].reload_employees_fn()
         self.assertIs(employees, harness.snapshot_employees)
         self.assertIs(pay_classes, harness.snapshot_pay_classes)
-        self.assertIs(dialog.kwargs["reload_bid_areas_fn"](), harness.areas)
+        self.assertIs(dialog.kwargs["sources"].reload_bid_areas_fn(), harness.areas)
         self.assertEqual(
             harness.calls,
             [
@@ -2361,7 +2440,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
                 self.assertEqual(len(harness.ended), 1)
 
     def _drive_master_save(self, harness, dialog, key, family, title):
-        save = dialog.kwargs[key]
+        save = getattr(dialog.kwargs["sources"], key)
         results = []
         changes = {"new": [], "updated": [], "deleted_uids": ["x"]}
         initial = harness.requested[0]
@@ -2686,7 +2765,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
                     harness=harness,
                     outcomes=outcomes,
                 ):
-                    save = dialog.kwargs["save_cover_sheet_async_fn"]
+                    save = dialog.kwargs["sources"].save_cover_sheet_async_fn
                     outcomes.append(
                         save(
                             dialog_updates,
@@ -2717,7 +2796,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         outcomes = []
 
         def drive(dialog):
-            save = dialog.kwargs["save_cover_sheet_async_fn"]
+            save = dialog.kwargs["sources"].save_cover_sheet_async_fn
 
             def append(success):
                 return outcomes.append(success)
@@ -2741,7 +2820,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         results = []
 
         def drive(dialog):
-            save = dialog.kwargs["save_bid_areas_async_fn"]
+            save = dialog.kwargs["sources"].save_bid_areas_async_fn
             self.assertTrue(save(["area-change"], lambda *args: results.append(args)))
             name, args, callback, kwargs = harness.queued[-1]
             self.assertEqual(
@@ -2894,9 +2973,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
 
 def _second_pass_unexpected_modal(name):
     def refuse(*_args, **_kwargs):
-        raise AssertionError(
-            f"unexpected modal call {name}: patch it in the test that expects it"
-        )
+        raise _unexpected_modal_call_patch(name)
 
     return refuse
 

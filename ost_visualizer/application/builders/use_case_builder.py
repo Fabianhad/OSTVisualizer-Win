@@ -4,8 +4,15 @@ from ...domain.aggregates.ost_aggregate import OstAggregate
 from ..interfaces.i_api_client_provider import IApiClientProvider
 from ..service_container import ServiceContainer
 from ..services.active_bid_write_guard import ActiveBidWriteGuard
-from ..services.annotation_write_service import AnnotationWriteService
-from ..services.project_write_service import ProjectWriteService
+from ..services.annotation_write_service import (
+    AnnotationWriteService,
+    AnnotationWriteUseCases,
+)
+from ..services.base_write_service import WriteServiceDependencies
+from ..services.project_write_service import (
+    ProjectWriteService,
+    ProjectWriteUseCases,
+)
 from ..use_cases.license.activate_license_use_case import ActivateLicenseUseCase
 from ..use_cases.license.deactivate_license_use_case import DeactivateLicenseUseCase
 from ..use_cases.license.validate_license_use_case import ValidateLicenseUseCase
@@ -205,6 +212,66 @@ class UseCaseBuilder:
         write_logger = self.logger.getChild("Write")
         ann_logger = self.logger.getChild("Annotation")
         bid_write_guard = ActiveBidWriteGuard(project_data_service)
+        use_cases, annotation_use_cases = self._create_write_use_cases(
+            mdb_writer, write_logger, ann_logger
+        )
+        project_read_service = self.container.get("project_read_service")
+        self._register_write_use_case_instances(use_cases, annotation_use_cases)
+        self.container.register_instance(
+            "project_write_service",
+            ProjectWriteService(
+                use_cases,
+                annotation_use_cases,
+                WriteServiceDependencies(
+                    reload_database=reload_database_uc.execute_after_write,
+                    event_bus=event_bus,
+                    bid_write_guard=bid_write_guard,
+                    project_data_service=project_data_service,
+                    mutation_executor=mdb_writer,
+                    session_registry=self.container.get("database_session_registry"),
+                    concurrency_tokens=self.container.get(
+                        "database_concurrency_tokens"
+                    ),
+                    database_capability_service=self.container.get(
+                        "database_capability_service"
+                    ),
+                ),
+                sql_collaboration_provider=(
+                    lambda container=self.container: container.get(
+                        "sql_collaboration_coordinator"
+                    )
+                ),
+                condition_family_reader=project_read_service.get_condition_family,
+                connection_manager=connection_manager,
+                condition_type_uids_in_use_provider=(
+                    project_read_service.get_condition_type_uids_in_use
+                ),
+            ),
+        )
+        self.container.register_instance(
+            "annotation_write_service",
+            AnnotationWriteService(
+                annotation_use_cases,
+                WriteServiceDependencies(
+                    reload_database=reload_database_uc.execute_after_write,
+                    event_bus=event_bus,
+                    bid_write_guard=bid_write_guard,
+                    mutation_executor=mdb_writer,
+                    session_registry=self.container.get("database_session_registry"),
+                    project_data_service=project_data_service,
+                    concurrency_tokens=self.container.get(
+                        "database_concurrency_tokens"
+                    ),
+                    database_capability_service=self.container.get(
+                        "database_capability_service"
+                    ),
+                ),
+            ),
+        )
+
+    def _create_write_use_cases(
+        self, mdb_writer, write_logger, ann_logger
+    ) -> tuple[ProjectWriteUseCases, AnnotationWriteUseCases]:
         delete_bids_uc = DeleteBidsUseCase(
             mdb_writer, write_logger.getChild("DeleteBids")
         )
@@ -360,64 +427,8 @@ class UseCaseBuilder:
         save_page_view_state_uc = SavePageViewStateUseCase(
             mdb_writer, write_logger.getChild("SavePageViewState")
         )
-        project_read_service = self.container.get("project_read_service")
-        self.container.register_instance("delete_bids_use_case", delete_bids_uc)
-        self.container.register_instance("delete_projects_use_case", delete_projects_uc)
-        self.container.register_instance("create_project_use_case", create_project_uc)
-        self.container.register_instance("rename_project_use_case", rename_project_uc)
-        self.container.register_instance("move_bids_use_case", move_bids_uc)
-        self.container.register_instance("duplicate_bid_use_case", duplicate_bid_uc)
-        self.container.register_instance(
-            "delete_conditions_use_case", delete_conditions_uc
-        )
-        self.container.register_instance(
-            "duplicate_conditions_use_case", duplicate_conditions_uc
-        )
-        self.container.register_instance(
-            "update_condition_use_case", update_condition_uc
-        )
-        self.container.register_instance(
-            "renumber_conditions_use_case", renumber_conditions_uc
-        )
-        self.container.register_instance(
-            "save_takeoff_positions_use_case", save_takeoff_positions_uc
-        )
-        self.container.register_instance(
-            "save_takeoff_rotations_use_case", save_takeoff_rotations_uc
-        )
-        self.container.register_instance(
-            "save_takeoff_text_properties_use_case",
-            save_takeoff_text_properties_uc,
-        )
-        self.container.register_instance(
-            "save_takeoffs_area_use_case", save_takeoffs_area_uc
-        )
-        self.container.register_instance(
-            "save_takeoffs_condition_use_case", save_takeoffs_condition_uc
-        )
-        self.container.register_instance(
-            "set_takeoffs_negative_use_case", set_takeoffs_negative_uc
-        )
-        self.container.register_instance("insert_takeoffs_use_case", insert_takeoffs_uc)
-        self.container.register_instance("delete_takeoffs_use_case", delete_takeoffs_uc)
-        self.container.register_instance("delete_pages_use_case", delete_pages_uc)
-        self.container.register_instance(
-            "save_annotation_positions_use_case", save_annotation_positions_uc
-        )
-        self.container.register_instance(
-            "save_annotation_text_properties_use_case",
-            save_annotation_text_properties_uc,
-        )
-        self.container.register_instance(
-            "save_annotation_styles_use_case",
-            save_annotation_styles_uc,
-        )
-        self.container.register_instance(
-            "insert_annotations_use_case", insert_annotations_uc
-        )
-        self.container.register_instance(
-            "project_write_service",
-            ProjectWriteService(
+        return (
+            ProjectWriteUseCases(
                 delete_bids=delete_bids_uc,
                 delete_projects=delete_projects_uc,
                 create_project=create_project_uc,
@@ -468,52 +479,89 @@ class UseCaseBuilder:
                 swap_layer_sequence=swap_layer_sequence_uc,
                 save_bid_selected_page=save_bid_selected_page_uc,
                 save_page_view_state=save_page_view_state_uc,
-                connection_manager=connection_manager,
-                reload_database=reload_database_uc.execute_after_write,
-                event_bus=event_bus,
-                bid_write_guard=bid_write_guard,
-                project_data_service=project_data_service,
-                condition_family_reader=project_read_service.get_condition_family,
-                condition_type_uids_in_use_provider=(
-                    project_read_service.get_condition_type_uids_in_use
-                ),
-                mutation_executor=mdb_writer,
-                session_registry=self.container.get("database_session_registry"),
-                concurrency_tokens=self.container.get("database_concurrency_tokens"),
-                database_capability_service=self.container.get(
-                    "database_capability_service"
-                ),
-                sql_collaboration_provider=(
-                    lambda container=self.container: container.get(
-                        "sql_collaboration_coordinator"
-                    )
-                ),
-                delete_annotations=delete_annotations_uc,
-                insert_annotations=insert_annotations_uc,
-                save_annotation_positions=save_annotation_positions_uc,
-                save_annotation_text_properties=(save_annotation_text_properties_uc),
-                save_annotation_styles=save_annotation_styles_uc,
             ),
-        )
-        self.container.register_instance(
-            "annotation_write_service",
-            AnnotationWriteService(
+            AnnotationWriteUseCases(
                 save_annotation_positions=save_annotation_positions_uc,
                 save_annotation_text_properties=save_annotation_text_properties_uc,
                 save_annotation_styles=save_annotation_styles_uc,
                 insert_annotations=insert_annotations_uc,
                 delete_annotations=delete_annotations_uc,
-                reload_database=reload_database_uc.execute_after_write,
-                event_bus=event_bus,
-                bid_write_guard=bid_write_guard,
-                mutation_executor=mdb_writer,
-                session_registry=self.container.get("database_session_registry"),
-                project_data_service=project_data_service,
-                concurrency_tokens=self.container.get("database_concurrency_tokens"),
-                database_capability_service=self.container.get(
-                    "database_capability_service"
-                ),
             ),
+        )
+
+    def _register_write_use_case_instances(
+        self,
+        use_cases: ProjectWriteUseCases,
+        annotation_use_cases: AnnotationWriteUseCases,
+    ) -> None:
+        self.container.register_instance("delete_bids_use_case", use_cases.delete_bids)
+        self.container.register_instance(
+            "delete_projects_use_case", use_cases.delete_projects
+        )
+        self.container.register_instance(
+            "create_project_use_case", use_cases.create_project
+        )
+        self.container.register_instance(
+            "rename_project_use_case", use_cases.rename_project
+        )
+        self.container.register_instance("move_bids_use_case", use_cases.move_bids)
+        self.container.register_instance(
+            "duplicate_bid_use_case", use_cases.duplicate_bid
+        )
+        self.container.register_instance(
+            "delete_conditions_use_case", use_cases.delete_conditions
+        )
+        self.container.register_instance(
+            "duplicate_conditions_use_case", use_cases.duplicate_conditions
+        )
+        self.container.register_instance(
+            "update_condition_use_case", use_cases.update_condition
+        )
+        self.container.register_instance(
+            "renumber_conditions_use_case", use_cases.renumber_conditions
+        )
+        self.container.register_instance(
+            "save_takeoff_positions_use_case", use_cases.save_takeoff_positions
+        )
+        self.container.register_instance(
+            "save_takeoff_rotations_use_case", use_cases.save_takeoff_rotations
+        )
+        self.container.register_instance(
+            "save_takeoff_text_properties_use_case",
+            use_cases.save_takeoff_text_properties,
+        )
+        self.container.register_instance(
+            "save_takeoffs_area_use_case", use_cases.save_takeoffs_area
+        )
+        self.container.register_instance(
+            "save_takeoffs_condition_use_case", use_cases.save_takeoffs_condition
+        )
+        self.container.register_instance(
+            "set_takeoffs_negative_use_case", use_cases.set_takeoffs_negative
+        )
+        self.container.register_instance(
+            "insert_takeoffs_use_case", use_cases.insert_takeoffs
+        )
+        self.container.register_instance(
+            "delete_takeoffs_use_case", use_cases.delete_takeoffs
+        )
+        self.container.register_instance(
+            "delete_pages_use_case", use_cases.delete_pages
+        )
+        self.container.register_instance(
+            "save_annotation_positions_use_case",
+            annotation_use_cases.save_annotation_positions,
+        )
+        self.container.register_instance(
+            "save_annotation_text_properties_use_case",
+            annotation_use_cases.save_annotation_text_properties,
+        )
+        self.container.register_instance(
+            "save_annotation_styles_use_case",
+            annotation_use_cases.save_annotation_styles,
+        )
+        self.container.register_instance(
+            "insert_annotations_use_case", annotation_use_cases.insert_annotations
         )
 
     def _register_license_use_cases(self, license_model) -> None:

@@ -7,6 +7,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
 
 from ...config import COMPACT_SPACING, DIALOG_BUTTON_WIDTH, RELAXED_SPACING
+from ...errors import options_category_item_is_missing
 from ...texts import (
     FONTS_COLORS_TAB_BUTTON_CHANGE_COLOR,
     FONTS_COLORS_TAB_BUTTON_CHANGE_FONT,
@@ -185,7 +186,7 @@ class FontsColorsTab(QtWidgets.QWidget):
             return None
         category_id = item.data(QtCore.Qt.ItemDataRole.UserRole)
         if not isinstance(category_id, str) or not category_id:
-            raise RuntimeError("Options category item is missing its stable ID")
+            raise options_category_item_is_missing()
         return category_id
 
     def _refresh_font_preview(self, *_args) -> None:

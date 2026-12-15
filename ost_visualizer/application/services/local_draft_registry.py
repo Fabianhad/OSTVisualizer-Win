@@ -11,6 +11,7 @@ from ..dtos.collaboration_resource_catalog import (
     resource_definition,
 )
 from ..dtos.local_draft_dtos import LocalDraft, LocalDraftConflict, LocalDraftState
+from ..errors import local_draft_is_no_longer_active, local_draft_must_affect
 
 if TYPE_CHECKING:
     from ..dtos.collaboration_dtos import (
@@ -40,7 +41,7 @@ class LocalDraftRegistry:
         operation_id: str = "",
     ) -> LocalDraft:
         if not affected_resources:
-            raise ValueError("A local draft must affect at least one resource")
+            raise local_draft_must_affect()
         draft = LocalDraft(
             draft_id=str(uuid.uuid4()),
             draft_type=draft_type,
@@ -145,7 +146,7 @@ class LocalDraftRegistry:
         with self._lock:
             draft = self._drafts.get(draft_id)
             if draft is None:
-                raise ValueError("The local draft is no longer active")
+                raise local_draft_is_no_longer_active()
             self._drafts[draft_id] = replace(
                 draft,
                 base_tokens=tuple(sorted(base_tokens, key=lambda item: item[0])),
@@ -236,7 +237,7 @@ class LocalDraftRegistry:
         with self._lock:
             draft = self._drafts.get(draft_id)
             if draft is None:
-                raise ValueError("The local draft is no longer active")
+                raise local_draft_is_no_longer_active()
             self._drafts[draft_id] = replace(
                 draft,
                 state=state,

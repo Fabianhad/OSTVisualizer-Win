@@ -21,6 +21,18 @@ from ost_visualizer.domain.entities.database_descriptor import (
 _MAX_JOIN_TIMEOUT = 0.5
 
 
+def _workspace_unavailable() -> OSError:
+    return OSError("workspace unavailable")
+
+
+def _workspace_read_unavailable() -> OSError:
+    return OSError("workspace read unavailable")
+
+
+def _test_did_not_release_blocked_workspace() -> TimeoutError:
+    return TimeoutError("test did not release blocked workspace write")
+
+
 class _Registry:
     def __init__(self):
         self.descriptors = {
@@ -64,7 +76,7 @@ class _MemoryRepository:
         with self.shared.lock:
             self.reads.append((database_id, bid_uid))
             if self.fail_read:
-                raise OSError("workspace read unavailable")
+                raise _workspace_read_unavailable()
             active, views = self.shared.rows.get(
                 self._key(database_id, bid_uid), (None, {})
             )
@@ -90,11 +102,11 @@ class _MemoryRepository:
         with self.shared.lock:
             self.attempts.append(request)
         if self.fail:
-            raise OSError("workspace unavailable")
+            raise _workspace_unavailable()
         if self.block:
             self.started.set()
             if not self.release.wait(5.0):
-                raise TimeoutError("test did not release blocked workspace write")
+                raise _test_did_not_release_blocked_workspace()
 
 
 class _WorkspaceFixture(unittest.TestCase):

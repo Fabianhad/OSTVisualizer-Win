@@ -4,7 +4,7 @@ import weakref
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import cast
+from typing import TypedDict, Unpack, cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
@@ -63,6 +63,10 @@ from ...config import (
     VIEWER_SCALE_COMBO_WIDTH,
 )
 from ...dialogs.select_named_view_dialog import SelectNamedViewDialog
+from ...errors import (
+    committed_paste_is_missing_authoritative_uid,
+    editable_detached_views_require_an_annotation,
+)
 from ...managers.icon_manager import IconId, IconManager
 from ...managers.ui_access_manager import PlanSurfaceAccessState
 from ...modes.cursor import (
@@ -117,6 +121,7 @@ from ...utils.annotation_style_controls import (
     apply_annotation_tool_icon_color,
     create_annotation_tool_split_button,
 )
+from ...utils.keyword_options import reject_unknown_options
 from ...utils.messagebox import confirm, show_error, show_warning
 from ...utils.named_view_focus import focus_plan_view_on_named_view
 from ...utils.named_view_validation import (
@@ -146,6 +151,73 @@ class DetachedPageViewWindowConfig:
     annotation_tool_specs: tuple[PlanToolSpec, ...] = ()
 
 
+class DetachedPageViewWindowOptions(TypedDict, total=False):
+    bid: Bid | None
+    pages_with_takeoffs: set[str] | None
+    on_page_selected: Callable[[str], None] | None
+    named_views: list[NamedViewEntry] | None
+    on_named_view_selected: Callable[[str, str], None] | None
+    on_scale_changed: Callable[[str, float, float], None] | None
+    annotation_write_service: object
+    project_write_service: object
+    file_path: str | None
+    undo_service: object
+    initial_geometry: QtCore.QByteArray | None
+    initial_is_maximized: bool
+    initial_is_fullscreen: bool
+    navigation_source: DetachedViewNavigationSource | None
+    show_page_index: bool
+    show_sheet_number: bool
+    roping_selection_method: str
+    disable_high_resolution_images: bool
+    intelligent_paste_enabled: bool
+    advanced_mouse_controls_enabled: bool
+    default_auto_zoom_level: int
+    use_full_window_crosshairs: bool
+    crosshair_color: str
+    crosshair_line_thickness: int
+    mouse_unpressed_snap_angle: int
+    mouse_pressed_snap_angle: int
+    snap_to_grid_enabled: bool
+    snap_to_grid_threshold_px: int
+    snap_to_pdf_lines_enabled: bool
+    snap_to_pdf_lines_threshold_px: int
+    snap_to_takeoffs_enabled: bool
+    snap_to_takeoffs_threshold_px: int
+    snap_to_right_angle_enabled: bool
+    snap_to_right_angle_threshold_px: int
+    annotation_style_getter: Callable[[str], AnnotationStyle] | None
+    annotation_style_setter: Callable[..., AnnotationStyle] | None
+    linked_hotlink_resolver: Callable[[set[str]], list] | None
+    annotation_write_coordinator: object
+    parent: QtWidgets.QWidget | None
+
+
+@dataclass(frozen=True)
+class DetachedWindowPreferences:
+    show_page_index: bool
+    show_sheet_number: bool
+    roping_selection_method: str
+    inactive_object_color: str
+    disable_high_resolution_images: bool
+    intelligent_paste_enabled: bool
+    advanced_mouse_controls_enabled: bool
+    default_auto_zoom_level: int
+    use_full_window_crosshairs: bool
+    crosshair_color: str
+    crosshair_line_thickness: int
+    mouse_unpressed_snap_angle: int
+    mouse_pressed_snap_angle: int
+    snap_to_grid_enabled: bool
+    snap_to_grid_threshold_px: int
+    snap_to_pdf_lines_enabled: bool
+    snap_to_pdf_lines_threshold_px: int
+    snap_to_takeoffs_enabled: bool
+    snap_to_takeoffs_threshold_px: int
+    snap_to_right_angle_enabled: bool
+    snap_to_right_angle_threshold_px: int
+
+
 class DetachedPageViewWindow(QtWidgets.QMainWindow):
     dropdown_size_changed = QtCore.Signal()
     area_placement_state_changed = QtCore.Signal(bool)
@@ -161,47 +233,12 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         color_service: IColorService,
         renderers: PlanViewRenderers,
         config: DetachedPageViewWindowConfig,
-        bid: Bid | None = None,
-        pages_with_takeoffs: set[str] | None = None,
-        on_page_selected: Callable[[str], None] | None = None,
-        named_views: list[NamedViewEntry] | None = None,
-        on_named_view_selected: Callable[[str, str], None] | None = None,
-        on_scale_changed: Callable[[str, float, float], None] | None = None,
-        annotation_write_service=None,
-        project_write_service=None,
-        file_path: str | None = None,
-        undo_service=None,
-        initial_geometry: QtCore.QByteArray | None = None,
-        initial_is_maximized: bool = False,
-        initial_is_fullscreen: bool = False,
-        navigation_source: DetachedViewNavigationSource | None = None,
-        show_page_index: bool = False,
-        show_sheet_number: bool = False,
-        roping_selection_method: str = Config.DEFAULT_ROPING_SELECTION_METHOD,
-        disable_high_resolution_images: bool = False,
-        intelligent_paste_enabled: bool = True,
-        advanced_mouse_controls_enabled: bool = True,
-        default_auto_zoom_level: int = 0,
-        use_full_window_crosshairs: bool = False,
-        crosshair_color: str = "#00ff00",
-        crosshair_line_thickness: int = 1,
-        mouse_unpressed_snap_angle: int = 15,
-        mouse_pressed_snap_angle: int = 0,
-        snap_to_grid_enabled: bool = True,
-        snap_to_grid_threshold_px: int = Config.DEFAULT_SNAP_THRESHOLD_PX,
-        snap_to_pdf_lines_enabled: bool = True,
-        snap_to_pdf_lines_threshold_px: int = Config.DEFAULT_SNAP_THRESHOLD_PX,
-        snap_to_takeoffs_enabled: bool = True,
-        snap_to_takeoffs_threshold_px: int = Config.DEFAULT_SNAP_THRESHOLD_PX,
-        snap_to_right_angle_enabled: bool = False,
-        snap_to_right_angle_threshold_px: int = Config.DEFAULT_SNAP_THRESHOLD_PX,
-        annotation_style_getter: Callable[[str], AnnotationStyle] | None = None,
-        annotation_style_setter: Callable[..., AnnotationStyle] | None = None,
-        linked_hotlink_resolver: Callable[[set[str]], list] | None = None,
-        annotation_write_coordinator=None,
-        parent: QtWidgets.QWidget | None = None,
+        **options: Unpack[DetachedPageViewWindowOptions],
     ):
-        super().__init__(parent)
+        reject_unknown_options(
+            "DetachedPageViewWindow.__init__", options, DetachedPageViewWindowOptions
+        )
+        super().__init__(options.get("parent"))
         self.logger = logging.getLogger(__name__)
         self.icon_provider = icon_provider
         self.view: AnnotationView | None = view
@@ -210,24 +247,110 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._color_service = color_service
         self._renderers = renderers
         self._config = config
-        self._pages_with_takeoffs: set[str] = set(pages_with_takeoffs or ())
-        self._on_page_selected: Callable[[str], None] | None = on_page_selected
-        self._named_views: list[NamedViewEntry] = list(named_views or [])
-        self._on_named_view_selected: Callable[[str, str], None] | None = (
-            on_named_view_selected
+        self._pages_with_takeoffs: set[str] = set(
+            options.get("pages_with_takeoffs") or ()
+        )
+        self._on_page_selected: Callable[[str], None] | None = options.get(
+            "on_page_selected"
+        )
+        self._named_views: list[NamedViewEntry] = list(options.get("named_views") or [])
+        self._on_named_view_selected: Callable[[str, str], None] | None = options.get(
+            "on_named_view_selected"
         )
         self._on_scale_changed: Callable[[str, float, float], None] | None = (
-            on_scale_changed
+            options.get("on_scale_changed")
         )
-        self._ann_write_svc = annotation_write_service
-        self._project_write_svc = project_write_service
-        self._annotation_write_coordinator = annotation_write_coordinator
-        if config.allow_annotation_editing and annotation_write_coordinator is None:
-            raise ValueError(
-                "Editable detached views require an annotation write coordinator"
+        self._ann_write_svc = options.get("annotation_write_service")
+        self._project_write_svc = options.get("project_write_service")
+        self._annotation_write_coordinator = options.get("annotation_write_coordinator")
+        if (
+            config.allow_annotation_editing
+            and self._annotation_write_coordinator is None
+        ):
+            raise editable_detached_views_require_an_annotation()
+        self._file_path: str | None = options.get("file_path")
+        self._undo_svc = options.get("undo_service")
+        self._init_runtime_state(config)
+        self._navigation_source = options.get("navigation_source")
+        self._show_page_index = bool(options.get("show_page_index", False))
+        self._show_sheet_number = bool(options.get("show_sheet_number", False))
+        self._roping_selection_method = options.get(
+            "roping_selection_method", Config.DEFAULT_ROPING_SELECTION_METHOD
+        )
+        self._disable_high_resolution_images = bool(
+            options.get("disable_high_resolution_images", False)
+        )
+        self._intelligent_paste_enabled = bool(
+            options.get("intelligent_paste_enabled", True)
+        )
+        self._advanced_mouse_controls_enabled = bool(
+            options.get("advanced_mouse_controls_enabled", True)
+        )
+        self._default_auto_zoom_level = int(options.get("default_auto_zoom_level", 0))
+        self._use_full_window_crosshairs = bool(
+            options.get("use_full_window_crosshairs", False)
+        )
+        self._crosshair_color = options.get("crosshair_color", "#00ff00")
+        self._crosshair_line_thickness = int(options.get("crosshair_line_thickness", 1))
+        self._mouse_unpressed_snap_angle = int(
+            options.get("mouse_unpressed_snap_angle", 15)
+        )
+        self._mouse_pressed_snap_angle = int(options.get("mouse_pressed_snap_angle", 0))
+        self._snap_to_grid_enabled = bool(options.get("snap_to_grid_enabled", True))
+        self._snap_to_grid_threshold_px = int(
+            options.get("snap_to_grid_threshold_px", Config.DEFAULT_SNAP_THRESHOLD_PX)
+        )
+        self._snap_to_pdf_lines_enabled = bool(
+            options.get("snap_to_pdf_lines_enabled", True)
+        )
+        self._snap_to_pdf_lines_threshold_px = int(
+            options.get(
+                "snap_to_pdf_lines_threshold_px", Config.DEFAULT_SNAP_THRESHOLD_PX
             )
-        self._file_path: str | None = file_path
-        self._undo_svc = undo_service
+        )
+        self._snap_to_takeoffs_enabled = bool(
+            options.get("snap_to_takeoffs_enabled", True)
+        )
+        self._snap_to_takeoffs_threshold_px = int(
+            options.get(
+                "snap_to_takeoffs_threshold_px", Config.DEFAULT_SNAP_THRESHOLD_PX
+            )
+        )
+        self._snap_to_right_angle_enabled = bool(
+            options.get("snap_to_right_angle_enabled", False)
+        )
+        self._snap_to_right_angle_threshold_px = int(
+            options.get(
+                "snap_to_right_angle_threshold_px", Config.DEFAULT_SNAP_THRESHOLD_PX
+            )
+        )
+        self._scale_combo: ResizableComboBox | None = None
+        self._btn_select: QtWidgets.QToolButton | None = None
+        self._annotation_tool_buttons: dict[str, QtWidgets.QToolButton] = {}
+        self._annotation_style_getter = (
+            options.get("annotation_style_getter") or get_annotation_style_for_tool
+        )
+        self._annotation_style_setter = (
+            options.get("annotation_style_setter") or set_annotation_style_for_tool
+        )
+        self._linked_hotlink_resolver = options.get("linked_hotlink_resolver")
+        self._configure_window_chrome(config)
+        self._setup_ui()
+        self._connect_plan_view_page_signals()
+        if bid := options.get("bid"):
+            self._populate_page_combo(bid)
+        if self._named_views:
+            self._populate_named_view_combo()
+        self.set_initial_window_state(
+            options.get("initial_geometry") or QtCore.QByteArray(),
+            options.get("initial_is_maximized", False),
+            options.get("initial_is_fullscreen", False),
+        )
+        self._create_show_timers()
+        self.load_view(view, navigation_source=options.get("navigation_source"))
+        self.event_bus.subscribe(AppEvents.EDIT_LEASE_LOST, self._on_edit_lease_lost)
+
+    def _init_runtime_state(self, config: DetachedPageViewWindowConfig) -> None:
         self._pending_annotation_mutations_by_context: dict[
             tuple[str, str], set[tuple[str, str]]
         ] = {}
@@ -254,37 +377,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._initial_geometry = QtCore.QByteArray()
         self._initial_show_maximized = False
         self._initial_show_fullscreen = False
-        self._navigation_source = navigation_source
-        self._show_page_index = bool(show_page_index)
-        self._show_sheet_number = bool(show_sheet_number)
-        self._roping_selection_method = roping_selection_method
-        self._disable_high_resolution_images = bool(disable_high_resolution_images)
-        self._intelligent_paste_enabled = bool(intelligent_paste_enabled)
-        self._advanced_mouse_controls_enabled = bool(advanced_mouse_controls_enabled)
-        self._default_auto_zoom_level = int(default_auto_zoom_level)
-        self._use_full_window_crosshairs = bool(use_full_window_crosshairs)
-        self._crosshair_color = crosshair_color
-        self._crosshair_line_thickness = int(crosshair_line_thickness)
-        self._mouse_unpressed_snap_angle = int(mouse_unpressed_snap_angle)
-        self._mouse_pressed_snap_angle = int(mouse_pressed_snap_angle)
-        self._snap_to_grid_enabled = bool(snap_to_grid_enabled)
-        self._snap_to_grid_threshold_px = int(snap_to_grid_threshold_px)
-        self._snap_to_pdf_lines_enabled = bool(snap_to_pdf_lines_enabled)
-        self._snap_to_pdf_lines_threshold_px = int(snap_to_pdf_lines_threshold_px)
-        self._snap_to_takeoffs_enabled = bool(snap_to_takeoffs_enabled)
-        self._snap_to_takeoffs_threshold_px = int(snap_to_takeoffs_threshold_px)
-        self._snap_to_right_angle_enabled = bool(snap_to_right_angle_enabled)
-        self._snap_to_right_angle_threshold_px = int(snap_to_right_angle_threshold_px)
-        self._scale_combo: ResizableComboBox | None = None
-        self._btn_select: QtWidgets.QToolButton | None = None
-        self._annotation_tool_buttons: dict[str, QtWidgets.QToolButton] = {}
-        self._annotation_style_getter = (
-            annotation_style_getter or get_annotation_style_for_tool
-        )
-        self._annotation_style_setter = (
-            annotation_style_setter or set_annotation_style_for_tool
-        )
-        self._linked_hotlink_resolver = linked_hotlink_resolver
+
+    def _configure_window_chrome(self, config: DetachedPageViewWindowConfig) -> None:
         self.setWindowTitle(config.window_title)
         self.setWindowFlags(
             QtCore.Qt.WindowType.Window
@@ -294,19 +388,13 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         )
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.icon_provider.set_window_icon(self)
-        self._setup_ui()
+
+    def _connect_plan_view_page_signals(self) -> None:
         self.plan_view.page_geometry_ready.connect(self._on_page_geometry_ready)
         self.plan_view.page_fully_loaded.connect(self._on_page_loaded)
         self.plan_view.page_view_state_changed.connect(self._on_page_view_state_changed)
-        if bid:
-            self._populate_page_combo(bid)
-        if self._named_views:
-            self._populate_named_view_combo()
-        self.set_initial_window_state(
-            initial_geometry or QtCore.QByteArray(),
-            initial_is_maximized,
-            initial_is_fullscreen,
-        )
+
+    def _create_show_timers(self) -> None:
         self._show_timer = QtCore.QTimer(self)
         self._show_timer.setSingleShot(True)
         self._show_timer.timeout.connect(self._on_show_timeout)
@@ -315,8 +403,6 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._named_view_resize_focus_timer.timeout.connect(
             self._apply_named_view_focus_after_resize
         )
-        self.load_view(view, navigation_source=navigation_source)
-        self.event_bus.subscribe(AppEvents.EDIT_LEASE_LOST, self._on_edit_lease_lost)
 
     def set_initial_window_state(
         self,
@@ -364,6 +450,21 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             annotation_layout = QtWidgets.QHBoxLayout(annotation_bar)
             annotation_layout.setContentsMargins(*INLINE_MARGINS)
             annotation_layout.setSpacing(COMPACT_SPACING)
+        self._build_page_navigation_controls(nav_layout)
+        btn_size = QtCore.QSize(*DEFAULT_ICON_SIZE)
+        self._build_cursor_tool_buttons(
+            nav_bar, nav_layout, annotation_bar, annotation_layout, btn_size
+        )
+        self._build_zoom_buttons(nav_layout, btn_size)
+        main_layout.addWidget(nav_bar)
+        if annotation_bar is not None:
+            main_layout.addWidget(annotation_bar)
+        self._create_plan_view()
+        main_layout.addWidget(self.plan_view, 1)
+        self._connect_plan_view_signals()
+        self._connect_navigation_controls()
+
+    def _build_page_navigation_controls(self, nav_layout) -> None:
         self._btn_prev = QtWidgets.QPushButton()
         IconManager.apply(self._btn_prev, IconId.PREVIOUS_PAGE)
         self._btn_prev.setIconSize(QtCore.QSize(*DEFAULT_ICON_SIZE))
@@ -401,7 +502,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             self._scale_combo.setCurrentIndex(-1)
             nav_layout.addWidget(QtWidgets.QLabel(SCALE_LABEL))
             nav_layout.addWidget(self._scale_combo)
-        btn_size = QtCore.QSize(*DEFAULT_ICON_SIZE)
+
+    def _build_cursor_tool_buttons(
+        self, nav_bar, nav_layout, annotation_bar, annotation_layout, btn_size
+    ) -> None:
         self._cursor_group = QtWidgets.QButtonGroup(nav_bar)
         self._cursor_group.setExclusive(True)
         if self._config.show_select_tool:
@@ -464,6 +568,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._btn_zoom_mode.setToolTip(ACTION_ZOOM_TOOLTIP)
         self._cursor_group.addButton(self._btn_zoom_mode)
         nav_layout.addWidget(self._btn_zoom_mode)
+
+    def _build_zoom_buttons(self, nav_layout, btn_size) -> None:
         self._btn_fit = QtWidgets.QToolButton()
         IconManager.apply(self._btn_fit, IconId.RESET_VIEW)
         self._btn_fit.setIconSize(btn_size)
@@ -479,9 +585,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         nav_layout.addWidget(self._btn_fit)
         nav_layout.addWidget(self._btn_zoom_in)
         nav_layout.addWidget(self._btn_zoom_out)
-        main_layout.addWidget(nav_bar)
-        if annotation_bar is not None:
-            main_layout.addWidget(annotation_bar)
+
+    def _create_plan_view(self) -> None:
         self.plan_view = TakeoffPlanView(
             self._color_service,
             self._renderers.rendering_service,
@@ -524,7 +629,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             self._mouse_pressed_snap_angle,
         )
         self._apply_plan_view_snap_preferences()
-        main_layout.addWidget(self.plan_view, 1)
+
+    def _connect_plan_view_signals(self) -> None:
         self._hotlink_adapter = HotlinkEventAdapter(self.event_bus)
         self._hotlink_adapter.set_plan_view(self.plan_view)
         self.plan_view.positions_flushed.connect(self._on_positions_flushed)
@@ -557,6 +663,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         if self._undo_svc is not None:
             self.plan_view.undo_requested.connect(self._undo_svc.undo)
             self.plan_view.redo_requested.connect(self._undo_svc.redo)
+
+    def _connect_navigation_controls(self) -> None:
         self._page_combo.page_activated.connect(self._on_page_activated)
         self._page_combo.popup_size_changed.connect(self.dropdown_size_changed)
         self._named_view_combo.popup_size_changed.connect(self.dropdown_size_changed)
@@ -1200,49 +1308,41 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
     def apply_config_preferences(
         self,
         *,
-        show_page_index: bool,
-        show_sheet_number: bool,
-        roping_selection_method: str,
-        inactive_object_color: str,
-        disable_high_resolution_images: bool,
-        intelligent_paste_enabled: bool,
-        advanced_mouse_controls_enabled: bool,
-        default_auto_zoom_level: int,
-        use_full_window_crosshairs: bool,
-        crosshair_color: str,
-        crosshair_line_thickness: int,
-        mouse_unpressed_snap_angle: int,
-        mouse_pressed_snap_angle: int,
-        snap_to_grid_enabled: bool,
-        snap_to_grid_threshold_px: int,
-        snap_to_pdf_lines_enabled: bool,
-        snap_to_pdf_lines_threshold_px: int,
-        snap_to_takeoffs_enabled: bool,
-        snap_to_takeoffs_threshold_px: int,
-        snap_to_right_angle_enabled: bool,
-        snap_to_right_angle_threshold_px: int,
+        preferences: DetachedWindowPreferences,
     ) -> None:
-        self._show_page_index = bool(show_page_index)
-        self._show_sheet_number = bool(show_sheet_number)
-        self._roping_selection_method = roping_selection_method
-        self._inactive_object_color = inactive_object_color
-        self._disable_high_resolution_images = bool(disable_high_resolution_images)
-        self._intelligent_paste_enabled = bool(intelligent_paste_enabled)
-        self._advanced_mouse_controls_enabled = bool(advanced_mouse_controls_enabled)
-        self._default_auto_zoom_level = int(default_auto_zoom_level)
-        self._use_full_window_crosshairs = bool(use_full_window_crosshairs)
-        self._crosshair_color = crosshair_color
-        self._crosshair_line_thickness = int(crosshair_line_thickness)
-        self._mouse_unpressed_snap_angle = int(mouse_unpressed_snap_angle)
-        self._mouse_pressed_snap_angle = int(mouse_pressed_snap_angle)
-        self._snap_to_grid_enabled = bool(snap_to_grid_enabled)
-        self._snap_to_grid_threshold_px = int(snap_to_grid_threshold_px)
-        self._snap_to_pdf_lines_enabled = bool(snap_to_pdf_lines_enabled)
-        self._snap_to_pdf_lines_threshold_px = int(snap_to_pdf_lines_threshold_px)
-        self._snap_to_takeoffs_enabled = bool(snap_to_takeoffs_enabled)
-        self._snap_to_takeoffs_threshold_px = int(snap_to_takeoffs_threshold_px)
-        self._snap_to_right_angle_enabled = bool(snap_to_right_angle_enabled)
-        self._snap_to_right_angle_threshold_px = int(snap_to_right_angle_threshold_px)
+        self._show_page_index = bool(preferences.show_page_index)
+        self._show_sheet_number = bool(preferences.show_sheet_number)
+        self._roping_selection_method = preferences.roping_selection_method
+        self._inactive_object_color = preferences.inactive_object_color
+        self._disable_high_resolution_images = bool(
+            preferences.disable_high_resolution_images
+        )
+        self._intelligent_paste_enabled = bool(preferences.intelligent_paste_enabled)
+        self._advanced_mouse_controls_enabled = bool(
+            preferences.advanced_mouse_controls_enabled
+        )
+        self._default_auto_zoom_level = int(preferences.default_auto_zoom_level)
+        self._use_full_window_crosshairs = bool(preferences.use_full_window_crosshairs)
+        self._crosshair_color = preferences.crosshair_color
+        self._crosshair_line_thickness = int(preferences.crosshair_line_thickness)
+        self._mouse_unpressed_snap_angle = int(preferences.mouse_unpressed_snap_angle)
+        self._mouse_pressed_snap_angle = int(preferences.mouse_pressed_snap_angle)
+        self._snap_to_grid_enabled = bool(preferences.snap_to_grid_enabled)
+        self._snap_to_grid_threshold_px = int(preferences.snap_to_grid_threshold_px)
+        self._snap_to_pdf_lines_enabled = bool(preferences.snap_to_pdf_lines_enabled)
+        self._snap_to_pdf_lines_threshold_px = int(
+            preferences.snap_to_pdf_lines_threshold_px
+        )
+        self._snap_to_takeoffs_enabled = bool(preferences.snap_to_takeoffs_enabled)
+        self._snap_to_takeoffs_threshold_px = int(
+            preferences.snap_to_takeoffs_threshold_px
+        )
+        self._snap_to_right_angle_enabled = bool(
+            preferences.snap_to_right_angle_enabled
+        )
+        self._snap_to_right_angle_threshold_px = int(
+            preferences.snap_to_right_angle_threshold_px
+        )
         self._page_combo.set_label_options(
             self._show_page_index,
             self._show_sheet_number,
@@ -1678,18 +1778,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             page_uids
         )
         resources, dependencies = self._annotation_edit_resources(bid_ref, keys)
-        edit_lease_handle = self._geometry_edit_lease_handle
-        if edit_lease_handle is not None and (
-            edit_lease_handle.resources != resources
-            or edit_lease_handle.dependency_resources != dependencies
-        ):
-            self._release_geometry_edit_lease()
-            edit_lease_handle = None
-        elif edit_lease_handle is not None:
-            self._geometry_edit_lease_handle = None
-            self._geometry_edit_lease_request_id = ""
-            self._geometry_edit_lease_selection.clear()
-            self.plan_view.disable_geometry_edit_leasing()
+        edit_lease_handle = self._claim_geometry_edit_lease(resources, dependencies)
         self._set_annotation_items_pending(bid_ref, identities, True)
         selection_revision = self.plan_view.begin_deferred_selection()
         window_ref = weakref.ref(self)
@@ -1785,6 +1874,21 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 lease_handle=edit_lease_handle,
             )
             raise
+
+    def _claim_geometry_edit_lease(self, resources, dependencies):
+        edit_lease_handle = self._geometry_edit_lease_handle
+        if edit_lease_handle is not None and (
+            edit_lease_handle.resources != resources
+            or edit_lease_handle.dependency_resources != dependencies
+        ):
+            self._release_geometry_edit_lease()
+            edit_lease_handle = None
+        elif edit_lease_handle is not None:
+            self._geometry_edit_lease_handle = None
+            self._geometry_edit_lease_request_id = ""
+            self._geometry_edit_lease_selection.clear()
+            self.plan_view.disable_geometry_edit_leasing()
+        return edit_lease_handle
 
     def _push_sql_annotation_geometry_history(
         self,
@@ -1983,7 +2087,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
     ) -> dict[str, str]:
         authoritative = result.authoritative_result
         if authoritative is None:
-            raise RuntimeError("Committed paste is missing authoritative UID maps")
+            raise committed_paste_is_missing_authoritative_uid()
         maps = {name: dict(values) for name, values in authoritative.created_uid_maps}
         return maps.get("annotations", {})
 
@@ -2919,6 +3023,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 reactivate_annotation_type=ANNOTATION_TYPE_NAMED_VIEW,
             )
             return
+        self._insert_named_view_locally(bid_ref, spec)
+
+    def _insert_named_view_locally(self, bid_ref, spec) -> None:
         new_uids = self._insert_annotations(bid_ref, [spec])
         if not new_uids:
             return
@@ -2988,6 +3095,11 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             result = dialog.result_data() if accepted else None
         finally:
             delete_later_if_valid(dialog)
+        self._place_hotlink_for_selection(bid_ref, page_uid, position, result)
+
+    def _place_hotlink_for_selection(
+        self, bid_ref, page_uid: str, position: list, result
+    ) -> None:
         if result is None:
             self.plan_view.activate_annotation_placement(ANNOTATION_TYPE_HOTLINK)
             return
@@ -3148,52 +3260,61 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
     def cleanup(self) -> None:
         if self._is_closing:
-            event_bus = self.event_bus
-            if event_bus is not None:
-                try:
-                    event_bus.unsubscribe(
-                        AppEvents.EDIT_LEASE_LOST,
-                        self._on_edit_lease_lost,
-                    )
-                except Exception:
-                    self.logger.exception(
-                        "Failed to unsubscribe edit lease loss during "
-                        "detached-window cleanup"
-                    )
-                else:
-                    self.event_bus = None
+            self._unsubscribe_edit_lease_loss()
             return
         self._is_closing = True
+        self._stop_cleanup_timers()
+        self._cleanup_plan_view()
+        if self._undo_svc is not None:
+            self._cleanup_step("clear detached undo history", self._undo_svc.clear)
+        self._undo_svc = None
+        self._annotation_clipboard_svc = None
+        self._ann_write_svc = None
+        self._project_write_svc = None
+        self._annotation_write_coordinator = None
+        self._annotation_style_getter = None
+        self._annotation_style_setter = None
+        self._linked_hotlink_resolver = None
+        self._file_path = None
+        self._renderers = None
+        self._color_service = None
+        self._config = None
+        self._pages_with_takeoffs.clear()
+        self._on_page_selected = None
+        self._on_named_view_selected = None
+        self._on_scale_changed = None
+        self._cleanup_navigation_widgets()
+        self._unsubscribe_edit_lease_loss()
+        self.view = None
+        self.page_data = None
+        self.icon_provider = None
 
-        def cleanup_step(description: str, action: Callable[[], None]) -> None:
-            try:
-                action()
-            except Exception:
-                self.logger.exception(
-                    "Failed to %s during detached-window cleanup", description
-                )
-
+    def _stop_cleanup_timers(self) -> None:
         show_timer = self._show_timer
         if show_timer is not None:
-            cleanup_step("stop the show timer", show_timer.stop)
-            cleanup_step("delete the show timer", show_timer.deleteLater)
+            self._cleanup_step("stop the show timer", show_timer.stop)
+            self._cleanup_step("delete the show timer", show_timer.deleteLater)
         self._show_timer = None
         resize_focus_timer = self._named_view_resize_focus_timer
         if resize_focus_timer is not None:
-            cleanup_step("stop the named-view focus timer", resize_focus_timer.stop)
-            cleanup_step(
+            self._cleanup_step(
+                "stop the named-view focus timer", resize_focus_timer.stop
+            )
+            self._cleanup_step(
                 "delete the named-view focus timer", resize_focus_timer.deleteLater
             )
         self._named_view_resize_focus_timer = None
         self._pending_named_view_resize_focus = False
-        cleanup_step(
+        self._cleanup_step(
             "reveal the named-view canvas", self._reveal_named_view_blank_canvas
         )
         if self._hotlink_adapter is not None:
-            cleanup_step(
+            self._cleanup_step(
                 "shut down the hotlink adapter", self._hotlink_adapter.shutdown
             )
             self._hotlink_adapter = None
+
+    def _cleanup_plan_view(self) -> None:
         plan_view = self.plan_view
         if plan_view is not None:
             disconnect_steps = (
@@ -3279,92 +3400,86 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 ),
             )
             for description, signal, callback in disconnect_steps:
-                cleanup_step(
+                self._cleanup_step(
                     description,
                     lambda signal=signal, callback=callback: signal.disconnect(
                         callback
                     ),
                 )
             if self._annotation_clipboard_svc is not None:
-                cleanup_step(
+                self._cleanup_step(
                     "disconnect copy requests",
                     lambda: plan_view.copy_requested.disconnect(
                         self._on_copy_requested
                     ),
                 )
-                cleanup_step(
+                self._cleanup_step(
                     "disconnect paste requests",
                     lambda: plan_view.paste_requested.disconnect(
                         self._on_paste_requested
                     ),
                 )
-                cleanup_step(
+                self._cleanup_step(
                     "clear context-menu handlers",
                     lambda: plan_view.set_context_menu_command_handlers(None, None),
                 )
             if self._undo_svc is not None:
-                cleanup_step(
+                self._cleanup_step(
                     "disconnect undo requests",
                     lambda: plan_view.undo_requested.disconnect(self._undo_svc.undo),
                 )
-                cleanup_step(
+                self._cleanup_step(
                     "disconnect redo requests",
                     lambda: plan_view.redo_requested.disconnect(self._undo_svc.redo),
                 )
-            cleanup_step(
+            self._cleanup_step(
                 "release the geometry edit lease", self._release_geometry_edit_lease
             )
-            cleanup_step(
+            self._cleanup_step(
                 "block plan-view signals", lambda: plan_view.blockSignals(True)
             )
-            cleanup_step("clean up the plan view", plan_view.cleanup)
+            self._cleanup_step("clean up the plan view", plan_view.cleanup)
         self.plan_view = None
-        if self._undo_svc is not None:
-            cleanup_step("clear detached undo history", self._undo_svc.clear)
-        self._undo_svc = None
-        self._annotation_clipboard_svc = None
-        self._ann_write_svc = None
-        self._project_write_svc = None
-        self._annotation_write_coordinator = None
-        self._annotation_style_getter = None
-        self._annotation_style_setter = None
-        self._linked_hotlink_resolver = None
-        self._file_path = None
-        self._renderers = None
-        self._color_service = None
-        self._config = None
-        self._pages_with_takeoffs.clear()
-        self._on_page_selected = None
-        self._on_named_view_selected = None
-        self._on_scale_changed = None
+
+    def _cleanup_navigation_widgets(self) -> None:
         page_combo = self._page_combo
         if page_combo is not None:
-            cleanup_step(
+            self._cleanup_step(
                 "disconnect page activation",
                 lambda: page_combo.page_activated.disconnect(self._on_page_activated),
             )
-            cleanup_step("clean up the page combo", page_combo.cleanup)
+            self._cleanup_step("clean up the page combo", page_combo.cleanup)
         self._page_combo = None
         named_view_combo = self._named_view_combo
         if named_view_combo is not None:
-            cleanup_step(
+            self._cleanup_step(
                 "disconnect named-view selection",
                 lambda: named_view_combo.currentIndexChanged.disconnect(
                     self._on_named_view_combo_changed
                 ),
             )
-            cleanup_step(
+            self._cleanup_step(
                 "clean up the named-view combo", named_view_combo.cleanup_popup
             )
         self._named_view_combo = None
         scale_combo = self._scale_combo
         if scale_combo is not None:
-            cleanup_step("clean up the scale combo", scale_combo.cleanup_popup)
+            self._cleanup_step("clean up the scale combo", scale_combo.cleanup_popup)
         self._scale_combo = None
         self._btn_select = None
         self._annotation_tool_buttons = {}
         self._page_view_states.clear()
         self._named_views = []
+
+    def _cleanup_step(self, description: str, action: Callable[[], None]) -> None:
+        try:
+            action()
+        except Exception:
+            self.logger.exception(
+                "Failed to %s during detached-window cleanup", description
+            )
+
+    def _unsubscribe_edit_lease_loss(self) -> None:
         event_bus = self.event_bus
         if event_bus is not None:
             try:
@@ -3379,9 +3494,6 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 )
             else:
                 self.event_bus = None
-        self.view = None
-        self.page_data = None
-        self.icon_provider = None
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
         self.cleanup()

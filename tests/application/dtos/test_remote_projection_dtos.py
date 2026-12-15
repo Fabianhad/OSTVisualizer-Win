@@ -14,6 +14,10 @@ _RUNTIME_GENERATION = 4
 _FAILING_SURFACE_INDEX = 3
 
 
+def _observer_failed() -> RuntimeError:
+    return RuntimeError("observer failed")
+
+
 class RemoteProjectionBarrierTests(unittest.TestCase):
     def test_reused_surface_id_does_not_let_old_token_complete_new_work(self):
         results = []
@@ -174,7 +178,7 @@ class RemoteProjectionBarrierTests(unittest.TestCase):
 
         def complete(success):
             results.append(success)
-            raise RuntimeError("observer failed")
+            raise _observer_failed()
 
         barrier = RemoteProjectionBarrier(
             database_id="db",

@@ -1,5 +1,6 @@
 import datetime
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from PySide6 import QtWidgets
 from shiboken6 import isValid
@@ -49,7 +50,7 @@ from ..actions.action_ids import (
 from ..components.menu_builder import MenuBuilder
 from ..components.scene_navigation_controls import scene_navigation_available
 from ..dialogs.about_dialog import AboutDialog
-from ..dialogs.cover_sheet.dialog import CoverSheetDialog
+from ..dialogs.cover_sheet.dialog import CoverSheetDialog, CoverSheetDialogSources
 from ..dialogs.keyboard_shortcuts_dialog import KeyboardShortcutsDialog
 from ..dialogs.new_database_type_dialog import NewDatabaseTypeDialog
 from ..dialogs.options.dialog import OptionsDialog
@@ -97,49 +98,56 @@ _TAKEOFF_SCOPED_VARIABLE_KEYS = {
 }
 
 
+@dataclass(frozen=True)
+class MenuDependencies:
+    config_service: object
+    ui_state_manager: object
+    handlers: object
+    ui_access_manager: object
+    project_data_service: object
+    export_service: object
+    project_read_service: object
+    project_write_service: object
+    infrastructure_provider: object
+    event_bus: object
+    file_loading_service: object
+    create_new_database_fn: object
+    deferred_persistence_manager: object
+    workspace_state_model: object
+    shared_actions: dict | None = None
+
+
 class MenuController:
     def __init__(
         self,
         window,
         icon_provider: IWindowIconProvider,
-        config_service,
-        ui_state_manager,
-        handlers,
-        ui_access_manager,
-        project_data_service,
-        export_service,
-        project_read_service,
-        project_write_service,
-        infrastructure_provider,
-        event_bus,
-        file_loading_service,
-        create_new_database_fn,
-        deferred_persistence_manager,
-        workspace_state_model,
-        shared_actions=None,
+        dependencies: MenuDependencies,
     ):
         self.window = window
         self.icon_provider = icon_provider
-        self.config_service = config_service
-        self.ui_state_manager = ui_state_manager
-        self.handlers = handlers
-        self.ui_access_manager = ui_access_manager
-        self.project_data = project_data_service
-        self._project_read_service = project_read_service
-        self._project_write_service = project_write_service
-        self._infrastructure_provider = infrastructure_provider
-        self._event_bus = event_bus
-        self._file_loading_service = file_loading_service
-        self._create_new_database_fn = create_new_database_fn
-        self._deferred_persistence = deferred_persistence_manager
-        self._workspace_state_model = workspace_state_model
-        self._shared_actions = dict(shared_actions or {})
+        self.config_service = dependencies.config_service
+        self.ui_state_manager = dependencies.ui_state_manager
+        self.handlers = dependencies.handlers
+        self.ui_access_manager = dependencies.ui_access_manager
+        self.project_data = dependencies.project_data_service
+        self._project_read_service = dependencies.project_read_service
+        self._project_write_service = dependencies.project_write_service
+        self._infrastructure_provider = dependencies.infrastructure_provider
+        self._event_bus = dependencies.event_bus
+        self._file_loading_service = dependencies.file_loading_service
+        self._create_new_database_fn = dependencies.create_new_database_fn
+        self._deferred_persistence = dependencies.deferred_persistence_manager
+        self._workspace_state_model = dependencies.workspace_state_model
+        self._shared_actions = dict(dependencies.shared_actions or {})
         self.menu_bar: QtWidgets.QMenuBar | None = None
         self._actions: dict[str, QtWidgets.QAction] = {}
         self._menus: dict[str, QtWidgets.QMenu] = {}
         self._variable_actions: dict[str, list[QtWidgets.QAction]] = {}
         self._state_getters: dict[str, Callable[[], object]] = {}
-        self._export_formats: list[str] = export_service.get_available_formats()
+        self._export_formats: list[str] = (
+            dependencies.export_service.get_available_formats()
+        )
         self._tool_action_enabled_state: dict[str, bool] = {}
 
     def _flush_deferred_for_file(self, file_path: str | None) -> bool:
@@ -365,6 +373,14 @@ class MenuController:
             return
         takeoff_active = self.window.is_takeoff_tab_active()
         self._sync_variable_actions(takeoff_active)
+        self._update_file_menu_states()
+        self._update_import_export_menu_states()
+        self._update_takeoff_menu_states(takeoff_active)
+        page_image_enabled = self._update_image_menu_states(takeoff_active)
+        self._update_page_action_states(page_image_enabled)
+        self._update_project_menu_states()
+
+    def _update_file_menu_states(self) -> None:
         unload_enabled = self.ui_access_manager.is_allowed(Feature.UNLOAD_FILE)
         unload_action = self._actions.get("unload_file")
         if unload_action:
@@ -381,6 +397,8 @@ class MenuController:
             new_database_action.setEnabled(
                 self.ui_access_manager.is_allowed(Feature.CREATE_DATABASE)
             )
+
+    def _update_import_export_menu_states(self) -> None:
         import_menu = self._menus.get("import")
         if import_menu:
             import_menu.setEnabled(self._should_enable_import())
@@ -407,6 +425,8 @@ class MenuController:
         html_options = self._menus.get("html export options".lower())
         if html_options:
             html_options.setEnabled(export_action_states.get("export_as_html", False))
+
+    def _update_takeoff_menu_states(self, takeoff_active: bool) -> None:
         takeoff_menu = self._menus.get("takeoff")
         if takeoff_menu:
             takeoff_menu.setEnabled(True)
@@ -460,6 +480,8 @@ class MenuController:
         if tools_menu:
             tools_menu.setEnabled(True)
         self._sync_tool_action_states(takeoff_active)
+
+    def _update_image_menu_states(self, takeoff_active: bool) -> bool:
         image_menu = self._menus.get("image")
         if image_menu:
             image_menu.setEnabled(True)
@@ -506,6 +528,9 @@ class MenuController:
         rotate_flip_menu = self._menus.get("rotate/flip")
         if rotate_flip_menu:
             rotate_flip_menu.setEnabled(can_transform_takeoffs or page_image_enabled)
+        return page_image_enabled
+
+    def _update_page_action_states(self, page_image_enabled: bool) -> None:
         select_current_area_action = self._actions.get("select_objects_in_current_area")
         if select_current_area_action:
             area_context = self._current_area_selection_context()
@@ -524,6 +549,8 @@ class MenuController:
         rename_page_action = self._actions.get("rename_page")
         if rename_page_action:
             rename_page_action.setEnabled(page_image_enabled)
+
+    def _update_project_menu_states(self) -> None:
         selected_bid_ref = self.ui_state_manager.get_selected_bid_ref()
         project_menu = self._menus.get("project")
         if project_menu:
@@ -942,24 +969,24 @@ class MenuController:
             self.window,
             data,
             has_license=self.ui_access_manager.has_license(),
-            event_bus=self._event_bus,
-            database_id=file_path,
-            employee_usage_fn=lambda: (
-                self.project_data if uses_sql_queue else self._project_read_service
-            ).get_master_data_uids_in_use(file_path, "employees"),
-            pay_class_usage_fn=lambda: (
-                self.project_data if uses_sql_queue else self._project_read_service
-            ).get_master_data_uids_in_use(file_path, "pay_classes"),
-            job_status_usage_fn=lambda: (
-                self.project_data if uses_sql_queue else self._project_read_service
-            ).get_master_data_uids_in_use(file_path, "job_statuses"),
-            save_job_statuses_fn=lambda ch: (
-                self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA)
-                and self._flush_deferred_for_file(file_path)
-                and self._project_write_service.save_job_statuses(file_path, ch)
-            ),
-            save_job_statuses_async_fn=(
-                (
+            sources=CoverSheetDialogSources(
+                event_bus=self._event_bus,
+                database_id=file_path,
+                employee_usage_fn=lambda: (
+                    self.project_data if uses_sql_queue else self._project_read_service
+                ).get_master_data_uids_in_use(file_path, "employees"),
+                pay_class_usage_fn=lambda: (
+                    self.project_data if uses_sql_queue else self._project_read_service
+                ).get_master_data_uids_in_use(file_path, "pay_classes"),
+                job_status_usage_fn=lambda: (
+                    self.project_data if uses_sql_queue else self._project_read_service
+                ).get_master_data_uids_in_use(file_path, "job_statuses"),
+                save_job_statuses_fn=lambda ch: (
+                    self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA)
+                    and self._flush_deferred_for_file(file_path)
+                    and self._project_write_service.save_job_statuses(file_path, ch)
+                ),
+                save_job_statuses_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: (
                             self.handlers.cover_sheet.save_master_data_async(
@@ -976,25 +1003,23 @@ class MenuController:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            reload_job_statuses_fn=(
-                (lambda: self.project_data.get_job_status_snapshot(file_path))
+                else None,
+                reload_job_statuses_fn=(
+                    lambda: self.project_data.get_job_status_snapshot(file_path)
+                )
                 if uses_sql_queue
-                else (lambda: self._project_read_service.get_job_statuses(file_path))
-            ),
-            save_employees_fn=lambda ch: (
-                self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA)
-                and self._flush_deferred_for_file(file_path)
-                and self._project_write_service.save_employees_result(file_path, ch)
-            ),
-            save_pay_classes_fn=lambda ch: (
-                self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA)
-                and self._flush_deferred_for_file(file_path)
-                and self._project_write_service.save_pay_classes(file_path, ch)
-            ),
-            save_employees_async_fn=(
-                (
+                else (lambda: self._project_read_service.get_job_statuses(file_path)),
+                save_employees_fn=lambda ch: (
+                    self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA)
+                    and self._flush_deferred_for_file(file_path)
+                    and self._project_write_service.save_employees_result(file_path, ch)
+                ),
+                save_pay_classes_fn=lambda ch: (
+                    self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA)
+                    and self._flush_deferred_for_file(file_path)
+                    and self._project_write_service.save_pay_classes(file_path, ch)
+                ),
+                save_employees_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: (
                             self.handlers.cover_sheet.save_master_data_async(
@@ -1011,10 +1036,8 @@ class MenuController:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            save_pay_classes_async_fn=(
-                (
+                else None,
+                save_pay_classes_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: (
                             self.handlers.cover_sheet.save_master_data_async(
@@ -1031,10 +1054,8 @@ class MenuController:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            reload_employees_fn=(
-                (
+                else None,
+                reload_employees_fn=(
                     lambda: (
                         self.project_data.get_employee_snapshot(file_path),
                         self.project_data.get_pay_class_snapshot(file_path),
@@ -1043,10 +1064,8 @@ class MenuController:
                 if uses_sql_queue
                 else lambda: self._project_read_service.get_employees_and_pay_classes(
                     file_path
-                )
-            ),
-            save_cover_sheet_async_fn=(
-                (
+                ),
+                save_cover_sheet_async_fn=(
                     lambda updates, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: (
                             self.handlers.cover_sheet.create_bid_async(
@@ -1061,11 +1080,11 @@ class MenuController:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            pdf_page_sizes_fn=self._infrastructure_provider.get_pdf_page_sizes,
-            pdf_page_naming_fn=lambda: (
-                self.config_service.get_config_snapshot().pdf_page_naming
+                else None,
+                pdf_page_sizes_fn=self._infrastructure_provider.get_pdf_page_sizes,
+                pdf_page_naming_fn=lambda: (
+                    self.config_service.get_config_snapshot().pdf_page_naming
+                ),
             ),
             create_mode=True,
             workspace_state_model=self._workspace_state_model,

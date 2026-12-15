@@ -2,7 +2,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import create_autospec, patch
 
-from ost_visualizer.application.interfaces.i_html_renderer import IHtmlRenderer
+from ost_visualizer.application.interfaces.i_html_renderer import (
+    HtmlRenderRequest,
+    IHtmlRenderer,
+)
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.elevation_callout import ElevationCalloutSettings
@@ -12,6 +15,10 @@ from ost_visualizer.infrastructure.visualization_provider import (
     _HtmlExportStrategyAdapter,
     _HtmlRendererAdapter,
     _prepare_export_filename,
+)
+from ost_visualizer.presentation.visualization.renderers.threejs.threejs_renderer import (
+    PageTakeoffStyle,
+    _build_multi_page_data,
 )
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
@@ -133,16 +140,18 @@ class ThreejsExportLayerTests(unittest.TestCase):
         takeoffs = [Takeoff(uid="takeoff-1", condition_uid="condition-1")]
         with patch(self._RENDERER, return_value=None) as renderer:
             result = adapter.render(
-                conditions,
-                takeoffs,
-                "missing.html",
-                inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
-                include_elevation_callouts=False,
+                HtmlRenderRequest(
+                    bid_conditions=conditions,
+                    bid_takeoffs=takeoffs,
+                    output_path="missing.html",
+                    inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
+                    include_elevation_callouts=False,
+                )
             )
         self.assertIs(result, False)
         renderer.assert_called_once()
         self.assertEqual(
-            renderer.call_args.args,
+            renderer.call_args.args[:5],
             (
                 conditions,
                 takeoffs,
@@ -151,28 +160,30 @@ class ThreejsExportLayerTests(unittest.TestCase):
                 self.takeoff_service,
             ),
         )
-        self.assertEqual(renderer.call_args.kwargs["output_path"], "missing.html")
+        self.assertEqual(renderer.call_args.args[5].output_path, "missing.html")
 
     def test_html_renderer_adapter_reports_written_output_as_success(self):
         adapter = self._adapter()
         with patch(self._RENDERER, return_value="out.html") as renderer:
             result = adapter.render(
-                {},
-                [],
-                "out.html",
-                title="Bid - Page",
-                display_mode_3d=Config.DISPLAY_MODE_TRANSPARENT,
-                display_mode_2d=Config.DISPLAY_MODE_ORIGINAL,
-                display_modes_synced=False,
-                grayscale_enabled=False,
-                inactive_object_color="#345678",
-                include_elevation_callouts=True,
-                elevation_callout_color="#123456",
-                subtitle="Bid notes",
-                show_edges=True,
+                HtmlRenderRequest(
+                    bid_conditions={},
+                    bid_takeoffs=[],
+                    output_path="out.html",
+                    title="Bid - Page",
+                    display_mode_3d=Config.DISPLAY_MODE_TRANSPARENT,
+                    display_mode_2d=Config.DISPLAY_MODE_ORIGINAL,
+                    display_modes_synced=False,
+                    grayscale_enabled=False,
+                    inactive_object_color="#345678",
+                    include_elevation_callouts=True,
+                    elevation_callout_color="#123456",
+                    subtitle="Bid notes",
+                    show_edges=True,
+                )
             )
         self.assertIs(result, True)
-        kwargs = renderer.call_args.kwargs
+        kwargs = vars(renderer.call_args.args[5])
         self.assertEqual(kwargs["subtitle"], "Bid notes")
         self.assertIs(kwargs["show_edges"], True)
         self.assertEqual(kwargs["title"], "Bid - Page")
@@ -186,6 +197,68 @@ class ThreejsExportLayerTests(unittest.TestCase):
         self.assertIs(kwargs["include_elevation_callouts"], True)
         self.assertEqual(kwargs["elevation_callout_color"], "#123456")
 
+    def test_page_assembly_forwards_the_2d_takeoff_style_to_the_processor(self):
+        settings = ElevationCalloutSettings(include_top=False)
+        takeoff = Takeoff(uid="t1", condition_uid="c1", page_uid="page-1")
+        page = {
+            "uid": "page-1",
+            "label": "A1",
+            "name": "A1",
+            "sheet_no": "A1",
+            "sequence": 1,
+            "width": 72.0,
+            "height": 72.0,
+            "page_width": 1.0,
+            "page_height": 1.0,
+            "image_layer_uid": "image",
+            "pdf_path": "",
+            "pdf_page_index": 0,
+            "scale_ratio": 2.0,
+            "rotation": 90,
+            "flip_x": True,
+            "flip_y": False,
+        }
+        with patch(
+            "ost_visualizer.presentation.visualization.renderers.threejs."
+            "threejs_renderer.process_takeoffs_2d_for_threejs",
+            return_value=(["takeoff-entry"], ["callout-entry"]),
+        ) as process:
+            _entries, _documents, takeoffs_2d, callouts = _build_multi_page_data(
+                [page],
+                {"c1": Condition(uid="c1", condition_type=1)},
+                [takeoff],
+                ColorService(),
+                _export_support__TakeoffService(),
+                Config.DISPLAY_MODE_ORIGINAL,
+                False,
+                {"page-1": "area-1"},
+                page_floor_elevations={},
+                style=PageTakeoffStyle(
+                    inactive_object_color="#345678",
+                    include_elevation_callouts=True,
+                    elevation_callout_settings=settings,
+                    elevation_callout_color="#123456",
+                ),
+            )
+        self.assertEqual(
+            (takeoffs_2d, callouts), (["takeoff-entry"], ["callout-entry"])
+        )
+        process.assert_called_once()
+        self.assertEqual(process.call_args.args[1], [takeoff])
+        self.assertEqual(process.call_args.args[4]["scale_factor2"], 2.0)
+        self.assertEqual(
+            process.call_args.kwargs,
+            {
+                "include_elevation_callouts": True,
+                "display_mode": Config.DISPLAY_MODE_ORIGINAL,
+                "grayscale_enabled": False,
+                "inactive_object_color": "#345678",
+                "page_area_selections": {"page-1": "area-1"},
+                "elevation_callout_settings": settings,
+                "elevation_callout_color": "#123456",
+            },
+        )
+
     def test_html_renderer_adapter_does_not_hide_rendering_errors(self):
         adapter = self._adapter()
         with (
@@ -196,11 +269,13 @@ class ThreejsExportLayerTests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "render failed"),
         ):
             adapter.render(
-                {},
-                [],
-                "missing.html",
-                inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
-                include_elevation_callouts=False,
+                HtmlRenderRequest(
+                    bid_conditions={},
+                    bid_takeoffs=[],
+                    output_path="missing.html",
+                    inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
+                    include_elevation_callouts=False,
+                )
             )
         renderer.assert_called_once()
 
@@ -227,10 +302,15 @@ class ThreejsExportLayerTests(unittest.TestCase):
         result = strategy.execute_export(conditions, takeoffs, "out.html", **options)
         self.assertIs(result, True)
         renderer.render.assert_called_once()
+        options = vars(renderer.render.call_args.args[0])
         self.assertEqual(
-            renderer.render.call_args.args, (conditions, takeoffs, "out.html")
+            (
+                options["bid_conditions"],
+                options["bid_takeoffs"],
+                options["output_path"],
+            ),
+            (conditions, takeoffs, "out.html"),
         )
-        options = renderer.render.call_args.kwargs
         self.assertIs(options["include_elevation_callouts"], False)
         self.assertEqual(
             options["elevation_callout_settings"],
@@ -261,7 +341,7 @@ class ThreejsExportLayerTests(unittest.TestCase):
         self.assertIs(options["show_edges"], True)
         options["subtitle"] = "11-6-26 Bid"
         strategy.execute_export(conditions, takeoffs, "out.html", **options)
-        kwargs = renderer.render.call_args.kwargs
+        kwargs = vars(renderer.render.call_args.args[0])
         self.assertIs(kwargs["show_edges"], True)
         self.assertEqual(kwargs["subtitle"], "11-6-26 Bid")
 
@@ -297,7 +377,7 @@ class ThreejsExportLayerTests(unittest.TestCase):
         self.assertTrue(
             strategy.execute_export(conditions, takeoffs, "out.html", **options)
         )
-        exported = renderer.render.call_args.args[1]
+        exported = renderer.render.call_args.args[0].bid_takeoffs
         self.assertEqual(
             [takeoff.condition_uid for takeoff in exported],
             ["linear", "area", "count", "attachment"],

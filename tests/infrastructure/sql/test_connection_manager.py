@@ -49,7 +49,18 @@ from ost_visualizer.infrastructure.sql.descriptor_connection import (
 )
 from tests.helpers.raised import fail_with
 
+_FIXTURE_CREDENTIAL_WORD = "pass\x00word"
+
+_FIXTURE_CHANGED = "changed"
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+_RUN_SQL = "DELETE FROM [BidTakeoffs] WHERE [UID] IN ({joined_sql})"
+
+
+def _unsupported_command_timeout() -> ValueError:
+    return ValueError("unsupported command timeout")
 
 
 class SqlConnectionTimeoutTests(unittest.TestCase):
@@ -303,11 +314,7 @@ class StrictSqlFakeContractTests(unittest.TestCase):
         cursor = lease.cursor()
 
         def run(count, supplied=None):
-            sql = (
-                "DELETE FROM [BidTakeoffs] WHERE [UID] IN ("
-                + ",".join("?" * count)
-                + ")"
-            )
+            sql = _RUN_SQL.format(joined_sql=",".join("?" * count))
             values = tuple(range(count if supplied is None else supplied))
             return cursor.execute(sql, *values)
 
@@ -730,7 +737,7 @@ class ConnectionManagerBookkeepingTests(unittest.TestCase):
             SqlServerDatabaseLocation(server="localhost", database="DB")
         )
         with self.assertRaises(dataclasses.FrozenInstanceError):
-            request.password = "changed"
+            request.password = _FIXTURE_CHANGED
         self.assertEqual(request.password, "")
         self.assertIsNone(request.database_override)
         self.assertFalse(request.read_only)
@@ -786,7 +793,7 @@ class ConnectionManagerBookkeepingTests(unittest.TestCase):
                     authentication_mode=SqlAuthenticationMode.SQL_SERVER,
                     username="user",
                 ),
-                password="pass\x00word",
+                password=_FIXTURE_CREDENTIAL_WORD,
             )
 
     def test_lease_delegates_commit_rollback_and_getinfo_and_forgets_closed_cursors(
@@ -827,7 +834,7 @@ class ConnectionManagerBookkeepingTests(unittest.TestCase):
 
             @timeout.setter
             def timeout(self, _value):
-                raise ValueError("unsupported command timeout")
+                raise _unsupported_command_timeout()
 
         raw = _TimeoutRejectingConnection()
         manager = SqlConnectionManager(drivers=self.MANAGER_DRIVERS)

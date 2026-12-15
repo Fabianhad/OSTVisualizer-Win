@@ -21,7 +21,7 @@ from unittest.mock import MagicMock, call, patch
 
 from tools import manage_sql_development, provision_sql_integration as provision
 
-PASSWORD = "stored-executor-password"
+EXECUTOR_CREDENTIAL = "stored-executor-password"
 PROCEDURES = {
     "CreateDatabase": provision._create_database_procedure,
     "DropDatabase": provision._drop_database_procedure,
@@ -753,24 +753,24 @@ class ProvisionMainTests(unittest.TestCase):
         )
 
     def test_a_working_stored_password_is_reused_without_rewriting_anything(self):
-        self.store.read_password.return_value = PASSWORD
+        self.store.read_password.return_value = EXECUTOR_CREDENTIAL
         self.mocks["accepts"].return_value = True
         _code, output = self.run_main()
-        self.mocks["accepts"].assert_called_once_with(PASSWORD)
+        self.mocks["accepts"].assert_called_once_with(EXECUTOR_CREDENTIAL)
         args, kwargs = self.mocks["configure"].call_args
-        self.assertEqual(args[3], PASSWORD)
+        self.assertEqual(args[3], EXECUTOR_CREDENTIAL)
         self.assertEqual(kwargs, {"update_executor_password": False})
         self.store.write_password.assert_not_called()
         self.assertEqual(self.events, ["configure", "environment"])
         self.assertIs(json.loads(output)["credential_rotated"], False)
-        self.assertNotIn(PASSWORD, output)
+        self.assertNotIn(EXECUTOR_CREDENTIAL, output)
 
     def test_a_stored_password_the_server_rejects_is_replaced(self):
-        self.store.read_password.return_value = PASSWORD
+        self.store.read_password.return_value = EXECUTOR_CREDENTIAL
         self.mocks["accepts"].return_value = False
         self.run_main()
         args, kwargs = self.mocks["configure"].call_args
-        self.assertNotEqual(args[3], PASSWORD)
+        self.assertNotEqual(args[3], EXECUTOR_CREDENTIAL)
         self.assertEqual(kwargs, {"update_executor_password": True})
         self.store.write_password.assert_called_once_with(
             "OSTVisualizer/Integration/OSTVDEV/Executor", "OSTV_IT_EXECUTOR", args[3]

@@ -23,8 +23,38 @@ from ost_visualizer.infrastructure.sql.schema_definition import (
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import re
 
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.sql.schema_definition import (
     schema_record_is_canonical,
+)
+
+_EXPECTED_SELECT_SQL = (
+    "{prefix}SELECT N'{key}', CONVERT(nvarchar(128), {entity_uid_column}), "
+    "{bid} FROM [dbo].{entity_table}{where}"
+)
+_EXPECTED_SELECT_2_SQL = (
+    "{prefix}SELECT N'annotation', N'{kind}/' + CONVERT(nvarchar(100), "
+    "[UID]), CONVERT(int, [BidUID]) FROM [dbo].{table}"
+)
+_EXPECTED_SELECT_3_SQL = (
+    "{prefix}SELECT N'{key}', CONVERT(nvarchar(128), [UID]), CONVERT(int, "
+    "[UID]) FROM [dbo].[Bids]"
+)
+_SELECT_BID_PROJECTS_SQL = (
+    "{prefix}SELECT N'project_bids', CONVERT(nvarchar(128), [UID]), NULL "
+    "FROM [dbo].[BidProjects]"
+)
+_TEST_REPRESENTATIVE_SEEDS_ARE_PINNED_VERBATIM_SELECT_SQL = (
+    "{prefix}SELECT N'layer', CONVERT(nvarchar(128), [UID]), CONVERT(int, "
+    "[BidUID]) FROM [dbo].[BidLayers] WHERE [IsTemplate]=0"
+)
+_TEST_REPRESENTATIVE_SEEDS_ARE_PINNED_VERBATIM_SELECT_2_SQL = (
+    "{prefix}SELECT N'takeoffs_collection', CONVERT(nvarchar(128), [UID]), "
+    "CONVERT(int, [UID]) FROM [dbo].[Bids]"
+)
+_TEST_REPRESENTATIVE_SEEDS_ARE_PINNED_VERBATIM_SELECT_3_SQL = (
+    "{prefix}SELECT N'annotation', N'line/' + CONVERT(nvarchar(100), [UID]), "
+    "CONVERT(int, [BidUID]) FROM [dbo].[BidALines]"
 )
 
 
@@ -434,9 +464,14 @@ class SchemaDefinitionSeedTests(unittest.TestCase):
             )
             where = f" WHERE {definition.seed_filter}" if definition.seed_filter else ""
             entity.append(
-                f"{self.PREFIX}SELECT N'{key}', CONVERT(nvarchar(128), "
-                f"[{definition.entity_uid_column}]), {bid} "
-                f"FROM [dbo].[{definition.entity_table}]{where}"
+                _EXPECTED_SELECT_SQL.format(
+                    prefix=self.PREFIX,
+                    key=key,
+                    entity_uid_column=bracketed(definition.entity_uid_column),
+                    bid=bid,
+                    entity_table=bracketed(definition.entity_table),
+                    where=where,
+                )
             )
         static = [
             f"{self.PREFIX}VALUES (N'{kind}', N'database', NULL)"
@@ -451,21 +486,18 @@ class SchemaDefinitionSeedTests(unittest.TestCase):
         ]
         orphan = [f"{self.PREFIX}VALUES (N'project_bids', N'orphan', NULL)"]
         annotations = [
-            f"{self.PREFIX}SELECT N'annotation', N'{kind}/' + "
-            f"CONVERT(nvarchar(100), [UID]), CONVERT(int, [BidUID]) FROM [dbo].[{table}]"
+            _EXPECTED_SELECT_2_SQL.format(
+                prefix=self.PREFIX, kind=kind, table=bracketed(table)
+            )
             for table, kind in ANNOTATION_TYPE_BY_TABLE.items()
         ]
         collections = [
-            f"{self.PREFIX}SELECT N'{key}', CONVERT(nvarchar(128), [UID]), "
-            "CONVERT(int, [UID]) FROM [dbo].[Bids]"
+            _EXPECTED_SELECT_3_SQL.format(prefix=self.PREFIX, key=key)
             for key, definition in COLLABORATION_RESOURCE_CATALOG.items()
             if definition.collection and definition.bid_scoped
         ]
         tail = [
-            (
-                f"{self.PREFIX}SELECT N'project_bids', CONVERT(nvarchar(128), [UID]), "
-                "NULL FROM [dbo].[BidProjects]"
-            ),
+            (_SELECT_BID_PROJECTS_SQL.format(prefix=self.PREFIX)),
             "INSERT INTO [ostv].[ChangeFeedState] ([SingletonId]) VALUES (1)",
             "INSERT INTO [ostv].[ExternalAdapterState] ([SingletonId]) VALUES (1)",
         ]
@@ -480,16 +512,18 @@ class SchemaDefinitionSeedTests(unittest.TestCase):
     def test_representative_seeds_are_pinned_verbatim(self):
         statements = SQL_SCHEMA_V1.collaboration_initialization_statements
         for literal in (
-            self.PREFIX + "SELECT N'layer', CONVERT(nvarchar(128), [UID]), "
-            "CONVERT(int, [BidUID]) FROM [dbo].[BidLayers] WHERE [IsTemplate]=0",
-            self.PREFIX + "SELECT N'takeoffs_collection', CONVERT(nvarchar(128), "
-            "[UID]), CONVERT(int, [UID]) FROM [dbo].[Bids]",
-            self.PREFIX + "SELECT N'annotation', N'line/' + CONVERT(nvarchar(100), "
-            "[UID]), CONVERT(int, [BidUID]) FROM [dbo].[BidALines]",
+            _TEST_REPRESENTATIVE_SEEDS_ARE_PINNED_VERBATIM_SELECT_SQL.format(
+                prefix=self.PREFIX
+            ),
+            _TEST_REPRESENTATIVE_SEEDS_ARE_PINNED_VERBATIM_SELECT_2_SQL.format(
+                prefix=self.PREFIX
+            ),
+            _TEST_REPRESENTATIVE_SEEDS_ARE_PINNED_VERBATIM_SELECT_3_SQL.format(
+                prefix=self.PREFIX
+            ),
             self.PREFIX + "VALUES (N'projects_collection', N'database', NULL)",
             self.PREFIX + "VALUES (N'project_bids', N'orphan', NULL)",
-            self.PREFIX + "SELECT N'project_bids', CONVERT(nvarchar(128), [UID]), "
-            "NULL FROM [dbo].[BidProjects]",
+            _SELECT_BID_PROJECTS_SQL.format(prefix=self.PREFIX),
         ):
             with self.subTest(statement=literal[:90]):
                 self.assertEqual(statements.count(literal), 1)

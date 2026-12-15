@@ -2,12 +2,18 @@ import sqlite3
 import unittest
 from contextlib import contextmanager
 
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from tests.helpers.mdb.operations import (
     _ParameterLimitedSqliteOps,
     _SqliteAnnotationOps,
     _SqliteConnectionWrapper,
     _SqliteDuplicateOps,
 )
+
+_INSERT_SQL = "INSERT INTO {table} VALUES (?, ?, NULL)"
+_INSERT_2_SQL = "INSERT INTO {table} VALUES (?, ?)"
+_SELECT_SQL = "SELECT UID FROM {table} ORDER BY UID"
+_CONNECTION_FOR_SQL = "INSERT INTO {table} (UID, BidUID) VALUES (?, 1)"
 
 
 class OwnershipAndAtomicityPersistenceTests(unittest.TestCase):
@@ -45,12 +51,12 @@ class OwnershipAndAtomicityPersistenceTests(unittest.TestCase):
                 conn.execute(create_sql)
                 if table in {"BidConditionFolders", "BidTakeoffs"}:
                     conn.executemany(
-                        f"INSERT INTO [{table}] VALUES (?, ?, NULL)",
+                        _INSERT_SQL.format(table=bracketed(table)),
                         ((7, 1), (8, 2)),
                     )
                 else:
                     conn.executemany(
-                        f"INSERT INTO [{table}] VALUES (?, ?)", ((7, 1), (8, 2))
+                        _INSERT_2_SQL.format(table=bracketed(table)), ((7, 1), (8, 2))
                     )
                 operations = _SqliteDuplicateOps(conn)
                 if table == "BidConditionFolders":
@@ -63,7 +69,7 @@ class OwnershipAndAtomicityPersistenceTests(unittest.TestCase):
                     result = operations.delete_takeoffs("malformed.mdb", ["7", "8"])
                 self.assertFalse(result)
                 self.assertEqual(
-                    conn.execute(f"SELECT UID FROM [{table}] ORDER BY UID").fetchall(),
+                    conn.execute(_SELECT_SQL.format(table=bracketed(table))).fetchall(),
                     [(7,), (8,)],
                 )
                 # Control: a batch confined to one bid is accepted.
@@ -75,7 +81,7 @@ class OwnershipAndAtomicityPersistenceTests(unittest.TestCase):
                     result = operations.delete_takeoffs("malformed.mdb", ["7"])
                 self.assertTrue(result)
                 self.assertEqual(
-                    conn.execute(f"SELECT UID FROM [{table}] ORDER BY UID").fetchall(),
+                    conn.execute(_SELECT_SQL.format(table=bracketed(table))).fetchall(),
                     [(8,)],
                 )
 
@@ -143,7 +149,7 @@ class OwnershipAndAtomicityPersistenceTests(unittest.TestCase):
                 f"{extra_columns})"
             )
             conn.executemany(
-                f"INSERT INTO [{table}] (UID, BidUID) VALUES (?, 1)",
+                _CONNECTION_FOR_SQL.format(table=bracketed(table)),
                 ((uid,) for uid in range(1, 52)),
             )
             conn.execute(

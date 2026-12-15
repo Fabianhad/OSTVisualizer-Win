@@ -9,6 +9,10 @@ from typing import TYPE_CHECKING
 
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ..dtos.user_workspace_state_dtos import UserBidWorkspaceState, UserPageViewState
+from ..errors import (
+    sql_workspace_persistence_has_stopped,
+    sql_workspace_state_requires_a_sql,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -54,7 +58,7 @@ class SqlWorkspaceStateService:
 
     def load_bid_state(self, database_id: str, bid_uid: str) -> UserBidWorkspaceState:
         if not self.uses_sql_workspace(database_id):
-            raise ValueError("SQL workspace state requires a SQL Server database")
+            raise sql_workspace_state_requires_a_sql()
         try:
             return self._repository.load_bid_state(database_id, bid_uid)
         except Exception:
@@ -146,10 +150,10 @@ class SqlWorkspaceStateService:
         work: Callable[[], None],
     ) -> None:
         if not self.uses_sql_workspace(database_id):
-            raise ValueError("SQL workspace state requires a SQL Server database")
+            raise sql_workspace_state_requires_a_sql()
         with self._condition:
             if not self._accepting:
-                raise RuntimeError("SQL workspace persistence has stopped")
+                raise sql_workspace_persistence_has_stopped()
             if self._thread is None:
                 worker = threading.Thread(
                     target=self._run,

@@ -81,6 +81,16 @@ def classify_pyodbc_error(exc: BaseException) -> SqlErrorDetails:
     text = " ".join(str(value) for value in args[1:]).casefold()
     native_code = _native_code(text)
     fallback = _fallback_messages(text, native_code)
+    return (
+        _classify_by_code(sql_state, native_code)
+        or _classify_by_message(fallback, sql_state, native_code)
+        or _classify_connection_or_unknown(sql_state, native_code)
+    )
+
+
+def _classify_by_code(
+    sql_state: str, native_code: int | None
+) -> SqlErrorDetails | None:
     if sql_state.startswith("23"):
         return SqlErrorDetails(
             SqlErrorCode.CONSTRAINT_FAILED,
@@ -101,6 +111,12 @@ def classify_pyodbc_error(exc: BaseException) -> SqlErrorDetails:
         return _permission_denied(sql_state, native_code)
     if sql_state in {"HYT00", "HYT01"}:
         return _timeout(sql_state, native_code)
+    return None
+
+
+def _classify_by_message(
+    fallback: list[str], sql_state: str, native_code: int | None
+) -> SqlErrorDetails | None:
     if any(_CERTIFICATE_MESSAGE.match(message) for message in fallback):
         return SqlErrorDetails(
             SqlErrorCode.CERTIFICATE_FAILED,
@@ -114,6 +130,12 @@ def classify_pyodbc_error(exc: BaseException) -> SqlErrorDetails:
         return _permission_denied(sql_state, native_code)
     if any(_TIMEOUT_MESSAGE.match(message) for message in fallback):
         return _timeout(sql_state, native_code)
+    return None
+
+
+def _classify_connection_or_unknown(
+    sql_state: str, native_code: int | None
+) -> SqlErrorDetails:
     if sql_state.startswith("08") or native_code in {53, 64, 233, 10054, 10060}:
         return SqlErrorDetails(
             SqlErrorCode.CONNECTION_FAILED,

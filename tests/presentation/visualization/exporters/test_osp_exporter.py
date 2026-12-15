@@ -19,9 +19,12 @@ from ost_visualizer.presentation.visualization.exporters.osp_exporter import Osp
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import hashlib
 import re
-import xml.etree.ElementTree as ET
 from dataclasses import FrozenInstanceError
 
+from ost_visualizer.infrastructure.mdb.xml_documents import (
+    parse_xml_file,
+    parse_xml_text,
+)
 from ost_visualizer.presentation.texts import (
     OSP_EXPORTER_MESSAGE_CANNOT_EXPORT_OSP_BECAUSE_REFERENCED_DRAWING,
     OSP_EXPORTER_MESSAGE_CANNOT_EXPORT_OSP_BECAUSE_REFERENCED_DRAWING_AND_MORE,
@@ -446,7 +449,7 @@ class OspExporterProgressTests(unittest.TestCase):
                 path = exporter._generate_bid_trans_xml(Path(tmp))
             self.assertEqual(path, Path(tmp) / "BidTrans.xml")
             text = path.read_text(encoding="utf-8")
-        root = ET.fromstring(text)
+        root = parse_xml_text(text)
         self.assertEqual(root.tag, "XML_ROOT")
         dpc = root.find("DPC")
         self.assertEqual(dpc.get("Version"), "9.8.7")
@@ -464,7 +467,7 @@ class OspExporterProgressTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for _ in range(3):
                 path = exporter._generate_bid_trans_xml(Path(tmp))
-                guids.add(ET.parse(path).getroot().find("DPC").get("STSGUID"))
+                guids.add(parse_xml_file(path).getroot().find("DPC").get("STSGUID"))
         self.assertEqual(len(guids), 3)
 
     def test_package_image_references_are_immutable(self):

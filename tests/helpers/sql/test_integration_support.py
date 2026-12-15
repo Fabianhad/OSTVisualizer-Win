@@ -19,6 +19,10 @@ from tests.helpers.sql.integration_support import (
 )
 
 
+def _role_creation_failed() -> RuntimeError:
+    return RuntimeError("role creation failed")
+
+
 class DisposableSqlConfigurationSafetyTests(unittest.TestCase):
     def test_general_opt_in_does_not_authorize_destructive_sql_tests(self):
         environment = {
@@ -690,7 +694,7 @@ class DisposableSqlDatabaseContractTests(unittest.TestCase):
 
         def rows(sql, params):
             if "CREATE ROLE" in sql:
-                raise RuntimeError("role creation failed")
+                raise _role_creation_failed()
             return _marker_rows(run=database.run_marker)(sql, params)
 
         database.connections.rows = rows

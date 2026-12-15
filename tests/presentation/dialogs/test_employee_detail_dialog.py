@@ -27,6 +27,10 @@ from tests.presentation.dialogs.master_data_support import (
 )
 
 
+def _destroyed_payroll_dialog() -> AssertionError:
+    return AssertionError("destroyed payroll dialog must not be read")
+
+
 class EmployeeDetailValidationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -316,7 +320,7 @@ class EmployeeDetailValidationTests(unittest.TestCase):
 
             @property
             def was_cancelled(self):
-                raise AssertionError("destroyed payroll dialog must not be read")
+                raise _destroyed_payroll_dialog()
 
             def cleanup(self):
                 pass

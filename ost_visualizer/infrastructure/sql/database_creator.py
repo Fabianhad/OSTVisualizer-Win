@@ -37,6 +37,7 @@ from ...shared.texts import (
     DATABASE_CREATOR_MESSAGE_THE_NORMAL_USE_CONNECTION_COULD_NOT,
     DATABASE_CREATOR_MESSAGE_THE_SELECTED_DATABASE_IS_NOT_BLANK,
 )
+from ..errors import target_sql_server_database_is_required
 from ..mdb.database_creator import get_reference_seed_data
 from .client_permissions import apply_sql_client_permissions
 from .client_provisioning import (
@@ -270,7 +271,7 @@ class SqlDatabaseCreator:
         actor: str = "",
     ) -> SqlDatabaseCreationResult:
         if not location.database:
-            raise ValueError("A target SQL Server database is required")
+            raise target_sql_server_database_is_required()
         validate_sql_database_creation_name(location.database)
         self._validate_blank_candidate(location, password)
         enabled_snapshot_isolation = self._ensure_snapshot_isolation(location, password)

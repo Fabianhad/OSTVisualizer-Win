@@ -8,6 +8,10 @@ from ...application.events.app_events import AppEvents
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.identity_refs import BidRef
 from ...domain.entities.project_constants import is_deleted_bids_project_uid
+from ..errors import (
+    ui_access_cleanup_failed,
+    ui_access_initialization_and_cleanup_failed,
+)
 
 MAIN_PLAN_SURFACE_ID = "main-plan"
 
@@ -269,9 +273,8 @@ class UIAccessManager:
             try:
                 self.cleanup()
             except Exception as cleanup_error:
-                raise ExceptionGroup(
-                    "UI access initialization and cleanup failed",
-                    [initialization_error, cleanup_error],
+                raise ui_access_initialization_and_cleanup_failed(
+                    [initialization_error, cleanup_error]
                 ) from initialization_error
             raise
 
@@ -632,6 +635,11 @@ class UIAccessManager:
             if feature == Feature.EDIT_PROJECT_TREE_STRUCTURE and project_uid:
                 return ResourceRef("project", str(project_uid))
             return None
+        return self._bid_resource_context(feature, bid_ref)
+
+    def _bid_resource_context(
+        self, feature: Feature, bid_ref: BidRef
+    ) -> ResourceRef | None:
         bid_uid = int(bid_ref.bid_uid) if str(bid_ref.bid_uid).isdecimal() else None
         if feature in {
             Feature.DELETE_BID,
@@ -721,35 +729,14 @@ class UIAccessManager:
     ) -> bool:
         if not isinstance(feature, Feature):
             return True
-        if self._has_inline_text_edit() and feature in _TEXT_EDIT_BLOCKED:
-            return True
-        if (
-            not ignore_area_placement
-            and self._has_area_placement(ignore_area_surface_id)
-            and feature in _PLACEMENT_BLOCKED
+        if self._blocked_by_session_state(
+            feature,
+            ignore_area_placement=ignore_area_placement,
+            ignore_area_surface_id=ignore_area_surface_id,
         ):
             return True
-        if self._ost_active and feature in _OST_BLOCKED:
+        if self._database_edit_blocked(feature, resource, database_id, context):
             return True
-        if self._bid_locked and feature in _LOCK_BLOCKED:
-            return True
-        if not self.has_license() and feature in _LICENSE_REQUIRED:
-            return True
-        if (
-            feature in _DATABASE_EDIT_FEATURES
-            and feature is not Feature.CREATE_DATABASE
-        ):
-            if context is None:
-                editable = (
-                    self._database_capability_service.is_editable(database_id, resource)
-                    if database_id is not None
-                    and self._database_capability_service is not None
-                    else self.is_database_editable(resource)
-                )
-            else:
-                editable = self._is_context_database_editable(context, resource)
-            if not editable:
-                return True
         if feature == Feature.PLACE_ANNOTATIONS and not (
             context.annotation_layer_visible
             if context is not None
@@ -758,29 +745,73 @@ class UIAccessManager:
             )
         ):
             return True
-        if require_current_selection:
-            has_bid = (
-                context.bid_ref is not None
-                if context is not None
-                else self._bid_selected
+        return bool(
+            require_current_selection
+            and self._missing_required_selection(feature, context)
+        )
+
+    def _blocked_by_session_state(
+        self,
+        feature: Feature,
+        *,
+        ignore_area_placement: bool,
+        ignore_area_surface_id: str | None,
+    ) -> bool:
+        return bool(
+            (self._has_inline_text_edit() and feature in _TEXT_EDIT_BLOCKED)
+            or (
+                not ignore_area_placement
+                and self._has_area_placement(ignore_area_surface_id)
+                and feature in _PLACEMENT_BLOCKED
             )
-            has_selection = (
-                bool(context.database_id or context.bid_ref)
-                if context is not None
-                else self._any_selection
+            or (self._ost_active and feature in _OST_BLOCKED)
+            or (self._bid_locked and feature in _LOCK_BLOCKED)
+            or (not self.has_license() and feature in _LICENSE_REQUIRED)
+        )
+
+    def _database_edit_blocked(
+        self,
+        feature: Feature,
+        resource: ResourceRef | None,
+        database_id: str | None,
+        context: PlanSurfaceAccessContext | None,
+    ) -> bool:
+        if feature not in _DATABASE_EDIT_FEATURES or feature is Feature.CREATE_DATABASE:
+            return False
+        if context is None:
+            editable = (
+                self._database_capability_service.is_editable(database_id, resource)
+                if database_id is not None
+                and self._database_capability_service is not None
+                else self.is_database_editable(resource)
             )
-            has_database = (
-                bool(context.database_id)
-                if context is not None
-                else self._database_selected
-            )
-            if not has_bid and feature in _REQUIRES_BID:
-                return True
-            if not has_selection and feature in _REQUIRES_ANY_SELECTION:
-                return True
-            if not has_database and feature in _REQUIRES_DATABASE:
-                return True
-        return False
+        else:
+            editable = self._is_context_database_editable(context, resource)
+        return not editable
+
+    def _missing_required_selection(
+        self,
+        feature: Feature,
+        context: PlanSurfaceAccessContext | None,
+    ) -> bool:
+        has_bid = (
+            context.bid_ref is not None if context is not None else self._bid_selected
+        )
+        has_selection = (
+            bool(context.database_id or context.bid_ref)
+            if context is not None
+            else self._any_selection
+        )
+        has_database = (
+            bool(context.database_id)
+            if context is not None
+            else self._database_selected
+        )
+        return (
+            (not has_bid and feature in _REQUIRES_BID)
+            or (not has_selection and feature in _REQUIRES_ANY_SELECTION)
+            or (not has_database and feature in _REQUIRES_DATABASE)
+        )
 
     def _on_ost_status_changed(self, active: bool = False) -> None:
         self._ost_active = bool(active)
@@ -908,7 +939,7 @@ class UIAccessManager:
                     remaining.append((event_type, callback))
         self._subscriptions = remaining
         if failures:
-            raise ExceptionGroup("UI access cleanup failed", failures)
+            raise ui_access_cleanup_failed(failures)
         self._access_state_listeners.clear()
         self._surface_interactions.clear()
         self._event_bus = None

@@ -17,6 +17,9 @@ from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
 from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
+    PayrollClassDialogSources,
+)
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     MasterPayrollClassListDialog as _master_data_support_MasterPayrollClassListDialog,
@@ -38,9 +41,9 @@ class PayrollClassProjectionTests(unittest.TestCase):
             make_workspace_state_model(),
             pay_classes=list(classes),
             selected_uid="1",
-            event_bus=bus,
-            database_id="db",
-            reload_pay_classes_fn=reload_classes,
+            sources=PayrollClassDialogSources(
+                event_bus=bus, database_id="db", reload_pay_classes_fn=reload_classes
+            ),
         )
         try:
             self.assertEqual(dialog.tree.currentItem().data(0, dialog._UID_ROLE), "1")
@@ -75,9 +78,9 @@ class PayrollClassProjectionTests(unittest.TestCase):
             make_workspace_state_model(),
             pay_classes=list(classes),
             selected_uid="1",
-            event_bus=bus,
-            database_id="db",
-            reload_pay_classes_fn=reload_classes,
+            sources=PayrollClassDialogSources(
+                event_bus=bus, database_id="db", reload_pay_classes_fn=reload_classes
+            ),
         )
         try:
             classes.pop(0)

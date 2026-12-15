@@ -46,6 +46,14 @@ from ost_visualizer.presentation.utils.annotation_defaults import (
 )
 
 
+def _test_must_supply_its_annotation_writer() -> AssertionError:
+    return AssertionError("The test must supply its annotation writer")
+
+
+def _unsupported_fake_property_kind(property_kind) -> AssertionError:
+    return AssertionError(f"Unsupported fake property kind: {property_kind}")
+
+
 def _command_annotation_history(uids, kind="rect"):
 
     data = FakeProjectData()
@@ -601,7 +609,7 @@ class FakeWriteService:
             )
         if success and annotation_positions:
             if self.annotation_write_service is None:
-                raise AssertionError("The test must supply its annotation writer")
+                raise _test_must_supply_its_annotation_writer()
             success = self.annotation_write_service.save_annotation_positions(
                 database_id,
                 list(annotation_positions),
@@ -682,7 +690,7 @@ class FakeWriteService:
                 if not success:
                     break
         else:
-            raise AssertionError(f"Unsupported fake property kind: {property_kind}")
+            raise _unsupported_fake_property_kind(property_kind)
         return MutationExecutionResult(
             outcome_status=(
                 MutationOutcomeStatus.COMMITTED

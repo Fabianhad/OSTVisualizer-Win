@@ -13,6 +13,20 @@ from ....application.interfaces.i_pending_sql_operation_repository import (
     IPendingSqlOperationRepository,
 )
 from ...app_paths import get_app_data_dir
+from ...errors import (
+    pending_operation_entry_not_an_object,
+    pending_operation_field_not_text,
+    pending_operation_resource_identity_not_text,
+    pending_operation_resources_not_a_list,
+    pending_operations_not_a_list,
+    pending_sql_operation_bid_uid,
+    pending_sql_operation_data,
+    pending_sql_operation_data_2,
+    pending_sql_operation_entries,
+    pending_sql_operation_id_was_reused,
+    pending_sql_operation_resource_bid_uid,
+    pending_sql_operation_resources,
+)
 from .json_repository_base import JsonRepositoryBase
 
 if TYPE_CHECKING:
@@ -62,9 +76,7 @@ class JsonPendingSqlOperationRepository(
                     record.page_uid,
                 )
                 if existing_identity != record_identity:
-                    raise ValueError(
-                        "A pending SQL operation ID was reused for another request"
-                    )
+                    raise pending_sql_operation_id_was_reused()
             records[record.operation_id] = record
             self._save_records_locked(tuple(records.values()))
 
@@ -83,12 +95,12 @@ class JsonPendingSqlOperationRepository(
         except FileNotFoundError:
             return ()
         if not isinstance(data, dict) or set(data) != {"version", "operations"}:
-            raise ValueError("Pending SQL operation data is not canonical")
+            raise pending_sql_operation_data()
         if type(data["version"]) is not int or data["version"] != 1:
-            raise ValueError("Pending SQL operation data has an unsupported version")
+            raise pending_sql_operation_data_2()
         raw_records = data["operations"]
         if not isinstance(raw_records, list):
-            raise ValueError("Pending SQL operation data must contain a list")
+            raise pending_operations_not_a_list()
         return tuple(self._record_from_dict(item) for item in raw_records)
 
     def _save_records_locked(
@@ -131,7 +143,7 @@ class JsonPendingSqlOperationRepository(
     @staticmethod
     def _record_from_dict(data: object) -> PendingSqlOperationRecord:
         if not isinstance(data, dict):
-            raise ValueError("Pending SQL operation entries must be objects")
+            raise pending_operation_entry_not_an_object()
         expected_keys = {
             "database_id",
             "operation_id",
@@ -145,7 +157,7 @@ class JsonPendingSqlOperationRepository(
             "state",
         }
         if set(data) != expected_keys:
-            raise ValueError("Pending SQL operation entries are not canonical")
+            raise pending_sql_operation_entries()
         for key in (
             "database_id",
             "operation_id",
@@ -156,14 +168,14 @@ class JsonPendingSqlOperationRepository(
             "state",
         ):
             if not isinstance(data[key], str):
-                raise ValueError(f"Pending SQL operation {key} must be a string")
+                raise pending_operation_field_not_text(key)
         if data["bid_uid"] is not None and type(data["bid_uid"]) is not int:
-            raise ValueError("Pending SQL operation bid_uid must be an integer")
+            raise pending_sql_operation_bid_uid()
 
         def resources(key: str) -> tuple[ResourceRef, ...]:
             values = data[key]
             if not isinstance(values, list):
-                raise ValueError("Pending SQL operation resources must be a list")
+                raise pending_operation_resources_not_a_list()
             result = []
             for item in values:
                 if not isinstance(item, dict) or set(item) != {
@@ -171,19 +183,13 @@ class JsonPendingSqlOperationRepository(
                     "resource_id",
                     "bid_uid",
                 }:
-                    raise ValueError(
-                        "Pending SQL operation resources are not canonical"
-                    )
+                    raise pending_sql_operation_resources()
                 if not isinstance(item["resource_type"], str) or not isinstance(
                     item["resource_id"], str
                 ):
-                    raise ValueError(
-                        "Pending SQL operation resource identities must be strings"
-                    )
+                    raise pending_operation_resource_identity_not_text()
                 if item["bid_uid"] is not None and type(item["bid_uid"]) is not int:
-                    raise ValueError(
-                        "Pending SQL operation resource bid_uid must be an integer"
-                    )
+                    raise pending_sql_operation_resource_bid_uid()
                 result.append(
                     ResourceRef(
                         item["resource_type"],

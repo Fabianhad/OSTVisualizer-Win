@@ -16,6 +16,10 @@ from ...application.dtos.write_reload_result import WriteReloadResult
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.identity_refs import BidRef
 from ..components.progress_dialog import ProgressDialog, ProgressReporter
+from ..errors import (
+    projectwritehandler_is_not_fully_initialized,
+    queued_project_creation_is_only_available,
+)
 from ..texts import (
     PROGRESS_DIALOG_LABEL_DUPLICATING,
     PROGRESS_DIALOG_LABEL_PASTING,
@@ -122,7 +126,7 @@ class ProjectWriteHandler:
         on_failed=None,
     ) -> bool:
         if self._ui_event_coordinator is None:
-            raise RuntimeError("ProjectWriteHandler is not fully initialized")
+            raise projectwritehandler_is_not_fully_initialized()
         key = (str(database_id), *(str(value) for value in operation_key))
         if key in self._pending_sql_operations:
             return False
@@ -351,7 +355,7 @@ class ProjectWriteHandler:
         on_created: Callable[[str], None],
     ) -> bool:
         if not self._uses_sql_queue(file_path):
-            raise ValueError("Queued project creation is only available for SQL")
+            raise queued_project_creation_is_only_available()
 
         def committed(result: QueuedMutationResult) -> None:
             authoritative = result.authoritative_result
@@ -460,35 +464,65 @@ class ProjectWriteHandler:
         if not self._flush_deferred_for_file(file_path):
             return False
         if self._uses_sql_queue(file_path):
-            bid_uids = [ref.bid_uid for ref in bid_refs]
-            if is_cut:
-                return self._submit_sql_hierarchy_operation(
-                    file_path,
-                    ("paste_move_bids", *bid_uids),
-                    PROJECT_WRITE_HANDLER_TITLE_MOVE_BIDS,
-                    lambda callback: self._write_service.queue_bids_move(
-                        file_path,
-                        bid_uids,
-                        target_project_uid,
-                        callback,
-                    ),
-                    (
-                        (lambda _result: on_cut_committed())
-                        if on_cut_committed is not None
-                        else None
-                    ),
-                )
+            return self._paste_bids_sql(
+                file_path, bid_refs, target_project_uid, is_cut, on_cut_committed
+            )
+        return self._paste_bids_local(
+            file_path,
+            bid_refs,
+            target_project_uid,
+            is_cut,
+            on_cut_committed,
+            source_projects,
+        )
+
+    def _paste_bids_sql(
+        self,
+        file_path: str,
+        bid_refs: list[BidRef],
+        target_project_uid: str | None,
+        is_cut: bool,
+        on_cut_committed: Callable[[], None] | None,
+    ) -> bool:
+        bid_uids = [ref.bid_uid for ref in bid_refs]
+        if is_cut:
             return self._submit_sql_hierarchy_operation(
                 file_path,
-                ("paste_duplicate_bids", *bid_uids),
-                PROJECT_WRITE_HANDLER_TITLE_PASTE_BIDS,
-                lambda callback: self._write_service.queue_bids_duplicate(
+                ("paste_move_bids", *bid_uids),
+                PROJECT_WRITE_HANDLER_TITLE_MOVE_BIDS,
+                lambda callback: self._write_service.queue_bids_move(
                     file_path,
                     bid_uids,
                     target_project_uid,
                     callback,
                 ),
+                (
+                    (lambda _result: on_cut_committed())
+                    if on_cut_committed is not None
+                    else None
+                ),
             )
+        return self._submit_sql_hierarchy_operation(
+            file_path,
+            ("paste_duplicate_bids", *bid_uids),
+            PROJECT_WRITE_HANDLER_TITLE_PASTE_BIDS,
+            lambda callback: self._write_service.queue_bids_duplicate(
+                file_path,
+                bid_uids,
+                target_project_uid,
+                callback,
+            ),
+        )
+
+    def _paste_bids_local(
+        self,
+        file_path: str,
+        bid_refs: list[BidRef],
+        target_project_uid: str | None,
+        is_cut: bool,
+        on_cut_committed: Callable[[], None] | None,
+        source_projects: dict[str, str | None],
+    ) -> bool:
         label = self._paste_bid_label(bid_refs)
         reporter = ProgressReporter()
         _rc, result, worker_error = self._run_progress_dialog(
@@ -705,18 +739,112 @@ class ProjectWriteHandler:
             else:
                 active.append(ref)
                 active_orig[current_project_uid or ""].append(ref)
-        if in_trash:
-            n = len(in_trash)
-            msg = (
-                PROJECT_WRITE_HANDLER_MESSAGE_PERMANENTLY_DELETE_THIS_BID_AND_ALL
-                if n == 1
-                else PROJECT_WRITE_HANDLER_MESSAGE_PERMANENTLY_DELETE_BIDS_AND_ALL_THEIR.format(
+        if in_trash and not self._purge_trashed_bids(in_trash, selection_after_delete):
+            return
+        if active:
+            self._trash_active_bids(active, active_orig, selection_after_delete)
+
+    def _purge_trashed_bids(
+        self, in_trash: list[BidRef], selection_after_delete: dict | None
+    ) -> bool:
+        n = len(in_trash)
+        msg = (
+            PROJECT_WRITE_HANDLER_MESSAGE_PERMANENTLY_DELETE_THIS_BID_AND_ALL
+            if n == 1
+            else PROJECT_WRITE_HANDLER_MESSAGE_PERMANENTLY_DELETE_BIDS_AND_ALL_THEIR.format(
+                bid_count=n
+            )
+        )
+        if not confirm(self.window, PROJECT_WRITE_HANDLER_TITLE_DELETE_BIDS, msg):
+            return False
+        for file_path, uids in self._group_bids_by_file(in_trash).items():
+            self._discard_deleting_bid_selected_page_writes(file_path, uids)
+            if not self._flush_deferred_for_file(file_path):
+                return False
+            selected_bid = self.ui_state_manager.get_selected_bid_ref()
+            clears_active_bid = bool(
+                selected_bid
+                and selected_bid.file_path == file_path
+                and selected_bid.bid_uid in uids
+            )
+            selection_owner = selected_bid if clears_active_bid else None
+            selection_bid_owner = (
+                self.project_data.get_bid(selected_bid)
+                if selection_owner is not None
+                else None
+            )
+            if self._uses_sql_queue(file_path):
+                self._submit_sql_hierarchy_operation(
+                    file_path,
+                    ("delete_bids", *uids),
+                    PROJECT_WRITE_HANDLER_TITLE_DELETE_BIDS,
+                    lambda callback, fp=file_path, values=uids: (
+                        self._write_service.queue_bids_delete(
+                            fp,
+                            values,
+                            callback,
+                        )
+                    ),
+                    lambda _result, fp=file_path, owner=selection_owner, bid_owner=selection_bid_owner: (
+                        self._finish_sql_bid_removal(
+                            fp,
+                            selection_after_delete,
+                            owner,
+                            bid_owner,
+                        )
+                    ),
+                )
+                continue
+            if not self._write_service.delete_bids(
+                file_path,
+                uids,
+                publish_database_refreshed_after_write=False,
+            ):
+                show_error(
+                    self.window,
+                    PROJECT_WRITE_HANDLER_TITLE_DELETE_ERROR,
+                    PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_DELETE_BIDS.format(
+                        db_locked_hint=DB_LOCKED_HINT
+                    ),
+                )
+                return False
+            if clears_active_bid:
+                self.ui_state_manager.set_bid_selection(None)
+                self.project_data.clear_bid()
+            if not self._write_service.reload_database(file_path):
+                show_warning(
+                    self.window,
+                    PROJECT_WRITE_HANDLER_TITLE_REFRESH_ERROR,
+                    PROJECT_WRITE_HANDLER_MESSAGE_THE_BID_WAS_DELETED_BUT_THE,
+                )
+                return False
+            if clears_active_bid or selection_after_delete:
+                self._apply_delete_selection_state(file_path, selection_after_delete)
+            self._write_service.notify_database_refreshed(file_path)
+        return True
+
+    def _trash_active_bids(
+        self,
+        active: list[BidRef],
+        active_orig: dict[str, list[BidRef]],
+        selection_after_delete: dict | None,
+    ) -> None:
+        n = len(active)
+        msg = (
+            PROJECT_WRITE_HANDLER_MESSAGE_MOVE_THIS_BID_TO_DELETED_BIDS
+            if n == 1
+            else (
+                PROJECT_WRITE_HANDLER_MESSAGE_MOVE_BIDS_TO_DELETED_BIDS_YOU.format(
                     bid_count=n
                 )
             )
-            if not confirm(self.window, PROJECT_WRITE_HANDLER_TITLE_DELETE_BIDS, msg):
-                return
-            for file_path, uids in self._group_bids_by_file(in_trash).items():
+        )
+        if not confirm(
+            self.window, PROJECT_WRITE_HANDLER_TITLE_MOVE_TO_DELETED_BIDS, msg
+        ):
+            return
+        for orig_project_uid, refs in active_orig.items():
+            for file_path, uids in self._group_bids_by_file(refs).items():
                 self._discard_deleting_bid_selected_page_writes(file_path, uids)
                 if not self._flush_deferred_for_file(file_path):
                     return
@@ -735,13 +863,15 @@ class ProjectWriteHandler:
                 if self._uses_sql_queue(file_path):
                     self._submit_sql_hierarchy_operation(
                         file_path,
-                        ("delete_bids", *uids),
-                        PROJECT_WRITE_HANDLER_TITLE_DELETE_BIDS,
-                        lambda callback, fp=file_path, values=uids: (
-                            self._write_service.queue_bids_delete(
+                        ("trash_bids", *uids),
+                        PROJECT_WRITE_HANDLER_TITLE_MOVE_BIDS,
+                        lambda callback, fp=file_path, values=uids, orig=(orig_project_uid or None): (
+                            self._write_service.queue_bids_move(
                                 fp,
                                 values,
+                                _DELETED_BIDS_PROJECT_UID,
                                 callback,
+                                original_project_uid=orig,
                             )
                         ),
                         lambda _result, fp=file_path, owner=selection_owner, bid_owner=selection_bid_owner: (
@@ -754,15 +884,17 @@ class ProjectWriteHandler:
                         ),
                     )
                     continue
-                if not self._write_service.delete_bids(
+                if not self._write_service.move_bids(
                     file_path,
                     uids,
+                    _DELETED_BIDS_PROJECT_UID,
+                    orig_project_uid or None,
                     publish_database_refreshed_after_write=False,
                 ):
                     show_error(
                         self.window,
-                        PROJECT_WRITE_HANDLER_TITLE_DELETE_ERROR,
-                        PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_DELETE_BIDS.format(
+                        PROJECT_WRITE_HANDLER_TITLE_MOVE_ERROR,
+                        PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_MOVE_BIDS_TO_DELETED.format(
                             db_locked_hint=DB_LOCKED_HINT
                         ),
                     )
@@ -774,7 +906,7 @@ class ProjectWriteHandler:
                     show_warning(
                         self.window,
                         PROJECT_WRITE_HANDLER_TITLE_REFRESH_ERROR,
-                        PROJECT_WRITE_HANDLER_MESSAGE_THE_BID_WAS_DELETED_BUT_THE,
+                        PROJECT_WRITE_HANDLER_MESSAGE_THE_BID_WAS_MOVED_TO_DELETED,
                     )
                     return
                 if clears_active_bid or selection_after_delete:
@@ -782,92 +914,6 @@ class ProjectWriteHandler:
                         file_path, selection_after_delete
                     )
                 self._write_service.notify_database_refreshed(file_path)
-        if active:
-            n = len(active)
-            msg = (
-                PROJECT_WRITE_HANDLER_MESSAGE_MOVE_THIS_BID_TO_DELETED_BIDS
-                if n == 1
-                else (
-                    PROJECT_WRITE_HANDLER_MESSAGE_MOVE_BIDS_TO_DELETED_BIDS_YOU.format(
-                        bid_count=n
-                    )
-                )
-            )
-            if not confirm(
-                self.window, PROJECT_WRITE_HANDLER_TITLE_MOVE_TO_DELETED_BIDS, msg
-            ):
-                return
-            for orig_project_uid, refs in active_orig.items():
-                for file_path, uids in self._group_bids_by_file(refs).items():
-                    self._discard_deleting_bid_selected_page_writes(file_path, uids)
-                    if not self._flush_deferred_for_file(file_path):
-                        return
-                    selected_bid = self.ui_state_manager.get_selected_bid_ref()
-                    clears_active_bid = bool(
-                        selected_bid
-                        and selected_bid.file_path == file_path
-                        and selected_bid.bid_uid in uids
-                    )
-                    selection_owner = selected_bid if clears_active_bid else None
-                    selection_bid_owner = (
-                        self.project_data.get_bid(selected_bid)
-                        if selection_owner is not None
-                        else None
-                    )
-                    if self._uses_sql_queue(file_path):
-                        self._submit_sql_hierarchy_operation(
-                            file_path,
-                            ("trash_bids", *uids),
-                            PROJECT_WRITE_HANDLER_TITLE_MOVE_BIDS,
-                            lambda callback, fp=file_path, values=uids, orig=(orig_project_uid or None): (
-                                self._write_service.queue_bids_move(
-                                    fp,
-                                    values,
-                                    _DELETED_BIDS_PROJECT_UID,
-                                    callback,
-                                    original_project_uid=orig,
-                                )
-                            ),
-                            lambda _result, fp=file_path, owner=selection_owner, bid_owner=selection_bid_owner: (
-                                self._finish_sql_bid_removal(
-                                    fp,
-                                    selection_after_delete,
-                                    owner,
-                                    bid_owner,
-                                )
-                            ),
-                        )
-                        continue
-                    if not self._write_service.move_bids(
-                        file_path,
-                        uids,
-                        _DELETED_BIDS_PROJECT_UID,
-                        orig_project_uid or None,
-                        publish_database_refreshed_after_write=False,
-                    ):
-                        show_error(
-                            self.window,
-                            PROJECT_WRITE_HANDLER_TITLE_MOVE_ERROR,
-                            PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_MOVE_BIDS_TO_DELETED.format(
-                                db_locked_hint=DB_LOCKED_HINT
-                            ),
-                        )
-                        return
-                    if clears_active_bid:
-                        self.ui_state_manager.set_bid_selection(None)
-                        self.project_data.clear_bid()
-                    if not self._write_service.reload_database(file_path):
-                        show_warning(
-                            self.window,
-                            PROJECT_WRITE_HANDLER_TITLE_REFRESH_ERROR,
-                            PROJECT_WRITE_HANDLER_MESSAGE_THE_BID_WAS_MOVED_TO_DELETED,
-                        )
-                        return
-                    if clears_active_bid or selection_after_delete:
-                        self._apply_delete_selection_state(
-                            file_path, selection_after_delete
-                        )
-                    self._write_service.notify_database_refreshed(file_path)
 
     def _finish_sql_bid_removal(
         self,

@@ -41,6 +41,10 @@ from tests.presentation.windows.detached_controls_support import FakeWindowIconP
 _NATIVE = QtGui.QKeySequence.SequenceFormat.NativeText
 
 
+def _tests_must_not_discover_or_load() -> RuntimeError:
+    return RuntimeError("tests must not discover or load databases")
+
+
 def _rows(dialog, visible_only=True):
     rows = []
     tree = dialog.tree
@@ -209,7 +213,7 @@ class KeyboardShortcutsDialogTests(unittest.TestCase):
 
 
 def _refuse(*_args, **_kwargs):
-    raise RuntimeError("tests must not discover or load databases")
+    raise _tests_must_not_discover_or_load()
 
 
 class RealWindowShortcutTests(unittest.TestCase):

@@ -1,5 +1,4 @@
 import queue
-import random
 import threading
 import unittest
 from types import SimpleNamespace
@@ -18,6 +17,9 @@ from ost_visualizer.application.interfaces.i_visualization_provider import (
 from ost_visualizer.application.services.visualization_service import (
     VisualizationService,
 )
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.database_descriptor import (
@@ -34,6 +36,14 @@ from ost_visualizer.domain.services.project_data_service import (
 )
 
 _CANCEL_ACTION = 2
+
+
+def _test_did_not_release_mesh_generation() -> RuntimeError:
+    return RuntimeError("Test did not release mesh generation")
+
+
+def _generation_failed() -> RuntimeError:
+    return RuntimeError("generation failed")
 
 
 class _TransactionMonitor:
@@ -300,7 +310,7 @@ class VisualizationServiceLifecycleTests(unittest.TestCase):
         def generate(*_args, **_kwargs):
             entered.set()
             if not release.wait(2):
-                raise RuntimeError("Test did not release mesh generation")
+                raise _test_did_not_release_mesh_generation()
             return [], {}, None
 
         generator.generate_meshes.side_effect = generate
@@ -741,7 +751,7 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
                 )
                 self.calls += 1
                 if self.calls == 1:
-                    raise RuntimeError("generation failed")
+                    raise _generation_failed()
                 return [], {}, None
 
         service = VisualizationService.__new__(VisualizationService)
@@ -809,7 +819,7 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
 
     def test_randomized_scene_identity_ordering_is_deterministic(self):
         for seed in range(20):
-            rng = random.Random(9300 + seed)
+            rng = NonCryptographicRandom(9300 + seed)
             published = []
             current_bid = [BidRef("db.mdb", "bid-a")]
             service = VisualizationService.__new__(VisualizationService)

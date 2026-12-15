@@ -11,6 +11,7 @@ import tempfile as _a3_tempfile
 import threading
 import unittest
 from contextlib import ExitStack as _A3ExitStack
+from dataclasses import asdict
 from pathlib import Path, Path as _A3Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -161,6 +162,8 @@ from ost_visualizer.presentation.utils.persistent_header import (
 from ost_visualizer.presentation.utils.plan_tool_registry import (
     PLAN_ANNOTATION_TOOL_SPECS,
 )
+from ost_visualizer.presentation.windows.components.window import DetachedPageViewWindow
+from tests.helpers.call_recorder import bound_call_options
 from tests.helpers.startup_import import (
     FakeProjectView as _startup_import_FakeProjectView,
     FakeStartupProgressDialog as _startup_import_FakeStartupProgressDialog,
@@ -206,6 +209,50 @@ TEST_DB_PATH = rf"C:\jobs\{TEST_DB_NAME}"
 TEST_BID_UID = "bid-24"
 TEST_BID_NO = 24
 TEST_BID_NAME = "26-040 Dulles Plaza, VA"
+
+
+def _update_server_down() -> RuntimeError:
+    return RuntimeError("update server down")
+
+
+def _dialog_failed() -> RuntimeError:
+    return RuntimeError("dialog failed")
+
+
+def _import_boom() -> RuntimeError:
+    return RuntimeError("import boom")
+
+
+def _container_failed(name) -> RuntimeError:
+    return RuntimeError(f"container failed for {name}")
+
+
+def _interpreter_leaving() -> SystemExit:
+    return SystemExit("interpreter leaving")
+
+
+def _cleaned_visualization_service_was_reused() -> AssertionError:
+    return AssertionError("Cleaned visualization service was reused")
+
+
+def _failed(name) -> RuntimeError:
+    return RuntimeError(f"{name} failed")
+
+
+def _last_page_add_path() -> AssertionError:
+    return AssertionError("Last-page add path should not call go_next")
+
+
+def _sql_job_statuses() -> AssertionError:
+    return AssertionError("SQL job statuses must not be read on the Qt thread")
+
+
+def _exec_failed() -> RuntimeError:
+    return RuntimeError("exec failed")
+
+
+def _internal_c_object_already_deleted() -> RuntimeError:
+    return RuntimeError("Internal C++ object already deleted.")
 
 
 def _database_title(database_name=TEST_DB_NAME):
@@ -621,7 +668,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
 
     def test_update_check_failure_is_logged_and_not_raised(self):
         def explode():
-            raise RuntimeError("update server down")
+            raise _update_server_down()
 
         window = self._update_check_window(explode)
         with patch(
@@ -802,7 +849,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         window.icon_provider = object()
 
         def fail_to_show():
-            raise RuntimeError("dialog failed")
+            raise _dialog_failed()
 
         dialog = SimpleNamespace(
             show_dialog=fail_to_show,
@@ -852,7 +899,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
 
         def set_update_dialog_active(active):
             if not active and window._collaboration_shutdown_complete:
-                raise AssertionError("Cleaned visualization service was reused")
+                raise _cleaned_visualization_service_was_reused()
             active_states.append(active)
 
         window._visualization_service = SimpleNamespace(
@@ -1348,7 +1395,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             def run():
                 calls.append(name)
                 if fail:
-                    raise RuntimeError(f"{name} failed")
+                    raise _failed(name)
 
             return run
 
@@ -1461,7 +1508,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
 
         def failing(name):
             def run():
-                raise RuntimeError(f"{name} failed")
+                raise _failed(name)
 
             return run
 
@@ -2335,7 +2382,7 @@ class MainWindowPreferenceTests(unittest.TestCase):
                 return "p2"
 
             def go_next(self):
-                raise AssertionError("Last-page add path should not call go_next")
+                raise _last_page_add_path()
 
         navigations = []
         window = MainWindow.__new__(MainWindow)
@@ -2419,55 +2466,13 @@ class MainWindowPreferenceTests(unittest.TestCase):
             def __init__(self):
                 self.calls = []
 
-            def apply_config_preferences(
-                self,
-                *,
-                show_page_index,
-                show_sheet_number,
-                roping_selection_method,
-                inactive_object_color,
-                disable_high_resolution_images,
-                intelligent_paste_enabled,
-                advanced_mouse_controls_enabled,
-                default_auto_zoom_level,
-                use_full_window_crosshairs,
-                crosshair_color,
-                crosshair_line_thickness,
-                mouse_unpressed_snap_angle,
-                mouse_pressed_snap_angle,
-                snap_to_grid_enabled,
-                snap_to_grid_threshold_px,
-                snap_to_pdf_lines_enabled,
-                snap_to_pdf_lines_threshold_px,
-                snap_to_takeoffs_enabled,
-                snap_to_takeoffs_threshold_px,
-                snap_to_right_angle_enabled,
-                snap_to_right_angle_threshold_px,
-            ):
-                config_options = {
-                    "show_page_index": show_page_index,
-                    "show_sheet_number": show_sheet_number,
-                    "roping_selection_method": roping_selection_method,
-                    "inactive_object_color": inactive_object_color,
-                    "disable_high_resolution_images": disable_high_resolution_images,
-                    "intelligent_paste_enabled": intelligent_paste_enabled,
-                    "advanced_mouse_controls_enabled": advanced_mouse_controls_enabled,
-                    "default_auto_zoom_level": default_auto_zoom_level,
-                    "use_full_window_crosshairs": use_full_window_crosshairs,
-                    "crosshair_color": crosshair_color,
-                    "crosshair_line_thickness": crosshair_line_thickness,
-                    "mouse_unpressed_snap_angle": mouse_unpressed_snap_angle,
-                    "mouse_pressed_snap_angle": mouse_pressed_snap_angle,
-                    "snap_to_grid_enabled": snap_to_grid_enabled,
-                    "snap_to_grid_threshold_px": snap_to_grid_threshold_px,
-                    "snap_to_pdf_lines_enabled": snap_to_pdf_lines_enabled,
-                    "snap_to_pdf_lines_threshold_px": snap_to_pdf_lines_threshold_px,
-                    "snap_to_takeoffs_enabled": snap_to_takeoffs_enabled,
-                    "snap_to_takeoffs_threshold_px": snap_to_takeoffs_threshold_px,
-                    "snap_to_right_angle_enabled": snap_to_right_angle_enabled,
-                    "snap_to_right_angle_threshold_px": snap_to_right_angle_threshold_px,
-                }
-                self.calls.append(config_options)
+            def apply_config_preferences(self, *args, **call_options):
+                config_options = bound_call_options(
+                    DetachedPageViewWindow.apply_config_preferences,
+                    *args,
+                    **call_options,
+                )
+                self.calls.append(asdict(config_options["preferences"]))
 
         annotation_window = FakeDetachedWindow()
         view_window = FakeDetachedWindow()
@@ -3672,9 +3677,7 @@ class ProjectTreeMasterDataReadTests(unittest.TestCase):
 
         class ReadService:
             def get_job_statuses(self, _file_path):
-                raise AssertionError(
-                    "SQL job statuses must not be read on the Qt thread"
-                )
+                raise _sql_job_statuses()
 
         owner = SimpleNamespace(
             _project_write_service=SimpleNamespace(
@@ -5289,7 +5292,7 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
 
         class Exploding(_startup_import_FakeStartupProgressDialog):
             def exec(self):
-                raise RuntimeError("exec failed")
+                raise _exec_failed()
 
         args = self._args("one.ost")
         with (
@@ -6901,7 +6904,7 @@ class MainWindowA3PageAndAreaContextTests(unittest.TestCase):
 
         class Failing:
             def window(self):
-                raise RuntimeError("Internal C++ object already deleted.")
+                raise _internal_c_object_already_deleted()
 
         self.assertIsNone(MainWindow._widget_top_level(Failing()))
 
@@ -8905,7 +8908,7 @@ class MainWindowImportProgressRealDialogTests(unittest.TestCase):
         self,
     ):
         def execute_imports(args, target, refresh_after_import=True):
-            raise RuntimeError("import boom")
+            raise _import_boom()
 
         args = self._args("one.ost", "two.osp")
         with (
@@ -9428,7 +9431,7 @@ class MainWindowSecondPassGapTests(unittest.TestCase):
         window = MainWindow.__new__(MainWindow)
 
         def broken(name):
-            raise RuntimeError(f"container failed for {name}")
+            raise _container_failed(name)
 
         window.app_controller = SimpleNamespace(get_service=broken)
         with self.assertRaisesRegex(
@@ -9438,7 +9441,7 @@ class MainWindowSecondPassGapTests(unittest.TestCase):
 
     def test_a_failed_update_check_is_logged_with_its_message_and_traceback(self):
         def explode():
-            raise RuntimeError("update server down")
+            raise _update_server_down()
 
         window = self._update_check_window(explode)
         with patch(
@@ -9459,7 +9462,7 @@ class MainWindowSecondPassGapTests(unittest.TestCase):
 
     def test_the_update_check_worker_does_not_swallow_interpreter_exits(self):
         def leave():
-            raise SystemExit("interpreter leaving")
+            raise _interpreter_leaving()
 
         window = self._update_check_window(leave)
         with patch(

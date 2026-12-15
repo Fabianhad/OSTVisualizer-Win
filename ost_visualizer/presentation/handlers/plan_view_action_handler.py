@@ -4,7 +4,7 @@ import weakref
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from PySide6 import QtWidgets
 from shiboken6 import isValid
@@ -68,6 +68,11 @@ from ...shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
 )
 from ..dialogs.select_named_view_dialog import SelectNamedViewDialog
+from ..errors import (
+    committed_paste_is_missing_authoritative_uid,
+    committed_takeoff_placement_completed_before_authoritative,
+    property_history_takeoff_is_no_longer,
+)
 from ..managers.ui_access_manager import Feature
 from ..services.annotation_history import (
     AnnotationHistoryDependencyError,
@@ -111,6 +116,7 @@ from ..utils.annotation_paste import (
     translate_annotation_position,
 )
 from ..utils.font_catalog import resolve_font_definition
+from ..utils.keyword_options import reject_unknown_options
 from ..utils.messagebox import confirm, show_warning
 from ..utils.named_view_validation import (
     named_view_name_exists,
@@ -161,6 +167,12 @@ _SAME_BID_FAST_TAKEOFF_EXTRA_COLUMNS = frozenset(
 )
 
 
+def _property_history_takeoff_no_longer_owns() -> HistoryTargetUnavailableError:
+    return HistoryTargetUnavailableError(
+        "The property history Takeoff no longer owns its Page."
+    )
+
+
 @dataclass(frozen=True)
 class _PendingTakeoffPlacement:
     database_id: str
@@ -176,10 +188,23 @@ class _PendingTakeoffPlacement:
     deleted_pending_uids: frozenset[str] = frozenset()
 
 
+class SqlPropertyCompletionOptions(TypedDict, total=False):
+    old_updates: list
+    takeoff_uids: set[str]
+    annotation_identities: set[tuple[str, str]]
+    page_uids: tuple[str, ...]
+    dependency_resources: tuple[ResourceRef, ...]
+    restore: Callable[[], None] | None
+    committed_updates: Callable | None
+    preserve_selection: bool
+    owner_is_current: Callable[[], bool] | None
+
+
 class PlanViewActionHandler:
     def __init__(
         self,
         plan_view: "TakeoffPlanView",
+        *,
         ui_state_manager,
         project_data_svc,
         project_write_svc,
@@ -1194,6 +1219,32 @@ class PlanViewActionHandler:
         )
         if result.outcome_status != MutationOutcomeStatus.COMMITTED:
             return False
+        affected_pages = self._apply_local_plan_property_updates(property_kind, updates)
+        if is_annotation:
+            self._annotation_writes.publish_annotations_changed_for_pages(
+                self._unique_ordered(affected_pages),
+                takeoff_uids,
+                [str(update[1]) for update in updates],
+            )
+        else:
+            condition_uids = prior_condition_uids
+            if property_kind == "takeoff_area":
+                condition_uids = []
+            elif property_kind == "takeoff_condition":
+                condition_uids = self._unique_ordered(
+                    prior_condition_uids
+                    + [str(target_uid) for _takeoff_uid, target_uid in updates]
+                )
+            self._publish_takeoffs_changed_for_pages(
+                self._unique_ordered(affected_pages),
+                takeoff_uids,
+                condition_uids=condition_uids,
+            )
+        return True
+
+    def _apply_local_plan_property_updates(
+        self, property_kind: str, updates: list[tuple]
+    ) -> list[str]:
         affected_pages: list[str] = []
         if property_kind == "takeoff_text":
             affected_pages.extend(
@@ -1241,27 +1292,7 @@ class PlanViewActionHandler:
             )
         elif property_kind == "annotation_style":
             affected_pages.extend(self._data_svc.update_annotation_styles(updates))
-        if is_annotation:
-            self._annotation_writes.publish_annotations_changed_for_pages(
-                self._unique_ordered(affected_pages),
-                takeoff_uids,
-                [str(update[1]) for update in updates],
-            )
-        else:
-            condition_uids = prior_condition_uids
-            if property_kind == "takeoff_area":
-                condition_uids = []
-            elif property_kind == "takeoff_condition":
-                condition_uids = self._unique_ordered(
-                    prior_condition_uids
-                    + [str(target_uid) for _takeoff_uid, target_uid in updates]
-                )
-            self._publish_takeoffs_changed_for_pages(
-                self._unique_ordered(affected_pages),
-                takeoff_uids,
-                condition_uids=condition_uids,
-            )
-        return True
+        return affected_pages
 
     def _queue_sql_plan_geometry(
         self,
@@ -1325,18 +1356,7 @@ class PlanViewActionHandler:
             plan_uids,
         )
         history_token = self._undo_svc.begin_forward_mutation(bid_ref)
-        edit_lease_handle = self._geometry_edit_lease_handle
-        if edit_lease_handle is not None and (
-            edit_lease_handle.resources != resources
-            or edit_lease_handle.dependency_resources != dependencies
-        ):
-            self._release_geometry_edit_lease()
-            edit_lease_handle = None
-        elif edit_lease_handle is not None:
-            self._geometry_edit_lease_handle = None
-            self._geometry_edit_lease_selection.clear()
-            self._geometry_edit_lease_request_id = ""
-            self._plan_view.disable_geometry_edit_leasing()
+        edit_lease_handle = self._claim_geometry_edit_lease(resources, dependencies)
         self._set_plan_items_pending(
             bid_ref,
             plan_uids,
@@ -1348,13 +1368,9 @@ class PlanViewActionHandler:
         handler_ref = weakref.ref(self)
 
         def restore_preview(handler) -> None:
-            if takeoff_changes or annotation_changes:
-                handler._plan_view.restore_flushed_positions(
-                    takeoff_changes,
-                    annotation_changes,
-                )
-            if rotation_changes:
-                handler._plan_view.restore_flushed_rotations(rotation_changes)
+            handler._restore_geometry_preview(
+                takeoff_changes, annotation_changes, rotation_changes
+            )
 
         failure_delivered = False
 
@@ -1453,6 +1469,32 @@ class PlanViewActionHandler:
                 lease_handle=edit_lease_handle,
             )
             raise
+
+    def _claim_geometry_edit_lease(self, resources, dependencies):
+        edit_lease_handle = self._geometry_edit_lease_handle
+        if edit_lease_handle is not None and (
+            edit_lease_handle.resources != resources
+            or edit_lease_handle.dependency_resources != dependencies
+        ):
+            self._release_geometry_edit_lease()
+            edit_lease_handle = None
+        elif edit_lease_handle is not None:
+            self._geometry_edit_lease_handle = None
+            self._geometry_edit_lease_selection.clear()
+            self._geometry_edit_lease_request_id = ""
+            self._plan_view.disable_geometry_edit_leasing()
+        return edit_lease_handle
+
+    def _restore_geometry_preview(
+        self, takeoff_changes, annotation_changes, rotation_changes
+    ) -> None:
+        if takeoff_changes or annotation_changes:
+            self._plan_view.restore_flushed_positions(
+                takeoff_changes,
+                annotation_changes,
+            )
+        if rotation_changes:
+            self._plan_view.restore_flushed_rotations(rotation_changes)
 
     def _push_sql_geometry_history(
         self,
@@ -1571,17 +1613,21 @@ class PlanViewActionHandler:
         property_kind: str,
         new_updates: list,
         *,
-        old_updates: list = (),
         plan_uids: set[str],
-        takeoff_uids: set[str] = frozenset(),
-        annotation_identities: set[tuple[str, str]] = frozenset(),
-        page_uids: tuple[str, ...] = (),
-        dependency_resources: tuple[ResourceRef, ...] = (),
-        restore=None,
-        committed_updates=None,
-        preserve_selection: bool = False,
-        owner_is_current=None,
+        **options: Unpack[SqlPropertyCompletionOptions],
     ):
+        reject_unknown_options(
+            "prepare_sql_property_completion", options, SqlPropertyCompletionOptions
+        )
+        old_updates = options.get("old_updates", ())
+        takeoff_uids = options.get("takeoff_uids", frozenset())
+        annotation_identities = options.get("annotation_identities", frozenset())
+        page_uids = options.get("page_uids", ())
+        dependency_resources = options.get("dependency_resources", ())
+        restore = options.get("restore")
+        committed_updates = options.get("committed_updates")
+        preserve_selection = options.get("preserve_selection", False)
+        owner_is_current = options.get("owner_is_current")
         self._release_geometry_edit_lease()
         history_token = self._undo_svc.begin_forward_mutation(bid_ref)
         try:
@@ -1790,9 +1836,7 @@ class PlanViewActionHandler:
         for uid, *_values in updates:
             takeoff = self._data_svc.get_takeoff(str(uid))
             if takeoff is None:
-                raise ValueError(
-                    "The property history Takeoff is no longer authoritative."
-                )
+                raise property_history_takeoff_is_no_longer()
             targets[str(uid)] = TakeoffHistoryTarget(
                 bid_ref, str(takeoff.page_uid), str(uid)
             )
@@ -1808,9 +1852,7 @@ class PlanViewActionHandler:
                 or takeoff is None
                 or str(takeoff.page_uid) != target.page_uid
             ):
-                raise HistoryTargetUnavailableError(
-                    "The property history Takeoff no longer owns its Page."
-                )
+                raise _property_history_takeoff_no_longer_owns()
         return [(targets[str(uid)].uid, *values) for uid, *values in updates]
 
     def _history_parent_targets(
@@ -3020,22 +3062,13 @@ class PlanViewActionHandler:
             )
         )
         if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-            if (
-                result.outcome_status == MutationOutcomeStatus.CANCELLED_BEFORE_START
-                and pending.deleted_pending_uids == frozenset(pending.pending_uids)
-            ):
-                self._undo_svc.finish_forward_mutation(pending.history_token)
-                return
-            if originating_model_is_current:
-                self._publish_takeoffs_changed_for_pages(
-                    page_uids,
-                    list(pending.pending_uids),
-                    condition_uids,
-                )
-            self._deselect_rejected_placement(pending.pending_uids)
-            if result.rejection_reason != MutationRejectionReason.BID_LOCKED:
-                self._notify_rejected_placement(result, len(pending.specs))
-            self._undo_svc.finish_forward_mutation(pending.history_token)
+            self._finish_uncommitted_takeoff_placement(
+                result,
+                pending,
+                page_uids,
+                condition_uids,
+                originating_model_is_current=originating_model_is_current,
+            )
             return
         new_uids = list(result.created_resource_ids)
         if len(new_uids) != len(pending.specs):
@@ -3105,10 +3138,7 @@ class PlanViewActionHandler:
         ]
         if missing_uids:
             self._undo_svc.finish_forward_mutation(pending.history_token)
-            raise RuntimeError(
-                "Committed takeoff placement completed before authoritative "
-                "takeoff projection"
-            )
+            raise committed_takeoff_placement_completed_before_authoritative()
         current_page_uid = str(
             self._plan_view.current_page_uid or self._ui_state.active_page_uid or ""
         )
@@ -3137,6 +3167,32 @@ class PlanViewActionHandler:
                 pending.history_token
             )
         self._mark_sql_completion_applied(result)
+        self._undo_svc.finish_forward_mutation(pending.history_token)
+
+    def _finish_uncommitted_takeoff_placement(
+        self,
+        result: QueuedMutationResult,
+        pending,
+        page_uids,
+        condition_uids: list[str],
+        *,
+        originating_model_is_current: bool,
+    ) -> None:
+        if (
+            result.outcome_status == MutationOutcomeStatus.CANCELLED_BEFORE_START
+            and pending.deleted_pending_uids == frozenset(pending.pending_uids)
+        ):
+            self._undo_svc.finish_forward_mutation(pending.history_token)
+            return
+        if originating_model_is_current:
+            self._publish_takeoffs_changed_for_pages(
+                page_uids,
+                list(pending.pending_uids),
+                condition_uids,
+            )
+        self._deselect_rejected_placement(pending.pending_uids)
+        if result.rejection_reason != MutationRejectionReason.BID_LOCKED:
+            self._notify_rejected_placement(result, len(pending.specs))
         self._undo_svc.finish_forward_mutation(pending.history_token)
 
     def _request_pending_takeoff_deletions(self, uids: list) -> list:
@@ -4151,161 +4207,197 @@ class PlanViewActionHandler:
                 saved_takeoffs, saved_takeoff_extras
             )
         if simple_takeoff_delete:
-            specs = [
-                InsertTakeoffSpec(
-                    condition_uid=t.condition_uid,
-                    page_uid=t.page_uid,
-                    area_uid=t.area_uid,
-                    position=list(t.position),
-                    parent_uid=t.parent_uid,
-                    curve=t.curve,
-                    rotation=t.rotation,
-                    is_negative=t.is_negative,
-                    raw_extras=dict(saved_takeoff_extras.get(t.uid, {})),
-                )
-                for t in saved_takeoffs
-            ]
-            specs_scales = self._capture_takeoff_spec_scales(specs)
-            if not self._delete_takeoffs_fast(db_path, takeoff_uids):
-                self._plan_view.set_selected_uids(set(uids))
-                return
-            targets = tuple(
-                TakeoffHistoryTarget(bid_ref, str(item.page_uid), str(item.uid))
-                for item in saved_takeoffs
-            )
-            parents = self._history_parent_targets(bid_ref, takeoff_uids, specs)
-            suspended_targets = self._undo_svc.suspend_deleted_takeoffs(
-                bid_ref, targets
-            )
-            selection_owner_is_current = self._history_selection_owner(
+            self._delete_takeoffs_fast_with_history(
                 bid_ref,
-                tuple(spec.page_uid for spec in specs),
+                uids,
+                saved_takeoffs,
+                saved_takeoff_extras,
+                takeoff_uids,
+                skipped_selection_keys,
             )
-
-            def _undo_delete():
-                restore_specs = self._takeoff_specs_for_current_scales(
-                    specs, specs_scales
-                )
-                restore_specs = self._specs_with_history_parents(restore_specs, parents)
-                new_uids = self._insert_takeoffs_fast(bid_ref, restore_specs)
-                if len(new_uids) != len(specs):
-                    return False
-                self._undo_svc.rebind_restored_takeoffs(
-                    bid_ref,
-                    {
-                        (target.page_uid, target.uid): uid
-                        for target, uid in zip(targets, new_uids, strict=False)
-                    },
-                    suspended_targets,
-                )
-                if new_uids and selection_owner_is_current():
-                    self._plan_view.set_selected_uids(set(new_uids))
-                return True
-
-            def _redo_delete():
-                nonlocal suspended_targets
-                success = self._delete_takeoffs_fast(
-                    db_path, [target.uid for target in targets]
-                )
-                if success:
-                    suspended_targets = self._undo_svc.suspend_deleted_takeoffs(
-                        bid_ref, targets
-                    )
-                if success and selection_owner_is_current():
-                    self._plan_view.clear_selection()
-                return success
-
-            self._undo_svc.push_local(
-                _undo_delete,
-                _redo_delete,
-                takeoff_targets=(*targets, *parents.values()),
-            )
-            self._select_skipped_named_views(skipped_selection_keys)
             return
         if saved_annotations and not takeoff_uids:
-            current_annotations = list(saved_annotations)
-            targets = tuple(
-                AnnotationHistoryTarget(
-                    bid_ref, item.page_uid, item.annotation_type, item.uid
-                )
-                for item in current_annotations
+            self._delete_annotations_fast_with_history(
+                bid_ref, uids, saved_annotations, skipped_selection_keys
             )
+            return
+        self._delete_plan_items_local(
+            bid_ref,
+            uids,
+            saved_takeoffs,
+            saved_annotations,
+            saved_takeoff_extras,
+            takeoff_uids,
+            skipped_selection_keys,
+        )
+
+    def _delete_takeoffs_fast_with_history(
+        self,
+        bid_ref,
+        uids: list,
+        saved_takeoffs: list,
+        saved_takeoff_extras: dict,
+        takeoff_uids: list,
+        skipped_selection_keys,
+    ) -> None:
+        db_path = bid_ref.file_path
+        specs = [
+            InsertTakeoffSpec(
+                condition_uid=t.condition_uid,
+                page_uid=t.page_uid,
+                area_uid=t.area_uid,
+                position=list(t.position),
+                parent_uid=t.parent_uid,
+                curve=t.curve,
+                rotation=t.rotation,
+                is_negative=t.is_negative,
+                raw_extras=dict(saved_takeoff_extras.get(t.uid, {})),
+            )
+            for t in saved_takeoffs
+        ]
+        specs_scales = self._capture_takeoff_spec_scales(specs)
+        if not self._delete_takeoffs_fast(db_path, takeoff_uids):
+            self._plan_view.set_selected_uids(set(uids))
+            return
+        targets = tuple(
+            TakeoffHistoryTarget(bid_ref, str(item.page_uid), str(item.uid))
+            for item in saved_takeoffs
+        )
+        parents = self._history_parent_targets(bid_ref, takeoff_uids, specs)
+        suspended_targets = self._undo_svc.suspend_deleted_takeoffs(bid_ref, targets)
+        selection_owner_is_current = self._history_selection_owner(
+            bid_ref,
+            tuple(spec.page_uid for spec in specs),
+        )
+
+        def _undo_delete():
+            restore_specs = self._takeoff_specs_for_current_scales(specs, specs_scales)
+            restore_specs = self._specs_with_history_parents(restore_specs, parents)
+            new_uids = self._insert_takeoffs_fast(bid_ref, restore_specs)
+            if len(new_uids) != len(specs):
+                return False
+            self._undo_svc.rebind_restored_takeoffs(
+                bid_ref,
+                {
+                    (target.page_uid, target.uid): uid
+                    for target, uid in zip(targets, new_uids, strict=False)
+                },
+                suspended_targets,
+            )
+            if new_uids and selection_owner_is_current():
+                self._plan_view.set_selected_uids(set(new_uids))
+            return True
+
+        def _redo_delete():
+            nonlocal suspended_targets
+            success = self._delete_takeoffs_fast(
+                db_path, [target.uid for target in targets]
+            )
+            if success:
+                suspended_targets = self._undo_svc.suspend_deleted_takeoffs(
+                    bid_ref, targets
+                )
+            if success and selection_owner_is_current():
+                self._plan_view.clear_selection()
+            return success
+
+        self._undo_svc.push_local(
+            _undo_delete,
+            _redo_delete,
+            takeoff_targets=(*targets, *parents.values()),
+        )
+        self._select_skipped_named_views(skipped_selection_keys)
+
+    def _delete_annotations_fast_with_history(
+        self, bid_ref, uids: list, saved_annotations: list, skipped_selection_keys
+    ) -> None:
+        db_path = bid_ref.file_path
+        current_annotations = list(saved_annotations)
+        targets = tuple(
+            AnnotationHistoryTarget(
+                bid_ref, item.page_uid, item.annotation_type, item.uid
+            )
+            for item in current_annotations
+        )
+        current_annotation_scales = self._capture_saved_annotation_scales(
+            current_annotations
+        )
+        if not self._delete_saved_annotations_fast(db_path, current_annotations):
+            self._plan_view.set_selected_uids(set(uids))
+            return
+        suspended = self._undo_svc.suspend_deleted_annotations(bid_ref, targets)
+        hotlink_views = self._hotlink_view_dependencies(
+            bid_ref,
+            current_annotations,
+            {item.uid for item in current_annotations if item.is_namedview},
+        )
+        selection_owner_is_current = self._history_selection_owner(
+            bid_ref,
+            tuple(annotation.page_uid for annotation in current_annotations),
+        )
+
+        def _undo_annotation_delete():
+            nonlocal current_annotations, current_annotation_scales
+            restore_annotations = self._saved_annotations_for_current_scales(
+                current_annotations, current_annotation_scales
+            )
+            restore_annotations = self._items_with_hotlink_views(
+                restore_annotations, hotlink_views
+            )
+            restored = self._insert_saved_annotations_fast(bid_ref, restore_annotations)
+            if len(restored) != len(restore_annotations):
+                return False
+            self._undo_svc.rebind_restored_annotations(
+                bid_ref,
+                {
+                    target.identity: item.uid
+                    for target, item in zip(targets, restored, strict=False)
+                },
+                suspended,
+            )
+            current_annotations = restored
             current_annotation_scales = self._capture_saved_annotation_scales(
                 current_annotations
             )
-            if not self._delete_saved_annotations_fast(db_path, current_annotations):
-                self._plan_view.set_selected_uids(set(uids))
-                return
-            suspended = self._undo_svc.suspend_deleted_annotations(bid_ref, targets)
-            hotlink_views = self._hotlink_view_dependencies(
-                bid_ref,
-                current_annotations,
-                {item.uid for item in current_annotations if item.is_namedview},
-            )
-            selection_owner_is_current = self._history_selection_owner(
-                bid_ref,
-                tuple(annotation.page_uid for annotation in current_annotations),
-            )
+            if selection_owner_is_current():
+                uid_type_set = {
+                    (annotation.uid, annotation.annotation_type)
+                    for annotation in current_annotations
+                }
+                keys = self._plan_view.find_annotation_keys_by_uid_type(uid_type_set)
+                self._plan_view.set_selected_uids(keys)
+            return True
 
-            def _undo_annotation_delete():
-                nonlocal current_annotations, current_annotation_scales
-                restore_annotations = self._saved_annotations_for_current_scales(
-                    current_annotations, current_annotation_scales
-                )
-                restore_annotations = self._items_with_hotlink_views(
-                    restore_annotations, hotlink_views
-                )
-                restored = self._insert_saved_annotations_fast(
-                    bid_ref, restore_annotations
-                )
-                if len(restored) != len(restore_annotations):
-                    return False
-                self._undo_svc.rebind_restored_annotations(
-                    bid_ref,
-                    {
-                        target.identity: item.uid
-                        for target, item in zip(targets, restored, strict=False)
-                    },
-                    suspended,
-                )
-                current_annotations = restored
-                current_annotation_scales = self._capture_saved_annotation_scales(
-                    current_annotations
-                )
+        def _redo_annotation_delete():
+            nonlocal suspended
+            success = self._delete_saved_annotations_fast(db_path, current_annotations)
+            if success:
+                suspended = self._undo_svc.suspend_deleted_annotations(bid_ref, targets)
                 if selection_owner_is_current():
-                    uid_type_set = {
-                        (annotation.uid, annotation.annotation_type)
-                        for annotation in current_annotations
-                    }
-                    keys = self._plan_view.find_annotation_keys_by_uid_type(
-                        uid_type_set
-                    )
-                    self._plan_view.set_selected_uids(keys)
-                return True
+                    self._plan_view.clear_selection()
+            return success
 
-            def _redo_annotation_delete():
-                nonlocal suspended
-                success = self._delete_saved_annotations_fast(
-                    db_path, current_annotations
-                )
-                if success:
-                    suspended = self._undo_svc.suspend_deleted_annotations(
-                        bid_ref, targets
-                    )
-                    if selection_owner_is_current():
-                        self._plan_view.clear_selection()
-                return success
+        self._undo_svc.push_local(
+            _undo_annotation_delete,
+            _redo_annotation_delete,
+            annotation_targets=(
+                *targets,
+                *retained_hotlink_view_targets(hotlink_views),
+            ),
+        )
+        self._select_skipped_named_views(skipped_selection_keys)
 
-            self._undo_svc.push_local(
-                _undo_annotation_delete,
-                _redo_annotation_delete,
-                annotation_targets=(
-                    *targets,
-                    *retained_hotlink_view_targets(hotlink_views),
-                ),
-            )
-            self._select_skipped_named_views(skipped_selection_keys)
-            return
+    def _delete_plan_items_local(
+        self,
+        bid_ref,
+        uids: list,
+        saved_takeoffs: list,
+        saved_annotations: list,
+        saved_takeoff_extras: dict,
+        takeoff_uids: list,
+        skipped_selection_keys,
+    ) -> None:
+        db_path = bid_ref.file_path
         deleted_annotations = [
             (str(item.uid), str(item.annotation_type)) for item in saved_annotations
         ]
@@ -4862,7 +4954,7 @@ class PlanViewActionHandler:
     ) -> tuple[dict[str, str], dict[str, str]]:
         authoritative = result.authoritative_result
         if authoritative is None:
-            raise RuntimeError("Committed paste is missing authoritative UID maps")
+            raise committed_paste_is_missing_authoritative_uid()
         maps = {name: dict(values) for name, values in authoritative.created_uid_maps}
         return maps.get("takeoffs", {}), maps.get("annotations", {})
 

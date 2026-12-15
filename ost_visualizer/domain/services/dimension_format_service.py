@@ -36,22 +36,19 @@ def inches_to_display(inches: float, metric: bool = False) -> str:
     frac = eighths % 8
     feet = total_inches // 12
     whole_inches = total_inches % 12
-    frac_str = _EIGHTHS_FRACTIONS[frac]
+    return _feet_inches_text(sign, feet, whole_inches, _EIGHTHS_FRACTIONS[frac])
+
+
+def _feet_inches_text(sign: str, feet: int, whole_inches: int, frac_str: str) -> str:
     if feet > 0:
-        if whole_inches > 0 and frac_str:
-            return f"{sign}{feet}' {whole_inches} {frac_str}\""
-        if whole_inches > 0:
-            return f"{sign}{feet}' {whole_inches}\""
-        if frac_str:
-            return f"{sign}{feet}' 0 {frac_str}\""
-        return f"{sign}{feet}' 0\""
-    if whole_inches > 0 and frac_str:
-        return f'{sign}{whole_inches} {frac_str}"'
-    if whole_inches > 0:
-        return f'{sign}{whole_inches}"'
+        inch_parts = [str(whole_inches), frac_str] if frac_str else [str(whole_inches)]
+        return f"{sign}{feet}' {' '.join(inch_parts)}\""
+    parts = [str(whole_inches)] if whole_inches > 0 else []
     if frac_str:
-        return f'{sign}{frac_str}"'
-    return ""
+        parts.append(frac_str)
+    if not parts:
+        return ""
+    return f'{sign}{" ".join(parts)}"'
 
 
 def mm_to_display(mm: float) -> str:

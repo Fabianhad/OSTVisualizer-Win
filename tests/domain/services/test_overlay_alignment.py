@@ -1,7 +1,9 @@
 import math
-import random
 import unittest
 
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.domain.entities.overlay import initial_overlay_placement
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.services.overlay_alignment import (
@@ -123,7 +125,7 @@ class ExactSolutionTests(unittest.TestCase):
         self.assertEqual(len(result.errors), 3)
 
     def test_noisy_points_report_a_known_residual_and_stay_close(self):
-        rng = random.Random(7)
+        rng = NonCryptographicRandom(7)
         truth = _truth(dx=20.0, dy=10.0, angle_deg=0.8, sx=1.01, sy=0.99)
         pairs = [
             (o, (t[0] + rng.uniform(-0.5, 0.5), t[1] + rng.uniform(-0.5, 0.5)))

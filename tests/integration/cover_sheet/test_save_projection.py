@@ -17,8 +17,14 @@ from ost_visualizer.application.services.project_write_service import (
     ProjectWriteService,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
+    CoverSheetDialogSources,
+)
 from ost_visualizer.presentation.handlers import cover_sheet_handler as module
-from ost_visualizer.presentation.handlers.cover_sheet_handler import CoverSheetHandler
+from ost_visualizer.presentation.handlers.cover_sheet_handler import (
+    CoverSheetHandler,
+    CoverSheetHandlerServices,
+)
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
 )
@@ -65,9 +71,11 @@ class SaveProjectionCoverSheetPathTests(unittest.TestCase):
             _path_support__FakeIconProvider(),
             None,
             original,
-            save_cover_sheet_async_fn=lambda updates, completed: (
-                handler._save_cover_sheet_async(
-                    BidRef("database", "7"), updates, completed
+            sources=CoverSheetDialogSources(
+                save_cover_sheet_async_fn=lambda updates, completed: (
+                    handler._save_cover_sheet_async(
+                        BidRef("database", "7"), updates, completed
+                    )
                 )
             ),
         )
@@ -216,15 +224,17 @@ class SaveProjectionCoverSheetPathTests(unittest.TestCase):
         handler = CoverSheetHandler(
             window=object(),
             icon_provider=_path_support__FakeIconProvider(),
-            project_data_service=ProjectData(),
-            project_read_service=ReadService(),
-            project_write_service=write_service,
-            infrastructure_provider=Infrastructure(),
-            event_bus=event_bus,
-            ui_state_manager=UiState(),
-            ui_access_manager=Access(),
-            deferred_persistence_manager=DeferredPersistence(),
-            workspace_state_model=make_workspace_state_model(),
+            services=CoverSheetHandlerServices(
+                project_data_service=ProjectData(),
+                project_read_service=ReadService(),
+                project_write_service=write_service,
+                infrastructure_provider=Infrastructure(),
+                event_bus=event_bus,
+                ui_state_manager=UiState(),
+                ui_access_manager=Access(),
+                deferred_persistence_manager=DeferredPersistence(),
+                workspace_state_model=make_workspace_state_model(),
+            ),
         )
 
         with (

@@ -67,6 +67,14 @@ SQUARE = (0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0)
 INJECTED = "<b>APPROVE</b> <a href='x'>now</a>"
 
 
+def _queue_refused_the_write() -> RuntimeError:
+    return RuntimeError("the queue refused the write")
+
+
+def _raised_after_reporting() -> RuntimeError:
+    return RuntimeError("raised after reporting")
+
+
 class RecordingApplier:
     def __init__(self):
         self.calls = []
@@ -537,7 +545,7 @@ class ReviewIntegrityTests(ApprovalTestCase):
 
 class RaisingApplier:
     def apply(self, changeset, done):
-        raise RuntimeError("the queue refused the write")
+        raise _queue_refused_the_write()
 
 
 class ApplyExceptionTests(ApprovalTestCase):
@@ -584,7 +592,7 @@ class DeferredApplier:
 class CompletingThenRaisingApplier:
     def apply(self, changeset, done):
         done(APPLIED_OUTCOME)
-        raise RuntimeError("raised after reporting")
+        raise _raised_after_reporting()
 
 
 class AsyncApplyTests(ApprovalTestCase):

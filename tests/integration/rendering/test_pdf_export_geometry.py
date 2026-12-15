@@ -12,6 +12,7 @@ from ost_visualizer.application.dtos.annotation_caption_dto import (
     AnnotationCaptionSettingsDto,
 )
 from ost_visualizer.application.dtos.page_export_data_dto import PageExportData
+from ost_visualizer.application.interfaces.i_pdf_exporter import PdfElevationCallouts
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
@@ -66,6 +67,10 @@ SHEET_00008_RECTANGLES = (
 )
 
 
+def _expected_a_visible_magenta_source_annotation() -> AssertionError:
+    return AssertionError("Expected a visible magenta source annotation")
+
+
 class NativePdfExportGeometryTests(unittest.TestCase):
     def test_rectangles_stored_with_a_rotation_export_at_their_own_size(self):
         width, height = 3024.0, 2160.0
@@ -99,7 +104,7 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 "condition",
                 False,
                 AnnotationCaptionSettingsDto(False, ()),
-                False,
+                PdfElevationCallouts(enabled=False),
                 inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
                 bid_annotations=annotations,
             )
@@ -180,7 +185,7 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 "condition",
                 False,
                 AnnotationCaptionSettingsDto(False, ()),
-                False,
+                PdfElevationCallouts(enabled=False),
                 inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
                 bid_annotations=[rectangle, highlight],
             )
@@ -326,7 +331,7 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                     "condition",
                     False,
                     AnnotationCaptionSettingsDto(False, ()),
-                    False,
+                    PdfElevationCallouts(enabled=False),
                     inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
                 )
                 self.assertTrue(result.success, result.error_message)
@@ -380,7 +385,7 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 "condition",
                 False,
                 AnnotationCaptionSettingsDto(False, ()),
-                False,
+                PdfElevationCallouts(enabled=False),
                 inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
             )
             self.assertTrue(result.success, result.error_message)
@@ -440,7 +445,7 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 "condition",
                 False,
                 AnnotationCaptionSettingsDto(False, ()),
-                False,
+                PdfElevationCallouts(enabled=False),
                 inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
                 bid_annotations=[rotated, multiple],
             )
@@ -573,7 +578,7 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                     "condition",
                     False,
                     AnnotationCaptionSettingsDto(False, ()),
-                    False,
+                    PdfElevationCallouts(enabled=False),
                     inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
                     bid_annotations=[line, *inks],
                 )
@@ -713,7 +718,7 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 "condition",
                 False,
                 AnnotationCaptionSettingsDto(False, ()),
-                False,
+                PdfElevationCallouts(enabled=False),
                 inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
             )
             self.assertTrue(result.success, result.error_message)
@@ -787,7 +792,7 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 ):
                     points.append((x, y))
         if not points:
-            raise AssertionError("Expected a visible magenta source annotation")
+            raise _expected_a_visible_magenta_source_annotation()
         return (
             min(x for x, _y in points),
             min(y for _x, y in points),

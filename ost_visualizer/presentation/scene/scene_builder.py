@@ -17,6 +17,7 @@ from ...domain.entities.annotation import BidAnnotation
 from ...domain.entities.condition import Condition
 from ...domain.entities.page import Page
 from ...domain.entities.takeoff import Takeoff
+from ..errors import takeoff_uid_must_be_numeric
 from ..interfaces.i_annotation_item_renderer import IAnnotationItemRenderer
 from ..interfaces.i_takeoff_renderer import ITakeoffRenderer
 from ..utils.page_info_builder import build_page_info as build_page_info_util
@@ -31,7 +32,7 @@ from .plan_view_z_order import (
 def _numeric_takeoff_uid(uid: str) -> int:
     uid_text = str(uid).strip()
     if not uid_text.isdecimal():
-        raise ValueError(f"Takeoff UID must be numeric for draw ordering: {uid!r}")
+        raise takeoff_uid_must_be_numeric(uid)
     return int(uid_text)
 
 

@@ -21,9 +21,17 @@ from ost_visualizer.infrastructure.sql.connection_manager import SqlConnectionMa
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 
 
+def _unversioned_sql_must_not_query_ostv() -> AssertionError:
+    return AssertionError("unversioned SQL must not query ostv tables")
+
+
+def _windows_authentication_must_not_read() -> AssertionError:
+    return AssertionError("Windows authentication must not read a password")
+
+
 class _NoConnectionManager:
     def connection(self, *_args, **_kwargs):
-        raise AssertionError("unversioned SQL must not query ostv tables")
+        raise _unversioned_sql_must_not_query_ostv()
 
 
 class _VersionCursor:
@@ -68,7 +76,7 @@ class _RecordingConnectionManager:
 class _CredentialStore:
     @staticmethod
     def read_password(_target):
-        raise AssertionError("Windows authentication must not read a password")
+        raise _windows_authentication_must_not_read()
 
 
 class EntityVersionReaderCollaborationTests(unittest.TestCase):

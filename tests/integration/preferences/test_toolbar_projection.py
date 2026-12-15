@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import asdict
 from pathlib import Path
 from types import MethodType, SimpleNamespace
 from unittest.mock import Mock, patch
@@ -112,7 +113,9 @@ class TakeoffToolbarVisibilityTests(unittest.TestCase):
             dialog.reject()
             self.assertNotIn(
                 "hidden_takeoff_toolbar_items",
-                detached.apply_config_preferences.call_args.kwargs,
+                asdict(
+                    detached.apply_config_preferences.call_args.kwargs["preferences"]
+                ),
             )
             recreated, _zoom = self._main_components()
             window._takeoff_toolbar_visibility = recreated.takeoff_toolbar_visibility

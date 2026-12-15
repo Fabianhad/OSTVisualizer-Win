@@ -3,6 +3,14 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+from ..errors import (
+    saved_access_database_entry,
+    saved_access_file_path_invalid,
+    saved_checked_state_invalid,
+    saved_database_entries_use_an_unsupported,
+    saved_database_entries_use_an_unsupported_2,
+    saved_database_entry_has_an_unsupported,
+)
 from .database_descriptor import DatabaseBackend, DatabaseDescriptor
 
 _DATABASE_ENTRIES_VERSION = 2
@@ -94,16 +102,16 @@ class FileEntry:
         descriptor_data = data.get("descriptor")
         if isinstance(descriptor_data, dict):
             if set(data) != {"descriptor", "is_checked"}:
-                raise ValueError("Saved database entry has an unsupported format")
+                raise saved_database_entry_has_an_unsupported()
             return cls.for_descriptor(
                 DatabaseDescriptor.from_dict(descriptor_data),
                 is_checked=_saved_checked(data),
             )
         if set(data) != {"file_path", "is_checked"}:
-            raise ValueError("Saved Access database entry has an unsupported format")
+            raise saved_access_database_entry()
         file_path = data.get("file_path")
         if not isinstance(file_path, str):
-            raise ValueError("Saved Access database file_path value is invalid")
+            raise saved_access_file_path_invalid()
         return cls(
             file_path=file_path,
             is_checked=_saved_checked(data),
@@ -128,9 +136,9 @@ class FileState:
         entries_data = data.get("database_entries")
         if isinstance(entries_data, list):
             if data.get("version") != _DATABASE_ENTRIES_VERSION:
-                raise ValueError("Saved database entries use an unsupported version")
+                raise saved_database_entries_use_an_unsupported()
             if any(not isinstance(entry, dict) for entry in entries_data):
-                raise ValueError("Saved database entries use an unsupported format")
+                raise saved_database_entries_use_an_unsupported_2()
         else:
             entries_data = data.get("file_entries")
         if isinstance(entries_data, list):
@@ -153,5 +161,5 @@ class FileState:
 def _saved_checked(data: dict) -> bool:
     checked = data.get("is_checked")
     if not isinstance(checked, bool):
-        raise ValueError("Saved database checked state is invalid")
+        raise saved_checked_state_invalid()
     return checked

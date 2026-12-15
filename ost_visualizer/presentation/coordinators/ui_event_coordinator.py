@@ -74,15 +74,29 @@ from ...shared.texts import (
 )
 from ..config import TAB_INDEX_PROJECTS, TAB_INDEX_SUMMARY, TAB_INDEX_TAKEOFF
 from ..dialogs.adjust_images_dialog import AdjustImagesDialog, ImageAdjustmentSettings
-from ..dialogs.areas_dialog import BidAreasDialog
-from ..dialogs.condition_types_dialog import ConditionTypesDialog
-from ..dialogs.employees_dialog import EmployeesDialog
-from ..dialogs.job_statuses_dialog import JobStatusesDialog
-from ..dialogs.layers_dialog import LayersDialog, LayersDialogMode
-from ..dialogs.payroll_class_dialog import PayrollClassListDialog
+from ..dialogs.areas_dialog import BidAreasDialog, BidAreasSaveCallbacks
+from ..dialogs.condition_types_dialog import (
+    ConditionTypesDialog,
+    ConditionTypesDialogCallbacks,
+)
+from ..dialogs.employees_dialog import EmployeesDialog, EmployeesDialogSources
+from ..dialogs.job_statuses_dialog import JobStatusesDialog, JobStatusesDialogCallbacks
+from ..dialogs.layers_dialog import (
+    LayersDialog,
+    LayersDialogCallbacks,
+    LayersDialogMode,
+)
+from ..dialogs.payroll_class_dialog import (
+    PayrollClassDialogSources,
+    PayrollClassListDialog,
+)
 from ..dialogs.rename_page_dialog import PageRenameTarget, RenamePageDialog
 from ..dialogs.set_scale_dialog import ScaleSettings, SetScaleDialog
 from ..dialogs.synchronization_conflict_dialog import SynchronizationConflictDialog
+from ..errors import (
+    ui_event_coordinator_cleanup_failed,
+    unsupported_deferred_page_image_flag,
+)
 from ..handlers.condition_action_handler import ConditionActionHandler
 from ..managers.app_config_presentation_manager import AppConfigPresentationManager
 from ..managers.ui_access_manager import (
@@ -239,6 +253,41 @@ class _MeshScenePublication:
         )
 
 
+@dataclass(frozen=True)
+class _RemoteBidContentFlags:
+    defer_plan_projection: bool = False
+    local_completion: bool = False
+    image_sources_unchanged: bool = False
+    mesh_scene_unchanged: bool = False
+    page_texture_only: bool = False
+    condition_family_projected: bool = False
+    area_family_projected: bool = False
+
+
+@dataclass(frozen=True)
+class _RemoteBidContentChange:
+    database_id: str
+    bid_uid: str
+    selected: BidRef | None
+    changed_families: set[str]
+    changed_uids: dict[str, list[str]]
+    affected_pages: dict[str, list[str]]
+    annotations_changed: bool
+    layers_changed: bool
+    pages_changed: bool
+    takeoffs_changed: bool
+    layer_conditions_refresh: bool
+    aggregates_projected: bool
+    flags: _RemoteBidContentFlags
+
+
+@dataclass(frozen=True)
+class _RemotePlanProjectionOptions:
+    affected_page_uids_by_family: dict[str, tuple[str, ...]] | None = None
+    mesh_scene_unchanged: bool = False
+    page_texture_only: bool = False
+
+
 def _mesh_geometries_to_render_buffers(
     geometries: list[MeshGeometry],
 ) -> MeshRenderBuffers:
@@ -255,6 +304,21 @@ def _mesh_geometries_to_render_buffers(
     )
 
 
+@dataclass(frozen=True)
+class UIEventCoordinatorServices:
+    project_data_service: object
+    project_operations_service: object
+    visualization_service: object
+    color_service: object
+    icon_provider: object
+    project_write_service: object
+    project_read_service: object
+    deferred_persistence_manager: object
+    sql_collaboration_coordinator: object
+    plan_update_callback_bridge: object
+    workspace_state_model: object
+
+
 class UIEventCoordinator:
     _last_mesh_scene: _MeshScenePublication | None = None
     _tower_crane_tagged: tuple[BidRef, Mapping[str, TowerCraneSpec]] | None = None
@@ -266,32 +330,22 @@ class UIEventCoordinator:
         ui_state_manager,
         ui_access_manager,
         event_bus,
-        project_data_service,
-        project_operations_service,
-        visualization_service,
-        color_service,
-        icon_provider,
-        project_write_service,
-        project_read_service,
-        deferred_persistence_manager,
-        sql_collaboration_coordinator,
-        plan_update_callback_bridge,
-        workspace_state_model,
+        services: UIEventCoordinatorServices,
     ):
         self.main_window = main_window
         self.ui_state_manager = ui_state_manager
         self.ui_access_manager = ui_access_manager
         self.event_bus = event_bus
-        self.project_data = project_data_service
-        self.project_operations = project_operations_service
-        self.visualization_service = visualization_service
-        self._color_service = color_service
-        self._icon_provider = icon_provider
-        self._project_write_service = project_write_service
-        self._project_read_service = project_read_service
-        self._deferred_persistence = deferred_persistence_manager
-        self._sql_collaboration = sql_collaboration_coordinator
-        self._workspace_state_model = workspace_state_model
+        self.project_data = services.project_data_service
+        self.project_operations = services.project_operations_service
+        self.visualization_service = services.visualization_service
+        self._color_service = services.color_service
+        self._icon_provider = services.icon_provider
+        self._project_write_service = services.project_write_service
+        self._project_read_service = services.project_read_service
+        self._deferred_persistence = services.deferred_persistence_manager
+        self._sql_collaboration = services.sql_collaboration_coordinator
+        self._workspace_state_model = services.workspace_state_model
         self._plan_texture_provider = None
         self.conditions_sidebar = None
         self.condition_summary_tab = None
@@ -300,14 +354,14 @@ class UIEventCoordinator:
         self.plan_view = None
         self._nav = NavigationStateMachine()
         self._sidebar = SidebarCoordinator(
-            project_read_service, ui_state_manager, self.project_data
+            services.project_read_service, ui_state_manager, self.project_data
         )
         self._viewer = ViewerSyncCoordinator(
             ui_state_manager,
             ui_access_manager,
-            color_service,
+            services.color_service,
             self.project_data,
-            plan_update_callback_bridge,
+            services.plan_update_callback_bridge,
         )
         self._toolbar = ToolbarStateCoordinator(
             ui_state_manager, ui_access_manager, self.project_data
@@ -317,19 +371,27 @@ class UIEventCoordinator:
         self._placement = PlacementCoordinator(
             ui_state_manager=ui_state_manager,
             ui_access_manager=ui_access_manager,
-            color_service=color_service,
+            color_service=services.color_service,
             project_data=self.project_data,
         )
         self._placement.set_nav(self._nav)
         ui_access_manager.set_placement_coordinator(self._placement)
         self._condition_handler = ConditionActionHandler(
             coordinator=self,
-            project_write_service=project_write_service,
-            project_read_service=project_read_service,
+            project_write_service=services.project_write_service,
+            project_read_service=services.project_read_service,
             project_data=self.project_data,
             ui_state_manager=ui_state_manager,
-            workspace_state_model=workspace_state_model,
+            workspace_state_model=services.workspace_state_model,
         )
+        self._init_runtime_state()
+        self._plan_view_signaler = QtVoidCallback(parent=main_window)
+        self._plan_view_signaler.set_callback(self._update_plan_view_for_active)
+        self._menu_state_signaler = QtVoidCallback(parent=main_window)
+        self._menu_state_signaler.set_callback(self._update_menu_state)
+        self._setup_event_subscriptions()
+
+    def _init_runtime_state(self) -> None:
         self._view_stack = None
         self._status_panel = None
         self._tab_widget = None
@@ -362,11 +424,6 @@ class UIEventCoordinator:
         self._pending_hotlink_named_view: NamedView | None = None
         self._bid_lock_reverify_scheduled: set[str] = set()
         self._bid_lock_watch: set[str] = set()
-        self._plan_view_signaler = QtVoidCallback(parent=main_window)
-        self._plan_view_signaler.set_callback(self._update_plan_view_for_active)
-        self._menu_state_signaler = QtVoidCallback(parent=main_window)
-        self._menu_state_signaler.set_callback(self._update_menu_state)
-        self._setup_event_subscriptions()
 
     def set_copy_action(self, action: QtGui.QAction) -> None:
         self._toolbar.set_copy_action(action)
@@ -2144,9 +2201,9 @@ class UIEventCoordinator:
             self._icon_provider,
             parent=self.main_window,
             bid_areas=areas,
-            save_fn=save_fn,
-            save_async_fn=(
-                (
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=save_fn,
+                save_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: self._save_bid_areas_async(
                             bid_ref,
@@ -2158,7 +2215,7 @@ class UIEventCoordinator:
                     )
                 )
                 if uses_sql_queue
-                else None
+                else None,
             ),
             used_uids_fn=self.project_data.get_area_uids_with_takeoff,
             has_license=True,
@@ -2307,28 +2364,29 @@ class UIEventCoordinator:
             self._icon_provider,
             parent=self.main_window,
             employees=employees,
-            event_bus=self.event_bus,
-            database_id=file_path,
-            reload_employees_fn=lambda: (
-                (
-                    self.project_data.get_employee_snapshot(file_path),
-                    self.project_data.get_pay_class_snapshot(file_path),
-                )
-                if uses_sql_queue
-                else self._project_read_service.get_employees_and_pay_classes(file_path)
-            ),
-            used_uids_fn=lambda: (
-                self.project_data if uses_sql_queue else self._project_read_service
-            ).get_master_data_uids_in_use(file_path, "employees"),
-            pay_class_usage_fn=lambda: (
-                self.project_data if uses_sql_queue else self._project_read_service
-            ).get_master_data_uids_in_use(file_path, "pay_classes"),
-            pay_classes=pay_classes,
-            save_fn=lambda changes: self._save_master_employees_result(
-                file_path, changes
-            ),
-            save_async_fn=(
-                (
+            sources=EmployeesDialogSources(
+                event_bus=self.event_bus,
+                database_id=file_path,
+                reload_employees_fn=lambda: (
+                    (
+                        self.project_data.get_employee_snapshot(file_path),
+                        self.project_data.get_pay_class_snapshot(file_path),
+                    )
+                    if uses_sql_queue
+                    else self._project_read_service.get_employees_and_pay_classes(
+                        file_path
+                    )
+                ),
+                used_uids_fn=lambda: (
+                    self.project_data if uses_sql_queue else self._project_read_service
+                ).get_master_data_uids_in_use(file_path, "employees"),
+                pay_class_usage_fn=lambda: (
+                    self.project_data if uses_sql_queue else self._project_read_service
+                ).get_master_data_uids_in_use(file_path, "pay_classes"),
+                save_fn=lambda changes: self._save_master_employees_result(
+                    file_path, changes
+                ),
+                save_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: self._save_master_data_async(
                             file_path,
@@ -2343,13 +2401,11 @@ class UIEventCoordinator:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            pay_classes_save_fn=lambda changes: self._save_master_pay_classes(
-                file_path, changes
-            ),
-            pay_classes_save_async_fn=(
-                (
+                else None,
+                pay_classes_save_fn=lambda changes: self._save_master_pay_classes(
+                    file_path, changes
+                ),
+                pay_classes_save_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: self._save_master_data_async(
                             file_path,
@@ -2364,8 +2420,9 @@ class UIEventCoordinator:
                     )
                 )
                 if uses_sql_queue
-                else None
+                else None,
             ),
+            pay_classes=pay_classes,
             menu_mode=True,
             workspace_state_model=self._workspace_state_model,
         )
@@ -2421,12 +2478,14 @@ class UIEventCoordinator:
             self._icon_provider,
             parent=self.main_window,
             job_statuses=job_statuses,
-            used_uids_fn=lambda: (
-                self.project_data if uses_sql_queue else self._project_read_service
-            ).get_master_data_uids_in_use(file_path, "job_statuses"),
-            save_fn=lambda changes: self._save_master_job_statuses(file_path, changes),
-            save_async_fn=(
-                (
+            callbacks=JobStatusesDialogCallbacks(
+                used_uids_fn=lambda: (
+                    self.project_data if uses_sql_queue else self._project_read_service
+                ).get_master_data_uids_in_use(file_path, "job_statuses"),
+                save_fn=lambda changes: self._save_master_job_statuses(
+                    file_path, changes
+                ),
+                save_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: self._save_master_data_async(
                             file_path,
@@ -2441,7 +2500,7 @@ class UIEventCoordinator:
                     )
                 )
                 if uses_sql_queue
-                else None
+                else None,
             ),
             menu_mode=True,
             workspace_state_model=self._workspace_state_model,
@@ -2495,11 +2554,11 @@ class UIEventCoordinator:
             self._icon_provider,
             parent=self.main_window,
             condition_types=condition_types,
-            save_fn=lambda changes: self._save_master_condition_types(
-                file_path, changes
-            ),
-            save_async_fn=(
-                (
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda changes: self._save_master_condition_types(
+                    file_path, changes
+                ),
+                save_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: (
                             self._save_master_condition_types_async(
@@ -2513,25 +2572,23 @@ class UIEventCoordinator:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            blocked_delete_uids_fn=(
-                (lambda _uids: set())
+                else None,
+                blocked_delete_uids_fn=(lambda _uids: set())
                 if uses_sql_queue
                 else lambda uids: {
                     str(uid)
                     for uid in self._project_write_service.validate_condition_types_delete(
                         file_path, uids
                     ).blocked_uids
-                }
-            ),
-            delete_fn=lambda uids: self._delete_master_condition_types(file_path, uids),
-            reload_fn=(
-                (lambda: list(self.project_data.get_cdn_types().values()))
+                },
+                delete_fn=lambda uids: self._delete_master_condition_types(
+                    file_path, uids
+                ),
+                reload_fn=(lambda: list(self.project_data.get_cdn_types().values()))
                 if uses_sql_queue
                 else lambda: list(
                     self._project_read_service.get_cdn_types(file_path).values()
-                )
+                ),
             ),
             has_license=True,
             menu_mode=True,
@@ -2582,21 +2639,23 @@ class UIEventCoordinator:
             self._icon_provider,
             parent=self.main_window,
             pay_classes=pay_classes,
-            event_bus=self.event_bus,
-            database_id=file_path,
-            reload_pay_classes_fn=lambda: (
-                self.project_data.get_pay_class_snapshot(file_path)
-                if uses_sql_queue
-                else self._project_read_service.get_employees_and_pay_classes(
-                    file_path
-                )[1]
-            ),
-            used_uids_fn=lambda: (
-                self.project_data if uses_sql_queue else self._project_read_service
-            ).get_master_data_uids_in_use(file_path, "pay_classes"),
-            save_fn=lambda changes: self._save_master_pay_classes(file_path, changes),
-            save_async_fn=(
-                (
+            sources=PayrollClassDialogSources(
+                event_bus=self.event_bus,
+                database_id=file_path,
+                reload_pay_classes_fn=lambda: (
+                    self.project_data.get_pay_class_snapshot(file_path)
+                    if uses_sql_queue
+                    else self._project_read_service.get_employees_and_pay_classes(
+                        file_path
+                    )[1]
+                ),
+                used_uids_fn=lambda: (
+                    self.project_data if uses_sql_queue else self._project_read_service
+                ).get_master_data_uids_in_use(file_path, "pay_classes"),
+                save_fn=lambda changes: self._save_master_pay_classes(
+                    file_path, changes
+                ),
+                save_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: self._save_master_data_async(
                             file_path,
@@ -2611,7 +2670,7 @@ class UIEventCoordinator:
                     )
                 )
                 if uses_sql_queue
-                else None
+                else None,
             ),
             menu_mode=True,
             workspace_state_model=self._workspace_state_model,
@@ -2664,27 +2723,35 @@ class UIEventCoordinator:
             self._icon_provider,
             parent=self.main_window,
             layers=layers,
-            reload_fn=reload_layers,
-            insert_fn=lambda name, after_sequence: (
-                self._insert_default_layer_from_dialog(file_path, name, after_sequence)
-            ),
-            delete_many_fn=lambda layer_uids: self._delete_default_layers_from_dialog(
-                file_path, layer_uids
-            ),
-            update_show_fn=lambda layer_uid, show: (
-                self._update_default_layer_show_from_dialog(file_path, layer_uid, show)
-            ),
-            update_all_show_fn=lambda show: (
-                self._update_all_default_layers_show_from_dialog(file_path, show)
-            ),
-            update_name_fn=lambda layer_uid, name: (
-                self._update_default_layer_name_from_dialog(file_path, layer_uid, name)
-            ),
-            move_fn=lambda layer_uid, neighbor_uid: (
-                self._move_default_layer_from_dialog(file_path, layer_uid, neighbor_uid)
-            ),
-            insert_async_fn=(
-                (
+            callbacks=LayersDialogCallbacks(
+                reload_fn=reload_layers,
+                insert_fn=lambda name, after_sequence: (
+                    self._insert_default_layer_from_dialog(
+                        file_path, name, after_sequence
+                    )
+                ),
+                delete_many_fn=lambda layer_uids: (
+                    self._delete_default_layers_from_dialog(file_path, layer_uids)
+                ),
+                update_show_fn=lambda layer_uid, show: (
+                    self._update_default_layer_show_from_dialog(
+                        file_path, layer_uid, show
+                    )
+                ),
+                update_all_show_fn=lambda show: (
+                    self._update_all_default_layers_show_from_dialog(file_path, show)
+                ),
+                update_name_fn=lambda layer_uid, name: (
+                    self._update_default_layer_name_from_dialog(
+                        file_path, layer_uid, name
+                    )
+                ),
+                move_fn=lambda layer_uid, neighbor_uid: (
+                    self._move_default_layer_from_dialog(
+                        file_path, layer_uid, neighbor_uid
+                    )
+                ),
+                insert_async_fn=(
                     lambda name, sequence, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: self._save_default_layer_async(
                             file_path,
@@ -2705,10 +2772,8 @@ class UIEventCoordinator:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            delete_many_async_fn=(
-                (
+                else None,
+                delete_many_async_fn=(
                     lambda uids, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: self._save_default_layer_async(
                             file_path,
@@ -2727,10 +2792,8 @@ class UIEventCoordinator:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            update_name_async_fn=(
-                (
+                else None,
+                update_name_async_fn=(
                     lambda uid, name, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: (
                             self._save_default_layer_update_async(
@@ -2745,10 +2808,8 @@ class UIEventCoordinator:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            move_async_fn=(
-                (
+                else None,
+                move_async_fn=(
                     lambda uid, neighbor, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: (
                             self._save_default_layer_update_async(
@@ -2763,10 +2824,8 @@ class UIEventCoordinator:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            update_show_async_fn=(
-                (
+                else None,
+                update_show_async_fn=(
                     lambda uid, show, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: (
                             self._save_default_layer_update_async(
@@ -2781,10 +2840,8 @@ class UIEventCoordinator:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            update_all_show_async_fn=(
-                (
+                else None,
+                update_all_show_async_fn=(
                     lambda show, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: (
                             self._save_default_layer_update_async(
@@ -2799,7 +2856,7 @@ class UIEventCoordinator:
                     )
                 )
                 if uses_sql_queue
-                else None
+                else None,
             ),
             has_license=True,
             mode=LayersDialogMode.DEFAULT_LAYERS,
@@ -3234,6 +3291,17 @@ class UIEventCoordinator:
             except Exception as exc:
                 errors.append(exc)
 
+        self._cleanup_active_work(cleanup_step)
+        errors.extend(self._cleanup_event_subscriptions())
+        self._cleanup_components(cleanup_step)
+        self._release_cleanup_references()
+        if not self._subscriptions:
+            self.event_bus = None
+        self._raise_cleanup_errors(errors)
+
+    def _cleanup_active_work(
+        self, cleanup_step: Callable[[Callable[[], None]], None]
+    ) -> None:
         cleanup_step(self.project_operations.cancel_navigation_load)
         if self._status_panel:
             cleanup_step(lambda: self._status_panel.set_page_info(""))
@@ -3250,7 +3318,10 @@ class UIEventCoordinator:
                 self._tab_widget.currentChanged.disconnect(self._on_tab_changed)
         if self._undo_service:
             cleanup_step(lambda: self._undo_service.set_change_callback(None))
-        errors.extend(self._cleanup_event_subscriptions())
+
+    def _cleanup_components(
+        self, cleanup_step: Callable[[Callable[[], None]], None]
+    ) -> None:
         for signaler in (
             self._plan_view_signaler,
             self._menu_state_signaler,
@@ -3280,6 +3351,8 @@ class UIEventCoordinator:
             cleanup_step(self._viewer.cleanup)
         if self._toolbar:
             cleanup_step(self._toolbar.cleanup)
+
+    def _release_cleanup_references(self) -> None:
         self._plan_view_signaler = None
         self._menu_state_signaler = None
         self._nav = None
@@ -3306,9 +3379,6 @@ class UIEventCoordinator:
         self._condition_handler = None
         self._deferred_persistence = None
         self._status_panel = None
-        if not self._subscriptions:
-            self.event_bus = None
-        self._raise_cleanup_errors(errors)
 
     def _cleanup_event_subscriptions(self) -> list[Exception]:
         event_bus = self.event_bus
@@ -3331,7 +3401,7 @@ class UIEventCoordinator:
         if len(errors) == 1:
             raise errors[0]
         if errors:
-            raise ExceptionGroup("UI event coordinator cleanup failed", errors)
+            raise ui_event_coordinator_cleanup_failed(errors)
 
     def capture_current_page_state_for_shutdown(self) -> None:
         self._save_current_page_view_state()
@@ -3504,6 +3574,7 @@ class UIEventCoordinator:
         self,
         page_uid: str = "",
         page_uids: list[str] | None = None,
+        *,
         takeoff_uids: list | None = None,
         condition_uids: list | None = None,
         update_shell: bool = True,
@@ -3584,15 +3655,9 @@ class UIEventCoordinator:
         families: list[str] | None = None,
         resource_uids_by_family: dict[str, list[str]] | None = None,
         affected_page_uids_by_family: dict[str, list[str]] | None = None,
-        defer_plan_projection: bool = False,
-        local_completion: bool = False,
-        image_sources_unchanged: bool = False,
-        mesh_scene_unchanged: bool = False,
-        page_texture_only: bool = False,
-        condition_family_projected: bool = False,
-        area_family_projected: bool = False,
+        **flags: bool,
     ) -> None:
-        del image_sources_unchanged
+        projection_flags = _RemoteBidContentFlags(**flags)
         selected = self.ui_state_manager.get_selected_bid_ref()
         if selected != BidRef(database_id, bid_uid):
             return
@@ -3610,7 +3675,41 @@ class UIEventCoordinator:
         layer_conditions_refresh = bool(
             layers_changed and self._sidebar.bid_layers_sidebar
         )
-        aggregates_projected = condition_family_projected or layer_conditions_refresh
+        aggregates_projected = (
+            projection_flags.condition_family_projected or layer_conditions_refresh
+        )
+        change = _RemoteBidContentChange(
+            database_id=database_id,
+            bid_uid=bid_uid,
+            selected=selected,
+            changed_families=changed_families,
+            changed_uids=changed_uids,
+            affected_pages=affected_pages,
+            annotations_changed=annotations_changed,
+            layers_changed=layers_changed,
+            pages_changed=pages_changed,
+            takeoffs_changed=takeoffs_changed,
+            layer_conditions_refresh=layer_conditions_refresh,
+            aggregates_projected=aggregates_projected,
+            flags=projection_flags,
+        )
+        self._invalidate_remote_bid_visuals(change)
+        self._project_remote_takeoff_changes(change)
+        self._project_remote_annotation_changes(change)
+        self._project_remote_page_changes(change)
+        self._project_remote_layer_changes(change)
+        self._update_export_menu_state()
+        self._restore_project_tree_bid_selection_if_needed()
+
+    def _invalidate_remote_bid_visuals(self, change: _RemoteBidContentChange) -> None:
+        database_id = change.database_id
+        bid_uid = change.bid_uid
+        changed_families = change.changed_families
+        changed_uids = change.changed_uids
+        affected_pages = change.affected_pages
+        layers_changed = change.layers_changed
+        pages_changed = change.pages_changed
+        local_completion = change.flags.local_completion
         if (
             not local_completion
             and self._remote_bid_change_invalidates_plan_interaction(
@@ -3652,6 +3751,15 @@ class UIEventCoordinator:
                 bid_uid,
                 list(changed_page_uids) if changed_page_uids else None,
             )
+
+    def _project_remote_takeoff_changes(self, change: _RemoteBidContentChange) -> None:
+        changed_uids = change.changed_uids
+        affected_pages = change.affected_pages
+        pages_changed = change.pages_changed
+        takeoffs_changed = change.takeoffs_changed
+        aggregates_projected = change.aggregates_projected
+        defer_plan_projection = change.flags.defer_plan_projection
+        area_family_projected = change.flags.area_family_projected
         if takeoffs_changed:
             if self._selected_takeoff_uids:
                 self._sync_selection(
@@ -3672,6 +3780,16 @@ class UIEventCoordinator:
                 update_plan=not defer_plan_projection and not pages_changed,
                 update_mesh=not defer_plan_projection and not pages_changed,
             )
+
+    def _project_remote_annotation_changes(
+        self, change: _RemoteBidContentChange
+    ) -> None:
+        changed_uids = change.changed_uids
+        affected_pages = change.affected_pages
+        annotations_changed = change.annotations_changed
+        layers_changed = change.layers_changed
+        pages_changed = change.pages_changed
+        defer_plan_projection = change.flags.defer_plan_projection
         if annotations_changed and resource_families_affect_page(
             (CollaborationResourceFamily.ANNOTATIONS.value,),
             affected_pages,
@@ -3703,6 +3821,18 @@ class UIEventCoordinator:
                     and not pages_changed
                 ),
             )
+
+    def _project_remote_page_changes(self, change: _RemoteBidContentChange) -> None:
+        selected = change.selected
+        pages_changed = change.pages_changed
+        takeoffs_changed = change.takeoffs_changed
+        aggregates_projected = change.aggregates_projected
+        layer_conditions_refresh = change.layer_conditions_refresh
+        defer_plan_projection = change.flags.defer_plan_projection
+        page_texture_only = change.flags.page_texture_only
+        mesh_scene_unchanged = change.flags.mesh_scene_unchanged
+        condition_family_projected = change.flags.condition_family_projected
+        area_family_projected = change.flags.area_family_projected
         if pages_changed:
             previous_active_page = self.ui_state_manager.active_page_uid
             previous_selected_pages = list(self.ui_state_manager.selected_page_uids)
@@ -3760,6 +3890,15 @@ class UIEventCoordinator:
             ):
                 self._load_condition_summary()
             self._sync_page_info_status()
+
+    def _project_remote_layer_changes(self, change: _RemoteBidContentChange) -> None:
+        changed_families = change.changed_families
+        layers_changed = change.layers_changed
+        pages_changed = change.pages_changed
+        aggregates_projected = change.aggregates_projected
+        defer_plan_projection = change.flags.defer_plan_projection
+        mesh_scene_unchanged = change.flags.mesh_scene_unchanged
+        condition_family_projected = change.flags.condition_family_projected
         if layers_changed and self._sidebar.bid_layers_sidebar:
             self._sidebar.bid_layers_sidebar.load_layers(
                 self.project_data.get_bid_layer_snapshot(),
@@ -3786,8 +3925,6 @@ class UIEventCoordinator:
             self._request_or_defer_mesh_refresh(
                 self.project_data.get_selected_page_uids()
             )
-        self._update_export_menu_state()
-        self._restore_project_tree_bid_selection_if_needed()
 
     def _on_annotation_lifetimes_deleted(self, **event_data) -> None:
         if self._undo_service is not None:
@@ -4108,6 +4245,7 @@ class UIEventCoordinator:
         self,
         database_id: str,
         bid_uid: str,
+        *,
         runtime_generation: int,
         families: tuple[str, ...],
         condition_uids: tuple[str, ...],
@@ -4116,10 +4254,12 @@ class UIEventCoordinator:
         areas_changed: bool,
         resource_uids_by_family: dict[str, tuple[str, ...]],
         barrier: RemoteProjectionBarrier,
-        affected_page_uids_by_family: dict[str, tuple[str, ...]] | None = None,
-        mesh_scene_unchanged: bool = False,
-        page_texture_only: bool = False,
+        **projection_options,
     ) -> None:
+        options = _RemotePlanProjectionOptions(**projection_options)
+        affected_page_uids_by_family = options.affected_page_uids_by_family
+        mesh_scene_unchanged = options.mesh_scene_unchanged
+        page_texture_only = options.page_texture_only
         selected_bid_ref = self.ui_state_manager.get_selected_bid_ref()
         requested_bid_ref = BidRef(database_id, bid_uid)
         mesh_families = {
@@ -4336,132 +4476,12 @@ class UIEventCoordinator:
             return
         has_file = bool(self.project_data.get_current_file_path())
         if snap.bid_ref:
-            if not self.project_data.get_bid(snap.bid_ref):
-                self._reset_takeoff_workspace_state()
-                self.ui_state_manager.set_bid_selection(None)
-                self._sync_undo_bid()
-                self.project_data.deselect_pages()
-                self._viewer.clear_plan_view()
-                self._clear_mesh_views_for_scene_update()
-                self._discard_mesh_camera_states(bid_ref=snap.bid_ref)
-                self.main_window.project_view.restore_file_selection(
-                    snap.selected_file_path or snap.bid_ref.file_path
-                )
-                self._set_takeoff_tab_visible(False)
-                self._nav.finish_refresh(
-                    NavState.FILE_LOADED_NO_BID if has_file else NavState.NO_FILE
-                )
-                self.ui_access_manager.refresh()
-                self._update_export_menu_state()
-                self.main_window.set_database_window_title(
-                    snap.selected_file_path or snap.bid_ref.file_path
-                )
+            if not self._finish_bid_refresh(
+                snap, has_file, accept_reconstructed_placement_conditions
+            ):
                 return
-            self.main_window.project_view.restore_bid_selection(snap.bid_ref)
-            if self.project_data.get_current_bid_ref() != snap.bid_ref:
-                self._nav.finish_refresh(
-                    NavState.FILE_LOADED_NO_BID if has_file else NavState.NO_FILE
-                )
-                self.handle_bid_selection(snap.bid_ref, force=True)
-                return
-            self._resolve_bid_lock_state(snap.bid_ref)
-            self._reset_takeoff_workspace_state(clear_sidebars=False)
-            valid_highlighted = self._validate_condition_uids(
-                snap.highlighted_condition_uids
-            )
-            self.ui_state_manager.set_highlighted_conditions(valid_highlighted)
-            valid_pages, active_page = self._resolve_authoritative_page_selection(
-                snap.page_uids,
-                snap.active_page_uid,
-            )
-            if active_page != snap.active_page_uid:
-                self._viewer.clear_plan_view()
-            self.ui_state_manager.set_page_selection(valid_pages)
-            self.ui_state_manager.active_page_uid = active_page
-            self.project_data.select_pages(valid_pages)
-            placement_is_current = True
-            if snap.place_condition_uid:
-                placement_is_current = bool(
-                    self._placement.is_active
-                    and self._reconcile_active_placement(
-                        accept_reconstructed_conditions=(
-                            accept_reconstructed_placement_conditions
-                        )
-                    )
-                )
-            can_restore_placement = bool(
-                snap.place_condition_uid
-                and placement_is_current
-                and self._placement.is_active
-                and snap.place_condition_uid in self.project_data.get_bid_conditions()
-                and self._is_condition_placeable(snap.place_condition_uid)
-            )
-            if (
-                snap.place_condition_uid
-                and placement_is_current
-                and not can_restore_placement
-            ):
-                self._reset_to_select_mode()
-            self._stage_takeoff_restore(
-                page_uids=valid_pages,
-                active_page_uid=active_page,
-                selected_area_uid=snap.selected_area_uid,
-                place_condition_uid=(
-                    snap.place_condition_uid if can_restore_placement else None
-                ),
-                place_condition_uids=(
-                    snap.place_condition_uids if can_restore_placement else []
-                ),
-            )
-            base_target = self._nav.compute_state_for(
-                has_file=has_file,
-                bid_ref=snap.bid_ref,
-                active_page_uid=active_page,
-            )
-            self._nav.finish_refresh(base_target)
-            if (
-                self._tab_widget
-                and self._tab_widget.currentIndex() == TAB_INDEX_TAKEOFF
-            ):
-                self._activate_takeoff_workspace()
-            elif (
-                self._tab_widget
-                and self._tab_widget.currentIndex() == TAB_INDEX_SUMMARY
-            ):
-                if active_page:
-                    self._update_page_settings_bar(active_page)
-                elif self._page_settings_bar:
-                    self._page_settings_bar.clear_page()
-                self._load_condition_summary()
         elif snap.project_uid:
-            self._reset_takeoff_workspace_state()
-            restored_project_file_path = (
-                self.project_data.get_hierarchy().find_file_path_for_project(
-                    snap.project_uid,
-                    snap.selected_file_path,
-                )
-            )
-            if restored_project_file_path:
-                self.main_window.project_view.restore_project_selection(
-                    snap.project_uid,
-                    snap.selected_file_path or restored_project_file_path,
-                )
-            else:
-                selected_file_path = (
-                    snap.selected_file_path or self.project_data.get_current_file_path()
-                )
-                self.ui_state_manager.reset_selections()
-                self.ui_state_manager.set_database_selected(
-                    bool(selected_file_path), selected_file_path
-                )
-                if selected_file_path:
-                    self.main_window.project_view.restore_file_selection(
-                        selected_file_path
-                    )
-            self._set_takeoff_tab_visible(False)
-            self._nav.finish_refresh(
-                NavState.FILE_LOADED_NO_BID if has_file else NavState.NO_FILE
-            )
+            self._finish_project_refresh(snap, has_file)
         elif snap.database_selected and snap.selected_file_path:
             self._reset_takeoff_workspace_state()
             self.main_window.project_view.restore_file_selection(
@@ -4481,6 +4501,144 @@ class UIEventCoordinator:
         self._update_export_menu_state()
         self._sync_page_info_status()
         self.main_window.refresh_window_title()
+
+    def _finish_bid_refresh(
+        self, snap, has_file: bool, accept_reconstructed_placement_conditions: bool
+    ) -> bool:
+        if not self.project_data.get_bid(snap.bid_ref):
+            self._finish_missing_bid_refresh(snap, has_file)
+            return False
+        self.main_window.project_view.restore_bid_selection(snap.bid_ref)
+        if self.project_data.get_current_bid_ref() != snap.bid_ref:
+            self._nav.finish_refresh(
+                NavState.FILE_LOADED_NO_BID if has_file else NavState.NO_FILE
+            )
+            self.handle_bid_selection(snap.bid_ref, force=True)
+            return False
+        self._resolve_bid_lock_state(snap.bid_ref)
+        self._reset_takeoff_workspace_state(clear_sidebars=False)
+        valid_highlighted = self._validate_condition_uids(
+            snap.highlighted_condition_uids
+        )
+        self.ui_state_manager.set_highlighted_conditions(valid_highlighted)
+        valid_pages, active_page = self._resolve_authoritative_page_selection(
+            snap.page_uids,
+            snap.active_page_uid,
+        )
+        if active_page != snap.active_page_uid:
+            self._viewer.clear_plan_view()
+        self.ui_state_manager.set_page_selection(valid_pages)
+        self.ui_state_manager.active_page_uid = active_page
+        self.project_data.select_pages(valid_pages)
+        can_restore_placement = self._restore_refresh_placement(
+            snap, accept_reconstructed_placement_conditions
+        )
+        self._stage_takeoff_restore(
+            page_uids=valid_pages,
+            active_page_uid=active_page,
+            selected_area_uid=snap.selected_area_uid,
+            place_condition_uid=(
+                snap.place_condition_uid if can_restore_placement else None
+            ),
+            place_condition_uids=(
+                snap.place_condition_uids if can_restore_placement else []
+            ),
+        )
+        base_target = self._nav.compute_state_for(
+            has_file=has_file,
+            bid_ref=snap.bid_ref,
+            active_page_uid=active_page,
+        )
+        self._nav.finish_refresh(base_target)
+        self._restore_refresh_tab(active_page)
+        return True
+
+    def _finish_missing_bid_refresh(self, snap, has_file: bool) -> None:
+        self._reset_takeoff_workspace_state()
+        self.ui_state_manager.set_bid_selection(None)
+        self._sync_undo_bid()
+        self.project_data.deselect_pages()
+        self._viewer.clear_plan_view()
+        self._clear_mesh_views_for_scene_update()
+        self._discard_mesh_camera_states(bid_ref=snap.bid_ref)
+        self.main_window.project_view.restore_file_selection(
+            snap.selected_file_path or snap.bid_ref.file_path
+        )
+        self._set_takeoff_tab_visible(False)
+        self._nav.finish_refresh(
+            NavState.FILE_LOADED_NO_BID if has_file else NavState.NO_FILE
+        )
+        self.ui_access_manager.refresh()
+        self._update_export_menu_state()
+        self.main_window.set_database_window_title(
+            snap.selected_file_path or snap.bid_ref.file_path
+        )
+
+    def _restore_refresh_placement(
+        self, snap, accept_reconstructed_placement_conditions: bool
+    ) -> bool:
+        placement_is_current = True
+        if snap.place_condition_uid:
+            placement_is_current = bool(
+                self._placement.is_active
+                and self._reconcile_active_placement(
+                    accept_reconstructed_conditions=(
+                        accept_reconstructed_placement_conditions
+                    )
+                )
+            )
+        can_restore_placement = bool(
+            snap.place_condition_uid
+            and placement_is_current
+            and self._placement.is_active
+            and snap.place_condition_uid in self.project_data.get_bid_conditions()
+            and self._is_condition_placeable(snap.place_condition_uid)
+        )
+        if (
+            snap.place_condition_uid
+            and placement_is_current
+            and not can_restore_placement
+        ):
+            self._reset_to_select_mode()
+        return can_restore_placement
+
+    def _restore_refresh_tab(self, active_page: str | None) -> None:
+        if self._tab_widget and self._tab_widget.currentIndex() == TAB_INDEX_TAKEOFF:
+            self._activate_takeoff_workspace()
+        elif self._tab_widget and self._tab_widget.currentIndex() == TAB_INDEX_SUMMARY:
+            if active_page:
+                self._update_page_settings_bar(active_page)
+            elif self._page_settings_bar:
+                self._page_settings_bar.clear_page()
+            self._load_condition_summary()
+
+    def _finish_project_refresh(self, snap, has_file: bool) -> None:
+        self._reset_takeoff_workspace_state()
+        restored_project_file_path = (
+            self.project_data.get_hierarchy().find_file_path_for_project(
+                snap.project_uid,
+                snap.selected_file_path,
+            )
+        )
+        if restored_project_file_path:
+            self.main_window.project_view.restore_project_selection(
+                snap.project_uid,
+                snap.selected_file_path or restored_project_file_path,
+            )
+        else:
+            selected_file_path = (
+                snap.selected_file_path or self.project_data.get_current_file_path()
+            )
+            self.ui_state_manager.reset_selections()
+            self.ui_state_manager.set_database_selected(
+                bool(selected_file_path), selected_file_path
+            )
+            if selected_file_path:
+                self.main_window.project_view.restore_file_selection(selected_file_path)
+        self._set_takeoff_tab_visible(False)
+        self._nav.finish_refresh(
+            NavState.FILE_LOADED_NO_BID if has_file else NavState.NO_FILE
+        )
 
     def _validate_condition_uids(self, uids: set) -> set:
         if not uids:
@@ -6085,29 +6243,18 @@ class UIEventCoordinator:
                 and self.project_data.get_page(page_uid) is page
             ):
                 return
+        self._execute_page_delete(bid_ref, page_uid, uses_sql_queue)
+
+    def _execute_page_delete(
+        self, bid_ref: BidRef, page_uid: str, uses_sql_queue: bool
+    ) -> None:
         if not self._stage_selection_after_page_delete(page_uid):
             return
         if not self._flush_deferred_for_file(bid_ref.file_path):
             self._clear_staged_takeoff_restore()
             return
         if uses_sql_queue:
-            stage_token = self._page_delete_stage_token = object()
-            failure_handled = []
-
-            def on_complete(result: QueuedMutationResult) -> None:
-                if not failure_handled and self._on_queued_page_delete_complete(
-                    bid_ref.file_path, result, stage_token
-                ):
-                    failure_handled.append(True)
-
-            try:
-                self._project_write_service.queue_pages_delete(
-                    bid_ref.file_path, bid_ref.bid_uid, [page_uid], on_complete
-                )
-            except ActiveBidLockedError:
-                logger.warning("Delete Page blocked: the active bid is locked")
-                self._page_delete_stage_token = None
-                self._clear_staged_takeoff_restore()
+            self._queue_sql_page_delete(bid_ref, page_uid)
             return
         result = self._project_write_service.delete_pages_result(
             bid_ref.file_path, [page_uid]
@@ -6135,6 +6282,25 @@ class UIEventCoordinator:
                     db_locked_hint=DB_LOCKED_HINT
                 ),
             )
+
+    def _queue_sql_page_delete(self, bid_ref: BidRef, page_uid: str) -> None:
+        stage_token = self._page_delete_stage_token = object()
+        failure_handled = []
+
+        def on_complete(result: QueuedMutationResult) -> None:
+            if not failure_handled and self._on_queued_page_delete_complete(
+                bid_ref.file_path, result, stage_token
+            ):
+                failure_handled.append(True)
+
+        try:
+            self._project_write_service.queue_pages_delete(
+                bid_ref.file_path, bid_ref.bid_uid, [page_uid], on_complete
+            )
+        except ActiveBidLockedError:
+            logger.warning("Delete Page blocked: the active bid is locked")
+            self._page_delete_stage_token = None
+            self._clear_staged_takeoff_restore()
 
     def _on_queued_page_delete_complete(
         self, database_id: str, result: QueuedMutationResult, stage_token: object
@@ -6475,7 +6641,7 @@ class UIEventCoordinator:
         elif flag_name == "bitonal":
             previous_value = bool(page.bitonal)
         else:
-            raise ValueError("Unsupported deferred page image flag")
+            raise unsupported_deferred_page_image_flag()
         callbacks = {
             "restore_authoritative": lambda: self._project_page_image_flag_if_current(
                 bid_ref,

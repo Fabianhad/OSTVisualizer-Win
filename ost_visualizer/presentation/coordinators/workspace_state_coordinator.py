@@ -13,6 +13,7 @@ from ...domain.entities.workspace_state import (
     ProjectTreeSelectionState,
     WorkspaceState,
 )
+from ..errors import workspace_state_cleanup_failed
 from ..utils.qt_state import decode_byte_array, encode_byte_array
 
 if TYPE_CHECKING:
@@ -396,7 +397,7 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         cleanup_step(self._clear_tracked_detached_windows)
         if errors:
             self._cleaned_up = False
-            raise ExceptionGroup("Workspace-state cleanup failed", errors)
+            raise workspace_state_cleanup_failed(errors)
         self._tracked_toolbars = ()
         self._host_window = None
         self._shell = None

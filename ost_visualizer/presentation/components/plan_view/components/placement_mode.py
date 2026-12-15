@@ -4,6 +4,7 @@ import logging
 import math
 import os
 import weakref
+from dataclasses import dataclass
 from functools import partial
 from typing import NamedTuple
 
@@ -304,6 +305,21 @@ class AreaPlacementEndpoint(NamedTuple):
     final_y: float
     right_angle_candidate_active: bool
     right_angle_indicator_active: bool
+
+
+@dataclass(frozen=True)
+class _PlacePreviewContext:
+    cs: object
+    condition: Condition
+    qcolor: QColor
+    preview_opacity: float
+    pts: list
+    ost_x: float
+    ost_y: float
+    cx: float
+    cy: float
+    snap_kind: object
+    page_transform: object
 
 
 class PlacementModeMixin:
@@ -1205,48 +1221,52 @@ class PlacementModeMixin:
             return False
         scene_pos = self.mapToScene(event.position().toPoint())
         if self._annotation_place_type in _POINT_ANNOTATION_TYPES:
-            ost_x, ost_y, _cx, _cy, _snap_kind = self._placement_snap_from_scene(
-                scene_pos
-            )
-            page_uid = self._current_bid_page_uid or ""
-            if not page_uid:
-                return False
-            self.clear_selection()
-            self.clear_place_preview()
-            self._point_annotation_release_pending = True
-            self.hotlink_placement_requested.emit([ost_x, ost_y], page_uid)
-            event.accept()
-            return True
+            return self._press_point_annotation(event, scene_pos)
         if self._annotation_place_type in _DRAG_ANNOTATION_TYPES:
-            if self._annotation_place_points and not self._annotation_place_dragging:
-                position, _snap_kind = self._drag_annotation_placement_position(
-                    scene_pos
-                )
-                if self._commit_annotation_placement(
-                    self._annotation_place_type, position
-                ):
-                    event.accept()
-                    return True
-                self.update_annotation_place_preview(scene_pos)
+            return self._press_drag_annotation(event, scene_pos)
+        if self._annotation_place_type in _INK_ANNOTATION_TYPES:
+            return self._press_ink_annotation(event, scene_pos)
+        return self._press_area_annotation(event, scene_pos)
+
+    def _press_point_annotation(self, event, scene_pos) -> bool:
+        ost_x, ost_y, _cx, _cy, _snap_kind = self._placement_snap_from_scene(scene_pos)
+        page_uid = self._current_bid_page_uid or ""
+        if not page_uid:
+            return False
+        self.clear_selection()
+        self.clear_place_preview()
+        self._point_annotation_release_pending = True
+        self.hotlink_placement_requested.emit([ost_x, ost_y], page_uid)
+        event.accept()
+        return True
+
+    def _press_drag_annotation(self, event, scene_pos) -> bool:
+        if self._annotation_place_points and not self._annotation_place_dragging:
+            position, _snap_kind = self._drag_annotation_placement_position(scene_pos)
+            if self._commit_annotation_placement(self._annotation_place_type, position):
                 event.accept()
                 return True
-            ost_x, ost_y, _cx, _cy, _snap_kind = self._placement_snap_from_scene(
-                scene_pos
-            )
-            self.clear_selection()
-            self._annotation_place_points = [(ost_x, ost_y)]
-            self._annotation_place_dragging = True
             self.update_annotation_place_preview(scene_pos)
             event.accept()
             return True
-        if self._annotation_place_type in _INK_ANNOTATION_TYPES:
-            point = self._ink_annotation_point_from_scene(scene_pos)
-            self.clear_selection()
-            self._annotation_place_points = [point]
-            self._annotation_place_dragging = True
-            self.update_annotation_place_preview(scene_pos)
-            event.accept()
-            return True
+        ost_x, ost_y, _cx, _cy, _snap_kind = self._placement_snap_from_scene(scene_pos)
+        self.clear_selection()
+        self._annotation_place_points = [(ost_x, ost_y)]
+        self._annotation_place_dragging = True
+        self.update_annotation_place_preview(scene_pos)
+        event.accept()
+        return True
+
+    def _press_ink_annotation(self, event, scene_pos) -> bool:
+        point = self._ink_annotation_point_from_scene(scene_pos)
+        self.clear_selection()
+        self._annotation_place_points = [point]
+        self._annotation_place_dragging = True
+        self.update_annotation_place_preview(scene_pos)
+        event.accept()
+        return True
+
+    def _press_area_annotation(self, event, scene_pos) -> bool:
         ost_x, ost_y, _cx, _cy, snap_kind = self._placement_snap_from_scene(scene_pos)
         if self._annotation_area_rect_dragging:
             self._annotation_area_rect_dragging = False
@@ -1286,43 +1306,50 @@ class PlacementModeMixin:
         ):
             return False
         if self._annotation_place_type in _AREA_ANNOTATION_TYPES:
-            if self._annotation_area_rect_dragging:
-                scene_pos = self.mapToScene(event.position().toPoint())
-                ost_x2, ost_y2, _cx, _cy, _snap_kind = self._placement_snap_from_scene(
-                    scene_pos
-                )
-                x1, y1 = self._annotation_place_points[0]
-                min_len = self._snap_increments if self._snap_increments > 0 else 1e-6
-                self._annotation_area_rect_dragging = False
-                if _meets_placement_minimum(
-                    abs(ost_x2 - x1), min_len
-                ) and _meets_placement_minimum(abs(ost_y2 - y1), min_len):
-                    position = self._rectangle_position_from_corners(
-                        x1, y1, ost_x2, ost_y2
-                    )
-                    if self._commit_annotation_placement(
-                        self._annotation_place_type, position
-                    ):
-                        event.accept()
-                        return True
-                self.update_annotation_place_preview(scene_pos)
-                self._set_area_placement_in_progress(True)
-            event.accept()
-            return True
+            return self._release_area_annotation(event)
         if self._annotation_place_type in _INK_ANNOTATION_TYPES:
-            if not self._annotation_place_dragging:
-                return False
+            return self._release_ink_annotation(event)
+        return self._release_drag_annotation(event)
+
+    def _release_area_annotation(self, event) -> bool:
+        if self._annotation_area_rect_dragging:
             scene_pos = self.mapToScene(event.position().toPoint())
-            self._append_ink_annotation_point(scene_pos)
-            position = [v for point in self._annotation_place_points for v in point]
-            if self._commit_annotation_placement(self._annotation_place_type, position):
-                event.accept()
-                return True
-            self._annotation_place_dragging = False
-            self._annotation_place_points = []
-            self.clear_place_preview()
+            ost_x2, ost_y2, _cx, _cy, _snap_kind = self._placement_snap_from_scene(
+                scene_pos
+            )
+            x1, y1 = self._annotation_place_points[0]
+            min_len = self._snap_increments if self._snap_increments > 0 else 1e-6
+            self._annotation_area_rect_dragging = False
+            if _meets_placement_minimum(
+                abs(ost_x2 - x1), min_len
+            ) and _meets_placement_minimum(abs(ost_y2 - y1), min_len):
+                position = self._rectangle_position_from_corners(x1, y1, ost_x2, ost_y2)
+                if self._commit_annotation_placement(
+                    self._annotation_place_type, position
+                ):
+                    event.accept()
+                    return True
+            self.update_annotation_place_preview(scene_pos)
+            self._set_area_placement_in_progress(True)
+        event.accept()
+        return True
+
+    def _release_ink_annotation(self, event) -> bool:
+        if not self._annotation_place_dragging:
+            return False
+        scene_pos = self.mapToScene(event.position().toPoint())
+        self._append_ink_annotation_point(scene_pos)
+        position = [v for point in self._annotation_place_points for v in point]
+        if self._commit_annotation_placement(self._annotation_place_type, position):
             event.accept()
             return True
+        self._annotation_place_dragging = False
+        self._annotation_place_points = []
+        self.clear_place_preview()
+        event.accept()
+        return True
+
+    def _release_drag_annotation(self, event) -> bool:
         if not self._annotation_place_dragging:
             return False
         scene_pos = self.mapToScene(event.position().toPoint())
@@ -1369,41 +1396,8 @@ class PlacementModeMixin:
     def _commit_annotation_placement(
         self, annotation_type: str, position: list
     ) -> bool:
-        min_len = self._snap_increments if self._snap_increments > 0 else 1e-6
-        if annotation_type in _DRAG_ANNOTATION_TYPES:
-            distance = math.hypot(position[2] - position[0], position[3] - position[1])
-            if not _meets_placement_minimum(distance, min_len):
-                return False
-            if annotation_type in (
-                ANNOTATION_TYPE_RECT,
-                ANNOTATION_TYPE_OVAL,
-                ANNOTATION_TYPE_TEXT,
-                ANNOTATION_TYPE_HIGHLIGHT,
-                ANNOTATION_TYPE_NAMED_VIEW,
-            ) and (
-                not _meets_placement_minimum(abs(position[2] - position[0]), min_len)
-                or not _meets_placement_minimum(abs(position[3] - position[1]), min_len)
-            ):
-                return False
-            if annotation_type == ANNOTATION_TYPE_TEXT:
-                position = self._text_position_from_drag_corners(position)
-            elif annotation_type == ANNOTATION_TYPE_NAMED_VIEW:
-                position = named_view_position_from_bounds(*position[:4])
-        elif annotation_type in _INK_ANNOTATION_TYPES:
-            points = self._points_from_position(position)
-            if len(points) < _MIN_SEGMENT_POINTS:
-                return False
-            distance = sum(
-                math.hypot(bx - ax, by - ay)
-                for (ax, ay), (bx, by) in itertools.pairwise(points)
-            )
-            if not _meets_placement_minimum(distance, min_len):
-                return False
-        elif annotation_type in _AREA_ANNOTATION_TYPES:
-            points = self._points_from_position(position)
-            if len(points) < _MIN_POLYGON_POINTS or not polygon_is_valid(points):
-                return False
-        else:
+        position = self._annotation_commit_position(annotation_type, position)
+        if position is None:
             return False
         page_uid = self._current_bid_page_uid or ""
         if not page_uid:
@@ -1420,6 +1414,55 @@ class PlacementModeMixin:
             return bool(self.begin_named_view_draft(position, page_uid))
         self.annotation_created.emit(annotation_type, position, page_uid)
         return True
+
+    def _annotation_commit_position(
+        self, annotation_type: str, position: list
+    ) -> list | None:
+        min_len = self._snap_increments if self._snap_increments > 0 else 1e-6
+        if annotation_type in _DRAG_ANNOTATION_TYPES:
+            return self._drag_annotation_commit_position(
+                annotation_type, position, min_len
+            )
+        if annotation_type in _INK_ANNOTATION_TYPES:
+            points = self._points_from_position(position)
+            if len(points) < _MIN_SEGMENT_POINTS:
+                return None
+            distance = sum(
+                math.hypot(bx - ax, by - ay)
+                for (ax, ay), (bx, by) in itertools.pairwise(points)
+            )
+            if not _meets_placement_minimum(distance, min_len):
+                return None
+            return position
+        if annotation_type in _AREA_ANNOTATION_TYPES:
+            points = self._points_from_position(position)
+            if len(points) < _MIN_POLYGON_POINTS or not polygon_is_valid(points):
+                return None
+            return position
+        return None
+
+    def _drag_annotation_commit_position(
+        self, annotation_type: str, position: list, min_len: float
+    ) -> list | None:
+        distance = math.hypot(position[2] - position[0], position[3] - position[1])
+        if not _meets_placement_minimum(distance, min_len):
+            return None
+        if annotation_type in (
+            ANNOTATION_TYPE_RECT,
+            ANNOTATION_TYPE_OVAL,
+            ANNOTATION_TYPE_TEXT,
+            ANNOTATION_TYPE_HIGHLIGHT,
+            ANNOTATION_TYPE_NAMED_VIEW,
+        ) and (
+            not _meets_placement_minimum(abs(position[2] - position[0]), min_len)
+            or not _meets_placement_minimum(abs(position[3] - position[1]), min_len)
+        ):
+            return None
+        if annotation_type == ANNOTATION_TYPE_TEXT:
+            return self._text_position_from_drag_corners(position)
+        if annotation_type == ANNOTATION_TYPE_NAMED_VIEW:
+            return named_view_position_from_bounds(*position[:4])
+        return position
 
     def _flash_invalid_preview(self, condition_color: QColor) -> None:
         if self._place_flashing:
@@ -1471,197 +1514,231 @@ class PlacementModeMixin:
         if not condition:
             return
         color_hex, base_opacity = self._condition_preview_color_and_opacity(active_uid)
-        preview_opacity = base_opacity
-        qcolor = QColor(color_hex)
-        cond_type = condition.condition_type
-        pts = self._place_points
         ost_x, ost_y, cx, cy, snap_kind = self._placement_snap_from_scene(cursor_scene)
-        page_transform = self._current_page_transform()
+        context = _PlacePreviewContext(
+            cs=cs,
+            condition=condition,
+            qcolor=QColor(color_hex),
+            preview_opacity=base_opacity,
+            pts=self._place_points,
+            ost_x=ost_x,
+            ost_y=ost_y,
+            cx=cx,
+            cy=cy,
+            snap_kind=snap_kind,
+            page_transform=self._current_page_transform(),
+        )
+        cond_type = condition.condition_type
         if cond_type == Condition.TYPE_LINEAR:
-            if not (self._place_linear_dragging and pts):
-                self._add_snap_cursor_marker(cx, cy, snap_kind)
-                self._request_place_preview_repaint()
-                return
-            start_x, start_y = pts[0]
-            end_x, end_y = self._snap_angle_for_placement(
-                start_x, start_y, ost_x, ost_y, snap_kind
-            )
-            x1, y1, x2, y2 = cs.transform_vertices_to_2d(
-                [start_x, start_y, end_x, end_y]
-            )
-            path = self._build_linear_path(cs, condition, x1, y1, x2, y2)
-            if path.isEmpty():
-                return
-            item = QGraphicsPathItem()
-            item.setPath(path)
-            pattern_angle = compute_line_angle(x1, y1, x2, y2)
-            self._apply_pattern_preview(
-                item,
-                path,
-                condition,
-                qcolor,
-                preview_opacity,
-                page_transform,
-                pattern_angle,
-            )
-            self._add_secondary_condition_previews(
-                path,
-                page_transform,
-                linear_endpoints=(x1, y1, x2, y2),
-            )
-            handle_pts = [(x1, y1), (x2, y2)]
-            if condition.is_curved_segment:
-                handle_pts.append(((x1 + x2) / 2.0, (y1 + y2) / 2.0))
-            for hx, hy in handle_pts:
-                self._add_place_handle(hx, hy)
-            self._request_place_preview_repaint()
+            self._update_linear_place_preview(context)
         elif cond_type == Condition.TYPE_AREA:
-            if not pts:
-                self._add_snap_cursor_marker(cx, cy, snap_kind)
-                self._request_place_preview_repaint()
-                return
-            if self._place_area_rect_dragging:
-                x1, y1 = pts[0]
-                flat_s = cs.transform_vertices_to_2d([x1, y1])
-                sx1, sy1 = flat_s[0], flat_s[1]
-                if self._backout_parent_uid:
-                    ost_x2 = ost_x
-                    ost_y2 = ost_y
-                    corners = [(x1, y1), (ost_x2, y1), (ost_x2, ost_y2), (x1, ost_y2)]
-                    pos_flat = self._rectangle_position_from_corners(
-                        x1, y1, ost_x2, ost_y2
-                    )
-                    all_inside = all(
-                        self.is_inside_parent(px, py) for px, py in corners
-                    )
-                    minimum = (
-                        self._snap_increments if self._snap_increments > 0 else 1e-6
-                    )
-                    if (
-                        all_inside
-                        and _meets_placement_minimum(abs(ost_x2 - x1), minimum)
-                        and _meets_placement_minimum(abs(ost_y2 - y1), minimum)
-                        and not self._check_hole_overlap(pos_flat)
-                    ):
-                        self._backout_last_valid_ost = (ost_x2, ost_y2)
-                    if self._backout_last_valid_ost:
-                        valid_tx = cs.transform_vertices_to_2d(
-                            list(self._backout_last_valid_ost)
-                        )
-                        cx, cy = valid_tx[0], valid_tx[1]
-                rect_path = QPainterPath()
-                rect_path.addRect(
-                    min(sx1, cx), min(sy1, cy), abs(cx - sx1), abs(cy - sy1)
-                )
-                if self._backout_parent_uid:
-                    self._update_parent_hole_preview(rect_path)
-                else:
-                    item = QGraphicsPathItem()
-                    item.setPath(rect_path)
-                    self._apply_pattern_preview(
-                        item,
-                        rect_path,
-                        condition,
-                        qcolor,
-                        preview_opacity,
-                        page_transform,
-                    )
-                    self._add_secondary_condition_previews(rect_path, page_transform)
-                self._add_dashed_path_preview(
-                    rect_path,
-                    QColor(0, 0, 0),
-                    TAKEOFF_PREVIEW_OUTLINE_Z,
-                    page_transform,
-                )
-                x_min, x_max = min(sx1, cx), max(sx1, cx)
-                y_min, y_max = min(sy1, cy), max(sy1, cy)
-                mx, my = (x_min + x_max) / 2, (y_min + y_max) / 2
-                corner_pts = [
-                    (x_min, y_min),
-                    (x_max, y_min),
-                    (x_max, y_max),
-                    (x_min, y_max),
-                ]
-                mid_pts = [(mx, y_min), (x_max, my), (mx, y_max), (x_min, my)]
-                for hx, hy in corner_pts:
-                    self._add_place_handle(hx, hy)
-                for hx, hy in mid_pts:
-                    self._add_place_handle(hx, hy, 2.5)
-                self._request_place_preview_repaint()
-                return
-            flat_ost = [v for pt in pts for v in pt]
-            flat_scene = cs.transform_vertices_to_2d(flat_ost)
-            scene_pts = [
-                (flat_scene[i], flat_scene[i + 1]) for i in range(0, len(flat_scene), 2)
-            ]
-            last_sx, last_sy = scene_pts[-1]
-            last_ost_x, last_ost_y = pts[-1]
-            endpoint = self._area_final_endpoint_for_placement(
-                last_ost_x, last_ost_y, ost_x, ost_y, snap_kind
-            )
-            snapped_scene = cs.transform_vertices_to_2d(
-                [endpoint.final_x, endpoint.final_y]
-            )
-            snapped_end = (snapped_scene[0], snapped_scene[1])
-            polyline_pts = [*scene_pts, snapped_end]
-            is_invalid = polyline_self_intersects(polyline_pts)
-            fill_color = QColor(200, 0, 0) if is_invalid else qcolor
-            path = QPainterPath()
-            path.moveTo(scene_pts[0][0], scene_pts[0][1])
-            for sx, sy in scene_pts[1:]:
-                path.lineTo(sx, sy)
-            path.lineTo(snapped_end[0], snapped_end[1])
-            if self._backout_parent_uid and not is_invalid:
-                self._update_parent_hole_preview(path)
-            elif is_invalid:
-                item = QGraphicsPathItem()
-                item.setPath(path)
-                item.setPen(QPen(fill_color))
-                item.setBrush(QBrush(fill_color))
-                item.setOpacity(preview_opacity)
-                item.setZValue(TAKEOFF_PREVIEW_BODY_Z)
-                self._add_preview_item(item, page_transform)
-            else:
-                item = QGraphicsPathItem()
-                item.setPath(path)
-                self._apply_pattern_preview(
-                    item,
-                    path,
-                    condition,
-                    qcolor,
-                    preview_opacity,
-                    page_transform,
-                )
-                if not self._backout_parent_uid:
-                    self._add_secondary_condition_previews(path, page_transform)
-            self._add_dashed_path_preview(
-                path, QColor(0, 0, 0), TAKEOFF_PREVIEW_OUTLINE_Z, page_transform
-            )
-            if endpoint.right_angle_indicator_active:
-                indicator_pen = QPen(QColor("#1f9d45"))
-                indicator_pen.setWidthF(2.0)
-                indicator_pen.setCosmetic(True)
-                indicator = QGraphicsLineItem(
-                    last_sx,
-                    last_sy,
-                    snapped_end[0],
-                    snapped_end[1],
-                )
-                indicator.setPen(indicator_pen)
-                indicator.setZValue(TAKEOFF_PREVIEW_INDICATOR_Z)
-                self._add_preview_item(indicator, page_transform)
-            for hx, hy in scene_pts:
-                self._add_place_handle(hx, hy)
-            self._add_place_handle(snapped_end[0], snapped_end[1])
-            for i in range(len(polyline_pts) - 1):
-                ax, ay = polyline_pts[i]
-                bx, by = polyline_pts[i + 1]
-                mx, my = (ax + bx) / 2, (ay + by) / 2
-                self._add_place_handle(mx, my, 2.5)
-            self._request_place_preview_repaint()
+            self._update_area_place_preview(context)
         elif cond_type in (Condition.TYPE_COUNT, Condition.TYPE_ATTACHMENT):
             self._add_snap_cursor_marker(cx, cy, snap_kind)
             self._request_place_preview_repaint()
+
+    def _update_linear_place_preview(self, context: _PlacePreviewContext) -> None:
+        cs = context.cs
+        condition = context.condition
+        pts = context.pts
+        if not (self._place_linear_dragging and pts):
+            self._add_snap_cursor_marker(context.cx, context.cy, context.snap_kind)
+            self._request_place_preview_repaint()
+            return
+        start_x, start_y = pts[0]
+        end_x, end_y = self._snap_angle_for_placement(
+            start_x, start_y, context.ost_x, context.ost_y, context.snap_kind
+        )
+        x1, y1, x2, y2 = cs.transform_vertices_to_2d([start_x, start_y, end_x, end_y])
+        path = self._build_linear_path(cs, condition, x1, y1, x2, y2)
+        if path.isEmpty():
+            return
+        item = QGraphicsPathItem()
+        item.setPath(path)
+        pattern_angle = compute_line_angle(x1, y1, x2, y2)
+        self._apply_pattern_preview(
+            item,
+            path,
+            condition,
+            context.qcolor,
+            context.preview_opacity,
+            context.page_transform,
+            pattern_angle,
+        )
+        self._add_secondary_condition_previews(
+            path,
+            context.page_transform,
+            linear_endpoints=(x1, y1, x2, y2),
+        )
+        handle_pts = [(x1, y1), (x2, y2)]
+        if condition.is_curved_segment:
+            handle_pts.append(((x1 + x2) / 2.0, (y1 + y2) / 2.0))
+        for hx, hy in handle_pts:
+            self._add_place_handle(hx, hy)
+        self._request_place_preview_repaint()
+
+    def _update_area_place_preview(self, context: _PlacePreviewContext) -> None:
+        if not context.pts:
+            self._add_snap_cursor_marker(context.cx, context.cy, context.snap_kind)
+            self._request_place_preview_repaint()
+            return
+        if self._place_area_rect_dragging:
+            self._update_area_rect_place_preview(context)
+            return
+        self._update_area_polyline_place_preview(context)
+
+    def _backout_rect_preview_corner(
+        self, context: _PlacePreviewContext, x1: float, y1: float
+    ) -> tuple[float, float]:
+        cx, cy = context.cx, context.cy
+        ost_x2 = context.ost_x
+        ost_y2 = context.ost_y
+        corners = [(x1, y1), (ost_x2, y1), (ost_x2, ost_y2), (x1, ost_y2)]
+        pos_flat = self._rectangle_position_from_corners(x1, y1, ost_x2, ost_y2)
+        all_inside = all(self.is_inside_parent(px, py) for px, py in corners)
+        minimum = self._snap_increments if self._snap_increments > 0 else 1e-6
+        if (
+            all_inside
+            and _meets_placement_minimum(abs(ost_x2 - x1), minimum)
+            and _meets_placement_minimum(abs(ost_y2 - y1), minimum)
+            and not self._check_hole_overlap(pos_flat)
+        ):
+            self._backout_last_valid_ost = (ost_x2, ost_y2)
+        if self._backout_last_valid_ost:
+            valid_tx = context.cs.transform_vertices_to_2d(
+                list(self._backout_last_valid_ost)
+            )
+            cx, cy = valid_tx[0], valid_tx[1]
+        return cx, cy
+
+    def _update_area_rect_place_preview(self, context: _PlacePreviewContext) -> None:
+        page_transform = context.page_transform
+        x1, y1 = context.pts[0]
+        flat_s = context.cs.transform_vertices_to_2d([x1, y1])
+        sx1, sy1 = flat_s[0], flat_s[1]
+        cx, cy = context.cx, context.cy
+        if self._backout_parent_uid:
+            cx, cy = self._backout_rect_preview_corner(context, x1, y1)
+        rect_path = QPainterPath()
+        rect_path.addRect(min(sx1, cx), min(sy1, cy), abs(cx - sx1), abs(cy - sy1))
+        if self._backout_parent_uid:
+            self._update_parent_hole_preview(rect_path)
+        else:
+            item = QGraphicsPathItem()
+            item.setPath(rect_path)
+            self._apply_pattern_preview(
+                item,
+                rect_path,
+                context.condition,
+                context.qcolor,
+                context.preview_opacity,
+                page_transform,
+            )
+            self._add_secondary_condition_previews(rect_path, page_transform)
+        self._add_dashed_path_preview(
+            rect_path,
+            QColor(0, 0, 0),
+            TAKEOFF_PREVIEW_OUTLINE_Z,
+            page_transform,
+        )
+        x_min, x_max = min(sx1, cx), max(sx1, cx)
+        y_min, y_max = min(sy1, cy), max(sy1, cy)
+        mx, my = (x_min + x_max) / 2, (y_min + y_max) / 2
+        corner_pts = [
+            (x_min, y_min),
+            (x_max, y_min),
+            (x_max, y_max),
+            (x_min, y_max),
+        ]
+        mid_pts = [(mx, y_min), (x_max, my), (mx, y_max), (x_min, my)]
+        for hx, hy in corner_pts:
+            self._add_place_handle(hx, hy)
+        for hx, hy in mid_pts:
+            self._add_place_handle(hx, hy, 2.5)
+        self._request_place_preview_repaint()
+
+    def _update_area_polyline_place_preview(
+        self, context: _PlacePreviewContext
+    ) -> None:
+        cs = context.cs
+        pts = context.pts
+        page_transform = context.page_transform
+        flat_ost = [v for pt in pts for v in pt]
+        flat_scene = cs.transform_vertices_to_2d(flat_ost)
+        scene_pts = [
+            (flat_scene[i], flat_scene[i + 1]) for i in range(0, len(flat_scene), 2)
+        ]
+        last_sx, last_sy = scene_pts[-1]
+        last_ost_x, last_ost_y = pts[-1]
+        endpoint = self._area_final_endpoint_for_placement(
+            last_ost_x, last_ost_y, context.ost_x, context.ost_y, context.snap_kind
+        )
+        snapped_scene = cs.transform_vertices_to_2d(
+            [endpoint.final_x, endpoint.final_y]
+        )
+        snapped_end = (snapped_scene[0], snapped_scene[1])
+        polyline_pts = [*scene_pts, snapped_end]
+        is_invalid = polyline_self_intersects(polyline_pts)
+        path = QPainterPath()
+        path.moveTo(scene_pts[0][0], scene_pts[0][1])
+        for sx, sy in scene_pts[1:]:
+            path.lineTo(sx, sy)
+        path.lineTo(snapped_end[0], snapped_end[1])
+        self._add_area_polyline_body_preview(context, path, is_invalid=is_invalid)
+        self._add_dashed_path_preview(
+            path, QColor(0, 0, 0), TAKEOFF_PREVIEW_OUTLINE_Z, page_transform
+        )
+        if endpoint.right_angle_indicator_active:
+            indicator_pen = QPen(QColor("#1f9d45"))
+            indicator_pen.setWidthF(2.0)
+            indicator_pen.setCosmetic(True)
+            indicator = QGraphicsLineItem(
+                last_sx,
+                last_sy,
+                snapped_end[0],
+                snapped_end[1],
+            )
+            indicator.setPen(indicator_pen)
+            indicator.setZValue(TAKEOFF_PREVIEW_INDICATOR_Z)
+            self._add_preview_item(indicator, page_transform)
+        for hx, hy in scene_pts:
+            self._add_place_handle(hx, hy)
+        self._add_place_handle(snapped_end[0], snapped_end[1])
+        for i in range(len(polyline_pts) - 1):
+            ax, ay = polyline_pts[i]
+            bx, by = polyline_pts[i + 1]
+            mx, my = (ax + bx) / 2, (ay + by) / 2
+            self._add_place_handle(mx, my, 2.5)
+        self._request_place_preview_repaint()
+
+    def _add_area_polyline_body_preview(
+        self, context: _PlacePreviewContext, path: QPainterPath, *, is_invalid: bool
+    ) -> None:
+        page_transform = context.page_transform
+        fill_color = QColor(200, 0, 0) if is_invalid else context.qcolor
+        if self._backout_parent_uid and not is_invalid:
+            self._update_parent_hole_preview(path)
+        elif is_invalid:
+            item = QGraphicsPathItem()
+            item.setPath(path)
+            item.setPen(QPen(fill_color))
+            item.setBrush(QBrush(fill_color))
+            item.setOpacity(context.preview_opacity)
+            item.setZValue(TAKEOFF_PREVIEW_BODY_Z)
+            self._add_preview_item(item, page_transform)
+        else:
+            item = QGraphicsPathItem()
+            item.setPath(path)
+            self._apply_pattern_preview(
+                item,
+                path,
+                context.condition,
+                context.qcolor,
+                context.preview_opacity,
+                page_transform,
+            )
+            if not self._backout_parent_uid:
+                self._add_secondary_condition_previews(path, page_transform)
 
     def handle_place_press(self, event) -> None:
         if self._place_flashing:
@@ -1677,22 +1754,7 @@ class PlacementModeMixin:
             return
         cond_type = condition.condition_type
         if cond_type == Condition.TYPE_ATTACHMENT:
-            parent_uid = self._find_attachment_parent_at(
-                condition,
-                [ost_x, ost_y],
-                0.0,
-            )
-            if not parent_uid:
-                event.accept()
-                return
-            self.clear_selection()
-            self._invalidate_snap_index()
-            self.hole_created.emit(
-                self._place_session_uid,
-                [ost_x, ost_y],
-                self._current_bid_page_uid or "",
-                parent_uid,
-            )
+            self._place_attachment_at(condition, ost_x, ost_y)
         elif cond_type == Condition.TYPE_COUNT:
             self.clear_selection()
             self._invalidate_snap_index()
@@ -1708,72 +1770,96 @@ class PlacementModeMixin:
             self.update_place_preview(scene_pos)
         elif cond_type == Condition.TYPE_AREA:
             if not self._place_points:
-                if self._backout_parent_uid:
-                    if self._point_in_sibling_hole(ost_x, ost_y):
-                        event.accept()
-                        return
-                    if not self.is_inside_parent(ost_x, ost_y):
-                        event.accept()
-                        return
-                if not self._backout_parent_uid:
-                    self.clear_selection()
-                    if self._place_session_uid is None:
-                        event.accept()
-                        return
-                self._place_points = [(ost_x, ost_y)]
-                self._place_area_rect_dragging = True
+                self._start_area_placement(ost_x, ost_y)
             else:
-                first_ost_x, first_ost_y = self._place_points[0]
-                factor = cs.scale_ratio / (72.0 * cs.view_scale)
-                first_scene = self._pt_to_scene(
-                    first_ost_x / factor, first_ost_y / factor
+                self._continue_area_placement(
+                    event, scene_pos, cs, active_uid, ost_x, ost_y, snap_kind
                 )
-                first_vp = self.mapFromScene(first_scene)
-                cur_vp = event.position().toPoint()
-                dist = (
-                    (cur_vp.x() - first_vp.x()) ** 2 + (cur_vp.y() - first_vp.y()) ** 2
-                ) ** 0.5
-                if (
-                    dist <= _POLYGON_CLOSE_SNAP_PX
-                    and len(self._place_points) >= _MIN_POLYGON_POINTS
-                ):
-                    if polygon_is_valid(self._place_points):
-                        pos_flat = [v for pt in self._place_points for v in pt]
-                        if self._backout_parent_uid:
-                            if not self._check_hole_overlap(pos_flat):
-                                self._finish_area_placement_preview_state()
-                                self.hole_created.emit(
-                                    self._backout_active_uid,
-                                    pos_flat,
-                                    self._current_bid_page_uid or "",
-                                    self._backout_parent_uid,
-                                )
-                        else:
-                            self._finish_area_placement_preview_state()
-                            self.takeoff_created.emit(
-                                self._place_session_uid,
-                                pos_flat,
-                                self._current_bid_page_uid or "",
-                            )
-                else:
-                    last_ox, last_oy = self._place_points[-1]
-                    endpoint = self._area_final_endpoint_for_placement(
-                        last_ox, last_oy, ost_x, ost_y, snap_kind
-                    )
-                    ost_x, ost_y = endpoint.final_x, endpoint.final_y
-                    candidate = [*self._place_points, (ost_x, ost_y)]
-                    if polyline_self_intersects(candidate):
-                        flash_hex, _ = self._condition_preview_color_and_opacity(
-                            active_uid
-                        )
-                        self._flash_invalid_preview(QColor(flash_hex))
-                    elif not self._backout_parent_uid or (
-                        self.is_inside_parent(ost_x, ost_y)
-                        and not self._point_in_sibling_hole(ost_x, ost_y)
-                    ):
-                        self._place_points.append((ost_x, ost_y))
-                        self.update_place_preview(scene_pos)
         event.accept()
+
+    def _place_attachment_at(self, condition, ost_x: float, ost_y: float) -> None:
+        parent_uid = self._find_attachment_parent_at(
+            condition,
+            [ost_x, ost_y],
+            0.0,
+        )
+        if not parent_uid:
+            return
+        self.clear_selection()
+        self._invalidate_snap_index()
+        self.hole_created.emit(
+            self._place_session_uid,
+            [ost_x, ost_y],
+            self._current_bid_page_uid or "",
+            parent_uid,
+        )
+
+    def _start_area_placement(self, ost_x: float, ost_y: float) -> None:
+        if self._backout_parent_uid:
+            if self._point_in_sibling_hole(ost_x, ost_y):
+                return
+            if not self.is_inside_parent(ost_x, ost_y):
+                return
+        if not self._backout_parent_uid:
+            self.clear_selection()
+            if self._place_session_uid is None:
+                return
+        self._place_points = [(ost_x, ost_y)]
+        self._place_area_rect_dragging = True
+
+    def _continue_area_placement(
+        self, event, scene_pos, cs, active_uid, ost_x, ost_y, snap_kind
+    ) -> None:
+        first_ost_x, first_ost_y = self._place_points[0]
+        factor = cs.scale_ratio / (72.0 * cs.view_scale)
+        first_scene = self._pt_to_scene(first_ost_x / factor, first_ost_y / factor)
+        first_vp = self.mapFromScene(first_scene)
+        cur_vp = event.position().toPoint()
+        dist = (
+            (cur_vp.x() - first_vp.x()) ** 2 + (cur_vp.y() - first_vp.y()) ** 2
+        ) ** 0.5
+        if (
+            dist <= _POLYGON_CLOSE_SNAP_PX
+            and len(self._place_points) >= _MIN_POLYGON_POINTS
+        ):
+            self._close_area_placement()
+            return
+        last_ox, last_oy = self._place_points[-1]
+        endpoint = self._area_final_endpoint_for_placement(
+            last_ox, last_oy, ost_x, ost_y, snap_kind
+        )
+        ost_x, ost_y = endpoint.final_x, endpoint.final_y
+        candidate = [*self._place_points, (ost_x, ost_y)]
+        if polyline_self_intersects(candidate):
+            flash_hex, _ = self._condition_preview_color_and_opacity(active_uid)
+            self._flash_invalid_preview(QColor(flash_hex))
+        elif not self._backout_parent_uid or (
+            self.is_inside_parent(ost_x, ost_y)
+            and not self._point_in_sibling_hole(ost_x, ost_y)
+        ):
+            self._place_points.append((ost_x, ost_y))
+            self.update_place_preview(scene_pos)
+
+    def _close_area_placement(self) -> None:
+        if not polygon_is_valid(self._place_points):
+            return
+        pos_flat = [v for pt in self._place_points for v in pt]
+        if self._backout_parent_uid:
+            if not self._check_hole_overlap(pos_flat):
+                self._finish_area_placement_preview_state()
+                self.hole_created.emit(
+                    self._backout_active_uid,
+                    pos_flat,
+                    self._current_bid_page_uid or "",
+                    self._backout_parent_uid,
+                )
+        else:
+            self._finish_area_placement_preview_state()
+            self.takeoff_created.emit(
+                self._place_session_uid,
+                pos_flat,
+                self._current_bid_page_uid or "",
+            )
 
     def handle_place_release_area(self, event) -> bool:
         condition = self._current_conditions.get(

@@ -29,6 +29,7 @@ from ost_visualizer.application.services.project_write_service import (
     WriteReloadResult,
 )
 from ost_visualizer.presentation.dialogs.layers_dialog import (
+    LayersDialogCallbacks,
     LayersDialogMode,
 )
 from ost_visualizer.presentation.texts import (
@@ -42,6 +43,10 @@ from tests.presentation.dialogs.master_data_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _database_write_rejected() -> RuntimeError:
+    return RuntimeError("Database write rejected")
 
 
 class LayersDialogRepeatedSaveTests(unittest.TestCase):
@@ -66,8 +71,9 @@ class LayersDialogRepeatedSaveTests(unittest.TestCase):
             Mock(spec=IWindowIconProvider),
             make_workspace_state_model(),
             layers=layers,
-            reload_fn=lambda: layers,
-            update_name_fn=rename,
+            callbacks=LayersDialogCallbacks(
+                reload_fn=lambda: layers, update_name_fn=rename
+            ),
         )
         try:
             dialog.show()
@@ -128,11 +134,15 @@ class LayersDialogInteractionTests(unittest.TestCase):
         dialog = _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=[],
-            insert_fn=lambda _name, _sequence: self.fail("sync insert must not run"),
-            insert_async_fn=lambda name, sequence, _completed: (
-                async_calls.append((name, sequence)) or False
+            callbacks=LayersDialogCallbacks(
+                insert_fn=lambda _name, _sequence: self.fail(
+                    "sync insert must not run"
+                ),
+                insert_async_fn=lambda name, sequence, _completed: (
+                    async_calls.append((name, sequence)) or False
+                ),
+                reload_fn=list,
             ),
-            reload_fn=list,
         )
         try:
             dialog._on_new()
@@ -164,9 +174,13 @@ class LayersDialogInteractionTests(unittest.TestCase):
         dialog = _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=list(persisted),
-            insert_fn=lambda _name, _sequence: self.fail("sync insert must not run"),
-            insert_async_fn=insert_async,
-            reload_fn=lambda: list(persisted),
+            callbacks=LayersDialogCallbacks(
+                insert_fn=lambda _name, _sequence: self.fail(
+                    "sync insert must not run"
+                ),
+                insert_async_fn=insert_async,
+                reload_fn=lambda: list(persisted),
+            ),
         )
         try:
             dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
@@ -229,8 +243,12 @@ class LayersDialogInteractionTests(unittest.TestCase):
         dialog = _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=[self._layer("layer-1", "Layer 1", 1)],
-            reload_fn=list,
-            update_name_fn=lambda uid, name: rename_calls.append((uid, name)) or True,
+            callbacks=LayersDialogCallbacks(
+                reload_fn=list,
+                update_name_fn=lambda uid, name: (
+                    rename_calls.append((uid, name)) or True
+                ),
+            ),
         )
         try:
             item = dialog.tree.topLevelItem(0)
@@ -279,8 +297,12 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 self._layer("layer-1", "Layer 1", 1),
                 self._layer("layer-2", "Layer 2", 2),
             ],
-            reload_fn=list,
-            update_name_fn=lambda uid, name: rename_calls.append((uid, name)) or True,
+            callbacks=LayersDialogCallbacks(
+                reload_fn=list,
+                update_name_fn=lambda uid, name: (
+                    rename_calls.append((uid, name)) or True
+                ),
+            ),
         )
         try:
             item = dialog.tree.topLevelItem(1)
@@ -384,15 +406,17 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 self._layer("layer-1", "Layer 1", 1),
                 self._layer("layer-2", "Layer 2", 2),
             ],
-            reload_fn=lambda: reload_calls.append("reload") or [],
-            delete_many_fn=lambda uids: (
-                delete_many_calls.append(list(uids))
-                or BatchWriteResult(
-                    requested_uids=["layer-1", "layer-2"],
-                    succeeded_uids=["layer-1", "layer-2"],
-                    failed_uids=[],
-                    reload_success=True,
-                )
+            callbacks=LayersDialogCallbacks(
+                reload_fn=lambda: reload_calls.append("reload") or [],
+                delete_many_fn=lambda uids: (
+                    delete_many_calls.append(list(uids))
+                    or BatchWriteResult(
+                        requested_uids=["layer-1", "layer-2"],
+                        succeeded_uids=["layer-1", "layer-2"],
+                        failed_uids=[],
+                        reload_success=True,
+                    )
+                ),
             ),
         )
         try:
@@ -440,16 +464,18 @@ class LayersDialogInteractionTests(unittest.TestCase):
 
                 def reject(*args, writes=writes):
                     writes.append(args)
-                    raise RuntimeError("Database write rejected")
+                    raise _database_write_rejected()
 
                 dialog = _master_data_support_MasterLayersDialog(
                     _master_data_support_FakeIconProvider(),
                     layers=layers,
-                    reload_fn=lambda *, layers=layers: list(layers),
-                    update_name_fn=reject,
-                    update_show_fn=reject,
-                    update_all_show_fn=reject,
-                    move_fn=reject,
+                    callbacks=LayersDialogCallbacks(
+                        reload_fn=lambda *, layers=layers: list(layers),
+                        update_name_fn=reject,
+                        update_show_fn=reject,
+                        update_all_show_fn=reject,
+                        move_fn=reject,
+                    ),
                 )
                 try:
                     dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
@@ -520,11 +546,13 @@ class LayersDialogInteractionTests(unittest.TestCase):
                     dialog = _master_data_support_MasterLayersDialog(
                         _master_data_support_FakeIconProvider(),
                         layers=layers,
-                        reload_fn=lambda *, layers=layers: list(layers),
-                        update_name_fn=reject,
-                        update_show_fn=reject,
-                        update_all_show_fn=reject,
-                        move_fn=reject,
+                        callbacks=LayersDialogCallbacks(
+                            reload_fn=lambda *, layers=layers: list(layers),
+                            update_name_fn=reject,
+                            update_show_fn=reject,
+                            update_all_show_fn=reject,
+                            move_fn=reject,
+                        ),
                     )
                     try:
                         dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
@@ -557,9 +585,11 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 dialog = _master_data_support_MasterLayersDialog(
                     _master_data_support_FakeIconProvider(),
                     layers=layers,
-                    reload_fn=lambda *, layers=layers: list(layers),
-                    update_all_show_async_fn=lambda _show, completed, *, callbacks=callbacks: (
-                        callbacks.append(completed) or True
+                    callbacks=LayersDialogCallbacks(
+                        reload_fn=lambda *, layers=layers: list(layers),
+                        update_all_show_async_fn=lambda _show, completed, *, callbacks=callbacks: (
+                            callbacks.append(completed) or True
+                        ),
                     ),
                 )
                 try:
@@ -604,9 +634,11 @@ class LayersDialogInteractionTests(unittest.TestCase):
         dialog = _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=layers,
-            reload_fn=lambda: list(layers),
-            update_show_async_fn=lambda _uid, _show, completed: (
-                callbacks.append(completed) or True
+            callbacks=LayersDialogCallbacks(
+                reload_fn=lambda: list(layers),
+                update_show_async_fn=lambda _uid, _show, completed: (
+                    callbacks.append(completed) or True
+                ),
             ),
         )
         try:
@@ -649,8 +681,10 @@ class LayersDialogInteractionTests(unittest.TestCase):
         dialog = _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=[self._layer("layer-1", "Layer 1", 1, show=True)],
-            reload_fn=lambda: [self._layer("layer-1", "Layer 1", 1, show=True)],
-            update_show_fn=update_show,
+            callbacks=LayersDialogCallbacks(
+                reload_fn=lambda: [self._layer("layer-1", "Layer 1", 1, show=True)],
+                update_show_fn=update_show,
+            ),
         )
         try:
             dialog.show()
@@ -677,8 +711,10 @@ class LayersDialogInteractionTests(unittest.TestCase):
         dialog = _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=[self._layer("layer-1", "Layer 1", 1, show=True)],
-            reload_fn=lambda: [self._layer("layer-1", "Layer 1", 1, show=True)],
-            update_show_fn=update_show,
+            callbacks=LayersDialogCallbacks(
+                reload_fn=lambda: [self._layer("layer-1", "Layer 1", 1, show=True)],
+                update_show_fn=update_show,
+            ),
         )
         try:
             dialog.show()
@@ -717,12 +753,14 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 self._layer("layer-1", "Layer 1", 1),
                 self._layer("layer-2", "Layer 2", 2),
             ],
-            reload_fn=lambda: reload_calls.append("reload") or [],
-            delete_many_fn=lambda _uids: BatchWriteResult(
-                requested_uids=["layer-1", "layer-2"],
-                succeeded_uids=[],
-                failed_uids=["layer-1", "layer-2"],
-                reload_success=True,
+            callbacks=LayersDialogCallbacks(
+                reload_fn=lambda: reload_calls.append("reload") or [],
+                delete_many_fn=lambda _uids: BatchWriteResult(
+                    requested_uids=["layer-1", "layer-2"],
+                    succeeded_uids=[],
+                    failed_uids=["layer-1", "layer-2"],
+                    reload_success=True,
+                ),
             ),
         )
         try:
@@ -766,12 +804,14 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 self._layer("layer-1", "Layer 1", 1),
                 self._layer("layer-2", "Layer 2", 2),
             ],
-            reload_fn=lambda: reload_calls.append("reload") or [],
-            delete_many_fn=lambda _uids: BatchWriteResult(
-                requested_uids=["layer-1", "layer-2"],
-                succeeded_uids=["layer-1", "layer-2"],
-                failed_uids=[],
-                reload_success=False,
+            callbacks=LayersDialogCallbacks(
+                reload_fn=lambda: reload_calls.append("reload") or [],
+                delete_many_fn=lambda _uids: BatchWriteResult(
+                    requested_uids=["layer-1", "layer-2"],
+                    succeeded_uids=["layer-1", "layer-2"],
+                    failed_uids=[],
+                    reload_success=False,
+                ),
             ),
         )
         try:
@@ -824,6 +864,33 @@ class LayersDialogInteractionTests(unittest.TestCase):
             dialog.cleanup()
             dialog.deleteLater()
 
+    def test_layers_dialog_pending_row_edited_while_locked_is_removed(self):
+        insert_calls = []
+        dialog = _master_data_support_MasterLayersDialog(
+            _master_data_support_FakeIconProvider(),
+            layers=[self._layer("layer-1", "Layer 1", 1)],
+            callbacks=LayersDialogCallbacks(
+                insert_fn=lambda name, sequence: insert_calls.append((name, sequence)),
+                reload_fn=list,
+            ),
+        )
+        try:
+            dialog._on_new()
+            item = dialog._pending_new_item
+            self.assertIsNotNone(item)
+            dialog._is_interactive = False
+            dialog.tree.blockSignals(True)
+            item.setText(2, "Layer 2")
+            dialog.tree.blockSignals(False)
+            dialog._on_item_changed(item, 2)
+            self.assertIsNone(dialog._pending_new_item)
+            self.assertEqual(dialog.tree.topLevelItemCount(), 1)
+            self.assertEqual(insert_calls, [])
+        finally:
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()
+
 
 class LayersDialogBuiltInDeleteTests(unittest.TestCase):
     """The writer refuses the locked built-in default layers (uids 1-4), so the
@@ -853,7 +920,7 @@ class LayersDialogBuiltInDeleteTests(unittest.TestCase):
             _master_data_support_FakeIconProvider(),
             layers=layers,
             mode=mode,
-            **callbacks,
+            callbacks=LayersDialogCallbacks(**callbacks),
         )
         self.addCleanup(dialog.deleteLater)
         self.addCleanup(dialog.cleanup)
@@ -956,8 +1023,9 @@ class LayersDialogMatchesTheStoredLayersTests(unittest.TestCase):
         dialog = _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=layers,
-            reload_fn=lambda: list(layers),
-            **callbacks,
+            callbacks=LayersDialogCallbacks(
+                **{"reload_fn": lambda: list(layers), **callbacks}
+            ),
         )
         self.addCleanup(dialog.deleteLater)
         self.addCleanup(dialog.cleanup)
@@ -1121,7 +1189,7 @@ class LayersDialogAllOrNothingDeleteTests(unittest.TestCase):
                 BidLayer("layer-1", "bid-1", "Layer 1", True, 1),
                 BidLayer("layer-2", "bid-1", "Layer 2", True, 2),
             ],
-            delete_many_fn=delete_many_fn,
+            callbacks=LayersDialogCallbacks(delete_many_fn=delete_many_fn),
             used_uids_fn=lambda: {"layer-2"},
         )
         try:

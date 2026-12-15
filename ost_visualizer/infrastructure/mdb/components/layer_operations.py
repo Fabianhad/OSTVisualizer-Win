@@ -8,6 +8,7 @@ from ...database.bid_owned_identity import (
     require_single_bid_scope_for_uids,
     require_unique_bid_owned_uid_matches,
 )
+from ...database.sql_text import bracketed
 from ..schema_contract import DEFAULT_LAYER_ROWS
 from .constants import LAYER_REFERENCE_TABLES
 from .identity_allocation import AccessIdentityAllocationMixin
@@ -18,14 +19,46 @@ _SWAPPED_LAYER_COUNT = 2
 BUILT_IN_DEFAULT_LAYER_UIDS = range(1, len(DEFAULT_LAYER_ROWS) + 1)
 
 
+_DEFAULT_LAYER_UPDATE_MATCHED_SQL = (
+    "SELECT [UID] FROM [BidLayers] WHERE [UID] = ? AND [IsTemplate] <> 0 AND "
+    "{assignment}"
+)
+_DELETE_LAYER_SELECT_SQL = (
+    "SELECT {select_cols_sql} FROM [BidLayers] WHERE {where_parts_sql}"
+)
+_DELETE_LAYER_UPDATE_SQL = "UPDATE {table} SET [BidLayerUID]=NULL WHERE [BidLayerUID]=?"
+_DELETE_DEFAULT_LAYER_SQL = (
+    "SELECT {select_cols_sql} FROM [BidLayers] WHERE [UID] = ? AND [IsTemplate] <> 0"
+)
+_UPDATE_ALL_LAYERS_SHOW_SELECT_SQL = (
+    "SELECT [UID] FROM [BidLayers] WHERE [UID] IN ({placeholders}) AND "
+    "([BidUID] = ?{template_filter})"
+)
+_UPDATE_ALL_LAYERS_SHOW_SELECT_2_SQL = (
+    "SELECT [UID] FROM [BidLayers] WHERE [UID] IN ({placeholders}) AND [BidUID] = ?"
+)
+_UPDATE_ALL_LAYERS_SHOW_UPDATE_SQL = (
+    "UPDATE [BidLayers] SET [Show] = ? WHERE [UID] IN ({placeholders}) AND [BidUID] = ?"
+)
+_UPDATE_ALL_LAYERS_SHOW_SELECT_3_SQL = (
+    "SELECT [UID] FROM [BidLayers] WHERE [UID] IN ({placeholders}) AND "
+    "[Show] = ? AND [BidUID] = ?"
+)
+_UPDATE_LAYER_NAME_UPDATE_SQL = (
+    "UPDATE [BidLayers] SET [Name] = ? WHERE {where_parts_sql}"
+)
+_UPDATE_LAYER_NAME_SELECT_SQL = (
+    "SELECT [UID] FROM [BidLayers] WHERE {where_parts_sql} AND [Name] = ?"
+)
+
+
 def _default_layer_update_matched(
     cursor, assignment: str, value, layer_uid: int
 ) -> bool:
     if cursor.rowcount >= 0:
         return bool(cursor.rowcount)
     cursor.execute(
-        "SELECT [UID] FROM [BidLayers] "
-        f"WHERE [UID] = ? AND [IsTemplate] <> 0 AND {assignment}",
+        _DEFAULT_LAYER_UPDATE_MATCHED_SQL.format(assignment=assignment),
         layer_uid,
         value,
     )
@@ -204,8 +237,10 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
             if schema.column_exists("BidLayers", "IsLocked"):
                 where_parts.append("[IsLocked] = 0")
             cursor.execute(
-                f"SELECT {', '.join(select_cols)} FROM [BidLayers] "
-                f"WHERE {' AND '.join(where_parts)}",
+                _DELETE_LAYER_SELECT_SQL.format(
+                    select_cols_sql=", ".join(select_cols),
+                    where_parts_sql=" AND ".join(where_parts),
+                ),
                 int(layer_uid),
             )
             row = cursor.fetchone()
@@ -221,8 +256,7 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
                     continue
                 try:
                     cursor.execute(
-                        f"UPDATE [{table}] SET [BidLayerUID]=NULL "
-                        "WHERE [BidLayerUID]=?",
+                        _DELETE_LAYER_UPDATE_SQL.format(table=bracketed(table)),
                         layer_int,
                     )
                 except Exception as exc:
@@ -261,8 +295,9 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
             else:
                 select_cols.append("NULL AS [Sequence]")
             cursor.execute(
-                f"SELECT {', '.join(select_cols)} FROM [BidLayers] "
-                "WHERE [UID] = ? AND [IsTemplate] <> 0",
+                _DELETE_DEFAULT_LAYER_SQL.format(
+                    select_cols_sql=", ".join(select_cols)
+                ),
                 int(layer_uid),
             )
             row = cursor.fetchone()
@@ -329,9 +364,9 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
                 for chunk in chunks:
                     placeholders = ", ".join("?" for _uid in chunk)
                     cursor.execute(
-                        "SELECT [UID] FROM [BidLayers] "
-                        f"WHERE [UID] IN ({placeholders}) AND "
-                        f"([BidUID] = ?{template_filter})",
+                        _UPDATE_ALL_LAYERS_SHOW_SELECT_SQL.format(
+                            placeholders=placeholders, template_filter=template_filter
+                        ),
                         *chunk,
                         int(bid_uid),
                     )
@@ -344,8 +379,9 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
                 for chunk in chunks:
                     placeholders = ", ".join("?" for _uid in chunk)
                     cursor.execute(
-                        "SELECT [UID] FROM [BidLayers] "
-                        f"WHERE [UID] IN ({placeholders}) AND [BidUID] = ?",
+                        _UPDATE_ALL_LAYERS_SHOW_SELECT_2_SQL.format(
+                            placeholders=placeholders
+                        ),
                         *chunk,
                         int(bid_uid),
                     )
@@ -364,8 +400,9 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
                 for chunk in chunks:
                     placeholders = ", ".join("?" for _uid in chunk)
                     cursor.execute(
-                        "UPDATE [BidLayers] SET [Show] = ? "
-                        f"WHERE [UID] IN ({placeholders}) AND [BidUID] = ?",
+                        _UPDATE_ALL_LAYERS_SHOW_UPDATE_SQL.format(
+                            placeholders=placeholders
+                        ),
                         show_value,
                         *chunk,
                         int(bid_uid),
@@ -381,9 +418,9 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
                         )
                     if affected_rows < 0:
                         cursor.execute(
-                            "SELECT [UID] FROM [BidLayers] "
-                            f"WHERE [UID] IN ({placeholders}) AND [Show] = ? AND "
-                            "[BidUID] = ?",
+                            _UPDATE_ALL_LAYERS_SHOW_SELECT_3_SQL.format(
+                                placeholders=placeholders
+                            ),
                             *chunk,
                             show_value,
                             int(bid_uid),
@@ -431,15 +468,18 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
             cursor = conn.cursor()
             require_single_bid_scope_for_uids(cursor, "BidLayers", (layer_uid,))
             cursor.execute(
-                f"UPDATE [BidLayers] SET [Name] = ? WHERE {' AND '.join(where_parts)}",
+                _UPDATE_LAYER_NAME_UPDATE_SQL.format(
+                    where_parts_sql=" AND ".join(where_parts)
+                ),
                 name,
                 int(layer_uid),
             )
             if cursor.rowcount >= 0:
                 return bool(cursor.rowcount)
             cursor.execute(
-                "SELECT [UID] FROM [BidLayers] "
-                f"WHERE {' AND '.join(where_parts)} AND [Name] = ?",
+                _UPDATE_LAYER_NAME_SELECT_SQL.format(
+                    where_parts_sql=" AND ".join(where_parts)
+                ),
                 int(layer_uid),
                 name,
             )

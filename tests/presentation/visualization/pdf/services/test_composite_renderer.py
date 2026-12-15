@@ -51,6 +51,18 @@ _CANVAS_INNER_LIMIT = 211
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _draw_failed() -> RuntimeError:
+    return RuntimeError("draw failed")
+
+
+def _frame_composition_was_not_released() -> AssertionError:
+    return AssertionError("Frame composition was not released")
+
+
+def _composition_was_not_released() -> AssertionError:
+    return AssertionError("Composition was not released")
+
+
 def _image(width=20, height=20):
     image = QImage(width, height, QImage.Format.Format_ARGB32)
     image.fill(QColor(255, 255, 255))
@@ -147,7 +159,7 @@ class _ExplodingPainter:
         pass
 
     def drawImage(self, *_args):
-        raise RuntimeError("draw failed")
+        raise _draw_failed()
 
     def end(self):
         self.ended = True
@@ -221,11 +233,11 @@ class CompositeRendererTests(unittest.TestCase):
         results = []
         original = first._draw_overlay_pdf_frame
 
-        def blocked(*values):
+        def blocked(*values, **options):
             entered.set()
             if not release.wait(2):
-                raise AssertionError("Frame composition was not released")
-            return original(*values)
+                raise _frame_composition_was_not_released()
+            return original(*values, **options)
 
         with patch.object(first, "_draw_overlay_pdf_frame", side_effect=blocked):
             thread = threading.Thread(
@@ -274,11 +286,11 @@ class CompositeRendererTests(unittest.TestCase):
         original = CompositeRenderer._draw_overlay_pdf_frame
         original_wait = cache._in_flight_condition.wait
 
-        def blocked(*values):
+        def blocked(*values, **options):
             entered.set()
             if not release.wait(2):
-                raise AssertionError("Frame composition was not released")
-            return original(*values)
+                raise _frame_composition_was_not_released()
+            return original(*values, **options)
 
         def wait(*values, **kwargs):
             waiting.set()
@@ -364,7 +376,7 @@ class CompositeRendererTests(unittest.TestCase):
         def blocked(*args):
             entered.set()
             if not release.wait(2):
-                raise AssertionError("Composition was not released")
+                raise _composition_was_not_released()
             return original(*args)
 
         with patch.object(old, "_draw_overlay_image", side_effect=blocked):
@@ -411,7 +423,7 @@ class CompositeRendererTests(unittest.TestCase):
         def compose(*args):
             entered.set()
             if not release.wait(2):
-                raise AssertionError("Composition was not released")
+                raise _composition_was_not_released()
             return original(*args)
 
         def wait_for_owner(*args, **kwargs):
@@ -483,7 +495,7 @@ class CompositeRendererTests(unittest.TestCase):
                 def blocked(*args, entered=entered, original=original, release=release):
                     entered.set()
                     if not release.wait(2):
-                        raise AssertionError("Composition was not released")
+                        raise _composition_was_not_released()
                     return original(*args)
 
                 with patch.object(old, "_composite_images", side_effect=blocked):

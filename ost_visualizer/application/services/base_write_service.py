@@ -1,6 +1,8 @@
 import logging
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from ...shared.texts import (
     BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_EDITING_IS,
@@ -25,6 +27,32 @@ from ..interfaces.i_mdb_connection_manager import DatabaseConnectionUnavailableE
 from .database_capability_service import DatabaseCapabilityService
 from .database_concurrency_token_service import DatabaseConcurrencyTokenService
 from .synchronization_conflict_publisher import publish_synchronization_conflict
+
+if TYPE_CHECKING:
+    from .active_bid_write_guard import ActiveBidWriteGuard
+
+
+@dataclass(frozen=True)
+class WriteServiceDependencies:
+    mutation_executor: IDatabaseMutationExecutor
+    session_registry: IDatabaseSessionRegistry
+    concurrency_tokens: DatabaseConcurrencyTokenService
+    database_capability_service: DatabaseCapabilityService
+    reload_database: Callable[[str], bool] | None = None
+    event_bus: object = None
+    logger: logging.Logger | None = None
+    bid_write_guard: "ActiveBidWriteGuard | None" = None
+    project_data_service: object = None
+
+
+@dataclass(frozen=True)
+class MutationGuards:
+    block_bid_child_locks: bool = False
+    block_bid_active_editors: bool = False
+    captured_versions: tuple[ExpectedResourceVersion, ...] = ()
+
+
+_NO_MUTATION_GUARDS = MutationGuards()
 
 
 class BaseWriteService:
@@ -107,11 +135,9 @@ class DatabaseMutationWriteService(BaseWriteService):
         mutation_type: str = CollaborationMutationType.PROJECT_WRITE.value,
         request_hash: str = "",
         result_format_version: int = 1,
-        block_bid_child_locks: bool = False,
-        block_bid_active_editors: bool = False,
         publish_conflict_event: bool = True,
-        captured_versions: tuple[ExpectedResourceVersion, ...] = (),
         bid_lock_exempt: bool = False,
+        guards: MutationGuards = _NO_MUTATION_GUARDS,
     ) -> DatabaseMutationResult:
         operation_id = operation_id or str(uuid.uuid4())
         request_hash = request_hash or canonical_mutation_request_hash(
@@ -146,9 +172,11 @@ class DatabaseMutationWriteService(BaseWriteService):
             expected_versions = self._concurrency_tokens.expected_versions(
                 database_id, resources
             )
-            if captured_versions:
+            if guards.captured_versions:
                 versions = {item.resource: item for item in expected_versions}
-                versions.update({item.resource: item for item in captured_versions})
+                versions.update(
+                    {item.resource: item for item in guards.captured_versions}
+                )
                 expected_versions = tuple(
                     versions[resource] for resource in sorted(versions)
                 )
@@ -164,8 +192,8 @@ class DatabaseMutationWriteService(BaseWriteService):
                 required_lock_tokens=self._session_registry.lock_tokens(
                     database_id, resources
                 ),
-                block_bid_child_locks=block_bid_child_locks,
-                block_bid_active_editors=block_bid_active_editors,
+                block_bid_child_locks=guards.block_bid_child_locks,
+                block_bid_active_editors=guards.block_bid_active_editors,
                 bid_lock_exempt=bid_lock_exempt,
             )
             try:

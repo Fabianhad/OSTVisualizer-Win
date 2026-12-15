@@ -37,6 +37,8 @@ from ...database.bid_owned_identity import (
     require_valid_unique_bid_owned_uids,
 )
 from ...database.schema_inspector_contract import IDatabaseSchemaInspector
+from ...database.sql_text import bracketed
+from ...errors import bidtakeoffs_uid_does_not_satisfy
 from ...parsers.ost_serializer import serialize_row
 from ...parsers.position_parser import extract_z_value_from_name
 from ...parsers.utils.parser import decode_value, parse_float
@@ -54,6 +56,66 @@ BidPageAreaSelections = dict[str, str | None]
 CdnTypes = dict[str, CdnType]
 BidConditionFolders = dict[str, BidConditionFolder]
 _FLAG_TEXTS = frozenset({"-1", "1", "true"})
+
+
+_PARSE_BID_AREAS_FOR_BID_SQL = (
+    "SELECT [UID], [BidUID], {parent_col}, {name_col}, {sequence_col}, "
+    "{guid_col} FROM [BidAreas] WHERE [BidUID] = ? ORDER BY {order_clause}"
+)
+_COUNT_TABLE_SQL = "SELECT COUNT(*) FROM {table}"
+_SELECT_SQL = "SELECT {select_clause} FROM {table} WHERE {key_col} = ?"
+_SELECT_ALL_BY_BID_OR_PAGE_SELECT_SQL = (
+    "SELECT {select_clause} FROM {table} WHERE [BidUID] = ?"
+)
+_SELECT_ALL_BY_BID_OR_PAGE_SELECT_2_SQL = (
+    "SELECT {select_clause} FROM {table} WHERE [BidPageUID] IN (SELECT [UID] "
+    "FROM [BidPages] WHERE [BidUID] = ?)"
+)
+_SELECT_ALL_UNFILTERED_SQL = "SELECT {select_clause} FROM {table}{order_clause}"
+_PARSE_BID_LAYERS_FOR_BID_SQL = (
+    "\n                SELECT [UID], [Name], {show_col}\n                FROM "
+    "[BidLayers]\n                WHERE [BidUID] = ?\n                "
+)
+_PARSE_PAGES_WITH_DELETE_CONTENT_SQL = (
+    "SELECT DISTINCT [BidPageUID] FROM {table} WHERE [BidPageUID] IS NOT NULL"
+)
+_PARSE_BID_LAYERS_FOR_SIDEBAR_SQL = (
+    "\n                SELECT {layer_select}\n                FROM "
+    "[BidLayers]\n                WHERE [BidUID] = ?{template_filter}\n        "
+    "        "
+)
+_PARSE_DEFAULT_LAYERS_SQL = (
+    "\n                SELECT {layer_select}\n                FROM "
+    "[BidLayers]\n                WHERE [IsTemplate] <> 0\n                "
+    "ORDER BY {order_expr}\n                "
+)
+_PARSE_BID_PAGES_FOR_BID_SQL = (
+    "\n                SELECT {page_select}\n                FROM [BidPages]\n  "
+    "              WHERE [BidUID] = ?\n                ORDER BY "
+    "{order_clause}\n                "
+)
+_PARSE_PAGE_AREA_SELECTIONS_FOR_BID_SQL = (
+    "SELECT [BidPageUID], [BidAreaUID], [BidAreaSelected] FROM "
+    "[BidPageSettings] WHERE [BidAreaSelected] > 0 AND [BidPageUID] IN "
+    "(SELECT [UID] FROM [BidPages] WHERE [BidUID] = ?) ORDER BY {order_by}"
+)
+_PARSE_BID_CONDITIONS_FOR_BID_SQL = (
+    "\n                SELECT {condition_select}\n                FROM "
+    "[BidConditions]\n                WHERE [BidUID] = ?\n                "
+)
+_PARSE_BID_CONDITION_FOLDERS_FOR_BID_SQL = (
+    "SELECT [UID], [Name], {parent_uid_col} FROM [BidConditionFolders] WHERE "
+    "[BidUID] = ?"
+)
+_PARSE_BID_TAKEOFFS_FOR_BID_SQL = (
+    "SELECT {select_columns_sql} FROM [BidTakeoffs] WHERE [BidUID] = ?"
+)
+
+
+def _bidtakeoffs_uid_participates_in_a_parentuid(uid) -> CyclicBidOwnedReferenceError:
+    return CyclicBidOwnedReferenceError(
+        f"BidTakeoffs.UID={uid} participates in a ParentUID cycle."
+    )
 
 
 def _is_stored_flag_set(value: Any) -> bool:
@@ -192,9 +254,7 @@ class BidDataReaderMixin:
             )
             if parent_cycles:
                 uid = min(parent_cycles, key=int)
-                raise CyclicBidOwnedReferenceError(
-                    f"BidTakeoffs.UID={uid} participates in a ParentUID cycle."
-                )
+                raise _bidtakeoffs_uid_participates_in_a_parentuid(uid)
             bid_annotations = self._parse_bid_annotations_for_bid(
                 connection, bid_uid, bid_layers, schema
             )
@@ -273,9 +333,13 @@ class BidDataReaderMixin:
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    "SELECT [UID], [BidUID], "
-                    f"{parent_col}, {name_col}, {sequence_col}, {guid_col} "
-                    f"FROM [BidAreas] WHERE [BidUID] = ? ORDER BY {order_clause}",
+                    _PARSE_BID_AREAS_FOR_BID_SQL.format(
+                        parent_col=parent_col,
+                        name_col=name_col,
+                        sequence_col=sequence_col,
+                        guid_col=guid_col,
+                        order_clause=order_clause,
+                    ),
                     bid_uid,
                 )
                 rows = cursor.fetchall()
@@ -336,7 +400,7 @@ class BidDataReaderMixin:
     ) -> int:
         if schema.optional_table_missing(table):
             return 0
-        cursor.execute(f"SELECT COUNT(*) FROM [{table}]")
+        cursor.execute(_COUNT_TABLE_SQL.format(table=bracketed(table)))
         return int(cursor.fetchone()[0])
 
     def get_raw_bid_data(self, file_path: str, bid_uid: str) -> RawBidData:
@@ -375,7 +439,11 @@ class BidDataReaderMixin:
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    f"SELECT {select_clause} FROM [{table}] WHERE [{key_col}] = ?",
+                    _SELECT_SQL.format(
+                        select_clause=select_clause,
+                        table=bracketed(table),
+                        key_col=bracketed(key_col),
+                    ),
                     key_val,
                 )
                 row = cursor.fetchone()
@@ -403,7 +471,11 @@ class BidDataReaderMixin:
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    f"SELECT {select_clause} FROM [{table}] WHERE [{key_col}] = ?",
+                    _SELECT_SQL.format(
+                        select_clause=select_clause,
+                        table=bracketed(table),
+                        key_col=bracketed(key_col),
+                    ),
                     key_val,
                 )
                 desc = cursor.description
@@ -435,14 +507,16 @@ class BidDataReaderMixin:
             with connection.cursor() as cursor:
                 if has_bid_uid:
                     cursor.execute(
-                        f"SELECT {select_clause} FROM [{table}] WHERE [BidUID] = ?",
+                        _SELECT_ALL_BY_BID_OR_PAGE_SELECT_SQL.format(
+                            select_clause=select_clause, table=bracketed(table)
+                        ),
                         bid_uid,
                     )
                 else:
                     cursor.execute(
-                        f"SELECT {select_clause} FROM [{table}] "
-                        "WHERE [BidPageUID] IN ("
-                        "SELECT [UID] FROM [BidPages] WHERE [BidUID] = ?)",
+                        _SELECT_ALL_BY_BID_OR_PAGE_SELECT_2_SQL.format(
+                            select_clause=select_clause, table=bracketed(table)
+                        ),
                         bid_uid,
                     )
                 desc = cursor.description
@@ -466,7 +540,13 @@ class BidDataReaderMixin:
         order_clause = f" ORDER BY {order_by}" if order_by else ""
         try:
             with connection.cursor() as cursor:
-                cursor.execute(f"SELECT {select_clause} FROM [{table}]{order_clause}")
+                cursor.execute(
+                    _SELECT_ALL_UNFILTERED_SQL.format(
+                        select_clause=select_clause,
+                        table=bracketed(table),
+                        order_clause=order_clause,
+                    )
+                )
                 desc = cursor.description
                 rows_out.extend(
                     serialize_row(row, desc, table=table) for row in cursor.fetchall()
@@ -493,11 +573,7 @@ class BidDataReaderMixin:
         show_col = schema.optional_column("BidLayers", "Show", "-1")
         with connection.cursor() as cursor:
             cursor.execute(
-                f"""
-                SELECT [UID], [Name], {show_col}
-                FROM [BidLayers]
-                WHERE [BidUID] = ?
-                """,
+                _PARSE_BID_LAYERS_FOR_BID_SQL.format(show_col=show_col),
                 bid_uid,
             )
             rows = cursor.fetchall()
@@ -571,8 +647,7 @@ class BidDataReaderMixin:
                 ):
                     continue
                 cursor.execute(
-                    f"SELECT DISTINCT [BidPageUID] FROM [{table}] "
-                    "WHERE [BidPageUID] IS NOT NULL"
+                    _PARSE_PAGES_WITH_DELETE_CONTENT_SQL.format(table=bracketed(table))
                 )
                 for row in cursor.fetchall():
                     page_uid = str(row[0])
@@ -611,11 +686,9 @@ class BidDataReaderMixin:
             template_filter = " OR ([IsTemplate] <> 0 AND [IsLocked] <> 0)"
         with connection.cursor() as cursor:
             cursor.execute(
-                f"""
-                SELECT {layer_select}
-                FROM [BidLayers]
-                WHERE [BidUID] = ?{template_filter}
-                """,
+                _PARSE_BID_LAYERS_FOR_SIDEBAR_SQL.format(
+                    layer_select=layer_select, template_filter=template_filter
+                ),
                 bid_uid,
             )
             rows = cursor.fetchall()
@@ -650,12 +723,9 @@ class BidDataReaderMixin:
         )
         with connection.cursor() as cursor:
             cursor.execute(
-                f"""
-                SELECT {layer_select}
-                FROM [BidLayers]
-                WHERE [IsTemplate] <> 0
-                ORDER BY {order_expr}
-                """
+                _PARSE_DEFAULT_LAYERS_SQL.format(
+                    layer_select=layer_select, order_expr=order_expr
+                )
             )
             rows = cursor.fetchall()
             require_valid_unique_bid_owned_uids((row.UID for row in rows), "BidLayers")
@@ -721,12 +791,9 @@ class BidDataReaderMixin:
         )
         with connection.cursor() as cursor:
             cursor.execute(
-                f"""
-                SELECT {page_select}
-                FROM [BidPages]
-                WHERE [BidUID] = ?
-                ORDER BY {order_clause}
-                """,
+                _PARSE_BID_PAGES_FOR_BID_SQL.format(
+                    page_select=page_select, order_clause=order_clause
+                ),
                 bid_uid,
             )
             rows = cursor.fetchall()
@@ -795,11 +862,7 @@ class BidDataReaderMixin:
             order_by += ", [UID] DESC"
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT [BidPageUID], [BidAreaUID], [BidAreaSelected] "
-                "FROM [BidPageSettings] "
-                "WHERE [BidAreaSelected] > 0 AND [BidPageUID] IN ("
-                "SELECT [UID] FROM [BidPages] WHERE [BidUID] = ?) "
-                f"ORDER BY {order_by}",
+                _PARSE_PAGE_AREA_SELECTIONS_FOR_BID_SQL.format(order_by=order_by),
                 bid_uid,
             )
             selected_pages = set()
@@ -876,11 +939,9 @@ class BidDataReaderMixin:
         )
         with connection.cursor() as cursor:
             cursor.execute(
-                f"""
-                SELECT {condition_select}
-                FROM [BidConditions]
-                WHERE [BidUID] = ?
-                """,
+                _PARSE_BID_CONDITIONS_FOR_BID_SQL.format(
+                    condition_select=condition_select
+                ),
                 bid_uid,
             )
             rows = cursor.fetchall()
@@ -1037,8 +1098,9 @@ class BidDataReaderMixin:
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    f"SELECT [UID], [Name], {parent_uid_col} "
-                    "FROM [BidConditionFolders] WHERE [BidUID] = ?",
+                    _PARSE_BID_CONDITION_FOLDERS_FOR_BID_SQL.format(
+                        parent_uid_col=parent_uid_col
+                    ),
                     bid_uid,
                 )
                 rows = cursor.fetchall()
@@ -1110,8 +1172,9 @@ class BidDataReaderMixin:
                         )
                 select_columns = [f"[{column}]" for column in sorted(takeoff_columns)]
                 cursor.execute(
-                    f"SELECT {', '.join(select_columns)} "
-                    "FROM [BidTakeoffs] WHERE [BidUID] = ?",
+                    _PARSE_BID_TAKEOFFS_FOR_BID_SQL.format(
+                        select_columns_sql=", ".join(select_columns)
+                    ),
                     bid_uid,
                 )
                 col_names = [d[0] for d in cursor.description]
@@ -1203,10 +1266,7 @@ class BidDataReaderMixin:
                         ),
                     )
                     if not takeoff.has_valid_contract():
-                        raise ValueError(
-                            f"BidTakeoffs.UID={uid or '<missing>'} does not satisfy "
-                            "the Takeoff domain contract"
-                        )
+                        raise bidtakeoffs_uid_does_not_satisfy(uid or "<missing>")
                     bid_takeoffs.append(takeoff)
                     takeoff_extras[uid] = {c: row_data[c] for c in extra_cols}
         except pyodbc.Error as exc:

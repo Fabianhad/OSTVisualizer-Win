@@ -10,6 +10,10 @@ from ost_visualizer.presentation.coordinators.navigation_state_machine import (
 )
 
 
+def _ui_state_unavailable() -> RuntimeError:
+    return RuntimeError("ui state unavailable")
+
+
 class FakeUiState:
     selected_page_uids: ClassVar[list] = ["p1"]
     active_page_uid = "p1"
@@ -369,7 +373,7 @@ class NavigationStateMachineTests(unittest.TestCase):
     def test_start_refresh_failure_leaves_state_unchanged_and_machine_usable(self):
         class BrokenUiState(FakeUiState):
             def get_selected_bid_ref(self):
-                raise RuntimeError("ui state unavailable")
+                raise _ui_state_unavailable()
 
         nav = NavigationStateMachine()
         nav.transition_to(NavState.FILE_LOADED_NO_BID)

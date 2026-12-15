@@ -1,5 +1,6 @@
 import io
 import json
+import ssl
 import unittest
 import urllib.error
 import uuid
@@ -22,6 +23,10 @@ _CLIENT_MODULE = "ost_visualizer.infrastructure.external.license_api_client"
 SYSTEM_UUID = uuid.UUID("00112233-4455-6677-8899-AABBCCDDEEFF")
 
 
+def _activation_identity_must_not_be_queried() -> AssertionError:
+    return AssertionError("activation identity must not be queried")
+
+
 class FixedActivationIdentityProvider:
     def get_identity(self):
         return LicenseActivationIdentityDto(
@@ -35,7 +40,7 @@ class FixedActivationIdentityProvider:
 
 class UnexpectedActivationIdentityProvider:
     def get_identity(self):
-        raise AssertionError("activation identity must not be queried")
+        raise _activation_identity_must_not_be_queried()
 
 
 class HwidV1LicenseContractTests(unittest.TestCase):
@@ -107,6 +112,26 @@ class _Response:
         return self._body
 
 
+class LicenseApiAddressTests(unittest.TestCase):
+    def test_a_base_url_that_is_not_https_is_refused(self):
+        for base_url in (
+            "http://example.invalid/api",
+            "file:///C:/Windows",
+            "ftp://example.invalid/api",
+        ):
+            with self.subTest(base_url=base_url), self.assertRaises(ValueError):
+                LicenseApiClient(
+                    activation_identity_provider=UnexpectedActivationIdentityProvider(),
+                    base_url=base_url,
+                )
+
+    def test_the_default_address_is_the_https_license_server(self):
+        client = LicenseApiClient(
+            activation_identity_provider=UnexpectedActivationIdentityProvider()
+        )
+        self.assertEqual(client.base_url, "https://fabianhad.com/ost3d/api")
+
+
 class LicenseApiTransportTests(unittest.TestCase):
     def setUp(self):
         self.client = LicenseApiClient(
@@ -114,9 +139,10 @@ class LicenseApiTransportTests(unittest.TestCase):
             base_url="https://example.invalid/api/",
             timeout=7,
         )
-        patcher = patch(f"{_CLIENT_MODULE}.urllib.request.urlopen")
-        self.urlopen = patcher.start()
+        patcher = patch(f"{_CLIENT_MODULE}.https_opener")
+        self.opener_factory = patcher.start()
         self.addCleanup(patcher.stop)
+        self.urlopen = self.opener_factory.return_value.open
         sleeper = patch(f"{_CLIENT_MODULE}.time.sleep")
         self.sleep = sleeper.start()
         self.addCleanup(sleeper.stop)
@@ -134,7 +160,8 @@ class LicenseApiTransportTests(unittest.TestCase):
             {"license_key": "LIC-TEST", "hwid": "v1:" + "A" * 64},
         )
         self.assertEqual(self.urlopen.call_args.kwargs["timeout"], 7)
-        self.assertIsNotNone(self.urlopen.call_args.kwargs["context"])
+        self.opener_factory.assert_called_with(self.client._ssl_context)
+        self.assertEqual(self.client._ssl_context.verify_mode, ssl.CERT_REQUIRED)
 
     def test_non_object_or_malformed_responses_are_failures(self):
         for body in (b"[1]", b"not json", b"\xff"):

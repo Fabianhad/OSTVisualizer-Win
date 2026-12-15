@@ -34,6 +34,10 @@ _root_logger = logging.getLogger()
 _SOCKET_PAYLOAD_TYPE = "open_project_files"
 
 
+def _unsupported_single_instance_payload_type() -> ValueError:
+    return ValueError("Unsupported single-instance payload type")
+
+
 class _CrashReport:
     stream = None
     app_version = "unknown"
@@ -178,7 +182,7 @@ def _project_file_args_to_payload(args: ProjectFileArgs) -> bytes:
 def _project_file_args_from_payload(data: bytes) -> ProjectFileArgs:
     payload = json.loads(bytes(data).decode("utf-8"))
     if payload.get("type") != _SOCKET_PAYLOAD_TYPE:
-        raise ValueError("Unsupported single-instance payload type")
+        raise _unsupported_single_instance_payload_type()
     files = [
         ParsedProjectFileArg(
             path=str(item["path"]),

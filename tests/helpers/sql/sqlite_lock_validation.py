@@ -36,8 +36,51 @@ _FORMAT = "%Y-%m-%d %H:%M:%S.%f"
 _CTE = re.compile(r"WITH Violations AS \(.*?\) SELECT TOP \(1\)[^;]*$", re.DOTALL)
 
 
+_RUN_PREAMBLE_SQL = "{fragment}FROM (SELECT {source} FROM json_each(?))"
+
+
 class LockSqlTranslationError(AssertionError):
     pass
+
+
+def _unsupported_dateadd_unit(unit) -> LockSqlTranslationError:
+    return LockSqlTranslationError(f"unsupported DATEADD unit {unit!r}")
+
+
+def _jobstatuses_locked_is_a_nullable_bit() -> ValueError:
+    return ValueError("JobStatuses.Locked is a nullable bit")
+
+
+def _no_violations_cte_in_the_statement() -> LockSqlTranslationError:
+    return LockSqlTranslationError("no Violations CTE in the statement")
+
+
+def _preamble_consumed_fewer_parameters_than_bound() -> LockSqlTranslationError:
+    return LockSqlTranslationError("preamble consumed fewer parameters than bound")
+
+
+def _untranslated_prepare_statement() -> LockSqlTranslationError:
+    return LockSqlTranslationError("untranslated prepare statement")
+
+
+def _untranslated(leftover) -> LockSqlTranslationError:
+    return LockSqlTranslationError(f"untranslated {leftover!r}")
+
+
+def _unrecognised_preamble(statement) -> LockSqlTranslationError:
+    return LockSqlTranslationError(f"unrecognised preamble: {statement}")
+
+
+def _untranslated_preamble(body) -> LockSqlTranslationError:
+    return LockSqlTranslationError(f"untranslated preamble: {body}")
+
+
+def _preamble_has_more_parameters_than_bound() -> LockSqlTranslationError:
+    return LockSqlTranslationError("preamble has more parameters than bound")
+
+
+def _openjson_with_without_columns() -> LockSqlTranslationError:
+    return LockSqlTranslationError("OPENJSON WITH without columns")
 
 
 def _stamp(value: datetime) -> str:
@@ -46,7 +89,7 @@ def _stamp(value: datetime) -> str:
 
 def _dateadd(unit, amount, stamp):
     if str(unit).lower() != "second":
-        raise LockSqlTranslationError(f"unsupported DATEADD unit {unit!r}")
+        raise _unsupported_dateadd_unit(unit)
     if stamp is None:
         return None
     moment = datetime.strptime(stamp, _FORMAT)
@@ -172,7 +215,7 @@ class LockDatabase:
 
     def set_status(self, uid: int, locked: int | None) -> LockDatabase:
         if locked not in (None, 0, 1):
-            raise ValueError("JobStatuses.Locked is a nullable bit")
+            raise _jobstatuses_locked_is_a_nullable_bit()
         self.statuses.append((uid, locked))
         return self
 
@@ -251,7 +294,7 @@ class LockDatabase:
         writer really sent."""
         match = _CTE.search(sql)
         if match is None:
-            raise LockSqlTranslationError("no Violations CTE in the statement")
+            raise _no_violations_cte_in_the_statement()
         preamble = sql[: match.start()]
         preamble_markers = _count(preamble)
         cte = match.group(0)
@@ -260,7 +303,7 @@ class LockDatabase:
         translated = self._common(cte)
         for leftover in ("CONVERT(", "@", "TOP ", "UPDLOCK"):
             if leftover in translated:
-                raise LockSqlTranslationError(f"untranslated {leftover!r}")
+                raise _untranslated(leftover)
         cte_params = tuple(
             params[preamble_markers : preamble_markers + _count(match.group(0))]
         )
@@ -293,22 +336,19 @@ class LockDatabase:
                 continue
             insert = self._INSERT.match(statement)
             if insert is None:
-                raise LockSqlTranslationError(
-                    f"unrecognised preamble: {statement[:60]}"
-                )
+                raise _unrecognised_preamble(statement[:60])
             body = insert.group(2)
             with_clause = self._OPENJSON_WITH.search(body)
             if with_clause is not None:
                 fields = self._SPEC.findall(with_clause.group("spec"))
                 if not fields:
-                    raise LockSqlTranslationError("OPENJSON WITH without columns")
+                    raise _openjson_with_without_columns()
                 source = ", ".join(
                     f"json_extract(value, '{path}') AS [{name}]"
                     for name, path in fields
                 )
-                body = (
-                    body[: with_clause.start()]
-                    + f"FROM (SELECT {source} FROM json_each(?))"
+                body = _RUN_PREAMBLE_SQL.format(
+                    fragment=body[: with_clause.start()], source=source
                 )
             else:
                 body = body.replace("OPENJSON(?)", "json_each(?)")
@@ -317,16 +357,14 @@ class LockDatabase:
                 "HEXBLOB([ExpectedTokenHex])",
             )
             if "OPENJSON" in body or "CONVERT(" in body:
-                raise LockSqlTranslationError(f"untranslated preamble: {body[:60]}")
+                raise _untranslated_preamble(body[:60])
             if not remaining:
-                raise LockSqlTranslationError("preamble has more parameters than bound")
+                raise _preamble_has_more_parameters_than_bound()
             database.execute(
                 f"INSERT INTO {insert.group(1)} {body}", (remaining.pop(0),)
             )
         if remaining:
-            raise LockSqlTranslationError(
-                "preamble consumed fewer parameters than bound"
-            )
+            raise _preamble_consumed_fewer_parameters_than_bound()
 
     def operation_context(self, sql: str, params: tuple, lock_result: int) -> tuple:
         """The row of the prepare batch: (lock result, marker columns..., 1/0 session
@@ -340,7 +378,7 @@ class LockDatabase:
         )
         translated = self._common(select)
         if "@" in translated or "VALUES" in translated:
-            raise LockSqlTranslationError("untranslated prepare statement")
+            raise _untranslated_prepare_statement()
         database = self._connect()
         try:
             return database.execute(translated, tuple(params[skipped:])).fetchone()

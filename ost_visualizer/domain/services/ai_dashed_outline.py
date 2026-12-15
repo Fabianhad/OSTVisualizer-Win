@@ -45,9 +45,13 @@ class DashedAnalysisTimeout(Exception):
     """The dashed outline analysis passed its deadline."""
 
 
+def _dashed_outline_analysis_ran_out() -> DashedAnalysisTimeout:
+    return DashedAnalysisTimeout("The dashed outline analysis ran out of time")
+
+
 def _check(deadline: float | None) -> None:
     if deadline is not None and time.monotonic() >= deadline:
-        raise DashedAnalysisTimeout("The dashed outline analysis ran out of time")
+        raise _dashed_outline_analysis_ran_out()
 
 
 def dash_pattern_gap(dash: Sequence[float]) -> float:

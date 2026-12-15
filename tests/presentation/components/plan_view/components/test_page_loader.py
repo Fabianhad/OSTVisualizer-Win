@@ -18,6 +18,9 @@ from PySide6.QtWidgets import (
 from shiboken6 import delete
 
 from ost_visualizer.application.dtos.render_result_dto import RenderResult
+from ost_visualizer.application.interfaces.i_page_rendering_service import (
+    IPageRenderingService,
+)
 from ost_visualizer.application.render_quality import INTERACTIVE_PDF_RENDER_SCALE
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
@@ -44,6 +47,7 @@ from ost_visualizer.presentation.utils.image_show_mode import (
 from ost_visualizer.presentation.visualization.pdf.render_priority import (
     RenderPriority,
 )
+from tests.helpers.call_recorder import bound_call_options
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
@@ -60,6 +64,12 @@ from tests.presentation.components.plan_view.visible_frame_support import (
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )
+
+_FIXTURE_CREDENTIAL = "token"
+_FIXTURE_LOAD_1 = "load-1"
+_FIXTURE_LOAD_2 = "load-2"
+_FIXTURE_LOAD_CREDENTIAL = "load-token"
+_FIXTURE_NEW_CREDENTIAL = "new-token"
 
 _VISIBLE_FRAME_MIN_SCALE = 0.54
 
@@ -277,7 +287,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view._visible_frame_kind = "base"
         view._visible_frame_scale = 0.0
         view._current_page = SimpleNamespace(layer_visible=True)
-        view._current_load_token = "load-1"
+        view._current_load_token = _FIXTURE_LOAD_1
         view._current_render_identity = {"page": "page-1"}
         view._page_render_generation_id = 7
         view._overlay_move_normal_visuals_hidden = False
@@ -395,11 +405,11 @@ class PageLoaderPreferenceTests(unittest.TestCase):
             if view._visible_frame_request_id is not None:
                 request_id, frame_options = view._rendering_service.frame_calls[-1]
                 self.assertLessEqual(
-                    frame_options["frame_x_pts"] + frame_options["frame_w_pts"],
+                    frame_options["frame"].x_pts + frame_options["frame"].w_pts,
                     240.0,
                 )
                 self.assertLessEqual(
-                    frame_options["frame_y_pts"] + frame_options["frame_h_pts"],
+                    frame_options["frame"].y_pts + frame_options["frame"].h_pts,
                     160.0,
                 )
                 frame_options["callback"](
@@ -488,7 +498,14 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         )
         self.assertEqual(
             view._visible_frame_item.sceneBoundingRect(),
-            view._visible_frame_local_rect(current_options, current_image),
+            view._visible_frame_local_rect(
+                {
+                    "scale": current_options["scale"],
+                    "frame_x_pts": current_options["frame"].x_pts,
+                    "frame_y_pts": current_options["frame"].y_pts,
+                },
+                current_image,
+            ),
         )
         self.assertTrue(
             view._background_item.sceneBoundingRect().contains(
@@ -660,7 +677,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self,
     ):
         def invalidate_load_token(view):
-            view._current_load_token = "load-2"
+            view._current_load_token = _FIXTURE_LOAD_2
 
         def advance_generation(view):
             view._page_render_generation_id += 1
@@ -760,37 +777,10 @@ class PageLoaderPreferenceTests(unittest.TestCase):
             def __init__(self):
                 self.frame_calls = []
 
-            def render_frame_async(
-                self,
-                file_path,
-                page_index,
-                scale,
-                rotation,
-                frame_x_pts,
-                frame_y_pts,
-                frame_w_pts,
-                frame_h_pts,
-                callback,
-                priority=1,
-                invert=False,
-                bitonal=False,
-                tint_rgb=None,
-            ):
-                render_options = {
-                    "file_path": file_path,
-                    "page_index": page_index,
-                    "scale": scale,
-                    "rotation": rotation,
-                    "frame_x_pts": frame_x_pts,
-                    "frame_y_pts": frame_y_pts,
-                    "frame_w_pts": frame_w_pts,
-                    "frame_h_pts": frame_h_pts,
-                    "callback": callback,
-                    "priority": priority,
-                    "invert": invert,
-                    "bitonal": bitonal,
-                    "tint_rgb": tint_rgb,
-                }
+            def render_frame_async(self, *args, **call_options):
+                render_options = bound_call_options(
+                    IPageRenderingService.render_frame_async, *args, **call_options
+                )
                 self.frame_calls.append(render_options)
                 return "frame-request"
 
@@ -833,7 +823,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view._current_rotation = 0
         view._current_flip_x = False
         view._current_flip_y = False
-        view._current_load_token = "load-1"
+        view._current_load_token = _FIXTURE_LOAD_1
         view._current_render_identity = {"page": "page-1"}
         view._current_bid_ref = None
         view._overlay_move_normal_visuals_hidden = False
@@ -855,10 +845,10 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self.assertEqual(call["file_path"], "overlay.pdf")
         self.assertEqual(call["page_index"], 0)
         self.assertEqual(call["scale"], 8.0)
-        self.assertEqual(call["frame_x_pts"], 0.0)
-        self.assertEqual(call["frame_y_pts"], 0.0)
-        self.assertEqual(call["frame_w_pts"], 31.25)
-        self.assertEqual(call["frame_h_pts"], 31.25)
+        self.assertEqual(call["frame"].x_pts, 0.0)
+        self.assertEqual(call["frame"].y_pts, 0.0)
+        self.assertEqual(call["frame"].w_pts, 31.25)
+        self.assertEqual(call["frame"].h_pts, 31.25)
         self.assertEqual(call["priority"], RenderPriority.VISIBLE_FRAME)
         self.assertIsNone(call["tint_rgb"])
         self.assertEqual(view._visible_frame_request_id, "frame-request")
@@ -872,31 +862,12 @@ class PageLoaderPreferenceTests(unittest.TestCase):
             def __init__(self):
                 self.composite_frame_calls = []
 
-            def render_composite_frame_async(
-                self,
-                page,
-                bid_ref,
-                scale,
-                rotation,
-                frame_x_pts,
-                frame_y_pts,
-                frame_w_pts,
-                frame_h_pts,
-                callback,
-                priority=1,
-            ):
-                render_options = {
-                    "page": page,
-                    "bid_ref": bid_ref,
-                    "scale": scale,
-                    "rotation": rotation,
-                    "frame_x_pts": frame_x_pts,
-                    "frame_y_pts": frame_y_pts,
-                    "frame_w_pts": frame_w_pts,
-                    "frame_h_pts": frame_h_pts,
-                    "callback": callback,
-                    "priority": priority,
-                }
+            def render_composite_frame_async(self, *args, **call_options):
+                render_options = bound_call_options(
+                    IPageRenderingService.render_composite_frame_async,
+                    *args,
+                    **call_options,
+                )
                 self.composite_frame_calls.append(render_options)
                 return "composite-frame-request"
 
@@ -937,7 +908,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view._current_rotation = 0
         view._current_flip_x = False
         view._current_flip_y = False
-        view._current_load_token = "load-1"
+        view._current_load_token = _FIXTURE_LOAD_1
         view._current_render_identity = {"page": "page-1"}
         view._current_bid_ref = None
         view._overlay_move_normal_visuals_hidden = False
@@ -954,10 +925,10 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self.assertIs(call["page"], view._current_page)
         self.assertEqual(call["scale"], 8.0)
         self.assertEqual(call["rotation"], 0)
-        self.assertEqual(call["frame_x_pts"], 0.0)
-        self.assertEqual(call["frame_y_pts"], 0.0)
-        self.assertEqual(call["frame_w_pts"], 31.25)
-        self.assertEqual(call["frame_h_pts"], 31.25)
+        self.assertEqual(call["frame"].x_pts, 0.0)
+        self.assertEqual(call["frame"].y_pts, 0.0)
+        self.assertEqual(call["frame"].w_pts, 31.25)
+        self.assertEqual(call["frame"].h_pts, 31.25)
         self.assertEqual(call["priority"], RenderPriority.VISIBLE_FRAME)
         self.assertEqual(view._visible_frame_request_id, "composite-frame-request")
 
@@ -1079,7 +1050,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
         view._current_render_identity = None
         view._current_render_requests = ["req-1"]
-        view._current_load_token = "token"
+        view._current_load_token = _FIXTURE_CREDENTIAL
         view._current_render_identity = {}
         view._pending_page_data = {
             "load_token": "token",
@@ -1129,7 +1100,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view._current_render_identity = None
         pending = {"load_token": "token", "render_identity": {}}
         view._current_render_requests = ["req-1"]
-        view._current_load_token = "token"
+        view._current_load_token = _FIXTURE_CREDENTIAL
         view._current_render_identity = {}
         view._pending_page_data = pending
         view._mark_load_geometry_ready = lambda: self.fail("geometry marked ready")
@@ -1152,7 +1123,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view._current_render_identity = None
         pending = {"load_token": "old-token", "render_identity": {}}
         view._current_render_requests = ["req-1"]
-        view._current_load_token = "new-token"
+        view._current_load_token = _FIXTURE_NEW_CREDENTIAL
         view._current_render_identity = {}
         view._pending_page_data = pending
         view._mark_load_geometry_ready = lambda: self.fail("geometry marked ready")
@@ -1174,7 +1145,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view._current_render_identity = None
         pending = {"load_token": "token", "render_identity": {"page": "p1"}}
         view._current_render_requests = ["req-1"]
-        view._current_load_token = "token"
+        view._current_load_token = _FIXTURE_CREDENTIAL
         view._current_render_identity = {"page": "p1"}
         view._pending_page_data = pending
         image = QtGui.QImage(4, 4, QtGui.QImage.Format.Format_ARGB32)
@@ -1237,7 +1208,7 @@ class PlanViewInteractionTests(unittest.TestCase):
             height_pts=792.0,
         )
         self._install_page_canvas(view, page)
-        view._current_load_token = "load-token"
+        view._current_load_token = _FIXTURE_LOAD_CREDENTIAL
         view._current_render_identity = {}
         return view
 
@@ -1335,7 +1306,7 @@ class PlanViewInteractionTests(unittest.TestCase):
         view._current_bid_page_uid = "p1"
         view._current_rotation = page.rotation
         view._current_bid_ref = None
-        view._current_load_token = "load-1"
+        view._current_load_token = _FIXTURE_LOAD_1
         view._current_render_identity = view._build_render_identity(page, None)
         view._scene_scale = 2.0
         view._base_raster_request_id = None

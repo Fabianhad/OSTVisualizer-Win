@@ -3,12 +3,12 @@ import gc
 import json
 import shutil
 import tempfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 
 import pyodbc
 
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.database_creator import (
     DatabaseCreator,
@@ -17,6 +17,9 @@ from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
 from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
+from ost_visualizer.infrastructure.mdb.xml_documents import (
+    parse_xml_file,
+)
 from tests.paths import FIXTURES_ROOT
 
 _FOREIGN_KEY_TYPE = 2
@@ -47,6 +50,51 @@ _KEY_TABLES = (
     "BidNamedViews",
     "BidHotLinks",
 )
+
+
+_EXTRACT_MDB_METADATA_SELECT_SQL = "SELECT COUNT(*) AS [Count] FROM {table_name}"
+_EXTRACT_MDB_METADATA_SELECT_2_SQL = "SELECT MAX([UID]) AS [MaxUID] FROM {table_name}"
+_NEXT_TABLE_UID_SQL = "SELECT MAX([UID]) FROM {table_name}"
+
+
+def _export_did_not_preserve_bids_estimatoruid() -> AssertionError:
+    return AssertionError("export did not preserve Bids.EstimatorUID")
+
+
+def _export_did_not_preserve_employees_uid() -> AssertionError:
+    return AssertionError("export did not preserve Employees.UID")
+
+
+def _export_did_not_preserve_payclasses_name() -> AssertionError:
+    return AssertionError("export did not preserve PayClasses.Name")
+
+
+def _failed_to_create_import_target_mdb() -> AssertionError:
+    return AssertionError("failed to create import target MDB")
+
+
+def _imported_employee_row_was_not_found() -> AssertionError:
+    return AssertionError("imported employee row was not found")
+
+
+def _imported_estimator_does_not_point() -> AssertionError:
+    return AssertionError("imported estimator does not point to employee")
+
+
+def _failed_to_create_app_compatibility_mdb() -> AssertionError:
+    return AssertionError("failed to create app compatibility MDB")
+
+
+def _mdb_is_not_available(label, source_path) -> AssertionError:
+    return AssertionError(f"{label} MDB is not available at {source_path}")
+
+
+def _ost_import_failed() -> AssertionError:
+    return AssertionError("OST import failed")
+
+
+def _imported_bid_row_was_not_found() -> AssertionError:
+    return AssertionError("imported bid row was not found")
 
 
 class _FakeResult:
@@ -183,12 +231,18 @@ def _extract_mdb_metadata(path: Path) -> dict:
                         }
                     )
                 row_count = _fetch_dicts(
-                    cursor, f"SELECT COUNT(*) AS [Count] FROM [{table_name}]"
+                    cursor,
+                    _EXTRACT_MDB_METADATA_SELECT_SQL.format(
+                        table_name=bracketed(table_name)
+                    ),
                 )[0]["Count"]
                 max_uid = None
                 if any(column["name"] == "UID" for column in columns):
                     max_uid = _fetch_dicts(
-                        cursor, f"SELECT MAX([UID]) AS [MaxUID] FROM [{table_name}]"
+                        cursor,
+                        _EXTRACT_MDB_METADATA_SELECT_2_SQL.format(
+                            table_name=bracketed(table_name)
+                        ),
                     )[0]["MaxUID"]
                 metadata["key_tables"][table_name] = {
                     "columns": columns,
@@ -346,7 +400,7 @@ def _dao_created_schema_snapshot(path: Path) -> dict:
 
 
 def _next_table_uid(cursor, table_name: str) -> int:
-    cursor.execute(f"SELECT MAX([UID]) FROM [{table_name}]")
+    cursor.execute(_NEXT_TABLE_UID_SQL.format(table_name=bracketed(table_name)))
     row = cursor.fetchone()
     return int(row[0]) + 1000 if row and row[0] is not None else 1000
 
@@ -419,77 +473,102 @@ def _seed_minimal_bid(cursor) -> dict[str, int]:
     }
 
 
+def _prepare_round_trip_source(
+    label: str, source_path_text: str | None, temp_path: Path
+) -> Path:
+    if source_path_text is None:
+        db_path = temp_path / "app_created.mdb"
+        if not DatabaseCreator().create_database(db_path, "Compat"):
+            raise _failed_to_create_app_compatibility_mdb()
+    else:
+        source_path = Path(source_path_text)
+        if not source_path.exists():
+            raise _mdb_is_not_available(label, source_path)
+        db_path = temp_path / f"{label}.mdb"
+        shutil.copy2(source_path, db_path)
+    return db_path
+
+
+def _seed_round_trip_database(db_path: Path) -> dict:
+    connection = _connect_mdb(db_path)
+    cursor = connection.cursor()
+    try:
+        ids = _seed_minimal_bid(cursor)
+        connection.commit()
+    finally:
+        cursor.close()
+        connection.close()
+    return ids
+
+
+def _export_round_trip(label: str, db_path: Path, ids: dict, temp_path: Path) -> Path:
+    reader = MdbReader()
+    try:
+        raw_data = reader.get_raw_bid_data(str(db_path), str(ids["bid_uid"]))
+    finally:
+        reader.close_connection(str(db_path))
+    ost_path = temp_path / f"{label}.ost"
+    export_result = OstExporter(SimpleNamespace()).export(raw_data, str(ost_path))
+    if not export_result.success:
+        raise AssertionError(export_result.error_message)
+    root = parse_xml_file(ost_path).getroot()
+    if root.find("./Bid").get("EstimatorUID") != str(ids["employee_uid"]):
+        raise _export_did_not_preserve_bids_estimatoruid()
+    if root.find("./Employees/Employee").get("UID") != str(ids["employee_uid"]):
+        raise _export_did_not_preserve_employees_uid()
+    if root.find("./PayClasses/PayClass").get("Name") != "Compat Pay":
+        raise _export_did_not_preserve_payclasses_name()
+    return ost_path
+
+
+def _import_round_trip(label: str, ost_path: Path, temp_path: Path) -> Path:
+    imported_path = temp_path / f"{label}_imported.mdb"
+    if not DatabaseCreator().create_database(imported_path, "Imported"):
+        raise _failed_to_create_import_target_mdb()
+    writer = MdbWriter()
+    try:
+        if not OstImporter(writer).import_ost(str(ost_path), str(imported_path)):
+            raise _ost_import_failed()
+    finally:
+        writer._conn_manager.close()
+    return imported_path
+
+
+def _assert_imported_estimator(imported_path: Path) -> None:
+    connection = _connect_mdb(imported_path)
+    cursor = connection.cursor()
+    try:
+        rows = _fetch_dicts(
+            cursor,
+            "SELECT [EstimatorUID] FROM [Bids] WHERE [JobName]='Compatibility Bid'",
+        )
+        if len(rows) != 1:
+            raise _imported_bid_row_was_not_found()
+        estimator_uid = rows[0]["EstimatorUID"]
+        employee_rows = _fetch_dicts(
+            cursor,
+            "SELECT [UID], [PayClassUID] FROM [Employees] WHERE [EmployeeNo]='C5000'",
+        )
+    finally:
+        connection.rollback()
+        cursor.close()
+        connection.close()
+    if len(employee_rows) != 1:
+        raise _imported_employee_row_was_not_found()
+    if estimator_uid != employee_rows[0]["UID"]:
+        raise _imported_estimator_does_not_point()
+
+
 def _run_employee_estimator_round_trip_for_label(
     label: str, source_path_text: str | None
 ) -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
         temp_path = Path(temp_dir)
-        if source_path_text is None:
-            db_path = temp_path / "app_created.mdb"
-            if not DatabaseCreator().create_database(db_path, "Compat"):
-                raise AssertionError("failed to create app compatibility MDB")
-        else:
-            source_path = Path(source_path_text)
-            if not source_path.exists():
-                raise AssertionError(f"{label} MDB is not available at {source_path}")
-            db_path = temp_path / f"{label}.mdb"
-            shutil.copy2(source_path, db_path)
-        connection = _connect_mdb(db_path)
-        cursor = connection.cursor()
-        try:
-            ids = _seed_minimal_bid(cursor)
-            connection.commit()
-        finally:
-            cursor.close()
-            connection.close()
-        reader = MdbReader()
-        try:
-            raw_data = reader.get_raw_bid_data(str(db_path), str(ids["bid_uid"]))
-        finally:
-            reader.close_connection(str(db_path))
-        ost_path = temp_path / f"{label}.ost"
-        export_result = OstExporter(SimpleNamespace()).export(raw_data, str(ost_path))
-        if not export_result.success:
-            raise AssertionError(export_result.error_message)
-        root = ET.parse(ost_path).getroot()
-        if root.find("./Bid").get("EstimatorUID") != str(ids["employee_uid"]):
-            raise AssertionError("export did not preserve Bids.EstimatorUID")
-        if root.find("./Employees/Employee").get("UID") != str(ids["employee_uid"]):
-            raise AssertionError("export did not preserve Employees.UID")
-        if root.find("./PayClasses/PayClass").get("Name") != "Compat Pay":
-            raise AssertionError("export did not preserve PayClasses.Name")
-        imported_path = temp_path / f"{label}_imported.mdb"
-        if not DatabaseCreator().create_database(imported_path, "Imported"):
-            raise AssertionError("failed to create import target MDB")
-        writer = MdbWriter()
-        try:
-            if not OstImporter(writer).import_ost(str(ost_path), str(imported_path)):
-                raise AssertionError("OST import failed")
-        finally:
-            writer._conn_manager.close()
-        connection = _connect_mdb(imported_path)
-        cursor = connection.cursor()
-        try:
-            rows = _fetch_dicts(
-                cursor,
-                "SELECT [EstimatorUID] FROM [Bids] WHERE [JobName]='Compatibility Bid'",
-            )
-            if len(rows) != 1:
-                raise AssertionError("imported bid row was not found")
-            estimator_uid = rows[0]["EstimatorUID"]
-            employee_rows = _fetch_dicts(
-                cursor,
-                "SELECT [UID], [PayClassUID] FROM [Employees] "
-                "WHERE [EmployeeNo]='C5000'",
-            )
-        finally:
-            connection.rollback()
-            cursor.close()
-            connection.close()
-        if len(employee_rows) != 1:
-            raise AssertionError("imported employee row was not found")
-        if estimator_uid != employee_rows[0]["UID"]:
-            raise AssertionError("imported estimator does not point to employee")
+        db_path = _prepare_round_trip_source(label, source_path_text, temp_path)
+        ids = _seed_round_trip_database(db_path)
+        ost_path = _export_round_trip(label, db_path, ids, temp_path)
+        imported_path = _import_round_trip(label, ost_path, temp_path)
+        _assert_imported_estimator(imported_path)
 
 
 __all__ = [

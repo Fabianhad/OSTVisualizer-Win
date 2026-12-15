@@ -17,10 +17,10 @@ from ....shared.texts import (
     OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
-    OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT,
     OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT_2,
 )
 from ...database.page_area_selection import canonicalize_page_area_settings
+from ...errors import sql_import_writer_returned_no_result
 from ..raw_bid_integrity import (
     RawBidIntegrityIssue,
     clear_missing_annotation_takeoff_references,
@@ -37,6 +37,7 @@ from ..schema_contract import (
     PAGE_SECTIONS,
     singular as _singular,
 )
+from ..xml_documents import parse_xml_file
 
 logger = logging.getLogger(__name__)
 _GLOBAL_ZERO_UID_FIELDS: set[str] = {
@@ -92,6 +93,38 @@ def _database_row(attributes) -> dict[str, str]:
         OST_XML_TO_DATABASE_COLUMN.get(column, column): value
         for column, value in attributes.items()
     }
+
+
+def _section_rows(container, section: str) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    if container is not None:
+        rows.extend(
+            _database_row(child.attrib)
+            for child in container
+            if _matches_section_child(section, child.tag)
+        )
+    return rows
+
+
+def _collect_bid_pages(
+    pages_container, page_tables: dict[str, list]
+) -> list[dict[str, str]]:
+    bid_pages: list[dict[str, str]] = []
+    if pages_container is None:
+        return bid_pages
+    for page_elem in pages_container:
+        if page_elem.tag != "BidPage":
+            continue
+        bid_pages.append(_database_row(page_elem.attrib))
+        for section in PAGE_SECTIONS:
+            container = page_elem.find(section)
+            if container is not None:
+                for child in container:
+                    if _matches_section_child(section, child.tag):
+                        page_tables.setdefault(section, []).append(
+                            _database_row(child.attrib)
+                        )
+    return bid_pages
 
 
 class OstImportRefusedError(ValueError):
@@ -152,7 +185,7 @@ class OstImporter:
             target_project_uid,
         )
         if not isinstance(value, dict):
-            raise RuntimeError(OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT)
+            raise sql_import_writer_returned_no_result()
         bid_map = value.get("bid_uids")
         if not isinstance(bid_map, dict) or len(bid_map) != 1:
             raise RuntimeError(OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT_2)
@@ -354,6 +387,26 @@ class OstImporter:
             return value
         if value == "0":
             return "NULL" if field.endswith("UID") else value
+        return self._remap_nonzero_uid_value(
+            field,
+            value,
+            uid_map,
+            cdn_uid_map,
+            job_status_uid_map,
+            employee_uid_map,
+            pay_class_uid_map,
+        )
+
+    @staticmethod
+    def _remap_nonzero_uid_value(
+        field: str,
+        value: str,
+        uid_map: dict[str, str],
+        cdn_uid_map: dict[str, str],
+        job_status_uid_map: dict[str, str],
+        employee_uid_map: dict[str, str],
+        pay_class_uid_map: dict[str, str],
+    ) -> str:
         if field == "CdnTypeUID":
             return cdn_uid_map.get(value, value)
         if field == "JobStatusUID":
@@ -468,7 +521,7 @@ class OstImporter:
 
     def _parse_ost_xml(self, ost_path: str) -> RawBidData:
         try:
-            tree = ET.parse(ost_path)
+            tree = parse_xml_file(ost_path)
         except ET.ParseError as exc:
             _log_invalid_ost_xml(ost_path, exc)
             raise OstDamagedError(OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED) from exc
@@ -482,47 +535,14 @@ class OstImporter:
         page_tables: dict[str, list] = {}
         global_tables: dict[str, list] = {}
         for section in BID_SECTIONS:
-            rows: list[dict[str, str]] = []
-            container = bid_elem.find(section)
-            if container is not None:
-                rows.extend(
-                    _database_row(child.attrib)
-                    for child in container
-                    if _matches_section_child(section, child.tag)
-                )
-            bid_tables[section] = rows
-        pages_container = bid_elem.find("BidPages")
-        bid_pages: list[dict[str, str]] = []
-        if pages_container is not None:
-            for page_elem in pages_container:
-                if page_elem.tag != "BidPage":
-                    continue
-                bid_pages.append(_database_row(page_elem.attrib))
-                for section in PAGE_SECTIONS:
-                    container = page_elem.find(section)
-                    if container is not None:
-                        for child in container:
-                            if _matches_section_child(section, child.tag):
-                                page_tables.setdefault(section, []).append(
-                                    _database_row(child.attrib)
-                                )
-        bid_tables["BidPages"] = bid_pages
+            bid_tables[section] = _section_rows(bid_elem.find(section), section)
+        bid_tables["BidPages"] = _collect_bid_pages(
+            bid_elem.find("BidPages"), page_tables
+        )
         for section in BID_TAIL_SECTIONS:
-            rows = []
-            container = bid_elem.find(section)
-            if container is not None:
-                for child in container:
-                    if _matches_section_child(section, child.tag):
-                        rows.append(_database_row(child.attrib))
-            bid_tables[section] = rows
+            bid_tables[section] = _section_rows(bid_elem.find(section), section)
         for section in GLOBAL_SECTIONS:
-            rows = []
-            container = root.find(section)
-            if container is not None:
-                for child in container:
-                    if _matches_section_child(section, child.tag):
-                        rows.append(_database_row(child.attrib))
-            global_tables[section] = rows
+            global_tables[section] = _section_rows(root.find(section), section)
         return RawBidData(
             bid_row=bid_row,
             bid_tables=bid_tables,

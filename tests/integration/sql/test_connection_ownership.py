@@ -14,6 +14,14 @@ from tests.helpers.sql.cleanup_support import (
 )
 
 
+def _connection_close_failed() -> pyodbc.Error:
+    return pyodbc.Error("connection close failed")
+
+
+def _cursor_close_failed() -> RuntimeError:
+    return RuntimeError("cursor close failed")
+
+
 class ConnectionOwnershipSqlCleanupTests(unittest.TestCase):
     def test_sql_cursor_has_one_owner_and_is_closed_once(self):
         raw_connection = _cleanup_support__RawConnection()
@@ -75,7 +83,7 @@ class ConnectionOwnershipSqlCleanupTests(unittest.TestCase):
 
         def failing_close():
             calls.append("close")
-            raise pyodbc.Error("connection close failed")
+            raise _connection_close_failed()
 
         raw_connection.close = failing_close
         lease = SqlConnectionLease(raw_connection, 30)
@@ -89,7 +97,7 @@ class ConnectionOwnershipSqlCleanupTests(unittest.TestCase):
 
         def failing_close():
             calls.append("close")
-            raise RuntimeError("cursor close failed")
+            raise _cursor_close_failed()
 
         raw_connection.raw_cursor.close = failing_close
         lease = SqlConnectionLease(raw_connection, 30)

@@ -8,8 +8,12 @@ from ost_visualizer.domain.entities.employee import Employee, PayClass
 from ost_visualizer.presentation.dialogs.employee_detail_dialog import (
     EmployeeDetailDialog,
 )
-from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
+from ost_visualizer.presentation.dialogs.employees_dialog import (
+    EmployeesDialog,
+    EmployeesDialogSources,
+)
 from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
+    PayrollClassDialogSources,
     PayrollClassListDialog,
 )
 from ost_visualizer.presentation.dtos.employee_edit_dtos import EmployeeRecord
@@ -40,7 +44,7 @@ class MasterDataPendingProjectionTests(unittest.TestCase):
                             _master_data_support_FakeIconProvider(),
                             make_workspace_state_model(),
                             employees=[Employee("1", first_name="Old")],
-                            save_async_fn=queue,
+                            sources=EmployeesDialogSources(save_async_fn=queue),
                         )
                         dialog._employees[0].first_name = "Draft"
                     else:
@@ -48,7 +52,7 @@ class MasterDataPendingProjectionTests(unittest.TestCase):
                             _master_data_support_FakeIconProvider(),
                             make_workspace_state_model(),
                             pay_classes=[PayClass("1", "Old")],
-                            save_async_fn=queue,
+                            sources=PayrollClassDialogSources(save_async_fn=queue),
                         )
                         dialog.tree.topLevelItem(0).setText(0, "Draft")
                     dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
@@ -171,14 +175,14 @@ class MasterDataPendingProjectionTests(unittest.TestCase):
                             _master_data_support_FakeIconProvider(),
                             make_workspace_state_model(),
                             employees=[Employee("1")],
-                            save_async_fn=queue,
+                            sources=EmployeesDialogSources(save_async_fn=queue),
                         )
                     else:
                         dialog = PayrollClassListDialog(
                             _master_data_support_FakeIconProvider(),
                             make_workspace_state_model(),
                             pay_classes=[PayClass("1", "Old")],
-                            save_async_fn=queue,
+                            sources=PayrollClassDialogSources(save_async_fn=queue),
                         )
                     accepted = Mock()
                     dialog.accepted.connect(accepted)

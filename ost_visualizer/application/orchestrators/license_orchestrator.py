@@ -18,6 +18,7 @@ from ...shared.texts import (
 )
 from ..dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
 from ..dtos.license_view_model_dto import LicenseViewModelDto
+from ..errors import license_orchestrator_cleanup_failed
 from ..interfaces.i_license_validation_scheduler import ILicenseValidationScheduler
 from ..interfaces.i_thread_callback_bridge import IThreadCallbackBridge
 from ..use_cases.license.activate_license_use_case import ActivateLicenseUseCase
@@ -120,7 +121,7 @@ class LicenseOrchestrator:
         if len(errors) == 1:
             raise errors[0]
         if errors:
-            raise ExceptionGroup("License orchestrator cleanup failed", errors)
+            raise license_orchestrator_cleanup_failed(errors)
 
     def activate_license_async(
         self, license_key: str, callback: Callable[[bool, str], None]

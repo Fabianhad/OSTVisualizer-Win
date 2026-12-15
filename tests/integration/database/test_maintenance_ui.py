@@ -52,7 +52,9 @@ from ost_visualizer.infrastructure.sql.database_maintenance import (
 )
 from ost_visualizer.presentation.dialogs.open_files_dialog import OpenFilesDialog
 from ost_visualizer.presentation.handlers.file_operation_handler import (
+    FileOperationDatabaseServices,
     FileOperationHandler,
+    FileOperationHandlerServices,
 )
 from ost_visualizer.presentation.managers.deferred_persistence_manager import (
     DeferredPersistenceManager,
@@ -89,15 +91,19 @@ def _handler(host, service, *, files=None, access=None, state=None, events=None)
         _icons(),
         events or Mock(spec=EventBus),
         state or Mock(spec=FileStateAggregate),
-        Mock(spec=CleanupDeletedFilesUseCase),
-        files or _files(),
-        Mock(spec=WorkingDirectoryService),
-        Mock(return_value=True),
-        Mock(spec=DeferredPersistenceManager),
-        access or Mock(spec=UIAccessManager),
-        Mock(spec=SqlCollaborationCoordinator),
+        FileOperationHandlerServices(
+            Mock(spec=CleanupDeletedFilesUseCase),
+            files or _files(),
+            Mock(spec=WorkingDirectoryService),
+            Mock(return_value=True),
+            Mock(spec=DeferredPersistenceManager),
+            access or Mock(spec=UIAccessManager),
+            Mock(spec=SqlCollaborationCoordinator),
+        ),
         make_workspace_state_model(),
-        database_maintenance_service=service,
+        database_services=FileOperationDatabaseServices(
+            database_maintenance_service=service
+        ),
     )
 
 
@@ -245,6 +251,22 @@ class DatabaseMaintenanceUiTests(unittest.TestCase):
                     delete(host)
 
 
+def _apply_ordering_transition(rig, entry, transition):
+    if transition == "access":
+        rig.access.can_maintain_database.return_value = False
+    elif transition == "replacement":
+        rig.hierarchy.loaded_files = [SimpleNamespace(file_path=entry.runtime_locator)]
+    elif transition == "unload":
+        rig.hierarchy.loaded_files = []
+    elif transition == "source":
+        rig.backend.capture_target.return_value = "source-B"
+    elif transition == "cleanup":
+        rig.dialog.cleanup()
+    elif transition == "cleanup_failure":
+        rig.access.can_maintain_database.return_value = False
+        rig.staged.close.side_effect = OSError("temporary file is locked")
+
+
 class MaintenanceUiOwnershipTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -253,58 +275,13 @@ class MaintenanceUiOwnershipTests(unittest.TestCase):
     def _run_ordering(self, transition, during_progress, *, before_prepare=False):
         host = QtWidgets.QWidget()
         entry = FileEntry("test.mdb")
-        owner = SimpleNamespace(file_path=entry.runtime_locator)
-        hierarchy = SimpleNamespace(loaded_files=[owner])
-        files = _files(hierarchy)
-        files.reload_database.return_value = SimpleNamespace(success=True)
-        events = Mock(spec=EventBus)
-        backend = Mock(spec=IDatabaseMaintenance)
-        backend.unavailable_reason.return_value = ""
-        backend.capture_target.return_value = "source-A"
-        backend.is_target_current.side_effect = lambda _locator, identity: (
-            backend.capture_target.return_value == identity
-        )
-        committed = Mock(return_value=DatabaseMaintenanceResult(True, "done"))
-        staged = Mock(spec=IPreparedDatabaseMaintenance)
-        staged.commit.side_effect = committed
-        backend.prepare.return_value = staged
-        if transition == "engine":
-            backend.prepare.side_effect = RuntimeError("DAO failed")
-        if transition == "commit_cleanup_failure":
-            staged.close.side_effect = OSError("temporary file is locked")
-        backend.compact.side_effect = committed
-        service = DatabaseMaintenanceService(backend, files, events)
-        access = Mock(spec=UIAccessManager)
-        access.can_maintain_database.return_value = True
-        handler = _handler(host, service, files=files, access=access)
-        handler._deferred_persistence.flush_for_file.return_value = True
-        dialog = OpenFilesDialog(
-            _icons(),
-            host,
-            [entry],
-            _working_directory(),
-            make_workspace_state_model(),
-            maintenance_allowed_fn=handler._maintenance_allowed,
-        )
+        rig = self._build_ordering_rig(host, entry, transition)
+        dialog = rig.dialog
         dialog.table.setCurrentItem(dialog.table.topLevelItem(0))
         target = dialog.maintenance_target()
 
         def change():
-            if transition == "access":
-                access.can_maintain_database.return_value = False
-            elif transition == "replacement":
-                hierarchy.loaded_files = [
-                    SimpleNamespace(file_path=entry.runtime_locator)
-                ]
-            elif transition == "unload":
-                hierarchy.loaded_files = []
-            elif transition == "source":
-                backend.capture_target.return_value = "source-B"
-            elif transition == "cleanup":
-                dialog.cleanup()
-            elif transition == "cleanup_failure":
-                access.can_maintain_database.return_value = False
-                staged.close.side_effect = OSError("temporary file is locked")
+            _apply_ordering_transition(rig, entry, transition)
 
         def confirm(*_args):
             if not during_progress:
@@ -342,68 +319,134 @@ class MaintenanceUiOwnershipTests(unittest.TestCase):
                     "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
                 ) as warning,
             ):
-                handler._compact_database(dialog, target)
-            if transition == "current":
-                committed.assert_called_once()
-                files.reload_database.assert_called_once_with(entry.runtime_locator)
-                info.assert_called_once()
-                events.publish.assert_called_once_with(
-                    AppEvents.DATABASE_REFRESHED, file_path=entry.runtime_locator
-                )
-                self.assertIs(dialog.maintenance_target(), target)
-            elif transition == "commit_cleanup_failure":
-                # The commit and refresh succeeded; only the temporary-file
-                # cleanup failed, so the one result reports failure with the
-                # cleanup reason instead of the success dialog.
-                committed.assert_called_once()
-                files.reload_database.assert_called_once_with(entry.runtime_locator)
-                events.publish.assert_called_once_with(
-                    AppEvents.DATABASE_REFRESHED, file_path=entry.runtime_locator
-                )
-                info.assert_not_called()
-                warning.assert_called_once()
-                self.assertEqual(
-                    warning.call_args.args[1:],
-                    (
-                        "Compact/Repair",
-                        (
-                            "Compact/Repair completed successfully. "
-                            "Some temporary files could not be removed."
-                        ),
-                    ),
-                )
-            else:
-                committed.assert_not_called()
-                files.reload_database.assert_not_called()
-                events.publish.assert_not_called()
-                info.assert_not_called()
-            self.assertFalse(service._operation_lock.locked())
-            if transition != "initial_selection":
-                backend.release_target.assert_called_with(
-                    entry.runtime_locator, "source-A"
-                )
-                backend.capture_target.assert_called_once()
-            stops_early = not during_progress and transition not in (
-                "current",
-                "engine",
-                "commit_cleanup_failure",
+                rig.handler._compact_database(dialog, target)
+            rig.info = info
+            rig.warning = warning
+            self._assert_ordering_outcome(rig, entry, transition, target)
+            self._assert_ordering_release(
+                rig, entry, transition, during_progress, before_prepare
             )
-            if before_prepare or stops_early:
-                # A change (or cancel) before progress starts must stop the
-                # workflow at the handler's own checks, so the backend never
-                # prepares a copy and no warning is shown for the silent stops.
-                backend.prepare.assert_not_called()
-            if stops_early:
-                warning.assert_not_called()
-            if transition == "initial_selection":
-                handler._deferred_persistence.flush_for_file.assert_not_called()
-            self.assertLessEqual(warning.call_count, 1)
-            self.assertFalse(handler._file_operation_pending)
-            self.assertFalse(handler.maintenance_pending)
-            self.assertFalse(dialog._maintenance_busy)
         finally:
             dialog.cleanup()
             delete(host)
+
+    @staticmethod
+    def _build_ordering_rig(host, entry, transition):
+        owner = SimpleNamespace(file_path=entry.runtime_locator)
+        hierarchy = SimpleNamespace(loaded_files=[owner])
+        files = _files(hierarchy)
+        files.reload_database.return_value = SimpleNamespace(success=True)
+        events = Mock(spec=EventBus)
+        backend = Mock(spec=IDatabaseMaintenance)
+        backend.unavailable_reason.return_value = ""
+        backend.capture_target.return_value = "source-A"
+        backend.is_target_current.side_effect = lambda _locator, identity: (
+            backend.capture_target.return_value == identity
+        )
+        committed = Mock(return_value=DatabaseMaintenanceResult(True, "done"))
+        staged = Mock(spec=IPreparedDatabaseMaintenance)
+        staged.commit.side_effect = committed
+        backend.prepare.return_value = staged
+        if transition == "engine":
+            backend.prepare.side_effect = RuntimeError("DAO failed")
+        if transition == "commit_cleanup_failure":
+            staged.close.side_effect = OSError("temporary file is locked")
+        backend.compact.side_effect = committed
+        service = DatabaseMaintenanceService(backend, files, events)
+        access = Mock(spec=UIAccessManager)
+        access.can_maintain_database.return_value = True
+        handler = _handler(host, service, files=files, access=access)
+        handler._deferred_persistence.flush_for_file.return_value = True
+        dialog = OpenFilesDialog(
+            _icons(),
+            host,
+            [entry],
+            _working_directory(),
+            make_workspace_state_model(),
+            maintenance_allowed_fn=handler._maintenance_allowed,
+        )
+        return SimpleNamespace(
+            hierarchy=hierarchy,
+            files=files,
+            events=events,
+            backend=backend,
+            committed=committed,
+            staged=staged,
+            service=service,
+            access=access,
+            handler=handler,
+            dialog=dialog,
+        )
+
+    def _assert_ordering_outcome(self, rig, entry, transition, target):
+        committed = rig.committed
+        files = rig.files
+        events = rig.events
+        info = rig.info
+        warning = rig.warning
+        if transition == "current":
+            committed.assert_called_once()
+            files.reload_database.assert_called_once_with(entry.runtime_locator)
+            info.assert_called_once()
+            events.publish.assert_called_once_with(
+                AppEvents.DATABASE_REFRESHED, file_path=entry.runtime_locator
+            )
+            self.assertIs(rig.dialog.maintenance_target(), target)
+        elif transition == "commit_cleanup_failure":
+            # The commit and refresh succeeded; only the temporary-file
+            # cleanup failed, so the one result reports failure with the
+            # cleanup reason instead of the success dialog.
+            committed.assert_called_once()
+            files.reload_database.assert_called_once_with(entry.runtime_locator)
+            events.publish.assert_called_once_with(
+                AppEvents.DATABASE_REFRESHED, file_path=entry.runtime_locator
+            )
+            info.assert_not_called()
+            warning.assert_called_once()
+            self.assertEqual(
+                warning.call_args.args[1:],
+                (
+                    "Compact/Repair",
+                    (
+                        "Compact/Repair completed successfully. "
+                        "Some temporary files could not be removed."
+                    ),
+                ),
+            )
+        else:
+            committed.assert_not_called()
+            files.reload_database.assert_not_called()
+            events.publish.assert_not_called()
+            info.assert_not_called()
+
+    def _assert_ordering_release(
+        self, rig, entry, transition, during_progress, before_prepare
+    ):
+        backend = rig.backend
+        handler = rig.handler
+        warning = rig.warning
+        self.assertFalse(rig.service._operation_lock.locked())
+        if transition != "initial_selection":
+            backend.release_target.assert_called_with(entry.runtime_locator, "source-A")
+            backend.capture_target.assert_called_once()
+        stops_early = not during_progress and transition not in (
+            "current",
+            "engine",
+            "commit_cleanup_failure",
+        )
+        if before_prepare or stops_early:
+            # A change (or cancel) before progress starts must stop the
+            # workflow at the handler's own checks, so the backend never
+            # prepares a copy and no warning is shown for the silent stops.
+            backend.prepare.assert_not_called()
+        if stops_early:
+            warning.assert_not_called()
+        if transition == "initial_selection":
+            handler._deferred_persistence.flush_for_file.assert_not_called()
+        self.assertLessEqual(warning.call_count, 1)
+        self.assertFalse(handler._file_operation_pending)
+        self.assertFalse(handler.maintenance_pending)
+        self.assertFalse(rig.dialog._maintenance_busy)
 
     def test_stale_confirmation_and_progress_never_replace_database(self):
         for during_progress in (False, True):

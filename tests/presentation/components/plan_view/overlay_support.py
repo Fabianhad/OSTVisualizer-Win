@@ -16,6 +16,9 @@ from PySide6.QtWidgets import (
 )
 
 from ost_visualizer.application.dtos.hotlink_dto import HotlinkDto
+from ost_visualizer.application.interfaces.i_page_rendering_service import (
+    IPageRenderingService,
+)
 from ost_visualizer.application.services.page_load_strategy_service import (
     LoadStrategy,
 )
@@ -28,10 +31,30 @@ from ost_visualizer.presentation.components.plan_view.components.graphics_items 
     NAMED_VIEW_LABEL_ITEM_KIND,
     ClippedTextGraphicsItem,
 )
+from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
+from tests.helpers.call_recorder import bound_call_options
 
 _RECT_COORDS = 4
 _ALIGN_RIGHT = 2
 _SHOW_BOTH_MODE = 2
+_OVERLAY_REFRESH_DEFAULTS = {
+    "bid_ref": None,
+    "annotations": None,
+    "page_area_selections": None,
+    "hidden_layer_uids": None,
+    "changed_takeoff_uids": None,
+    "changed_annotation_uids": None,
+    "changed_annotation_types": None,
+    "force_overlay_refresh": False,
+}
+
+
+def overlay_refresh_call_options(*args, **call_options):
+    bound = bound_call_options(
+        TakeoffPlanView.refresh_current_page_overlays, *args, **call_options
+    )
+    options = bound.pop("options")
+    return {**bound, **_OVERLAY_REFRESH_DEFAULTS, **options}
 
 
 class FakeUiState:
@@ -188,113 +211,115 @@ class FakeAnnotationRenderer:
         results = []
         uid_to_items = {}
         for uid, annotation in annotations:
-            if annotation.is_hotlink:
-                position = annotation.position or []
-                item = QGraphicsPathItem()
-                item.setData(0, uid)
-                item.setPos(
-                    position[0] if position else 0.0,
-                    position[1] if len(position) > 1 else 0.0,
-                )
-                hotlink = HotlinkDto(
-                    uid=annotation.uid,
-                    bid_page_uid=annotation.page_uid,
-                    target_view_uid=annotation.properties.get("BidPageViewUID"),
-                    center_x=item.pos().x(),
-                    center_y=item.pos().y(),
-                    radius=10.0,
-                )
-                results.append((item, hotlink))
-                uid_to_items[uid] = [item]
+            pairs = self._annotation_item_pairs(uid, annotation)
+            if pairs is None:
                 continue
-            if annotation.is_dimension:
-                item = QGraphicsTextItem("21' - 3\"")
-                item.setData(0, uid)
-                item.setData(2, DIMENSION_LABEL_ITEM_KIND)
-                font = QFont(
-                    str(annotation.properties.get("FontName", "Arial")),
-                    int(annotation.properties.get("FontSize", 10) or 10),
-                )
-                font.setBold(bool(annotation.properties.get("FontBold", False)))
-                font.setItalic(bool(annotation.properties.get("FontItalic", False)))
-                font.setUnderline(
-                    bool(annotation.properties.get("FontUnderline", False))
-                )
-                item.setFont(font)
-                color = int(annotation.properties.get("FontColor", 0) or 0)
-                item.setDefaultTextColor(
-                    QColor(color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF)
-                )
-                if len(annotation.position) >= _RECT_COORDS:
-                    item.setPos(
-                        (annotation.position[0] + annotation.position[2]) / 2.0,
-                        (annotation.position[1] + annotation.position[3]) / 2.0,
-                    )
-                results.append((item, None))
-                uid_to_items[uid] = [item]
-                continue
-            if annotation.is_namedview:
-                rect_item = QGraphicsRectItem(0.0, 0.0, 10.0, 10.0)
-                rect_item.setData(0, uid)
-                label_item = QGraphicsTextItem(
-                    str(annotation.properties.get("Text", ""))
-                )
-                label_item.setData(0, uid)
-                label_item.setData(2, NAMED_VIEW_LABEL_ITEM_KIND)
-                background_item = QGraphicsRectItem(0.0, 0.0, 10.0, 4.0)
-                background_item.setData(0, uid)
-                background_item.setData(2, NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND)
-                items = [rect_item, background_item, label_item]
-                results.extend((item, None) for item in items)
-                uid_to_items[uid] = items
-                continue
-            if not annotation.is_text:
-                continue
-            width = (
-                annotation.position[2]
-                if len(annotation.position) >= _RECT_COORDS
-                else 80.0
-            )
-            height = (
-                annotation.position[3]
-                if len(annotation.position) >= _RECT_COORDS
-                else 24.0
-            )
-            item = ClippedTextGraphicsItem(
-                str(annotation.properties.get("Text", "")),
-                QtCore.QRectF(0.0, 0.0, width, height),
-            )
-            item.setData(0, uid)
-            item.setTextWidth(width)
-            font = QFont(
-                str(annotation.properties.get("FontName", "Arial")),
-                int(annotation.properties.get("FontSize", 12) or 12),
-            )
-            font.setBold(bool(annotation.properties.get("FontBold", False)))
-            font.setItalic(bool(annotation.properties.get("FontItalic", False)))
-            font.setUnderline(bool(annotation.properties.get("FontUnderline", False)))
-            item.setFont(font)
-            color = int(annotation.properties.get("FontColor", 0) or 0)
-            item.setDefaultTextColor(
-                QColor(color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF)
-            )
-            option = QTextOption(item.document().defaultTextOption())
-            text_align = int(annotation.properties.get("TextAlign", 0) or 0)
-            if text_align == 1:
-                option.setAlignment(QtCore.Qt.AlignmentFlag.AlignHCenter)
-            elif text_align == _ALIGN_RIGHT:
-                option.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
-            else:
-                option.setAlignment(QtCore.Qt.AlignmentFlag.AlignLeft)
-            item.document().setDefaultTextOption(option)
-            if len(annotation.position) >= _RECT_COORDS:
-                item.setPos(
-                    annotation.position[0] - width / 2.0,
-                    annotation.position[1] - height / 2.0,
-                )
-            results.append((item, None))
-            uid_to_items[uid] = [item]
+            results.extend(pairs)
+            uid_to_items[uid] = [item for item, _hotlink in pairs]
         return results, uid_to_items
+
+    def _annotation_item_pairs(self, uid, annotation):
+        if annotation.is_hotlink:
+            return [self._hotlink_item_pair(uid, annotation)]
+        if annotation.is_dimension:
+            return [(self._dimension_item(uid, annotation), None)]
+        if annotation.is_namedview:
+            return [(item, None) for item in self._named_view_items(uid, annotation)]
+        if not annotation.is_text:
+            return None
+        return [(self._text_item(uid, annotation), None)]
+
+    @staticmethod
+    def _hotlink_item_pair(uid, annotation):
+        position = annotation.position or []
+        item = QGraphicsPathItem()
+        item.setData(0, uid)
+        item.setPos(
+            position[0] if position else 0.0,
+            position[1] if len(position) > 1 else 0.0,
+        )
+        hotlink = HotlinkDto(
+            uid=annotation.uid,
+            bid_page_uid=annotation.page_uid,
+            target_view_uid=annotation.properties.get("BidPageViewUID"),
+            center_x=item.pos().x(),
+            center_y=item.pos().y(),
+            radius=10.0,
+        )
+        return item, hotlink
+
+    @staticmethod
+    def _apply_font_and_color(item, properties, default_font_size):
+        font = QFont(
+            str(properties.get("FontName", "Arial")),
+            int(properties.get("FontSize", default_font_size) or default_font_size),
+        )
+        font.setBold(bool(properties.get("FontBold", False)))
+        font.setItalic(bool(properties.get("FontItalic", False)))
+        font.setUnderline(bool(properties.get("FontUnderline", False)))
+        item.setFont(font)
+        color = int(properties.get("FontColor", 0) or 0)
+        item.setDefaultTextColor(
+            QColor(color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF)
+        )
+
+    def _dimension_item(self, uid, annotation):
+        item = QGraphicsTextItem("21' - 3\"")
+        item.setData(0, uid)
+        item.setData(2, DIMENSION_LABEL_ITEM_KIND)
+        self._apply_font_and_color(item, annotation.properties, 10)
+        if len(annotation.position) >= _RECT_COORDS:
+            item.setPos(
+                (annotation.position[0] + annotation.position[2]) / 2.0,
+                (annotation.position[1] + annotation.position[3]) / 2.0,
+            )
+        return item
+
+    @staticmethod
+    def _named_view_items(uid, annotation):
+        rect_item = QGraphicsRectItem(0.0, 0.0, 10.0, 10.0)
+        rect_item.setData(0, uid)
+        label_item = QGraphicsTextItem(str(annotation.properties.get("Text", "")))
+        label_item.setData(0, uid)
+        label_item.setData(2, NAMED_VIEW_LABEL_ITEM_KIND)
+        background_item = QGraphicsRectItem(0.0, 0.0, 10.0, 4.0)
+        background_item.setData(0, uid)
+        background_item.setData(2, NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND)
+        return [rect_item, background_item, label_item]
+
+    @staticmethod
+    def _apply_text_alignment(item, properties):
+        option = QTextOption(item.document().defaultTextOption())
+        text_align = int(properties.get("TextAlign", 0) or 0)
+        if text_align == 1:
+            option.setAlignment(QtCore.Qt.AlignmentFlag.AlignHCenter)
+        elif text_align == _ALIGN_RIGHT:
+            option.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
+        else:
+            option.setAlignment(QtCore.Qt.AlignmentFlag.AlignLeft)
+        item.document().setDefaultTextOption(option)
+
+    def _text_item(self, uid, annotation):
+        width = (
+            annotation.position[2] if len(annotation.position) >= _RECT_COORDS else 80.0
+        )
+        height = (
+            annotation.position[3] if len(annotation.position) >= _RECT_COORDS else 24.0
+        )
+        item = ClippedTextGraphicsItem(
+            str(annotation.properties.get("Text", "")),
+            QtCore.QRectF(0.0, 0.0, width, height),
+        )
+        item.setData(0, uid)
+        item.setTextWidth(width)
+        self._apply_font_and_color(item, annotation.properties, 12)
+        self._apply_text_alignment(item, annotation.properties)
+        if len(annotation.position) >= _RECT_COORDS:
+            item.setPos(
+                annotation.position[0] - width / 2.0,
+                annotation.position[1] - height / 2.0,
+            )
+        return item
 
 
 class FakeRenderingService:
@@ -313,34 +338,11 @@ class FakeRenderingService:
         self._request_counter += 1
         return f"{prefix}-{self._request_counter}"
 
-    def render_page_async(
-        self,
-        file_path,
-        page_index,
-        scale,
-        rotation,
-        callback,
-        priority=0,
-        invert=False,
-        bitonal=False,
-        tint_rgb=None,
-        apply_invert_effect=True,
-        apply_bitonal_effect=True,
-    ):
+    def render_page_async(self, *args, **call_options):
         request_id = self._next_request_id("page")
-        render_options = {
-            "file_path": file_path,
-            "page_index": page_index,
-            "scale": scale,
-            "rotation": rotation,
-            "callback": callback,
-            "priority": priority,
-            "invert": invert,
-            "bitonal": bitonal,
-            "tint_rgb": tint_rgb,
-            "apply_invert_effect": apply_invert_effect,
-            "apply_bitonal_effect": apply_bitonal_effect,
-        }
+        render_options = bound_call_options(
+            IPageRenderingService.render_page_async, *args, **call_options
+        )
         self.page_requests.append((request_id, render_options))
         return request_id
 
@@ -390,67 +392,19 @@ class FakeRenderingService:
         self.composite_requests.append((request_id, render_options))
         return request_id
 
-    def render_frame_async(
-        self,
-        file_path,
-        page_index,
-        scale,
-        rotation,
-        frame_x_pts,
-        frame_y_pts,
-        frame_w_pts,
-        frame_h_pts,
-        callback,
-        priority=1,
-        invert=False,
-        bitonal=False,
-        tint_rgb=None,
-    ):
+    def render_frame_async(self, *args, **call_options):
         request_id = self._next_request_id("frame")
-        render_options = {
-            "file_path": file_path,
-            "page_index": page_index,
-            "scale": scale,
-            "rotation": rotation,
-            "frame_x_pts": frame_x_pts,
-            "frame_y_pts": frame_y_pts,
-            "frame_w_pts": frame_w_pts,
-            "frame_h_pts": frame_h_pts,
-            "callback": callback,
-            "priority": priority,
-            "invert": invert,
-            "bitonal": bitonal,
-            "tint_rgb": tint_rgb,
-        }
+        render_options = bound_call_options(
+            IPageRenderingService.render_frame_async, *args, **call_options
+        )
         self.frame_requests.append((request_id, render_options))
         return request_id
 
-    def render_composite_frame_async(
-        self,
-        page,
-        bid_ref,
-        scale,
-        rotation,
-        frame_x_pts,
-        frame_y_pts,
-        frame_w_pts,
-        frame_h_pts,
-        callback,
-        priority=1,
-    ):
+    def render_composite_frame_async(self, *args, **call_options):
         request_id = self._next_request_id("composite-frame")
-        render_options = {
-            "page": page,
-            "bid_ref": bid_ref,
-            "scale": scale,
-            "rotation": rotation,
-            "frame_x_pts": frame_x_pts,
-            "frame_y_pts": frame_y_pts,
-            "frame_w_pts": frame_w_pts,
-            "frame_h_pts": frame_h_pts,
-            "callback": callback,
-            "priority": priority,
-        }
+        render_options = bound_call_options(
+            IPageRenderingService.render_composite_frame_async, *args, **call_options
+        )
         self.composite_frame_requests.append((request_id, render_options))
         return request_id
 
@@ -519,38 +473,9 @@ class FakePlanView:
         self.clear_calls += 1
         self.current_page_uid = None
 
-    def refresh_current_page_overlays(
-        self,
-        page,
-        takeoffs,
-        conditions,
-        color_map,
-        bid_ref=None,
-        annotations=None,
-        page_area_selections=None,
-        hidden_layer_uids=None,
-        changed_takeoff_uids=None,
-        changed_annotation_uids=None,
-        changed_annotation_types=None,
-        force_overlay_refresh=False,
-    ):
+    def refresh_current_page_overlays(self, *args, **call_options):
         self.overlay_calls += 1
-        self.overlay_options.append(
-            {
-                "page": page,
-                "takeoffs": takeoffs,
-                "conditions": conditions,
-                "color_map": color_map,
-                "bid_ref": bid_ref,
-                "annotations": annotations,
-                "page_area_selections": page_area_selections,
-                "hidden_layer_uids": hidden_layer_uids,
-                "changed_takeoff_uids": changed_takeoff_uids,
-                "changed_annotation_uids": changed_annotation_uids,
-                "changed_annotation_types": changed_annotation_types,
-                "force_overlay_refresh": force_overlay_refresh,
-            }
-        )
+        self.overlay_options.append(overlay_refresh_call_options(*args, **call_options))
         return self.overlay_result
 
     def load_page(

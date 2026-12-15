@@ -17,6 +17,14 @@ from ost_visualizer.presentation.managers.ui_access_manager import (
 )
 
 
+def _placement_fixture_failed_to_enter_place() -> AssertionError:
+    return AssertionError("placement fixture failed to enter place mode")
+
+
+def _already_disconnected() -> RuntimeError:
+    return RuntimeError("already disconnected")
+
+
 def _empty_color_mapping(
     _bid_conditions,
     _bid_takeoffs,
@@ -56,7 +64,7 @@ class _Signal:
 
     def disconnect(self, callback):
         if self.fail_disconnect:
-            raise RuntimeError("already disconnected")
+            raise _already_disconnected()
         self.callbacks.remove(callback)
 
 
@@ -105,7 +113,7 @@ def _placement(conditions, *, nav=None, allowed=True, plan_view=None):
 def _entered_placement(conditions, condition_uid, condition_uids, **kwargs):
     placement, ui_state, plan_view, area_transitions = _placement(conditions, **kwargs)
     if not placement.enter(condition_uid, condition_uids):
-        raise AssertionError("placement fixture failed to enter place mode")
+        raise _placement_fixture_failed_to_enter_place()
     return placement, ui_state, plan_view, area_transitions
 
 

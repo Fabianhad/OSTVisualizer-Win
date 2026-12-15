@@ -30,6 +30,14 @@ from ost_visualizer.infrastructure.mdb.database_maintenance import (
 from ost_visualizer.presentation.components.progress_dialog import ProgressDialog
 
 
+def _replacement_interrupted() -> OSError:
+    return OSError("replacement interrupted")
+
+
+def _engine_failure() -> RuntimeError:
+    return RuntimeError("engine failure")
+
+
 class DatabaseMaintenanceFailureWorkflowTests(unittest.TestCase):
     def test_compaction_and_validation_failure_leave_original_intact(self):
         expected_messages = {
@@ -53,7 +61,7 @@ class DatabaseMaintenanceFailureWorkflowTests(unittest.TestCase):
                 def compact(_source, destination, *, failure=failure):
                     Path(destination).write_bytes(b"compacted")
                     if failure == "compact":
-                        raise RuntimeError("engine failure")
+                        raise _engine_failure()
 
                 engine.CompactDatabase.side_effect = compact
                 counts = [{"Data": 2}, {"Data": 1 if failure == "validation" else 2}]
@@ -106,7 +114,7 @@ class DatabaseMaintenanceFailureWorkflowTests(unittest.TestCase):
                         os.rename(src, backup)
                     else:
                         Path(backup).write_bytes(Path(src).read_bytes())
-                    raise OSError("replacement interrupted")
+                    raise _replacement_interrupted()
 
                 with (
                     patch(

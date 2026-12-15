@@ -54,6 +54,17 @@ from tests.helpers.sql.cleanup_support import (
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+_INSERT_SQL = "INSERT INTO BidTakeoffs VALUES ({uid}, 1, 5, 7)"
+
+
+def _missing_table(table) -> RuntimeError:
+    return RuntimeError(f"Missing table {table}")
+
+
+def _missing(table, column) -> RuntimeError:
+    return RuntimeError(f"Missing {table}.{column}")
+
+
 class MdbWriterPersistenceTests(unittest.TestCase):
     def test_access_plan_item_preflight_uses_access_dml_and_validates_bid_scope(self):
         conn = sqlite3.connect(":memory:")
@@ -152,7 +163,11 @@ class MdbWriterSqlCleanupTests(unittest.TestCase):
             result = writer.insert_annotations("example.mdb", "1", [spec])
         self.assertEqual(result, [])
         insert.assert_called_once()
-        self.assertEqual(insert.call_args.args[3:7], ("rect", 1, 1, 10))
+        row = insert.call_args.args[2]
+        self.assertEqual(
+            (row.annotation_type, row.uid, row.bid_uid, row.page_uid),
+            ("rect", 1, 1, 10),
+        )
         self.assertEqual(writer._conn_manager.lease.commits, 0)
         self.assertEqual(writer._conn_manager.lease.rollbacks, 1)
 
@@ -704,7 +719,7 @@ class _SqliteWriteSchema(_SqliteSchema):
 
     def require_table(self, table):
         if self.optional_table_missing(table):
-            raise RuntimeError(f"Missing table {table}")
+            raise _missing_table(table)
 
     def log_optional_write_skip(self, table, column, operation):
         self.skips.append((table, column, operation))
@@ -1219,10 +1234,7 @@ class MdbWriterReassignmentPreflightTests(_SqliteWriterCase):
                     self.verify(ddl=ddl)
 
     def test_takeoffs_beyond_one_query_chunk_are_all_verified_in_bounded_queries(self):
-        rows = [
-            f"INSERT INTO BidTakeoffs VALUES ({uid}, 1, 5, 7)"
-            for uid in range(100, 220)
-        ]
+        rows = [_INSERT_SQL.format(uid=uid) for uid in range(100, 220)]
         ddl = list(self.DDL) + rows
         uids = tuple(str(uid) for uid in range(100, 220))
         writer, database, manager, _schema = self.writer_for(*ddl)
@@ -1359,7 +1371,7 @@ class MdbWriterWriteContractTests(_SqliteWriterCase):
             def require_column(self, table, column):
                 self.calls.append(("column", table, column))
                 if len([c for c in self.calls if c == ("column", table, column)]) > 1:
-                    raise RuntimeError(f"Missing {table}.{column}")
+                    raise _missing(table, column)
 
             def column_exists(self, table, column):
                 return column != "UID"

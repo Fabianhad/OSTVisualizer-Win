@@ -1,8 +1,10 @@
 import math
-import random
 import struct
 import unittest
 
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.presentation.components.plan_view.components import snap_index
 from ost_visualizer.presentation.components.plan_view.components.snap_index import (
     ENDPOINT,
@@ -204,7 +206,7 @@ class SnapIndexIntersectionTests(unittest.TestCase):
         self.assert_hit(index.query(5.0, 0.5, 2.0, True), 5.0, 0.0, INTERSECTION, 0)
 
     def test_t_junctions_at_large_coordinates_stay_endpoints(self):
-        rng = random.Random(1)
+        rng = NonCryptographicRandom(1)
         misreported = []
         for _case in range(2000):
             bx, by = rng.uniform(4000, 9000), rng.uniform(4000, 9000)
@@ -235,7 +237,7 @@ class SnapIndexIntersectionTests(unittest.TestCase):
         self.assertEqual(index.last_intersection_pairs(), 0)
 
     def test_random_queries_match_reference_with_intersections(self):
-        rng = random.Random(20261009)
+        rng = NonCryptographicRandom(20261009)
         for page in range(4):
             segments = _random_segments(rng, 1500, extent=600.0, longest=120.0)
             index = self.build(segments)
@@ -254,7 +256,7 @@ class SnapIndexIntersectionTests(unittest.TestCase):
                     self.assertAlmostEqual(hit[1], expected[1], delta=1e-2)
 
     def test_random_queries_without_intersections_keep_the_old_contract(self):
-        rng = random.Random(4242)
+        rng = NonCryptographicRandom(4242)
         segments = _random_segments(rng, 2000, extent=800.0, longest=90.0)
         index = self.build(segments)
         for _query in range(800):

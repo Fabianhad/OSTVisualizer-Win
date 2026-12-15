@@ -25,6 +25,13 @@ if TYPE_CHECKING:
     from .connection_manager import SqlConnectionManager, SqlConnectionRequest
 
 
+_REQUIRE_DATABASE_IDENTITY_SQL = (
+    "SELECT m.[DatabaseGuid] FROM [ostv].[DatabaseMetadata] m WHERE "
+    "{database_metadata_current_database_predicate} AND "
+    "m.[DatabaseGuid]=CONVERT(uniqueidentifier, ?)"
+)
+
+
 @dataclass(frozen=True)
 class SqlAuthenticatedClient:
     login_name: str
@@ -132,9 +139,9 @@ def verify_runtime_client(
 
 def _require_database_identity(cursor, database_guid: str) -> None:
     cursor.execute(
-        "SELECT m.[DatabaseGuid] FROM [ostv].[DatabaseMetadata] m WHERE "
-        + DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
-        + " AND m.[DatabaseGuid]=CONVERT(uniqueidentifier, ?)",
+        _REQUIRE_DATABASE_IDENTITY_SQL.format(
+            database_metadata_current_database_predicate=DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
+        ),
         database_guid,
     )
     if cursor.fetchone() is None:

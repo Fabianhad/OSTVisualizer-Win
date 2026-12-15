@@ -10,6 +10,7 @@ from PySide6 import QtGui, QtWidgets
 from ....domain.entities.annotation_caption import ANNOTATION_CAPTION_ORDER
 from ....domain.entities.config import Config
 from ...config import OPTIONS_WINDOW_WIDTH
+from ...errors import unsupported_options_combo_value
 from ...texts import (
     OPTIONS_DIALOG_MESSAGE_FAILED_TO_APPLY_SETTINGS_REOPEN_OPTIONS,
     OPTIONS_DIALOG_MESSAGE_FAILED_TO_RESET_SETTINGS_REOPEN_OPTIONS,
@@ -598,7 +599,7 @@ class OptionsDialog(QtWidgets.QDialog):
     def _set_combo_by_data(self, combo: QtWidgets.QComboBox, data: int) -> None:
         index = combo.findData(data)
         if index < 0:
-            raise ValueError(f"Unsupported Options combo value: {data!r}")
+            raise unsupported_options_combo_value(data)
         combo.setCurrentIndex(index)
 
     def _has_pending_changes(self) -> bool:

@@ -40,6 +40,14 @@ from ost_visualizer.shared.texts import (
 )
 
 
+def _summary_read_borrowed_another_bid() -> AssertionError:
+    return AssertionError("Summary read borrowed another Bid")
+
+
+def _summary_read_borrowed_another_database_bid() -> AssertionError:
+    return AssertionError("Summary read borrowed another database/Bid")
+
+
 class _ProjectData:
     def __init__(self, conditions, folders, takeoffs, pages):
         self.bid = Bid(uid="bid", name="Bid", measure_base=False)
@@ -57,7 +65,7 @@ class _ProjectData:
 
     def get_bid(self, ref):
         if ref != self.bid_ref:
-            raise AssertionError("Summary read borrowed another Bid")
+            raise _summary_read_borrowed_another_bid()
         return self.bid
 
     def get_bid_conditions(self):
@@ -81,7 +89,7 @@ class _ProjectRead:
     def get_bid_areas(self, file_path, bid_uid):
         self.calls.append((file_path, bid_uid))
         if (file_path, bid_uid) != ("db.mdb", "bid"):
-            raise AssertionError("Summary read borrowed another database/Bid")
+            raise _summary_read_borrowed_another_database_bid()
         return list(self.areas)
 
 

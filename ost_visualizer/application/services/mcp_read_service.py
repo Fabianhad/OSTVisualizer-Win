@@ -140,6 +140,38 @@ class McpReadError(ValueError):
     """Raised when an MCP read request violates the bounded read contract."""
 
 
+def _unknown_bid_uid(bid_uid) -> McpReadError:
+    return McpReadError(f"Unknown bid_uid: {bid_uid}")
+
+
+def _unknown_database_id(database_id) -> McpReadError:
+    return McpReadError(f"Unknown database_id: {database_id}")
+
+
+def _database_hierarchy_is_unavailable() -> McpReadError:
+    return McpReadError("Database hierarchy is unavailable")
+
+
+def _unknown_page_uid(page_uid) -> McpReadError:
+    return McpReadError(f"Unknown page_uid: {page_uid}")
+
+
+def _unknown_condition_uid(condition_uid) -> McpReadError:
+    return McpReadError(f"Unknown condition_uid: {condition_uid}")
+
+
+def _unknown_pdf_source(source) -> McpReadError:
+    return McpReadError(f"Unknown PDF source: {source}")
+
+
+def _unknown_project_uid(project_uid) -> McpReadError:
+    return McpReadError(f"Unknown project_uid: {project_uid}")
+
+
+def _unknown_area_uid(area_uid) -> McpReadError:
+    return McpReadError(f"Unknown area_uid: {area_uid}")
+
+
 @dataclass
 class McpDatabaseRef:
     database_id: str
@@ -209,7 +241,7 @@ class McpReadService:
     def get_database(self, database_id: str) -> McpDatabaseRef:
         db = self._databases.get(str(database_id or ""))
         if db is None:
-            raise McpReadError(f"Unknown database_id: {database_id}")
+            raise _unknown_database_id(database_id)
         return db
 
     def get_hierarchy(self, database_id: str, limit: int = 500) -> McpHierarchyDto:
@@ -217,7 +249,7 @@ class McpReadService:
         result = self._load_file(db)
         entry = self._find_file_entry(result.hierarchy, db.file_path)
         if entry is None:
-            raise McpReadError("Database hierarchy is unavailable")
+            raise _database_hierarchy_is_unavailable()
         projects = [
             self._project_dto(uid, project)
             for uid, project in entry.bid_projects.items()
@@ -258,7 +290,7 @@ class McpReadService:
         if project_uid:
             project = entry.bid_projects.get(project_uid)
             if project is None:
-                raise McpReadError(f"Unknown project_uid: {project_uid}")
+                raise _unknown_project_uid(project_uid)
             bids = [
                 self._bid_dto(bid, project_uid, project.name) for bid in project.bids
             ]
@@ -341,7 +373,7 @@ class McpReadService:
         bid_data = self._load_bid(database_id, bid_uid)
         page = bid_data.pages.get(page_uid)
         if page is None:
-            raise McpReadError(f"Unknown page_uid: {page_uid}")
+            raise _unknown_page_uid(page_uid)
         return self._page_dto(page, include_pdf_metadata=True)
 
     def get_page_pdf_text_summary(
@@ -356,7 +388,7 @@ class McpReadService:
         bid_data = self._load_bid(database_id, bid_uid)
         page = bid_data.pages.get(page_uid)
         if page is None:
-            raise McpReadError(f"Unknown page_uid: {page_uid}")
+            raise _unknown_page_uid(page_uid)
         source_ref = self._resolve_pdf_source(page, source)
         clean_limit = self._clean_limit(
             limit,
@@ -410,7 +442,7 @@ class McpReadService:
         bid_data = self._load_bid(database_id, bid_uid)
         page = bid_data.pages.get(page_uid)
         if page is None:
-            raise McpReadError(f"Unknown page_uid: {page_uid}")
+            raise _unknown_page_uid(page_uid)
         source_ref = self._resolve_pdf_source(page, source)
         clean_limit = self._clean_limit(
             limit,
@@ -459,7 +491,7 @@ class McpReadService:
         bid_data = self._load_bid(database_id, bid_uid)
         page = bid_data.pages.get(page_uid)
         if page is None:
-            raise McpReadError(f"Unknown page_uid: {page_uid}")
+            raise _unknown_page_uid(page_uid)
         markups = [
             annotation
             for annotation in bid_data.bid_annotations
@@ -502,7 +534,7 @@ class McpReadService:
         bid_data = self._load_bid(database_id, bid_uid)
         page = bid_data.pages.get(page_uid)
         if page is None:
-            raise McpReadError(f"Unknown page_uid: {page_uid}")
+            raise _unknown_page_uid(page_uid)
         image_path = page.image_path or ""
         overlay_path = page.overlay_image_path or ""
         show_original, show_overlay = self._image_show_flags(page.image_show_mode)
@@ -545,7 +577,7 @@ class McpReadService:
         bid_data = self._load_bid(database_id, bid_uid)
         page = bid_data.pages.get(page_uid)
         if page is None:
-            raise McpReadError(f"Unknown page_uid: {page_uid}")
+            raise _unknown_page_uid(page_uid)
         source_ref = self._resolve_pdf_source(page, source)
         clean_query = " ".join(str(query or "").split())
         clean_limit = self._clean_limit(
@@ -648,7 +680,7 @@ class McpReadService:
         else:
             area = bid_data.bid_areas.get(normalized_uid)
             if area is None:
-                raise McpReadError(f"Unknown area_uid: {area_uid}")
+                raise _unknown_area_uid(area_uid)
             area_dto = self._area_dto(area, counts, visible_counts, page_uids, children)
             child_dtos = [
                 self._area_dto(child, counts, visible_counts, page_uids, children)
@@ -716,7 +748,7 @@ class McpReadService:
         bid_data = self._load_bid(database_id, bid_uid)
         condition = bid_data.bid_conditions.get(condition_uid)
         if condition is None:
-            raise McpReadError(f"Unknown condition_uid: {condition_uid}")
+            raise _unknown_condition_uid(condition_uid)
         takeoffs = [
             t for t in bid_data.bid_takeoffs if t.condition_uid == condition_uid
         ]
@@ -1168,7 +1200,7 @@ class McpReadService:
         bid_data = self._load_bid(database_id, bid_uid)
         page = bid_data.pages.get(page_uid)
         if page is None:
-            raise McpReadError(f"Unknown page_uid: {page_uid}")
+            raise _unknown_page_uid(page_uid)
         image_path = page.image_path or ""
         page_dto = self._page_dto(page)
         return McpPageContextDto(
@@ -1477,7 +1509,7 @@ class McpReadService:
         result = self._load_file(db)
         entry = self._find_file_entry(result.hierarchy, db.file_path)
         if entry is None:
-            raise McpReadError("Database hierarchy is unavailable")
+            raise _database_hierarchy_is_unavailable()
         return entry
 
     @staticmethod
@@ -1533,7 +1565,7 @@ class McpReadService:
         for bid in entry.orphan_bids:
             if bid.uid == bid_uid:
                 return bid, None, None
-        raise McpReadError(f"Unknown bid_uid: {bid_uid}")
+        raise _unknown_bid_uid(bid_uid)
 
     def _ordered_pages(self, bid_data: BidLoadResult) -> list[Page]:
         if not bid_data.pages:
@@ -1679,7 +1711,7 @@ class McpReadService:
     def _resolve_pdf_source(self, page: Page, source: str) -> tuple[str, str, str, int]:
         clean_source = str(source or MCP_PDF_SOURCE_AUTO).strip().lower()
         if clean_source not in MCP_PDF_SOURCES:
-            raise McpReadError(f"Unknown PDF source: {source}")
+            raise _unknown_pdf_source(source)
         if clean_source == MCP_PDF_SOURCE_MAIN:
             return self._pdf_source_tuple(
                 MCP_PDF_SOURCE_MAIN, page.image_path or "", page.page_index
@@ -2016,7 +2048,7 @@ class McpReadService:
         bid_data: BidLoadResult, page_uid: str | None
     ) -> None:
         if page_uid and page_uid not in bid_data.pages:
-            raise McpReadError(f"Unknown page_uid: {page_uid}")
+            raise _unknown_page_uid(page_uid)
 
     def _named_views(self, bid_data: BidLoadResult) -> list[NamedView]:
         views = []
@@ -2109,11 +2141,11 @@ class McpReadService:
         takeoffs = list(bid_data.bid_takeoffs)
         if page_uid:
             if page_uid not in bid_data.pages:
-                raise McpReadError(f"Unknown page_uid: {page_uid}")
+                raise _unknown_page_uid(page_uid)
             takeoffs = [t for t in takeoffs if t.page_uid == page_uid]
         if condition_uid:
             if condition_uid not in bid_data.bid_conditions:
-                raise McpReadError(f"Unknown condition_uid: {condition_uid}")
+                raise _unknown_condition_uid(condition_uid)
             takeoffs = [t for t in takeoffs if t.condition_uid == condition_uid]
         if visible_only:
             takeoffs = [

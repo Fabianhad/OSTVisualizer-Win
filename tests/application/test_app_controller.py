@@ -6,7 +6,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from ost_visualizer.application.app_controller import AppController
+from ost_visualizer.application.app_controller import (
+    AppController,
+    AppControllerServices,
+)
 from ost_visualizer.application.builders.orchestrator_builder import AppOrchestrators
 from ost_visualizer.application.dtos.file_dto import FileLoadResultDto
 from ost_visualizer.application.events.app_events import AppEvents
@@ -23,20 +26,50 @@ from ost_visualizer.infrastructure.database.descriptor_registry import (
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 
 
+def _hook_failed() -> RuntimeError:
+    return RuntimeError("hook failed")
+
+
+def _worker_could_not_be_scheduled() -> RuntimeError:
+    return RuntimeError("worker could not be scheduled")
+
+
+def _unsubscribe_failed() -> RuntimeError:
+    return RuntimeError("unsubscribe failed")
+
+
+def _container_failed() -> RuntimeError:
+    return RuntimeError("container failed")
+
+
+def _transient_unsubscribe_failure() -> RuntimeError:
+    return RuntimeError("transient unsubscribe failure")
+
+
+def _failed(name) -> RuntimeError:
+    return RuntimeError(f"{name} failed")
+
+
+_SERVICE_NAMES = frozenset(AppControllerServices.__dataclass_fields__)
+
+
 def _make_controller(**overrides):
     dependencies = {
         "container": ServiceContainer(),
         "event_bus": EventBus(),
         "logger": logging.getLogger(__name__),
         "orchestrators": None,
+    }
+    services = {
         "project_data_service": None,
         "file_loading_service": None,
         "load_files_from_config_use_case": None,
         "working_directory_service": None,
         "file_state_model": None,
     }
-    dependencies.update(overrides)
-    return AppController(**dependencies)
+    for name, value in overrides.items():
+        (services if name in _SERVICE_NAMES else dependencies)[name] = value
+    return AppController(services=AppControllerServices(**services), **dependencies)
 
 
 class FakeEventBus(EventBus):
@@ -70,7 +103,7 @@ class AppControllerLifecycleTests(unittest.TestCase):
             def unsubscribe(self, event_type, callback):
                 self.attempts += 1
                 if self.attempts == 1:
-                    raise RuntimeError("transient unsubscribe failure")
+                    raise _transient_unsubscribe_failure()
                 super().unsubscribe(event_type, callback)
 
         bus = FailsOnceEventBus()
@@ -86,11 +119,13 @@ class AppControllerLifecycleTests(unittest.TestCase):
                 lifecycle=object(),
                 license=license_orchestrator,
             ),
-            project_data_service=None,
-            file_loading_service=None,
-            load_files_from_config_use_case=None,
-            working_directory_service=None,
-            file_state_model=None,
+            services=AppControllerServices(
+                project_data_service=None,
+                file_loading_service=None,
+                load_files_from_config_use_case=None,
+                working_directory_service=None,
+                file_state_model=None,
+            ),
             cleanup_hooks=[lambda: hooks.append("done")],
         )
         controller.subscribe_to_event(
@@ -134,14 +169,18 @@ class AppControllerLifecycleTests(unittest.TestCase):
             event_bus=FakeEventBus(),
             logger=logging.getLogger("test"),
             orchestrators=None,
-            project_data_service=None,
-            file_loading_service=None,
-            load_files_from_config_use_case=None,
-            working_directory_service=SimpleNamespace(
-                create_database=lambda name=None, progress_callback=None: created_path
+            services=AppControllerServices(
+                project_data_service=None,
+                file_loading_service=None,
+                load_files_from_config_use_case=None,
+                working_directory_service=SimpleNamespace(
+                    create_database=lambda name=None, progress_callback=None: (
+                        created_path
+                    )
+                ),
+                file_state_model=state,
+                database_descriptor_registry=registry,
             ),
-            file_state_model=state,
-            database_descriptor_registry=registry,
         )
         self.assertEqual(controller.create_new_database(), str(created_path))
         self.assertEqual(len(state.file_entries), 1)
@@ -214,11 +253,13 @@ class AppControllerLifecycleTests(unittest.TestCase):
                 lifecycle=object(),
                 license=license_orchestrator,
             ),
-            project_data_service=object(),
-            file_loading_service=object(),
-            load_files_from_config_use_case=object(),
-            working_directory_service=object(),
-            file_state_model=object(),
+            services=AppControllerServices(
+                project_data_service=object(),
+                file_loading_service=object(),
+                load_files_from_config_use_case=object(),
+                working_directory_service=object(),
+                file_state_model=object(),
+            ),
             cleanup_hooks=[lambda: hook_calls.append("hook")],
         )
 
@@ -254,7 +295,7 @@ class AppControllerLifecycleTests(unittest.TestCase):
         class FailingEventBus(FakeEventBus):
             def unsubscribe(self, event_type, callback):
                 self.unsubscriptions.append((event_type, callback))
-                raise RuntimeError("unsubscribe failed")
+                raise _unsubscribe_failed()
 
         class FailingCleanup:
             def __init__(self, name, *, fails=False):
@@ -264,17 +305,17 @@ class AppControllerLifecycleTests(unittest.TestCase):
             def cleanup(self):
                 cleanup_calls.append(self.name)
                 if self.fails:
-                    raise RuntimeError(f"{self.name} failed")
+                    raise _failed(self.name)
 
         class FailingContainer(ServiceContainer):
             def clear(self):
                 cleanup_calls.append("container")
                 super().clear()
-                raise RuntimeError("container failed")
+                raise _container_failed()
 
         def failing_hook():
             cleanup_calls.append("failing-hook")
-            raise RuntimeError("hook failed")
+            raise _hook_failed()
 
         event_bus = FailingEventBus()
         container = FailingContainer()
@@ -288,11 +329,13 @@ class AppControllerLifecycleTests(unittest.TestCase):
                 lifecycle=object(),
                 license=FailingCleanup("license"),
             ),
-            project_data_service=object(),
-            file_loading_service=object(),
-            load_files_from_config_use_case=object(),
-            working_directory_service=object(),
-            file_state_model=object(),
+            services=AppControllerServices(
+                project_data_service=object(),
+                file_loading_service=object(),
+                load_files_from_config_use_case=object(),
+                working_directory_service=object(),
+                file_state_model=object(),
+            ),
             cleanup_hooks=[
                 failing_hook,
                 lambda: cleanup_calls.append("successful-hook"),
@@ -648,7 +691,7 @@ class AppControllerDatabaseRestoreTests(unittest.TestCase):
         )
 
         def fail_start(_database_id, **_kwargs):
-            raise RuntimeError("worker could not be scheduled")
+            raise _worker_could_not_be_scheduled()
 
         connected, disconnected = [], []
         services = {

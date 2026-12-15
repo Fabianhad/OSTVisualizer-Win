@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import contextlib
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import pyodbc
@@ -49,6 +49,105 @@ if TYPE_CHECKING:
 
 _MAX_HYDRATION_BATCH_PARAMETERS = 2000
 _MAX_HYDRATION_BATCH_QUERIES = 400
+
+
+@dataclass(frozen=True)
+class _HydrationNeeds:
+    takeoff_bids: set
+    condition_bids: set
+    area_bids: set
+    bid_data_bids: set
+    needs_hierarchy: bool
+    cover_sheet_bids: set
+    delete_content_bids: set
+    needs_default_layers: bool
+    master_resource_types: set
+
+
+@dataclass(frozen=True)
+class _MasterDataHydration:
+    job_statuses: tuple | None = None
+    employees: tuple | None = None
+    pay_classes: tuple | None = None
+    used_job_status_uids: frozenset | None = None
+    used_employee_uids: frozenset | None = None
+
+
+def _hydration_needs(hydration_changes) -> _HydrationNeeds:
+    takeoff_bids = {
+        change.resource.bid_uid
+        for change in hydration_changes
+        if change.resource.bid_uid is not None
+        and BID_CONTENT_FAMILY_BY_RESOURCE_TYPE.get(change.resource.resource_type)
+        == CollaborationResourceFamily.TAKEOFFS.value
+    }
+    condition_bids = {
+        change.resource.bid_uid
+        for change in hydration_changes
+        if change.resource.bid_uid is not None
+        and change.resource.resource_type in CONDITION_RESOURCE_TYPES
+    }.union(takeoff_bids)
+    area_bids = {
+        change.resource.bid_uid
+        for change in hydration_changes
+        if change.resource.bid_uid is not None
+        and change.resource.resource_type in AREA_RESOURCE_TYPES
+    }
+    bid_data_bids = {
+        change.resource.bid_uid
+        for change in hydration_changes
+        if change.resource.bid_uid is not None
+        and change.resource.resource_type in BID_CONTENT_RESOURCE_TYPES
+    }
+    hierarchy_display_master_types = {
+        CollaborationResourceType.JOB_STATUS.value,
+        CollaborationResourceType.JOB_STATUSES_COLLECTION.value,
+        CollaborationResourceType.EMPLOYEE.value,
+        CollaborationResourceType.EMPLOYEES_COLLECTION.value,
+    }
+    needs_hierarchy = any(
+        change.resource.resource_type in HIERARCHY_RESOURCE_TYPES
+        or change.resource.resource_type in hierarchy_display_master_types
+        for change in hydration_changes
+    )
+    cover_sheet_bids = {
+        change.resource.bid_uid
+        for change in hydration_changes
+        if change.resource.bid_uid is not None
+        and change.resource.resource_type == CollaborationResourceType.COVER_SHEET.value
+    }
+    delete_content_bids = set(cover_sheet_bids)
+    delete_content_bids.update(
+        change.resource.bid_uid
+        for change in hydration_changes
+        if change.resource.bid_uid is not None
+        and change.resource.resource_type
+        in {
+            CollaborationResourceType.PAGE.value,
+            CollaborationResourceType.PAGES_COLLECTION.value,
+        }
+    )
+    needs_default_layers = any(
+        change.resource.resource_type
+        == CollaborationResourceType.DEFAULT_LAYERS_COLLECTION.value
+        for change in hydration_changes
+    )
+    master_resource_types = {
+        change.resource.resource_type
+        for change in hydration_changes
+        if change.resource.resource_type in MASTER_DATA_RESOURCE_TYPES
+    }
+    return _HydrationNeeds(
+        takeoff_bids=takeoff_bids,
+        condition_bids=condition_bids,
+        area_bids=area_bids,
+        bid_data_bids=bid_data_bids,
+        needs_hierarchy=needs_hierarchy,
+        cover_sheet_bids=cover_sheet_bids,
+        delete_content_bids=delete_content_bids,
+        needs_default_layers=needs_default_layers,
+        master_resource_types=master_resource_types,
+    )
 
 
 class SqlRemoteChangeReader(IRemoteChangeReader):
@@ -146,6 +245,75 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
     def hydrate_connection(
         self, batch: DatabaseChangeBatch, connection
     ) -> HydratedDatabaseChangeBatch:
+        hydration_changes = self._expand_global_bid_changes(batch, connection)
+        needs = _hydration_needs(hydration_changes)
+        if (
+            not needs.condition_bids
+            and not needs.area_bids
+            and not needs.bid_data_bids
+            and not needs.needs_hierarchy
+            and not needs.needs_default_layers
+            and not needs.master_resource_types
+            and not needs.cover_sheet_bids
+        ):
+            return HydratedDatabaseChangeBatch(batch=batch)
+        if self._is_takeoff_only_hydration(needs, hydration_changes):
+            return self._hydrate_takeoff_only_batch(
+                batch,
+                connection,
+                tuple(sorted(needs.takeoff_bids)),
+            )
+        hierarchy_file = None
+        hierarchy_cdn_types = {}
+        default_layers = None
+        settings_defaults = None
+        if needs.needs_hierarchy:
+            hierarchy_file, hierarchy_cdn_types = self._reader.parse_file_connection(
+                batch.database_id, connection
+            )
+            settings_defaults = self._reader._parse_settings_defaults(connection)
+        if needs.needs_default_layers:
+            default_layers = tuple(self._reader._parse_default_layers(connection))
+        master_data = self._hydrate_master_data(connection, needs.master_resource_types)
+        cover_sheet_by_bid = {}
+        for bid_uid in sorted(needs.cover_sheet_bids):
+            cover_sheet = self._reader._parse_cover_sheet_data(connection, str(bid_uid))
+            if cover_sheet is not None:
+                cover_sheet_by_bid[bid_uid] = cover_sheet
+        page_delete_content_uids_by_bid = {}
+        for bid_uid in sorted(needs.delete_content_bids):
+            page_delete_content_uids_by_bid[bid_uid] = frozenset(
+                self._reader._parse_pages_with_delete_content(connection, str(bid_uid))
+            )
+        conditions_by_bid, folders_by_bid, areas_by_bid = (
+            self._hydrate_conditions_and_areas(
+                connection, needs.condition_bids, needs.area_bids
+            )
+        )
+        bid_data_by_bid = self._hydrate_bid_data(
+            connection, hydration_changes, needs.bid_data_bids
+        )
+        return HydratedDatabaseChangeBatch(
+            batch=batch,
+            conditions_by_bid=conditions_by_bid,
+            condition_folders_by_bid=folders_by_bid,
+            areas_by_bid=areas_by_bid,
+            bid_data_by_bid=bid_data_by_bid,
+            hierarchy_file=hierarchy_file,
+            cdn_types=hierarchy_cdn_types,
+            default_layers=default_layers,
+            job_statuses=master_data.job_statuses,
+            employees=master_data.employees,
+            pay_classes=master_data.pay_classes,
+            used_job_status_uids=master_data.used_job_status_uids,
+            used_employee_uids=master_data.used_employee_uids,
+            cover_sheet_by_bid=cover_sheet_by_bid,
+            page_delete_content_uids_by_bid=page_delete_content_uids_by_bid,
+            settings_defaults=settings_defaults,
+        )
+
+    @staticmethod
+    def _expand_global_bid_changes(batch: DatabaseChangeBatch, connection):
         global_bid_types = {
             name
             for name, definition in COLLABORATION_RESOURCE_CATALOG.items()
@@ -157,110 +325,41 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
             if change.resource.bid_uid is None
             and change.resource.resource_type in global_bid_types
         )
-        hydration_changes = batch.changes
-        if global_changes:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT [UID] FROM [Bids] ORDER BY [UID]")
-                bid_uids = tuple(int(row[0]) for row in cursor.fetchall())
-            expanded_changes = []
-            for change in batch.changes:
-                if change not in global_changes:
-                    expanded_changes.append(change)
-                    continue
-                expanded_changes.extend(
-                    replace(
-                        change,
-                        resource=replace(
-                            change.resource, resource_id=str(bid_uid), bid_uid=bid_uid
-                        ),
-                    )
-                    for bid_uid in bid_uids
+        if not global_changes:
+            return batch.changes
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT [UID] FROM [Bids] ORDER BY [UID]")
+            bid_uids = tuple(int(row[0]) for row in cursor.fetchall())
+        expanded_changes = []
+        for change in batch.changes:
+            if change not in global_changes:
+                expanded_changes.append(change)
+                continue
+            expanded_changes.extend(
+                replace(
+                    change,
+                    resource=replace(
+                        change.resource, resource_id=str(bid_uid), bid_uid=bid_uid
+                    ),
                 )
-            hydration_changes = tuple(expanded_changes)
-        takeoff_bids = {
-            change.resource.bid_uid
-            for change in hydration_changes
-            if change.resource.bid_uid is not None
-            and BID_CONTENT_FAMILY_BY_RESOURCE_TYPE.get(change.resource.resource_type)
-            == CollaborationResourceFamily.TAKEOFFS.value
-        }
-        condition_bids = {
-            change.resource.bid_uid
-            for change in hydration_changes
-            if change.resource.bid_uid is not None
-            and change.resource.resource_type in CONDITION_RESOURCE_TYPES
-        }.union(takeoff_bids)
-        area_bids = {
-            change.resource.bid_uid
-            for change in hydration_changes
-            if change.resource.bid_uid is not None
-            and change.resource.resource_type in AREA_RESOURCE_TYPES
-        }
-        bid_data_bids = {
-            change.resource.bid_uid
-            for change in hydration_changes
-            if change.resource.bid_uid is not None
-            and change.resource.resource_type in BID_CONTENT_RESOURCE_TYPES
-        }
-        hierarchy_display_master_types = {
-            CollaborationResourceType.JOB_STATUS.value,
-            CollaborationResourceType.JOB_STATUSES_COLLECTION.value,
-            CollaborationResourceType.EMPLOYEE.value,
-            CollaborationResourceType.EMPLOYEES_COLLECTION.value,
-        }
-        needs_hierarchy = any(
-            change.resource.resource_type in HIERARCHY_RESOURCE_TYPES
-            or change.resource.resource_type in hierarchy_display_master_types
-            for change in hydration_changes
-        )
-        cover_sheet_bids = {
-            change.resource.bid_uid
-            for change in hydration_changes
-            if change.resource.bid_uid is not None
-            and change.resource.resource_type
-            == CollaborationResourceType.COVER_SHEET.value
-        }
-        delete_content_bids = set(cover_sheet_bids)
-        delete_content_bids.update(
-            change.resource.bid_uid
-            for change in hydration_changes
-            if change.resource.bid_uid is not None
-            and change.resource.resource_type
-            in {
-                CollaborationResourceType.PAGE.value,
-                CollaborationResourceType.PAGES_COLLECTION.value,
-            }
-        )
-        needs_default_layers = any(
-            change.resource.resource_type
-            == CollaborationResourceType.DEFAULT_LAYERS_COLLECTION.value
-            for change in hydration_changes
-        )
-        master_resource_types = {
-            change.resource.resource_type
-            for change in hydration_changes
-            if change.resource.resource_type in MASTER_DATA_RESOURCE_TYPES
-        }
-        if (
-            not condition_bids
-            and not area_bids
-            and not bid_data_bids
-            and not needs_hierarchy
-            and not needs_default_layers
-            and not master_resource_types
-            and not cover_sheet_bids
-        ):
-            return HydratedDatabaseChangeBatch(batch=batch)
-        takeoff_only = (
+                for bid_uid in bid_uids
+            )
+        return tuple(expanded_changes)
+
+    def _is_takeoff_only_hydration(
+        self, needs: _HydrationNeeds, hydration_changes
+    ) -> bool:
+        takeoff_bids = needs.takeoff_bids
+        return (
             isinstance(self._reader, SqlProjectReader)
             and bool(takeoff_bids)
-            and condition_bids == takeoff_bids
-            and bid_data_bids == takeoff_bids
-            and not area_bids
-            and not needs_hierarchy
-            and not needs_default_layers
-            and not master_resource_types
-            and not cover_sheet_bids
+            and needs.condition_bids == takeoff_bids
+            and needs.bid_data_bids == takeoff_bids
+            and not needs.area_bids
+            and not needs.needs_hierarchy
+            and not needs.needs_default_layers
+            and not needs.master_resource_types
+            and not needs.cover_sheet_bids
             and all(
                 change.resource.resource_type
                 in {
@@ -270,110 +369,98 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
                 for change in hydration_changes
             )
         )
-        if takeoff_only:
-            return self._hydrate_takeoff_only_batch(
-                batch,
-                connection,
-                tuple(sorted(takeoff_bids)),
+
+    def _hydrate_master_data(
+        self, connection, master_resource_types: set
+    ) -> _MasterDataHydration:
+        if not master_resource_types:
+            return _MasterDataHydration()
+        job_statuses = None
+        used_job_status_uids = None
+        employees = None
+        used_employee_uids = None
+        pay_classes = None
+        if master_resource_types.intersection(
+            {
+                CollaborationResourceType.JOB_STATUS.value,
+                CollaborationResourceType.JOB_STATUSES_COLLECTION.value,
+            }
+        ):
+            job_statuses = tuple(self._reader._parse_job_statuses(connection))
+            used_job_status_uids = frozenset(
+                self._reader._parse_used_job_status_uids(connection)
             )
+        needs_people = bool(
+            master_resource_types.intersection(
+                {
+                    CollaborationResourceType.EMPLOYEE.value,
+                    CollaborationResourceType.EMPLOYEES_COLLECTION.value,
+                    CollaborationResourceType.PAY_CLASS.value,
+                    CollaborationResourceType.PAY_CLASSES_COLLECTION.value,
+                }
+            )
+        )
+        if needs_people:
+            parsed_employees, parsed_pay_classes = (
+                self._reader._parse_employees_and_pay_classes(connection)
+            )
+            if master_resource_types.intersection(
+                {
+                    CollaborationResourceType.EMPLOYEE.value,
+                    CollaborationResourceType.EMPLOYEES_COLLECTION.value,
+                }
+            ):
+                employees = tuple(parsed_employees)
+                used_employee_uids = frozenset(
+                    self._reader._parse_used_employee_uids(connection)
+                )
+            if master_resource_types.intersection(
+                {
+                    CollaborationResourceType.PAY_CLASS.value,
+                    CollaborationResourceType.PAY_CLASSES_COLLECTION.value,
+                }
+            ):
+                pay_classes = tuple(parsed_pay_classes)
+        return _MasterDataHydration(
+            job_statuses=job_statuses,
+            employees=employees,
+            pay_classes=pay_classes,
+            used_job_status_uids=used_job_status_uids,
+            used_employee_uids=used_employee_uids,
+        )
+
+    def _hydrate_conditions_and_areas(
+        self, connection, condition_bids: set, area_bids: set
+    ):
         conditions_by_bid = {}
         folders_by_bid = {}
         areas_by_bid = {}
-        bid_data_by_bid = {}
-        hierarchy_file = None
-        hierarchy_cdn_types = {}
-        default_layers = None
-        job_statuses = None
-        employees = None
-        pay_classes = None
-        used_job_status_uids = None
-        used_employee_uids = None
-        cover_sheet_by_bid = {}
-        page_delete_content_uids_by_bid = {}
-        settings_defaults = None
-        if needs_hierarchy:
-            hierarchy_file, hierarchy_cdn_types = self._reader.parse_file_connection(
-                batch.database_id, connection
+        if not condition_bids and not area_bids:
+            return conditions_by_bid, folders_by_bid, areas_by_bid
+        schema = self._reader._schema(connection)
+        cdn_types = self._reader._parse_cdn_types(connection) if condition_bids else {}
+        for bid_uid in sorted(condition_bids):
+            key = str(bid_uid)
+            bid_layers = self._reader._parse_bid_layers_for_bid(connection, key)
+            conditions_by_bid[bid_uid] = self._reader._parse_bid_conditions_for_bid(
+                connection,
+                key,
+                bid_layers,
+                cdn_types,
+                schema,
             )
-            settings_defaults = self._reader._parse_settings_defaults(connection)
-        if needs_default_layers:
-            default_layers = tuple(self._reader._parse_default_layers(connection))
-        if master_resource_types:
-            if master_resource_types.intersection(
-                {
-                    CollaborationResourceType.JOB_STATUS.value,
-                    CollaborationResourceType.JOB_STATUSES_COLLECTION.value,
-                }
-            ):
-                job_statuses = tuple(self._reader._parse_job_statuses(connection))
-                used_job_status_uids = frozenset(
-                    self._reader._parse_used_job_status_uids(connection)
-                )
-            needs_people = bool(
-                master_resource_types.intersection(
-                    {
-                        CollaborationResourceType.EMPLOYEE.value,
-                        CollaborationResourceType.EMPLOYEES_COLLECTION.value,
-                        CollaborationResourceType.PAY_CLASS.value,
-                        CollaborationResourceType.PAY_CLASSES_COLLECTION.value,
-                    }
-                )
+            folders_by_bid[bid_uid] = self._reader._parse_bid_condition_folders_for_bid(
+                connection, key, schema
             )
-            if needs_people:
-                parsed_employees, parsed_pay_classes = (
-                    self._reader._parse_employees_and_pay_classes(connection)
-                )
-                if master_resource_types.intersection(
-                    {
-                        CollaborationResourceType.EMPLOYEE.value,
-                        CollaborationResourceType.EMPLOYEES_COLLECTION.value,
-                    }
-                ):
-                    employees = tuple(parsed_employees)
-                    used_employee_uids = frozenset(
-                        self._reader._parse_used_employee_uids(connection)
-                    )
-                if master_resource_types.intersection(
-                    {
-                        CollaborationResourceType.PAY_CLASS.value,
-                        CollaborationResourceType.PAY_CLASSES_COLLECTION.value,
-                    }
-                ):
-                    pay_classes = tuple(parsed_pay_classes)
-        for bid_uid in sorted(cover_sheet_bids):
-            cover_sheet = self._reader._parse_cover_sheet_data(connection, str(bid_uid))
-            if cover_sheet is not None:
-                cover_sheet_by_bid[bid_uid] = cover_sheet
-        for bid_uid in sorted(delete_content_bids):
-            page_delete_content_uids_by_bid[bid_uid] = frozenset(
-                self._reader._parse_pages_with_delete_content(connection, str(bid_uid))
+        for bid_uid in sorted(area_bids):
+            areas_by_bid[bid_uid] = tuple(
+                self._reader._parse_bid_areas_for_bid(
+                    connection, str(bid_uid), schema
+                ).values()
             )
-        if condition_bids or area_bids:
-            schema = self._reader._schema(connection)
-            cdn_types = (
-                self._reader._parse_cdn_types(connection) if condition_bids else {}
-            )
-            for bid_uid in sorted(condition_bids):
-                key = str(bid_uid)
-                bid_layers = self._reader._parse_bid_layers_for_bid(connection, key)
-                conditions_by_bid[bid_uid] = self._reader._parse_bid_conditions_for_bid(
-                    connection,
-                    key,
-                    bid_layers,
-                    cdn_types,
-                    schema,
-                )
-                folders_by_bid[bid_uid] = (
-                    self._reader._parse_bid_condition_folders_for_bid(
-                        connection, key, schema
-                    )
-                )
-            for bid_uid in sorted(area_bids):
-                areas_by_bid[bid_uid] = tuple(
-                    self._reader._parse_bid_areas_for_bid(
-                        connection, str(bid_uid), schema
-                    ).values()
-                )
+        return conditions_by_bid, folders_by_bid, areas_by_bid
+
+    def _hydrate_bid_data(self, connection, hydration_changes, bid_data_bids: set):
         families_by_bid = {
             bid_uid: {
                 BID_CONTENT_FAMILY_BY_RESOURCE_TYPE[change.resource.resource_type]
@@ -383,86 +470,74 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
             }
             for bid_uid in bid_data_bids
         }
-        if bid_data_bids:
-            schema = self._reader._schema(connection)
-            for bid_uid in sorted(bid_data_bids):
-                bid_key = str(bid_uid)
-                families = families_by_bid[bid_uid]
-                needs_page_graph = bool(
-                    families
-                    & {
-                        CollaborationResourceFamily.PAGES.value,
-                        CollaborationResourceFamily.TAKEOFFS.value,
-                    }
-                )
-                raw_layers = (
-                    self._reader._parse_bid_layers_for_bid(connection, bid_key)
-                    if families
-                    & {
-                        CollaborationResourceFamily.PAGES.value,
-                        CollaborationResourceFamily.ANNOTATIONS.value,
-                    }
-                    else {}
-                )
-                takeoffs, takeoff_extras = (
-                    self._reader._parse_bid_takeoffs_for_bid(
-                        connection, bid_key, schema
-                    )
-                    if needs_page_graph
-                    else ([], {})
-                )
-                pages = (
-                    self._reader._parse_bid_pages_for_bid(
-                        connection, bid_key, raw_layers, schema
-                    )
-                    if needs_page_graph
-                    else {}
-                )
-                annotations = (
-                    self._reader._parse_bid_annotations_for_bid(
-                        connection, bid_key, raw_layers, schema
-                    )
-                    if CollaborationResourceFamily.ANNOTATIONS.value in families
-                    else []
-                )
-                page_area_selections = (
-                    self._reader._parse_page_area_selections_for_bid(
-                        connection, bid_key, pages, schema
-                    )
-                    if CollaborationResourceFamily.PAGES.value in families
-                    else {}
-                )
-                layers = (
-                    self._reader._parse_bid_layers_for_sidebar(connection, bid_key)
-                    if CollaborationResourceFamily.LAYERS.value in families
-                    else []
-                )
-                bid_data_by_bid[bid_uid] = BidLoadResult(
-                    bid_takeoffs=takeoffs,
-                    bid_pages=pages,
-                    pages=build_pages_from_bid_data(pages, takeoffs),
-                    page_area_selections=page_area_selections,
-                    bid_annotations=annotations,
-                    bid_layers=layers,
-                    takeoff_extras=takeoff_extras,
-                )
-        return HydratedDatabaseChangeBatch(
-            batch=batch,
-            conditions_by_bid=conditions_by_bid,
-            condition_folders_by_bid=folders_by_bid,
-            areas_by_bid=areas_by_bid,
-            bid_data_by_bid=bid_data_by_bid,
-            hierarchy_file=hierarchy_file,
-            cdn_types=hierarchy_cdn_types,
-            default_layers=default_layers,
-            job_statuses=job_statuses,
-            employees=employees,
-            pay_classes=pay_classes,
-            used_job_status_uids=used_job_status_uids,
-            used_employee_uids=used_employee_uids,
-            cover_sheet_by_bid=cover_sheet_by_bid,
-            page_delete_content_uids_by_bid=page_delete_content_uids_by_bid,
-            settings_defaults=settings_defaults,
+        bid_data_by_bid = {}
+        if not bid_data_bids:
+            return bid_data_by_bid
+        schema = self._reader._schema(connection)
+        for bid_uid in sorted(bid_data_bids):
+            bid_data_by_bid[bid_uid] = self._hydrate_bid_data_for_bid(
+                connection, str(bid_uid), families_by_bid[bid_uid], schema
+            )
+        return bid_data_by_bid
+
+    def _hydrate_bid_data_for_bid(
+        self, connection, bid_key: str, families: set, schema
+    ) -> BidLoadResult:
+        needs_page_graph = bool(
+            families
+            & {
+                CollaborationResourceFamily.PAGES.value,
+                CollaborationResourceFamily.TAKEOFFS.value,
+            }
+        )
+        raw_layers = (
+            self._reader._parse_bid_layers_for_bid(connection, bid_key)
+            if families
+            & {
+                CollaborationResourceFamily.PAGES.value,
+                CollaborationResourceFamily.ANNOTATIONS.value,
+            }
+            else {}
+        )
+        takeoffs, takeoff_extras = (
+            self._reader._parse_bid_takeoffs_for_bid(connection, bid_key, schema)
+            if needs_page_graph
+            else ([], {})
+        )
+        pages = (
+            self._reader._parse_bid_pages_for_bid(
+                connection, bid_key, raw_layers, schema
+            )
+            if needs_page_graph
+            else {}
+        )
+        annotations = (
+            self._reader._parse_bid_annotations_for_bid(
+                connection, bid_key, raw_layers, schema
+            )
+            if CollaborationResourceFamily.ANNOTATIONS.value in families
+            else []
+        )
+        page_area_selections = (
+            self._reader._parse_page_area_selections_for_bid(
+                connection, bid_key, pages, schema
+            )
+            if CollaborationResourceFamily.PAGES.value in families
+            else {}
+        )
+        layers = (
+            self._reader._parse_bid_layers_for_sidebar(connection, bid_key)
+            if CollaborationResourceFamily.LAYERS.value in families
+            else []
+        )
+        return BidLoadResult(
+            bid_takeoffs=takeoffs,
+            bid_pages=pages,
+            pages=build_pages_from_bid_data(pages, takeoffs),
+            page_area_selections=page_area_selections,
+            bid_annotations=annotations,
+            bid_layers=layers,
+            takeoff_extras=takeoff_extras,
         )
 
     def _hydrate_takeoff_only_batch(

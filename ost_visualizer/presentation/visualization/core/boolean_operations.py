@@ -1,6 +1,7 @@
 import logging
 
 from ....domain.dtos.mesh_metadata_dto import MeshMetadata
+from ...errors import boolean_operations_need_condition_type
 from ...texts import (
     BOOLEAN_OPERATIONS_LOG_BOOLEAN_OPERATIONS_FAILED_RETURNING_POSITIVE_MESHES,
 )
@@ -26,10 +27,7 @@ def _require_condition_types(
 ) -> None:
     for _, meta in meshes_with_metadata:
         if "condition_type" not in meta:
-            raise ValueError(
-                "Boolean operations need condition_type for takeoff "
-                f"{meta.get('takeoff_uid', '')}"
-            )
+            raise boolean_operations_need_condition_type(meta.get("takeoff_uid", ""))
 
 
 def _bounds(mesh: MeshData) -> tuple[tuple[float, ...], tuple[float, ...]]:

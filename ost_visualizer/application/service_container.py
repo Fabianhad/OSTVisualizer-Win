@@ -1,6 +1,8 @@
 from collections.abc import Callable
 from typing import Any
 
+from .errors import service_not_found
+
 
 class ServiceContainer:
     def __init__(self):
@@ -22,7 +24,7 @@ class ServiceContainer:
             if self._singletons[name] is None:
                 self._singletons[name] = self._factories[name]()
             return self._singletons[name]
-        raise KeyError(f"Service '{name}' not found")
+        raise service_not_found(name)
 
     def get_by_interface(self, iface: type) -> list[Any]:
         results = [svc for svc in self._services.values() if isinstance(svc, iface)]

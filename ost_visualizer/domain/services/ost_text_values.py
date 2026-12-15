@@ -1,6 +1,8 @@
 import datetime
 from decimal import Decimal
 
+from ..errors import non_finite_decimal_value
+
 _DATETIME_PART_COUNT = 6
 
 
@@ -25,7 +27,7 @@ def parse_ost_datetime(text: str | None) -> datetime.datetime | None:
 
 def format_ost_decimal(value: Decimal) -> str:
     if not value.is_finite():
-        raise ValueError(f"Non-finite decimal value cannot be written: {value}")
+        raise non_finite_decimal_value(value)
     if value == int(value):
         return str(int(value))
     return format(value, "f").rstrip("0").rstrip(".")

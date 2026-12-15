@@ -97,6 +97,14 @@ from tests.helpers.sql.database_foundation_support import (
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _qt_event_loop_did_not_remain() -> AssertionError:
+    return AssertionError("The Qt event loop did not remain responsive")
+
+
+def _database_initialization_failed() -> DatabaseCatalogError:
+    return DatabaseCatalogError("Database initialization failed.")
+
+
 class SqlDatabaseDialogSqlCleanupTests(NoModalWarnings, unittest.TestCase):
     def test_properties_dialog_cleanup_releases_initial_connection_secret(self):
 
@@ -324,7 +332,7 @@ class SqlDatabaseDialogSqlDialogTests(NoModalWarnings, unittest.TestCase):
             ):
                 _ = application_version, actor
                 if self.should_fail:
-                    raise DatabaseCatalogError("Database initialization failed.")
+                    raise _database_initialization_failed()
                 return SqlDatabaseCreationResult(
                     SqlServerDatabaseLocation(
                         server=location.server,
@@ -654,7 +662,7 @@ class SqlDatabaseDialogCreationDialogIdentityTests(NoModalWarnings, unittest.Tes
             kwargs["progress"]("Verifying runtime permissions")
             entered.set()
             if not release.wait(3):
-                raise AssertionError("The Qt event loop did not remain responsive")
+                raise _qt_event_loop_did_not_remain()
             return SqlDatabaseCreationResult(
                 replace(
                     location,
@@ -992,7 +1000,7 @@ class SqlDatabaseDialogCreationReleaseBoundaryTests(NoModalWarnings, unittest.Te
         def create(location, name, password, **kwargs):
             entered.set()
             if not release.wait(3):
-                raise AssertionError("The Qt event loop did not remain responsive")
+                raise _qt_event_loop_did_not_remain()
             return SqlDatabaseCreationResult(self._entry().descriptor.sql_location, 1)
 
         creator.create_database_for_client.side_effect = create

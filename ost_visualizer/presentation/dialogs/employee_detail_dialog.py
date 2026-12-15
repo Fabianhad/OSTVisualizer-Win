@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import replace
 
 from PySide6 import QtCore, QtWidgets
@@ -43,7 +44,15 @@ from ..utils.combo_identity import (
 from ..utils.messagebox import confirm_not_found, show_warning
 from ..utils.qt_lifecycle import delete_later_if_valid
 from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
-from .payroll_class_dialog import PayrollClassListDialog
+from .payroll_class_dialog import PayrollClassDialogSources, PayrollClassListDialog
+
+
+def _right_aligned_label(text: str) -> QtWidgets.QLabel:
+    lbl = QtWidgets.QLabel(text)
+    lbl.setAlignment(
+        QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
+    )
+    return lbl
 
 
 class EmployeeDetailDialog(QtWidgets.QDialog):
@@ -58,6 +67,7 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         pay_classes_save_fn=None,
         pay_classes_save_async_fn=None,
         pay_class_usage_fn=None,
+        *,
         employee_baselines=None,
     ):
         super().__init__(parent)
@@ -91,6 +101,11 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         outer = QtWidgets.QHBoxLayout(self)
         outer.setContentsMargins(*RELAXED_MARGINS)
         outer.setSpacing(RELAXED_SPACING)
+        outer.addLayout(self._build_detail_grid(), 1)
+        outer.addLayout(self._build_button_column())
+        set_fixed_width_auto_height(self, EMPLOYEES_DETAIL_WIDTH)
+
+    def _build_detail_grid(self) -> QtWidgets.QGridLayout:
         grid = QtWidgets.QGridLayout()
         grid.setSpacing(COMPACT_SPACING)
         grid.setColumnStretch(1, 1)
@@ -103,29 +118,33 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
             QtWidgets.QSizePolicy.Policy.Expanding,
             QtWidgets.QSizePolicy.Policy.Fixed,
         )
-        align_right = (
-            QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
-        )
-
-        def _lbl(text: str) -> QtWidgets.QLabel:
-            lbl = QtWidgets.QLabel(text)
-            lbl.setAlignment(align_right)
-            return lbl
 
         def _edit() -> QtWidgets.QLineEdit:
             edit = QtWidgets.QLineEdit()
             edit.setSizePolicy(_preferred)
             return edit
 
+        self._add_identity_rows(grid, _expanding, _edit)
+        self._add_address_rows(grid, _edit)
+        self._add_contact_rows(grid, _edit)
+        return grid
+
+    def _add_identity_rows(
+        self,
+        grid: QtWidgets.QGridLayout,
+        expanding: QtWidgets.QSizePolicy,
+        make_edit: Callable[[], QtWidgets.QLineEdit],
+    ) -> None:
+        _lbl = _right_aligned_label
         self.edit_first_name = QtWidgets.QLineEdit()
-        self.edit_first_name.setSizePolicy(_expanding)
+        self.edit_first_name.setSizePolicy(expanding)
         self.edit_employee_no = QtWidgets.QLineEdit()
-        self.edit_employee_no.setSizePolicy(_expanding)
+        self.edit_employee_no.setSizePolicy(expanding)
         grid.addWidget(_lbl(EMPLOYEE_DETAIL_DIALOG_LABEL_FIRST_NAME), 0, 0)
         grid.addWidget(self.edit_first_name, 0, 1)
         grid.addWidget(_lbl(EMPLOYEE_DETAIL_DIALOG_LABEL_EMP_NO), 0, 2)
         grid.addWidget(self.edit_employee_no, 0, 3)
-        self.edit_last_name = _edit()
+        self.edit_last_name = make_edit()
         grid.addWidget(_lbl(EMPLOYEE_DETAIL_DIALOG_LABEL_LAST_NAME), 1, 0)
         grid.addWidget(self.edit_last_name, 1, 1)
         self.combo_pay_class = QtWidgets.QComboBox()
@@ -141,17 +160,24 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         pay_class_row.addWidget(self._btn_pay_class_picker)
         grid.addWidget(_lbl(EMPLOYEE_DETAIL_DIALOG_LABEL_PAY_CLASS), 1, 2)
         grid.addLayout(pay_class_row, 1, 3)
-        self.edit_address1 = _edit()
+
+    def _add_address_rows(
+        self,
+        grid: QtWidgets.QGridLayout,
+        make_edit: Callable[[], QtWidgets.QLineEdit],
+    ) -> None:
+        _lbl = _right_aligned_label
+        self.edit_address1 = make_edit()
         grid.addWidget(_lbl(EMPLOYEE_DETAIL_DIALOG_LABEL_ADDRESS_1), 2, 0)
         grid.addWidget(self.edit_address1, 2, 1)
-        self.edit_address2 = _edit()
+        self.edit_address2 = make_edit()
         grid.addWidget(_lbl(EMPLOYEE_DETAIL_DIALOG_LABEL_ADDRESS_2), 3, 0)
         grid.addWidget(self.edit_address2, 3, 1)
-        self.edit_city = _edit()
+        self.edit_city = make_edit()
         grid.addWidget(_lbl(EMPLOYEE_DETAIL_DIALOG_LABEL_CITY), 4, 0)
         grid.addWidget(self.edit_city, 4, 1)
-        self.edit_state = _edit()
-        self.edit_zip = _edit()
+        self.edit_state = make_edit()
+        self.edit_zip = make_edit()
         state_zip = QtWidgets.QHBoxLayout()
         state_zip.setSpacing(COMPACT_SPACING)
         state_zip.addWidget(self.edit_state)
@@ -159,16 +185,24 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         state_zip.addWidget(self.edit_zip)
         grid.addWidget(_lbl(EMPLOYEE_DETAIL_DIALOG_LABEL_STATE), 5, 0)
         grid.addLayout(state_zip, 5, 1)
-        self.edit_home_phone = _edit()
+
+    def _add_contact_rows(
+        self,
+        grid: QtWidgets.QGridLayout,
+        make_edit: Callable[[], QtWidgets.QLineEdit],
+    ) -> None:
+        _lbl = _right_aligned_label
+        self.edit_home_phone = make_edit()
         grid.addWidget(_lbl(EMPLOYEE_DETAIL_DIALOG_LABEL_HOME_PHONE), 6, 0)
         grid.addWidget(self.edit_home_phone, 6, 1)
-        self.edit_mobile_phone = _edit()
+        self.edit_mobile_phone = make_edit()
         grid.addWidget(_lbl(EMPLOYEE_DETAIL_DIALOG_LABEL_MOBILE_PHONE), 7, 0)
         grid.addWidget(self.edit_mobile_phone, 7, 1)
-        self.edit_email = _edit()
+        self.edit_email = make_edit()
         grid.addWidget(_lbl(EMPLOYEE_DETAIL_DIALOG_LABEL_E_MAIL), 8, 0)
         grid.addWidget(self.edit_email, 8, 1)
-        outer.addLayout(grid, 1)
+
+    def _build_button_column(self) -> QtWidgets.QVBoxLayout:
         btn_layout = QtWidgets.QVBoxLayout()
         btn_layout.setSpacing(COMPACT_SPACING)
         self.btn_ok = QtWidgets.QPushButton(EMPLOYEE_DETAIL_DIALOG_BUTTON_OK)
@@ -192,8 +226,7 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         self.btn_next.clicked.connect(self._on_next)
         btn_layout.addWidget(self.btn_next)
         btn_layout.addStretch()
-        outer.addLayout(btn_layout)
-        set_fixed_width_auto_height(self, EMPLOYEES_DETAIL_WIDTH)
+        return btn_layout
 
     def refresh_employees(self, employees, pay_classes=None) -> None:
         if self._employee_removed:
@@ -447,10 +480,12 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
             pay_classes=pay_classes,
             selected_uid=str(current_uid),
             used_pay_class_uids=used_uids,
-            used_uids_fn=self._pay_class_usage_fn,
+            sources=PayrollClassDialogSources(
+                used_uids_fn=self._pay_class_usage_fn,
+                save_fn=self._pay_classes_save_fn,
+                save_async_fn=self._pay_classes_save_async_fn,
+            ),
             initial_name=initial_name,
-            save_fn=self._pay_classes_save_fn,
-            save_async_fn=self._pay_classes_save_async_fn,
             workspace_state_model=self._workspace_state_model,
         )
         self._active_payroll_dialog = dialog

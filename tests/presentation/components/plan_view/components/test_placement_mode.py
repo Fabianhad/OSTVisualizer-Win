@@ -2601,3 +2601,465 @@ class PdfSnapVisibleBoxOriginTests(unittest.TestCase):
                 self.assertEqual(len(segments), 1)
                 for actual, expected in zip(segments[0], expected_pts, strict=False):
                     self.assertAlmostEqual(actual, expected * 2.0, places=3)
+
+
+class _RecordingPreviewHarness(PreviewHarness):
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    def _add_snap_cursor_marker(self, x, y, snap_kind):
+        self.calls.append(("marker", x, y, snap_kind))
+
+    def _request_place_preview_repaint(self):
+        self.calls.append(("repaint",))
+
+    def _add_place_handle(self, x, y, half=4.0):
+        super()._add_place_handle(x, y, half)
+        self.calls.append(("handle", x, y, half))
+
+    def is_inside_parent(self, ost_x, ost_y):
+        return ost_x <= _PARENT_SIZE and ost_y <= _PARENT_SIZE
+
+    def _check_hole_overlap(self, _pos, parent_uid=None, exclude_uid=None):
+        return False
+
+    def _update_parent_hole_preview(self, hole_path):
+        rect = hole_path.boundingRect()
+        self.calls.append(
+            ("hole_preview", rect.left(), rect.top(), rect.width(), rect.height())
+        )
+
+    def _add_dashed_path_preview(self, *_args, **_call_options):
+        self.calls.append(("dashed",))
+
+    def _add_secondary_condition_previews(self, *_args, **_call_options):
+        self.calls.append(("secondary",))
+
+
+class _RecordingAreaPressHarness(_interaction_support_AreaPlacementHarness):
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+        self.attachment_parent = None
+        self.inside_parent = True
+        self.in_sibling_hole = False
+        self.hole_overlap = False
+        self._scene_builder.get_coordinate_system().scale_ratio = 72.0
+        self._scene_builder.get_coordinate_system().view_scale = 1.0
+
+    def _pt_to_scene(self, x, y):
+        return QtCore.QPointF(float(x), float(y))
+
+    def mapFromScene(self, point):
+        return QtCore.QPoint(int(point.x()), int(point.y()))
+
+    def _area_final_endpoint_for_placement(self, _lx, _ly, ost_x, ost_y, _kind):
+        return SimpleNamespace(final_x=ost_x, final_y=ost_y)
+
+    def _condition_preview_color_and_opacity(self, condition_uid):
+        return "#123456", 1.0
+
+    def _flash_invalid_preview(self, condition_color):
+        self.calls.append(("flash", condition_color.name()))
+
+    def _find_attachment_parent_at(self, condition, position, tolerance):
+        self.calls.append(("find_parent", condition.uid, position, tolerance))
+        return self.attachment_parent
+
+    def _finish_area_placement_preview_state(self):
+        self.calls.append(("finish",))
+
+    def is_inside_parent(self, _ost_x, _ost_y):
+        return self.inside_parent
+
+    def _point_in_sibling_hole(self, _ost_x, _ost_y):
+        return self.in_sibling_hole
+
+    def _check_hole_overlap(self, _pos, parent_uid=None, exclude_uid=None):
+        return self.hole_overlap
+
+
+def _square_area_points():
+    return [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+
+
+class PlaceBranchCharacterizationTests(unittest.TestCase):
+    def setUp(self):
+        _interaction_support__app()
+
+    def test_preview_without_active_condition_draws_nothing(self):
+        harness = _RecordingPreviewHarness()
+        harness._place_session_uid = "missing"
+        harness.update_place_preview(QtCore.QPointF(1.0, 1.0))
+        self.assertEqual(harness.calls, [])
+
+    def test_count_and_attachment_preview_draw_only_the_snap_marker(self):
+        for condition_type in (Condition.TYPE_COUNT, Condition.TYPE_ATTACHMENT):
+            with self.subTest(condition_type=condition_type):
+                harness = _RecordingPreviewHarness()
+                harness._current_conditions["count"] = Condition(
+                    uid="count", condition_type=condition_type, layer_visible=True
+                )
+                harness._place_session_uid = "count"
+                harness.snap_result = (3.0, 4.0, 30.0, 40.0, 7)
+                harness.update_place_preview(QtCore.QPointF(3.0, 4.0))
+                self.assertEqual(
+                    harness.calls, [("marker", 30.0, 40.0, 7), ("repaint",)]
+                )
+
+    def test_linear_and_area_preview_before_first_point_draw_the_snap_marker(self):
+        for uid in ("linear", "area"):
+            with self.subTest(uid=uid):
+                harness = _RecordingPreviewHarness()
+                harness._current_conditions["area"] = Condition(
+                    uid="area",
+                    condition_type=Condition.TYPE_AREA,
+                    layer_visible=True,
+                )
+                harness._place_session_uid = uid
+                harness.snap_result = (3.0, 4.0, 30.0, 40.0, 7)
+                harness.update_place_preview(QtCore.QPointF(3.0, 4.0))
+                self.assertEqual(
+                    harness.calls, [("marker", 30.0, 40.0, 7), ("repaint",)]
+                )
+
+    def test_linear_preview_with_empty_path_stops_without_repaint(self):
+        harness = _RecordingPreviewHarness()
+        harness._place_points = [(0.0, 0.0)]
+        harness._place_linear_dragging = True
+        harness._build_linear_path = lambda *_args: QPainterPath()
+        harness.update_place_preview(QtCore.QPointF(10.0, 0.0))
+        self.assertEqual(harness.calls, [])
+        self.assertEqual(harness.pattern_angles, [])
+
+    def test_curved_linear_preview_adds_midpoint_handle(self):
+        harness = _RecordingPreviewHarness()
+        harness._current_conditions["linear"].is_curved_segment = True
+        harness._place_points = [(0.0, 0.0)]
+        harness._place_linear_dragging = True
+        harness.update_place_preview(QtCore.QPointF(10.0, 0.0))
+        self.assertEqual(
+            harness.handle_points,
+            [(0.0, 0.0, 4.0), (10.0, 0.0, 4.0), (5.0, 0.0, 4.0)],
+        )
+        self.assertEqual(harness.calls[-1], ("repaint",))
+
+    def _backout_rect_harness(self):
+        harness = _RecordingPreviewHarness()
+        harness._current_conditions["area"] = Condition(
+            uid="area", condition_type=Condition.TYPE_AREA, layer_visible=True
+        )
+        harness._place_session_uid = "area"
+        harness._backout_parent_uid = "parent"
+        harness._backout_active_uid = "area"
+        harness._place_points = [(0.0, 0.0)]
+        harness._place_area_rect_dragging = True
+        return harness
+
+    def test_backout_rect_preview_tracks_last_valid_corner(self):
+        harness = self._backout_rect_harness()
+        harness.snap_result = (6.0, 4.0, 6.0, 4.0, 0)
+        harness.update_place_preview(QtCore.QPointF(6.0, 4.0))
+        self.assertEqual(harness._backout_last_valid_ost, (6.0, 4.0))
+        self.assertEqual(
+            harness.calls[:2], [("hole_preview", 0.0, 0.0, 6.0, 4.0), ("dashed",)]
+        )
+        self.assertEqual(
+            harness.handle_points,
+            [
+                (0.0, 0.0, 4.0),
+                (6.0, 0.0, 4.0),
+                (6.0, 4.0, 4.0),
+                (0.0, 4.0, 4.0),
+                (3.0, 0.0, 2.5),
+                (6.0, 2.0, 2.5),
+                (3.0, 4.0, 2.5),
+                (0.0, 2.0, 2.5),
+            ],
+        )
+        self.assertEqual(harness.calls[-1], ("repaint",))
+        harness.snap_result = (20.0, 30.0, 20.0, 30.0, 0)
+        harness.update_place_preview(QtCore.QPointF(20.0, 30.0))
+        self.assertEqual(harness._backout_last_valid_ost, (6.0, 4.0))
+        self.assertIn(("hole_preview", 0.0, 0.0, 6.0, 4.0), harness.calls[-11:])
+
+    def test_backout_rect_preview_without_valid_corner_uses_cursor(self):
+        harness = self._backout_rect_harness()
+        harness.snap_result = (20.0, 30.0, 20.0, 30.0, 0)
+        harness.update_place_preview(QtCore.QPointF(20.0, 30.0))
+        self.assertIsNone(harness._backout_last_valid_ost)
+        self.assertEqual(harness.calls[0], ("hole_preview", 0.0, 0.0, 20.0, 30.0))
+
+    def _area_polyline_harness(self, points, *, backout=False):
+        harness = _RecordingPreviewHarness()
+        harness._current_conditions["area"] = Condition(
+            uid="area", condition_type=Condition.TYPE_AREA, layer_visible=True
+        )
+        harness._place_session_uid = "area"
+        if backout:
+            harness._backout_parent_uid = "parent"
+            harness._backout_active_uid = "area"
+        harness._place_points = points
+        harness.snap_result = (5.0, 5.0, 5.0, 5.0, placement_mode.GRID)
+        return harness
+
+    def test_area_polyline_preview_body_by_validity_and_backout(self):
+        harness = self._area_polyline_harness([(0.0, 0.0), (5.0, 0.0)])
+        harness.update_place_preview(QtCore.QPointF(5.0, 5.0))
+        self.assertEqual(harness.calls[:2], [("secondary",), ("dashed",)])
+        self.assertEqual(len(harness.pattern_angles), 1)
+        harness = self._area_polyline_harness([(0.0, 0.0), (5.0, 0.0)], backout=True)
+        harness.update_place_preview(QtCore.QPointF(5.0, 5.0))
+        self.assertEqual(harness.calls[0][0], "hole_preview")
+        self.assertEqual(harness.calls[1], ("dashed",))
+        self.assertEqual(harness.pattern_angles, [])
+        crossing = [(0.0, 0.0), (5.0, 5.0), (5.0, 0.0), (0.0, 5.0)]
+        for backout in (False, True):
+            with self.subTest(backout=backout):
+                harness = self._area_polyline_harness(list(crossing), backout=backout)
+                harness.snap_result = (6.0, -1.0, 6.0, -1.0, placement_mode.GRID)
+                harness.update_place_preview(QtCore.QPointF(6.0, -1.0))
+                self.assertEqual(harness.calls[0], ("dashed",))
+                self.assertEqual(harness.pattern_angles, [])
+                red_items = [
+                    item
+                    for item in harness._place_preview_items
+                    if isinstance(item, QGraphicsPathItem)
+                    and item.brush().color() == QColor(200, 0, 0)
+                ]
+                self.assertEqual(len(red_items), 1)
+
+    def test_place_press_while_flashing_or_hidden_only_accepts(self):
+        harness = _RecordingAreaPressHarness()
+        harness._place_flashing = True
+        press = _interaction_support__PlacementMouseEvent(1, 2)
+        harness.handle_place_press(press)
+        self.assertTrue(press.accepted)
+        self.assertEqual(harness._place_points, [])
+        harness._place_flashing = False
+        harness._current_conditions["area"].layer_visible = False
+        press = _interaction_support__PlacementMouseEvent(1, 2)
+        harness.handle_place_press(press)
+        self.assertTrue(press.accepted)
+        self.assertEqual(harness._place_points, [])
+        self.assertEqual(harness.selection_updates, 0)
+
+    def test_attachment_press_requires_a_parent(self):
+        harness = _RecordingAreaPressHarness()
+        harness._current_conditions["area"] = Condition(
+            uid="area", condition_type=Condition.TYPE_ATTACHMENT, layer_visible=True
+        )
+        press = _interaction_support__PlacementMouseEvent(3, 4)
+        harness.handle_place_press(press)
+        self.assertTrue(press.accepted)
+        self.assertEqual(harness.calls, [("find_parent", "area", [3.0, 4.0], 0.0)])
+        self.assertEqual(harness.hole_created.emitted, [])
+        self.assertEqual(harness.selection_updates, 0)
+        harness.attachment_parent = "parent-1"
+        press = _interaction_support__PlacementMouseEvent(3, 4)
+        harness.handle_place_press(press)
+        self.assertTrue(press.accepted)
+        self.assertEqual(
+            harness.hole_created.emitted,
+            [("area", [3.0, 4.0], "page-1", "parent-1")],
+        )
+        self.assertEqual(harness.selection_updates, 1)
+        self.assertEqual(harness.snap_invalidations, 1)
+
+    def test_count_press_emits_takeoff(self):
+        harness = _RecordingAreaPressHarness()
+        harness._current_conditions["area"] = Condition(
+            uid="area", condition_type=Condition.TYPE_COUNT, layer_visible=True
+        )
+        press = _interaction_support__PlacementMouseEvent(3, 4)
+        harness.handle_place_press(press)
+        self.assertTrue(press.accepted)
+        self.assertEqual(
+            harness.takeoff_created.emitted, [("area", [3.0, 4.0], "page-1")]
+        )
+        self.assertEqual(harness.selection_updates, 1)
+        self.assertEqual(harness.snap_invalidations, 1)
+
+    def test_area_first_press_guards(self):
+        cases = (
+            ("sibling_hole", True, True, "area"),
+            ("outside_parent", True, False, "area"),
+            ("no_session", False, True, None),
+        )
+        for label, backout, inside, session in cases:
+            with self.subTest(label=label):
+                harness = _RecordingAreaPressHarness()
+                if backout:
+                    harness.enable_backout_placement()
+                harness.in_sibling_hole = label == "sibling_hole"
+                harness.inside_parent = inside
+                harness._place_session_uid = session
+                harness._backout_active_uid = "area"
+                press = _interaction_support__PlacementMouseEvent(3, 4)
+                harness.handle_place_press(press)
+                self.assertTrue(press.accepted)
+                self.assertEqual(harness._place_points, [])
+                self.assertFalse(harness._place_area_rect_dragging)
+                self.assertEqual(harness.selection_updates, 0 if backout else 1)
+
+    def test_area_press_near_first_point_closes_valid_polygon(self):
+        harness = _RecordingAreaPressHarness()
+        harness._place_points = _square_area_points()
+        press = _interaction_support__PlacementMouseEvent(2, 2)
+        harness.handle_place_press(press)
+        self.assertTrue(press.accepted)
+        self.assertEqual(harness.calls, [("finish",)])
+        self.assertEqual(
+            harness.takeoff_created.emitted,
+            [("area", [0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0], "page-1")],
+        )
+
+    def test_backout_press_near_first_point_respects_overlap(self):
+        harness = _RecordingAreaPressHarness()
+        harness.enable_backout_placement()
+        harness._place_points = _square_area_points()
+        harness.hole_overlap = True
+        harness.handle_place_press(_interaction_support__PlacementMouseEvent(2, 2))
+        self.assertEqual(harness.calls, [])
+        self.assertEqual(harness.hole_created.emitted, [])
+        harness.hole_overlap = False
+        press = _interaction_support__PlacementMouseEvent(2, 2)
+        harness.handle_place_press(press)
+        self.assertTrue(press.accepted)
+        self.assertEqual(harness.calls, [("finish",)])
+        self.assertEqual(
+            harness.hole_created.emitted,
+            [
+                (
+                    "area",
+                    [0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0],
+                    "page-1",
+                    "parent",
+                )
+            ],
+        )
+
+    def test_area_press_near_first_point_ignores_invalid_polygon(self):
+        harness = _RecordingAreaPressHarness()
+        harness._place_points = [(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)]
+        press = _interaction_support__PlacementMouseEvent(1, 1)
+        harness.handle_place_press(press)
+        self.assertTrue(press.accepted)
+        self.assertEqual(harness.calls, [])
+        self.assertEqual(harness.takeoff_created.emitted, [])
+        self.assertEqual(len(harness._place_points), 4)
+
+    def test_area_press_far_from_first_point_appends_or_flashes(self):
+        harness = _RecordingAreaPressHarness()
+        harness._place_points = [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0)]
+        press = _interaction_support__PlacementMouseEvent(30, 50)
+        harness.handle_place_press(press)
+        self.assertTrue(press.accepted)
+        self.assertEqual(harness._place_points[-1], (30.0, 50.0))
+        self.assertEqual(harness.preview_updates, 1)
+        harness._place_points = [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (60.0, 40.0)]
+        press = _interaction_support__PlacementMouseEvent(20, -20)
+        harness.handle_place_press(press)
+        self.assertTrue(press.accepted)
+        self.assertEqual(harness.calls, [("flash", "#123456")])
+        self.assertEqual(len(harness._place_points), 4)
+        self.assertEqual(harness.preview_updates, 1)
+
+    def test_backout_press_far_from_first_point_requires_inside_parent(self):
+        harness = _RecordingAreaPressHarness()
+        harness.enable_backout_placement()
+        harness._place_points = [(0.0, 0.0), (40.0, 0.0)]
+        harness.inside_parent = False
+        harness.handle_place_press(_interaction_support__PlacementMouseEvent(40, 40))
+        self.assertEqual(harness._place_points, [(0.0, 0.0), (40.0, 0.0)])
+        harness.inside_parent = True
+        harness.in_sibling_hole = True
+        harness.handle_place_press(_interaction_support__PlacementMouseEvent(40, 40))
+        self.assertEqual(harness._place_points, [(0.0, 0.0), (40.0, 0.0)])
+        harness.in_sibling_hole = False
+        harness.handle_place_press(_interaction_support__PlacementMouseEvent(40, 40))
+        self.assertEqual(harness._place_points[-1], (40.0, 40.0))
+        self.assertEqual(harness.preview_updates, 1)
+
+
+class AnnotationPlaceBranchCharacterizationTests(unittest.TestCase):
+    def setUp(self):
+        _interaction_support__app()
+
+    def test_press_and_release_ignore_non_placeable_tool(self):
+        view = _interaction_support_AnnotationPlacementHarness()
+        press = _interaction_support__PlacementMouseEvent(1, 2)
+        self.assertFalse(view.handle_annotation_place_press(press))
+        self.assertFalse(press.accepted)
+        view._annotation_place_points = [(1.0, 2.0)]
+        release = _interaction_support__PlacementMouseEvent(1, 2)
+        self.assertFalse(view.handle_annotation_place_release(release))
+        self.assertFalse(release.accepted)
+
+    def test_point_annotation_press_without_page_is_ignored(self):
+        view = _interaction_support_AnnotationPlacementHarness()
+        self.assertTrue(view._enter_annotation_place_mode("hotlink"))
+        view._current_bid_page_uid = None
+        press = _interaction_support__PlacementMouseEvent(9, 11)
+        self.assertFalse(view.handle_annotation_place_press(press))
+        self.assertFalse(press.accepted)
+        self.assertEqual(view.hotlink_placement_requested.emitted, [])
+        self.assertEqual(view._selected_uids, {"old"})
+        self.assertFalse(view._point_annotation_release_pending)
+
+    def test_drag_annotation_second_click_commits_or_keeps_preview(self):
+        view = _interaction_support_AnnotationPlacementHarness()
+        self.assertTrue(view._enter_annotation_place_mode("line"))
+        view._annotation_place_points = [(1.0, 2.0)]
+        view._annotation_place_dragging = False
+        press = _interaction_support__PlacementMouseEvent(13, 14)
+        self.assertTrue(view.handle_annotation_place_press(press))
+        self.assertTrue(press.accepted)
+        self.assertEqual(
+            view.annotation_created.emitted,
+            [("line", [1.0, 2.0, 13.0, 14.0], "page-1")],
+        )
+        view._annotation_place_points = [(1.0, 2.0)]
+        view._annotation_place_dragging = False
+        previews = []
+        view.update_annotation_place_preview = lambda scene_pos: previews.append(
+            (scene_pos.x(), scene_pos.y())
+        )
+        press = _interaction_support__PlacementMouseEvent(1, 2)
+        self.assertTrue(view.handle_annotation_place_press(press))
+        self.assertTrue(press.accepted)
+        self.assertEqual(len(view.annotation_created.emitted), 1)
+        self.assertEqual(view._annotation_place_points, [(1.0, 2.0)])
+        self.assertFalse(view._annotation_place_dragging)
+        self.assertEqual(previews, [(1.0, 2.0)])
+
+    def test_area_annotation_press_clears_stale_rect_drag_flag(self):
+        view = _interaction_support_AnnotationPlacementHarness()
+        self.assertTrue(view._enter_annotation_place_mode("polygon"))
+        view._annotation_place_points = [(0.0, 0.0)]
+        view._annotation_area_rect_dragging = True
+        press = _interaction_support__PlacementMouseEvent(10, 0)
+        self.assertTrue(view.handle_annotation_place_press(press))
+        self.assertTrue(press.accepted)
+        self.assertFalse(view._annotation_area_rect_dragging)
+        self.assertEqual(view._annotation_place_points, [(0.0, 0.0), (10.0, 0.0)])
+
+    def test_ink_and_drag_release_without_drag_are_ignored(self):
+        for annotation_type in ("ink", "line"):
+            with self.subTest(annotation_type=annotation_type):
+                view = _interaction_support_AnnotationPlacementHarness()
+                self.assertTrue(view._enter_annotation_place_mode(annotation_type))
+                view._annotation_place_points = [(1.0, 2.0)]
+                view._annotation_place_dragging = False
+                release = _interaction_support__PlacementMouseEvent(5, 6)
+                self.assertFalse(view.handle_annotation_place_release(release))
+                self.assertFalse(release.accepted)
+                self.assertEqual(view._annotation_place_points, [(1.0, 2.0)])
+
+    def test_commit_rejects_unknown_annotation_type(self):
+        view = _interaction_support_AnnotationPlacementHarness()
+        self.assertFalse(
+            view._commit_annotation_placement("bogus", [0.0, 0.0, 12.0, 0.0])
+        )
+        self.assertEqual(view.annotation_created.emitted, [])

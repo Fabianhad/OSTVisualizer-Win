@@ -31,6 +31,30 @@ from ost_visualizer.shared.texts import (
 TEST_HWID = "v1:" + "A" * 64
 
 
+def _registry_corrupt() -> RuntimeError:
+    return RuntimeError("registry corrupt")
+
+
+def _scheduler_stop_failed() -> RuntimeError:
+    return RuntimeError("scheduler stop failed")
+
+
+def _stop_failed() -> RuntimeError:
+    return RuntimeError("stop failed")
+
+
+def _clear_failed() -> RuntimeError:
+    return RuntimeError("clear failed")
+
+
+def _worker_failed() -> RuntimeError:
+    return RuntimeError("worker failed")
+
+
+def _firmware_unavailable() -> HardwareIdentityError:
+    return HardwareIdentityError("firmware unavailable")
+
+
 class FakeModel:
     def __init__(self):
         self.license_key = "LIC-test-key"
@@ -465,7 +489,7 @@ class LicenseActivationContractTests(unittest.TestCase):
         class FailingScheduler(FakeScheduler):
             def stop(self):
                 calls.append("stop")
-                raise RuntimeError("scheduler stop failed")
+                raise _scheduler_stop_failed()
 
             def clear_task(self):
                 calls.append("clear_task")
@@ -503,16 +527,16 @@ class LicenseActivationContractTests(unittest.TestCase):
         class FailingScheduler(FakeScheduler):
             def stop(self):
                 calls.append("stop")
-                raise RuntimeError("stop failed")
+                raise _stop_failed()
 
             def clear_task(self):
                 calls.append("clear_task")
-                raise RuntimeError("clear failed")
+                raise _clear_failed()
 
         class FailingThreadManager(ImmediateThreadManager):
             def cleanup(self):
                 calls.append("thread_cleanup")
-                raise RuntimeError("worker failed")
+                raise _worker_failed()
 
         orchestrator._scheduler = FailingScheduler()
         orchestrator._thread_manager = FailingThreadManager()
@@ -1607,10 +1631,10 @@ class LicenseOrchestratorFailurePolicyTests(unittest.TestCase):
 
     class _BrokenModel(FakeModel):
         def ensure_hwid(self):
-            raise RuntimeError("registry corrupt")
+            raise _registry_corrupt()
 
         def require_canonical_hwid(self):
-            raise RuntimeError("registry corrupt")
+            raise _registry_corrupt()
 
     def _build(self, model, bridge=None, thread_manager=None):
         validate = FakeUseCase(self._result(True, OK, LicenseStatus.VALID, "ok"))
@@ -1709,7 +1733,7 @@ class LicenseOrchestratorFailurePolicyTests(unittest.TestCase):
         class ModelThatRacesCleanup(FakeModel):
             def require_canonical_hwid(self):
                 holder[0].cleanup()
-                raise HardwareIdentityError("firmware unavailable")
+                raise _firmware_unavailable()
 
         invalid = self._result(
             False,

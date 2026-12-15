@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
@@ -41,6 +42,18 @@ from ..utils.windows import PersistentDialogWindowState
 _DIALOG_WINDOW_STATE_KEY = "condition_types"
 
 
+@dataclass(frozen=True)
+class ConditionTypesDialogCallbacks:
+    save_fn: Callable[[dict], dict[str, str] | None] | None = None
+    save_async_fn: object = None
+    blocked_delete_uids_fn: Callable[[list[str]], set[str]] | None = None
+    delete_fn: Callable[[list[str]], object] | None = None
+    reload_fn: Callable[[], list[CdnType]] | None = None
+
+
+_NO_CALLBACKS = ConditionTypesDialogCallbacks()
+
+
 class ConditionTypesDialog(QtWidgets.QDialog):
     _UID_ROLE = QtCore.Qt.ItemDataRole.UserRole
 
@@ -49,25 +62,22 @@ class ConditionTypesDialog(QtWidgets.QDialog):
         icon_provider,
         workspace_state_model,
         parent: QtWidgets.QWidget | None = None,
+        *,
         condition_types: list[CdnType] | None = None,
         current_name: str = "",
         current_uid: str = "",
-        save_fn: Callable[[dict], dict[str, str] | None] | None = None,
-        save_async_fn=None,
-        blocked_delete_uids_fn: Callable[[list[str]], set[str]] | None = None,
-        delete_fn: Callable[[list[str]], object] | None = None,
-        reload_fn: Callable[[], list[CdnType]] | None = None,
         has_license: bool = True,
         menu_mode: bool = False,
+        callbacks: ConditionTypesDialogCallbacks = _NO_CALLBACKS,
     ) -> None:
         super().__init__(parent)
         self.icon_provider = icon_provider
         self._items = list(condition_types or [])
-        self._save_fn = save_fn
-        self._save_async_fn = save_async_fn
-        self._blocked_delete_uids_fn = blocked_delete_uids_fn
-        self._delete_fn = delete_fn
-        self._reload_fn = reload_fn
+        self._save_fn = callbacks.save_fn
+        self._save_async_fn = callbacks.save_async_fn
+        self._blocked_delete_uids_fn = callbacks.blocked_delete_uids_fn
+        self._delete_fn = callbacks.delete_fn
+        self._reload_fn = callbacks.reload_fn
         self._selected_name: str = ""
         self._selected_uid: str = ""
         self._has_license: bool = has_license
@@ -309,17 +319,25 @@ class ConditionTypesDialog(QtWidgets.QDialog):
         if self._building or column != 0:
             return
         if not self._is_interactive:
-            if item is self._pending_new_item:
-                self._remove_pending_new_item()
-                return
-            raw_uid = item.data(0, self._UID_ROLE)
-            original = self._name_by_uid(str(raw_uid)) if raw_uid is not None else None
-            if original is not None and item.text(0) != original:
-                self._set_item_text(item, original)
+            self._revert_non_interactive_item_change(item)
             return
         if item is self._pending_new_item:
             self._commit_new_item(item)
             return
+        self._rename_existing_item(item)
+
+    def _revert_non_interactive_item_change(
+        self, item: QtWidgets.QTreeWidgetItem
+    ) -> None:
+        if item is self._pending_new_item:
+            self._remove_pending_new_item()
+            return
+        raw_uid = item.data(0, self._UID_ROLE)
+        original = self._name_by_uid(str(raw_uid)) if raw_uid is not None else None
+        if original is not None and item.text(0) != original:
+            self._set_item_text(item, original)
+
+    def _rename_existing_item(self, item: QtWidgets.QTreeWidgetItem) -> None:
         raw_uid = item.data(0, self._UID_ROLE)
         if raw_uid is None:
             return
@@ -345,6 +363,15 @@ class ConditionTypesDialog(QtWidgets.QDialog):
             )
             self._set_item_text(item, original)
             return
+        self._save_renamed_item(item, uid, original, new_name)
+
+    def _save_renamed_item(
+        self,
+        item: QtWidgets.QTreeWidgetItem,
+        uid: str,
+        original: str,
+        new_name: str,
+    ) -> None:
         changes = {
             "new": [],
             "updated": [{"uid": uid, "name": new_name}],

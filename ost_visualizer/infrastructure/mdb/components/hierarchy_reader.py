@@ -21,6 +21,28 @@ if TYPE_CHECKING:
     import pyodbc
 
 
+_PARSE_HIERARCHY_SELECT_SQL = (
+    "SELECT [UID], [Name], {project_description} FROM [BidProjects] ORDER BY "
+    "[Name], [UID]"
+)
+_PARSE_HIERARCHY_SELECT_2_SQL = (
+    "\n                SELECT {bid_select}\n                FROM [Bids]\n       "
+    "         ORDER BY {bid_order}\n                "
+)
+_GET_BID_FOLDER_PAGE_STRUCTURE_SELECT_SQL = (
+    "\n                    SELECT [UID], [Name], {folder_description}, "
+    "{folder_parent}\n                    FROM [BidPageFolders]\n              "
+    "      WHERE [BidUID] = ?\n                    ORDER BY [Name], [UID]\n    "
+    "                "
+)
+_GET_BID_FOLDER_PAGE_STRUCTURE_SELECT_2_SQL = (
+    "\n                SELECT {select_clause}\n                FROM "
+    "[BidPages]\n                WHERE [BidUID] = ?\n                ORDER BY "
+    "{order_clause}\n                "
+)
+_LOAD_EMPLOYEE_MAP_SQL = "SELECT [UID], {first_name}, {last_name} FROM [Employees]"
+
+
 class HierarchyReaderMixin:
     def _parse_hierarchy(
         self, connection: "pyodbc.Connection", file_path: str
@@ -42,8 +64,9 @@ class HierarchyReaderMixin:
                 "BidProjects", "Description", "NULL"
             )
             cursor.execute(
-                f"SELECT [UID], [Name], {project_description} "
-                "FROM [BidProjects] ORDER BY [Name], [UID]"
+                _PARSE_HIERARCHY_SELECT_SQL.format(
+                    project_description=project_description
+                )
             )
             project_rows = cursor.fetchall()
             require_valid_unique_bid_owned_uids(
@@ -77,11 +100,9 @@ class HierarchyReaderMixin:
                 "Bids", ("BidProjectUID", "BidNo", "UID"), "[UID]"
             )
             cursor.execute(
-                f"""
-                SELECT {bid_select}
-                FROM [Bids]
-                ORDER BY {bid_order}
-                """
+                _PARSE_HIERARCHY_SELECT_2_SQL.format(
+                    bid_select=bid_select, bid_order=bid_order
+                )
             )
             bid_rows = cursor.fetchall()
             require_valid_unique_bid_owned_uids((row.UID for row in bid_rows), "Bids")
@@ -173,12 +194,10 @@ class HierarchyReaderMixin:
                     "BidPageFolders", "ParentUID", "NULL"
                 )
                 cursor.execute(
-                    f"""
-                    SELECT [UID], [Name], {folder_description}, {folder_parent}
-                    FROM [BidPageFolders]
-                    WHERE [BidUID] = ?
-                    ORDER BY [Name], [UID]
-                    """,
+                    _GET_BID_FOLDER_PAGE_STRUCTURE_SELECT_SQL.format(
+                        folder_description=folder_description,
+                        folder_parent=folder_parent,
+                    ),
                     bid_uid,
                 )
                 folder_rows = cursor.fetchall()
@@ -235,12 +254,9 @@ class HierarchyReaderMixin:
                 "BidPages", ("Sequence", "Name", "UID"), "[UID]"
             )
             cursor.execute(
-                f"""
-                SELECT {select_clause}
-                FROM [BidPages]
-                WHERE [BidUID] = ?
-                ORDER BY {order_clause}
-                """,
+                _GET_BID_FOLDER_PAGE_STRUCTURE_SELECT_2_SQL.format(
+                    select_clause=select_clause, order_clause=order_clause
+                ),
                 bid_uid,
             )
             page_rows = cursor.fetchall()
@@ -297,7 +313,11 @@ class HierarchyReaderMixin:
         last_name = schema.optional_column("Employees", "LastName", "NULL")
         with connection.cursor() as cursor:
             employee_map: dict[str, str] = {}
-            cursor.execute(f"SELECT [UID], {first_name}, {last_name} FROM [Employees]")
+            cursor.execute(
+                _LOAD_EMPLOYEE_MAP_SQL.format(
+                    first_name=first_name, last_name=last_name
+                )
+            )
             rows = cursor.fetchall()
             require_unique_master_data_uids((row.UID for row in rows), "Employees")
             for row in rows:

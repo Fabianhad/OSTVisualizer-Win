@@ -75,7 +75,11 @@ from .actions.action_ids import (
     ACTION_ZOOM_IN,
     ACTION_ZOOM_OUT,
 )
-from .builders.component_builder import ComponentBuilder
+from .builders.component_builder import (
+    ComponentBuilder,
+    ComponentBuildServices,
+    MenuDependencies,
+)
 from .components.progress_dialog import ProgressDialog, ProgressReporter
 from .config import (
     DEFAULT_WINDOW_HEIGHT,
@@ -90,13 +94,23 @@ from .config import (
 from .configurators.window_configurator import WindowConfigurator
 from .coordinators.event_coordinator import EventCoordinator
 from .coordinators.license_ui_coordinator import LicenseUICoordinator
-from .coordinators.ui_event_coordinator import UIEventCoordinator
+from .coordinators.ui_event_coordinator import (
+    UIEventCoordinator,
+    UIEventCoordinatorServices,
+)
 from .coordinators.workspace_state_coordinator import WorkspaceStateCoordinator
 from .dialogs.create_database_dialog import CreateDatabaseDialog
 from .dialogs.update_dialog import UpdateDialog
-from .handlers.cover_sheet_handler import CoverSheetHandler
+from .handlers.cover_sheet_handler import (
+    CoverSheetHandler,
+    CoverSheetHandlerServices,
+)
 from .handlers.export_handler import ExportHandler
-from .handlers.file_operation_handler import FileOperationHandler
+from .handlers.file_operation_handler import (
+    FileOperationDatabaseServices,
+    FileOperationHandler,
+    FileOperationHandlerServices,
+)
 from .handlers.import_handler import ImportHandler
 from .handlers.project_write_handler import ProjectWriteHandler
 from .interfaces.i_workspace_shell import CurrentAreaSelectionContext
@@ -198,6 +212,54 @@ class MainWindow(QtWidgets.QMainWindow):
         self, app_controller, splash_screen=None, startup_project_file_args=None
     ):
         super().__init__()
+        self._init_startup_state()
+        self.splash_screen = splash_screen
+        self.app_controller = app_controller
+        app_controller.container.register_instance("main_window", self)
+        self._resolve_services(app_controller)
+        self._init_ui_managers(app_controller)
+        component_builder = ComponentBuilder(self)
+        components = component_builder.build_components(
+            ComponentBuildServices(
+                event_bus=self.event_bus,
+                color_service=self._color_service,
+                coordinate_transformer_factory=self._coordinate_transformer_factory,
+                infrastructure_provider=self._infrastructure_provider,
+                project_read_service=self._project_read_service,
+                project_write_service=self._project_write_service,
+                project_data_service=self._project_data_service,
+                annotation_write_service=self._annotation_write_service,
+                register_hotlink_adapter_fn=lambda adapter: (
+                    app_controller.container.register_instance(
+                        "hotlink_event_adapter", adapter
+                    )
+                ),
+                ui_state_manager=self.ui_state_manager,
+                ui_event_handler=self.handlers.ui_event,
+                ui_access_manager=self.ui_access_manager,
+                deferred_persistence_manager=self._deferred_persistence_manager,
+                page_visualization_metadata_service=self._page_visualization_metadata_service,
+                workspace_state_model=self._workspace_state_model,
+            )
+        )
+        self._bind_component_widgets(components)
+        self._wire_component_actions(components)
+        self._install_central_widget(components)
+        self._wire_project_view_callbacks()
+        self._create_menus(component_builder, components)
+        self._start_coordinators()
+        self._init_ai_takeoff(app_controller)
+        self.update_dialog_requested.connect(self._show_update_dialog)
+        self._update_service = self._resolve_update_service()
+        if (
+            startup_project_file_args is not None
+            and startup_project_file_args.has_file_args
+        ):
+            self._pending_project_file_args.append(startup_project_file_args)
+        QtCore.QTimer.singleShot(0, self._load_files_from_config)
+        QtCore.QTimer.singleShot(0, self._show_main_window)
+
+    def _init_startup_state(self) -> None:
         self._needs_create_database_prompt = False
         self._startup_load_complete = False
         self._main_window_ready = False
@@ -208,9 +270,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._collaboration_shutdown_pending = False
         self._collaboration_shutdown_complete = False
         register_shutdown_probe(self._application_shutdown_in_progress)
-        self.splash_screen = splash_screen
-        self.app_controller = app_controller
-        app_controller.container.register_instance("main_window", self)
+
+    def _resolve_services(self, app_controller) -> None:
         self.event_bus = app_controller.get_service("event_bus")
         self.license_orchestrator = app_controller.get_service("license_orchestrator")
         self._config_model = app_controller.get_service("config_model")
@@ -267,6 +328,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._workspace_state_model.state.takeoff_workspace.annotation_styles,
             self._config_model.snapshot(),
         )
+
+    def _init_ui_managers(self, app_controller) -> None:
         self.ui_state_manager = UIStateManager(self._config_model)
         self.ui_access_manager = UIAccessManager(
             event_bus=self.event_bus,
@@ -297,28 +360,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.window_configurator.configure(self)
         self.handlers = self._create_handlers()
         self._bid_clipboard = BidClipboardService()
-        component_builder = ComponentBuilder(self)
-        components = component_builder.build_components(
-            event_bus=self.event_bus,
-            color_service=self._color_service,
-            coordinate_transformer_factory=self._coordinate_transformer_factory,
-            infrastructure_provider=self._infrastructure_provider,
-            project_read_service=self._project_read_service,
-            project_write_service=self._project_write_service,
-            project_data_service=self._project_data_service,
-            annotation_write_service=self._annotation_write_service,
-            register_hotlink_adapter_fn=lambda adapter: (
-                app_controller.container.register_instance(
-                    "hotlink_event_adapter", adapter
-                )
-            ),
-            ui_state_manager=self.ui_state_manager,
-            ui_event_handler=self.handlers.ui_event,
-            ui_access_manager=self.ui_access_manager,
-            deferred_persistence_manager=self._deferred_persistence_manager,
-            page_visualization_metadata_service=self._page_visualization_metadata_service,
-            workspace_state_model=self._workspace_state_model,
-        )
+
+    def _bind_component_widgets(self, components) -> None:
         self.tab_widget = components.tab_widget
         self.takeoff_tab = components.takeoff_tab
         self.summary_tab = components.summary_tab
@@ -394,6 +437,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sync_annotation_window_action()
         self._sync_view_window_action()
         self.menu_controller = None
+
+    def _wire_component_actions(self, components) -> None:
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
         self.handlers.ui_event.set_takeoff_sidebar(self.takeoff_sidebar)
         self.handlers.ui_event.set_opengl_viewer(self.opengl_viewer)
@@ -470,6 +515,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.handlers.ui_event.set_bid_layers_sidebar(components.bid_layers_sidebar)
         self.handlers.ui_event.set_undo_service(components.undo_service)
         self._undo_service = components.undo_service
+
+    def _install_central_widget(self, components) -> None:
         container = QtWidgets.QWidget()
         container_layout = QtWidgets.QVBoxLayout(container)
         container_layout.setContentsMargins(*MAIN_MARGINS)
@@ -485,6 +532,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.handlers.ui_event.set_status_panel(self.status_panel)
         self._plan_view_handler = components.plan_view_handler
         self.project_view = components.project_view
+
+    def _wire_project_view_callbacks(self) -> None:
         self.project_view.on_restore_bid = self._restore_project_bids
         self.project_view.set_on_move_bids(self._move_project_bids)
         self.project_view.set_on_can_move_bids(self._can_move_project_bids)
@@ -548,50 +597,54 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self.project_view.set_ui_access_manager(self.ui_access_manager)
         self._visualization_service.set_message_parent(self)
+
+    def _create_menus(self, component_builder, components) -> None:
         self.menu_controller = component_builder.create_menu(
-            config_service=self._config_service,
-            ui_state_manager=self.ui_state_manager,
-            handlers=self.handlers,
-            ui_access_manager=self.ui_access_manager,
-            project_data_service=self._project_data_service,
-            export_service=self._export_service,
-            project_read_service=self._project_read_service,
-            project_write_service=self._project_write_service,
-            infrastructure_provider=self._infrastructure_provider,
-            event_bus=self.event_bus,
-            file_loading_service=self._file_loading_service,
-            create_new_database_fn=self._create_database_with_progress,
-            deferred_persistence_manager=self._deferred_persistence_manager,
-            workspace_state_model=self._workspace_state_model,
-            shared_actions={
-                ACTION_NEW_PROJECT: components.new_project_action,
-                ACTION_NEW_FOLDER: components.new_folder_action,
-                ACTION_NEW_DATABASE: components.new_database_action,
-                ACTION_OPEN_FILES: components.open_files_action,
-                ACTION_UNDO: components.undo_action,
-                ACTION_REDO: components.redo_action,
-                ACTION_CUT: components.cut_action,
-                ACTION_COPY: components.copy_action,
-                ACTION_PASTE: components.paste_action,
-                ACTION_DUPLICATE: components.duplicate_action,
-                ACTION_DELETE: components.delete_action,
-                ACTION_SELECT_ALL: self._select_all_action,
-                ACTION_ZOOM_IN: components.zoom_in_action,
-                ACTION_ZOOM_OUT: components.zoom_out_action,
-                ACTION_RESET_VIEW: components.reset_view_action,
-                ACTION_NEXT_PAGE: components.next_page_action,
-                ACTION_PREVIOUS_PAGE: components.previous_page_action,
-                **{
-                    key: components.plan_tool_actions[key]
-                    for key in PLAN_TOOL_ACTION_KEYS
+            MenuDependencies(
+                config_service=self._config_service,
+                ui_state_manager=self.ui_state_manager,
+                handlers=self.handlers,
+                ui_access_manager=self.ui_access_manager,
+                project_data_service=self._project_data_service,
+                export_service=self._export_service,
+                project_read_service=self._project_read_service,
+                project_write_service=self._project_write_service,
+                infrastructure_provider=self._infrastructure_provider,
+                event_bus=self.event_bus,
+                file_loading_service=self._file_loading_service,
+                create_new_database_fn=self._create_database_with_progress,
+                deferred_persistence_manager=self._deferred_persistence_manager,
+                workspace_state_model=self._workspace_state_model,
+                shared_actions={
+                    ACTION_NEW_PROJECT: components.new_project_action,
+                    ACTION_NEW_FOLDER: components.new_folder_action,
+                    ACTION_NEW_DATABASE: components.new_database_action,
+                    ACTION_OPEN_FILES: components.open_files_action,
+                    ACTION_UNDO: components.undo_action,
+                    ACTION_REDO: components.redo_action,
+                    ACTION_CUT: components.cut_action,
+                    ACTION_COPY: components.copy_action,
+                    ACTION_PASTE: components.paste_action,
+                    ACTION_DUPLICATE: components.duplicate_action,
+                    ACTION_DELETE: components.delete_action,
+                    ACTION_SELECT_ALL: self._select_all_action,
+                    ACTION_ZOOM_IN: components.zoom_in_action,
+                    ACTION_ZOOM_OUT: components.zoom_out_action,
+                    ACTION_RESET_VIEW: components.reset_view_action,
+                    ACTION_NEXT_PAGE: components.next_page_action,
+                    ACTION_PREVIOUS_PAGE: components.previous_page_action,
+                    **{
+                        key: components.plan_tool_actions[key]
+                        for key in PLAN_TOOL_ACTION_KEYS
+                    },
+                    ACTION_BACKOUT_MODE: components.backout_action,
+                    ACTION_PAN_SIDEBAR: components.pan_toggle_action,
+                    ACTION_CONDITIONS_SIDEBAR: components.conditions_toggle_action,
+                    ACTION_LAYERS_SIDEBAR: components.layers_toggle_action,
+                    ACTION_STATUS_BAR: self._status_bar_action,
+                    ACTION_ANNOTATION_WINDOW: components.annotation_window_action,
                 },
-                ACTION_BACKOUT_MODE: components.backout_action,
-                ACTION_PAN_SIDEBAR: components.pan_toggle_action,
-                ACTION_CONDITIONS_SIDEBAR: components.conditions_toggle_action,
-                ACTION_LAYERS_SIDEBAR: components.layers_toggle_action,
-                ACTION_STATUS_BAR: self._status_bar_action,
-                ACTION_ANNOTATION_WINDOW: components.annotation_window_action,
-            },
+            )
         )
 
         def connect_menu_command(action: QtGui.QAction, command_key: str) -> None:
@@ -614,6 +667,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.menu_controller.trigger_menu_action,
             self.menu_controller.get_menu_action_state,
         )
+
+    def _start_coordinators(self) -> None:
         self.license_coordinator = LicenseUICoordinator(
             window=self,
             icon_provider=self.icon_provider,
@@ -643,6 +698,8 @@ class MainWindow(QtWidgets.QMainWindow):
             parent=self,
         )
         self._mcp_context_bridge.start()
+
+    def _init_ai_takeoff(self, app_controller) -> None:
         self._ai_store = app_controller.get_service("ai_changeset_store")
         self._ai_sidecars = app_controller.get_service("ai_takeoff_sidecar_service")
         self._ai_audit_log = app_controller.get_service("ai_takeoff_audit_log")
@@ -704,15 +761,6 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self._ai_takeoff_bridge.rebind_suggested.connect(self._ai_rebind_prompt.offer)
         self._ai_takeoff_bridge.start()
-        self.update_dialog_requested.connect(self._show_update_dialog)
-        self._update_service = self._resolve_update_service()
-        if (
-            startup_project_file_args is not None
-            and startup_project_file_args.has_file_args
-        ):
-            self._pending_project_file_args.append(startup_project_file_args)
-        QtCore.QTimer.singleShot(0, self._load_files_from_config)
-        QtCore.QTimer.singleShot(0, self._show_main_window)
 
     def _configure_persistent_headers(self) -> None:
         layers_header = self._bid_layers_sidebar.table.header()
@@ -834,35 +882,40 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _create_handlers(self) -> SimpleNamespace:
         handlers = SimpleNamespace()
+        database_maintenance_service = self.app_controller.get_service(
+            "database_maintenance_service"
+        )
         handlers.file_ops = FileOperationHandler(
-            database_maintenance_service=self.app_controller.get_service(
-                "database_maintenance_service"
-            ),
             window=self,
             icon_provider=self.icon_provider,
             event_bus=self.event_bus,
             file_state_model=self._file_state_model,
-            cleanup_deleted_files_use_case=self._cleanup_deleted_files_use_case,
-            file_loading_service=self._file_loading_service,
-            working_directory_service=self._working_directory_service,
-            unload_file_fn=self.app_controller.unload_file,
-            ui_state_manager=self.ui_state_manager,
-            deferred_persistence_manager=self._deferred_persistence_manager,
-            ui_access_manager=self.ui_access_manager,
-            sql_collaboration_coordinator=self.app_controller.get_service(
-                "sql_collaboration_coordinator"
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=self._cleanup_deleted_files_use_case,
+                file_loading_service=self._file_loading_service,
+                working_directory_service=self._working_directory_service,
+                unload_file_fn=self.app_controller.unload_file,
+                ui_state_manager=self.ui_state_manager,
+                deferred_persistence_manager=self._deferred_persistence_manager,
+                ui_access_manager=self.ui_access_manager,
+                sql_collaboration_coordinator=self.app_controller.get_service(
+                    "sql_collaboration_coordinator"
+                ),
             ),
             workspace_state_model=self._workspace_state_model,
-            database_catalog=self._infrastructure_provider.get_database_catalog(),
-            credential_store=self._infrastructure_provider.get_credential_store(),
-            database_descriptor_registry=(
-                self._infrastructure_provider.get_database_descriptor_registry()
-            ),
-            sql_database_creator=(
-                self._infrastructure_provider.get_sql_database_creator()
-            ),
-            database_capability_service=self.app_controller.get_service(
-                "database_capability_service"
+            database_services=FileOperationDatabaseServices(
+                database_maintenance_service=database_maintenance_service,
+                database_catalog=self._infrastructure_provider.get_database_catalog(),
+                credential_store=self._infrastructure_provider.get_credential_store(),
+                database_descriptor_registry=(
+                    self._infrastructure_provider.get_database_descriptor_registry()
+                ),
+                sql_database_creator=(
+                    self._infrastructure_provider.get_sql_database_creator()
+                ),
+                database_capability_service=self.app_controller.get_service(
+                    "database_capability_service"
+                ),
             ),
         )
         handlers.export = ExportHandler(
@@ -895,37 +948,41 @@ class MainWindow(QtWidgets.QMainWindow):
         handlers.cover_sheet = CoverSheetHandler(
             window=self,
             icon_provider=self.icon_provider,
-            project_data_service=self._project_data_service,
-            project_read_service=self._project_read_service,
-            project_write_service=self._project_write_service,
-            infrastructure_provider=self._infrastructure_provider,
-            event_bus=self.event_bus,
-            ui_state_manager=self.ui_state_manager,
-            ui_access_manager=self.ui_access_manager,
-            deferred_persistence_manager=self._deferred_persistence_manager,
-            workspace_state_model=self._workspace_state_model,
-            config_service=self._config_service,
+            services=CoverSheetHandlerServices(
+                project_data_service=self._project_data_service,
+                project_read_service=self._project_read_service,
+                project_write_service=self._project_write_service,
+                infrastructure_provider=self._infrastructure_provider,
+                event_bus=self.event_bus,
+                ui_state_manager=self.ui_state_manager,
+                ui_access_manager=self.ui_access_manager,
+                deferred_persistence_manager=self._deferred_persistence_manager,
+                workspace_state_model=self._workspace_state_model,
+                config_service=self._config_service,
+            ),
         )
         handlers.ui_event = UIEventCoordinator(
             main_window=self,
             ui_state_manager=self.ui_state_manager,
             ui_access_manager=self.ui_access_manager,
             event_bus=self.event_bus,
-            project_data_service=self._project_data_service,
-            project_operations_service=self._project_operations_service,
-            visualization_service=self._visualization_service,
-            color_service=self._color_service,
-            icon_provider=self._container_icon_provider,
-            project_write_service=self._project_write_service,
-            project_read_service=self._project_read_service,
-            deferred_persistence_manager=self._deferred_persistence_manager,
-            sql_collaboration_coordinator=self.app_controller.get_service(
-                "sql_collaboration_coordinator"
+            services=UIEventCoordinatorServices(
+                project_data_service=self._project_data_service,
+                project_operations_service=self._project_operations_service,
+                visualization_service=self._visualization_service,
+                color_service=self._color_service,
+                icon_provider=self._container_icon_provider,
+                project_write_service=self._project_write_service,
+                project_read_service=self._project_read_service,
+                deferred_persistence_manager=self._deferred_persistence_manager,
+                sql_collaboration_coordinator=self.app_controller.get_service(
+                    "sql_collaboration_coordinator"
+                ),
+                plan_update_callback_bridge=(
+                    self._infrastructure_provider.get_thread_callback_bridge()
+                ),
+                workspace_state_model=self._workspace_state_model,
             ),
-            plan_update_callback_bridge=(
-                self._infrastructure_provider.get_thread_callback_bridge()
-            ),
-            workspace_state_model=self._workspace_state_model,
         )
         handlers.delete.set_ui_event_coordinator(handlers.ui_event)
         handlers.cover_sheet.set_ui_event_coordinator(handlers.ui_event)

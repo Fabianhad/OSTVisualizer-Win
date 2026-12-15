@@ -6,6 +6,10 @@ from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 
 
+def _subscriber_failed() -> RuntimeError:
+    return RuntimeError("subscriber failed")
+
+
 class DialogLifecycleTests(unittest.TestCase):
     def test_event_bus_defers_readded_subscriber_until_next_publish(self):
         event_bus = EventBus()
@@ -67,7 +71,7 @@ class DialogLifecycleTests(unittest.TestCase):
         def replace_and_fail(**_payload):
             event_bus.unsubscribe(AppEvents.LICENSE_STATUS_CHANGED, target)
             event_bus.subscribe(AppEvents.LICENSE_STATUS_CHANGED, target)
-            raise RuntimeError("subscriber failed")
+            raise _subscriber_failed()
 
         event_bus.subscribe(AppEvents.LICENSE_STATUS_CHANGED, replace_and_fail)
         event_bus.subscribe(AppEvents.LICENSE_STATUS_CHANGED, target)

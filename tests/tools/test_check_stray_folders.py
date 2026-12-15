@@ -27,6 +27,10 @@ _DEEP_PATH_LENGTH = 320
 _NS = 1_000_000_000
 
 
+def _expected_an_oserror() -> AssertionError:
+    return AssertionError("expected an OSError")
+
+
 class _Case(unittest.TestCase):
     def setUp(self):
         self.base = os.path.realpath(tempfile.mkdtemp(prefix="ostv_stray_test_"))
@@ -1486,7 +1490,7 @@ class MainTests(_Case):
             os.scandir(folder)
         except OSError as exc:
             return str(exc)
-        raise AssertionError("expected an OSError")
+        raise _expected_an_oserror()
 
     @staticmethod
     def _open_error(path, mode):
@@ -1495,7 +1499,7 @@ class MainTests(_Case):
                 pass
         except OSError as exc:
             return str(exc)
-        raise AssertionError("expected an OSError")
+        raise _expected_an_oserror()
 
     def _run_with_fingerprint_limit(self, command, limit):
         real = stray.fingerprint_tree

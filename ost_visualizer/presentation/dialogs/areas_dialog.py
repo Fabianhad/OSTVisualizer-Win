@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
@@ -49,6 +50,16 @@ from ..utils.windows import PersistentDialogWindowState
 _DIALOG_WINDOW_STATE_KEY = "bid_areas"
 
 
+@dataclass(frozen=True)
+class BidAreasSaveCallbacks:
+    save_fn: Callable[[dict], dict | None] | None = None
+    save_async_fn: Callable | None = None
+    on_saved_fn: Callable | None = None
+
+
+_NO_SAVE_CALLBACKS = BidAreasSaveCallbacks()
+
+
 class BidAreasDialog(BaseListDialog):
     _VALID_NAME_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
 
@@ -58,28 +69,26 @@ class BidAreasDialog(BaseListDialog):
         workspace_state_model,
         parent: QtWidgets.QWidget | None = None,
         bid_areas: list[BidArea] | None = None,
-        save_fn: Callable[[dict], dict | None] | None = None,
         used_uids: set[str] | None = None,
-        on_saved_fn: Callable | None = None,
         has_license: bool = True,
         bid_ref: BidRef | None = None,
         *,
-        save_async_fn=None,
+        save_callbacks: BidAreasSaveCallbacks = _NO_SAVE_CALLBACKS,
         used_uids_fn: Callable[[], set[str]] | None = None,
     ):
-        super().__init__(icon_provider, parent, save_fn)
+        super().__init__(icon_provider, parent, save_callbacks.save_fn)
         self._bid_ref = bid_ref
         self._initial_areas: list[BidArea] = bid_areas or []
         self._new_uids: set[str] = set()
         self._deleted_uids: list[str] = []
         self._used_uids: set[str] = used_uids or set()
         self._used_uids_fn = used_uids_fn
-        self._on_saved_fn = on_saved_fn
+        self._on_saved_fn = save_callbacks.on_saved_fn
         self._has_license: bool = has_license
         self._is_interactive: bool = has_license
         self._saved_area_state: dict[str, tuple[str, str, int]] = {}
         self._has_saved_changes = False
-        self._save_async_fn = save_async_fn
+        self._save_async_fn = save_callbacks.save_async_fn
         self._save_in_progress = False
         self._requested_done_result: int | None = None
         self._save_controller = DeferredDialogSaveController(
@@ -603,6 +612,19 @@ class BidAreasDialog(BaseListDialog):
             return True
         if not self._validate_changed_area_names_for_save():
             return False
+        new_areas, updated_areas = self._collect_area_changes()
+        if not (new_areas or updated_areas or self._deleted_uids):
+            return True
+        changeset = BidAreaChangeset(
+            new=new_areas,
+            updated=updated_areas,
+            deleted_uids=list(self._deleted_uids),
+        )
+        if self._save_async_fn is not None:
+            return self._start_async_area_save(changeset, new_areas)
+        return self._save_area_changeset(changeset, new_areas)
+
+    def _collect_area_changes(self) -> tuple[list[BidArea], list[BidArea]]:
         new_areas: list[BidArea] = []
         updated_areas: list[BidArea] = []
 
@@ -630,67 +652,67 @@ class BidAreasDialog(BaseListDialog):
 
         for i in range(self.tree.topLevelItemCount()):
             _traverse(self.tree.topLevelItem(i), "", i)
-        if new_areas or updated_areas or self._deleted_uids:
-            changeset = BidAreaChangeset(
-                new=new_areas,
-                updated=updated_areas,
-                deleted_uids=list(self._deleted_uids),
-            )
-            if self._save_async_fn is not None:
-                self._save_in_progress = True
-                self.set_interactive(False)
+        return new_areas, updated_areas
 
-                def completed(success: bool, uid_map=None) -> None:
-                    if not isValid(self):
-                        return
-                    self._save_in_progress = False
-                    if success and self._apply_saved_result(
-                        new_areas,
-                        uid_map if isinstance(uid_map, dict) else {},
-                        refresh_failed=False,
-                    ):
-                        requested_result = self._requested_done_result
-                        self._requested_done_result = None
-                        self.set_interactive(True)
-                        if requested_result is not None:
-                            QtWidgets.QDialog.done(self, requested_result)
-                        return
-                    self._requested_done_result = None
-                    self.set_interactive(True)
-                    self._save_controller.mark_pending()
+    def _start_async_area_save(
+        self, changeset: BidAreaChangeset, new_areas: list[BidArea]
+    ) -> bool:
+        self._save_in_progress = True
+        self.set_interactive(False)
 
-                try:
-                    started = self._save_async_fn(changeset, completed)
-                except Exception as exc:
-                    self._save_in_progress = False
-                    self.set_interactive(True)
-                    self._save_controller.mark_pending()
-                    show_warning(
-                        self,
-                        AREAS_DIALOG_TITLE_BID_AREAS,
-                        user_failure_message(
-                            exc, MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE
-                        ),
-                        exc,
-                    )
-                    return False
-                if not started:
-                    self._save_in_progress = False
-                    self.set_interactive(True)
-                    self._save_controller.mark_pending()
-                    return False
-                return True
-            result = self._save_fn(changeset)
-            if not save_result_succeeded(result):
-                return False
-            uid_map = save_result_mapping(result)
-            if not self._apply_saved_result(
+        def completed(success: bool, uid_map=None) -> None:
+            if not isValid(self):
+                return
+            self._save_in_progress = False
+            if success and self._apply_saved_result(
                 new_areas,
-                uid_map,
-                refresh_failed=save_result_refresh_failed(result),
+                uid_map if isinstance(uid_map, dict) else {},
+                refresh_failed=False,
             ):
-                return False
+                requested_result = self._requested_done_result
+                self._requested_done_result = None
+                self.set_interactive(True)
+                if requested_result is not None:
+                    QtWidgets.QDialog.done(self, requested_result)
+                return
+            self._requested_done_result = None
+            self.set_interactive(True)
+            self._save_controller.mark_pending()
+
+        try:
+            started = self._save_async_fn(changeset, completed)
+        except Exception as exc:
+            self._save_in_progress = False
+            self.set_interactive(True)
+            self._save_controller.mark_pending()
+            show_warning(
+                self,
+                AREAS_DIALOG_TITLE_BID_AREAS,
+                user_failure_message(
+                    exc, MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE
+                ),
+                exc,
+            )
+            return False
+        if not started:
+            self._save_in_progress = False
+            self.set_interactive(True)
+            self._save_controller.mark_pending()
+            return False
         return True
+
+    def _save_area_changeset(
+        self, changeset: BidAreaChangeset, new_areas: list[BidArea]
+    ) -> bool:
+        result = self._save_fn(changeset)
+        if not save_result_succeeded(result):
+            return False
+        uid_map = save_result_mapping(result)
+        return self._apply_saved_result(
+            new_areas,
+            uid_map,
+            refresh_failed=save_result_refresh_failed(result),
+        )
 
     def _apply_saved_result(
         self,
@@ -760,11 +782,13 @@ class BidAreaPickerDialog(BidAreasDialog):
             workspace_state_model=workspace_state_model,
             parent=parent,
             bid_areas=bid_areas,
-            save_fn=save_fn,
-            save_async_fn=save_async_fn,
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=save_fn,
+                save_async_fn=save_async_fn,
+                on_saved_fn=on_saved_fn,
+            ),
             used_uids=used_uids,
             used_uids_fn=used_uids_fn,
-            on_saved_fn=on_saved_fn,
             bid_ref=bid_ref,
         )
 

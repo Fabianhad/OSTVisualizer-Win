@@ -5,7 +5,6 @@ import json
 import logging
 import platform
 import queue
-import random
 import threading
 import time
 import uuid
@@ -121,10 +120,15 @@ from ..dtos.collaboration_resource_catalog import (
     parse_annotation_resource_id,
     resource_definition,
 )
-from ..dtos.local_draft_dtos import LocalDraftState
+from ..dtos.local_draft_dtos import LocalDraft, LocalDraftState
 from ..dtos.remote_projection_dtos import RemoteProjectionBarrier
+from ..errors import (
+    sqlcollaborationcoordinator_requires_operation_journal,
+    sqlcollaborationcoordinator_requires_pending_mutations,
+)
 from ..events.app_events import AppEvents
 from ..interfaces.i_database_catalog import DatabaseCatalogError
+from ..utils.non_cryptographic_random import NonCryptographicRandom
 from ..utils.user_text import shared_user_text, user_error_message
 from .synchronization_conflict_publisher import publish_synchronization_conflict
 
@@ -150,6 +154,7 @@ _LOCAL_DETACH_REASONS = frozenset({"closed", "unchecked", "connection-removed"})
 _DATABASE_DRAIN_GRACE_SECONDS = 5.0
 _MAX_QUEUED_MUTATIONS = 64
 _DEFAULT_POLLING_POLICY = CollaborationPollingPolicy()
+_POLL_JITTER = NonCryptographicRandom()
 
 
 def _require_worker_stopped(thread: threading.Thread) -> None:
@@ -304,6 +309,22 @@ class _DatabaseRuntime:
     cleanup_errors: list[str] = field(default_factory=list)
 
 
+@dataclass
+class _WorkerLoopState:
+    previous_loop: float
+    next_heartbeat: float = 0.0
+    reconnect_attempt: int = 0
+
+
+@dataclass
+class _MutationAttempt:
+    result: QueuedMutationResult
+    failure: DatabaseCatalogError | OSError | None = None
+    local_hydrated: object = None
+    navigation_owner: object = None
+    consumed_lock_tokens: tuple[str, ...] = ()
+
+
 class _OwnPublicationGuard(threading.local):
     depth = 0
 
@@ -323,18 +344,134 @@ class _QueuedMutation:
     edit_lease_handle: EditLeaseHandle | None = None
 
 
+_NO_RECOVERED_VALUE = object()
+_RECOVERED_REQUIRED_UID_MAPS = (
+    ("takeoff_uids", "takeoffs"),
+    ("annotation_uids", "annotations"),
+    ("condition_uids", "conditions"),
+)
+_RECOVERED_OPTIONAL_UID_MAPS = (
+    ("project_uids", "projects"),
+    ("bid_uids", "bids"),
+    ("page_uids", "pages"),
+    ("layer_uids", "layers"),
+    ("area_uids", "areas"),
+)
+
+
+def _recovered_payload_value(result: DurableOperationResult) -> object:
+    try:
+        payload = json.loads(result.result_payload)
+    except (TypeError, ValueError):
+        return _NO_RECOVERED_VALUE
+    if (
+        not isinstance(payload, dict)
+        or set(payload) != {"value", "value_available"}
+        or payload["value_available"] is not True
+    ):
+        return _NO_RECOVERED_VALUE
+    return payload["value"]
+
+
+def _recovered_created_identities(value: list) -> tuple[str, ...] | None:
+    if any(item is None for item in value):
+        return None
+    created_resource_ids = tuple(str(item) for item in value)
+    if any(not item for item in created_resource_ids) or len(
+        set(created_resource_ids)
+    ) != len(created_resource_ids):
+        return None
+    return created_resource_ids
+
+
+def _recovered_uid_map(
+    projection_name: str, mapping: object
+) -> tuple[tuple[str, str], ...] | None:
+    if not isinstance(mapping, dict):
+        return None
+    if any(source is None or target is None for source, target in mapping.items()):
+        return None
+    normalized = tuple(
+        sorted((str(source), str(target)) for source, target in mapping.items())
+    )
+    sources = tuple(source for source, _target in normalized)
+    targets = tuple(target for _source, target in normalized)
+    if any(not identity for identity in (*sources, *targets)):
+        return None
+    if projection_name == "annotations":
+        try:
+            target_identities = tuple(
+                (
+                    parse_annotation_resource_id(source)[0],
+                    target,
+                )
+                for source, target in normalized
+            )
+        except ValueError:
+            return None
+    else:
+        target_identities = targets
+    if len(set(target_identities)) != len(target_identities):
+        return None
+    return normalized
+
+
+def _recovered_created_uid_maps(
+    request: QueuedMutationRequest, value: dict
+) -> tuple[tuple[str, ...], list, tuple[str, ...], tuple[str, ...]] | None:
+    if not {
+        "takeoff_uids",
+        "annotation_uids",
+        "condition_uids",
+    }.issubset(value):
+        return None
+    created_uid_maps = []
+    for result_name, projection_name in (
+        *_RECOVERED_REQUIRED_UID_MAPS,
+        *(item for item in _RECOVERED_OPTIONAL_UID_MAPS if item[0] in value),
+    ):
+        normalized = _recovered_uid_map(projection_name, value[result_name])
+        if normalized is None:
+            return None
+        created_uid_maps.append((projection_name, normalized))
+    map_values = {
+        name: tuple(target for _source, target in values)
+        for name, values in created_uid_maps
+    }
+    if request.mutation_type == CollaborationMutationType.PROJECT_IMPORT:
+        created_resource_ids = tuple(
+            target
+            for name, targets in map_values.items()
+            if name != "projects"
+            for target in targets
+        )
+    else:
+        created_resource_ids = map_values["takeoffs"] + map_values["annotations"]
+    return (
+        created_resource_ids,
+        created_uid_maps,
+        map_values["conditions"],
+        map_values.get("pages", ()),
+    )
+
+
+@dataclass(frozen=True)
+class SqlCollaborationServices:
+    descriptor_registry: IDatabaseDescriptorRegistry
+    store: ICollaborationStore
+    remote_reader: IRemoteChangeReader
+    dispatcher: IThreadCallbackBridge
+    reconciliation: RemoteChangeReconciliationService
+    capability_service: DatabaseCapabilityService
+    session_registry: IDatabaseSessionRegistry
+    concurrency_tokens: object
+    local_drafts: LocalDraftRegistry
+
+
 class SqlCollaborationCoordinator:
     def __init__(
         self,
-        descriptor_registry: IDatabaseDescriptorRegistry,
-        store: ICollaborationStore,
-        remote_reader: IRemoteChangeReader,
-        dispatcher: IThreadCallbackBridge,
-        reconciliation: RemoteChangeReconciliationService,
-        capability_service: DatabaseCapabilityService,
-        session_registry: IDatabaseSessionRegistry,
-        concurrency_tokens,
-        local_drafts: LocalDraftRegistry,
+        services: SqlCollaborationServices,
         event_bus,
         supported_schema_version: int,
         polling_policy: CollaborationPollingPolicy = _DEFAULT_POLLING_POLICY,
@@ -343,19 +480,19 @@ class SqlCollaborationCoordinator:
         operation_journal: IPendingSqlOperationRepository,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._registry = descriptor_registry
-        self._store = store
-        self._remote_reader = remote_reader
-        self._dispatcher = dispatcher
-        self._reconciliation = reconciliation
-        self._capabilities = capability_service
-        self._sessions = session_registry
-        self._concurrency_tokens = concurrency_tokens
-        self._local_drafts = local_drafts
+        self._registry = services.descriptor_registry
+        self._store = services.store
+        self._remote_reader = services.remote_reader
+        self._dispatcher = services.dispatcher
+        self._reconciliation = services.reconciliation
+        self._capabilities = services.capability_service
+        self._sessions = services.session_registry
+        self._concurrency_tokens = services.concurrency_tokens
+        self._local_drafts = services.local_drafts
         if pending_mutations is None:
-            raise ValueError("SqlCollaborationCoordinator requires pending_mutations")
+            raise sqlcollaborationcoordinator_requires_pending_mutations()
         if operation_journal is None:
-            raise ValueError("SqlCollaborationCoordinator requires operation_journal")
+            raise sqlcollaborationcoordinator_requires_operation_journal()
         self._pending_mutations = pending_mutations
         self._operation_journal = operation_journal
         self._event_bus = event_bus
@@ -1324,208 +1461,249 @@ class SqlCollaborationCoordinator:
                 )
 
     def _run_worker(self, runtime: _DatabaseRuntime) -> None:
-        reconnect_attempt = 0
-        next_heartbeat = 0.0
-        previous_loop = time.monotonic()
+        loop = _WorkerLoopState(previous_loop=time.monotonic())
         while not runtime.stop_event.is_set():
             try:
-                loop_started = time.monotonic()
-                with runtime.lock:
-                    session_before_gap = runtime.session
-                if (
-                    session_before_gap is not None
-                    and loop_started - previous_loop > COLLABORATION_STALE_SECONDS
-                ):
-                    self._handle_worker_failure(
-                        runtime,
-                        SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COLLABORATION_SESSION_EXPIRED_WHILE_THE,
-                    )
-                    previous_loop = loop_started
-                    continue
-                previous_loop = loop_started
-                with runtime.lock:
-                    recovery_requested = runtime.recovery_requested
-                    recovery_ready = runtime.recovery_ready
-                if recovery_requested:
-                    if runtime.session is not None:
-                        self._reset_session(runtime)
-                    if not recovery_ready:
-                        self._dispatch_due_recovery_retry(runtime)
-                        runtime.command_event.wait(0.25)
-                        runtime.command_event.clear()
-                        continue
-                    with runtime.lock:
-                        runtime.recovery_requested = False
-                        runtime.recovery_ready = False
-                        runtime.pending_delivery = False
-                        runtime.feed_epoch = ""
-                if runtime.session is None:
-                    session = self._store.start_session(
-                        runtime.database_id,
-                        str(uuid.uuid4()),
-                        self._client_instance_id,
-                        getpass.getuser(),
-                        platform.node(),
-                        APPLICATION_VERSION,
-                        stop_requested=runtime.stop_event.is_set,
-                    )
-                    if session is None:
-                        break
-                    session_generation = self._install_session(runtime, session)
-                    if runtime.stop_event.is_set():
-                        break
-                    self._concurrency_tokens.load_database(runtime.database_id)
-                    if runtime.stop_event.is_set():
-                        break
-                    navigation_owner = self._reconciliation.capture_navigation_owner(
-                        runtime.database_id
-                    )
-                    hydrated = self._remote_reader.initial_reconciliation(
-                        runtime.database_id,
-                        runtime.bid_uid,
-                        session.last_acknowledged_version,
-                    )
-                    if runtime.stop_event.is_set():
-                        break
-                    self._recover_journaled_operations(runtime)
-                    if runtime.stop_event.is_set():
-                        break
-                    self._dispatcher.dispatch(
-                        self._on_session_started,
-                        (
-                            runtime.database_id,
-                            runtime.generation,
-                            session_generation,
-                            hydrated,
-                            navigation_owner,
-                        ),
-                    )
-                    while not runtime.stop_event.is_set():
-                        if runtime.ready_event.wait(timeout=0.25):
-                            break
-                    if runtime.stop_event.is_set():
-                        break
-                    next_heartbeat = time.monotonic()
-                    reconnect_attempt = 0
-                self._process_release_requests(runtime)
-                self._process_mutation_requests(runtime)
-                self._process_edit_requests(runtime)
-                if runtime.stop_event.is_set():
+                if not self._run_worker_iteration(runtime, loop):
                     break
-                now = time.monotonic()
-                if now >= next_heartbeat:
-                    self._heartbeat(runtime)
-                    next_heartbeat = now + self._polling_policy.heartbeat_seconds
-                if runtime.stop_event.is_set():
-                    break
-                self._poll_locks(runtime)
-                if runtime.stop_event.is_set():
-                    break
-                self._poll(runtime)
-                if runtime.stop_event.is_set():
-                    break
-                with runtime.lock:
-                    caught_up = (
-                        not runtime.pending_delivery
-                        and runtime.acknowledged_version
-                        >= runtime.observed_high_water_version
-                    )
-                    needs_restored_event = (
-                        caught_up
-                        and runtime.restored_session_generation
-                        != runtime.session_generation
-                    )
-                    if needs_restored_event:
-                        runtime.restored_session_generation = runtime.session_generation
-                    runtime.healthy = caught_up
-                    active_session = runtime.session
-                    active_session_generation = runtime.session_generation
-                if needs_restored_event and active_session is not None:
-                    if not self._capabilities.mark_connected(runtime.database_id):
-                        self._handle_worker_failure(
-                            runtime,
-                            SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_EDIT_PERMISSIONS_OR_SCHEMA_TRUST,
-                            SynchronizationState.READ_ONLY,
-                        )
-                        runtime.end_reason = _WorkerEndReason.READ_ONLY_REQUIRED
-                        break
-                    with runtime.lock:
-                        runtime.established = True
-                        runtime.recovery_attempted = False
-                        runtime.recovery_retry_count = 0
-                        runtime.recovery_retry_at = None
-                    self._clear_restart_backoff(runtime.database_id)
-                    self._sessions.register(
-                        runtime.database_id, active_session.session_id
-                    )
-                    self._dispatcher.dispatch(
-                        self._on_connection_restored,
-                        (
-                            runtime.database_id,
-                            runtime.generation,
-                            active_session_generation,
-                        ),
-                    )
-                runtime.command_event.wait(self._next_poll_interval(runtime))
-                runtime.command_event.clear()
             except DatabaseCatalogError as exc:
-                if runtime.stop_event.is_set():
+                if not self._recover_from_catalog_error(runtime, loop, exc):
                     break
-                failed_before_establishment = not runtime.established
-                failure_state = (
-                    SynchronizationState.CREDENTIAL_REQUIRED
-                    if exc.credential_required
-                    else (
-                        SynchronizationState.READ_ONLY
-                        if exc.read_only_required
-                        else SynchronizationState.DISCONNECTED
-                    )
-                )
-                self._handle_worker_failure(runtime, str(exc), failure_state)
-                if not exc.retryable or (
-                    failed_before_establishment and not runtime.retry_initial_failure
-                ):
-                    runtime.end_reason = self._catalog_end_reason(runtime, exc)
-                    break
-                delay = self._reconnect_delay(reconnect_attempt)
-                with runtime.lock:
-                    runtime.reconnect_count += 1
-                reconnect_attempt = min(
-                    reconnect_attempt + 1,
-                    len(self._polling_policy.reconnect_backoff_seconds) - 1,
-                )
-                runtime.stop_event.wait(delay)
             except OSError as exc:
-                if runtime.stop_event.is_set():
+                if not self._recover_from_lost_connection(runtime, loop, exc):
                     break
-                failed_before_establishment = not runtime.established
-                logger.warning(
-                    "SQL collaboration worker for %s lost its connection: %s",
-                    runtime.database_id,
-                    exc,
-                    exc_info=exc,
-                )
-                self._handle_worker_failure(runtime, _os_error_message(exc))
-                if failed_before_establishment and not runtime.retry_initial_failure:
-                    runtime.end_reason = _WorkerEndReason.TRANSIENT_OPEN_FAILURE
-                    break
-                delay = self._reconnect_delay(reconnect_attempt)
-                with runtime.lock:
-                    runtime.reconnect_count += 1
-                reconnect_attempt = min(
-                    reconnect_attempt + 1,
-                    len(self._polling_policy.reconnect_backoff_seconds) - 1,
-                )
-                runtime.stop_event.wait(delay)
             except ValueError as exc:
-                message = _user_failure_text(exc)
-                self._handle_worker_failure(runtime, message)
-                with runtime.lock:
-                    runtime.pending_delivery = True
-                self._dispatcher.dispatch(
-                    self._on_reconciliation_required,
-                    (runtime.database_id, runtime.generation, message),
-                )
+                self._request_reconciliation_after_failure(runtime, exc)
+
+    def _run_worker_iteration(
+        self, runtime: _DatabaseRuntime, loop: _WorkerLoopState
+    ) -> bool:
+        loop_started = time.monotonic()
+        with runtime.lock:
+            session_before_gap = runtime.session
+        if (
+            session_before_gap is not None
+            and loop_started - loop.previous_loop > COLLABORATION_STALE_SECONDS
+        ):
+            self._handle_worker_failure(
+                runtime,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COLLABORATION_SESSION_EXPIRED_WHILE_THE,
+            )
+            loop.previous_loop = loop_started
+            return True
+        loop.previous_loop = loop_started
+        if not self._settle_recovery_request(runtime):
+            return True
+        if runtime.session is None:
+            if not self._open_worker_session(runtime):
+                return False
+            loop.next_heartbeat = time.monotonic()
+            loop.reconnect_attempt = 0
+        return self._serve_worker_session(runtime, loop)
+
+    def _settle_recovery_request(self, runtime: _DatabaseRuntime) -> bool:
+        with runtime.lock:
+            recovery_requested = runtime.recovery_requested
+            recovery_ready = runtime.recovery_ready
+        if not recovery_requested:
+            return True
+        if runtime.session is not None:
+            self._reset_session(runtime)
+        if not recovery_ready:
+            self._dispatch_due_recovery_retry(runtime)
+            runtime.command_event.wait(0.25)
+            runtime.command_event.clear()
+            return False
+        with runtime.lock:
+            runtime.recovery_requested = False
+            runtime.recovery_ready = False
+            runtime.pending_delivery = False
+            runtime.feed_epoch = ""
+        return True
+
+    def _open_worker_session(self, runtime: _DatabaseRuntime) -> bool:
+        session = self._store.start_session(
+            runtime.database_id,
+            str(uuid.uuid4()),
+            self._client_instance_id,
+            getpass.getuser(),
+            platform.node(),
+            APPLICATION_VERSION,
+            stop_requested=runtime.stop_event.is_set,
+        )
+        if session is None:
+            return False
+        session_generation = self._install_session(runtime, session)
+        if runtime.stop_event.is_set():
+            return False
+        self._concurrency_tokens.load_database(runtime.database_id)
+        if runtime.stop_event.is_set():
+            return False
+        navigation_owner = self._reconciliation.capture_navigation_owner(
+            runtime.database_id
+        )
+        hydrated = self._remote_reader.initial_reconciliation(
+            runtime.database_id,
+            runtime.bid_uid,
+            session.last_acknowledged_version,
+        )
+        if runtime.stop_event.is_set():
+            return False
+        self._recover_journaled_operations(runtime)
+        if runtime.stop_event.is_set():
+            return False
+        self._dispatcher.dispatch(
+            self._on_session_started,
+            (
+                runtime.database_id,
+                runtime.generation,
+                session_generation,
+                hydrated,
+                navigation_owner,
+            ),
+        )
+        while not runtime.stop_event.is_set():
+            if runtime.ready_event.wait(timeout=0.25):
+                break
+        return not runtime.stop_event.is_set()
+
+    def _serve_worker_session(
+        self, runtime: _DatabaseRuntime, loop: _WorkerLoopState
+    ) -> bool:
+        self._process_release_requests(runtime)
+        self._process_mutation_requests(runtime)
+        self._process_edit_requests(runtime)
+        if runtime.stop_event.is_set():
+            return False
+        now = time.monotonic()
+        if now >= loop.next_heartbeat:
+            self._heartbeat(runtime)
+            loop.next_heartbeat = now + self._polling_policy.heartbeat_seconds
+        if runtime.stop_event.is_set():
+            return False
+        self._poll_locks(runtime)
+        if runtime.stop_event.is_set():
+            return False
+        self._poll(runtime)
+        if runtime.stop_event.is_set():
+            return False
+        if not self._publish_caught_up_session(runtime):
+            return False
+        runtime.command_event.wait(self._next_poll_interval(runtime))
+        runtime.command_event.clear()
+        return True
+
+    def _publish_caught_up_session(self, runtime: _DatabaseRuntime) -> bool:
+        with runtime.lock:
+            caught_up = (
+                not runtime.pending_delivery
+                and runtime.acknowledged_version >= runtime.observed_high_water_version
+            )
+            needs_restored_event = (
+                caught_up
+                and runtime.restored_session_generation != runtime.session_generation
+            )
+            if needs_restored_event:
+                runtime.restored_session_generation = runtime.session_generation
+            runtime.healthy = caught_up
+            active_session = runtime.session
+            active_session_generation = runtime.session_generation
+        if not needs_restored_event or active_session is None:
+            return True
+        if not self._capabilities.mark_connected(runtime.database_id):
+            self._handle_worker_failure(
+                runtime,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_EDIT_PERMISSIONS_OR_SCHEMA_TRUST,
+                SynchronizationState.READ_ONLY,
+            )
+            runtime.end_reason = _WorkerEndReason.READ_ONLY_REQUIRED
+            return False
+        with runtime.lock:
+            runtime.established = True
+            runtime.recovery_attempted = False
+            runtime.recovery_retry_count = 0
+            runtime.recovery_retry_at = None
+        self._clear_restart_backoff(runtime.database_id)
+        self._sessions.register(runtime.database_id, active_session.session_id)
+        self._dispatcher.dispatch(
+            self._on_connection_restored,
+            (
+                runtime.database_id,
+                runtime.generation,
+                active_session_generation,
+            ),
+        )
+        return True
+
+    def _recover_from_catalog_error(
+        self,
+        runtime: _DatabaseRuntime,
+        loop: _WorkerLoopState,
+        exc: DatabaseCatalogError,
+    ) -> bool:
+        if runtime.stop_event.is_set():
+            return False
+        failed_before_establishment = not runtime.established
+        failure_state = (
+            SynchronizationState.CREDENTIAL_REQUIRED
+            if exc.credential_required
+            else (
+                SynchronizationState.READ_ONLY
+                if exc.read_only_required
+                else SynchronizationState.DISCONNECTED
+            )
+        )
+        self._handle_worker_failure(runtime, str(exc), failure_state)
+        if not exc.retryable or (
+            failed_before_establishment and not runtime.retry_initial_failure
+        ):
+            runtime.end_reason = self._catalog_end_reason(runtime, exc)
+            return False
+        self._wait_before_reconnect(runtime, loop)
+        return True
+
+    def _recover_from_lost_connection(
+        self, runtime: _DatabaseRuntime, loop: _WorkerLoopState, exc: OSError
+    ) -> bool:
+        if runtime.stop_event.is_set():
+            return False
+        failed_before_establishment = not runtime.established
+        logger.warning(
+            "SQL collaboration worker for %s lost its connection: %s",
+            runtime.database_id,
+            exc,
+            exc_info=exc,
+        )
+        self._handle_worker_failure(runtime, _os_error_message(exc))
+        if failed_before_establishment and not runtime.retry_initial_failure:
+            runtime.end_reason = _WorkerEndReason.TRANSIENT_OPEN_FAILURE
+            return False
+        self._wait_before_reconnect(runtime, loop)
+        return True
+
+    def _wait_before_reconnect(
+        self, runtime: _DatabaseRuntime, loop: _WorkerLoopState
+    ) -> None:
+        delay = self._reconnect_delay(loop.reconnect_attempt)
+        with runtime.lock:
+            runtime.reconnect_count += 1
+        loop.reconnect_attempt = min(
+            loop.reconnect_attempt + 1,
+            len(self._polling_policy.reconnect_backoff_seconds) - 1,
+        )
+        runtime.stop_event.wait(delay)
+
+    def _request_reconciliation_after_failure(
+        self, runtime: _DatabaseRuntime, exc: ValueError
+    ) -> None:
+        message = _user_failure_text(exc)
+        self._handle_worker_failure(runtime, message)
+        with runtime.lock:
+            runtime.pending_delivery = True
+        self._dispatcher.dispatch(
+            self._on_reconciliation_required,
+            (runtime.database_id, runtime.generation, message),
+        )
 
     @staticmethod
     def _catalog_end_reason(
@@ -1573,391 +1751,442 @@ class SqlCollaborationCoordinator:
         except queue.Empty:
             return
         try:
-            with runtime.lock:
-                session = runtime.session
-                cancelled = request.operation_id in runtime.cancelled_mutation_ids
-                runtime.cancelled_mutation_ids.discard(request.operation_id)
-                ready = (
-                    session is not None
-                    and request.runtime_generation == runtime.generation
-                    and runtime.healthy
-                    and not runtime.pending_delivery
-                    and not runtime.recovery_requested
-                    and not runtime.stop_event.is_set()
-                    and self._capabilities.is_editable(request.database_id)
-                )
-                session_generation = runtime.session_generation
-                if ready and not cancelled:
-                    self._pending_mutations.transition(
-                        request.operation_id,
-                        PendingMutationState.EXECUTING,
-                        runtime_generation=runtime.generation,
-                    )
-            if cancelled or not ready:
-                self._dispatch_mutation_result(
-                    request.callback,
-                    QueuedMutationResult(
-                        database_id=request.database_id,
-                        runtime_generation=request.runtime_generation,
-                        operation_id=request.operation_id,
-                        outcome_status=(MutationOutcomeStatus.CANCELLED_BEFORE_START),
-                        message=(
-                            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED
-                            if cancelled
-                            else SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR
-                        ),
+            self._execute_queued_mutation(runtime, request)
+        finally:
+            if not runtime.mutation_requests.empty():
+                runtime.command_event.set()
+
+    def _execute_queued_mutation(
+        self, runtime: _DatabaseRuntime, request: _QueuedMutation
+    ) -> None:
+        admission = self._admit_queued_mutation(runtime, request)
+        if admission is None:
+            return
+        session, session_generation = admission
+        if not self._transition_operation_record(
+            request.typed_request, PendingMutationState.EXECUTING
+        ):
+            self._dispatch_mutation_result(
+                request.callback,
+                QueuedMutationResult(
+                    database_id=request.database_id,
+                    runtime_generation=request.runtime_generation,
+                    operation_id=request.operation_id,
+                    outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                    message=(
+                        SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_JOURNAL_COULD_NOT
                     ),
-                )
-                return
-            if not self._transition_operation_record(
-                request.typed_request, PendingMutationState.EXECUTING
-            ):
-                self._dispatch_mutation_result(
-                    request.callback,
-                    QueuedMutationResult(
-                        database_id=request.database_id,
-                        runtime_generation=request.runtime_generation,
-                        operation_id=request.operation_id,
-                        outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
-                        message=(
-                            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_JOURNAL_COULD_NOT
-                        ),
-                    ),
-                )
-                raise DatabaseCatalogError(
-                    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_JOURNAL_IS_UNAVAILABLE,
-                    read_only_required=True,
-                )
-            self._dispatch_pending_mutation_state(
-                request.typed_request,
-                PendingMutationState.EXECUTING,
+                ),
             )
-            first_resource = request.resources[0]
-            lease_handle = request.edit_lease_handle
-            if lease_handle is not None:
-                draft = self._validated_mutation_edit_lease(
-                    runtime,
-                    request,
-                    lease_handle,
-                )
-                if draft is None:
-                    self._dispatch_mutation_result(
-                        request.callback,
-                        QueuedMutationResult(
-                            database_id=request.database_id,
-                            runtime_generation=request.runtime_generation,
-                            operation_id=request.operation_id,
-                            outcome_status=MutationOutcomeStatus.CONFLICT,
-                            message=(
-                                SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_GEOMETRY_EDIT_LEASE_EXPIRED_BEFORE
-                            ),
-                        ),
-                    )
-                    return
-                acquired = list(lease_handle.locks)
-            else:
-                try:
-                    draft = self._local_drafts.begin(
-                        draft_type=(
-                            resource_definition(
-                                first_resource.resource_type
-                            ).family.value
-                            + "_mutation"
-                        ),
-                        database_id=request.database_id,
-                        bid_uid=next(
-                            (
-                                resource.bid_uid
-                                for resource in request.resources
-                                if resource.bid_uid is not None
-                            ),
-                            None,
-                        ),
-                        page_uid=None,
-                        owning_surface=request.owning_surface,
-                        affected_resources=request.resources,
-                        dependency_resources=request.dependency_resources,
-                        operation_id=request.operation_id,
-                    )
-                except ValueError as exc:
-                    self._dispatch_mutation_result(
-                        request.callback,
-                        QueuedMutationResult(
-                            database_id=request.database_id,
-                            runtime_generation=request.runtime_generation,
-                            operation_id=request.operation_id,
-                            outcome_status=MutationOutcomeStatus.REJECTED,
-                            message=_user_failure_text(exc),
-                        ),
-                    )
-                    return
-                acquired = []
-            result = QueuedMutationResult(
+            raise DatabaseCatalogError(
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_JOURNAL_IS_UNAVAILABLE,
+                read_only_required=True,
+            )
+        self._dispatch_pending_mutation_state(
+            request.typed_request,
+            PendingMutationState.EXECUTING,
+        )
+        prepared = self._prepare_mutation_draft(runtime, request)
+        if prepared is None:
+            return
+        draft, acquired = prepared
+        attempt = _MutationAttempt(
+            result=QueuedMutationResult(
                 database_id=request.database_id,
                 runtime_generation=request.runtime_generation,
                 operation_id=request.operation_id,
                 outcome_status=MutationOutcomeStatus.REJECTED,
             )
-            failure: DatabaseCatalogError | OSError | None = None
-            local_hydrated = None
-            navigation_owner = None
-            consumed_lock_tokens: tuple[str, ...] = ()
-            try:
-                all_resources = request.resources + request.dependency_resources
-                self._concurrency_tokens.ensure_resources_loaded(
-                    request.database_id, all_resources
+        )
+        try:
+            self._run_queued_mutation(
+                runtime, request, session, draft, acquired, attempt
+            )
+        except (DatabaseCatalogError, OSError) as exc:
+            if not self._is_plain_denial(exc):
+                attempt.failure = exc
+            if isinstance(exc, OSError):
+                logger.warning(
+                    "SQL mutation %s failed before commit: %s",
+                    request.operation_id,
+                    exc,
+                    exc_info=exc,
                 )
-                if lease_handle is None:
-                    self._local_drafts.set_base_tokens(
-                        draft.draft_id,
-                        self._concurrency_tokens.tokens_for_resources(
-                            request.database_id, all_resources
-                        ),
-                    )
-                    acquired.extend(
-                        self._store.acquire_locks(
-                            request.database_id,
-                            session.session_id,
-                            request.resources,
-                            request.operation_id,
-                        )
-                    )
-                    self._local_drafts.activate(
-                        draft.draft_id,
-                        tuple(acquired),
-                        runtime_generation=runtime.generation,
-                    )
-                    for lock in acquired:
-                        self._sessions.register_lock(
-                            request.database_id, lock.resource, lock.lock_token
-                        )
-                work_result = request.operation()
-                created_resource_ids = work_result.created_resource_ids
-                consumed_lock_tokens = work_result.consumed_lock_tokens
-                validation_error = (
-                    request.result_validator(work_result)
-                    if request.result_validator is not None
-                    else ""
+            attempt.result = QueuedMutationResult(
+                database_id=request.database_id,
+                runtime_generation=request.runtime_generation,
+                operation_id=request.operation_id,
+                outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                message=(
+                    _os_error_message(exc) if isinstance(exc, OSError) else str(exc)
+                ),
+            )
+        except (RuntimeError, ValueError) as exc:
+            attempt.result = QueuedMutationResult(
+                database_id=request.database_id,
+                runtime_generation=request.runtime_generation,
+                operation_id=request.operation_id,
+                outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                message=_user_failure_text(exc),
+            )
+        except Exception:
+            logger.exception(
+                "SQL mutation %s failed before commit",
+                request.operation_id,
+            )
+            attempt.result = QueuedMutationResult(
+                database_id=request.database_id,
+                runtime_generation=request.runtime_generation,
+                operation_id=request.operation_id,
+                outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                message=(
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_FAILED_BEFORE_IT
+                ),
+            )
+        finally:
+            self._finish_queued_mutation(
+                runtime, request, session, session_generation, draft, acquired, attempt
+            )
+        if attempt.failure is not None:
+            raise attempt.failure
+
+    def _admit_queued_mutation(
+        self, runtime: _DatabaseRuntime, request: _QueuedMutation
+    ) -> tuple[DatabaseSession, int] | None:
+        with runtime.lock:
+            session = runtime.session
+            cancelled = request.operation_id in runtime.cancelled_mutation_ids
+            runtime.cancelled_mutation_ids.discard(request.operation_id)
+            ready = (
+                session is not None
+                and request.runtime_generation == runtime.generation
+                and runtime.healthy
+                and not runtime.pending_delivery
+                and not runtime.recovery_requested
+                and not runtime.stop_event.is_set()
+                and self._capabilities.is_editable(request.database_id)
+            )
+            session_generation = runtime.session_generation
+            if ready and not cancelled:
+                self._pending_mutations.transition(
+                    request.operation_id,
+                    PendingMutationState.EXECUTING,
+                    runtime_generation=runtime.generation,
                 )
-                if work_result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                    result = QueuedMutationResult(
-                        database_id=request.database_id,
-                        runtime_generation=request.runtime_generation,
-                        operation_id=request.operation_id,
-                        created_resource_ids=created_resource_ids,
-                        authoritative_result=work_result.authoritative_result,
-                        outcome_status=work_result.outcome_status,
-                        message=(
-                            rejection_reason_message(work_result.rejection_reason)
-                            if work_result.rejection_reason is not None
-                            else work_result.message
-                        ),
-                        conflict=work_result.conflict,
-                        commit_attempted=work_result.commit_attempted,
-                        rejection_reason=work_result.rejection_reason,
-                    )
-                    if (
-                        work_result.outcome_status
-                        == MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN
-                    ):
-                        with self._lock:
-                            self._uncertain_callbacks[request.operation_id] = (
-                                request.typed_request,
-                                request.callback,
-                            )
-                        failure = DatabaseCatalogError(
-                            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_S_COMMIT_STATUS,
-                            retryable=True,
-                        )
-                elif work_result.authoritative_result is None:
-                    result = QueuedMutationResult(
-                        database_id=request.database_id,
-                        runtime_generation=request.runtime_generation,
-                        operation_id=request.operation_id,
-                        created_resource_ids=created_resource_ids,
-                        outcome_status=(
-                            MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED
-                        ),
-                        message=(
-                            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_WITHOUT_AN
-                        ),
-                        commit_attempted=True,
-                    )
-                    failure = DatabaseCatalogError(
-                        result.message,
-                        read_only_required=True,
-                    )
-                elif validation_error:
-                    result = QueuedMutationResult(
-                        database_id=request.database_id,
-                        runtime_generation=request.runtime_generation,
-                        operation_id=request.operation_id,
-                        created_resource_ids=created_resource_ids,
-                        authoritative_result=work_result.authoritative_result,
-                        outcome_status=(
-                            MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED
-                        ),
-                        message=validation_error,
-                        commit_attempted=True,
-                    )
-                    failure = DatabaseCatalogError(
-                        validation_error,
-                        read_only_required=True,
-                    )
-                else:
-                    result = QueuedMutationResult(
-                        database_id=request.database_id,
-                        runtime_generation=request.runtime_generation,
-                        operation_id=request.operation_id,
-                        outcome_status=MutationOutcomeStatus.COMMITTED,
-                        created_resource_ids=created_resource_ids,
-                        authoritative_result=work_result.authoritative_result,
-                    )
-                    try:
-                        navigation_owner = (
-                            self._reconciliation.capture_navigation_owner(
-                                request.database_id
-                            )
-                        )
-                        local_hydrated = self._store.hydrate_operation(
-                            request.database_id,
-                            request.operation_id,
-                        )
-                    except (
-                        DatabaseCatalogError,
-                        OSError,
-                        RuntimeError,
-                        ValueError,
-                    ) as exc:
-                        failure = (
-                            exc
-                            if isinstance(exc, (DatabaseCatalogError, OSError))
-                            else DatabaseCatalogError(
-                                _user_failure_text(exc), retryable=True
-                            )
-                        )
-                        result = QueuedMutationResult(
-                            database_id=request.database_id,
-                            runtime_generation=request.runtime_generation,
-                            operation_id=request.operation_id,
-                            created_resource_ids=created_resource_ids,
-                            authoritative_result=work_result.authoritative_result,
-                            outcome_status=(
-                                MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED
-                            ),
-                            message=(
-                                SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_BUT_ITS_3
-                            ),
-                            commit_attempted=True,
-                        )
-            except (DatabaseCatalogError, OSError) as exc:
-                if not self._is_plain_denial(exc):
-                    failure = exc
-                if isinstance(exc, OSError):
-                    logger.warning(
-                        "SQL mutation %s failed before commit: %s",
-                        request.operation_id,
-                        exc,
-                        exc_info=exc,
-                    )
-                result = QueuedMutationResult(
+        if cancelled or not ready:
+            self._dispatch_mutation_result(
+                request.callback,
+                QueuedMutationResult(
                     database_id=request.database_id,
                     runtime_generation=request.runtime_generation,
                     operation_id=request.operation_id,
-                    outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                    outcome_status=(MutationOutcomeStatus.CANCELLED_BEFORE_START),
                     message=(
-                        _os_error_message(exc) if isinstance(exc, OSError) else str(exc)
+                        SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED
+                        if cancelled
+                        else SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR
+                    ),
+                ),
+            )
+            return None
+        return session, session_generation
+
+    def _prepare_mutation_draft(
+        self, runtime: _DatabaseRuntime, request: _QueuedMutation
+    ) -> tuple[LocalDraft, list] | None:
+        first_resource = request.resources[0]
+        lease_handle = request.edit_lease_handle
+        if lease_handle is not None:
+            draft = self._validated_mutation_edit_lease(
+                runtime,
+                request,
+                lease_handle,
+            )
+            if draft is None:
+                self._dispatch_mutation_result(
+                    request.callback,
+                    QueuedMutationResult(
+                        database_id=request.database_id,
+                        runtime_generation=request.runtime_generation,
+                        operation_id=request.operation_id,
+                        outcome_status=MutationOutcomeStatus.CONFLICT,
+                        message=(
+                            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_GEOMETRY_EDIT_LEASE_EXPIRED_BEFORE
+                        ),
                     ),
                 )
-            except (RuntimeError, ValueError) as exc:
-                result = QueuedMutationResult(
+                return None
+            return draft, list(lease_handle.locks)
+        try:
+            draft = self._local_drafts.begin(
+                draft_type=(
+                    resource_definition(first_resource.resource_type).family.value
+                    + "_mutation"
+                ),
+                database_id=request.database_id,
+                bid_uid=next(
+                    (
+                        resource.bid_uid
+                        for resource in request.resources
+                        if resource.bid_uid is not None
+                    ),
+                    None,
+                ),
+                page_uid=None,
+                owning_surface=request.owning_surface,
+                affected_resources=request.resources,
+                dependency_resources=request.dependency_resources,
+                operation_id=request.operation_id,
+            )
+        except ValueError as exc:
+            self._dispatch_mutation_result(
+                request.callback,
+                QueuedMutationResult(
                     database_id=request.database_id,
                     runtime_generation=request.runtime_generation,
                     operation_id=request.operation_id,
-                    outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                    outcome_status=MutationOutcomeStatus.REJECTED,
                     message=_user_failure_text(exc),
-                )
-            except Exception:
-                logger.exception(
-                    "SQL mutation %s failed before commit",
+                ),
+            )
+            return None
+        return draft, []
+
+    def _run_queued_mutation(
+        self,
+        runtime: _DatabaseRuntime,
+        request: _QueuedMutation,
+        session: DatabaseSession,
+        draft: LocalDraft,
+        acquired: list,
+        attempt: _MutationAttempt,
+    ) -> None:
+        all_resources = request.resources + request.dependency_resources
+        self._concurrency_tokens.ensure_resources_loaded(
+            request.database_id, all_resources
+        )
+        if request.edit_lease_handle is None:
+            self._local_drafts.set_base_tokens(
+                draft.draft_id,
+                self._concurrency_tokens.tokens_for_resources(
+                    request.database_id, all_resources
+                ),
+            )
+            acquired.extend(
+                self._store.acquire_locks(
+                    request.database_id,
+                    session.session_id,
+                    request.resources,
                     request.operation_id,
                 )
-                result = QueuedMutationResult(
-                    database_id=request.database_id,
-                    runtime_generation=request.runtime_generation,
-                    operation_id=request.operation_id,
-                    outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
-                    message=(
-                        SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_FAILED_BEFORE_IT
-                    ),
+            )
+            self._local_drafts.activate(
+                draft.draft_id,
+                tuple(acquired),
+                runtime_generation=runtime.generation,
+            )
+            for lock in acquired:
+                self._sessions.register_lock(
+                    request.database_id, lock.resource, lock.lock_token
                 )
-            finally:
-                if lease_handle is not None:
-                    cleanup_failure = self._consume_mutation_edit_lease(
-                        runtime,
-                        session,
-                        lease_handle,
-                        consumed_lock_tokens,
-                    )
-                else:
-                    cleanup_failure = self._release_queued_mutation_resources(
-                        runtime,
-                        session,
-                        draft.draft_id,
-                        tuple(acquired),
-                        consumed_lock_tokens,
-                    )
-                if cleanup_failure is not None:
-                    failure = cleanup_failure
-                if result.outcome_status == MutationOutcomeStatus.COMMITTED:
-                    self._pending_mutations.transition(
-                        request.operation_id,
-                        PendingMutationState.PROJECTING,
-                    )
-                    if self._transition_operation_record(
-                        request.typed_request, PendingMutationState.PROJECTING
-                    ):
-                        self._dispatch_pending_mutation_state(
-                            request.typed_request,
-                            PendingMutationState.PROJECTING,
-                        )
-                    else:
-                        result = QueuedMutationResult(
-                            database_id=request.database_id,
-                            runtime_generation=request.runtime_generation,
-                            operation_id=request.operation_id,
-                            created_resource_ids=result.created_resource_ids,
-                            authoritative_result=result.authoritative_result,
-                            outcome_status=(
-                                MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED
-                            ),
-                            message=(
-                                SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_BUT_ITS_2
-                            ),
-                            commit_attempted=True,
-                        )
-                        failure = DatabaseCatalogError(
-                            result.message,
-                            read_only_required=True,
-                        )
-                if (
-                    local_hydrated is not None
-                    and result.outcome_status == MutationOutcomeStatus.COMMITTED
-                ):
-                    self._dispatch_local_mutation_result(
-                        request.callback,
-                        result,
-                        local_hydrated,
-                        session_generation,
-                        navigation_owner,
-                    )
-                else:
-                    self._dispatch_mutation_result(request.callback, result)
-            if failure is not None:
-                raise failure
-        finally:
-            if not runtime.mutation_requests.empty():
-                runtime.command_event.set()
+        work_result = request.operation()
+        attempt.consumed_lock_tokens = work_result.consumed_lock_tokens
+        validation_error = (
+            request.result_validator(work_result)
+            if request.result_validator is not None
+            else ""
+        )
+        if work_result.outcome_status != MutationOutcomeStatus.COMMITTED:
+            self._record_uncommitted_mutation(request, work_result, attempt)
+        elif work_result.authoritative_result is None:
+            attempt.result = QueuedMutationResult(
+                database_id=request.database_id,
+                runtime_generation=request.runtime_generation,
+                operation_id=request.operation_id,
+                created_resource_ids=work_result.created_resource_ids,
+                outcome_status=(MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED),
+                message=(
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_WITHOUT_AN
+                ),
+                commit_attempted=True,
+            )
+            attempt.failure = DatabaseCatalogError(
+                attempt.result.message,
+                read_only_required=True,
+            )
+        elif validation_error:
+            attempt.result = QueuedMutationResult(
+                database_id=request.database_id,
+                runtime_generation=request.runtime_generation,
+                operation_id=request.operation_id,
+                created_resource_ids=work_result.created_resource_ids,
+                authoritative_result=work_result.authoritative_result,
+                outcome_status=(MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED),
+                message=validation_error,
+                commit_attempted=True,
+            )
+            attempt.failure = DatabaseCatalogError(
+                validation_error,
+                read_only_required=True,
+            )
+        else:
+            self._hydrate_committed_mutation(request, work_result, attempt)
+
+    def _record_uncommitted_mutation(
+        self,
+        request: _QueuedMutation,
+        work_result: MutationExecutionResult,
+        attempt: _MutationAttempt,
+    ) -> None:
+        attempt.result = QueuedMutationResult(
+            database_id=request.database_id,
+            runtime_generation=request.runtime_generation,
+            operation_id=request.operation_id,
+            created_resource_ids=work_result.created_resource_ids,
+            authoritative_result=work_result.authoritative_result,
+            outcome_status=work_result.outcome_status,
+            message=(
+                rejection_reason_message(work_result.rejection_reason)
+                if work_result.rejection_reason is not None
+                else work_result.message
+            ),
+            conflict=work_result.conflict,
+            commit_attempted=work_result.commit_attempted,
+            rejection_reason=work_result.rejection_reason,
+        )
+        if work_result.outcome_status == MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN:
+            with self._lock:
+                self._uncertain_callbacks[request.operation_id] = (
+                    request.typed_request,
+                    request.callback,
+                )
+            attempt.failure = DatabaseCatalogError(
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_S_COMMIT_STATUS,
+                retryable=True,
+            )
+
+    def _hydrate_committed_mutation(
+        self,
+        request: _QueuedMutation,
+        work_result: MutationExecutionResult,
+        attempt: _MutationAttempt,
+    ) -> None:
+        attempt.result = QueuedMutationResult(
+            database_id=request.database_id,
+            runtime_generation=request.runtime_generation,
+            operation_id=request.operation_id,
+            outcome_status=MutationOutcomeStatus.COMMITTED,
+            created_resource_ids=work_result.created_resource_ids,
+            authoritative_result=work_result.authoritative_result,
+        )
+        try:
+            attempt.navigation_owner = self._reconciliation.capture_navigation_owner(
+                request.database_id
+            )
+            attempt.local_hydrated = self._store.hydrate_operation(
+                request.database_id,
+                request.operation_id,
+            )
+        except (
+            DatabaseCatalogError,
+            OSError,
+            RuntimeError,
+            ValueError,
+        ) as exc:
+            attempt.failure = (
+                exc
+                if isinstance(exc, (DatabaseCatalogError, OSError))
+                else DatabaseCatalogError(_user_failure_text(exc), retryable=True)
+            )
+            attempt.result = QueuedMutationResult(
+                database_id=request.database_id,
+                runtime_generation=request.runtime_generation,
+                operation_id=request.operation_id,
+                created_resource_ids=work_result.created_resource_ids,
+                authoritative_result=work_result.authoritative_result,
+                outcome_status=(MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED),
+                message=(
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_BUT_ITS_3
+                ),
+                commit_attempted=True,
+            )
+
+    def _finish_queued_mutation(
+        self,
+        runtime: _DatabaseRuntime,
+        request: _QueuedMutation,
+        session: DatabaseSession,
+        session_generation: int,
+        draft: LocalDraft,
+        acquired: list,
+        attempt: _MutationAttempt,
+    ) -> None:
+        lease_handle = request.edit_lease_handle
+        if lease_handle is not None:
+            cleanup_failure = self._consume_mutation_edit_lease(
+                runtime,
+                session,
+                lease_handle,
+                attempt.consumed_lock_tokens,
+            )
+        else:
+            cleanup_failure = self._release_queued_mutation_resources(
+                runtime,
+                session,
+                draft.draft_id,
+                tuple(acquired),
+                attempt.consumed_lock_tokens,
+            )
+        if cleanup_failure is not None:
+            attempt.failure = cleanup_failure
+        if attempt.result.outcome_status == MutationOutcomeStatus.COMMITTED:
+            self._enter_projecting_state(request, attempt)
+        if (
+            attempt.local_hydrated is not None
+            and attempt.result.outcome_status == MutationOutcomeStatus.COMMITTED
+        ):
+            self._dispatch_local_mutation_result(
+                request.callback,
+                attempt.result,
+                attempt.local_hydrated,
+                session_generation,
+                attempt.navigation_owner,
+            )
+        else:
+            self._dispatch_mutation_result(request.callback, attempt.result)
+
+    def _enter_projecting_state(
+        self, request: _QueuedMutation, attempt: _MutationAttempt
+    ) -> None:
+        self._pending_mutations.transition(
+            request.operation_id,
+            PendingMutationState.PROJECTING,
+        )
+        if self._transition_operation_record(
+            request.typed_request, PendingMutationState.PROJECTING
+        ):
+            self._dispatch_pending_mutation_state(
+                request.typed_request,
+                PendingMutationState.PROJECTING,
+            )
+            return
+        result = attempt.result
+        attempt.result = QueuedMutationResult(
+            database_id=request.database_id,
+            runtime_generation=request.runtime_generation,
+            operation_id=request.operation_id,
+            created_resource_ids=result.created_resource_ids,
+            authoritative_result=result.authoritative_result,
+            outcome_status=(MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED),
+            message=(
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_BUT_ITS_2
+            ),
+            commit_attempted=True,
+        )
+        attempt.failure = DatabaseCatalogError(
+            attempt.result.message,
+            read_only_required=True,
+        )
 
     @staticmethod
     def _is_plain_denial(error: BaseException) -> bool:
@@ -2831,7 +3060,7 @@ class SqlCollaborationCoordinator:
             else:
                 base = self._polling_policy.inactive_database_seconds
         jitter = base * self._polling_policy.jitter_ratio
-        return max(0.05, base + random.uniform(-jitter, jitter))
+        return max(0.05, base + _POLL_JITTER.uniform(-jitter, jitter))
 
     def _recover_journaled_operations(self, runtime: _DatabaseRuntime) -> None:
         records = tuple(
@@ -2890,7 +3119,7 @@ class SqlCollaborationCoordinator:
     def _reconnect_delay(self, attempt: int) -> float:
         base = self._polling_policy.reconnect_backoff_seconds[attempt]
         jitter = base * self._polling_policy.jitter_ratio
-        return max(0.05, base + random.uniform(-jitter, jitter))
+        return max(0.05, base + _POLL_JITTER.uniform(-jitter, jitter))
 
     def _on_session_started(self, payload) -> None:
         try:
@@ -3049,102 +3278,26 @@ class SqlCollaborationCoordinator:
         request: QueuedMutationRequest,
         result: DurableOperationResult,
     ) -> AuthoritativeMutationResult | None:
-        try:
-            payload = json.loads(result.result_payload)
-        except (TypeError, ValueError):
+        value = _recovered_payload_value(result)
+        if value is _NO_RECOVERED_VALUE:
             return None
-        if (
-            not isinstance(payload, dict)
-            or set(payload) != {"value", "value_available"}
-            or payload["value_available"] is not True
-        ):
-            return None
-        value = payload["value"]
-        created_uid_maps = []
-        created_resource_ids = ()
+        created_uid_maps: list = []
         affected_condition_uids = ()
         affected_page_uids = ()
         if isinstance(value, list):
-            if any(item is None for item in value):
-                return None
-            created_resource_ids = tuple(str(item) for item in value)
-            if any(not item for item in created_resource_ids) or len(
-                set(created_resource_ids)
-            ) != len(created_resource_ids):
+            created_resource_ids = _recovered_created_identities(value)
+            if created_resource_ids is None:
                 return None
         elif isinstance(value, dict):
-            if not {
-                "takeoff_uids",
-                "annotation_uids",
-                "condition_uids",
-            }.issubset(value):
+            recovered_maps = _recovered_created_uid_maps(request, value)
+            if recovered_maps is None:
                 return None
-            required_mappings = (
-                ("takeoff_uids", "takeoffs"),
-                ("annotation_uids", "annotations"),
-                ("condition_uids", "conditions"),
-            )
-            optional_mappings = (
-                ("project_uids", "projects"),
-                ("bid_uids", "bids"),
-                ("page_uids", "pages"),
-                ("layer_uids", "layers"),
-                ("area_uids", "areas"),
-            )
-            for result_name, projection_name in (
-                *required_mappings,
-                *(item for item in optional_mappings if item[0] in value),
-            ):
-                mapping = value[result_name]
-                if not isinstance(mapping, dict):
-                    return None
-                if any(
-                    source is None or target is None
-                    for source, target in mapping.items()
-                ):
-                    return None
-                normalized = tuple(
-                    sorted(
-                        (str(source), str(target)) for source, target in mapping.items()
-                    )
-                )
-                sources = tuple(source for source, _target in normalized)
-                targets = tuple(target for _source, target in normalized)
-                if any(not identity for identity in (*sources, *targets)):
-                    return None
-                if projection_name == "annotations":
-                    try:
-                        target_identities = tuple(
-                            (
-                                parse_annotation_resource_id(source)[0],
-                                target,
-                            )
-                            for source, target in normalized
-                        )
-                    except ValueError:
-                        return None
-                else:
-                    target_identities = targets
-                if len(set(target_identities)) != len(target_identities):
-                    return None
-                created_uid_maps.append((projection_name, normalized))
-            map_values = {
-                name: tuple(target for _source, target in values)
-                for name, values in created_uid_maps
-            }
-            if request.mutation_type == CollaborationMutationType.PROJECT_IMPORT:
-                created_resource_ids = tuple(
-                    target
-                    for name, targets in map_values.items()
-                    if name != "projects"
-                    for target in targets
-                )
-            else:
-                created_resource_ids = (
-                    map_values["takeoffs"] + map_values["annotations"]
-                )
-            affected_condition_uids = map_values["conditions"]
-            affected_page_uids = map_values.get("pages", ())
+            (
+                created_resource_ids,
+                created_uid_maps,
+                affected_condition_uids,
+                affected_page_uids,
+            ) = recovered_maps
         else:
             return None
         affected_families = tuple(

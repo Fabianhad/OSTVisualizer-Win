@@ -11,6 +11,10 @@ from ost_visualizer.domain.entities.workspace_state import (
 )
 
 
+def _not_an_integer() -> RuntimeError:
+    return RuntimeError("not an integer")
+
+
 class WorkspaceStateSerializationTests(unittest.TestCase):
     def test_unsaved_and_explicitly_collapsed_project_expansion_remain_distinct_on_reload(
         self,
@@ -1158,7 +1162,7 @@ class WorkspaceStateSectionTests(unittest.TestCase):
 class WorkspaceStateUnexpectedErrorTests(unittest.TestCase):
     class Exploding:
         def __int__(self):
-            raise RuntimeError("not an integer")
+            raise _not_an_integer()
 
     def test_only_type_value_and_overflow_errors_are_absorbed_while_loading(self):
         boom = self.Exploding()

@@ -13,7 +13,10 @@ from typing import ClassVar
 from unittest import mock
 
 import tests.helpers.mdb.schema_support as access
-from ost_visualizer.application.dtos.ai_takeoff_dtos import AiTakeoffRequestError
+from ost_visualizer.application.dtos.ai_takeoff_dtos import (
+    AiTakeoffRequestError,
+    RegionSearchOptions,
+)
 from ost_visualizer.domain.services.ai_linework import LineSegment
 from ost_visualizer.presentation.services import ai_takeoff_pdf_source
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
@@ -43,6 +46,10 @@ TWO_PLANS = (
     'BT /F1 9 Tf 330 385 Td (SCALE: 1/4" = 1\'-0") Tj ET\n'
     "BT /F1 20 Tf 520 20 Td (S-102) Tj ET\n"
 )
+
+
+def _page_runs_keeps_asking_for_pages() -> AssertionError:
+    return AssertionError("page_runs keeps asking for pages")
 
 
 def _pages_pdf(path, contents, width=612, height=792):
@@ -462,9 +469,11 @@ class WorkerHelperTests(unittest.TestCase):
                         "snap",
                         [0.0, 0.0, 200.0, 100.0],
                         {
-                            "seed_pts": [5.0, 6.0],
-                            "min_width": min_width,
-                            "max_gap_in": 36.0,
+                            "options": RegionSearchOptions(
+                                seed_pts=[5.0, 6.0],
+                                min_width=min_width,
+                                max_gap_in=36.0,
+                            )
                         },
                     )
                 ],
@@ -909,6 +918,22 @@ class WorkerProcessTests(unittest.TestCase):
         self.assertEqual(row["scale_label"], "")
         self.assertAlmostEqual(row["seed_area_sf"], fx.ROOM_AREA_SF, delta=0.1)
 
+    def test_a_page_with_its_own_scale_label_is_measured_again_at_that_scale(self):
+        title = (
+            "BT /F1 14 Tf 450 60 Td (FOUNDATION PLAN) Tj ET\n"
+            'BT /F1 9 Tf 450 45 Td (SCALE: 1/4" = 1\'-0") Tj ET\n'
+            "BT /F1 20 Tf 520 20 Td (S-101) Tj ET\n"
+        )
+        _pdf, prepared, uid = self.prepared_plan(fx.s101_content() + title)
+        seeds = [{"seed_pts": fx.SEED_PTS, "expected_sf": round(fx.ROOM_AREA_SF, 2)}]
+        row = worker.measure_page(prepared, uid, seeds)
+        self.assertEqual(
+            (row["plan_scale_status"], row["scale_used"]),
+            ("resolved", '1/4"=1\'-0"'),
+        )
+        self.assertAlmostEqual(row["seed_area_sf"], fx.ROOM_AREA_SF / 4, delta=0.1)
+        self.assertAlmostEqual(row["default_area_sf"], fx.ROOM_AREA_SF / 4, delta=0.1)
+
     def test_a_cropped_page_reports_that_its_visible_area_is_offset(self):
         boxes = "/MediaBox [0 0 700 900] /CropBox [36 36 648 828]"
         _pdf, prepared, uid = self.prepared_plan(
@@ -1145,7 +1170,7 @@ class WorkerSupportTests(unittest.TestCase):
             def list_text(self, snapshot, cursor=None, limit=None):
                 calls.append((snapshot, cursor, limit))
                 if len(calls) > len(pages):
-                    raise AssertionError("page_runs keeps asking for pages")
+                    raise _page_runs_keeps_asking_for_pages()
                 following, items = pages[cursor]
                 meta = {"next_cursor": following} if following else {}
                 return {

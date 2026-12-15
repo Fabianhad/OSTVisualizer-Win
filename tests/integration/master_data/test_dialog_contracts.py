@@ -28,6 +28,17 @@ from ost_visualizer.presentation.config import (
     PAYROLL_CLASS_WINDOW_HEIGHT,
     PAYROLL_CLASS_WINDOW_WIDTH,
 )
+from ost_visualizer.presentation.dialogs.condition_types_dialog import (
+    ConditionTypesDialogCallbacks,
+)
+from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialogSources
+from ost_visualizer.presentation.dialogs.job_statuses_dialog import (
+    JobStatusesDialogCallbacks,
+)
+from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialogCallbacks
+from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
+    PayrollClassDialogSources,
+)
 from ost_visualizer.presentation.utils.tree_widget import DEFAULT_TREE_ROW_HEIGHT
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
@@ -78,7 +89,7 @@ class MasterDataDialogContractTests(unittest.TestCase):
                     last_name="Lee",
                 )
             ],
-            save_fn=save_fn,
+            sources=EmployeesDialogSources(save_fn=save_fn),
             menu_mode=True,
         )
 
@@ -86,8 +97,10 @@ class MasterDataDialogContractTests(unittest.TestCase):
         return _master_data_support_MasterConditionTypesDialog(
             _master_data_support_FakeIconProvider(),
             condition_types=[CdnType(uid="type-1", name="Concrete")],
-            save_fn=lambda _changes: {},
-            reload_fn=lambda: [CdnType(uid="type-1", name="Concrete")],
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda _changes: {},
+                reload_fn=lambda: [CdnType(uid="type-1", name="Concrete")],
+            ),
             menu_mode=menu_mode,
         )
 
@@ -95,7 +108,7 @@ class MasterDataDialogContractTests(unittest.TestCase):
         return _master_data_support_MasterPayrollClassListDialog(
             _master_data_support_FakeIconProvider(),
             pay_classes=[PayClass(uid="pay-1", name="Regular")],
-            save_fn=save_fn,
+            sources=PayrollClassDialogSources(save_fn=save_fn),
             menu_mode=True,
         )
 
@@ -105,7 +118,7 @@ class MasterDataDialogContractTests(unittest.TestCase):
             job_statuses=[
                 JobStatus(uid="status-1", name="Bidding", locked=False, sequence=1)
             ],
-            save_fn=save_fn,
+            callbacks=JobStatusesDialogCallbacks(save_fn=save_fn),
             menu_mode=True,
         )
 
@@ -227,8 +240,10 @@ class MasterDataDialogContractTests(unittest.TestCase):
                     _master_data_support_FakeIconProvider(),
                     workspace_state_model=model,
                     condition_types=[CdnType(uid="type-1", name="Concrete")],
-                    save_fn=lambda _changes: {},
-                    reload_fn=lambda: [CdnType(uid="type-1", name="Concrete")],
+                    callbacks=ConditionTypesDialogCallbacks(
+                        save_fn=lambda _changes: {},
+                        reload_fn=lambda: [CdnType(uid="type-1", name="Concrete")],
+                    ),
                 ),
             ),
             (
@@ -554,22 +569,26 @@ class MasterDataDialogContractTests(unittest.TestCase):
         condition_dialog = _master_data_support_MasterConditionTypesDialog(
             _master_data_support_FakeIconProvider(),
             condition_types=[CdnType(uid="type-1", name="Concrete")],
-            save_fn=lambda _changes: self.fail("sync save must not run"),
-            save_async_fn=lambda _changes, completed: (
-                condition_callbacks.append(completed) or True
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=lambda _changes: self.fail("sync save must not run"),
+                save_async_fn=lambda _changes, completed: (
+                    condition_callbacks.append(completed) or True
+                ),
+                reload_fn=lambda: [CdnType(uid="type-1", name="Asphalt")],
             ),
-            reload_fn=lambda: [CdnType(uid="type-1", name="Asphalt")],
             menu_mode=True,
         )
         layer_callbacks = []
         layer_dialog = _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=[self._layer("layer-1", "Layer 1", 1)],
-            update_name_fn=lambda _uid, _name: self.fail("sync save must not run"),
-            update_name_async_fn=lambda _uid, _name, completed: (
-                layer_callbacks.append(completed) or True
+            callbacks=LayersDialogCallbacks(
+                update_name_fn=lambda _uid, _name: self.fail("sync save must not run"),
+                update_name_async_fn=lambda _uid, _name, completed: (
+                    layer_callbacks.append(completed) or True
+                ),
+                reload_fn=lambda: [self._layer("layer-1", "Renamed", 1)],
             ),
-            reload_fn=lambda: [self._layer("layer-1", "Renamed", 1)],
         )
         try:
             condition_item = condition_dialog.tree.topLevelItem(0)

@@ -6,6 +6,11 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from ..errors import (
+    invalid_annotation_collaboration_resource_identity,
+    unknown_collaboration_resource_type,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
 
@@ -254,9 +259,7 @@ def resource_definition(resource_type: str) -> CollaborationResourceDefinition:
     try:
         return COLLABORATION_RESOURCE_CATALOG[resource_type]
     except KeyError as exc:
-        raise ValueError(
-            f"Unknown collaboration resource type: {resource_type}"
-        ) from exc
+        raise unknown_collaboration_resource_type(resource_type) from exc
 
 
 def resource_types_for_family(
@@ -277,7 +280,7 @@ def coalesced_resource_type(resource_type: str) -> str:
 def parse_annotation_resource_id(resource_id: str) -> tuple[str, str]:
     annotation_type, separator, annotation_uid = str(resource_id).partition("/")
     if not separator or not annotation_type or not annotation_uid:
-        raise ValueError("Invalid annotation collaboration resource identity")
+        raise invalid_annotation_collaboration_resource_identity()
     return annotation_type, annotation_uid
 
 
@@ -285,7 +288,7 @@ def annotation_resource_id(annotation_type: str, annotation_uid: str) -> str:
     normalized_type = str(annotation_type or "")
     normalized_uid = str(annotation_uid or "")
     if not normalized_type or not normalized_uid:
-        raise ValueError("Invalid annotation collaboration resource identity")
+        raise invalid_annotation_collaboration_resource_identity()
     return f"{normalized_type}/{normalized_uid}"
 
 

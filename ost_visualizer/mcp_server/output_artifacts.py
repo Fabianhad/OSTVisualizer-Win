@@ -7,6 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .errors import could_not_create_a_unique_mcp
+
 DEFAULT_INLINE_MAX_CHARS = 12000
 DEFAULT_PREVIEW_MAX_CHARS = 3000
 DEFAULT_PREVIEW_MAX_LINES = 40
@@ -149,7 +151,7 @@ class McpOutputFormatter:
             except FileExistsError:
                 continue
         else:
-            raise FileExistsError("Could not create a unique MCP output file")
+            raise could_not_create_a_unique_mcp()
         return McpOutputArtifact(
             path=str(path),
             format=output.format,

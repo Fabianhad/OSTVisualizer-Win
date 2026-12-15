@@ -96,6 +96,10 @@ SQUARE = (0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0)
 HOLE = (120.0, 120.0, 240.0, 120.0, 240.0, 240.0, 120.0, 240.0)
 
 
+def _registry_unavailable() -> LookupError:
+    return LookupError("registry unavailable")
+
+
 def _queued(status, **fields):
     return QueuedMutationResult(
         database_id=DB,
@@ -1726,7 +1730,7 @@ class SqlBackstopTests(ApplierTestCase):
         applied_uid, _outcome = self.approve_and_apply(_elements())
 
         def failing_lookup(_database_id):
-            raise LookupError("registry unavailable")
+            raise _registry_unavailable()
 
         for label, resolve in (
             ("unregistered", {}.get),

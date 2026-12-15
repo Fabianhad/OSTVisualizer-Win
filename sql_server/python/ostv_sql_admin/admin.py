@@ -9,7 +9,7 @@ import secrets
 import struct
 import sys
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 
@@ -84,6 +84,50 @@ from ost_visualizer.infrastructure.sql.schema_validator import (
 )
 
 from .console import echo
+from .errors import (
+    and_deterministic_cleanup_both_failed,
+    application_database_role_membership,
+    application_lifecycle_validation_left_an_active,
+    application_login_has_a_forbidden_database,
+    application_login_has_a_forbidden_server,
+    application_login_has_forbidden_elevated_permissions,
+    bootstrap_credential_is_invalid,
+    change_tracking_collaboration_feed_versions,
+    cleanup_failed,
+    client_password_rotation_and_rollback_both,
+    configured_database_already_exists_without,
+    database_provisioning_ended_without_canonical_validation,
+    dedicated_administrator_access_is_not_available,
+    dedicated_administrator_did_not_receive_sysadmin,
+    existing_secret_has_a_different_ownership,
+    expected_migration_fingerprint_is_unreadable,
+    initial_collaboration_feed_reconciliation,
+    installed_sql_server_edition,
+    lifecycle_validation_credentials_are_read,
+    migration_ended_without_a_validated_fingerprint,
+    migration_ended_without_canonical_validation,
+    recovery_bootstrap_credential_is_invalid,
+    refusing_cleanup_while_application_sessions_use,
+    refusing_cleanup_while_ost_visualizer_sessions,
+    refusing_operation_because_the_sql_container,
+    refusing_uninstall_while_ost_visualizer_sessions,
+    refusing_unmarked_cleanup_for_a_non,
+    restore_database_lacks_the_expected_disposable,
+    restore_expects_exactly_one_data,
+    restore_prefixed_database_has_an_unsafe,
+    restore_source_is_outside_the_owned,
+    restore_verification_ended_without_a_result,
+    restored_database_does_not_have_one,
+    restored_database_fingerprint_does_not_match,
+    set_ostv_confirm_destructive_cleanup_restore,
+    set_ostv_confirm_destructive_for_migration,
+    set_ostv_confirm_destructive_for_owned,
+    sql_server_did_not_create,
+    stored_client_credential_no_longer_authenticates,
+    this_deployment_requires_supported_sql_server,
+    validated_administrator_connection_is_not_encrypted,
+    validated_client_connection_is_not_encrypted,
+)
 
 _SUPPORTED_SQL_SERVER_MAJOR_VERSION = 17
 
@@ -92,6 +136,11 @@ APPLICATION_VERSION = "container-server"
 CONTAINER_DEPLOYMENT_KIND = "container"
 RESTORE_DATABASE_NAME = re.compile(
     r"\AOSTV_(?:RESTORE|MIGRATE)_[0-9]{8}_[0-9]{6}_[0-9a-f]{8}\Z", re.ASCII
+)
+
+
+_FINGERPRINT_CONNECTION_SQL = (
+    "SELECT {column_sql} FROM {schema}.{table} ORDER BY {order_sql}"
 )
 
 
@@ -129,9 +178,7 @@ def create_secrets(config: DeploymentConfig) -> dict[str, object]:
         if path.exists():
             existing = read_secret(path)
             if existing.ownership_marker != marker:
-                raise RuntimeError(
-                    f"The existing {role} secret has a different ownership marker."
-                )
+                raise existing_secret_has_a_different_ownership(role)
             continue
         write_secret(
             path,
@@ -163,7 +210,7 @@ def create_recovery_bootstrap(config: DeploymentConfig) -> dict[str, object]:
             or bootstrap.database != "master"
             or bootstrap.ownership_marker != admin.ownership_marker
         ):
-            raise RuntimeError("The recovery bootstrap credential is invalid.")
+            raise recovery_bootstrap_credential_is_invalid()
     else:
         write_secret(
             path,
@@ -186,7 +233,7 @@ def bootstrap_admin(config: DeploymentConfig) -> dict[str, object]:
     bootstrap = read_secret(bootstrap_path)
     admin = read_secret(_secret_path(config, "admin"))
     if bootstrap.username != "sa" or bootstrap.database != "master":
-        raise RuntimeError("The bootstrap credential is invalid.")
+        raise bootstrap_credential_is_invalid()
     verify_secret_matches(admin, config, role="admin")
     require_marker(bootstrap.ownership_marker, admin.ownership_marker, "credential")
     with connect(bootstrap, database="master", app="OSTV SQL Bootstrap") as connection:
@@ -230,7 +277,7 @@ def bootstrap_admin(config: DeploymentConfig) -> dict[str, object]:
     ) as connection:
         _require_owned_server(connection, admin, config)
         if int(scalar(connection, "SELECT IS_SRVROLEMEMBER(N'sysadmin')") or 0) != 1:
-            raise RuntimeError("The dedicated administrator did not receive sysadmin.")
+            raise dedicated_administrator_did_not_receive_sysadmin()
         cursor = connection.cursor()
         try:
             cursor.execute("ALTER LOGIN [sa] DISABLE")
@@ -244,6 +291,12 @@ def bootstrap_admin(config: DeploymentConfig) -> dict[str, object]:
     }
 
 
+@dataclass
+class _ProvisionProgress:
+    created: bool = False
+    marked: bool = False
+
+
 def provision_database(config: DeploymentConfig) -> dict[str, object]:
     admin = read_secret(_secret_path(config, "admin"))
     client = read_secret(_secret_path(config, "client"))
@@ -251,8 +304,61 @@ def provision_database(config: DeploymentConfig) -> dict[str, object]:
     verify_secret_matches(client, config, role="client")
     require_marker(admin.ownership_marker, client.ownership_marker, "credential")
     admin_master = replace(admin, database="master")
-    database_exists = False
-    client_login_existed = False
+    database_exists, client_login_existed = _inspect_provision_target(
+        config, admin, admin_master
+    )
+    disposable_marker = f"provision-{uuid.uuid4()}"
+    progress = _ProvisionProgress()
+    verification: dict[str, object] | None = None
+    operation_error: Exception | None = None
+    try:
+        if not database_exists:
+            _create_provisioned_database(config, admin, admin_master, progress)
+        _mark_provisioned_database(config, admin, progress, disposable_marker)
+        _configure_client(config, admin_master, admin, client, rotate=False)
+        verification = validate_environment(config, run_backup=False)
+        if progress.created:
+            with connect(admin, database=config.database) as connection:
+                _drop_disposable_property(connection)
+            progress.created = False
+    except Exception as exc:
+        operation_error = exc
+    cleanup_errors: list[Exception] = []
+    if progress.created:
+        try:
+            _drop_created_database(
+                config,
+                admin,
+                config.database,
+                disposable_marker=disposable_marker if progress.marked else None,
+                allow_configured_name=True,
+            )
+        except Exception as exc:
+            cleanup_errors.append(exc)
+    if operation_error is not None and not client_login_existed:
+        try:
+            _drop_created_client_login(config, admin)
+        except Exception as exc:
+            cleanup_errors.append(exc)
+    _raise_after_cleanup(
+        "Database provisioning", operation_error, tuple(cleanup_errors)
+    )
+    if verification is None:
+        raise database_provisioning_ended_without_canonical_validation()
+    return {
+        "status": "configured",
+        "database_created": not database_exists,
+        "schema_version": verification["schema_version"],
+        "schema_checksum": verification["schema_checksum"],
+        "client_verified": verification["client_editability"],
+    }
+
+
+def _inspect_provision_target(
+    config: DeploymentConfig,
+    admin: ConnectionSecret,
+    admin_master: ConnectionSecret,
+) -> tuple[bool, bool]:
     with connect(admin_master, database="master") as connection:
         _require_owned_server(connection, admin, config)
         database_exists = bool(
@@ -276,91 +382,62 @@ def provision_database(config: DeploymentConfig) -> dict[str, object]:
                     quarantine = _backup(
                         config, connection, config.database, prefix="unowned-mismatch"
                     )
-                    raise RuntimeError(
-                        "The configured database already exists without the OST Visualizer ownership marker. "
-                        f"A copy-only backup was created at {quarantine}; the database was not modified."
-                    )
+                    raise configured_database_already_exists_without(quarantine)
                 require_marker(existing_marker, admin.ownership_marker, "database")
-    disposable_marker = f"provision-{uuid.uuid4()}"
-    created = False
-    marked = False
-    verification: dict[str, object] | None = None
-    operation_error: Exception | None = None
+    return database_exists, client_login_existed
+
+
+def _create_provisioned_database(
+    config: DeploymentConfig,
+    admin: ConnectionSecret,
+    admin_master: ConnectionSecret,
+    progress: _ProvisionProgress,
+) -> None:
+    creator = SqlDatabaseCreator(SqlConnectionManager())
     try:
-        if not database_exists:
-            creator = SqlDatabaseCreator(SqlConnectionManager())
-            try:
-                creator.create_database(
-                    _location(admin, "master"),
-                    config.database,
-                    admin.password,
-                    application_version=APPLICATION_VERSION,
-                    actor=config.admin_login,
-                )
-            finally:
-                with connect(admin_master, database="master") as connection:
-                    _require_owned_server(connection, admin, config)
-                    created = (
-                        scalar(connection, "SELECT DB_ID(?)", config.database)
-                        is not None
-                    )
-        with connect(admin, database=config.database) as connection:
-            cursor = connection.cursor()
-            try:
-                if created:
-                    set_extended_property(
-                        cursor, DISPOSABLE_PROPERTY, disposable_marker
-                    )
-                    marked = True
-                set_extended_property(cursor, DATABASE_PROPERTY, admin.ownership_marker)
-            finally:
-                cursor.close()
-        _configure_client(config, admin_master, admin, client, rotate=False)
-        verification = validate_environment(config, run_backup=False)
-        if created:
-            with connect(admin, database=config.database) as connection:
-                cursor = connection.cursor()
-                try:
-                    cursor.execute(
-                        "IF EXISTS (SELECT 1 FROM sys.extended_properties WHERE class=0 AND name=?) "
-                        "EXEC sys.sp_dropextendedproperty @name=?",
-                        DISPOSABLE_PROPERTY,
-                        DISPOSABLE_PROPERTY,
-                    )
-                finally:
-                    cursor.close()
-            created = False
-    except Exception as exc:
-        operation_error = exc
-    cleanup_errors: list[Exception] = []
-    if created:
-        try:
-            _drop_created_database(
-                config,
-                admin,
-                config.database,
-                disposable_marker=disposable_marker if marked else None,
-                allow_configured_name=True,
+        creator.create_database(
+            _location(admin, "master"),
+            config.database,
+            admin.password,
+            application_version=APPLICATION_VERSION,
+            actor=config.admin_login,
+        )
+    finally:
+        with connect(admin_master, database="master") as connection:
+            _require_owned_server(connection, admin, config)
+            progress.created = (
+                scalar(connection, "SELECT DB_ID(?)", config.database) is not None
             )
-        except Exception as exc:
-            cleanup_errors.append(exc)
-    if operation_error is not None and not client_login_existed:
+
+
+def _mark_provisioned_database(
+    config: DeploymentConfig,
+    admin: ConnectionSecret,
+    progress: _ProvisionProgress,
+    disposable_marker: str,
+) -> None:
+    with connect(admin, database=config.database) as connection:
+        cursor = connection.cursor()
         try:
-            _drop_created_client_login(config, admin)
-        except Exception as exc:
-            cleanup_errors.append(exc)
-    _raise_after_cleanup(
-        "Database provisioning", operation_error, tuple(cleanup_errors)
-    )
-    if verification is None:
-        raise RuntimeError("Database provisioning ended without canonical validation.")
-    return {
-        "status": "configured",
-        "database_created": not database_exists,
-        "schema_version": verification["schema_version"],
-        "schema_checksum": verification["schema_checksum"],
-        "client_verified": verification["client_editability"],
-    }
+            if progress.created:
+                set_extended_property(cursor, DISPOSABLE_PROPERTY, disposable_marker)
+                progress.marked = True
+            set_extended_property(cursor, DATABASE_PROPERTY, admin.ownership_marker)
+        finally:
+            cursor.close()
+
+
+def _drop_disposable_property(connection: pyodbc.Connection) -> None:
+    cursor = connection.cursor()
+    try:
+        cursor.execute(
+            "IF EXISTS (SELECT 1 FROM sys.extended_properties WHERE class=0 AND name=?) "
+            "EXEC sys.sp_dropextendedproperty @name=?",
+            DISPOSABLE_PROPERTY,
+            DISPOSABLE_PROPERTY,
+        )
+    finally:
+        cursor.close()
 
 
 def _configure_client(
@@ -389,9 +466,7 @@ def _configure_client(
                 ):
                     pass
             except pyodbc.Error as exc:
-                raise RuntimeError(
-                    "The stored client credential no longer authenticates; run rotate_client_password.sh."
-                ) from exc
+                raise stored_client_credential_no_longer_authenticates() from exc
         if rotate or not login_exists:
             cursor = connection.cursor()
             try:
@@ -465,15 +540,11 @@ def validate_environment(
         finally:
             cursor.close()
     if int(server_row[2]) != _SUPPORTED_SQL_SERVER_MAJOR_VERSION:
-        raise RuntimeError(
-            "This deployment requires supported SQL Server 2025 (major version 17)."
-        )
+        raise this_deployment_requires_supported_sql_server()
     if int(server_row[3]) != 1:
-        raise RuntimeError("Dedicated administrator access is not available.")
+        raise dedicated_administrator_access_is_not_available()
     if not str(server_row[1]).casefold().startswith(config.edition.casefold()):
-        raise RuntimeError(
-            "The installed SQL Server edition does not match the private configuration."
-        )
+        raise installed_sql_server_edition()
     with connect(
         admin, database=config.database, app="OSTV SQL Schema Validator"
     ) as connection:
@@ -499,12 +570,10 @@ def validate_environment(
         finally:
             cursor.close()
     if str(server_row[4]).casefold() != "true":
-        raise RuntimeError("The validated client connection is not encrypted.")
+        raise validated_client_connection_is_not_encrypted()
     _validate_permission_inventory(permissions)
     if feed_row[0] is None or feed_row[1] is None:
-        raise RuntimeError(
-            "Change Tracking collaboration feed versions are unavailable."
-        )
+        raise change_tracking_collaboration_feed_versions()
     backup_result: dict[str, object] = {"performed": False}
     if run_backup:
         backup_path = backup_database(config)
@@ -558,11 +627,9 @@ def validate_tls_connectivity(config: DeploymentConfig) -> dict[str, object]:
         finally:
             cursor.close()
     if int(row[1]) != _SUPPORTED_SQL_SERVER_MAJOR_VERSION:
-        raise RuntimeError(
-            "This deployment requires supported SQL Server 2025 (major version 17)."
-        )
+        raise this_deployment_requires_supported_sql_server()
     if str(row[2]).casefold() != "true":
-        raise RuntimeError("The validated administrator connection is not encrypted.")
+        raise validated_administrator_connection_is_not_encrypted()
     return {
         "status": "tls-connectivity-valid",
         "server_version": str(row[0]),
@@ -603,13 +670,13 @@ def _validate_permission_inventory(value: dict[str, object]) -> None:
     forbidden_server = {"sysadmin", "dbcreator", "securityadmin", "serveradmin"}
     forbidden_database = {"db_owner", "db_ddladmin", "db_securityadmin"}
     if forbidden_server.intersection(value["server_roles"]):
-        raise RuntimeError("The application login has a forbidden server role.")
+        raise application_login_has_a_forbidden_server()
     if forbidden_database.intersection(value["database_roles"]):
-        raise RuntimeError("The application login has a forbidden database role.")
+        raise application_login_has_a_forbidden_database()
     if set(value["database_roles"]) != set(SQL_CLIENT_DATABASE_ROLES):
-        raise RuntimeError("The application database-role membership is not canonical.")
+        raise application_database_role_membership()
     if tuple(value["elevated"]) != (0, 0, 0, 0):
-        raise RuntimeError("The application login has forbidden elevated permissions.")
+        raise application_login_has_forbidden_elevated_permissions()
 
 
 def _require_database_absent(connection, database: str, message: str) -> None:
@@ -624,9 +691,7 @@ def _require_canonical(report, prefix: str) -> None:
 
 def _require_matching_fingerprint(actual: object, expected: object) -> None:
     if actual != expected:
-        raise RuntimeError(
-            "The restored database fingerprint does not match the native source."
-        )
+        raise restored_database_fingerprint_does_not_match()
 
 
 def _require_owned_server(
@@ -646,9 +711,7 @@ def _require_owned_server(
     )
     expected_kind = f"{CONTAINER_DEPLOYMENT_KIND}:{config.container_name}"
     if actual_kind != expected_kind:
-        raise RuntimeError(
-            "Refusing operation because the SQL container ownership identity does not match."
-        )
+        raise refusing_operation_because_the_sql_container()
 
 
 def repair_permissions(config: DeploymentConfig) -> dict[str, object]:
@@ -693,9 +756,8 @@ def rotate_client_password(config: DeploymentConfig) -> dict[str, object]:
                 rotate=True,
             )
         except Exception as rollback_error:
-            raise ExceptionGroup(
-                "Client password rotation and rollback both failed; administrator recovery is required.",
-                (rotation_error, rollback_error),
+            raise client_password_rotation_and_rollback_both(
+                (rotation_error, rollback_error)
             ) from rollback_error
         raise
     return {
@@ -745,7 +807,7 @@ def _backup(
     finally:
         cursor.close()
     if not path.is_file() or path.stat().st_size == 0:
-        raise RuntimeError("SQL Server did not create the expected backup file.")
+        raise sql_server_did_not_create()
     os.chmod(path, 0o600)
     return path
 
@@ -828,7 +890,7 @@ def restore_verify(config: DeploymentConfig, path: Path) -> dict[str, object]:
         () if cleanup_error is None else (cleanup_error,),
     )
     if result is None:
-        raise RuntimeError("Restore verification ended without a result.")
+        raise restore_verification_ended_without_a_result()
     return result
 
 
@@ -840,7 +902,7 @@ def _resolve_backup_path(config: DeploymentConfig, path: Path) -> tuple[Path, Pa
         or not path.is_file()
         or path.suffix.casefold() != ".bak"
     ):
-        raise RuntimeError("The restore source is outside the owned backup directory.")
+        raise restore_source_is_outside_the_owned()
     return path, config.backup_sql_directory / path.relative_to(backup_root)
 
 
@@ -866,7 +928,7 @@ def _restore_database_files(
         data_rows = [row for row in rows if str(row[2]).upper() == "D"]
         log_rows = [row for row in rows if str(row[2]).upper() == "L"]
         if len(data_rows) != 1 or len(log_rows) != 1:
-            raise RuntimeError("Restore expects exactly one data and one log file.")
+            raise restore_expects_exactly_one_data()
         cursor.execute(
             f"DECLARE @path nvarchar(4000)=?, @data sysname=?, @log sysname=?, "
             f"@dataPath nvarchar(4000)=?, @logPath nvarchar(4000)=?; "
@@ -897,9 +959,7 @@ def _drop_created_database(
         allow_configured_name and target == config.database
     )
     if disposable_marker is None and not unmarked_name_is_safe:
-        raise RuntimeError(
-            "Refusing unmarked cleanup for a non-temporary database name."
-        )
+        raise refusing_unmarked_cleanup_for_a_non()
     admin_master = replace(admin, database="master")
     with connect(
         admin_master, database="master", app="OSTV SQL Deterministic Cleanup"
@@ -908,9 +968,7 @@ def _drop_created_database(
         if scalar(connection, "SELECT DB_ID(?)", target) is None:
             return
         if active_application_sessions(connection, target):
-            raise RuntimeError(
-                "Refusing cleanup while OST Visualizer sessions are active."
-            )
+            raise refusing_cleanup_while_ost_visualizer_sessions()
         if disposable_marker is not None:
             target_secret = replace(admin, database=target)
             with connect(target_secret, database=target) as target_connection:
@@ -959,12 +1017,11 @@ def _raise_after_cleanup(
     cleanup_errors: tuple[Exception, ...],
 ) -> None:
     if operation_error is not None and cleanup_errors:
-        raise ExceptionGroup(
-            f"{operation} and deterministic cleanup both failed.",
-            (operation_error, *cleanup_errors),
+        raise and_deterministic_cleanup_both_failed(
+            operation, (operation_error, *cleanup_errors)
         )
     if cleanup_errors:
-        raise ExceptionGroup(f"{operation} cleanup failed.", cleanup_errors)
+        raise cleanup_failed(operation, cleanup_errors)
     if operation_error is not None:
         raise operation_error
 
@@ -1010,8 +1067,12 @@ def _fingerprint_connection(
         count = 0
         try:
             cursor.execute(
-                f"SELECT {column_sql} FROM {quote_identifier(schema)}.{quote_identifier(table)} "
-                f"ORDER BY {order_sql}"
+                _FINGERPRINT_CONNECTION_SQL.format(
+                    column_sql=column_sql,
+                    schema=quote_identifier(schema),
+                    table=quote_identifier(table),
+                    order_sql=order_sql,
+                )
             )
             while True:
                 rows = cursor.fetchmany(512)
@@ -1066,9 +1127,7 @@ def _adopt_restored_database_identity(connection: pyodbc.Connection) -> bool:
         )
         row = cursor.fetchone()
         if row is None or int(row[2]) != 1:
-            raise RuntimeError(
-                "The restored database does not have one OST Visualizer metadata row."
-            )
+            raise restored_database_does_not_have_one()
         old_guid, current_guid = str(row[0]), str(row[1])
         if old_guid.casefold() == current_guid.casefold():
             return False
@@ -1107,6 +1166,14 @@ def _adopt_restored_database_identity(connection: pyodbc.Connection) -> bool:
         cursor.close()
 
 
+@dataclass
+class _MigrationProgress:
+    current_name: str
+    created: bool = False
+    marked: bool = False
+    client_login_existed: bool = False
+
+
 def restore_migration(
     config: DeploymentConfig,
     path: Path,
@@ -1115,20 +1182,13 @@ def restore_migration(
 ) -> dict[str, object]:
     expected_opt_in = f"restore-migration-{config.database}"
     if os.environ.get("OSTV_CONFIRM_DESTRUCTIVE") != expected_opt_in:
-        raise RuntimeError(
-            f"Set OSTV_CONFIRM_DESTRUCTIVE={expected_opt_in} for migration restore."
-        )
+        raise set_ostv_confirm_destructive_for_migration(expected_opt_in)
     _, sql_path = _resolve_backup_path(config, path)
     for private_file in (source_marker_path, expected_fingerprint_path):
         require_private_file(private_file, label="migration validation file")
     source_marker = source_marker_path.read_text(encoding="utf-8").strip()
     uuid.UUID(source_marker)
-    try:
-        expected_fingerprint = json.loads(
-            expected_fingerprint_path.read_text(encoding="utf-8")
-        )
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise RuntimeError("The expected migration fingerprint is unreadable.") from exc
+    expected_fingerprint = _read_expected_fingerprint(expected_fingerprint_path)
     admin = read_secret(_secret_path(config, "admin"))
     admin_master = replace(admin, database="master")
     staging = (
@@ -1138,100 +1198,21 @@ def restore_migration(
     )
     quote_identifier(staging)
     disposable_marker = f"migration-{uuid.uuid4()}"
-    current_name = staging
-    created = False
-    marked = False
+    progress = _MigrationProgress(current_name=staging)
     operation_error: Exception | None = None
     actual_fingerprint: dict[str, object] | None = None
     validation: dict[str, object] | None = None
-    client_login_existed = False
     try:
-        with connect(
-            admin_master, database="master", app="OSTV Container Migration"
-        ) as connection:
-            _require_owned_server(connection, admin, config)
-            _require_database_absent(
-                connection,
-                config.database,
-                "The migration target database already exists; refusing overwrite.",
-            )
-            _require_database_absent(
-                connection,
-                staging,
-                "The unique migration staging database already exists.",
-            )
-            client_login_existed = (
-                scalar(
-                    connection,
-                    "SELECT SUSER_ID(?)",
-                    config.client_login,
-                )
-                is not None
-            )
-            try:
-                _restore_database_files(
-                    connection,
-                    sql_path,
-                    staging,
-                    config.data_sql_directory / f"{staging}.mdf",
-                    config.data_sql_directory / f"{staging}_log.ldf",
-                )
-            finally:
-                created = scalar(connection, "SELECT DB_ID(?)", staging) is not None
-        staged = replace(admin, database=staging)
-        with connect(
-            staged, database=staging, app="OSTV Migration Validation"
-        ) as connection:
-            cursor = connection.cursor()
-            try:
-                set_extended_property(cursor, DISPOSABLE_PROPERTY, disposable_marker)
-                marked = True
-            finally:
-                cursor.close()
-            require_marker(
-                database_marker(connection), source_marker, "source database"
-            )
-            actual_fingerprint = _fingerprint_connection(config.database, connection)
-            _require_matching_fingerprint(actual_fingerprint, expected_fingerprint)
-            _adopt_restored_database_identity(connection)
-            inventory = SqlSchemaInspector().inspect(
-                _location(admin, staging), admin.password
-            )
-            report = SqlSchemaValidator(SQL_SCHEMA_V1.core_schema).validate(inventory)
-            _require_canonical(
-                report, "The adopted migration database is not canonical: "
-            )
-            cursor = connection.cursor()
-            try:
-                set_extended_property(cursor, DATABASE_PROPERTY, admin.ownership_marker)
-            finally:
-                cursor.close()
-        with connect(
-            admin_master, database="master", app="OSTV Migration Adoption"
-        ) as connection:
-            _require_owned_server(connection, admin, config)
-            _require_database_absent(
-                connection,
-                config.database,
-                "The migration target appeared during validation; refusing overwrite.",
-            )
-            cursor = connection.cursor()
-            try:
-                cursor.execute(
-                    f"ALTER DATABASE {quote_identifier(staging)} MODIFY NAME = "
-                    f"{quote_identifier(config.database)}"
-                )
-            finally:
-                cursor.close()
-            current_name = config.database
-            cursor = connection.cursor()
-            try:
-                cursor.execute(
-                    f"ALTER AUTHORIZATION ON DATABASE::{quote_identifier(config.database)} "
-                    f"TO {quote_identifier(config.admin_login)}"
-                )
-            finally:
-                cursor.close()
+        _restore_migration_staging(config, admin, admin_master, sql_path, progress)
+        actual_fingerprint = _validate_migration_staging(
+            config,
+            admin,
+            progress,
+            disposable_marker=disposable_marker,
+            source_marker=source_marker,
+            expected_fingerprint=expected_fingerprint,
+        )
+        _adopt_migration_staging(config, admin_master, admin, progress)
         restored = replace(admin, database=config.database)
         _configure_client(
             config,
@@ -1244,44 +1225,18 @@ def restore_migration(
         with connect(
             restored, database=config.database, app="OSTV Migration Finalization"
         ) as connection:
-            cursor = connection.cursor()
-            try:
-                cursor.execute(
-                    "IF EXISTS (SELECT 1 FROM sys.extended_properties WHERE class=0 AND name=?) "
-                    "EXEC sys.sp_dropextendedproperty @name=?",
-                    DISPOSABLE_PROPERTY,
-                    DISPOSABLE_PROPERTY,
-                )
-            finally:
-                cursor.close()
-        created = False
+            _drop_disposable_property(connection)
+        progress.created = False
     except Exception as exc:
         operation_error = exc
-    cleanup_error: Exception | None = None
-    if created:
-        try:
-            _drop_created_database(
-                config,
-                admin,
-                current_name,
-                disposable_marker=disposable_marker if marked else None,
-            )
-        except Exception as exc:
-            cleanup_error = exc
-    login_cleanup_error: Exception | None = None
-    if operation_error is not None and not client_login_existed:
-        try:
-            _drop_created_client_login(config, admin)
-        except Exception as exc:
-            login_cleanup_error = exc
-    cleanup_errors = tuple(
-        error for error in (cleanup_error, login_cleanup_error) if error is not None
+    cleanup_errors = _migration_cleanup_errors(
+        config, admin, progress, disposable_marker, operation_error
     )
     _raise_after_cleanup("Migration", operation_error, cleanup_errors)
     if actual_fingerprint is None:
-        raise RuntimeError("Migration ended without a validated fingerprint.")
+        raise migration_ended_without_a_validated_fingerprint()
     if validation is None:
-        raise RuntimeError("Migration ended without canonical validation.")
+        raise migration_ended_without_canonical_validation()
     return {
         "status": "migration-restored",
         "schema_valid": validation["schema_valid"],
@@ -1290,12 +1245,162 @@ def restore_migration(
     }
 
 
+def _read_expected_fingerprint(expected_fingerprint_path: Path) -> object:
+    try:
+        return json.loads(expected_fingerprint_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise expected_migration_fingerprint_is_unreadable() from exc
+
+
+def _restore_migration_staging(
+    config: DeploymentConfig,
+    admin: ConnectionSecret,
+    admin_master: ConnectionSecret,
+    sql_path: str,
+    progress: _MigrationProgress,
+) -> None:
+    staging = progress.current_name
+    with connect(
+        admin_master, database="master", app="OSTV Container Migration"
+    ) as connection:
+        _require_owned_server(connection, admin, config)
+        _require_database_absent(
+            connection,
+            config.database,
+            "The migration target database already exists; refusing overwrite.",
+        )
+        _require_database_absent(
+            connection,
+            staging,
+            "The unique migration staging database already exists.",
+        )
+        progress.client_login_existed = (
+            scalar(
+                connection,
+                "SELECT SUSER_ID(?)",
+                config.client_login,
+            )
+            is not None
+        )
+        try:
+            _restore_database_files(
+                connection,
+                sql_path,
+                staging,
+                config.data_sql_directory / f"{staging}.mdf",
+                config.data_sql_directory / f"{staging}_log.ldf",
+            )
+        finally:
+            progress.created = (
+                scalar(connection, "SELECT DB_ID(?)", staging) is not None
+            )
+
+
+def _validate_migration_staging(
+    config: DeploymentConfig,
+    admin: ConnectionSecret,
+    progress: _MigrationProgress,
+    *,
+    disposable_marker: str,
+    source_marker: str,
+    expected_fingerprint: object,
+) -> dict[str, object]:
+    staging = progress.current_name
+    staged = replace(admin, database=staging)
+    with connect(
+        staged, database=staging, app="OSTV Migration Validation"
+    ) as connection:
+        cursor = connection.cursor()
+        try:
+            set_extended_property(cursor, DISPOSABLE_PROPERTY, disposable_marker)
+            progress.marked = True
+        finally:
+            cursor.close()
+        require_marker(database_marker(connection), source_marker, "source database")
+        actual_fingerprint = _fingerprint_connection(config.database, connection)
+        _require_matching_fingerprint(actual_fingerprint, expected_fingerprint)
+        _adopt_restored_database_identity(connection)
+        inventory = SqlSchemaInspector().inspect(
+            _location(admin, staging), admin.password
+        )
+        report = SqlSchemaValidator(SQL_SCHEMA_V1.core_schema).validate(inventory)
+        _require_canonical(report, "The adopted migration database is not canonical: ")
+        cursor = connection.cursor()
+        try:
+            set_extended_property(cursor, DATABASE_PROPERTY, admin.ownership_marker)
+        finally:
+            cursor.close()
+    return actual_fingerprint
+
+
+def _adopt_migration_staging(
+    config: DeploymentConfig,
+    admin_master: ConnectionSecret,
+    admin: ConnectionSecret,
+    progress: _MigrationProgress,
+) -> None:
+    staging = progress.current_name
+    with connect(
+        admin_master, database="master", app="OSTV Migration Adoption"
+    ) as connection:
+        _require_owned_server(connection, admin, config)
+        _require_database_absent(
+            connection,
+            config.database,
+            "The migration target appeared during validation; refusing overwrite.",
+        )
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                f"ALTER DATABASE {quote_identifier(staging)} MODIFY NAME = "
+                f"{quote_identifier(config.database)}"
+            )
+        finally:
+            cursor.close()
+        progress.current_name = config.database
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                f"ALTER AUTHORIZATION ON DATABASE::{quote_identifier(config.database)} "
+                f"TO {quote_identifier(config.admin_login)}"
+            )
+        finally:
+            cursor.close()
+
+
+def _migration_cleanup_errors(
+    config: DeploymentConfig,
+    admin: ConnectionSecret,
+    progress: _MigrationProgress,
+    disposable_marker: str,
+    operation_error: Exception | None,
+) -> tuple[Exception, ...]:
+    cleanup_error: Exception | None = None
+    if progress.created:
+        try:
+            _drop_created_database(
+                config,
+                admin,
+                progress.current_name,
+                disposable_marker=disposable_marker if progress.marked else None,
+            )
+        except Exception as exc:
+            cleanup_error = exc
+    login_cleanup_error: Exception | None = None
+    if operation_error is not None and not progress.client_login_existed:
+        try:
+            _drop_created_client_login(config, admin)
+        except Exception as exc:
+            login_cleanup_error = exc
+    return tuple(
+        error for error in (cleanup_error, login_cleanup_error) if error is not None
+    )
+
+
 def uninstall_database(config: DeploymentConfig) -> dict[str, object]:
     expected = f"uninstall-{config.database}"
     if os.environ.get("OSTV_CONFIRM_DESTRUCTIVE") != expected:
-        raise RuntimeError(
-            f"Set OSTV_CONFIRM_DESTRUCTIVE={expected} for owned SQL resource removal."
-        )
+        raise set_ostv_confirm_destructive_for_owned(expected)
     admin = read_secret(_secret_path(config, "admin"))
     admin_master = replace(admin, database="master")
     with connect(
@@ -1303,9 +1408,7 @@ def uninstall_database(config: DeploymentConfig) -> dict[str, object]:
     ) as connection:
         _require_owned_server(connection, admin, config)
         if active_application_sessions(connection, config.database):
-            raise RuntimeError(
-                "Refusing uninstall while OST Visualizer sessions are active."
-            )
+            raise refusing_uninstall_while_ost_visualizer_sessions()
         with connect(admin, database=config.database) as database_connection:
             require_marker(
                 database_marker(database_connection), admin.ownership_marker, "database"
@@ -1334,9 +1437,7 @@ def uninstall_database(config: DeploymentConfig) -> dict[str, object]:
 
 def cleanup_restore_databases(config: DeploymentConfig) -> dict[str, object]:
     if os.environ.get("OSTV_CONFIRM_DESTRUCTIVE") != "cleanup-restore-validation":
-        raise RuntimeError(
-            "Set OSTV_CONFIRM_DESTRUCTIVE=cleanup-restore-validation to remove owned restore-validation databases."
-        )
+        raise set_ostv_confirm_destructive_cleanup_restore()
     admin = read_secret(_secret_path(config, "admin"))
     admin_master = replace(admin, database="master")
     removed: list[str] = []
@@ -1356,13 +1457,9 @@ def cleanup_restore_databases(config: DeploymentConfig) -> dict[str, object]:
             if not name.startswith(
                 "OSTV_RESTORE_"
             ) or not RESTORE_DATABASE_NAME.fullmatch(name):
-                raise RuntimeError(
-                    "A restore-prefixed database has an unsafe name; cleanup was refused."
-                )
+                raise restore_prefixed_database_has_an_unsafe()
             if active_application_sessions(connection, name):
-                raise RuntimeError(
-                    f"Refusing cleanup while application sessions use {name}."
-                )
+                raise refusing_cleanup_while_application_sessions_use(name)
             target = replace(admin, database=name)
             with connect(
                 target, database=name, app="OSTV SQL Restore Recovery Marker"
@@ -1381,9 +1478,7 @@ def cleanup_restore_databases(config: DeploymentConfig) -> dict[str, object]:
                     or ""
                 )
                 if not disposable.startswith("restore-"):
-                    raise RuntimeError(
-                        "A restore database lacks the expected disposable marker."
-                    )
+                    raise restore_database_lacks_the_expected_disposable()
                 uuid.UUID(disposable.removeprefix("restore-"))
             cursor = connection.cursor()
             try:
@@ -1418,10 +1513,10 @@ def lifecycle_test(config: DeploymentConfig) -> dict[str, object]:
             return client.password
 
         def write_password(self, _target: str, _username: str, _password: str) -> None:
-            raise RuntimeError("Lifecycle validation credentials are read-only.")
+            raise lifecycle_validation_credentials_are_read()
 
         def delete_password(self, _target: str) -> None:
-            raise RuntimeError("Lifecycle validation credentials are read-only.")
+            raise lifecycle_validation_credentials_are_read()
 
     credentials = _CredentialStore()
     remote_reader = SqlRemoteChangeReader(registry, credentials)
@@ -1464,9 +1559,7 @@ def lifecycle_test(config: DeploymentConfig) -> dict[str, object]:
             and observed.delivered_through_version <= observed.high_water_version
         )
         if not feed_valid:
-            raise RuntimeError(
-                "Initial collaboration feed reconciliation was not valid."
-            )
+            raise initial_collaboration_feed_reconciliation()
     finally:
         if lock is not None:
             store.release_lock(
@@ -1497,9 +1590,7 @@ def lifecycle_test(config: DeploymentConfig) -> dict[str, object]:
         finally:
             cursor.close()
     if cleanup != (0, 0, 0):
-        raise RuntimeError(
-            "Application lifecycle validation left an active session, presence row, or lock."
-        )
+        raise application_lifecycle_validation_left_an_active()
     return {
         "status": "lifecycle-valid",
         "session_started": True,

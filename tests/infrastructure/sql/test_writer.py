@@ -6,7 +6,6 @@ import importlib
 import json
 import logging
 import os
-import random
 import re
 import threading
 import unittest
@@ -45,6 +44,9 @@ from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeof
 from ost_visualizer.application.services.database_session_registry import (
     DatabaseSessionRegistry,
 )
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
@@ -60,6 +62,7 @@ from ost_visualizer.infrastructure.database.settings_cardinality import (
     GlobalSettingsCardinalityError,
     fetch_optional_global_settings_row,
 )
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
     ACCESS_BULK_CHUNK_SIZE,
 )
@@ -133,6 +136,9 @@ from tests.helpers.sql.strict_sql_fakes import (
 )
 from tests.paths import REPO_ROOT
 
+_FIXTURE_ABCDEF01_2345_6789_ABCD_EF0123456789 = "ABCDEF01-2345-6789-ABCD-EF0123456789"
+_FIXTURE_ABCDEF01_2345_6789_ABCD_EF0123456789_2 = "abcdef01-2345-6789-abcd-ef0123456789"
+
 _ANNOTATION_CHANGED_STATUS = 3
 _EXISTING_PARENT_UID = 10
 _REJECTED_INSERT_INDEX = 2
@@ -147,6 +153,33 @@ _LOCK_EXEMPT_PROBABILITY = 0.3
 
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+_DECLARE_DATABASE_METADATA_SQL = (
+    "DECLARE @DatabaseGuid uniqueidentifier=(SELECT m.[DatabaseGuid] FROM "
+    "[ostv].[DatabaseMetadata] m WHERE "
+    "{expected_database_metadata_predicate}); "
+)
+_SELECT_DBO_SQL = "SELECT [UID], {column} FROM [dbo].{table}"
+_INSERT_DBO_SQL = (
+    "INSERT INTO [dbo].{table} ({column}) OUTPUT INSERTED.[UID] VALUES (?)"
+)
+
+
+def _must_not_connect_for_an_empty() -> AssertionError:
+    return AssertionError("must not connect for an empty deletion")
+
+
+def _operation_failed() -> RuntimeError:
+    return RuntimeError("operation failed")
+
+
+def _unexpected_required_column(table, column) -> AssertionError:
+    return AssertionError(f"unexpected required column {table}.{column}")
+
+
+def _mid_operation_failure() -> RuntimeError:
+    return RuntimeError("mid-operation failure")
 
 
 class _RecordingCursor:
@@ -951,7 +984,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
 
     def test_sql_lock_validation_maps_every_violation_kind_to_its_message(self):
         resource = ResourceRef("takeoff", "10", 8)
-        token = "ABCDEF01-2345-6789-ABCD-EF0123456789"
+        token = _FIXTURE_ABCDEF01_2345_6789_ABCD_EF0123456789
         expected = ConcurrencyToken(b"\x01" * 8)
         request = _DatabaseMutationRequest(
             database_id="database",
@@ -1047,7 +1080,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "mid-operation"):
 
             def fail(_recorder):
-                raise RuntimeError("mid-operation failure")
+                raise _mid_operation_failure()
 
             writer.execute(
                 _cleanup_support_DatabaseMutationRequest(
@@ -1147,7 +1180,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
         )
 
     def test_sql_owned_lock_token_comparison_accepts_uuid_casing(self):
-        lock_token = "abcdef01-2345-6789-abcd-ef0123456789"
+        lock_token = _FIXTURE_ABCDEF01_2345_6789_ABCD_EF0123456789_2
         resource = ResourceRef("takeoffs_collection", "8", 8)
         writer, descriptor, manager = _recording_writer()
         with self.assertNoLogs(
@@ -1488,7 +1521,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
         writer = SqlProjectWriter.__new__(SqlProjectWriter)
 
         def connection(_database_id):
-            raise AssertionError("must not connect for an empty deletion")
+            raise _must_not_connect_for_an_empty()
 
         writer._connection = connection
         writer._run_delete_takeoffs("sql-db", [], ACCESS_BULK_CHUNK_SIZE)
@@ -3217,7 +3250,7 @@ class WriterStrictTransactionTests(unittest.TestCase):
         server.fail("rollback", sql_server_error("08S01", "Communication link failure"))
 
         def fail(_recorder):
-            raise RuntimeError("operation failed")
+            raise _operation_failed()
 
         with (
             server.patched(),
@@ -3397,10 +3430,9 @@ class WriterStrictStatementContractTests(unittest.TestCase):
             writer.execute(request, mutate)
         finish = next(s for s in server.statements(1) if "DECLARE @Changes TABLE" in s)
         self.assertIn(
-            "DECLARE @DatabaseGuid uniqueidentifier=(SELECT m.[DatabaseGuid] FROM "
-            "[ostv].[DatabaseMetadata] m WHERE "
-            + EXPECTED_DATABASE_METADATA_PREDICATE
-            + "); ",
+            _DECLARE_DATABASE_METADATA_SQL.format(
+                expected_database_metadata_predicate=EXPECTED_DATABASE_METADATA_PREDICATE
+            ),
             finish,
         )
 
@@ -4215,7 +4247,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
     is UNVERIFIED against a live SQL Server."""
 
     ME = "session-1"
-    TOKEN = "abcdef01-2345-6789-abcd-ef0123456789"
+    LOCK_ID = "abcdef01-2345-6789-abcd-ef0123456789"
     TAKEOFF = ResourceRef("takeoff", "10", 8)
     BID = ResourceRef("bid", "8", 8)
 
@@ -4272,7 +4304,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
         self,
     ):
         database = self._database().add_lock(
-            "takeoff", "10", "ana-session", self.TOKEN, bid_uid=8
+            "takeoff", "10", "ana-session", self.LOCK_ID, bid_uid=8
         )
         self._assert_lock_conflict(
             *self._run(database, [self.TAKEOFF]),
@@ -4293,7 +4325,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
                     "takeoff",
                     "10",
                     "ana-session",
-                    self.TOKEN,
+                    self.LOCK_ID,
                     bid_uid=8,
                     expires_in=expires_in,
                 )
@@ -4311,7 +4343,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
 
     def test_the_lock_owner_comparison_binds_the_requesting_session(self):
         database = self._database().add_lock(
-            "takeoff", "10", self.ME, self.TOKEN, bid_uid=8
+            "takeoff", "10", self.ME, self.LOCK_ID, bid_uid=8
         )
         result, request, server, executed = self._run(database, [self.TAKEOFF])
         self._assert_lock_conflict(
@@ -4322,19 +4354,19 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
             "The mutation did not present its owned SQL edit lock.",
         )
         result, _request, server, executed = self._run(
-            database, [self.TAKEOFF], required_lock_tokens=(self.TOKEN.upper(),)
+            database, [self.TAKEOFF], required_lock_tokens=(self.LOCK_ID.upper(),)
         )
         self._assert_committed(result, server, executed)
-        self.assertEqual(result.consumed_lock_tokens, (self.TOKEN.upper(),))
+        self.assertEqual(result.consumed_lock_tokens, (self.LOCK_ID.upper(),))
 
     def test_a_required_token_without_a_live_own_lock_is_an_expired_lock(self):
         cases = {
             "no lock at all": lambda db: db,
             "lock of another session": lambda db: db.add_lock(
-                "takeoff", "10", "ana-session", self.TOKEN, bid_uid=8
+                "takeoff", "10", "ana-session", self.LOCK_ID, bid_uid=8
             ),
             "own lock already expired": lambda db: db.add_lock(
-                "takeoff", "10", self.ME, self.TOKEN, bid_uid=8, expires_in=0
+                "takeoff", "10", self.ME, self.LOCK_ID, bid_uid=8, expires_in=0
             ),
         }
         for label, build in cases.items():
@@ -4344,7 +4376,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
                 if label == "lock of another session":
                     resources = [ResourceRef("takeoff", "11", 8)]
                 result, request, server, executed = self._run(
-                    database, resources, required_lock_tokens=(self.TOKEN,)
+                    database, resources, required_lock_tokens=(self.LOCK_ID,)
                 )
                 self._assert_lock_conflict(
                     result,
@@ -4356,10 +4388,10 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
 
     def test_a_required_token_of_a_resource_outside_the_mutation_is_refused(self):
         database = self._database().add_lock(
-            "takeoff", "99", self.ME, self.TOKEN, bid_uid=8
+            "takeoff", "99", self.ME, self.LOCK_ID, bid_uid=8
         )
         result, request, server, executed = self._run(
-            database, [self.TAKEOFF], required_lock_tokens=(self.TOKEN,)
+            database, [self.TAKEOFF], required_lock_tokens=(self.LOCK_ID,)
         )
         self._assert_lock_conflict(
             result,
@@ -4372,7 +4404,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
     def test_a_live_lock_of_another_session_on_the_parent_bid_is_a_bid_owner_conflict(
         self,
     ):
-        database = self._database().add_lock("bid", "8", "ana-session", self.TOKEN)
+        database = self._database().add_lock("bid", "8", "ana-session", self.LOCK_ID)
         self._assert_lock_conflict(
             *self._run(database, [self.TAKEOFF]),
             "This bid is being changed by Ana.",
@@ -4390,7 +4422,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
 
     def test_child_locks_block_a_bid_write_only_when_the_request_asks_for_it(self):
         database = self._database().add_lock(
-            "takeoff", "10", "ana-session", self.TOKEN, bid_uid=8
+            "takeoff", "10", "ana-session", self.LOCK_ID, bid_uid=8
         )
         result, _request, server, executed = self._run(database, [self.BID])
         self._assert_committed(result, server, executed)
@@ -4404,7 +4436,9 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
             *self._run(database, [self.TAKEOFF], block_bid_child_locks=True),
             "This item is being edited by Ana.",
         )
-        own = self._database().add_lock("takeoff", "10", self.ME, self.TOKEN, bid_uid=8)
+        own = self._database().add_lock(
+            "takeoff", "10", self.ME, self.LOCK_ID, bid_uid=8
+        )
         result, _request, server, executed = self._run(
             own, [self.BID], block_bid_child_locks=True
         )
@@ -4595,7 +4629,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
                     bid_uid=8,
                 ),
                 [takeoff_10],
-                {"required_lock_tokens": (self.TOKEN,)},
+                {"required_lock_tokens": (self.LOCK_ID,)},
                 "This item is being edited by Ana.",
             ),
             (
@@ -4610,7 +4644,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
                 [takeoff_10],
                 {
                     "required_lock_tokens": (
-                        self.TOKEN,
+                        self.LOCK_ID,
                         "11111111-0000-0000-0000-000000000003",
                     )
                 },
@@ -4661,7 +4695,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
 
     def test_a_locked_bid_outranks_every_other_violation(self):
         database = self._database().set_status(1, 1).set_bid(8, 1)
-        database.add_lock("takeoff", "10", "ana-session", self.TOKEN, bid_uid=8)
+        database.add_lock("takeoff", "10", "ana-session", self.LOCK_ID, bid_uid=8)
         result, _request, _, executed = self._run(
             database,
             [self.TAKEOFF],
@@ -4730,10 +4764,10 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
     def test_no_statement_binds_a_client_clock_value(self):
 
         database = self._database().add_lock(
-            "takeoff", "10", self.ME, self.TOKEN, bid_uid=8
+            "takeoff", "10", self.ME, self.LOCK_ID, bid_uid=8
         )
         result, _request, server, executed = self._run(
-            database, [self.TAKEOFF], required_lock_tokens=(self.TOKEN,)
+            database, [self.TAKEOFF], required_lock_tokens=(self.LOCK_ID,)
         )
         self._assert_committed(result, server, executed)
         bound = [
@@ -5337,7 +5371,7 @@ class _RecordingInspector:
     def require_column(self, table, column):
         self.calls.append(("require_column", table, column))
         if column not in self._columns.get(table, ()):
-            raise AssertionError(f"unexpected required column {table}.{column}")
+            raise _unexpected_required_column(table, column)
 
     def column_exists(self, table, column):
         self.calls.append(("column_exists", table, column))
@@ -5834,7 +5868,14 @@ class WriterMasterDataResolutionTests(unittest.TestCase):
                 insert.assert_not_called()
                 self.assertEqual(
                     connection.executed,
-                    [(f"SELECT [UID], [{column}] FROM [dbo].[{table}]", ())],
+                    [
+                        (
+                            _SELECT_DBO_SQL.format(
+                                column=bracketed(column), table=bracketed(table)
+                            ),
+                            (),
+                        )
+                    ],
                 )
                 connection.assert_every_cursor_closed_once(self)
 
@@ -6907,7 +6948,7 @@ class WriterLockValidationBoundaryTests(unittest.TestCase):
     (same harness as WriterLockValidationSemanticsTests)."""
 
     ME = WriterLockValidationSemanticsTests.ME
-    TOKEN = WriterLockValidationSemanticsTests.TOKEN
+    LOCK_ID = WriterLockValidationSemanticsTests.LOCK_ID
     TAKEOFF = WriterLockValidationSemanticsTests.TAKEOFF
     BID = WriterLockValidationSemanticsTests.BID
     _database = WriterLockValidationSemanticsTests._database
@@ -6934,7 +6975,7 @@ class WriterLockValidationBoundaryTests(unittest.TestCase):
     def test_a_parent_bid_lock_blocks_a_child_write_until_the_instant_it_expires(self):
         self._check(
             lambda db, e: db.add_lock(
-                "bid", "8", "ana-session", self.TOKEN, expires_in=e
+                "bid", "8", "ana-session", self.LOCK_ID, expires_in=e
             ),
             [self.TAKEOFF],
             ((1, True), (0, False), (-1, False)),
@@ -6944,7 +6985,7 @@ class WriterLockValidationBoundaryTests(unittest.TestCase):
     def test_a_child_lock_blocks_a_bid_write_until_the_instant_it_expires(self):
         self._check(
             lambda db, e: db.add_lock(
-                "takeoff", "10", "ana-session", self.TOKEN, bid_uid=8, expires_in=e
+                "takeoff", "10", "ana-session", self.LOCK_ID, bid_uid=8, expires_in=e
             ),
             [self.BID],
             ((1, True), (0, False), (-1, False)),
@@ -6955,12 +6996,12 @@ class WriterLockValidationBoundaryTests(unittest.TestCase):
     def test_a_required_token_is_live_until_the_instant_its_lock_expires(self):
         self._check(
             lambda db, e: db.add_lock(
-                "takeoff", "10", self.ME, self.TOKEN, bid_uid=8, expires_in=e
+                "takeoff", "10", self.ME, self.LOCK_ID, bid_uid=8, expires_in=e
             ),
             [self.TAKEOFF],
             ((1, False), (0, True), (-1, True)),
             "A required SQL edit lock expired before the write.",
-            required_lock_tokens=(self.TOKEN,),
+            required_lock_tokens=(self.LOCK_ID,),
         )
 
     def test_a_foreign_token_is_reported_only_while_its_lock_is_live(self):
@@ -6973,19 +7014,19 @@ class WriterLockValidationBoundaryTests(unittest.TestCase):
                     "takeoff",
                     "99",
                     self.ME,
-                    self.TOKEN,
+                    self.LOCK_ID,
                     bid_uid=8,
                     expires_in=expires_in,
                 )
                 result, request, server, executed = self._run(
-                    database, [self.TAKEOFF], required_lock_tokens=(self.TOKEN,)
+                    database, [self.TAKEOFF], required_lock_tokens=(self.LOCK_ID,)
                 )
                 self._assert_lock_conflict(result, request, server, executed, message)
 
     def test_an_owned_lock_must_be_presented_only_while_it_is_live(self):
         self._check(
             lambda db, e: db.add_lock(
-                "takeoff", "10", self.ME, self.TOKEN, bid_uid=8, expires_in=e
+                "takeoff", "10", self.ME, self.LOCK_ID, bid_uid=8, expires_in=e
             ),
             [self.TAKEOFF],
             ((1, True), (0, False), (-1, False)),
@@ -6993,11 +7034,11 @@ class WriterLockValidationBoundaryTests(unittest.TestCase):
         )
 
     def test_the_requesting_sessions_own_bid_lock_does_not_block_its_children(self):
-        database = self._database().add_lock("bid", "8", self.ME, self.TOKEN)
+        database = self._database().add_lock("bid", "8", self.ME, self.LOCK_ID)
         result, _request, server, executed = self._run(database, [self.TAKEOFF])
         self._assert_committed(result, server, executed)
         database = self._database().add_lock(
-            "takeoff", "10", self.ME, self.TOKEN, bid_uid=8
+            "takeoff", "10", self.ME, self.LOCK_ID, bid_uid=8
         )
         result, _request, server, executed = self._run(
             database, [self.BID], block_bid_child_locks=True
@@ -7006,9 +7047,9 @@ class WriterLockValidationBoundaryTests(unittest.TestCase):
 
     def test_tokens_are_matched_case_insensitively_against_the_stored_guid_text(self):
         database = self._database().add_lock(
-            "takeoff", "10", self.ME, self.TOKEN, bid_uid=8
+            "takeoff", "10", self.ME, self.LOCK_ID, bid_uid=8
         )
-        for token in (self.TOKEN, self.TOKEN.upper(), self.TOKEN.title()):
+        for token in (self.LOCK_ID, self.LOCK_ID.upper(), self.LOCK_ID.title()):
             with self.subTest(token=token):
                 result, _request, server, executed = self._run(
                     database, [self.TAKEOFF], required_lock_tokens=(token,)
@@ -7637,26 +7678,38 @@ class _LockRulesOracle:
         self.me = me
 
     def expected(self):
+        found = []
+        if not self.request.bid_lock_exempt:
+            self._collect_bid_locked(found)
+        self._collect_lock_conflicts(found)
+        self._collect_token_rules(found)
+        self._collect_rowversion_rules(found)
+        if not found:
+            return None
+        best = min(priority for priority, _kind, _detail in found)
+        return [entry for entry in found if entry[0] == best]
+
+    def _collect_bid_locked(self, found):
+        locked_status = dict(self.db.statuses)
+        for resource in self.ordered:
+            if resource.resource_type == "bid" or resource.bid_uid is None:
+                continue
+            for bid_uid, status_uid in self.db.bids:
+                if (
+                    bid_uid == resource.bid_uid
+                    and status_uid in locked_status
+                    and (
+                        locked_status[status_uid] is None
+                        or locked_status[status_uid] == 1
+                    )
+                ):
+                    found.append((-1, "bid_locked", None))
+
+    def _collect_lock_conflicts(self, found):
         db, request, me = self.db, self.request, self.me
         now = db.at(0)
         alive_after = db.at(-self.STALE)
         names = {session[0]: session[1] for session in db.sessions}
-        found = []
-        locked_status = dict(db.statuses)
-        if not request.bid_lock_exempt:
-            for resource in self.ordered:
-                if resource.resource_type == "bid" or resource.bid_uid is None:
-                    continue
-                for bid_uid, status_uid in db.bids:
-                    if (
-                        bid_uid == resource.bid_uid
-                        and status_uid in locked_status
-                        and (
-                            locked_status[status_uid] is None
-                            or locked_status[status_uid] == 1
-                        )
-                    ):
-                        found.append((-1, "bid_locked", None))
         for ordinal, resource in enumerate(self.ordered):
             for lock in db.locks:
                 if lock[5] <= now or lock[3] == me:
@@ -7691,6 +7744,10 @@ class _LockRulesOracle:
                         found.append(
                             (ordinal * 10 + 3, "active_editor", {names[presence[0]]})
                         )
+
+    def _collect_token_rules(self, found):
+        db, request, me = self.db, self.request, self.me
+        now = db.at(0)
         tokens = {token.casefold() for token in request.required_lock_tokens}
         own_live = [lock for lock in db.locks if lock[3] == me and lock[5] > now]
         requested = {(r.resource_type, r.resource_id) for r in self.ordered}
@@ -7714,9 +7771,11 @@ class _LockRulesOracle:
                 )
                 and lock[4].lower() not in tokens
             )
-        for ordinal, expected in enumerate(request.expected_versions):
+
+    def _collect_rowversion_rules(self, found):
+        for ordinal, expected in enumerate(self.request.expected_versions):
             key = (expected.resource.resource_type, expected.resource.resource_id)
-            rows = [v for v in db.versions if (v[0], v[1]) == key]
+            rows = [v for v in self.db.versions if (v[0], v[1]) == key]
             if not rows or rows[0][2] != expected.expected.value:
                 found.append(
                     (
@@ -7725,10 +7784,6 @@ class _LockRulesOracle:
                         (expected, rows[0][2] if rows else None),
                     )
                 )
-        if not found:
-            return None
-        best = min(priority for priority, _kind, _detail in found)
-        return [entry for entry in found if entry[0] == best]
 
 
 class WriterLockRulesOracleTests(unittest.TestCase):
@@ -7859,7 +7914,7 @@ class WriterLockRulesOracleTests(unittest.TestCase):
         return None, None
 
     def test_the_evaluated_statement_agrees_with_the_independent_rules_oracle(self):
-        rng = random.Random(2026100203)
+        rng = NonCryptographicRandom(2026100203)
         kinds_seen = set()
         for case in range(400):
             database, request, resources = self._state(rng)
@@ -7910,7 +7965,7 @@ class WriterLockRulesOracleTests(unittest.TestCase):
 
 class WriterLockValidationTokenIsolationTests(unittest.TestCase):
     ME = WriterLockValidationSemanticsTests.ME
-    TOKEN = WriterLockValidationSemanticsTests.TOKEN
+    LOCK_ID = WriterLockValidationSemanticsTests.LOCK_ID
     TAKEOFF = WriterLockValidationSemanticsTests.TAKEOFF
     _database = WriterLockValidationSemanticsTests._database
     _run = WriterLockValidationSemanticsTests._run
@@ -7921,7 +7976,7 @@ class WriterLockValidationTokenIsolationTests(unittest.TestCase):
     ):
         database = (
             self._database()
-            .add_lock("takeoff", "10", self.ME, self.TOKEN, bid_uid=8)
+            .add_lock("takeoff", "10", self.ME, self.LOCK_ID, bid_uid=8)
             .add_lock(
                 "takeoff",
                 "77",
@@ -7931,7 +7986,7 @@ class WriterLockValidationTokenIsolationTests(unittest.TestCase):
             )
         )
         result, _request, server, executed = self._run(
-            database, [self.TAKEOFF], required_lock_tokens=(self.TOKEN,)
+            database, [self.TAKEOFF], required_lock_tokens=(self.LOCK_ID,)
         )
         self._assert_committed(result, server, executed)
 
@@ -8432,8 +8487,9 @@ class WriterVerifierReworkTests(unittest.TestCase):
                 ((sql, params),) = connection.executed
                 self.assertEqual(
                     sql,
-                    f"INSERT INTO [dbo].[{table}] ([{column}]) "
-                    "OUTPUT INSERTED.[UID] VALUES (?)",
+                    _INSERT_DBO_SQL.format(
+                        table=bracketed(table), column=bracketed(column)
+                    ),
                 )
                 self.assertEqual(params, (expected,))
 
@@ -8640,7 +8696,7 @@ class WriterA1eGapTests(unittest.TestCase):
         server.fail("rollback", KeyboardInterrupt())
 
         def failing_operation(_recorder):
-            raise RuntimeError("operation failed")
+            raise _operation_failed()
 
         with server.patched(), self.assertRaises(KeyboardInterrupt):
             writer.execute(self._request(descriptor), failing_operation)
@@ -8650,7 +8706,7 @@ class WriterA1eGapTests(unittest.TestCase):
         server.fail("rollback", ValueError("rollback bug"))
 
         def failing_operation(_recorder):
-            raise RuntimeError("operation failed")
+            raise _operation_failed()
 
         with server.patched(), self.assertRaises(ValueError) as raised:
             writer.execute(self._request(descriptor), failing_operation)

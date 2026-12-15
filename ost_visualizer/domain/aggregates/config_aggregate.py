@@ -258,52 +258,15 @@ class ConfigAggregate:
         if display_modes_synced and display_mode_2d != display_mode_3d:
             display_mode_2d = display_mode_3d
             config_changed = True
-        roping_selection_method = config.roping_selection_method
-        if roping_selection_method not in self.VALID_ROPING_SELECTION_METHODS:
-            self.logger.warning(
-                "Invalid roping_selection_method '%s' in config; using default '%s'",
-                config.roping_selection_method,
-                Config.DEFAULT_ROPING_SELECTION_METHOD,
-            )
-            roping_selection_method = Config.DEFAULT_ROPING_SELECTION_METHOD
+        choices, choices_changed = self._validated_choice_fields(config)
+        if choices_changed:
             config_changed = True
-        hotlink_target = config.hotlink_target
-        if hotlink_target not in self.VALID_HOTLINK_TARGETS:
-            self.logger.warning(
-                "Invalid hotlink_target '%s' in config; using default '%s'",
-                config.hotlink_target,
-                Config.DEFAULT_HOTLINK_TARGET,
-            )
-            hotlink_target = Config.DEFAULT_HOTLINK_TARGET
-            config_changed = True
-        theme = config.theme
-        if theme not in self.VALID_THEMES:
-            self.logger.warning(
-                CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
-                    field_name="theme",
-                    configured_value=config.theme,
-                    default=Config.DEFAULT_THEME,
-                )
-            )
-            theme = Config.DEFAULT_THEME
-            config_changed = True
-        pdf_page_naming = config.pdf_page_naming
-        if pdf_page_naming not in self.VALID_PDF_PAGE_NAMINGS:
-            self.logger.warning(
-                CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
-                    field_name="pdf_page_naming",
-                    configured_value=config.pdf_page_naming,
-                    default=Config.DEFAULT_PDF_PAGE_NAMING,
-                )
-            )
-            pdf_page_naming = Config.DEFAULT_PDF_PAGE_NAMING
-            config_changed = True
-        auto_zoom_level = int(config.default_auto_zoom_level)
-        if auto_zoom_level < self.MIN_AUTO_ZOOM_LEVEL:
-            auto_zoom_level = self.MIN_AUTO_ZOOM_LEVEL
-            config_changed = True
-        elif auto_zoom_level > self.MAX_AUTO_ZOOM_LEVEL:
-            auto_zoom_level = self.MAX_AUTO_ZOOM_LEVEL
+        auto_zoom_level, zoom_changed = self._clamped_int(
+            int(config.default_auto_zoom_level),
+            self.MIN_AUTO_ZOOM_LEVEL,
+            self.MAX_AUTO_ZOOM_LEVEL,
+        )
+        if zoom_changed:
             config_changed = True
         colors, colors_changed = self._validated_color_fields(config)
         if colors_changed:
@@ -311,12 +274,12 @@ class ConfigAggregate:
         fonts, fonts_changed = self._validated_font_fields(config)
         if fonts_changed:
             config_changed = True
-        crosshair_line_thickness = int(config.crosshair_line_thickness)
-        if crosshair_line_thickness < self.MIN_CROSSHAIR_LINE_THICKNESS:
-            crosshair_line_thickness = self.MIN_CROSSHAIR_LINE_THICKNESS
-            config_changed = True
-        elif crosshair_line_thickness > self.MAX_CROSSHAIR_LINE_THICKNESS:
-            crosshair_line_thickness = self.MAX_CROSSHAIR_LINE_THICKNESS
+        crosshair_line_thickness, crosshair_changed = self._clamped_int(
+            int(config.crosshair_line_thickness),
+            self.MIN_CROSSHAIR_LINE_THICKNESS,
+            self.MAX_CROSSHAIR_LINE_THICKNESS,
+        )
+        if crosshair_changed:
             config_changed = True
         mouse_unpressed_snap_angle = self._validated_snap_angle(
             config.mouse_unpressed_snap_angle,
@@ -346,20 +309,20 @@ class ConfigAggregate:
             )
             config_changed = True
         validated = Config(
-            theme=theme,
-            pdf_page_naming=pdf_page_naming,
+            theme=choices["theme"],
+            pdf_page_naming=choices["pdf_page_naming"],
             display_modes_synced=display_modes_synced,
             display_mode_3d=display_mode_3d,
             display_mode_2d=display_mode_2d,
             grayscale_enabled=bool(config.grayscale_enabled),
-            roping_selection_method=roping_selection_method,
+            roping_selection_method=choices["roping_selection_method"],
             display_page_index_with_sheet_name=bool(
                 config.display_page_index_with_sheet_name
             ),
             display_sheet_number_with_sheet_name=bool(
                 config.display_sheet_number_with_sheet_name
             ),
-            hotlink_target=hotlink_target,
+            hotlink_target=choices["hotlink_target"],
             show_toolbar_text=bool(config.show_toolbar_text),
             hidden_takeoff_toolbar_items=Config.normalize_hidden_toolbar_items(
                 config.hidden_takeoff_toolbar_items
@@ -441,6 +404,63 @@ class ConfigAggregate:
                 self._save_config()
             except OSError:
                 self.logger.warning("Failed to save corrected config", exc_info=True)
+
+    def _validated_choice_fields(self, config: Config) -> tuple[dict[str, str], bool]:
+        changed = False
+        roping_selection_method = config.roping_selection_method
+        if roping_selection_method not in self.VALID_ROPING_SELECTION_METHODS:
+            self.logger.warning(
+                "Invalid roping_selection_method '%s' in config; using default '%s'",
+                config.roping_selection_method,
+                Config.DEFAULT_ROPING_SELECTION_METHOD,
+            )
+            roping_selection_method = Config.DEFAULT_ROPING_SELECTION_METHOD
+            changed = True
+        hotlink_target = config.hotlink_target
+        if hotlink_target not in self.VALID_HOTLINK_TARGETS:
+            self.logger.warning(
+                "Invalid hotlink_target '%s' in config; using default '%s'",
+                config.hotlink_target,
+                Config.DEFAULT_HOTLINK_TARGET,
+            )
+            hotlink_target = Config.DEFAULT_HOTLINK_TARGET
+            changed = True
+        theme = config.theme
+        if theme not in self.VALID_THEMES:
+            self.logger.warning(
+                CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
+                    field_name="theme",
+                    configured_value=config.theme,
+                    default=Config.DEFAULT_THEME,
+                )
+            )
+            theme = Config.DEFAULT_THEME
+            changed = True
+        pdf_page_naming = config.pdf_page_naming
+        if pdf_page_naming not in self.VALID_PDF_PAGE_NAMINGS:
+            self.logger.warning(
+                CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
+                    field_name="pdf_page_naming",
+                    configured_value=config.pdf_page_naming,
+                    default=Config.DEFAULT_PDF_PAGE_NAMING,
+                )
+            )
+            pdf_page_naming = Config.DEFAULT_PDF_PAGE_NAMING
+            changed = True
+        return {
+            "roping_selection_method": roping_selection_method,
+            "hotlink_target": hotlink_target,
+            "theme": theme,
+            "pdf_page_naming": pdf_page_naming,
+        }, changed
+
+    @staticmethod
+    def _clamped_int(value: int, minimum: int, maximum: int) -> tuple[int, bool]:
+        if value < minimum:
+            return minimum, True
+        if value > maximum:
+            return maximum, True
+        return value, False
 
     def _save_config(self) -> None:
         try:

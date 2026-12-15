@@ -17,6 +17,7 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.database_descriptor import DatabaseDescriptor
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.services.uom_service import CALC_AREA, UOM_SQUARE_FEET
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
 from tests.helpers import skips
 
@@ -28,6 +29,13 @@ DUMP_TABLES = (
     "BidConditions",
     "BidTakeoffs",
 )
+
+
+_DUMP_TABLES_SQL = "SELECT * FROM {table} ORDER BY [UID]"
+
+
+def _access_database_creation_failed() -> AssertionError:
+    return AssertionError("Access database creation failed")
 
 
 @skips.requires_access
@@ -67,7 +75,7 @@ def in_access_child(test_method):
 
 def seed_access_bid(path: Path, pages, image_path: str = ""):
     if not access.DatabaseCreator().create_database(Path(path), "AiTakeoff"):
-        raise AssertionError("Access database creation failed")
+        raise _access_database_creation_failed()
     connections = access.MdbConnectionManager()
     try:
         writer = access.MdbWriter(connections)
@@ -115,7 +123,7 @@ def dump_tables(path: Path) -> dict:
         cursor = connection.cursor()
         dump = {}
         for table in DUMP_TABLES:
-            cursor.execute(f"SELECT * FROM [{table}] ORDER BY [UID]")
+            cursor.execute(_DUMP_TABLES_SQL.format(table=bracketed(table)))
             columns = [column[0] for column in cursor.description]
             dump[table] = [
                 dict(zip(columns, tuple(row), strict=False))

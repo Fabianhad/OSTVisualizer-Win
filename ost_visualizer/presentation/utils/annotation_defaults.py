@@ -20,6 +20,7 @@ from ...domain.entities.annotation_style import (
     normalize_text_font_size,
 )
 from ...domain.entities.config import Config
+from ..errors import unknown_annotation_tool_type
 from .font_catalog import resolve_font_definition
 from .plan_tool_registry import PLAN_ANNOTATION_TOOL_SPECS
 
@@ -53,7 +54,7 @@ _ANNOTATION_STYLES: dict[str, AnnotationStyle] = {
 def _normalize_annotation_type(annotation_type: str) -> str:
     text = str(annotation_type or "").strip().lower()
     if text not in PLACEABLE_ANNOTATION_TYPES:
-        raise ValueError(f"Unknown annotation tool type: {annotation_type!r}")
+        raise unknown_annotation_tool_type(annotation_type)
     return text
 
 

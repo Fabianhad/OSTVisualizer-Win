@@ -17,8 +17,28 @@ from ...database.settings_cardinality import (
     fetch_optional_global_settings_row,
     normalize_next_bid_number,
 )
+from ...database.sql_text import bracketed
+from ...errors import unsupported_master_data_usage_kind
 from ...parsers.utils.parser import decode_value, parse_float
 from .constants import LAYER_REFERENCE_TABLES
+
+_PARSE_USED_EMPLOYEE_UIDS_SQL = "SELECT {selected_columns} FROM [Bids]"
+_QUERY_COVER_SHEET_PAGES_SELECT_SQL = (
+    "SELECT [UID], [Name], {parent_uid_col} FROM [BidPageFolders] WHERE "
+    "[BidUID] = ? ORDER BY [Name]"
+)
+_QUERY_COVER_SHEET_PAGES_SELECT_2_SQL = (
+    "\n                    SELECT {page_select}\n                    FROM "
+    "[BidPages]\n                    WHERE [BidUID] = ?\n                    "
+    "ORDER BY {order_clause}\n                    "
+)
+_GET_LAYER_UIDS_IN_USE_SELECT_SQL = (
+    "SELECT DISTINCT [BidLayerUID] FROM {table} WHERE [BidUID] = ? AND "
+    "[BidLayerUID] IS NOT NULL"
+)
+_GET_LAYER_UIDS_IN_USE_SELECT_2_SQL = (
+    "SELECT DISTINCT [BidLayerUID] FROM {table} WHERE [BidLayerUID] IS NOT NULL"
+)
 
 
 def _clean_optional_text(value):
@@ -52,7 +72,9 @@ class SettingsReaderMixin:
             return set()
         selected_columns = ", ".join(f"[{column}]" for column in role_columns)
         with connection.cursor() as cursor:
-            cursor.execute(f"SELECT {selected_columns} FROM [Bids]")
+            cursor.execute(
+                _PARSE_USED_EMPLOYEE_UIDS_SQL.format(selected_columns=selected_columns)
+            )
             return {
                 str(row[index])
                 for row in cursor.fetchall()
@@ -181,8 +203,9 @@ class SettingsReaderMixin:
                         "BidPageFolders", "ParentUID", "NULL"
                     )
                     cursor.execute(
-                        f"SELECT [UID], [Name], {parent_uid_col} "
-                        "FROM [BidPageFolders] WHERE [BidUID] = ? ORDER BY [Name]",
+                        _QUERY_COVER_SHEET_PAGES_SELECT_SQL.format(
+                            parent_uid_col=parent_uid_col
+                        ),
                         bid_uid,
                     )
                     folder_rows = cursor.fetchall()
@@ -233,12 +256,9 @@ class SettingsReaderMixin:
                     "BidPages", ("Sequence",), "[UID]"
                 )
                 cursor.execute(
-                    f"""
-                    SELECT {page_select}
-                    FROM [BidPages]
-                    WHERE [BidUID] = ?
-                    ORDER BY {order_clause}
-                    """,
+                    _QUERY_COVER_SHEET_PAGES_SELECT_2_SQL.format(
+                        page_select=page_select, order_clause=order_clause
+                    ),
                     bid_uid,
                 )
                 page_rows = cursor.fetchall()
@@ -400,7 +420,7 @@ class SettingsReaderMixin:
 
     def get_master_data_uids_in_use(self, file_path: str, kind: str) -> set[str]:
         if kind not in {"employees", "job_statuses", "pay_classes"}:
-            raise ValueError("Unsupported master-data usage kind")
+            raise unsupported_master_data_usage_kind()
         with self._connection(file_path) as connection:
             if kind == "employees":
                 return self._parse_used_employee_uids(connection)
@@ -461,14 +481,16 @@ class SettingsReaderMixin:
                             continue
                         if schema.column_exists(table, "BidUID"):
                             cursor.execute(
-                                f"SELECT DISTINCT [BidLayerUID] FROM [{table}] "
-                                "WHERE [BidUID] = ? AND [BidLayerUID] IS NOT NULL",
+                                _GET_LAYER_UIDS_IN_USE_SELECT_SQL.format(
+                                    table=bracketed(table)
+                                ),
                                 int(bid_uid),
                             )
                         else:
                             cursor.execute(
-                                f"SELECT DISTINCT [BidLayerUID] FROM [{table}] "
-                                "WHERE [BidLayerUID] IS NOT NULL"
+                                _GET_LAYER_UIDS_IN_USE_SELECT_2_SQL.format(
+                                    table=bracketed(table)
+                                )
                             )
                         used_uids.update(
                             str(row.BidLayerUID)

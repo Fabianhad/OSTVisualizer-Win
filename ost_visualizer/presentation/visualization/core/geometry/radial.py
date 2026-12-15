@@ -114,6 +114,7 @@ def calc_radial_mesh_verts(
     z_offset: float = 0,
     rotation: float = 0.0,
     angle_offset: float = 0.0,
+    *,
     include_centers: bool = True,
 ) -> list[list[float]]:
     pts_2d = calc_circ_pts(segments, r_x, r_y, angle_offset, rotation)

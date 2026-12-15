@@ -37,6 +37,12 @@ from tests.helpers.sql.strict_sql_fakes import (
     strict_manager,
 )
 
+_SELECT_DATABASE_METADATA_SQL = (
+    "SELECT m.[DatabaseGuid] FROM [ostv].[DatabaseMetadata] m WHERE "
+    "{expected_database_metadata_predicate} AND "
+    "m.[DatabaseGuid]=CONVERT(uniqueidentifier, ?)"
+)
+
 
 class ClientProvisioningRuntimeProvisioningTests(unittest.TestCase):
     def test_runtime_authentication_error_does_not_expose_driver_credentials(self):
@@ -407,9 +413,9 @@ class ClientProvisioningIdentityStatementTests(unittest.TestCase):
         sql, parameters = connections.leases[0].statements[1]
         self.assertEqual(
             sql,
-            "SELECT m.[DatabaseGuid] FROM [ostv].[DatabaseMetadata] m WHERE "
-            + EXPECTED_DATABASE_METADATA_PREDICATE
-            + " AND m.[DatabaseGuid]=CONVERT(uniqueidentifier, ?)",
+            _SELECT_DATABASE_METADATA_SQL.format(
+                expected_database_metadata_predicate=EXPECTED_DATABASE_METADATA_PREDICATE
+            ),
         )
         self.assertEqual(parameters, (_creation_handoff_support__GUID,))
 

@@ -219,12 +219,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
         self._pending_select_uid = None
         v_scroll = self._table.verticalScrollBar()
         v_pos = v_scroll.value() if v_scroll else 0
-        top_item = self._table.itemAt(1, 1)
-        top_row = self._table.indexOfTopLevelItem(top_item)
-        top_key = None
-        if 0 <= top_row < len(self._layers):
-            top_layer = self._layers[top_row]
-            top_key = (top_layer.bid_uid, top_layer.uid)
+        top_key = self._top_visible_layer_key()
         self._layers = layers
         self._checkboxes.clear()
         self._block_item_changed = True
@@ -237,26 +232,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
         restore_row = -1
         restore_top_item = None
         for row, layer in enumerate(layers):
-            item = QtWidgets.QTreeWidgetItem(["", layer.name])
-            flags = (
-                QtCore.Qt.ItemFlag.ItemIsEnabled | QtCore.Qt.ItemFlag.ItemIsSelectable
-            )
-            if not layer.is_template and not layer.is_locked:
-                flags |= QtCore.Qt.ItemFlag.ItemIsEditable
-            item.setFlags(flags)
-            set_tree_item_row_height(item, self._table.columnCount())
-            self._table.addTopLevelItem(item)
-            checkbox = _LayerVisibilityCheckBox()
-            checkbox.setChecked(layer.show)
-            checkbox.setEnabled(self._interactive)
-            checkbox.clicked.connect(self._make_toggle_handler(row))
-            container = QtWidgets.QWidget(self._table)
-            container_layout = QtWidgets.QHBoxLayout(container)
-            container_layout.setContentsMargins(*NO_MARGINS)
-            container_layout.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-            container_layout.addWidget(checkbox)
-            self._table.setItemWidget(item, 0, container)
-            self._checkboxes.append(checkbox)
+            item = self._add_layer_row(row, layer)
             if layer.uid == prev_selected:
                 restore_row = row
             if (layer.bid_uid, layer.uid) == top_key:
@@ -264,17 +240,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
         self._table.blockSignals(False)
         self._table.setUpdatesEnabled(True)
         self._block_item_changed = False
-        if restore_row >= 0:
-            self._selected_uid = self._layers[restore_row].uid
-            auto_scroll = self._table.hasAutoScroll()
-            if not reveal_selection:
-                self._table.setAutoScroll(False)
-            try:
-                self._restore_row_selection(restore_row)
-            finally:
-                self._table.setAutoScroll(auto_scroll)
-        else:
-            self._selected_uid = None
+        self._restore_loaded_layer_selection(restore_row, reveal_selection)
         self._table.doItemsLayout()
         if restore_top_item is not None and not reveal_selection:
             self._table.scrollToItem(
@@ -284,6 +250,50 @@ class BidLayersSidebar(QtWidgets.QWidget):
             v_scroll.setValue(v_pos)
         self._sync_top_buttons()
         self._refresh_selection_buttons()
+
+    def _top_visible_layer_key(self) -> tuple[str, str] | None:
+        top_item = self._table.itemAt(1, 1)
+        top_row = self._table.indexOfTopLevelItem(top_item)
+        if 0 <= top_row < len(self._layers):
+            top_layer = self._layers[top_row]
+            return (top_layer.bid_uid, top_layer.uid)
+        return None
+
+    def _add_layer_row(self, row: int, layer: BidLayer) -> QtWidgets.QTreeWidgetItem:
+        item = QtWidgets.QTreeWidgetItem(["", layer.name])
+        flags = QtCore.Qt.ItemFlag.ItemIsEnabled | QtCore.Qt.ItemFlag.ItemIsSelectable
+        if not layer.is_template and not layer.is_locked:
+            flags |= QtCore.Qt.ItemFlag.ItemIsEditable
+        item.setFlags(flags)
+        set_tree_item_row_height(item, self._table.columnCount())
+        self._table.addTopLevelItem(item)
+        checkbox = _LayerVisibilityCheckBox()
+        checkbox.setChecked(layer.show)
+        checkbox.setEnabled(self._interactive)
+        checkbox.clicked.connect(self._make_toggle_handler(row))
+        container = QtWidgets.QWidget(self._table)
+        container_layout = QtWidgets.QHBoxLayout(container)
+        container_layout.setContentsMargins(*NO_MARGINS)
+        container_layout.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        container_layout.addWidget(checkbox)
+        self._table.setItemWidget(item, 0, container)
+        self._checkboxes.append(checkbox)
+        return item
+
+    def _restore_loaded_layer_selection(
+        self, restore_row: int, reveal_selection: bool
+    ) -> None:
+        if restore_row < 0:
+            self._selected_uid = None
+            return
+        self._selected_uid = self._layers[restore_row].uid
+        auto_scroll = self._table.hasAutoScroll()
+        if not reveal_selection:
+            self._table.setAutoScroll(False)
+        try:
+            self._restore_row_selection(restore_row)
+        finally:
+            self._table.setAutoScroll(auto_scroll)
 
     def _restore_row_selection(self, row: int) -> None:
         item = self._table.topLevelItem(row)

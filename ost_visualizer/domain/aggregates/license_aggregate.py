@@ -9,6 +9,10 @@ from ...shared.texts import (
     LICENSE_AGGREGATE_MESSAGE_THE_MACHINE_HWID_DOES_NOT_MATCH,
 )
 from ..entities.license import License, LicenseValidationResult
+from ..errors import (
+    license_update_does_not_contain,
+    saved_license_cache_failed_validation,
+)
 from ..repositories.i_license_repository import ILicenseRepository
 from ..repositories.i_license_signature_verifier import ILicenseSignatureVerifier
 from ..services.hardware_identity import (
@@ -20,9 +24,7 @@ from ..services.hardware_identity import (
 
 def _require_valid_saved_license(validation_result: LicenseValidationResult) -> None:
     if validation_result != LicenseValidationResult.VALID:
-        raise ValueError(
-            f"Saved license cache failed validation: {validation_result.name.lower()}"
-        )
+        raise saved_license_cache_failed_validation(validation_result.name.lower())
 
 
 class LicenseAggregate:
@@ -83,7 +85,7 @@ class LicenseAggregate:
         signed_expiry_date: str,
     ) -> None:
         if hwid_version != HWID_VERSION or not is_canonical_hwid(hwid):
-            raise ValueError("License update does not contain a canonical HWID")
+            raise license_update_does_not_contain()
         previous_license = self._license
         self._license = License(
             license_key=license_key,

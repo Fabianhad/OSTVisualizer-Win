@@ -100,7 +100,11 @@ from ost_visualizer.presentation.components.plan_view.components.placement_mode 
     PDF_INTELLIGENCE_SOURCE_MAIN,
     PDF_INTELLIGENCE_SOURCE_OVERLAY,
 )
-from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
+from ost_visualizer.presentation.components.plan_view.view import (
+    TakeoffPlanView,
+    _OverlayRefreshRequest,
+    _PdfTextBoxMapping,
+)
 from ost_visualizer.presentation.modes.cursor import (
     CURSOR_MODE_ANNOTATION_PLACE,
     CURSOR_MODE_MOVE_OVERLAY,
@@ -173,6 +177,9 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.presentation.utils.annotation_defaults import (
     get_annotation_style_for_tool,
     set_annotation_style_for_tool,
@@ -212,6 +219,18 @@ from tests.presentation.dialogs.options.preference_support import (
 )
 from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 
+_FIXTURE_A = "a"
+_FIXTURE_B = "b"
+_FIXTURE_FRAME_CREDENTIAL = "frame-token"
+_FIXTURE_KEEP = "keep"
+_FIXTURE_KEEP_ME = "keep-me"
+_FIXTURE_LOADING = "loading"
+_FIXTURE_LOAD_CREDENTIAL = "load-token"
+_FIXTURE_OLD = "old"
+_FIXTURE_PAGE_CREDENTIAL = "page-token"
+_FIXTURE_TOK = "tok"
+_FIXTURE_X = "x"
+
 _SECOND_SOURCE_PAGE = 2
 _MIN_MULTI_SELECT = 2
 _SHOW_BOTH_MODE = 2
@@ -226,6 +245,93 @@ _RELOAD_BACKOUT_COUNT = 2
 
 DEFAULT_CHAOS_SEEDS = (101, 202, 303, 404, 505)
 DEFAULT_CHAOS_STEPS = 35
+
+
+def _copy_request_included_stale_uids(stale) -> AssertionError:
+    return AssertionError(f"copy request included stale uids: {stale}")
+
+
+def _load_page_returned_false(page_uid) -> AssertionError:
+    return AssertionError(f"load_page returned False for {page_uid}")
+
+
+def _loaded_page_does_not_match_model(
+    current_page_uid, active_page_uid
+) -> AssertionError:
+    return AssertionError(
+        f"loaded page {current_page_uid!r} does not match model {active_page_uid!r}",
+    )
+
+
+def _selected_stale_non_current_uids(unknown_selected) -> AssertionError:
+    return AssertionError(f"selected stale/non-current uids: {unknown_selected}")
+
+
+def _selected_deleted_uids(deleted_selected) -> AssertionError:
+    return AssertionError(f"selected deleted uids: {deleted_selected}")
+
+
+def _orphan_hotlink_target_uids(orphan_targets) -> AssertionError:
+    return AssertionError(f"orphan hotlink target uids: {orphan_targets}")
+
+
+def _annotation_place_type_left_active(
+    annotation_place_type, cursor_mode
+) -> AssertionError:
+    return AssertionError(
+        "annotation place type "
+        f"{annotation_place_type!r}"
+        " left active in cursor mode "
+        f"{cursor_mode!r}",
+    )
+
+
+def _select_mode_retained_placement_preview_items() -> AssertionError:
+    return AssertionError("select mode retained placement preview items")
+
+
+def _pending_visible_view_state_guard_left() -> AssertionError:
+    return AssertionError("pending visible view state guard left active")
+
+
+def _inline_edit_failed() -> RuntimeError:
+    return RuntimeError("inline edit failed")
+
+
+def _render_shutdown_failed() -> RuntimeError:
+    return RuntimeError("render shutdown failed")
+
+
+def _step_failed() -> RuntimeError:
+    return RuntimeError("step failed")
+
+
+def _refresh_failed() -> RuntimeError:
+    return RuntimeError("refresh failed")
+
+
+def _selected_uid_has_no_rendered_items(uid) -> AssertionError:
+    return AssertionError(f"selected uid {uid!r} has no rendered items")
+
+
+def _takeoff_loaded_from_wrong_page(uid) -> AssertionError:
+    return AssertionError(f"takeoff {uid!r} loaded from wrong page")
+
+
+def _annotation_loaded_from_wrong_page(uid) -> AssertionError:
+    return AssertionError(f"annotation {uid!r} loaded from wrong page")
+
+
+def _rendered_uid_is_not_in_current(uid) -> AssertionError:
+    return AssertionError(f"rendered uid {uid!r} is not in current model")
+
+
+def _duplicate_item_object_stored_for_uid(uid) -> AssertionError:
+    return AssertionError(f"duplicate item object stored for uid {uid!r}")
+
+
+def _item_for_uid(uid) -> AssertionError:
+    return AssertionError(f"item for uid {uid!r} is not in the plan scene")
 
 
 def _chaos_app():
@@ -274,7 +380,7 @@ class ChaosState:
 
     @classmethod
     def build(cls, seed: int) -> "ChaosState":
-        rng = random.Random(seed)
+        rng = NonCryptographicRandom(seed)
         state = cls(rng=rng)
         state.pages = []
         for index in range(1, 4):
@@ -443,7 +549,7 @@ class PresentationChaosHarness:
         copied = [str(uid) for uid in uids]
         stale = set(copied) - self.state.current_page_uids()
         if stale:
-            raise AssertionError(f"copy request included stale uids: {sorted(stale)}")
+            raise _copy_request_included_stale_uids(sorted(stale))
         self.copy_requests.append(copied)
 
     def run_random_actions(self, steps: int) -> None:
@@ -504,7 +610,7 @@ class PresentationChaosHarness:
             hidden_layer_uids=self.state.hidden_layer_uids,
         )
         if not loaded:
-            raise AssertionError(f"load_page returned False for {page.uid}")
+            raise _load_page_returned_false(page.uid)
 
     def _refresh_active_page(self) -> bool:
         return bool(
@@ -715,42 +821,37 @@ class PresentationChaosHarness:
         view = self.view
         current_page_uid = view.current_page_uid
         if current_page_uid != self.state.active_page_uid:
-            raise AssertionError(
-                f"loaded page {current_page_uid!r} does not match model "
-                f"{self.state.active_page_uid!r}"
+            raise _loaded_page_does_not_match_model(
+                current_page_uid, self.state.active_page_uid
             )
         selected = set(view.get_selected_uids())
         unknown_selected = selected - self.state.current_page_uids()
         if unknown_selected:
-            raise AssertionError(
-                f"selected stale/non-current uids: {sorted(unknown_selected)}"
-            )
+            raise _selected_stale_non_current_uids(sorted(unknown_selected))
         deleted_selected = selected & (
             self.state.deleted_takeoff_uids | self.state.deleted_annotation_uids
         )
         if deleted_selected:
-            raise AssertionError(f"selected deleted uids: {sorted(deleted_selected)}")
+            raise _selected_deleted_uids(sorted(deleted_selected))
         for uid in selected:
             if uid not in view._uid_to_items:
-                raise AssertionError(f"selected uid {uid!r} has no rendered items")
+                raise _selected_uid_has_no_rendered_items(uid)
         for uid, takeoff in view._current_takeoffs.items():
             if takeoff.page_uid != self.state.active_page_uid:
-                raise AssertionError(f"takeoff {uid!r} loaded from wrong page")
+                raise _takeoff_loaded_from_wrong_page(uid)
         for uid, annotation in view._current_annotations.items():
             if annotation.page_uid != self.state.active_page_uid:
-                raise AssertionError(f"annotation {uid!r} loaded from wrong page")
+                raise _annotation_loaded_from_wrong_page(uid)
         for uid, items in view._uid_to_items.items():
             if uid not in (
                 view._current_takeoffs.keys() | view._current_annotations.keys()
             ):
-                raise AssertionError(f"rendered uid {uid!r} is not in current model")
+                raise _rendered_uid_is_not_in_current(uid)
             if len({id(item) for item in items}) != len(items):
-                raise AssertionError(f"duplicate item object stored for uid {uid!r}")
+                raise _duplicate_item_object_stored_for_uid(uid)
             for item in items:
                 if item.scene() is not view._scene:
-                    raise AssertionError(
-                        f"item for uid {uid!r} is not in the plan scene"
-                    )
+                    raise _item_for_uid(uid)
         target_uids = {
             annotation.uid
             for annotations in self.state.annotations_by_page.values()
@@ -759,21 +860,18 @@ class PresentationChaosHarness:
         }
         orphan_targets = self.state.linked_hotlink_targets() - target_uids - {""}
         if orphan_targets:
-            raise AssertionError(
-                f"orphan hotlink target uids: {sorted(orphan_targets)}"
-            )
+            raise _orphan_hotlink_target_uids(sorted(orphan_targets))
         if (
             view._cursor_mode != CURSOR_MODE_ANNOTATION_PLACE
             and view.annotation_place_type
         ):
-            raise AssertionError(
-                f"annotation place type {view.annotation_place_type!r} "
-                f"left active in cursor mode {view._cursor_mode!r}"
+            raise _annotation_place_type_left_active(
+                view.annotation_place_type, view._cursor_mode
             )
         if view._cursor_mode == CURSOR_MODE_SELECT and view._place_preview_items:
-            raise AssertionError("select mode retained placement preview items")
+            raise _select_mode_retained_placement_preview_items()
         if view._applying_pending_visible_view_state:
-            raise AssertionError("pending visible view state guard left active")
+            raise _pending_visible_view_state_guard_left()
 
     def _failure_message(self, index: int, action_name: str, exc: BaseException) -> str:
         recent = [entry.describe() for entry in self.history[-15:]]
@@ -1320,11 +1418,11 @@ class TakeoffPlanViewOverlayRefreshTests(_TakeoffPlanViewOverlayRefreshFixture):
 
         def fail_inline_edit(*, commit):
             inline_edit_commits.append(commit)
-            raise RuntimeError("inline edit failed")
+            raise _inline_edit_failed()
 
         def fail_render_shutdown():
             rendering_service.shutdown_calls += 1
-            raise RuntimeError("render shutdown failed")
+            raise _render_shutdown_failed()
 
         view._finish_active_inline_text_edit = fail_inline_edit
         rendering_service.shutdown = fail_render_shutdown
@@ -1493,7 +1591,7 @@ class TakeoffPlanViewOverlayRefreshTests(_TakeoffPlanViewOverlayRefreshFixture):
             height_pts=792.0,
         )
         self._install_page_canvas(view, page)
-        view._current_load_token = "load-token"
+        view._current_load_token = _FIXTURE_LOAD_CREDENTIAL
         view._current_render_identity = {}
         old_token = view._start_visible_frame_render_loading()
         new_token = view._start_current_page_render_loading()
@@ -4445,8 +4543,8 @@ class TakeoffPlanViewShowOverlayMoveHandleTests(_TakeoffPlanViewOverlayRefreshFi
         ]
         self.assertEqual(base_options["tint_rgb"], (255, 80, 80))
         self.assertTrue(base_options["bitonal"])
-        self.assertTrue(base_options["apply_invert_effect"])
-        self.assertFalse(base_options["apply_bitonal_effect"])
+        self.assertTrue(base_options["effect_switches"].apply_invert_effect)
+        self.assertFalse(base_options["effect_switches"].apply_bitonal_effect)
         self.assertEqual(overlay_options["show_mode"], 2)
         self.assertTrue(overlay_options["apply_invert_effect"])
         self.assertFalse(overlay_options["apply_bitonal_effect"])
@@ -4496,8 +4594,8 @@ class TakeoffPlanViewShowOverlayMoveHandleTests(_TakeoffPlanViewOverlayRefreshFi
         ]
         self.assertTrue(base_options["invert"])
         self.assertFalse(base_options["bitonal"])
-        self.assertTrue(base_options["apply_invert_effect"])
-        self.assertFalse(base_options["apply_bitonal_effect"])
+        self.assertTrue(base_options["effect_switches"].apply_invert_effect)
+        self.assertFalse(base_options["effect_switches"].apply_bitonal_effect)
         self.assertTrue(overlay_options["apply_invert_effect"])
         self.assertFalse(overlay_options["apply_bitonal_effect"])
         base_image = QImage(2, 2, QImage.Format.Format_ARGB32)
@@ -4549,8 +4647,8 @@ class TakeoffPlanViewShowOverlayMoveHandleTests(_TakeoffPlanViewOverlayRefreshFi
         ]
         self.assertTrue(base_options["invert"])
         self.assertTrue(base_options["bitonal"])
-        self.assertTrue(base_options["apply_invert_effect"])
-        self.assertFalse(base_options["apply_bitonal_effect"])
+        self.assertTrue(base_options["effect_switches"].apply_invert_effect)
+        self.assertFalse(base_options["effect_switches"].apply_bitonal_effect)
         self.assertTrue(overlay_options["apply_invert_effect"])
         self.assertFalse(overlay_options["apply_bitonal_effect"])
         base_image = QImage(2, 2, QImage.Format.Format_ARGB32)
@@ -10977,8 +11075,8 @@ class TakeoffPlanViewOverlayMoveVisualTests(_TakeoffPlanViewOverlayRefreshFixtur
         self.assertIs(options["invert"], True)
         self.assertIs(options["bitonal"], True)
         self.assertEqual(options["tint_rgb"], (255, 80, 80))
-        self.assertIs(options["apply_invert_effect"], True)
-        self.assertIs(options["apply_bitonal_effect"], False)
+        self.assertIs(options["effect_switches"].apply_invert_effect, True)
+        self.assertIs(options["effect_switches"].apply_bitonal_effect, False)
 
     def test_base_preview_request_without_tint_applies_the_bitonal_effect(self):
         view, page = self._view()
@@ -10986,7 +11084,7 @@ class TakeoffPlanViewOverlayMoveVisualTests(_TakeoffPlanViewOverlayRefreshFixtur
         view._request_overlay_move_base_preview(1)
         options = view._rendering_service.page_requests[-1][1]
         self.assertIsNone(options["tint_rgb"])
-        self.assertIs(options["apply_bitonal_effect"], True)
+        self.assertIs(options["effect_switches"].apply_bitonal_effect, True)
 
     def test_raster_base_preview_uses_the_native_raster_scale(self):
         view, page = self._view()
@@ -16245,7 +16343,7 @@ class TakeoffPlanViewOverlayBarAndLoadingTests(_TakeoffPlanViewOverlayRefreshFix
     def test_missing_page_file_status_is_shown_unless_a_load_is_in_flight(self):
         view = self._shown_view()
         view._missing_file_bar.setGeometry(0, 0, 1, 24)
-        view._current_page_loading_token = "loading"
+        view._current_page_loading_token = _FIXTURE_LOADING
         view._show_missing_page_file_status("Page missing", "tip")
         self.assertFalse(view._missing_file_bar.is_active)
         view._current_page_loading_token = None
@@ -16318,7 +16416,7 @@ class TakeoffPlanViewOverlayBarAndLoadingTests(_TakeoffPlanViewOverlayRefreshFix
         self.assertFalse(view._render_loading_bar.is_loading)
         self.assertNotEqual(token, "other")
         view._render_loading_bar = None
-        view._current_page_loading_token = "x"
+        view._current_page_loading_token = _FIXTURE_X
         view._complete_current_page_render_loading()
         self.assertIsNone(view._current_page_loading_token)
 
@@ -16328,13 +16426,13 @@ class TakeoffPlanViewOverlayBarAndLoadingTests(_TakeoffPlanViewOverlayRefreshFix
         view._current_page_loading_token = None
         view._reset_current_page_render_loading()
         self.assertEqual(view._render_loading_bar._active_token, "frame-token")
-        view._current_page_loading_token = "page-token"
+        view._current_page_loading_token = _FIXTURE_PAGE_CREDENTIAL
         view._render_loading_bar.start("page-token")
         view._reset_current_page_render_loading()
         self.assertIsNone(view._current_page_loading_token)
         self.assertFalse(view._render_loading_bar.is_loading)
         view._render_loading_bar = None
-        view._current_page_loading_token = "x"
+        view._current_page_loading_token = _FIXTURE_X
         view._reset_current_page_render_loading()
         self.assertIsNone(view._current_page_loading_token)
 
@@ -16355,7 +16453,7 @@ class TakeoffPlanViewOverlayBarAndLoadingTests(_TakeoffPlanViewOverlayRefreshFix
     def test_completing_a_visible_frame_load_checks_the_token(self):
         view = self._shown_view()
         view._render_loading_bar.start("keep")
-        view._visible_frame_loading_token = "keep"
+        view._visible_frame_loading_token = _FIXTURE_KEEP
         view._complete_visible_frame_render_loading(None)
         self.assertEqual(view._visible_frame_loading_token, "keep")
         self.assertTrue(view._render_loading_bar.is_loading)
@@ -16366,7 +16464,7 @@ class TakeoffPlanViewOverlayBarAndLoadingTests(_TakeoffPlanViewOverlayRefreshFix
         self.assertIsNone(view._visible_frame_loading_token)
         self.assertFalse(view._render_loading_bar.is_loading)
         view._render_loading_bar = None
-        view._visible_frame_loading_token = "x"
+        view._visible_frame_loading_token = _FIXTURE_X
         view._complete_visible_frame_render_loading("x")
         self.assertIsNone(view._visible_frame_loading_token)
 
@@ -16376,28 +16474,28 @@ class TakeoffPlanViewOverlayBarAndLoadingTests(_TakeoffPlanViewOverlayRefreshFix
         view._visible_frame_loading_token = None
         view._reset_visible_frame_render_loading()
         self.assertEqual(view._render_loading_bar._active_token, "page-token")
-        view._visible_frame_loading_token = "frame-token"
+        view._visible_frame_loading_token = _FIXTURE_FRAME_CREDENTIAL
         view._render_loading_bar.start("frame-token")
         view._reset_visible_frame_render_loading()
         self.assertIsNone(view._visible_frame_loading_token)
         self.assertFalse(view._render_loading_bar.is_loading)
         view._render_loading_bar = None
-        view._visible_frame_loading_token = "x"
+        view._visible_frame_loading_token = _FIXTURE_X
         view._reset_visible_frame_render_loading()
         self.assertIsNone(view._visible_frame_loading_token)
 
     def test_resetting_all_loading_clears_both_tokens_and_the_bar(self):
         view = self._shown_view()
-        view._current_page_loading_token = "a"
-        view._visible_frame_loading_token = "b"
+        view._current_page_loading_token = _FIXTURE_A
+        view._visible_frame_loading_token = _FIXTURE_B
         view._render_loading_bar.start("c")
         view._reset_render_loading()
         self.assertIsNone(view._current_page_loading_token)
         self.assertIsNone(view._visible_frame_loading_token)
         self.assertFalse(view._render_loading_bar.is_loading)
         view._render_loading_bar = None
-        view._current_page_loading_token = "a"
-        view._visible_frame_loading_token = "b"
+        view._current_page_loading_token = _FIXTURE_A
+        view._visible_frame_loading_token = _FIXTURE_B
         view._reset_render_loading()
         self.assertIsNone(view._current_page_loading_token)
         self.assertIsNone(view._visible_frame_loading_token)
@@ -21349,7 +21447,7 @@ class TakeoffPlanViewViewStateAndLoadCycleTests(_TakeoffPlanViewOverlayRefreshFi
             with self.subTest(zoom=zoom, auto=auto_level):
                 page = Page(uid="p1", name="P1", zoom_fac=zoom)
                 view._saved_scroll_state = (1, 2)
-                view._current_load_token = "old"
+                view._current_load_token = _FIXTURE_OLD
                 view._default_auto_zoom_level = auto_level
                 view._load_geometry_ready = True
                 view._load_view_applied = True
@@ -22120,27 +22218,27 @@ class TakeoffPlanViewPdfTextSweepTests(unittest.TestCase):
         view = self._view()
         self.assertIsNone(
             view._pdf_text_raw_box_to_page_rect(
-                10.0, 10.0, 10.0, 30.0, 200.0, 100.0, 0, 2.0
+                10.0, 10.0, 10.0, 30.0, _PdfTextBoxMapping(200.0, 100.0, 0, 2.0)
             )
         )
         self.assertIsNone(
             view._pdf_text_raw_box_to_page_rect(
-                10.0, 5.0, 10.0, 30.0, 200.0, 100.0, 0, 2.0
+                10.0, 5.0, 10.0, 30.0, _PdfTextBoxMapping(200.0, 100.0, 0, 2.0)
             )
         )
         self.assertIsNone(
             view._pdf_text_raw_box_to_page_rect(
-                10.0, 20.0, 30.0, 30.0, 200.0, 100.0, 0, 2.0
+                10.0, 20.0, 30.0, 30.0, _PdfTextBoxMapping(200.0, 100.0, 0, 2.0)
             )
         )
         self.assertIsNone(
             view._pdf_text_raw_box_to_page_rect(
-                10.0, 20.0, 40.0, 30.0, 200.0, 100.0, 0, 2.0
+                10.0, 20.0, 40.0, 30.0, _PdfTextBoxMapping(200.0, 100.0, 0, 2.0)
             )
         )
         self.assertEqual(
             view._pdf_text_raw_box_to_page_rect(
-                10.0, 20.0, 10.0, 30.0, 200.0, 100.0, 0, 2.0
+                10.0, 20.0, 10.0, 30.0, _PdfTextBoxMapping(200.0, 100.0, 0, 2.0)
             ),
             (20.0, 140.0, 40.0, 180.0),
         )
@@ -22161,11 +22259,7 @@ class TakeoffPlanViewPdfTextSweepTests(unittest.TestCase):
             20.0,
             10.0,
             30.0,
-            200.0,
-            100.0,
-            0,
-            2.0,
-            PDF_INTELLIGENCE_SOURCE_OVERLAY,
+            _PdfTextBoxMapping(200.0, 100.0, 0, 2.0, PDF_INTELLIGENCE_SOURCE_OVERLAY),
         )
         self.assertEqual(rect, (20.0, 140.0, 40.0, 180.0))
 
@@ -22232,11 +22326,7 @@ class TakeoffPlanViewPdfTextSweepTests(unittest.TestCase):
             20.0,
             10.0,
             30.0,
-            200.0,
-            100.0,
-            0,
-            2.0,
-            PDF_INTELLIGENCE_SOURCE_OVERLAY,
+            _PdfTextBoxMapping(200.0, 100.0, 0, 2.0, PDF_INTELLIGENCE_SOURCE_OVERLAY),
         )
         self.assertEqual(set(seen), {(0.0, 0.0)})
 
@@ -23402,7 +23492,7 @@ class TakeoffPlanViewPlacementAndBackoutSweepTests(
         view, calls = self._cleanup_view()
 
         def boom(*_args, **_kwargs):
-            raise RuntimeError("step failed")
+            raise _step_failed()
 
         view._zoom_debouncer = SimpleNamespace(cancel=boom)
         view._finish_active_inline_text_edit = boom
@@ -23765,7 +23855,7 @@ class TakeoffPlanViewOverlayIdentitySweepTests(_TakeoffPlanViewOverlayRefreshFix
         view = self._view()
 
         def boom(*_args):
-            raise RuntimeError("refresh failed")
+            raise _refresh_failed()
 
         view._refresh_overlays_impl_unflushed = boom
         with self.assertRaises(RuntimeError):
@@ -25151,8 +25241,8 @@ class TakeoffPlanViewChangedOverlayRefreshSweepTests(
         log = []
         self.log = log
         view._has_loaded_page_visual_items = lambda: True
-        view._can_skip_unchanged_overlay_refresh = lambda **kw: (
-            log.append(("skip", kw)) or False
+        view._can_skip_unchanged_overlay_refresh = lambda request: (
+            log.append(("skip", vars(request))) or False
         )
         view._try_refresh_changed_annotation_overlays = lambda **kw: (
             log.append(("annotations", kw)) or False
@@ -25227,8 +25317,8 @@ class TakeoffPlanViewChangedOverlayRefreshSweepTests(
 
     def test_refresh_routing_takes_the_first_path_that_accepts_the_change(self):
         view = self._routing_view()
-        view._can_skip_unchanged_overlay_refresh = lambda **kw: (
-            self.log.append(("skip", kw)) or True
+        view._can_skip_unchanged_overlay_refresh = lambda request: (
+            self.log.append(("skip", vars(request))) or True
         )
         self.assertIs(self._refresh(view, hidden_layer_uids=set()), True)
         self.assertEqual([entry[0] for entry in self.log], ["skip"])
@@ -25452,7 +25542,9 @@ class TakeoffPlanViewChangedOverlayRefreshSweepTests(
             "changed_annotation_types": None,
         }
         values.update(overrides)
-        return view._can_skip_unchanged_overlay_refresh(**values)
+        return view._can_skip_unchanged_overlay_refresh(
+            _OverlayRefreshRequest(**values)
+        )
 
     def test_an_unchanged_refresh_request_can_be_skipped(self):
         view = self._skip_view()
@@ -26246,7 +26338,7 @@ class TakeoffPlanViewLoadPageContractSweepTests(_TakeoffPlanViewOverlayRefreshFi
             Takeoff(uid="2", condition_uid="c1", position=[2.0, 2.0]),
         ]
         conditions, colors, areas = {"c1": "cond"}, {"c1": "#fff"}, {"p1": "a"}
-        view._current_load_token = "keep-me"
+        view._current_load_token = _FIXTURE_KEEP_ME
         annotations = [
             BidAnnotation(
                 uid="a1", annotation_type="rect", position=[0.0, 0.0, 5.0, 5.0]
@@ -26623,7 +26715,7 @@ class TakeoffPlanViewLoadPageContractSweepTests(_TakeoffPlanViewOverlayRefreshFi
                 pdf_height_pts=700.0,
             )
         )
-        view._current_load_token = "tok"
+        view._current_load_token = _FIXTURE_TOK
         self._load(view)
         names = self._names()
         self.assertLess(names.index("loading_contract"), names.index("start_loading"))

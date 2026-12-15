@@ -28,6 +28,10 @@ from ost_visualizer.domain.entities.annotation import (
 )
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.presentation.components.plan_view.components.geometry_utils import (
+    cursor_for_direction,
+    resize_cursor_for_edge,
+)
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     ClippedTextGraphicsItem,
 )
@@ -370,7 +374,20 @@ class CtrlDragTests(unittest.TestCase):
         view._annotation_only_selection = False
         view._hidden_layer_uids = set()
         view._current_page = None
-        view._current_conditions = {
+        view._current_conditions = self._area_control_point_conditions()
+        view._current_takeoffs = self._area_control_point_takeoffs(include_hole)
+        view._uid_to_items = self._add_area_control_point_items(
+            view._scene, include_hole
+        )
+        self._install_area_control_point_mapping(view)
+        self._install_area_control_point_edit_state(view)
+        self._install_area_control_point_flush(view)
+        self._install_area_control_point_context_menu(view)
+        return view
+
+    @staticmethod
+    def _area_control_point_conditions():
+        return {
             "area": Condition(
                 uid="area",
                 condition_type=Condition.TYPE_AREA,
@@ -382,7 +399,10 @@ class CtrlDragTests(unittest.TestCase):
                 layer_visible=True,
             ),
         }
-        view._current_takeoffs = {
+
+    @staticmethod
+    def _area_control_point_takeoffs(include_hole):
+        takeoffs = {
             "area1": Takeoff(
                 uid="area1",
                 condition_uid="area",
@@ -397,45 +417,58 @@ class CtrlDragTests(unittest.TestCase):
             ),
         }
         if include_hole:
-            view._current_takeoffs["hole1"] = Takeoff(
+            takeoffs["hole1"] = Takeoff(
                 uid="hole1",
                 condition_uid="area",
                 page_uid="page-1",
                 parent_uid="area1",
                 position=list(_interaction_support_AREA_CP_HOLE_ORIGINAL_POSITION),
             )
-        area_path = QPainterPath()
-        area_path.moveTo(0.0, 0.0)
-        area_path.lineTo(100.0, 0.0)
-        area_path.lineTo(100.0, 100.0)
-        area_path.lineTo(0.0, 100.0)
-        area_path.closeSubpath()
-        area_item = QGraphicsPathItem(area_path)
-        area_item.setData(0, "area1")
-        area_item.setZValue(0.5)
+        return takeoffs
+
+    @staticmethod
+    def _area_control_point_path_item(uid, points, z_value, *, closed):
+        path = QPainterPath()
+        path.moveTo(*points[0])
+        for point in points[1:]:
+            path.lineTo(*point)
+        if closed:
+            path.closeSubpath()
+        item = QGraphicsPathItem(path)
+        item.setData(0, uid)
+        item.setZValue(z_value)
+        return item
+
+    def _add_area_control_point_items(self, scene, include_hole):
+        area_item = self._area_control_point_path_item(
+            "area1",
+            [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)],
+            0.5,
+            closed=True,
+        )
         items_by_uid = {"area1": [area_item]}
         if include_hole:
-            hole_path = QPainterPath()
-            hole_path.moveTo(20.0, 20.0)
-            hole_path.lineTo(40.0, 20.0)
-            hole_path.lineTo(40.0, 40.0)
-            hole_path.lineTo(20.0, 40.0)
-            hole_path.closeSubpath()
-            hole_item = QGraphicsPathItem(hole_path)
-            hole_item.setData(0, "hole1")
-            hole_item.setZValue(0.6)
-            view._scene.addItem(hole_item)
+            hole_item = self._area_control_point_path_item(
+                "hole1",
+                [(20.0, 20.0), (40.0, 20.0), (40.0, 40.0), (20.0, 40.0)],
+                0.6,
+                closed=True,
+            )
+            scene.addItem(hole_item)
             items_by_uid["hole1"] = [hole_item]
-        linear_path = QPainterPath()
-        linear_path.moveTo(200.0, 0.0)
-        linear_path.lineTo(300.0, 0.0)
-        linear_item = QGraphicsPathItem(linear_path)
-        linear_item.setData(0, "linear1")
-        linear_item.setZValue(0.5)
-        view._scene.addItem(area_item)
-        view._scene.addItem(linear_item)
+        linear_item = self._area_control_point_path_item(
+            "linear1",
+            [(200.0, 0.0), (300.0, 0.0)],
+            0.5,
+            closed=False,
+        )
+        scene.addItem(area_item)
+        scene.addItem(linear_item)
         items_by_uid["linear1"] = [linear_item]
-        view._uid_to_items = items_by_uid
+        return items_by_uid
+
+    @staticmethod
+    def _install_area_control_point_mapping(view):
         view._current_annotations = {}
         view._hotlink_items = []
         view._current_page_transform = lambda: None
@@ -458,6 +491,9 @@ class CtrlDragTests(unittest.TestCase):
         view.mapFromScene = lambda point: QtCore.QPoint(int(point.x()), int(point.y()))
         del view.find_takeoff_at
         del view.find_takeoffs_at
+
+    @staticmethod
+    def _install_area_control_point_edit_state(view):
         view._position_before_edit = {}
         view._dirty_positions = {}
         view._dirty_ann_positions = {}
@@ -481,6 +517,8 @@ class CtrlDragTests(unittest.TestCase):
         view.update_selection_visuals = update_selection_visuals
         view._invalidate_snap_index = invalidate_snap_index
 
+    @staticmethod
+    def _install_area_control_point_flush(view):
         def flush_dirty_positions():
             if view._refreshing_overlays:
                 return
@@ -504,6 +542,9 @@ class CtrlDragTests(unittest.TestCase):
             view.positions_flushed.emit(takeoff_changes, ann_changes)
 
         view._flush_dirty_positions = flush_dirty_positions
+
+    @staticmethod
+    def _install_area_control_point_context_menu(view):
         view._add_common_context_submenus = lambda _menu: (0, None, None)
         view._add_context_clipboard_actions = lambda _menu: None
         view._add_context_page_actions = lambda _menu, **_options: None
@@ -511,7 +552,6 @@ class CtrlDragTests(unittest.TestCase):
         view._context_menu_action_state = lambda _key: {"enabled": True}
         view._suppress_next_context_menu = False
         view.reset_ctrl_held = lambda: None
-        return view
 
     def test_area_control_point_target_returns_edge_near_boundary(self):
         view = self._make_area_control_point_view()
@@ -1306,3 +1346,259 @@ class PlanViewInteractionTests(unittest.TestCase):
             for item in view._selection_items
             if isinstance(item, QGraphicsPolygonItem)
         )
+
+
+_CORNER = SelectionManagerMixin._CORNER_HALF
+_MID = SelectionManagerMixin._MID_HALF
+
+
+def _app():
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    return app
+
+
+class _CoordinateSystem:
+    def parse_position(self, position):
+        return list(position)
+
+    def transform_vertices_to_2d(self, position):
+        return [float(value) * 2.0 for value in position]
+
+
+class _SceneBuilder:
+    def get_coordinate_system(self):
+        return _CoordinateSystem()
+
+
+class _CurvedGeometry:
+    def proc_curved_pos(self, _raw_pos, x1, y1, x2, y2, cx, cy):
+        return x1, y1, x2, y2, cx + 1.0, cy + 1.0
+
+
+class _HandleHarness(SelectionManagerMixin):
+    def __init__(self):
+        self._scene_builder = _SceneBuilder()
+        self._linear_geom = _CurvedGeometry()
+        self._current_annotations = {}
+        self._current_takeoffs = {}
+        self._current_conditions = {}
+        self._uid_to_items = {}
+        self.corners = {}
+
+    def _pt_to_scene(self, x, y):
+        return QPointF(float(x), float(y))
+
+    def _make_selection_handle(self, x, y, half, cursor):
+        return ("handle", x, y, half, cursor)
+
+    def _make_endpoint_handles(self, tx_pos):
+        return [("endpoints", list(tx_pos))]
+
+    def _make_text_annotation_selection_items(self, ann, uid, _cs):
+        return [("text", uid, ann.annotation_type)]
+
+    def _get_ann_corners_ost(self, ann):
+        return self.corners.get(ann.annotation_type, [])
+
+    def _make_bbox_handles(self, pts):
+        return [("bbox", [(point.x(), point.y()) for point in pts])]
+
+
+def _annotation(annotation_type, position, *, interactive=True, valid=True):
+    return SimpleNamespace(
+        annotation_type=annotation_type,
+        position=position,
+        is_interactive=interactive,
+        has_valid_position=valid,
+    )
+
+
+def _add_takeoff(harness, position, *, linear=False, area=False, curve=-1):
+    harness._current_takeoffs["t"] = SimpleNamespace(
+        condition_uid="c", position=position, curve=curve
+    )
+    harness._current_conditions["c"] = SimpleNamespace(is_linear=linear, is_area=area)
+
+
+def _ink_item(points):
+    path = QPainterPath()
+    path.moveTo(*points[0])
+    for point in points[1:]:
+        path.lineTo(*point)
+    return QGraphicsPathItem(path)
+
+
+class TakeoffSelectionHandleTests(unittest.TestCase):
+    def setUp(self):
+        _app()
+
+    def test_missing_or_unplaced_takeoff_has_no_handles(self):
+        harness = _HandleHarness()
+        self.assertEqual(harness._create_single_handles("t"), [])
+        harness._current_takeoffs["t"] = SimpleNamespace(
+            condition_uid="c", position=[1.0, 2.0], curve=-1
+        )
+        self.assertEqual(harness._create_single_handles("t"), [])
+        _add_takeoff(harness, [])
+        self.assertEqual(harness._create_single_handles("t"), [])
+
+    def test_straight_linear_takeoff_uses_endpoint_handles(self):
+        harness = _HandleHarness()
+        _add_takeoff(harness, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], linear=True, curve=-1)
+        self.assertEqual(
+            harness._create_single_handles("t"),
+            [("endpoints", [2.0, 4.0, 6.0, 8.0, 10.0, 12.0])],
+        )
+        _add_takeoff(harness, [1.0, 2.0, 3.0, 4.0], linear=True, curve=0)
+        self.assertEqual(
+            harness._create_single_handles("t"),
+            [("endpoints", [2.0, 4.0, 6.0, 8.0])],
+        )
+
+    def test_curved_linear_takeoff_adds_control_handle(self):
+        harness = _HandleHarness()
+        _add_takeoff(harness, [0.0, 0.0, 4.0, 0.0, 2.0, 1.0], linear=True, curve=0)
+        ep_cursor = cursor_for_direction(8.0, 0.0)
+        mid_cursor = resize_cursor_for_edge(8.0, 0.0)
+        self.assertEqual(
+            harness._create_single_handles("t"),
+            [
+                ("handle", 0.0, 0.0, _CORNER, ep_cursor),
+                ("handle", 8.0, 0.0, _CORNER, ep_cursor),
+                ("handle", 6.0, 4.0, _CORNER, mid_cursor),
+            ],
+        )
+
+    def test_area_takeoff_has_corner_and_midpoint_handles(self):
+        harness = _HandleHarness()
+        _add_takeoff(harness, [0.0, 0.0, 2.0, 0.0, 2.0, 1.0], area=True)
+        handles = harness._create_single_handles("t")
+        self.assertEqual(
+            [handle[1:4] for handle in handles],
+            [
+                (0.0, 0.0, _CORNER),
+                (4.0, 0.0, _CORNER),
+                (4.0, 2.0, _CORNER),
+                (2.0, 0.0, _MID),
+                (4.0, 1.0, _MID),
+                (2.0, 1.0, _MID),
+            ],
+        )
+        self.assertEqual(handles[1][4], resize_cursor_for_edge(4.0, 0.0))
+        self.assertEqual(handles[3][4], resize_cursor_for_edge(4.0, 0.0))
+        _add_takeoff(harness, [0.0, 0.0, 2.0], area=True)
+        self.assertEqual(harness._create_single_handles("t"), [])
+
+    def test_point_takeoff_has_one_move_handle(self):
+        harness = _HandleHarness()
+        _add_takeoff(harness, [1.0, 2.0])
+        self.assertEqual(
+            harness._create_single_handles("t"),
+            [("handle", 2.0, 4.0, _CORNER, Qt.CursorShape.SizeAllCursor)],
+        )
+        _add_takeoff(harness, [1.0])
+        self.assertEqual(harness._create_single_handles("t"), [])
+
+
+class AnnotationSelectionHandleTests(unittest.TestCase):
+    def setUp(self):
+        _app()
+
+    def _handles(self, harness, annotation):
+        harness._current_annotations["a"] = annotation
+        return harness._create_single_handles("a")
+
+    def test_non_interactive_or_invalid_annotation_has_no_handles(self):
+        harness = _HandleHarness()
+        self.assertEqual(
+            self._handles(
+                harness, _annotation("line", [0, 0, 1, 1], interactive=False)
+            ),
+            [],
+        )
+        self.assertEqual(
+            self._handles(harness, _annotation("line", [0, 0, 1, 1], valid=False)),
+            [],
+        )
+
+    def test_line_types_use_endpoint_handles(self):
+        for annotation_type in ("line", "arrow", "dimension"):
+            with self.subTest(annotation_type=annotation_type):
+                harness = _HandleHarness()
+                self.assertEqual(
+                    self._handles(harness, _annotation(annotation_type, [0, 1, 2, 3])),
+                    [("endpoints", [0.0, 2.0, 4.0, 6.0])],
+                )
+
+    def test_hotlink_has_one_move_handle(self):
+        harness = _HandleHarness()
+        self.assertEqual(
+            self._handles(harness, _annotation("hotlink", [1, 2, 9, 9])),
+            [("handle", 2.0, 4.0, _CORNER, Qt.CursorShape.SizeAllCursor)],
+        )
+
+    def test_ink_uses_first_usable_path_item_endpoints(self):
+        harness = _HandleHarness()
+        self.assertEqual(self._handles(harness, _annotation("ink", [0, 0, 1, 1])), [])
+        short_item = QGraphicsPathItem(QPainterPath())
+        stroke = _ink_item([(1.0, 2.0), (3.0, 4.0), (5.0, 7.0)])
+        harness._uid_to_items["a"] = [object(), short_item, stroke]
+        self.assertEqual(
+            self._handles(harness, _annotation("ink", [0, 0, 1, 1])),
+            [
+                ("handle", 1.0, 2.0, _CORNER, Qt.CursorShape.ArrowCursor),
+                ("handle", 5.0, 7.0, _CORNER, Qt.CursorShape.ArrowCursor),
+            ],
+        )
+        harness._uid_to_items["a"] = [short_item]
+        self.assertEqual(self._handles(harness, _annotation("ink", [0, 0, 1, 1])), [])
+
+    def test_text_delegates_to_text_selection_items(self):
+        harness = _HandleHarness()
+        self.assertEqual(
+            self._handles(harness, _annotation("text", [0, 0, 4, 4])),
+            [("text", "a", "text")],
+        )
+
+    def test_box_types_use_bbox_handles_only_with_corners(self):
+        for annotation_type in ("rect", "oval", "highlight", "namedview"):
+            with self.subTest(annotation_type=annotation_type):
+                harness = _HandleHarness()
+                self.assertEqual(
+                    self._handles(harness, _annotation(annotation_type, [0, 0, 1, 1])),
+                    [],
+                )
+                harness.corners[annotation_type] = [0, 0, 1, 0]
+                self.assertEqual(
+                    self._handles(harness, _annotation(annotation_type, [0, 0, 1, 1])),
+                    [("bbox", [(0.0, 0.0), (2.0, 0.0)])],
+                )
+
+    def test_polygon_types_use_vertex_and_midpoint_handles(self):
+        for annotation_type in ("polygon", "cloud"):
+            with self.subTest(annotation_type=annotation_type):
+                harness = _HandleHarness()
+                handles = self._handles(
+                    harness, _annotation(annotation_type, [0, 0, 1, 0, 1, 1])
+                )
+                self.assertEqual(
+                    [handle[1:4] for handle in handles],
+                    [
+                        (0.0, 0.0, _CORNER),
+                        (2.0, 0.0, _CORNER),
+                        (2.0, 2.0, _CORNER),
+                        (1.0, 0.0, _MID),
+                        (2.0, 1.0, _MID),
+                        (1.0, 1.0, _MID),
+                    ],
+                )
+                self.assertEqual(
+                    self._handles(harness, _annotation(annotation_type, [0, 0, 1])),
+                    [],
+                )
+
+    def test_unknown_annotation_type_has_no_handles(self):
+        harness = _HandleHarness()
+        self.assertEqual(self._handles(harness, _annotation("other", [0, 0])), [])

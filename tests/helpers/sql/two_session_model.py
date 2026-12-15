@@ -22,7 +22,6 @@ from __future__ import annotations
 import importlib
 import itertools
 import json
-import random
 import threading
 import time
 import uuid
@@ -63,6 +62,9 @@ from ost_visualizer.application.services.database_session_registry import (
 )
 from ost_visualizer.application.services.pending_mutation_registry import (
     PendingMutationRegistry,
+)
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
 )
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
@@ -111,6 +113,42 @@ _COLLECTION_OF = {
     "area": "areas_collection",
     "annotation": "annotations_collection",
 }
+
+
+def _worker_did_not_finish_its_step(name) -> AssertionError:
+    return AssertionError(f"{name}: the worker did not finish its step")
+
+
+def _never_became_healthy_states(client_name, describe, states) -> AssertionError:
+    return AssertionError(
+        f"{client_name}: never became healthy: {describe} states {states}"
+    )
+
+
+def _start_database_refused(client_name) -> AssertionError:
+    return AssertionError(f"{client_name}: start_database refused")
+
+
+def _sql_collaboration_session_expired() -> DatabaseCatalogError:
+    return DatabaseCatalogError(
+        "The SQL collaboration session expired.", session_expired=True
+    )
+
+
+def _model_projection_failed(kind) -> RuntimeError:
+    return RuntimeError(f"model {kind} projection failed")
+
+
+def _unknown_model_step(step) -> AssertionError:
+    return AssertionError(f"unknown model step {step!r}")
+
+
+def _closing_the_bid_did_not_finish(client_name) -> AssertionError:
+    return AssertionError(f"{client_name}: closing the bid did not finish")
+
+
+def _unknown_operation(name) -> AssertionError:
+    return AssertionError(f"unknown operation {name}")
 
 
 class ModelRefusal(Exception):
@@ -228,98 +266,12 @@ class ModelDatabase:
         self, session_id: str, request: QueuedMutationRequest, steps, consumed=()
     ):
         with self.guard:
-            self.commit_attempts[request.operation_id] = (
-                self.commit_attempts.get(request.operation_id, 0) + 1
-            )
-            if request.operation_id in self.markers:
-                raise ModelRefusal(
-                    MutationOutcomeStatus.REJECTED,
-                    "The operation was already committed.",
-                )
-            if not self.server._session_is_active(session_id):
-                raise DatabaseCatalogError(
-                    "The SQL collaboration session expired.", session_expired=True
-                )
-            live = self.server._live_locks()
-            for resource in request.resources:
-                held = live.get(resource.lease_identity)
-                if held is not None and held["owner"] != session_id:
-                    raise ModelRefusal(
-                        MutationOutcomeStatus.CONFLICT,
-                        "Another session is editing the item.",
-                    )
-            planned = []
-            created = []
-            for step in steps:
-                kind = step[0]
-                if kind == "create":
-                    _kind, resource_type, fields = step
-                    for dependency in fields.get("_requires", ()):
-                        if tuple(dependency) not in self.rows:
-                            raise ModelRefusal(
-                                MutationOutcomeStatus.REJECTED,
-                                "A required item was deleted.",
-                            )
-                    uid = str(next(self._uids))
-                    if resource_type == "annotation":
-                        uid = f"text/{uid}"
-                    row = {k: v for k, v in fields.items() if k != "_requires"}
-                    planned.append(("create", (resource_type, uid), row))
-                    created.append(uid)
-                elif kind in {"update", "delete"}:
-                    key = tuple(step[1])
-                    if key not in self.rows:
-                        raise ModelRefusal(
-                            MutationOutcomeStatus.REJECTED,
-                            "The item was deleted by another session.",
-                        )
-                    base = step[3] if kind == "update" else step[2]
-                    if base is not None and self.rows[key]["version"] != base:
-                        raise ModelRefusal(
-                            MutationOutcomeStatus.CONFLICT,
-                            "The item changed in another session.",
-                        )
-                    planned.append((kind, key, step[2] if kind == "update" else None))
-                else:
-                    raise AssertionError(f"unknown model step {step!r}")
-            for kind, key, _fields in list(planned):
-                if kind != "delete" or key[0] not in {"page", "condition"}:
-                    continue
-                owner_field = key[0]
-                for row_key, row in self.rows.items():
-                    if (
-                        row_key[0] == "takeoff"
-                        and row.get(owner_field) == key[1]
-                        and all(item[1] != row_key for item in planned)
-                    ):
-                        planned.append(("delete", row_key, None))
+            self._check_commit_allowed(session_id, request)
+            planned, created = self._plan_steps(steps)
+            self._plan_owner_cascade(planned)
             self.version += 1
             version = self.version
-            changes = []
-            for kind, key, fields in planned:
-                if kind == "create":
-                    self.rows[key] = dict(fields, version=version)
-                    operation = ChangeOperation.CREATE
-                elif kind == "update":
-                    self.rows[key] = dict(self.rows[key], **fields, version=version)
-                    operation = ChangeOperation.UPDATE
-                else:
-                    del self.rows[key]
-                    self.deleted.add(key)
-                    operation = ChangeOperation.DELETE
-                row = self.rows.get(key)
-                changes.append(
-                    DatabaseChange(
-                        sequence=len(self.changes) + len(changes) + 1,
-                        commit_version=version,
-                        transaction_id=request.operation_id,
-                        source_session_id=session_id,
-                        resource=ResourceRef(key[0], key[1], BID),
-                        operation=operation,
-                        changed_fields=tuple(sorted(fields or ())),
-                        payload=json.dumps(row, sort_keys=True) if row else "",
-                    )
-                )
+            changes = self._apply_planned(session_id, request, planned, version)
             for key, lock in list(self.server.locks.items()):
                 if lock["token"] in consumed and lock["owner"] == session_id:
                     del self.server.locks[key]
@@ -336,6 +288,118 @@ class ModelDatabase:
                 "version": version,
             }
             return tuple(created)
+
+    def _check_commit_allowed(
+        self, session_id: str, request: QueuedMutationRequest
+    ) -> None:
+        self.commit_attempts[request.operation_id] = (
+            self.commit_attempts.get(request.operation_id, 0) + 1
+        )
+        if request.operation_id in self.markers:
+            raise ModelRefusal(
+                MutationOutcomeStatus.REJECTED,
+                "The operation was already committed.",
+            )
+        if not self.server._session_is_active(session_id):
+            raise _sql_collaboration_session_expired()
+        live = self.server._live_locks()
+        for resource in request.resources:
+            held = live.get(resource.lease_identity)
+            if held is not None and held["owner"] != session_id:
+                raise ModelRefusal(
+                    MutationOutcomeStatus.CONFLICT,
+                    "Another session is editing the item.",
+                )
+
+    def _plan_steps(self, steps) -> tuple[list, list]:
+        planned = []
+        created = []
+        for step in steps:
+            kind = step[0]
+            if kind == "create":
+                planned.append(self._plan_create(step))
+                created.append(planned[-1][1][1])
+            elif kind in {"update", "delete"}:
+                planned.append(self._plan_existing(kind, step))
+            else:
+                raise _unknown_model_step(step)
+        return planned, created
+
+    def _plan_create(self, step) -> tuple:
+        _kind, resource_type, fields = step
+        for dependency in fields.get("_requires", ()):
+            if tuple(dependency) not in self.rows:
+                raise ModelRefusal(
+                    MutationOutcomeStatus.REJECTED,
+                    "A required item was deleted.",
+                )
+        uid = str(next(self._uids))
+        if resource_type == "annotation":
+            uid = f"text/{uid}"
+        row = {k: v for k, v in fields.items() if k != "_requires"}
+        return ("create", (resource_type, uid), row)
+
+    def _plan_existing(self, kind: str, step) -> tuple:
+        key = tuple(step[1])
+        if key not in self.rows:
+            raise ModelRefusal(
+                MutationOutcomeStatus.REJECTED,
+                "The item was deleted by another session.",
+            )
+        base = step[3] if kind == "update" else step[2]
+        if base is not None and self.rows[key]["version"] != base:
+            raise ModelRefusal(
+                MutationOutcomeStatus.CONFLICT,
+                "The item changed in another session.",
+            )
+        return (kind, key, step[2] if kind == "update" else None)
+
+    def _plan_owner_cascade(self, planned: list) -> None:
+        for kind, key, _fields in list(planned):
+            if kind != "delete" or key[0] not in {"page", "condition"}:
+                continue
+            owner_field = key[0]
+            for row_key, row in self.rows.items():
+                if (
+                    row_key[0] == "takeoff"
+                    and row.get(owner_field) == key[1]
+                    and all(item[1] != row_key for item in planned)
+                ):
+                    planned.append(("delete", row_key, None))
+
+    def _apply_planned(
+        self,
+        session_id: str,
+        request: QueuedMutationRequest,
+        planned: list,
+        version: int,
+    ) -> list:
+        changes = []
+        for kind, key, fields in planned:
+            if kind == "create":
+                self.rows[key] = dict(fields, version=version)
+                operation = ChangeOperation.CREATE
+            elif kind == "update":
+                self.rows[key] = dict(self.rows[key], **fields, version=version)
+                operation = ChangeOperation.UPDATE
+            else:
+                del self.rows[key]
+                self.deleted.add(key)
+                operation = ChangeOperation.DELETE
+            row = self.rows.get(key)
+            changes.append(
+                DatabaseChange(
+                    sequence=len(self.changes) + len(changes) + 1,
+                    commit_version=version,
+                    transaction_id=request.operation_id,
+                    source_session_id=session_id,
+                    resource=ResourceRef(key[0], key[1], BID),
+                    operation=operation,
+                    changed_fields=tuple(sorted(fields or ())),
+                    payload=json.dumps(row, sort_keys=True) if row else "",
+                )
+            )
+        return changes
 
     def hydrate(self, changes) -> tuple:
         """Like the real hydration (one SNAPSHOT transaction), a change carries
@@ -519,7 +583,7 @@ class ModelReconciliation:
             if wanted in {kind, "any"}:
                 del self.fail_next[index]
                 if how == "raise":
-                    raise RuntimeError(f"model {kind} projection failed")
+                    raise _model_projection_failed(kind)
                 return ReconciliationResult(applied=False)
         batch = hydrated.batch
         conflicts = self.drafts.conflicts_for_changes(batch.database_id, batch.changes)
@@ -581,15 +645,17 @@ class Client:
         self.pending = PendingMutationRegistry()
         self.journal = _PendingOperationJournal()
         self.coordinator = coordinator_module.SqlCollaborationCoordinator(
-            descriptors,
-            self.store,
-            ModelRemoteReader(database),
-            self.dispatcher,
-            self.reconciliation,
-            self.capabilities,
-            DatabaseSessionRegistry(),
-            tokens,
-            self.drafts,
+            coordinator_module.SqlCollaborationServices(
+                descriptors,
+                self.store,
+                ModelRemoteReader(database),
+                self.dispatcher,
+                self.reconciliation,
+                self.capabilities,
+                DatabaseSessionRegistry(),
+                tokens,
+                self.drafts,
+            ),
             self.events,
             SQL_SCHEMA_V1.version,
             STEPPED_POLICY,
@@ -643,7 +709,7 @@ class Client:
             if turnstile.is_parked():
                 return
             time.sleep(0.0005)
-        raise AssertionError(f"{self.name}: the worker did not finish its step")
+        raise _worker_did_not_finish_its_step(self.name)
 
     def free(self) -> None:
         runtime = self.runtime()
@@ -877,16 +943,15 @@ class TwoSessionModel:
 
     def open(self, client: Client, *, rounds: int = 30) -> None:
         if not client.coordinator.start_database(client.database_id):
-            raise AssertionError(f"{client.name}: start_database refused")
+            raise _start_database_refused(client.name)
         for _ in range(rounds):
             # Time passes for everyone while the bid opens: the other client
             # keeps its heartbeat and a scheduled recovery retry can come due.
             self.round()
             if client.state() == SynchronizationState.HEALTHY:
                 return
-        raise AssertionError(
-            f"{client.name}: never became healthy: {describe(client)} "
-            f"states {client.states[-6:]}"
+        raise _never_became_healthy_states(
+            client.name, describe(client), client.states[-6:]
         )
 
     def tick(self, seconds: float = 1.0) -> None:
@@ -1082,7 +1147,7 @@ _OPERATION_WEIGHTS = tuple(weight for _name, weight in OPERATIONS)
 
 def random_sequence(seed: int, length: int = 30) -> list[tuple]:
     """A reproducible list of (client index, operation, choice, interleave)."""
-    rng = random.Random(seed)
+    rng = NonCryptographicRandom(seed)
     return [
         (
             rng.randrange(2),
@@ -1104,216 +1169,322 @@ def _write_type(resource_type: str) -> CollaborationMutationType:
     return CollaborationMutationType.PROJECT_WRITE
 
 
+def _perform_create_takeoff(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    page = _pick(client.local_uids("page"), choice)
+    condition = _pick(client.local_uids("condition"), choice // 7)
+    if page is None or condition is None:
+        return
+    client.submit(
+        "create takeoff",
+        (collection("takeoff"),),
+        [
+            (
+                "create",
+                "takeoff",
+                {
+                    "page": page,
+                    "condition": condition,
+                    "x": choice % 100,
+                    "_requires": [("page", page), ("condition", condition)],
+                },
+            )
+        ],
+        mutation_type=CollaborationMutationType.TAKEOFF_PLACEMENT,
+    )
+
+
+def _perform_select(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    uid = _pick(takeoffs, choice)
+    if uid is not None and ("takeoff", uid) not in client.leases:
+        client.select(entity("takeoff", uid))
+
+
+def _perform_deselect(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    identity = _pick(sorted(client.leases), choice)
+    if identity is not None:
+        client.deselect(identity)
+
+
+def _perform_move_selected(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    identity = _pick(sorted(client.leases), choice)
+    if identity is None:
+        return
+    client.submit(
+        "move takeoff",
+        (entity(*identity),),
+        [("update", identity, {"x": choice % 100}, None)],
+        mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
+        use_lease=client.leases[identity],
+    )
+
+
+def _perform_edit_takeoff(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    uid = _pick(takeoffs, choice)
+    if uid is None or ("takeoff", uid) in client.leases:
+        return
+    client.submit(
+        "edit takeoff",
+        (entity("takeoff", uid),),
+        [
+            (
+                "update",
+                ("takeoff", uid),
+                {"x": choice % 97},
+                client.local_version("takeoff", uid),
+            )
+        ],
+        mutation_type=CollaborationMutationType.TAKEOFF_PROPERTIES,
+    )
+
+
+def _perform_delete_takeoffs(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    chosen = sorted(
+        {
+            uid
+            for offset in range(1 + choice % 3)
+            for uid in [_pick(takeoffs, choice + offset)]
+            if uid is not None and ("takeoff", uid) not in client.leases
+        }
+    )
+    if chosen:
+        client.submit(
+            "delete takeoffs",
+            tuple(entity("takeoff", uid) for uid in chosen),
+            [("delete", ("takeoff", uid), None) for uid in chosen],
+            mutation_type=CollaborationMutationType.PLAN_ITEMS_DELETE,
+        )
+
+
+def _perform_create_resource(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    resource_type = name.split("_", 1)[1]
+    fields = {"name": f"N{choice % 50}"}
+    if resource_type == "annotation":
+        page = _pick(client.local_uids("page"), choice)
+        if page is None:
+            return
+        fields = {
+            "page": page,
+            "text": f"T{choice % 50}",
+            "_requires": [("page", page)],
+        }
+    client.submit(
+        name.replace("_", " "),
+        (collection(resource_type),),
+        [("create", resource_type, fields)],
+        mutation_type=_write_type(resource_type),
+    )
+
+
+def _perform_update_resource(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    resource_type = {
+        "rename_condition": "condition",
+        "rename_page": "page",
+        "edit_annotation": "annotation",
+        "toggle_layer": "layer",
+    }[name]
+    uid = _pick(client.local_uids(resource_type), choice)
+    if uid is None:
+        return
+    fields = (
+        {"show": bool(choice % 2)}
+        if resource_type == "layer"
+        else {"name": f"R{choice % 50}"}
+    )
+    client.submit(
+        name.replace("_", " "),
+        (entity(resource_type, uid),),
+        [
+            (
+                "update",
+                (resource_type, uid),
+                fields,
+                client.local_version(resource_type, uid),
+            )
+        ],
+        mutation_type=_write_type(resource_type),
+    )
+
+
+def _perform_delete_resource(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    resource_type = name.split("_", 1)[1]
+    uid = _pick(client.local_uids(resource_type), choice)
+    if uid is None:
+        return
+    cascade = ()
+    if resource_type in {"page", "condition"}:
+        cascade = tuple(
+            entity("takeoff", takeoff)
+            for takeoff in takeoffs
+            if client.reconciliation.local[("takeoff", takeoff)].get(resource_type)
+            == uid
+        )
+    client.submit(
+        name.replace("_", " "),
+        (entity(resource_type, uid), *cascade),
+        [("delete", (resource_type, uid), None)],
+        mutation_type=_write_type(resource_type),
+    )
+
+
+def _perform_reorder_layers(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    layers = client.local_uids("layer")
+    if len(layers) < _MIN_LAYERS_TO_REORDER:
+        return
+    client.submit(
+        "reorder layers",
+        (collection("layer"),),
+        [
+            (
+                "update",
+                ("layer", uid),
+                {"order": (index + choice) % len(layers)},
+                None,
+            )
+            for index, uid in enumerate(layers)
+        ],
+    )
+
+
+def _perform_cover_sheet(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    client.submit(
+        "save cover sheet",
+        (entity("cover_sheet", str(BID)),),
+        [
+            (
+                "update",
+                ("cover_sheet", str(BID)),
+                {"estimator": f"E{choice % 9}"},
+                client.local_version("cover_sheet", str(BID)),
+            )
+        ],
+    )
+
+
+def _perform_reload(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    client.events.publish(AppEvents.DATABASE_REFRESHED, file_path=client.database_id)
+
+
+def _perform_fault_lost_reply(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    client.next_fault = "lost_reply"
+
+
+def _perform_fault_fail_after_lock(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    client.next_fault = "fail_after_lock"
+
+
+def _perform_fault_projection(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    client.reconciliation.fail_next.append(
+        (
+            ("local", "remote", "full")[choice % 3],
+            ("refuse", "raise")[(choice // 3) % 2],
+        )
+    )
+
+
+def _perform_fault_poll(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    client.store.arm("poll_changes", OSError(10054, "model poll connection reset"))
+
+
+def _perform_sleep(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    # The machine sleeps past the 45 s session lease while the other one
+    # keeps working; on resume its worker sees the gap.
+    for _ in range(12):
+        model.round(5.0, skip=(client,))
+
+
+def _perform_close_reopen(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    client.deselect_all()
+    client.free()
+    done = threading.Event()
+    client.coordinator.stop_database_async(
+        client.database_id, callback=lambda *_result: done.set()
+    )
+    if not client.dispatcher.pump_until(done.is_set, 10):
+        raise _closing_the_bid_did_not_finish(client.name)
+    client.reconciliation.local = {}
+    model.open(client)
+
+
+def _perform_wait(
+    model: TwoSessionModel, client: Client, name: str, choice: int, takeoffs
+) -> None:
+    model.round()
+
+
+_PERFORMERS = {
+    "create_takeoff": _perform_create_takeoff,
+    "select": _perform_select,
+    "deselect": _perform_deselect,
+    "move_selected": _perform_move_selected,
+    "edit_takeoff": _perform_edit_takeoff,
+    "delete_takeoffs": _perform_delete_takeoffs,
+    "create_condition": _perform_create_resource,
+    "create_page": _perform_create_resource,
+    "create_annotation": _perform_create_resource,
+    "rename_condition": _perform_update_resource,
+    "rename_page": _perform_update_resource,
+    "edit_annotation": _perform_update_resource,
+    "toggle_layer": _perform_update_resource,
+    "delete_condition": _perform_delete_resource,
+    "delete_page": _perform_delete_resource,
+    "delete_annotation": _perform_delete_resource,
+    "reorder_layers": _perform_reorder_layers,
+    "cover_sheet": _perform_cover_sheet,
+    "reload": _perform_reload,
+    "fault_lost_reply": _perform_fault_lost_reply,
+    "fault_fail_after_lock": _perform_fault_fail_after_lock,
+    "fault_projection": _perform_fault_projection,
+    "fault_poll": _perform_fault_poll,
+    "sleep": _perform_sleep,
+    "close_reopen": _perform_close_reopen,
+    "wait": _perform_wait,
+}
+
+
 def perform(model: TwoSessionModel, client: Client, name: str, choice: int) -> None:
     """Run one presentation-level action on `client`, choosing targets from
     what that client currently shows (which may be stale)."""
     takeoffs = client.local_uids("takeoff")
-    if name == "create_takeoff":
-        page = _pick(client.local_uids("page"), choice)
-        condition = _pick(client.local_uids("condition"), choice // 7)
-        if page is None or condition is None:
-            return
-        client.submit(
-            "create takeoff",
-            (collection("takeoff"),),
-            [
-                (
-                    "create",
-                    "takeoff",
-                    {
-                        "page": page,
-                        "condition": condition,
-                        "x": choice % 100,
-                        "_requires": [("page", page), ("condition", condition)],
-                    },
-                )
-            ],
-            mutation_type=CollaborationMutationType.TAKEOFF_PLACEMENT,
-        )
-    elif name == "select":
-        uid = _pick(takeoffs, choice)
-        if uid is not None and ("takeoff", uid) not in client.leases:
-            client.select(entity("takeoff", uid))
-    elif name == "deselect":
-        identity = _pick(sorted(client.leases), choice)
-        if identity is not None:
-            client.deselect(identity)
-    elif name == "move_selected":
-        identity = _pick(sorted(client.leases), choice)
-        if identity is None:
-            return
-        client.submit(
-            "move takeoff",
-            (entity(*identity),),
-            [("update", identity, {"x": choice % 100}, None)],
-            mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
-            use_lease=client.leases[identity],
-        )
-    elif name == "edit_takeoff":
-        uid = _pick(takeoffs, choice)
-        if uid is None or ("takeoff", uid) in client.leases:
-            return
-        client.submit(
-            "edit takeoff",
-            (entity("takeoff", uid),),
-            [
-                (
-                    "update",
-                    ("takeoff", uid),
-                    {"x": choice % 97},
-                    client.local_version("takeoff", uid),
-                )
-            ],
-            mutation_type=CollaborationMutationType.TAKEOFF_PROPERTIES,
-        )
-    elif name == "delete_takeoffs":
-        chosen = sorted(
-            {
-                uid
-                for offset in range(1 + choice % 3)
-                for uid in [_pick(takeoffs, choice + offset)]
-                if uid is not None and ("takeoff", uid) not in client.leases
-            }
-        )
-        if chosen:
-            client.submit(
-                "delete takeoffs",
-                tuple(entity("takeoff", uid) for uid in chosen),
-                [("delete", ("takeoff", uid), None) for uid in chosen],
-                mutation_type=CollaborationMutationType.PLAN_ITEMS_DELETE,
-            )
-    elif name in {"create_condition", "create_page", "create_annotation"}:
-        resource_type = name.split("_", 1)[1]
-        fields = {"name": f"N{choice % 50}"}
-        if resource_type == "annotation":
-            page = _pick(client.local_uids("page"), choice)
-            if page is None:
-                return
-            fields = {
-                "page": page,
-                "text": f"T{choice % 50}",
-                "_requires": [("page", page)],
-            }
-        client.submit(
-            name.replace("_", " "),
-            (collection(resource_type),),
-            [("create", resource_type, fields)],
-            mutation_type=_write_type(resource_type),
-        )
-    elif name in {"rename_condition", "rename_page", "edit_annotation", "toggle_layer"}:
-        resource_type = {
-            "rename_condition": "condition",
-            "rename_page": "page",
-            "edit_annotation": "annotation",
-            "toggle_layer": "layer",
-        }[name]
-        uid = _pick(client.local_uids(resource_type), choice)
-        if uid is None:
-            return
-        fields = (
-            {"show": bool(choice % 2)}
-            if resource_type == "layer"
-            else {"name": f"R{choice % 50}"}
-        )
-        client.submit(
-            name.replace("_", " "),
-            (entity(resource_type, uid),),
-            [
-                (
-                    "update",
-                    (resource_type, uid),
-                    fields,
-                    client.local_version(resource_type, uid),
-                )
-            ],
-            mutation_type=_write_type(resource_type),
-        )
-    elif name in {"delete_condition", "delete_page", "delete_annotation"}:
-        resource_type = name.split("_", 1)[1]
-        uid = _pick(client.local_uids(resource_type), choice)
-        if uid is None:
-            return
-        cascade = ()
-        if resource_type in {"page", "condition"}:
-            cascade = tuple(
-                entity("takeoff", takeoff)
-                for takeoff in takeoffs
-                if client.reconciliation.local[("takeoff", takeoff)].get(resource_type)
-                == uid
-            )
-        client.submit(
-            name.replace("_", " "),
-            (entity(resource_type, uid), *cascade),
-            [("delete", (resource_type, uid), None)],
-            mutation_type=_write_type(resource_type),
-        )
-    elif name == "reorder_layers":
-        layers = client.local_uids("layer")
-        if len(layers) < _MIN_LAYERS_TO_REORDER:
-            return
-        client.submit(
-            "reorder layers",
-            (collection("layer"),),
-            [
-                (
-                    "update",
-                    ("layer", uid),
-                    {"order": (index + choice) % len(layers)},
-                    None,
-                )
-                for index, uid in enumerate(layers)
-            ],
-        )
-    elif name == "cover_sheet":
-        client.submit(
-            "save cover sheet",
-            (entity("cover_sheet", str(BID)),),
-            [
-                (
-                    "update",
-                    ("cover_sheet", str(BID)),
-                    {"estimator": f"E{choice % 9}"},
-                    client.local_version("cover_sheet", str(BID)),
-                )
-            ],
-        )
-    elif name == "reload":
-        client.events.publish(
-            AppEvents.DATABASE_REFRESHED, file_path=client.database_id
-        )
-    elif name == "fault_lost_reply":
-        client.next_fault = "lost_reply"
-    elif name == "fault_fail_after_lock":
-        client.next_fault = "fail_after_lock"
-    elif name == "fault_projection":
-        client.reconciliation.fail_next.append(
-            (
-                ("local", "remote", "full")[choice % 3],
-                ("refuse", "raise")[(choice // 3) % 2],
-            )
-        )
-    elif name == "fault_poll":
-        client.store.arm("poll_changes", OSError(10054, "model poll connection reset"))
-    elif name == "sleep":
-        # The machine sleeps past the 45 s session lease while the other one
-        # keeps working; on resume its worker sees the gap.
-        for _ in range(12):
-            model.round(5.0, skip=(client,))
-    elif name == "close_reopen":
-        client.deselect_all()
-        client.free()
-        done = threading.Event()
-        client.coordinator.stop_database_async(
-            client.database_id, callback=lambda *_result: done.set()
-        )
-        if not client.dispatcher.pump_until(done.is_set, 10):
-            raise AssertionError(f"{client.name}: closing the bid did not finish")
-        client.reconciliation.local = {}
-        model.open(client)
-    elif name == "wait":
-        model.round()
-    else:
-        raise AssertionError(f"unknown operation {name}")
+    performer = _PERFORMERS.get(name)
+    if performer is None:
+        raise _unknown_operation(name)
+    performer(model, client, name, choice, takeoffs)
 
 
 def run_sequence(sequence, *, takeoffs: int = 3) -> tuple[list[str], TwoSessionModel]:

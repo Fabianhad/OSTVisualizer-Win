@@ -25,6 +25,29 @@ _FIRST_BULK_BID_UID = 1000
 _MISSING_BID_UID = 110
 
 
+_BIDS_SQL = "SELECT {columns} FROM Bids ORDER BY UID"
+
+
+def _injected_failure_after_the_detach_updates() -> RuntimeError:
+    return RuntimeError("injected failure after the detach updates")
+
+
+def _assertion_error_message(label, actual, expected) -> AssertionError:
+    return AssertionError(f"{label}: {actual!r} != {expected!r}")
+
+
+def _database_creation_failed() -> AssertionError:
+    return AssertionError("database creation failed")
+
+
+def _guard_must_refuse_before_opening() -> AssertionError:
+    return AssertionError("the guard must refuse before opening a connection")
+
+
+def _project_creation_failed() -> AssertionError:
+    return AssertionError("project creation failed")
+
+
 class ProjectOperationsPersistenceTests(unittest.TestCase):
     def test_delete_project_clears_deleted_bid_restore_reference(self):
         conn = sqlite3.connect(":memory:")
@@ -255,7 +278,7 @@ def _project_db(
 
 
 def _bids(conn, columns="UID, BidProjectUID, OrigBidProjectUID"):
-    return conn.execute(f"SELECT {columns} FROM Bids ORDER BY UID").fetchall()
+    return conn.execute(_BIDS_SQL.format(columns=columns)).fetchall()
 
 
 class ProjectOperationContractTests(unittest.TestCase):
@@ -642,6 +665,44 @@ class ProjectOperationFailurePathTests(unittest.TestCase):
         self.assertEqual(_bids(conn, "UID, BidProjectUID"), [(10, None), (11, None)])
 
 
+class _RealAccessFailingDeleteWriter(MdbWriter):
+    def _execute_uid_in_delete_chunks(self, *args, **kwargs):
+        raise _injected_failure_after_the_detach_updates()
+
+
+def _expect_real(actual, expected, label):
+    if actual != expected:
+        raise _assertion_error_message(label, actual, expected)
+
+
+def _execute_all_real(target, statements):
+    connection = access._connect_mdb(target)
+    try:
+        cursor = connection.cursor()
+        for sql, *params in statements:
+            cursor.execute(sql, *params)
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _read_real_project_rows(manager, source, path):
+    manager.close_database(source)
+    connection = access._connect_mdb(path)
+    try:
+        cursor = connection.cursor()
+        cursor.execute("SELECT [UID], [Name] FROM [BidProjects]")
+        projects = {int(r[0]): r[1] for r in cursor.fetchall()}
+        cursor.execute("SELECT [UID], [BidProjectUID], [OrigBidProjectUID] FROM [Bids]")
+        bids = {
+            int(r[0]): tuple(None if v is None else int(v) for v in r[1:])
+            for r in cursor.fetchall()
+        }
+    finally:
+        connection.close()
+    return projects, bids
+
+
 class ProjectOperationsRealAccessTests(unittest.TestCase):
     """Real Access: NULL/Long parameter binding, batching and transaction rollback.
     The sqlite stand-ins cannot show how the ACE driver binds NULL and text uids
@@ -650,241 +711,240 @@ class ProjectOperationsRealAccessTests(unittest.TestCase):
 
     @staticmethod
     def _exercise_real_access():
-
-        class FailingDeleteWriter(MdbWriter):
-            def _execute_uid_in_delete_chunks(self, *args, **kwargs):
-                raise RuntimeError("injected failure after the detach updates")
-
-        def expect(actual, expected, label):
-            if actual != expected:
-                raise AssertionError(f"{label}: {actual!r} != {expected!r}")
-
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             path = Path(folder) / "projects.mdb"
             if not access.DatabaseCreator().create_database(path, "Projects"):
-                raise AssertionError("database creation failed")
+                raise _database_creation_failed()
             source = str(path)
             manager = MdbConnectionManager()
             writer = MdbWriter(manager)
 
-            def execute_all(target, statements):
-                connection = access._connect_mdb(target)
-                try:
-                    cursor = connection.cursor()
-                    for sql, *params in statements:
-                        cursor.execute(sql, *params)
-                    connection.commit()
-                finally:
-                    connection.close()
-
             def read():
-                manager.close_database(source)
-                connection = access._connect_mdb(path)
-                try:
-                    cursor = connection.cursor()
-                    cursor.execute("SELECT [UID], [Name] FROM [BidProjects]")
-                    projects = {int(r[0]): r[1] for r in cursor.fetchall()}
-                    cursor.execute(
-                        "SELECT [UID], [BidProjectUID], [OrigBidProjectUID] FROM [Bids]"
-                    )
-                    bids = {
-                        int(r[0]): tuple(None if v is None else int(v) for v in r[1:])
-                        for r in cursor.fetchall()
-                    }
-                finally:
-                    connection.close()
-                return projects, bids
+                return _read_real_project_rows(manager, source, path)
 
             try:
-                # The new file already holds the system project(s).
-                system = read()[0]
-                pa = writer.create_project(source, "Alpha")
-                pb = writer.create_project(source, "Beta")
-                pc = writer.create_project(source, "Gamma")
-                for value in (pa, pb, pc):
-                    if value is None:
-                        raise AssertionError("project creation failed")
-                a, b, c = int(pa), int(pb), int(pc)
-                expect(len({a, b, c}), 3, "distinct project uids")
-                connection = access._connect_mdb(path)
-                try:
-                    cursor = connection.cursor()
-                    for uid, project, orig in (
-                        (101, a, None),
-                        (102, a, b),
-                        (103, b, a),
-                        (104, c, None),
-                    ):
-                        cursor.execute(
-                            "INSERT INTO [Bids] ([UID], [JobName], "
-                            "[BidProjectUID], [OrigBidProjectUID]) "
-                            "VALUES (?, 'bid', ?, ?)",
-                            uid,
-                            project,
-                            orig,
-                        )
-                    connection.commit()
-                finally:
-                    connection.close()
-                seeded = {101: (a, None), 102: (a, b), 103: (b, a), 104: (c, None)}
-                names = system | {a: "Alpha", b: "Beta", c: "Gamma"}
-                expect(read(), (names, seeded), "seed")
-                # Rename touches only the target project.
-                expect(writer.rename_project(source, pa, "Renamed"), True, "rename")
-                renamed = names | {a: "Renamed"}
-                # Characterisation: renaming an absent project is a silent no-op.
-                expect(writer.rename_project(source, "999", "Ghost"), True, "absent")
-                expect(read(), (renamed, seeded), "after rename")
-                # A failed delete rolls the already executed detach updates back.
-                failing = FailingDeleteWriter(manager)
-                expect(failing.delete_projects(source, [pb]), False, "failed delete")
-                expect(read(), (renamed, seeded), "after rolled back delete")
-                # A real delete detaches only the bids that reference the project
-                # (either column) and never deletes a bid row.
-                expect(writer.delete_projects(source, [pb]), True, "delete")
-                without_beta = {u: n for u, n in renamed.items() if u != b}
-                detached = {
-                    101: (a, None),
-                    102: (a, None),
-                    103: (None, a),
-                    104: (c, None),
-                }
-                expect(
-                    read(),
-                    (without_beta, detached),
-                    "after delete",
+                uids, names, seeded = ProjectOperationsRealAccessTests._seed_real(
+                    writer, source, path, read
                 )
-                # Deleting or orphaning something absent is a successful no-op.
-                expect(writer.delete_projects(source, ["999"]), True, "absent delete")
-                expect(writer.orphan_bids(source, ["999"]), True, "absent orphan")
-                expect(read(), (without_beta, detached), "after absent")
-                # Moving binds the project and the restore project to every bid in
-                # the batch and leaves every other bid alone.
-                expect(
-                    writer.move_bids_to_project(source, ["101", "104"], pc, pa),
-                    True,
-                    "move",
+                without_beta, detached = (
+                    ProjectOperationsRealAccessTests._exercise_real_rename_and_delete(
+                        writer, manager, source, read, uids, (names, seeded)
+                    )
                 )
-                moved = detached | {101: (c, a), 104: (c, a)}
-                expect(read()[1], moved, "after move")
-                expect(
-                    writer.move_bids_to_project(source, ["102"], "999"),
-                    False,
-                    "move to absent project",
+                ProjectOperationsRealAccessTests._exercise_real_moves(
+                    writer, source, read, uids, detached
                 )
-                expect(
-                    writer.move_bids_to_project(source, ["102", "998"], pc),
-                    False,
-                    "move absent bid",
+                ProjectOperationsRealAccessTests._exercise_real_multi_delete(
+                    writer, source, path, read, uids, without_beta
                 )
-                expect(read()[1], moved, "after refused moves")
-                expect(writer.orphan_bids(source, ["101"]), True, "orphan")
-                expect(read()[1], moved | {101: (None, a)}, "after orphan")
-                # Deleting several projects at once detaches and removes every one
-                # of them (both columns) and leaves the bystander project and bid.
-                pd = int(writer.create_project(source, "Delta"))
-                pe = int(writer.create_project(source, "Epsilon"))
-                execute_all(
-                    path,
-                    [
-                        (
-                            (
-                                "INSERT INTO [Bids] ([UID], [JobName], [BidProjectUID], "
-                                "[OrigBidProjectUID]) VALUES (?, 'multi', ?, ?)"
-                            ),
-                            uid,
-                            project,
-                            orig,
-                        )
-                        for uid, project, orig in (
-                            (201, pd, pe),
-                            (202, pe, pd),
-                            (203, pd, a),
-                            (204, a, pe),
-                            (205, a, c),
-                        )
-                    ],
+                ProjectOperationsRealAccessTests._exercise_real_bulk(
+                    writer, source, path, read, uids
                 )
-                before_multi = read()
-                expect(
-                    {u: before_multi[1][u] for u in range(201, 206)},
-                    {
-                        201: (pd, pe),
-                        202: (pe, pd),
-                        203: (pd, a),
-                        204: (a, pe),
-                        205: (a, c),
-                    },
-                    "multi seed",
-                )
-                expect(
-                    writer.delete_projects(source, [str(pd), str(pe)]), True, "multi"
-                )
-                projects_now, bids_now = read()
-                expect(projects_now, without_beta, "multi projects")
-                expect(
-                    {u: bids_now[u] for u in range(201, 206)},
-                    {
-                        201: (None, None),
-                        202: (None, None),
-                        203: (None, a),
-                        204: (a, None),
-                        205: (a, c),
-                    },
-                    "multi bids",
-                )
-                expect(
-                    {u: v for u, v in bids_now.items() if u < _FIRST_MULTI_BID_UID},
-                    {
-                        u: v
-                        for u, v in before_multi[1].items()
-                        if u < _FIRST_MULTI_BID_UID
-                    },
-                    "multi bystanders",
-                )
-                # Batches larger than one chunk are applied completely.
-                connection = access._connect_mdb(path)
-                try:
-                    cursor = connection.cursor()
-                    for uid in range(1000, 1121):
-                        cursor.execute(
-                            "INSERT INTO [Bids] ([UID], [JobName], [BidProjectUID]) "
-                            "VALUES (?, 'bulk', ?)",
-                            uid,
-                            a,
-                        )
-                    connection.commit()
-                finally:
-                    connection.close()
-                batch = [str(uid) for uid in range(1000, 1120)]
-                expect(
-                    writer.move_bids_to_project(source, batch, pc), True, "bulk move"
-                )
-                after = read()[1]
-                expect(
-                    sorted(
-                        u
-                        for u, v in after.items()
-                        if u >= _FIRST_BULK_BID_UID and v[0] == c
-                    ),
-                    list(range(1000, 1120)),
-                    "bulk moved",
-                )
-                expect(after[1120], (a, None), "bulk bystander")
-                expect(writer.orphan_bids(source, batch), True, "bulk orphan")
-                after = read()[1]
-                expect(
-                    sorted(
-                        u
-                        for u, v in after.items()
-                        if u >= _FIRST_BULK_BID_UID and v[0] is None
-                    ),
-                    list(range(1000, 1120)),
-                    "bulk orphaned",
-                )
-                expect(after[1120], (a, None), "bulk bystander after orphan")
             finally:
                 manager.close()
+
+    @staticmethod
+    def _seed_real(writer, source, path, read):
+        expect = _expect_real
+        # The new file already holds the system project(s).
+        system = read()[0]
+        pa = writer.create_project(source, "Alpha")
+        pb = writer.create_project(source, "Beta")
+        pc = writer.create_project(source, "Gamma")
+        for value in (pa, pb, pc):
+            if value is None:
+                raise _project_creation_failed()
+        a, b, c = int(pa), int(pb), int(pc)
+        expect(len({a, b, c}), 3, "distinct project uids")
+        connection = access._connect_mdb(path)
+        try:
+            cursor = connection.cursor()
+            for uid, project, orig in (
+                (101, a, None),
+                (102, a, b),
+                (103, b, a),
+                (104, c, None),
+            ):
+                cursor.execute(
+                    "INSERT INTO [Bids] ([UID], [JobName], "
+                    "[BidProjectUID], [OrigBidProjectUID]) "
+                    "VALUES (?, 'bid', ?, ?)",
+                    uid,
+                    project,
+                    orig,
+                )
+            connection.commit()
+        finally:
+            connection.close()
+        seeded = {101: (a, None), 102: (a, b), 103: (b, a), 104: (c, None)}
+        names = system | {a: "Alpha", b: "Beta", c: "Gamma"}
+        expect(read(), (names, seeded), "seed")
+        return ((pa, pb, pc), (a, b, c)), names, seeded
+
+    @staticmethod
+    def _exercise_real_rename_and_delete(writer, manager, source, read, uids, state):
+        expect = _expect_real
+        (pa, pb, _pc), (a, b, c) = uids
+        names, seeded = state
+        # Rename touches only the target project.
+        expect(writer.rename_project(source, pa, "Renamed"), True, "rename")
+        renamed = names | {a: "Renamed"}
+        # Characterisation: renaming an absent project is a silent no-op.
+        expect(writer.rename_project(source, "999", "Ghost"), True, "absent")
+        expect(read(), (renamed, seeded), "after rename")
+        # A failed delete rolls the already executed detach updates back.
+        failing = _RealAccessFailingDeleteWriter(manager)
+        expect(failing.delete_projects(source, [pb]), False, "failed delete")
+        expect(read(), (renamed, seeded), "after rolled back delete")
+        # A real delete detaches only the bids that reference the project
+        # (either column) and never deletes a bid row.
+        expect(writer.delete_projects(source, [pb]), True, "delete")
+        without_beta = {u: n for u, n in renamed.items() if u != b}
+        detached = {
+            101: (a, None),
+            102: (a, None),
+            103: (None, a),
+            104: (c, None),
+        }
+        expect(
+            read(),
+            (without_beta, detached),
+            "after delete",
+        )
+        # Deleting or orphaning something absent is a successful no-op.
+        expect(writer.delete_projects(source, ["999"]), True, "absent delete")
+        expect(writer.orphan_bids(source, ["999"]), True, "absent orphan")
+        expect(read(), (without_beta, detached), "after absent")
+        return without_beta, detached
+
+    @staticmethod
+    def _exercise_real_moves(writer, source, read, uids, detached):
+        expect = _expect_real
+        (pa, _pb, pc), (a, _b, c) = uids
+        # Moving binds the project and the restore project to every bid in
+        # the batch and leaves every other bid alone.
+        expect(
+            writer.move_bids_to_project(source, ["101", "104"], pc, pa),
+            True,
+            "move",
+        )
+        moved = detached | {101: (c, a), 104: (c, a)}
+        expect(read()[1], moved, "after move")
+        expect(
+            writer.move_bids_to_project(source, ["102"], "999"),
+            False,
+            "move to absent project",
+        )
+        expect(
+            writer.move_bids_to_project(source, ["102", "998"], pc),
+            False,
+            "move absent bid",
+        )
+        expect(read()[1], moved, "after refused moves")
+        expect(writer.orphan_bids(source, ["101"]), True, "orphan")
+        expect(read()[1], moved | {101: (None, a)}, "after orphan")
+
+    @staticmethod
+    def _exercise_real_multi_delete(writer, source, path, read, uids, without_beta):
+        expect = _expect_real
+        execute_all = _execute_all_real
+        _pids, (a, _b, c) = uids
+        # Deleting several projects at once detaches and removes every one
+        # of them (both columns) and leaves the bystander project and bid.
+        pd = int(writer.create_project(source, "Delta"))
+        pe = int(writer.create_project(source, "Epsilon"))
+        execute_all(
+            path,
+            [
+                (
+                    (
+                        "INSERT INTO [Bids] ([UID], [JobName], [BidProjectUID], "
+                        "[OrigBidProjectUID]) VALUES (?, 'multi', ?, ?)"
+                    ),
+                    uid,
+                    project,
+                    orig,
+                )
+                for uid, project, orig in (
+                    (201, pd, pe),
+                    (202, pe, pd),
+                    (203, pd, a),
+                    (204, a, pe),
+                    (205, a, c),
+                )
+            ],
+        )
+        before_multi = read()
+        expect(
+            {u: before_multi[1][u] for u in range(201, 206)},
+            {
+                201: (pd, pe),
+                202: (pe, pd),
+                203: (pd, a),
+                204: (a, pe),
+                205: (a, c),
+            },
+            "multi seed",
+        )
+        expect(writer.delete_projects(source, [str(pd), str(pe)]), True, "multi")
+        projects_now, bids_now = read()
+        expect(projects_now, without_beta, "multi projects")
+        expect(
+            {u: bids_now[u] for u in range(201, 206)},
+            {
+                201: (None, None),
+                202: (None, None),
+                203: (None, a),
+                204: (a, None),
+                205: (a, c),
+            },
+            "multi bids",
+        )
+        expect(
+            {u: v for u, v in bids_now.items() if u < _FIRST_MULTI_BID_UID},
+            {u: v for u, v in before_multi[1].items() if u < _FIRST_MULTI_BID_UID},
+            "multi bystanders",
+        )
+
+    @staticmethod
+    def _exercise_real_bulk(writer, source, path, read, uids):
+        expect = _expect_real
+        (_pa, _pb, pc), (a, _b, c) = uids
+        # Batches larger than one chunk are applied completely.
+        connection = access._connect_mdb(path)
+        try:
+            cursor = connection.cursor()
+            for uid in range(1000, 1121):
+                cursor.execute(
+                    "INSERT INTO [Bids] ([UID], [JobName], [BidProjectUID]) "
+                    "VALUES (?, 'bulk', ?)",
+                    uid,
+                    a,
+                )
+            connection.commit()
+        finally:
+            connection.close()
+        batch = [str(uid) for uid in range(1000, 1120)]
+        expect(writer.move_bids_to_project(source, batch, pc), True, "bulk move")
+        after = read()[1]
+        expect(
+            sorted(
+                u for u, v in after.items() if u >= _FIRST_BULK_BID_UID and v[0] == c
+            ),
+            list(range(1000, 1120)),
+            "bulk moved",
+        )
+        expect(after[1120], (a, None), "bulk bystander")
+        expect(writer.orphan_bids(source, batch), True, "bulk orphan")
+        after = read()[1]
+        expect(
+            sorted(
+                u for u, v in after.items() if u >= _FIRST_BULK_BID_UID and v[0] is None
+            ),
+            list(range(1000, 1120)),
+            "bulk orphaned",
+        )
+        expect(after[1120], (a, None), "bulk bystander after orphan")
 
     @skips.requires_access
     def test_project_writes_scope_their_rows_and_roll_back_on_real_access(self):
@@ -1074,9 +1134,7 @@ class DeletedBidsProjectGuardTests(unittest.TestCase):
     def test_the_refusal_happens_before_the_database_is_opened(self):
         class _NoConnectionOps(RealContractOps):
             def _connection(self, _db_path):
-                raise AssertionError(
-                    "the guard must refuse before opening a connection"
-                )
+                raise _guard_must_refuse_before_opening()
 
         with self.assertLogs("test", "WARNING"):
             self.assertIs(

@@ -1,6 +1,12 @@
 import math
 from dataclasses import dataclass
 
+from ..errors import (
+    overlay_calibration_must_contain_finite_positive,
+    page_dimensions_must_be_finite,
+    page_dimensions_must_be_positive,
+)
+
 OST_PAGE_COORDINATE_DPI = 96.0
 
 
@@ -35,16 +41,16 @@ def initial_overlay_placement(
 ) -> InitialOverlayPlacement:
     overlay_units = overlay_units_per_sheet_inch(scale_factor1, scale_factor2)
     if overlay_units is None:
-        raise ValueError("Overlay calibration must contain finite positive values")
+        raise overlay_calibration_must_contain_finite_positive()
     try:
         width = float(width_inches)
         height = float(height_inches)
     except OverflowError as exc:
-        raise ValueError("Page dimensions must be finite") from exc
+        raise page_dimensions_must_be_finite() from exc
     if not math.isfinite(width) or not math.isfinite(height):
-        raise ValueError("Page dimensions must be finite")
+        raise page_dimensions_must_be_finite()
     if width <= 0.0 or height <= 0.0:
-        raise ValueError("Page dimensions must be positive")
+        raise page_dimensions_must_be_positive()
     return InitialOverlayPlacement(
         (0.0, 0.0, width * overlay_units, height * overlay_units)
     )

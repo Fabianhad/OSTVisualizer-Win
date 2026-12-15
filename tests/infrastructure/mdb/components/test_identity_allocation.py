@@ -9,6 +9,13 @@ from tests.helpers.mdb.operations import (
     _SqliteSchema,
 )
 
+_INSERT_SQL = "INSERT INTO {table} VALUES (7, 8)"
+_INSERT_2_SQL = "INSERT INTO BidConditions VALUES (1, {blank})"
+
+
+def _column_asked_for_missing(table_name) -> AssertionError:
+    return AssertionError(f"column asked for missing {table_name}")
+
 
 class IdentityAllocationPersistenceTests(unittest.TestCase):
     def test_self_reference_uid_allocation_prevents_late_binding(self):
@@ -21,7 +28,7 @@ class IdentityAllocationPersistenceTests(unittest.TestCase):
                 conn.execute(
                     f"CREATE TABLE {table} (UID INTEGER, {reference_column} INTEGER)"
                 )
-                conn.execute(f"INSERT INTO {table} VALUES (7, 8)")
+                conn.execute(_INSERT_SQL.format(table=table))
                 ops = _SqliteDuplicateOps(conn)
                 self.assertEqual(
                     ops._next_uid_preserving_references(
@@ -181,7 +188,7 @@ class IdentityAllocationReferenceEdgeTests(unittest.TestCase):
                 conn.execute("CREATE TABLE BidLayers (UID INTEGER)")
                 conn.execute("INSERT INTO BidLayers VALUES (3)")
                 conn.execute("CREATE TABLE BidConditions (UID INTEGER, BidLayerUID)")
-                conn.execute(f"INSERT INTO BidConditions VALUES (1, {blank})")
+                conn.execute(_INSERT_2_SQL.format(blank=blank))
                 conn.execute("CREATE TABLE BidZones (UID INTEGER, BidLayerUID)")
                 conn.execute("INSERT INTO BidZones VALUES (1, 9)")
                 self.assertEqual(self._alloc(conn, "BidLayers"), 10)
@@ -242,7 +249,7 @@ class IdentityAllocationSchemaAndBulkContractTests(unittest.TestCase):
 
             def column_exists(self, table_name, column_name):
                 if self.optional_table_missing(table_name):
-                    raise AssertionError(f"column asked for missing {table_name}")
+                    raise _column_asked_for_missing(table_name)
                 self.column_checks.append((table_name, column_name))
                 return super().column_exists(table_name, column_name)
 

@@ -4,6 +4,7 @@ import itertools
 import logging
 import os
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -119,9 +120,9 @@ from ...utils.qt_lifecycle import delete_later_if_valid
 from ...utils.scales import ALL_SCALES, ARCH_SCALES, SCALES_BY_STYLE
 from ...utils.theme import get_app_error_text_color
 from ...utils.windows import PersistentDialogWindowState
-from ..areas_dialog import BidAreasDialog
-from ..employees_dialog import EmployeesDialog
-from ..job_statuses_dialog import JobStatusesDialog
+from ..areas_dialog import BidAreasDialog, BidAreasSaveCallbacks
+from ..employees_dialog import EmployeesDialog, EmployeesDialogSources
+from ..job_statuses_dialog import JobStatusesDialog, JobStatusesDialogCallbacks
 from .components import (
     PAGE_SIZES,
     PREF_PAGE_SIZES,
@@ -221,6 +222,37 @@ class _PathLineEdit(QtWidgets.QLineEdit):
         self.setText(Path(self._path).name if self._path else "")
 
 
+@dataclass(frozen=True)
+class CoverSheetDialogSources:
+    save_job_statuses_fn: object = None
+    save_job_statuses_async_fn: object = None
+    reload_job_statuses_fn: object = None
+    save_employees_fn: object = None
+    save_employees_async_fn: object = None
+    save_pay_classes_fn: object = None
+    save_pay_classes_async_fn: object = None
+    reload_employees_fn: object = None
+    save_bid_areas_fn: object = None
+    save_bid_areas_async_fn: object = None
+    reload_bid_areas_fn: object = None
+    refresh_fn: object = None
+    save_cover_sheet_async_fn: object = None
+    get_used_area_uids_fn: object = None
+    pdf_page_sizes_fn: Callable[[str], list[PdfPageSize]] | None = None
+    pdf_page_naming_fn: Callable[[], str] | None = None
+    pages_with_takeoffs: set | None = None
+    pages_requiring_delete_confirmation: set | None = None
+    pdf_metadata_pool: IRunnablePool | None = None
+    employee_usage_fn: object = None
+    pay_class_usage_fn: object = None
+    job_status_usage_fn: object = None
+    event_bus: object = None
+    database_id: str = ""
+
+
+_NO_SOURCES = CoverSheetDialogSources()
+
+
 class CoverSheetDialog(QtWidgets.QDialog):
     _ITEM_ROLE = QtCore.Qt.ItemDataRole.UserRole
     _PAGE_SIZE_COLUMN = 2
@@ -240,39 +272,17 @@ class CoverSheetDialog(QtWidgets.QDialog):
         parent: QtWidgets.QWidget,
         cover_sheet_data: CoverSheetData,
         workspace_state_model,
+        *,
         used_employee_uids: set | None = None,
         has_license: bool = True,
         context: CoverSheetContext | None = None,
-        save_job_statuses_fn=None,
-        save_job_statuses_async_fn=None,
-        reload_job_statuses_fn=None,
-        save_employees_fn=None,
-        save_employees_async_fn=None,
-        save_pay_classes_fn=None,
-        save_pay_classes_async_fn=None,
-        reload_employees_fn=None,
-        save_bid_areas_fn=None,
-        save_bid_areas_async_fn=None,
-        reload_bid_areas_fn=None,
-        refresh_fn=None,
-        save_cover_sheet_async_fn=None,
-        get_used_area_uids_fn=None,
-        pdf_page_sizes_fn: Callable[[str], list[PdfPageSize]] | None = None,
-        pdf_page_naming_fn: Callable[[], str] | None = None,
         bid_ref: BidRef | None = None,
         create_mode: bool = False,
-        pages_with_takeoffs: set | None = None,
-        pages_requiring_delete_confirmation: set | None = None,
-        pdf_metadata_pool: IRunnablePool | None = None,
-        employee_usage_fn=None,
-        pay_class_usage_fn=None,
-        job_status_usage_fn=None,
-        event_bus=None,
-        database_id: str = "",
+        sources: CoverSheetDialogSources = _NO_SOURCES,
     ):
         super().__init__(parent)
-        self._master_data_event_bus = event_bus
-        self._master_data_database_id = database_id
+        self._master_data_event_bus = sources.event_bus
+        self._master_data_database_id = sources.database_id
         self.icon_provider = icon_provider
         self.data = cover_sheet_data
         self._workspace_state_model = workspace_state_model
@@ -280,18 +290,18 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self._used_employee_uids: set = used_employee_uids or set()
         self._bid_ref = context.bid_ref if context else bid_ref
         self._create_mode = create_mode
-        self._pages_with_takeoffs: set = pages_with_takeoffs or set()
+        self._pages_with_takeoffs: set = sources.pages_with_takeoffs or set()
         self._pages_requiring_delete_confirmation: set = (
-            pages_requiring_delete_confirmation
-            if pages_requiring_delete_confirmation is not None
+            sources.pages_requiring_delete_confirmation
+            if sources.pages_requiring_delete_confirmation is not None
             else self._pages_with_takeoffs
         )
-        self._pdf_page_naming_fn = pdf_page_naming_fn
+        self._pdf_page_naming_fn = sources.pdf_page_naming_fn
         self._dialog_generation = next(_DIALOG_GENERATIONS)
         self._next_metadata_request = itertools.count(1)
         self._metadata_loader = PdfMetadataLoader(
-            pdf_page_sizes_fn,
-            thread_pool=pdf_metadata_pool,
+            sources.pdf_page_sizes_fn,
+            thread_pool=sources.pdf_metadata_pool,
         )
         self._metadata_loader.result_ready.connect(self._on_pdf_metadata_result)
         self._draft_icon_default = IconManager.colored_icon(
@@ -303,29 +313,44 @@ class CoverSheetDialog(QtWidgets.QDialog):
         if context is not None:
             self._save_job_statuses_fn = context.save_job_statuses
             self._reload_job_statuses_fn = (
-                reload_job_statuses_fn or context.reload_job_statuses
+                sources.reload_job_statuses_fn or context.reload_job_statuses
             )
             self._save_employees_fn = context.save_employees
             self._save_pay_classes_fn = context.save_pay_classes
             self._reload_employees_fn = (
-                reload_employees_fn or context.reload_employees_and_pay_classes
+                sources.reload_employees_fn or context.reload_employees_and_pay_classes
             )
             self._save_bid_areas_fn = context.save_bid_areas
-            self._reload_bid_areas_fn = reload_bid_areas_fn or context.reload_bid_areas
+            self._reload_bid_areas_fn = (
+                sources.reload_bid_areas_fn or context.reload_bid_areas
+            )
             self._refresh_fn = context.refresh
         else:
-            self._save_job_statuses_fn = save_job_statuses_fn
-            self._reload_job_statuses_fn = reload_job_statuses_fn
-            self._save_employees_fn = save_employees_fn
-            self._save_pay_classes_fn = save_pay_classes_fn
-            self._reload_employees_fn = reload_employees_fn
-            self._save_bid_areas_fn = save_bid_areas_fn
-            self._reload_bid_areas_fn = reload_bid_areas_fn
-            self._refresh_fn = refresh_fn
-        self._get_used_area_uids_fn = get_used_area_uids_fn
-        self._employee_usage_fn = employee_usage_fn
-        self._pay_class_usage_fn = pay_class_usage_fn
-        self._job_status_usage_fn = job_status_usage_fn
+            self._save_job_statuses_fn = sources.save_job_statuses_fn
+            self._reload_job_statuses_fn = sources.reload_job_statuses_fn
+            self._save_employees_fn = sources.save_employees_fn
+            self._save_pay_classes_fn = sources.save_pay_classes_fn
+            self._reload_employees_fn = sources.reload_employees_fn
+            self._save_bid_areas_fn = sources.save_bid_areas_fn
+            self._reload_bid_areas_fn = sources.reload_bid_areas_fn
+            self._refresh_fn = sources.refresh_fn
+        self._get_used_area_uids_fn = sources.get_used_area_uids_fn
+        self._employee_usage_fn = sources.employee_usage_fn
+        self._pay_class_usage_fn = sources.pay_class_usage_fn
+        self._job_status_usage_fn = sources.job_status_usage_fn
+        self._init_edit_state()
+        self._save_job_statuses_async_fn = sources.save_job_statuses_async_fn
+        self._save_employees_async_fn = sources.save_employees_async_fn
+        self._save_pay_classes_async_fn = sources.save_pay_classes_async_fn
+        self._save_bid_areas_async_fn = sources.save_bid_areas_async_fn
+        self._save_cover_sheet_async_fn = sources.save_cover_sheet_async_fn
+        self._setup_ui()
+        self._populate()
+        self._install_persistent_state()
+        if sources.event_bus is not None:
+            self._subscribe_master_data_events(sources.event_bus)
+
+    def _init_edit_state(self) -> None:
         self._page_rows: dict[str, CoverSheetPageRow] = {}
         self._page_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
         self._folder_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
@@ -340,13 +365,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self._operation_pending = False
         self._save_done = False
         self._active_sub_dialog = None
-        self._save_job_statuses_async_fn = save_job_statuses_async_fn
-        self._save_employees_async_fn = save_employees_async_fn
-        self._save_pay_classes_async_fn = save_pay_classes_async_fn
-        self._save_bid_areas_async_fn = save_bid_areas_async_fn
-        self._save_cover_sheet_async_fn = save_cover_sheet_async_fn
-        self._setup_ui()
-        self._populate()
+
+    def _install_persistent_state(self) -> None:
         self._plan_header_controller = PersistentHeaderController(
             self.plan_tree,
             "cover_sheet_pages",
@@ -369,14 +389,15 @@ class CoverSheetDialog(QtWidgets.QDialog):
             self._workspace_state_model,
             _DIALOG_WINDOW_STATE_KEY,
         )
-        if event_bus is not None:
-            callback = self._on_master_data_changed
-            event_bus.subscribe(AppEvents.REMOTE_MASTER_DATA_CHANGED, callback)
-            self.destroyed.connect(
-                lambda: event_bus.unsubscribe(
-                    AppEvents.REMOTE_MASTER_DATA_CHANGED, callback
-                )
+
+    def _subscribe_master_data_events(self, event_bus) -> None:
+        callback = self._on_master_data_changed
+        event_bus.subscribe(AppEvents.REMOTE_MASTER_DATA_CHANGED, callback)
+        self.destroyed.connect(
+            lambda: event_bus.unsubscribe(
+                AppEvents.REMOTE_MASTER_DATA_CHANGED, callback
             )
+        )
 
     def _on_master_data_changed(self, database_id: str = "", families=()) -> None:
         if (
@@ -455,6 +476,11 @@ class CoverSheetDialog(QtWidgets.QDialog):
     def _setup_top_section(self) -> QtWidgets.QHBoxLayout:
         top_section = QtWidgets.QHBoxLayout()
         top_section.setSpacing(RELAXED_SPACING)
+        top_section.addLayout(self._build_top_form_grid(), 1)
+        top_section.addLayout(self._build_top_buttons())
+        return top_section
+
+    def _build_top_form_grid(self) -> QtWidgets.QGridLayout:
         form_grid = QtWidgets.QGridLayout()
         form_grid.setSpacing(COMPACT_SPACING)
         form_grid.setHorizontalSpacing(RELAXED_SPACING)
@@ -466,18 +492,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             return lbl
 
         form_grid.addWidget(_flbl(COVER_SHEET_DIALOG_LABEL_JOB_STATUS), 0, 0)
-        self.combo_job_status = QtWidgets.QComboBox()
-        self.combo_job_status.setEditable(True)
-        self.combo_job_status.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
-        self._btn_job_status_picker = QtWidgets.QPushButton("...")
-        apply_no_highlight_button_policy(self._btn_job_status_picker)
-        self._btn_job_status_picker.setFixedWidth(28)
-        self._btn_job_status_picker.clicked.connect(self._open_job_statuses_picker)
-        _js_row = QtWidgets.QHBoxLayout()
-        _js_row.setSpacing(COMPACT_SPACING)
-        _js_row.addWidget(self.combo_job_status, 1)
-        _js_row.addWidget(self._btn_job_status_picker)
-        form_grid.addLayout(_js_row, 0, 1)
+        form_grid.addLayout(self._build_job_status_row(), 0, 1)
         form_grid.addWidget(_flbl(COVER_SHEET_DIALOG_LABEL_NO), 0, 2)
         self.edit_bid_no = QtWidgets.QLineEdit()
         form_grid.addWidget(self.edit_bid_no, 0, 3)
@@ -488,18 +503,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self.edit_job_id = QtWidgets.QLineEdit()
         form_grid.addWidget(self.edit_job_id, 1, 3)
         form_grid.addWidget(_flbl(COVER_SHEET_DIALOG_LABEL_ESTIMATOR), 2, 0)
-        self.combo_estimator = QtWidgets.QComboBox()
-        self.combo_estimator.setEditable(True)
-        self.combo_estimator.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
-        self._btn_employees = QtWidgets.QPushButton("...")
-        apply_no_highlight_button_policy(self._btn_employees)
-        self._btn_employees.setFixedWidth(28)
-        self._btn_employees.clicked.connect(self._open_employees_picker)
-        _est_row = QtWidgets.QHBoxLayout()
-        _est_row.setSpacing(COMPACT_SPACING)
-        _est_row.addWidget(self.combo_estimator, 1)
-        _est_row.addWidget(self._btn_employees)
-        form_grid.addLayout(_est_row, 2, 1, 1, 3)
+        form_grid.addLayout(self._build_estimator_row(), 2, 1, 1, 3)
         notes_label = QtWidgets.QLabel(COVER_SHEET_DIALOG_LABEL_NOTES)
         notes_label.setAlignment(
             QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignRight
@@ -519,7 +523,37 @@ class CoverSheetDialog(QtWidgets.QDialog):
         form_grid.setColumnStretch(1, 3)
         form_grid.setColumnStretch(3, 1)
         self.combo_job_status.currentIndexChanged.connect(self._on_job_status_changed)
-        top_section.addLayout(form_grid, 1)
+        return form_grid
+
+    def _build_job_status_row(self) -> QtWidgets.QHBoxLayout:
+        self.combo_job_status = QtWidgets.QComboBox()
+        self.combo_job_status.setEditable(True)
+        self.combo_job_status.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
+        self._btn_job_status_picker = QtWidgets.QPushButton("...")
+        apply_no_highlight_button_policy(self._btn_job_status_picker)
+        self._btn_job_status_picker.setFixedWidth(28)
+        self._btn_job_status_picker.clicked.connect(self._open_job_statuses_picker)
+        _js_row = QtWidgets.QHBoxLayout()
+        _js_row.setSpacing(COMPACT_SPACING)
+        _js_row.addWidget(self.combo_job_status, 1)
+        _js_row.addWidget(self._btn_job_status_picker)
+        return _js_row
+
+    def _build_estimator_row(self) -> QtWidgets.QHBoxLayout:
+        self.combo_estimator = QtWidgets.QComboBox()
+        self.combo_estimator.setEditable(True)
+        self.combo_estimator.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
+        self._btn_employees = QtWidgets.QPushButton("...")
+        apply_no_highlight_button_policy(self._btn_employees)
+        self._btn_employees.setFixedWidth(28)
+        self._btn_employees.clicked.connect(self._open_employees_picker)
+        _est_row = QtWidgets.QHBoxLayout()
+        _est_row.setSpacing(COMPACT_SPACING)
+        _est_row.addWidget(self.combo_estimator, 1)
+        _est_row.addWidget(self._btn_employees)
+        return _est_row
+
+    def _build_top_buttons(self) -> QtWidgets.QVBoxLayout:
         right_buttons = QtWidgets.QVBoxLayout()
         right_buttons.setSpacing(COMPACT_SPACING)
         self.ok_button = QtWidgets.QPushButton(COVER_SHEET_DIALOG_BUTTON_OK)
@@ -537,8 +571,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self.btn_bid_areas.clicked.connect(self._open_bid_areas_dialog)
         right_buttons.addWidget(self.btn_bid_areas)
         right_buttons.addStretch()
-        top_section.addLayout(right_buttons)
-        return top_section
+        return right_buttons
 
     def _setup_plan_tab(self) -> QtWidgets.QWidget:
         plan_tab = QtWidgets.QWidget()
@@ -1089,15 +1122,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self.edit_notes.setPlainText(self.data.notes)
         qdate, time_tuple = self._parse_bid_date(self.data.bid_date)
         self.date_edit.setDate(qdate)
-        best_idx = 0
-        if time_tuple:
-            best_diff = float("inf")
-            for i, (h, m, _) in enumerate(TIME_OPTIONS):
-                diff = abs(h * 60 + m - time_tuple[0] * 60 - time_tuple[1])
-                if diff < best_diff:
-                    best_diff = diff
-                    best_idx = i
-        self.combo_time.setCurrentIndex(best_idx)
+        self.combo_time.setCurrentIndex(self._closest_time_option_index(time_tuple))
         is_mm = self.data.measure_base == 1
         self.radio_mm.setChecked(is_mm)
         self.radio_inches.setChecked(not is_mm)
@@ -1116,6 +1141,28 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 break
         self._populate_pref_scale_combo(self.data.scale_style)
         self._select_pref_scale(self.data.scale_factor1, self.data.scale_factor2)
+        self._select_preferred_page_size()
+        for folder in self.data.folders.values():
+            self._add_folder_item(None, folder)
+        for page in self.data.pages_without_folder:
+            self._add_page_item(None, page)
+        self.plan_tree.expandAll()
+        del blockers
+        self._on_job_status_changed()
+
+    @staticmethod
+    def _closest_time_option_index(time_tuple) -> int:
+        best_idx = 0
+        if time_tuple:
+            best_diff = float("inf")
+            for i, (h, m, _) in enumerate(TIME_OPTIONS):
+                diff = abs(h * 60 + m - time_tuple[0] * 60 - time_tuple[1])
+                if diff < best_diff:
+                    best_diff = diff
+                    best_idx = i
+        return best_idx
+
+    def _select_preferred_page_size(self) -> None:
         for i in range(self.combo_pref_page_size.count()):
             pw, ph = self.combo_pref_page_size.itemData(i)
             if (
@@ -1127,13 +1174,6 @@ class CoverSheetDialog(QtWidgets.QDialog):
             ):
                 self.combo_pref_page_size.setCurrentIndex(i)
                 break
-        for folder in self.data.folders.values():
-            self._add_folder_item(None, folder)
-        for page in self.data.pages_without_folder:
-            self._add_page_item(None, page)
-        self.plan_tree.expandAll()
-        del blockers
-        self._on_job_status_changed()
 
     def set_interactive(self, enabled: bool) -> None:
         if not enabled:
@@ -1299,10 +1339,12 @@ class CoverSheetDialog(QtWidgets.QDialog):
             job_statuses=self.data.job_statuses,
             selected_uid=str(current_uid),
             used_job_status_uids=self.data.used_job_status_uids,
-            used_uids_fn=self._job_status_usage_fn,
+            callbacks=JobStatusesDialogCallbacks(
+                used_uids_fn=self._job_status_usage_fn,
+                save_fn=self._save_job_statuses_fn,
+                save_async_fn=self._save_job_statuses_async_fn,
+            ),
             initial_name=initial_name,
-            save_fn=self._save_job_statuses_fn,
-            save_async_fn=self._save_job_statuses_async_fn,
             workspace_state_model=self._workspace_state_model,
         )
         self._active_sub_dialog = dialog
@@ -1356,14 +1398,16 @@ class CoverSheetDialog(QtWidgets.QDialog):
             employees=self._all_employees,
             selected_uid=str(current_uid),
             used_uids=self._used_employee_uids,
-            used_uids_fn=self._employee_usage_fn,
-            pay_class_usage_fn=self._pay_class_usage_fn,
+            sources=EmployeesDialogSources(
+                used_uids_fn=self._employee_usage_fn,
+                pay_class_usage_fn=self._pay_class_usage_fn,
+                save_fn=self._save_employees_fn,
+                save_async_fn=self._save_employees_async_fn,
+                pay_classes_save_fn=self._save_pay_classes_fn,
+                pay_classes_save_async_fn=self._save_pay_classes_async_fn,
+            ),
             pay_classes=self.data.pay_classes,
             initial_first_name=initial_first_name,
-            save_fn=self._save_employees_fn,
-            save_async_fn=self._save_employees_async_fn,
-            pay_classes_save_fn=self._save_pay_classes_fn,
-            pay_classes_save_async_fn=self._save_pay_classes_async_fn,
             workspace_state_model=self._workspace_state_model,
         )
         self._active_sub_dialog = dialog
@@ -1443,8 +1487,10 @@ class CoverSheetDialog(QtWidgets.QDialog):
             self.icon_provider,
             parent=self,
             bid_areas=bid_areas,
-            save_fn=save_bid_areas if self._save_bid_areas_fn else None,
-            save_async_fn=self._save_bid_areas_async_fn,
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=save_bid_areas if self._save_bid_areas_fn else None,
+                save_async_fn=self._save_bid_areas_async_fn,
+            ),
             used_uids_fn=self._get_used_area_uids_fn,
             has_license=self._has_license,
             bid_ref=self._bid_ref,
@@ -1506,10 +1552,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self._wire_page_widgets(
             item,
             page.uid,
-            page.width,
-            page.height,
-            page.scale_factor1,
-            page.scale_factor2,
+            (page.width, page.height),
+            (page.scale_factor1, page.scale_factor2),
             page.show_mode,
             page.image_path,
             page.overlay_image_path,
@@ -1702,10 +1746,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
             self._wire_page_widgets(
                 new_item,
                 new_uid,
-                width,
-                height,
-                default_scale[0],
-                default_scale[1],
+                (width, height),
+                (default_scale[0], default_scale[1]),
                 0,
                 path,
                 "",
@@ -1816,10 +1858,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self._wire_page_widgets(
             item,
             new_uid,
-            def_size[0],
-            def_size[1],
-            def_scale[0],
-            def_scale[1],
+            (def_size[0], def_size[1]),
+            (def_scale[0], def_scale[1]),
             0,
             "",
             "",
@@ -1880,20 +1920,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
                     ),
                 )
                 return
-        items_to_delete = []
-        for item in selected:
-            data = item.data(0, self._ITEM_ROLE) or ()
-            if not data:
-                continue
-            if data[0] != "page":
-                items_to_delete.append(item)
-                continue
-            uid = str(data[1])
-            if uid in self._pages_requiring_delete_confirmation:
-                page_name = item.text(1) or item.text(0) or uid
-                if not confirm_delete_page_with_contents(self, page_name):
-                    continue
-            items_to_delete.append(item)
+        items_to_delete = self._confirmed_delete_items(selected)
         for item in items_to_delete:
             data = item.data(0, self._ITEM_ROLE) or ()
             if not data:
@@ -1920,6 +1947,25 @@ class CoverSheetDialog(QtWidgets.QDialog):
         if self._count_pages() == 0:
             self._add_new_page()
         self._update_action_button_states()
+
+    def _confirmed_delete_items(
+        self, selected: list[QtWidgets.QTreeWidgetItem]
+    ) -> list[QtWidgets.QTreeWidgetItem]:
+        items_to_delete = []
+        for item in selected:
+            data = item.data(0, self._ITEM_ROLE) or ()
+            if not data:
+                continue
+            if data[0] != "page":
+                items_to_delete.append(item)
+                continue
+            uid = str(data[1])
+            if uid in self._pages_requiring_delete_confirmation:
+                page_name = item.text(1) or item.text(0) or uid
+                if not confirm_delete_page_with_contents(self, page_name):
+                    continue
+            items_to_delete.append(item)
+        return items_to_delete
 
     def _duplicate_page(self) -> None:
         selected = self.plan_tree.selectedItems()
@@ -1949,10 +1995,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self._wire_page_widgets(
             item,
             new_uid,
-            src_row.width,
-            src_row.height,
-            src_row.scale_factor1,
-            src_row.scale_factor2,
+            (src_row.width, src_row.height),
+            (src_row.scale_factor1, src_row.scale_factor2),
             src_row.show_mode,
             src_row.image_path,
             src_row.overlay_path,
@@ -2058,10 +2102,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 self._wire_page_widgets(
                     item,
                     new_uid,
-                    pg_w,
-                    pg_h,
-                    def_scale[0],
-                    def_scale[1],
+                    (pg_w, pg_h),
+                    (def_scale[0], def_scale[1]),
                     0,
                     file_path,
                     "",
@@ -2335,10 +2377,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self,
         item: QtWidgets.QTreeWidgetItem,
         uid: str,
-        size_w: float,
-        size_h: float,
-        sf1: float,
-        sf2: float,
+        size: tuple[float, float],
+        scale: tuple[float, float],
         show_mode: int,
         image_path: str,
         overlay_path: str,
@@ -2348,6 +2388,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
         multi_page_count: int = 0,
     ) -> None:
         page_sizes = tuple(pdf_page_sizes) if pdf_page_sizes is not None else None
+        size_w, size_h = size
+        sf1, sf2 = scale
         row = CoverSheetPageRow(
             width=size_w,
             height=size_h,

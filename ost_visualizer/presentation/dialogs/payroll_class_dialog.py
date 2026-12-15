@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Any
 
 from PySide6 import QtCore, QtWidgets
@@ -25,6 +26,19 @@ from ..utils.windows import PersistentDialogWindowState
 _DIALOG_WINDOW_STATE_KEY = "payroll_classes"
 
 
+@dataclass(frozen=True)
+class PayrollClassDialogSources:
+    save_fn: object = None
+    save_async_fn: object = None
+    used_uids_fn: object = None
+    reload_pay_classes_fn: object = None
+    event_bus: object = None
+    database_id: str = ""
+
+
+_NO_SOURCES = PayrollClassDialogSources()
+
+
 class PayrollClassListDialog(BasePickerDialog):
     _window_title = PAYROLL_CLASS_DIALOG_TITLE_PAYROLL_CLASS_LIST
     _button_width = PAYROLL_CLASS_BUTTON_WIDTH
@@ -38,22 +52,18 @@ class PayrollClassListDialog(BasePickerDialog):
         icon_provider,
         workspace_state_model,
         parent: QtWidgets.QWidget | None = None,
+        *,
         pay_classes: list[PayClass] | None = None,
         selected_uid: str = "",
         used_pay_class_uids: set[str] | None = None,
         initial_name: str | None = None,
-        save_fn=None,
-        save_async_fn=None,
         menu_mode: bool = False,
-        used_uids_fn=None,
-        reload_pay_classes_fn=None,
-        event_bus=None,
-        database_id: str = "",
+        sources: PayrollClassDialogSources = _NO_SOURCES,
     ):
         self._authoritative_names = {str(pc.uid): pc.name for pc in (pay_classes or [])}
-        self._master_data_event_bus = event_bus
-        self._master_data_database_id = database_id
-        self._reload_pay_classes_fn = reload_pay_classes_fn
+        self._master_data_event_bus = sources.event_bus
+        self._master_data_database_id = sources.database_id
+        self._reload_pay_classes_fn = sources.reload_pay_classes_fn
         self._pending_authoritative_changes = set()
         self.was_cancelled: bool = False
         items = [
@@ -66,10 +76,10 @@ class PayrollClassListDialog(BasePickerDialog):
             items=items,
             selected_uid=selected_uid,
             used_uids=used_pay_class_uids,
-            used_uids_fn=used_uids_fn,
+            used_uids_fn=sources.used_uids_fn,
             initial_name=initial_name,
-            save_fn=save_fn,
-            save_async_fn=save_async_fn,
+            save_fn=sources.save_fn,
+            save_async_fn=sources.save_async_fn,
             accept_button_text=(
                 PAYROLL_CLASS_DIALOG_BUTTON_OK
                 if menu_mode
@@ -93,11 +103,11 @@ class PayrollClassListDialog(BasePickerDialog):
             _DIALOG_WINDOW_STATE_KEY,
             QtCore.QSize(PAYROLL_CLASS_WINDOW_WIDTH, PAYROLL_CLASS_WINDOW_HEIGHT),
         )
-        if event_bus is not None:
+        if sources.event_bus is not None:
             callback = self._on_master_data_changed
-            event_bus.subscribe(AppEvents.REMOTE_MASTER_DATA_CHANGED, callback)
+            sources.event_bus.subscribe(AppEvents.REMOTE_MASTER_DATA_CHANGED, callback)
             self.destroyed.connect(
-                lambda: event_bus.unsubscribe(
+                lambda: sources.event_bus.unsubscribe(
                     AppEvents.REMOTE_MASTER_DATA_CHANGED, callback
                 )
             )

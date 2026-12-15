@@ -7,14 +7,14 @@ from ...database.bid_owned_identity import (
     require_existing_unique_bid_owned_uid_matches,
     require_unique_bid_owned_uid_matches,
 )
+from ...errors import cannot_delete_the_system_project_uid
 from .identity_allocation import AccessIdentityAllocationMixin
 
 
 def _require_no_system_project(uids) -> None:
     if any(is_deleted_bids_project_uid(str(uid)) for uid in uids):
-        raise ValueError(
-            f"Cannot delete the system project {DELETED_BIDS_PROJECT_NAME!r} "
-            f"(UID {DELETED_BIDS_PROJECT_UID})"
+        raise cannot_delete_the_system_project_uid(
+            DELETED_BIDS_PROJECT_NAME, DELETED_BIDS_PROJECT_UID
         )
 
 

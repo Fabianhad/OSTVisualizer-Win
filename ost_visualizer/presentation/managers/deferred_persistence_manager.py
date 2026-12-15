@@ -61,6 +61,15 @@ class _DeferredVisualState:
     origin_revision: int
 
 
+@dataclass(frozen=True)
+class _VisualSettingWrite:
+    db_path: str
+    resource_uid: str
+    setting_kind: str
+    values: list
+    fallback: Callable[[], bool]
+
+
 class DeferredPersistenceManager(QtCore.QObject):
     DEBOUNCE_MS = 500
 
@@ -342,15 +351,17 @@ class DeferredPersistenceManager(QtCore.QObject):
             LAYER_SHOW_KIND,
             (LAYER_SHOW_KIND, db_path, layer_uid),
             f"layer visibility for layer {layer_uid}",
-            db_path,
-            layer_uid,
-            "layer_show",
-            [show],
-            lambda: self._write_service.update_layer_show(
+            _VisualSettingWrite(
                 db_path,
                 layer_uid,
-                show,
-                publish_database_refreshed_after_write=False,
+                "layer_show",
+                [show],
+                lambda: self._write_service.update_layer_show(
+                    db_path,
+                    layer_uid,
+                    show,
+                    publish_database_refreshed_after_write=False,
+                ),
             ),
             restore_authoritative=restore_authoritative,
             project_value=project_value,
@@ -376,16 +387,18 @@ class DeferredPersistenceManager(QtCore.QObject):
             ALL_LAYERS_SHOW_KIND,
             (ALL_LAYERS_SHOW_KIND, db_path, str(bid_uid)),
             f"visibility for all layers in bid {bid_uid}",
-            db_path,
-            str(bid_uid),
-            ALL_LAYERS_SHOW_KIND,
-            [show, list(captured_layer_uids)],
-            lambda: self._write_service.update_all_layers_show(
+            _VisualSettingWrite(
                 db_path,
-                bid_uid,
-                show,
-                list(captured_layer_uids),
-                publish_database_refreshed_after_write=False,
+                str(bid_uid),
+                ALL_LAYERS_SHOW_KIND,
+                [show, list(captured_layer_uids)],
+                lambda: self._write_service.update_all_layers_show(
+                    db_path,
+                    bid_uid,
+                    show,
+                    list(captured_layer_uids),
+                    publish_database_refreshed_after_write=False,
+                ),
             ),
             restore_authoritative=restore_authoritative,
             project_value=project_value,
@@ -423,15 +436,17 @@ class DeferredPersistenceManager(QtCore.QObject):
             "page_show_mode",
             self._page_visual_key("page_show_mode", db_path, page_uid, bid_uid),
             f"page display mode for page {page_uid}",
-            db_path,
-            page_uid,
-            "show_mode",
-            [show_mode],
-            lambda: self._write_service.save_page_show_mode(
+            _VisualSettingWrite(
                 db_path,
                 page_uid,
-                show_mode,
-                publish_database_refreshed_after_write=False,
+                "show_mode",
+                [show_mode],
+                lambda: self._write_service.save_page_show_mode(
+                    db_path,
+                    page_uid,
+                    show_mode,
+                    publish_database_refreshed_after_write=False,
+                ),
             ),
             restore_authoritative=restore_authoritative,
             project_value=project_value,
@@ -451,15 +466,17 @@ class DeferredPersistenceManager(QtCore.QObject):
             "page_area_selection",
             self._page_visual_key("page_area_selection", db_path, page_uid, bid_uid),
             f"selected area for page {page_uid}",
-            db_path,
-            page_uid,
-            "area",
-            [area_uid],
-            lambda: self._write_service.save_page_area(
+            _VisualSettingWrite(
                 db_path,
                 page_uid,
-                area_uid,
-                publish_database_refreshed_after_write=False,
+                "area",
+                [area_uid],
+                lambda: self._write_service.save_page_area(
+                    db_path,
+                    page_uid,
+                    area_uid,
+                    publish_database_refreshed_after_write=False,
+                ),
             ),
             restore_authoritative=restore_authoritative,
             project_value=project_value,
@@ -479,11 +496,13 @@ class DeferredPersistenceManager(QtCore.QObject):
             "page_invert",
             self._page_visual_key("page_invert", db_path, page_uid, bid_uid),
             f"page invert state for page {page_uid}",
-            db_path,
-            page_uid,
-            "invert",
-            [invert],
-            lambda: self._write_service.save_page_invert(db_path, page_uid, invert),
+            _VisualSettingWrite(
+                db_path,
+                page_uid,
+                "invert",
+                [invert],
+                lambda: self._write_service.save_page_invert(db_path, page_uid, invert),
+            ),
             restore_authoritative=restore_authoritative,
             project_value=project_value,
         )
@@ -502,11 +521,15 @@ class DeferredPersistenceManager(QtCore.QObject):
             "page_bitonal",
             self._page_visual_key("page_bitonal", db_path, page_uid, bid_uid),
             f"page bitonal state for page {page_uid}",
-            db_path,
-            page_uid,
-            "bitonal",
-            [bitonal],
-            lambda: self._write_service.save_page_bitonal(db_path, page_uid, bitonal),
+            _VisualSettingWrite(
+                db_path,
+                page_uid,
+                "bitonal",
+                [bitonal],
+                lambda: self._write_service.save_page_bitonal(
+                    db_path, page_uid, bitonal
+                ),
+            ),
             restore_authoritative=restore_authoritative,
             project_value=project_value,
         )
@@ -526,17 +549,19 @@ class DeferredPersistenceManager(QtCore.QObject):
             "page_overlay_rect",
             self._page_visual_key("page_overlay_rect", db_path, page_uid, bid_uid),
             f"overlay rectangle for page {page_uid}",
-            db_path,
-            page_uid,
-            "overlay_rect",
-            [list(rect)],
-            lambda: bool(
-                self._write_service.save_page_overlay_rect_result(
-                    db_path,
-                    page_uid,
-                    rect,
-                    publish_database_refreshed_after_write=False,
-                ).write_success
+            _VisualSettingWrite(
+                db_path,
+                page_uid,
+                "overlay_rect",
+                [list(rect)],
+                lambda: bool(
+                    self._write_service.save_page_overlay_rect_result(
+                        db_path,
+                        page_uid,
+                        rect,
+                        publish_database_refreshed_after_write=False,
+                    ).write_success
+                ),
             ),
             restore_authoritative=restore_authoritative,
             project_value=project_value,
@@ -563,20 +588,22 @@ class DeferredPersistenceManager(QtCore.QObject):
             "page_overlay_rect",
             self._page_visual_key("page_overlay_rect", db_path, page_uid, bid_uid),
             f"overlay placement for page {page_uid}",
-            db_path,
-            page_uid,
-            "overlay_placement",
-            [list(rect), rotation, resized, deskew],
-            lambda: bool(
-                self._write_service.save_page_overlay_placement_result(
-                    db_path,
-                    page_uid,
-                    rect,
-                    rotation,
-                    resized,
-                    deskew,
-                    publish_database_refreshed_after_write=False,
-                ).write_success
+            _VisualSettingWrite(
+                db_path,
+                page_uid,
+                "overlay_placement",
+                [list(rect), rotation, resized, deskew],
+                lambda: bool(
+                    self._write_service.save_page_overlay_placement_result(
+                        db_path,
+                        page_uid,
+                        rect,
+                        rotation,
+                        resized,
+                        deskew,
+                        publish_database_refreshed_after_write=False,
+                    ).write_success
+                ),
             ),
             restore_authoritative=restore_authoritative,
             project_value=project_value,
@@ -587,11 +614,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         kind: str,
         key: DeferredPersistenceKey,
         description: str,
-        db_path: str,
-        resource_uid: str,
-        setting_kind: str,
-        values: list,
-        fallback: Callable[[], bool],
+        write: _VisualSettingWrite,
         *,
         restore_authoritative: Callable[[], None] | None,
         project_value: Callable[[], None] | None,
@@ -603,7 +626,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         revision = self._next_visual_revision
         if kind in {LAYER_SHOW_KIND, ALL_LAYERS_SHOW_KIND}:
             self._discard_superseded_failed_layer_retries(
-                db_path,
+                write.db_path,
                 frozenset(visual_resource_uids),
                 excluding_key=key,
             )
@@ -645,11 +668,11 @@ class DeferredPersistenceManager(QtCore.QObject):
             lambda: self._save_or_queue_page_setting(
                 key,
                 revision,
-                db_path,
-                resource_uid,
-                setting_kind,
-                values,
-                fallback,
+                write.db_path,
+                write.resource_uid,
+                write.setting_kind,
+                write.values,
+                write.fallback,
                 project_value or (lambda: None),
             ),
             skippable_when_blocked=True,

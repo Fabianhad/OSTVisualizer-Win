@@ -10,6 +10,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
@@ -62,6 +63,14 @@ from tools.console import echo
 _MEASURED_SLOT = 4
 
 
+def _simulated_lost_commit_response() -> RuntimeError:
+    return RuntimeError("simulated lost commit response")
+
+
+def _simulated_connection_loss_during_dml() -> RuntimeError:
+    return RuntimeError("simulated connection loss during DML")
+
+
 def _require_marked_server(configuration: DisposableSqlConfiguration) -> None:
     """Refuse to create server-level objects on an unmarked server."""
     DisposableSqlDatabase(configuration)._verify_server_marker()
@@ -98,7 +107,7 @@ class _CommitResponseLostManager:
                 def commit(self):
                     lease.commit()
                     manager.commit_failures += 1
-                    raise RuntimeError("simulated lost commit response")
+                    raise _simulated_lost_commit_response()
 
                 def rollback(self):
                     return lease.rollback()
@@ -107,6 +116,195 @@ class _CommitResponseLostManager:
                     return lease.getinfo(info_type)
 
             yield _Lease()
+
+
+def _create_server_login(configuration, label):
+    login = f"OSTV_IT_TMP_{label}_{secrets.token_hex(6).upper()}"
+    password = secrets.token_urlsafe(32)
+    admin = SqlConnectionManager()
+    windows_master = replace(
+        configuration.location,
+        authentication_mode=SqlAuthenticationMode.WINDOWS,
+        username="",
+        database="master",
+    )
+    with (
+        admin.connection(
+            SqlConnectionRequest(windows_master, database_override="master"),
+            autocommit=True,
+        ) as lease,
+        lease.cursor() as cursor,
+    ):
+        cursor.execute(
+            "DECLARE @secret nvarchar(128)=?; "
+            "DECLARE @statement nvarchar(max)=N'CREATE LOGIN "
+            f"[{login}] WITH PASSWORD=' + QUOTENAME(@secret, NCHAR(39)) + "
+            "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF'; "
+            "EXEC sys.sp_executesql @statement",
+            password,
+        )
+    return admin, windows_master, login, password
+
+
+def _seed_bid_condition_page(cursor):
+    cursor.execute("INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] DEFAULT VALUES")
+    bid_uid = int(cursor.fetchone()[0])
+    cursor.execute(
+        "INSERT INTO [dbo].[BidConditions] ([BidUID]) OUTPUT INSERTED.[UID] VALUES (?)",
+        bid_uid,
+    )
+    condition_uid = int(cursor.fetchone()[0])
+    cursor.execute(
+        "INSERT INTO [dbo].[BidPages] ([BidUID]) OUTPUT INSERTED.[UID] VALUES (?)",
+        bid_uid,
+    )
+    page_uid = int(cursor.fetchone()[0])
+    return bid_uid, condition_uid, page_uid
+
+
+_CONVERGENCE_LABEL_EXTRAS = {
+    "FontName": "Arial",
+    "FontColor": 0x332211,
+    "FontSize": 10,
+    "FontBold": True,
+    "FontItalic": False,
+    "FontUnderline": False,
+    "NameFontName": "Arial",
+    "NameFontColor": 0x665544,
+    "NameFontSize": 12,
+    "NameFontBold": False,
+    "NameFontItalic": True,
+    "NameFontUnderline": True,
+}
+
+
+def _convergence_context(database, login, password, uids):
+    bid_uid, condition_uid, page_uid = uids
+    client_location = replace(
+        database.location,
+        authentication_mode=SqlAuthenticationMode.SQL_SERVER,
+        username=login,
+    )
+    descriptor = DatabaseDescriptor.for_sql_server(
+        client_location,
+        schema_version=SQL_SCHEMA_V1.version,
+    )
+    registry = DatabaseDescriptorRegistry()
+    registry.register(descriptor)
+    credentials = _RuntimeCredentialStore(password)
+    store = SqlCollaborationStore(
+        registry,
+        credentials,
+        SqlRemoteChangeReader(registry, credentials, database.connections),
+        database.connections,
+    )
+    session_rows = tuple(
+        store.start_session(
+            descriptor.database_id,
+            str(uuid.uuid4()),
+            str(uuid.uuid4()),
+            f"convergence-client-{number}",
+            "test-machine",
+            "integration-test",
+        )
+        for number in (1, 2)
+    )
+    session_registries = (DatabaseSessionRegistry(), DatabaseSessionRegistry())
+    writers = []
+    for session_registry, session in zip(
+        session_registries, session_rows, strict=False
+    ):
+        session_registry.register(descriptor.database_id, session.session_id)
+        writers.append(
+            SqlProjectWriter(
+                registry,
+                credentials,
+                session_registry,
+                database.connections,
+            )
+        )
+    bid_key = str(bid_uid)
+    condition_key = str(condition_uid)
+    page_key = str(page_uid)
+    return SimpleNamespace(
+        database=database,
+        descriptor=descriptor,
+        store=store,
+        session_rows=session_rows,
+        session_registries=session_registries,
+        writers=writers,
+        bid_uid=bid_uid,
+        bid_key=bid_key,
+        condition_key=condition_key,
+        page_key=page_key,
+        collection=ResourceRef("takeoffs_collection", bid_key, bid_uid),
+        dependencies=(
+            ResourceRef("condition", condition_key, bid_uid),
+            ResourceRef("page", page_key, bid_uid),
+        ),
+        label_extras=dict(_CONVERGENCE_LABEL_EXTRAS),
+    )
+
+
+def _operation_request_hash(operation_id):
+    return hashlib.sha256(operation_id.encode("ascii")).hexdigest()
+
+
+def _seed_collection_version(database, request, resource, session_id):
+    with (
+        database.connections.connection(request, autocommit=True) as seed_versions,
+        seed_versions.cursor() as cursor,
+    ):
+        cursor.execute(
+            "INSERT INTO [ostv].[EntityVersions] "
+            "([ResourceType], [ResourceId], [BidUID], "
+            "[ModifiedBySessionId]) OUTPUT INSERTED.[Token] "
+            "VALUES (?, ?, ?, ?)",
+            resource.resource_type,
+            resource.resource_id,
+            resource.bid_uid,
+            session_id,
+        )
+        return ConcurrencyToken.from_database(cursor.fetchone()[0])
+
+
+def _echo_stability_metrics(ctx):
+    placement_seconds = ctx.placement_seconds
+    deletion_seconds = ctx.deletion_seconds
+    ordered = sorted(placement_seconds)
+    p95_index = max(0, math.ceil(0.95 * len(ordered)) - 1)
+    ordered_deletions = sorted(deletion_seconds)
+    deletion_p95_index = max(
+        0,
+        math.ceil(0.95 * len(ordered_deletions)) - 1,
+    )
+    echo(
+        json.dumps(
+            {
+                "stability_deletions": len(deletion_seconds),
+                "stability_deletion_max_ms": round(
+                    max(ordered_deletions) * 1000.0,
+                    1,
+                ),
+                "stability_deletion_median_ms": round(
+                    statistics.median(ordered_deletions) * 1000.0,
+                    1,
+                ),
+                "stability_deletion_p95_ms": round(
+                    ordered_deletions[deletion_p95_index] * 1000.0,
+                    1,
+                ),
+                "stability_operations": len(ctx.operation_ids),
+                "stability_placement_max_ms": round(max(ordered) * 1000.0, 1),
+                "stability_placement_median_ms": round(
+                    statistics.median(ordered) * 1000.0, 1
+                ),
+                "stability_placement_p95_ms": round(ordered[p95_index] * 1000.0, 1),
+                "stability_placements": len(placement_seconds),
+            },
+            sort_keys=True,
+        )
+    )
 
 
 @skips.requires_sql_integration
@@ -481,7 +679,7 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     normal_writer.create_project(
                         descriptor.database_id, "Must Roll Back"
                     )
-                    raise RuntimeError("simulated connection loss during DML")
+                    raise _simulated_connection_loss_during_dml()
 
                 with self.assertRaisesRegex(RuntimeError, "during DML"):
                     normal_writer.execute(rollback_request, fail_during_dml)
@@ -755,30 +953,9 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
     def test_two_sessions_place_and_converge_with_same_session_suppression(self):
         configuration = DisposableSqlConfiguration.from_environment()
         _require_marked_server(configuration)
-        login = f"OSTV_IT_TMP_CONVERGENCE_{secrets.token_hex(6).upper()}"
-        password = secrets.token_urlsafe(32)
-        admin = SqlConnectionManager()
-        windows_master = replace(
-            configuration.location,
-            authentication_mode=SqlAuthenticationMode.WINDOWS,
-            username="",
-            database="master",
+        admin, windows_master, login, password = _create_server_login(
+            configuration, "CONVERGENCE"
         )
-        with (
-            admin.connection(
-                SqlConnectionRequest(windows_master, database_override="master"),
-                autocommit=True,
-            ) as lease,
-            lease.cursor() as cursor,
-        ):
-            cursor.execute(
-                "DECLARE @secret nvarchar(128)=?; "
-                "DECLARE @statement nvarchar(max)=N'CREATE LOGIN "
-                f"[{login}] WITH PASSWORD=' + QUOTENAME(@secret, NCHAR(39)) + "
-                "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF'; "
-                "EXEC sys.sp_executesql @statement",
-                password,
-            )
         self.addCleanup(self._drop_test_login, admin, windows_master, login)
         with DisposableSqlDatabase(configuration) as database:
             with (
@@ -791,298 +968,28 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                 ) as lease,
                 lease.cursor() as cursor,
             ):
-                cursor.execute(
-                    "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] DEFAULT VALUES"
-                )
-                bid_uid = int(cursor.fetchone()[0])
-                cursor.execute(
-                    "INSERT INTO [dbo].[BidConditions] ([BidUID]) "
-                    "OUTPUT INSERTED.[UID] VALUES (?)",
-                    bid_uid,
-                )
-                condition_uid = int(cursor.fetchone()[0])
-                cursor.execute(
-                    "INSERT INTO [dbo].[BidPages] ([BidUID]) "
-                    "OUTPUT INSERTED.[UID] VALUES (?)",
-                    bid_uid,
-                )
-                page_uid = int(cursor.fetchone()[0])
+                bid_uid, condition_uid, page_uid = _seed_bid_condition_page(cursor)
                 cursor.execute(f"CREATE USER [{login}] FOR LOGIN [{login}]")
                 apply_sql_client_permissions(cursor, login)
-            client_location = replace(
-                database.location,
-                authentication_mode=SqlAuthenticationMode.SQL_SERVER,
-                username=login,
+            ctx = _convergence_context(
+                database, login, password, (bid_uid, condition_uid, page_uid)
             )
-            descriptor = DatabaseDescriptor.for_sql_server(
-                client_location,
-                schema_version=SQL_SCHEMA_V1.version,
-            )
-            registry = DatabaseDescriptorRegistry()
-            registry.register(descriptor)
-            credentials = _RuntimeCredentialStore(password)
-            store = SqlCollaborationStore(
-                registry,
-                credentials,
-                SqlRemoteChangeReader(registry, credentials, database.connections),
-                database.connections,
-            )
-            session_rows = tuple(
-                store.start_session(
-                    descriptor.database_id,
-                    str(uuid.uuid4()),
-                    str(uuid.uuid4()),
-                    f"convergence-client-{number}",
-                    "test-machine",
-                    "integration-test",
-                )
-                for number in (1, 2)
-            )
-            session_registries = (DatabaseSessionRegistry(), DatabaseSessionRegistry())
-            writers = []
-            for session_registry, session in zip(
-                session_registries, session_rows, strict=False
-            ):
-                session_registry.register(descriptor.database_id, session.session_id)
-                writers.append(
-                    SqlProjectWriter(
-                        registry,
-                        credentials,
-                        session_registry,
-                        database.connections,
-                    )
-                )
-            bid_key = str(bid_uid)
-            condition_key = str(condition_uid)
-            page_key = str(page_uid)
-            collection = ResourceRef("takeoffs_collection", bid_key, bid_uid)
-            dependencies = (
-                ResourceRef("condition", condition_key, bid_uid),
-                ResourceRef("page", page_key, bid_uid),
-            )
-            label_extras = {
-                "FontName": "Arial",
-                "FontColor": 0x332211,
-                "FontSize": 10,
-                "FontBold": True,
-                "FontItalic": False,
-                "FontUnderline": False,
-                "NameFontName": "Arial",
-                "NameFontColor": 0x665544,
-                "NameFontSize": 12,
-                "NameFontBold": False,
-                "NameFontItalic": True,
-                "NameFontUnderline": True,
-            }
-
-            def place(client_index, x):
-                session = session_rows[client_index]
-                session_registry = session_registries[client_index]
-                writer = writers[client_index]
-                lock = store.acquire_locks(
-                    descriptor.database_id,
-                    session.session_id,
-                    (collection,),
-                    "two-session placement convergence",
-                )[0]
-                session_registry.register_lock(
-                    descriptor.database_id,
-                    lock.resource,
-                    lock.lock_token,
-                )
-                operation_id = str(uuid.uuid4())
-
-                def mutate(recorder):
-                    created = writer.insert_takeoffs(
-                        descriptor.database_id,
-                        bid_key,
-                        [
-                            InsertTakeoffSpec(
-                                condition_uid=condition_key,
-                                page_uid=page_key,
-                                area_uid="0",
-                                position=[x, 20.0],
-                                raw_extras=label_extras,
-                            )
-                        ],
-                    )
-                    for uid in created:
-                        recorder.record(
-                            ResourceRef("takeoff", uid, bid_uid),
-                            ChangeOperation.CREATE,
-                        )
-                    recorder.record(collection, ChangeOperation.UPDATE)
-                    return created
-
-                try:
-                    result = writer.execute(
-                        DatabaseMutationRequest(
-                            database_id=descriptor.database_id,
-                            session_id=session.session_id,
-                            operation_id=operation_id,
-                            mutation_type=(
-                                CollaborationMutationType.TAKEOFF_PLACEMENT.value
-                            ),
-                            request_hash=("a" if client_index == 0 else "b") * 64,
-                            resources=(collection, *dependencies),
-                            required_lock_tokens=session_registry.lock_tokens(
-                                descriptor.database_id,
-                                (collection, *dependencies),
-                            ),
-                        ),
-                        mutate,
-                    )
-                finally:
-                    session_registry.remove_lock(descriptor.database_id, collection)
-                    store.release_lock(
-                        descriptor.database_id,
-                        session.session_id,
-                        lock.lock_token,
-                    )
-                self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
-                return operation_id, str((result.value or ())[0])
-
+            ctx.configuration = configuration
+            store = ctx.store
+            session_rows = ctx.session_rows
             baseline = min(row.last_acknowledged_version for row in session_rows)
             try:
-                first_operation, first_uid = place(0, 10.0)
-                own_first = store.poll_changes(
-                    descriptor.database_id,
-                    baseline,
-                    100,
-                    session_rows[0].session_id,
+                first_operation, first_uid, own_first, remote_first = (
+                    self._assert_first_placement_delivered(ctx, baseline)
                 )
-                self.assertIn(
-                    first_operation,
-                    {
-                        change.transaction_id
-                        for change in own_first.observed_batch.changes
-                    },
+                second_operation, second_uid = self._assert_second_placement_converges(
+                    ctx, own_first, first_uid
                 )
-                self.assertEqual(own_first.remote_batch.batch.changes, ())
-                remote_first = store.poll_changes(
-                    descriptor.database_id,
-                    baseline,
-                    100,
-                    session_rows[1].session_id,
+                self._assert_change_log_carries_no_payloads(
+                    ctx, (first_operation, first_uid), (second_operation, second_uid)
                 )
-                self.assertIn(
-                    first_operation,
-                    {
-                        change.transaction_id
-                        for change in remote_first.remote_batch.batch.changes
-                    },
-                )
-                self.assertIn(
-                    first_uid,
-                    {
-                        takeoff.uid
-                        for takeoff in remote_first.remote_batch.bid_data_by_bid[
-                            bid_uid
-                        ].bid_takeoffs
-                    },
-                )
-                second_operation, second_uid = place(1, 30.0)
-                remote_second = store.poll_changes(
-                    descriptor.database_id,
-                    own_first.observed_batch.delivered_through_version,
-                    100,
-                    session_rows[0].session_id,
-                )
-                self.assertIn(
-                    second_operation,
-                    {
-                        change.transaction_id
-                        for change in remote_second.remote_batch.batch.changes
-                    },
-                )
-                second_local_completion = store.hydrate_operation(
-                    descriptor.database_id,
-                    second_operation,
-                )
-                expected_uids = {first_uid, second_uid}
-                first_client_uids = {
-                    takeoff.uid
-                    for takeoff in remote_second.remote_batch.bid_data_by_bid[
-                        bid_uid
-                    ].bid_takeoffs
-                }
-                second_client_uids = {
-                    takeoff.uid
-                    for takeoff in second_local_completion.bid_data_by_bid[
-                        bid_uid
-                    ].bid_takeoffs
-                }
-                self.assertEqual(first_client_uids, expected_uids)
-                self.assertEqual(second_client_uids, expected_uids)
-                for hydrated_takeoff in (
-                    *remote_second.remote_batch.bid_data_by_bid[bid_uid].bid_takeoffs,
-                    *second_local_completion.bid_data_by_bid[bid_uid].bid_takeoffs,
-                ):
-                    self.assertEqual(
-                        (
-                            hydrated_takeoff.dimension_font_name,
-                            hydrated_takeoff.dimension_font_color,
-                            hydrated_takeoff.dimension_font_size,
-                            hydrated_takeoff.dimension_font_bold,
-                            hydrated_takeoff.dimension_font_italic,
-                            hydrated_takeoff.dimension_font_underline,
-                        ),
-                        ("Arial", 0x332211, 10, True, False, False),
-                    )
-                    self.assertEqual(
-                        (
-                            hydrated_takeoff.name_font_name,
-                            hydrated_takeoff.name_font_color,
-                            hydrated_takeoff.name_font_size,
-                            hydrated_takeoff.name_font_bold,
-                            hydrated_takeoff.name_font_italic,
-                            hydrated_takeoff.name_font_underline,
-                        ),
-                        ("Arial", 0x665544, 12, False, True, True),
-                    )
-                with (
-                    database.connections.connection(
-                        SqlConnectionRequest(
-                            database.location,
-                            password=configuration.password,
-                            read_only=True,
-                        ),
-                        autocommit=True,
-                    ) as verification,
-                    verification.cursor() as cursor,
-                ):
-                    cursor.execute(
-                        "SELECT [ChangedFields], [Payload] FROM "
-                        "[ostv].[ChangeLog] WHERE [TransactionId] IN (?, ?)",
-                        first_operation,
-                        second_operation,
-                    )
-                    change_rows = cursor.fetchall()
-                    self.assertEqual(len(change_rows), 4)
-                    self.assertTrue(
-                        all(
-                            changed_fields is None and payload is None
-                            for changed_fields, payload in change_rows
-                        )
-                    )
-                    cursor.execute(
-                        "SELECT [ResultPayload] FROM [ostv].[ChangeTransactions] "
-                        "WHERE [TransactionId] IN (?, ?)",
-                        first_operation,
-                        second_operation,
-                    )
-                    marker_payloads = [
-                        json.loads(str(row[0])) for row in cursor.fetchall()
-                    ]
-                    self.assertEqual(
-                        {
-                            (payload["value_available"], *payload["value"])
-                            for payload in marker_payloads
-                        },
-                        {(True, first_uid), (True, second_uid)},
-                    )
                 own_second = store.poll_changes(
-                    descriptor.database_id,
+                    ctx.descriptor.database_id,
                     remote_first.observed_batch.delivered_through_version,
                     100,
                     session_rows[1].session_id,
@@ -1096,62 +1003,11 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                 )
                 self.assertEqual(own_second.remote_batch.batch.changes, ())
                 first_resource = ResourceRef("takeoff", first_uid, bid_uid)
-                delete_lock = store.acquire_locks(
-                    descriptor.database_id,
-                    session_rows[0].session_id,
-                    (first_resource,),
-                    "two-session delete convergence",
-                )[0]
-                session_registries[0].register_lock(
-                    descriptor.database_id,
-                    delete_lock.resource,
-                    delete_lock.lock_token,
-                )
-                delete_operation = str(uuid.uuid4())
-
-                def delete_first(recorder):
-                    writers[0].verify_plan_items_exist(
-                        descriptor.database_id, str(bid_uid), (first_uid,), ()
-                    )
-                    self.assertTrue(
-                        writers[0].delete_takeoffs(descriptor.database_id, (first_uid,))
-                    )
-                    recorder.record(first_resource, ChangeOperation.DELETE)
-                    recorder.record(collection, ChangeOperation.UPDATE)
-                    return True
-
-                try:
-                    deleted = writers[0].execute(
-                        DatabaseMutationRequest(
-                            database_id=descriptor.database_id,
-                            session_id=session_rows[0].session_id,
-                            operation_id=delete_operation,
-                            mutation_type=(
-                                CollaborationMutationType.PLAN_ITEMS_DELETE.value
-                            ),
-                            request_hash="c" * 64,
-                            resources=(first_resource, collection, *dependencies),
-                            required_lock_tokens=session_registries[0].lock_tokens(
-                                descriptor.database_id,
-                                (first_resource,),
-                            ),
-                        ),
-                        delete_first,
-                    )
-                finally:
-                    session_registries[0].remove_lock(
-                        descriptor.database_id, first_resource
-                    )
-                    store.release_lock(
-                        descriptor.database_id,
-                        session_rows[0].session_id,
-                        delete_lock.lock_token,
-                    )
-                self.assertEqual(
-                    deleted.outcome_status, MutationOutcomeStatus.COMMITTED
+                delete_operation = self._delete_first_placement(
+                    ctx, first_resource, first_uid
                 )
                 remote_delete = store.poll_changes(
-                    descriptor.database_id,
+                    ctx.descriptor.database_id,
                     own_second.observed_batch.delivered_through_version,
                     100,
                     session_rows[1].session_id,
@@ -1172,56 +1028,341 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     },
                     {second_uid},
                 )
-                stale_lock = store.acquire_locks(
-                    descriptor.database_id,
-                    session_rows[1].session_id,
-                    (first_resource,),
-                    "stale edit after remote delete",
-                )[0]
-                session_registries[1].register_lock(
-                    descriptor.database_id,
-                    stale_lock.resource,
-                    stale_lock.lock_token,
-                )
-                try:
-                    stale_edit = writers[1].execute(
-                        DatabaseMutationRequest(
-                            database_id=descriptor.database_id,
-                            session_id=session_rows[1].session_id,
-                            operation_id=str(uuid.uuid4()),
-                            mutation_type=(
-                                CollaborationMutationType.TAKEOFF_PROPERTIES.value
-                            ),
-                            request_hash="d" * 64,
-                            resources=(first_resource, collection, *dependencies),
-                            required_lock_tokens=session_registries[1].lock_tokens(
-                                descriptor.database_id,
-                                (first_resource,),
-                            ),
-                        ),
-                        lambda _recorder: writers[1].verify_plan_items_exist(
-                            descriptor.database_id, str(bid_uid), (first_uid,), ()
-                        ),
-                    )
-                finally:
-                    session_registries[1].remove_lock(
-                        descriptor.database_id, first_resource
-                    )
-                    store.release_lock(
-                        descriptor.database_id,
-                        session_rows[1].session_id,
-                        stale_lock.lock_token,
-                    )
-                self.assertEqual(
-                    stale_edit.outcome_status, MutationOutcomeStatus.CONFLICT
+                self._assert_stale_edit_after_remote_delete_conflicts(
+                    ctx, first_resource, first_uid
                 )
             finally:
                 for session in session_rows:
                     store.close_session(
-                        descriptor.database_id,
+                        ctx.descriptor.database_id,
                         session.session_id,
                         "integration-test-complete",
                     )
+
+    def _place_convergence_takeoff(self, ctx, client_index, x):
+        descriptor = ctx.descriptor
+        store = ctx.store
+        collection = ctx.collection
+        dependencies = ctx.dependencies
+        bid_uid = ctx.bid_uid
+        session = ctx.session_rows[client_index]
+        session_registry = ctx.session_registries[client_index]
+        writer = ctx.writers[client_index]
+        lock = store.acquire_locks(
+            descriptor.database_id,
+            session.session_id,
+            (collection,),
+            "two-session placement convergence",
+        )[0]
+        session_registry.register_lock(
+            descriptor.database_id,
+            lock.resource,
+            lock.lock_token,
+        )
+        operation_id = str(uuid.uuid4())
+
+        def mutate(recorder):
+            created = writer.insert_takeoffs(
+                descriptor.database_id,
+                ctx.bid_key,
+                [
+                    InsertTakeoffSpec(
+                        condition_uid=ctx.condition_key,
+                        page_uid=ctx.page_key,
+                        area_uid="0",
+                        position=[x, 20.0],
+                        raw_extras=ctx.label_extras,
+                    )
+                ],
+            )
+            for uid in created:
+                recorder.record(
+                    ResourceRef("takeoff", uid, bid_uid),
+                    ChangeOperation.CREATE,
+                )
+            recorder.record(collection, ChangeOperation.UPDATE)
+            return created
+
+        try:
+            result = writer.execute(
+                DatabaseMutationRequest(
+                    database_id=descriptor.database_id,
+                    session_id=session.session_id,
+                    operation_id=operation_id,
+                    mutation_type=(CollaborationMutationType.TAKEOFF_PLACEMENT.value),
+                    request_hash=("a" if client_index == 0 else "b") * 64,
+                    resources=(collection, *dependencies),
+                    required_lock_tokens=session_registry.lock_tokens(
+                        descriptor.database_id,
+                        (collection, *dependencies),
+                    ),
+                ),
+                mutate,
+            )
+        finally:
+            session_registry.remove_lock(descriptor.database_id, collection)
+            store.release_lock(
+                descriptor.database_id,
+                session.session_id,
+                lock.lock_token,
+            )
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        return operation_id, str((result.value or ())[0])
+
+    def _assert_first_placement_delivered(self, ctx, baseline):
+        store = ctx.store
+        descriptor = ctx.descriptor
+        session_rows = ctx.session_rows
+        first_operation, first_uid = self._place_convergence_takeoff(ctx, 0, 10.0)
+        own_first = store.poll_changes(
+            descriptor.database_id,
+            baseline,
+            100,
+            session_rows[0].session_id,
+        )
+        self.assertIn(
+            first_operation,
+            {change.transaction_id for change in own_first.observed_batch.changes},
+        )
+        self.assertEqual(own_first.remote_batch.batch.changes, ())
+        remote_first = store.poll_changes(
+            descriptor.database_id,
+            baseline,
+            100,
+            session_rows[1].session_id,
+        )
+        self.assertIn(
+            first_operation,
+            {
+                change.transaction_id
+                for change in remote_first.remote_batch.batch.changes
+            },
+        )
+        self.assertIn(
+            first_uid,
+            {
+                takeoff.uid
+                for takeoff in remote_first.remote_batch.bid_data_by_bid[
+                    ctx.bid_uid
+                ].bid_takeoffs
+            },
+        )
+        return first_operation, first_uid, own_first, remote_first
+
+    def _assert_second_placement_converges(self, ctx, own_first, first_uid):
+        store = ctx.store
+        descriptor = ctx.descriptor
+        bid_uid = ctx.bid_uid
+        second_operation, second_uid = self._place_convergence_takeoff(ctx, 1, 30.0)
+        remote_second = store.poll_changes(
+            descriptor.database_id,
+            own_first.observed_batch.delivered_through_version,
+            100,
+            ctx.session_rows[0].session_id,
+        )
+        self.assertIn(
+            second_operation,
+            {
+                change.transaction_id
+                for change in remote_second.remote_batch.batch.changes
+            },
+        )
+        second_local_completion = store.hydrate_operation(
+            descriptor.database_id,
+            second_operation,
+        )
+        expected_uids = {first_uid, second_uid}
+        first_client_uids = {
+            takeoff.uid
+            for takeoff in remote_second.remote_batch.bid_data_by_bid[
+                bid_uid
+            ].bid_takeoffs
+        }
+        second_client_uids = {
+            takeoff.uid
+            for takeoff in second_local_completion.bid_data_by_bid[bid_uid].bid_takeoffs
+        }
+        self.assertEqual(first_client_uids, expected_uids)
+        self.assertEqual(second_client_uids, expected_uids)
+        for hydrated_takeoff in (
+            *remote_second.remote_batch.bid_data_by_bid[bid_uid].bid_takeoffs,
+            *second_local_completion.bid_data_by_bid[bid_uid].bid_takeoffs,
+        ):
+            self.assertEqual(
+                (
+                    hydrated_takeoff.dimension_font_name,
+                    hydrated_takeoff.dimension_font_color,
+                    hydrated_takeoff.dimension_font_size,
+                    hydrated_takeoff.dimension_font_bold,
+                    hydrated_takeoff.dimension_font_italic,
+                    hydrated_takeoff.dimension_font_underline,
+                ),
+                ("Arial", 0x332211, 10, True, False, False),
+            )
+            self.assertEqual(
+                (
+                    hydrated_takeoff.name_font_name,
+                    hydrated_takeoff.name_font_color,
+                    hydrated_takeoff.name_font_size,
+                    hydrated_takeoff.name_font_bold,
+                    hydrated_takeoff.name_font_italic,
+                    hydrated_takeoff.name_font_underline,
+                ),
+                ("Arial", 0x665544, 12, False, True, True),
+            )
+        return second_operation, second_uid
+
+    def _assert_change_log_carries_no_payloads(self, ctx, first, second):
+        first_operation, first_uid = first
+        second_operation, second_uid = second
+        database = ctx.database
+        with (
+            database.connections.connection(
+                SqlConnectionRequest(
+                    database.location,
+                    password=ctx.configuration.password,
+                    read_only=True,
+                ),
+                autocommit=True,
+            ) as verification,
+            verification.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT [ChangedFields], [Payload] FROM "
+                "[ostv].[ChangeLog] WHERE [TransactionId] IN (?, ?)",
+                first_operation,
+                second_operation,
+            )
+            change_rows = cursor.fetchall()
+            self.assertEqual(len(change_rows), 4)
+            self.assertTrue(
+                all(
+                    changed_fields is None and payload is None
+                    for changed_fields, payload in change_rows
+                )
+            )
+            cursor.execute(
+                "SELECT [ResultPayload] FROM [ostv].[ChangeTransactions] "
+                "WHERE [TransactionId] IN (?, ?)",
+                first_operation,
+                second_operation,
+            )
+            marker_payloads = [json.loads(str(row[0])) for row in cursor.fetchall()]
+            self.assertEqual(
+                {
+                    (payload["value_available"], *payload["value"])
+                    for payload in marker_payloads
+                },
+                {(True, first_uid), (True, second_uid)},
+            )
+
+    def _delete_first_placement(self, ctx, first_resource, first_uid):
+        store = ctx.store
+        descriptor = ctx.descriptor
+        session_rows = ctx.session_rows
+        session_registries = ctx.session_registries
+        writers = ctx.writers
+        collection = ctx.collection
+        dependencies = ctx.dependencies
+        bid_uid = ctx.bid_uid
+        delete_lock = store.acquire_locks(
+            descriptor.database_id,
+            session_rows[0].session_id,
+            (first_resource,),
+            "two-session delete convergence",
+        )[0]
+        session_registries[0].register_lock(
+            descriptor.database_id,
+            delete_lock.resource,
+            delete_lock.lock_token,
+        )
+        delete_operation = str(uuid.uuid4())
+
+        def delete_first(recorder):
+            writers[0].verify_plan_items_exist(
+                descriptor.database_id, str(bid_uid), (first_uid,), ()
+            )
+            self.assertTrue(
+                writers[0].delete_takeoffs(descriptor.database_id, (first_uid,))
+            )
+            recorder.record(first_resource, ChangeOperation.DELETE)
+            recorder.record(collection, ChangeOperation.UPDATE)
+            return True
+
+        try:
+            deleted = writers[0].execute(
+                DatabaseMutationRequest(
+                    database_id=descriptor.database_id,
+                    session_id=session_rows[0].session_id,
+                    operation_id=delete_operation,
+                    mutation_type=(CollaborationMutationType.PLAN_ITEMS_DELETE.value),
+                    request_hash="c" * 64,
+                    resources=(first_resource, collection, *dependencies),
+                    required_lock_tokens=session_registries[0].lock_tokens(
+                        descriptor.database_id,
+                        (first_resource,),
+                    ),
+                ),
+                delete_first,
+            )
+        finally:
+            session_registries[0].remove_lock(descriptor.database_id, first_resource)
+            store.release_lock(
+                descriptor.database_id,
+                session_rows[0].session_id,
+                delete_lock.lock_token,
+            )
+        self.assertEqual(deleted.outcome_status, MutationOutcomeStatus.COMMITTED)
+        return delete_operation
+
+    def _assert_stale_edit_after_remote_delete_conflicts(
+        self, ctx, first_resource, first_uid
+    ):
+        store = ctx.store
+        descriptor = ctx.descriptor
+        session_rows = ctx.session_rows
+        session_registries = ctx.session_registries
+        writers = ctx.writers
+        collection = ctx.collection
+        dependencies = ctx.dependencies
+        bid_uid = ctx.bid_uid
+        stale_lock = store.acquire_locks(
+            descriptor.database_id,
+            session_rows[1].session_id,
+            (first_resource,),
+            "stale edit after remote delete",
+        )[0]
+        session_registries[1].register_lock(
+            descriptor.database_id,
+            stale_lock.resource,
+            stale_lock.lock_token,
+        )
+        try:
+            stale_edit = writers[1].execute(
+                DatabaseMutationRequest(
+                    database_id=descriptor.database_id,
+                    session_id=session_rows[1].session_id,
+                    operation_id=str(uuid.uuid4()),
+                    mutation_type=(CollaborationMutationType.TAKEOFF_PROPERTIES.value),
+                    request_hash="d" * 64,
+                    resources=(first_resource, collection, *dependencies),
+                    required_lock_tokens=session_registries[1].lock_tokens(
+                        descriptor.database_id,
+                        (first_resource,),
+                    ),
+                ),
+                lambda _recorder: writers[1].verify_plan_items_exist(
+                    descriptor.database_id, str(bid_uid), (first_uid,), ()
+                ),
+            )
+        finally:
+            session_registries[1].remove_lock(descriptor.database_id, first_resource)
+            store.release_lock(
+                descriptor.database_id,
+                session_rows[1].session_id,
+                stale_lock.lock_token,
+            )
+        self.assertEqual(stale_edit.outcome_status, MutationOutcomeStatus.CONFLICT)
 
     def test_bounded_two_session_stability_has_no_stranded_collaboration_state(self):
         configuration = DisposableSqlConfiguration.from_environment()
@@ -1236,22 +1377,7 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                 ) as lease,
                 lease.cursor() as cursor,
             ):
-                cursor.execute(
-                    "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] DEFAULT VALUES"
-                )
-                bid_uid = int(cursor.fetchone()[0])
-                cursor.execute(
-                    "INSERT INTO [dbo].[BidConditions] ([BidUID]) "
-                    "OUTPUT INSERTED.[UID] VALUES (?)",
-                    bid_uid,
-                )
-                condition_uid = int(cursor.fetchone()[0])
-                cursor.execute(
-                    "INSERT INTO [dbo].[BidPages] ([BidUID]) "
-                    "OUTPUT INSERTED.[UID] VALUES (?)",
-                    bid_uid,
-                )
-                page_uid = int(cursor.fetchone()[0])
+                bid_uid, condition_uid, page_uid = _seed_bid_condition_page(cursor)
             (
                 descriptor,
                 registry,
@@ -1291,264 +1417,38 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     )
                 )
             bid_key = str(bid_uid)
-            condition_key = str(condition_uid)
-            page_key = str(page_uid)
-            collection = ResourceRef("takeoffs_collection", bid_key, bid_uid)
-            dependencies = (
-                ResourceRef("condition", condition_key, bid_uid),
-                ResourceRef("page", page_key, bid_uid),
+            ctx = SimpleNamespace(
+                descriptor=descriptor,
+                store=store,
+                bid_uid=bid_uid,
+                bid_key=bid_key,
+                condition_key=str(condition_uid),
+                page_key=str(page_uid),
+                collection=ResourceRef("takeoffs_collection", bid_key, bid_uid),
+                dependencies=(
+                    ResourceRef("condition", str(condition_uid), bid_uid),
+                    ResourceRef("page", str(page_uid), bid_uid),
+                ),
+                operation_ids=[],
+                retained_uids=set(),
+                placement_seconds=[],
+                deletion_seconds=[],
             )
-            operation_ids = []
-            retained_uids = set()
-            placement_seconds = []
-            deletion_seconds = []
-
-            def request_hash(operation_id):
-                return hashlib.sha256(operation_id.encode("ascii")).hexdigest()
-
             try:
                 for index in range(100):
                     client_index = index % 2
-                    session = sessions[client_index]
-                    session_registry = registries[client_index]
-                    writer = writers[client_index]
-                    started = time.perf_counter()
-                    lock = store.acquire_locks(
-                        descriptor.database_id,
-                        session.session_id,
-                        (collection,),
-                        "bounded stability placement",
-                    )[0]
-                    session_registry.register_lock(
-                        descriptor.database_id,
-                        lock.resource,
-                        lock.lock_token,
+                    participant = (
+                        sessions[client_index],
+                        registries[client_index],
+                        writers[client_index],
                     )
-                    operation_id = str(uuid.uuid4())
-
-                    def place(recorder, *, index=index, writer=writer):
-                        created = writer.insert_takeoffs(
-                            descriptor.database_id,
-                            bid_key,
-                            [
-                                InsertTakeoffSpec(
-                                    condition_uid=condition_key,
-                                    page_uid=page_key,
-                                    area_uid="0",
-                                    position=[float(index), 20.0],
-                                )
-                            ],
-                        )
-                        recorder.record(
-                            ResourceRef("takeoff", str(created[0]), bid_uid),
-                            ChangeOperation.CREATE,
-                        )
-                        recorder.record(collection, ChangeOperation.UPDATE)
-                        return created
-
-                    try:
-                        placed = writer.execute(
-                            DatabaseMutationRequest(
-                                database_id=descriptor.database_id,
-                                session_id=session.session_id,
-                                operation_id=operation_id,
-                                mutation_type=(
-                                    CollaborationMutationType.TAKEOFF_PLACEMENT.value
-                                ),
-                                request_hash=request_hash(operation_id),
-                                resources=(collection, *dependencies),
-                                required_lock_tokens=session_registry.lock_tokens(
-                                    descriptor.database_id,
-                                    (collection,),
-                                ),
-                            ),
-                            place,
-                        )
-                    finally:
-                        session_registry.remove_lock(
-                            descriptor.database_id,
-                            collection,
-                        )
-                        store.release_lock(
-                            descriptor.database_id,
-                            session.session_id,
-                            lock.lock_token,
-                        )
-                    placement_seconds.append(time.perf_counter() - started)
-                    self.assertEqual(
-                        placed.outcome_status,
-                        MutationOutcomeStatus.COMMITTED,
-                    )
-                    created_uid = str((placed.value or ())[0])
-                    retained_uids.add(created_uid)
-                    operation_ids.append(operation_id)
+                    created_uid = self._stability_place(ctx, participant, index)
                     if index % 5 != _MEASURED_SLOT:
                         continue
-                    started = time.perf_counter()
-                    takeoff_resource = ResourceRef("takeoff", created_uid, bid_uid)
-                    delete_lock = store.acquire_locks(
-                        descriptor.database_id,
-                        session.session_id,
-                        (takeoff_resource,),
-                        "bounded stability immediate delete",
-                    )[0]
-                    session_registry.register_lock(
-                        descriptor.database_id,
-                        delete_lock.resource,
-                        delete_lock.lock_token,
-                    )
-                    delete_operation_id = str(uuid.uuid4())
-
-                    def delete(
-                        recorder,
-                        *,
-                        created_uid=created_uid,
-                        takeoff_resource=takeoff_resource,
-                        writer=writer,
-                    ):
-                        writer.verify_plan_items_exist(
-                            descriptor.database_id,
-                            str(bid_uid),
-                            (created_uid,),
-                            (),
-                        )
-                        deleted = writer.delete_takeoffs(
-                            descriptor.database_id,
-                            (created_uid,),
-                        )
-                        recorder.record(takeoff_resource, ChangeOperation.DELETE)
-                        recorder.record(collection, ChangeOperation.UPDATE)
-                        return deleted
-
-                    try:
-                        deleted = writer.execute(
-                            DatabaseMutationRequest(
-                                database_id=descriptor.database_id,
-                                session_id=session.session_id,
-                                operation_id=delete_operation_id,
-                                mutation_type=(
-                                    CollaborationMutationType.PLAN_ITEMS_DELETE.value
-                                ),
-                                request_hash=request_hash(delete_operation_id),
-                                resources=(
-                                    takeoff_resource,
-                                    collection,
-                                    *dependencies,
-                                ),
-                                required_lock_tokens=session_registry.lock_tokens(
-                                    descriptor.database_id,
-                                    (takeoff_resource,),
-                                ),
-                            ),
-                            delete,
-                        )
-                    finally:
-                        session_registry.remove_lock(
-                            descriptor.database_id,
-                            takeoff_resource,
-                        )
-                        store.release_lock(
-                            descriptor.database_id,
-                            session.session_id,
-                            delete_lock.lock_token,
-                        )
-                    deletion_seconds.append(time.perf_counter() - started)
-                    self.assertEqual(
-                        deleted.outcome_status,
-                        MutationOutcomeStatus.COMMITTED,
-                    )
-                    retained_uids.remove(created_uid)
-                    operation_ids.append(delete_operation_id)
-                for session in sessions:
-                    observed = store.poll_changes(
-                        descriptor.database_id,
-                        session.last_acknowledged_version,
-                        450,
-                        session.session_id,
-                    )
-                    self.assertEqual(
-                        len(
-                            {
-                                change.transaction_id
-                                for change in observed.observed_batch.changes
-                            }
-                        ),
-                        len(operation_ids),
-                    )
-                    self.assertTrue(observed.remote_batch.batch.changes)
-                hydrated = store.hydrate_operation(
-                    descriptor.database_id,
-                    operation_ids[-1],
-                )
-                hydrated_uids = {
-                    takeoff.uid
-                    for takeoff in hydrated.bid_data_by_bid[bid_uid].bid_takeoffs
-                }
-                self.assertEqual(hydrated_uids, retained_uids)
-                with (
-                    database.connections.connection(
-                        SqlConnectionRequest(
-                            database.location,
-                            password=configuration.password,
-                            read_only=True,
-                        ),
-                        autocommit=True,
-                    ) as verification,
-                    verification.cursor() as cursor,
-                ):
-                    cursor.execute(
-                        "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeTransactions]), "
-                        "(SELECT COUNT(*) FROM [ostv].[ChangeLog]), "
-                        "(SELECT COUNT(*) FROM [dbo].[BidTakeoffs]), "
-                        "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions] marker "
-                        "WHERE NOT EXISTS (SELECT 1 FROM [ostv].[ChangeLog] changes "
-                        "WHERE changes.[TransactionId]=marker.[TransactionId])), "
-                        "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
-                        "WHERE ISJSON([ResultPayload])<>1), "
-                        "(SELECT COUNT(*) FROM [ostv].[Locks])"
-                    )
-                    self.assertEqual(
-                        tuple(int(value) for value in cursor.fetchone()),
-                        (120, 240, 80, 0, 0, 0),
-                    )
-                ordered = sorted(placement_seconds)
-                p95_index = max(0, math.ceil(0.95 * len(ordered)) - 1)
-                ordered_deletions = sorted(deletion_seconds)
-                deletion_p95_index = max(
-                    0,
-                    math.ceil(0.95 * len(ordered_deletions)) - 1,
-                )
-                echo(
-                    json.dumps(
-                        {
-                            "stability_deletions": len(deletion_seconds),
-                            "stability_deletion_max_ms": round(
-                                max(ordered_deletions) * 1000.0,
-                                1,
-                            ),
-                            "stability_deletion_median_ms": round(
-                                statistics.median(ordered_deletions) * 1000.0,
-                                1,
-                            ),
-                            "stability_deletion_p95_ms": round(
-                                ordered_deletions[deletion_p95_index] * 1000.0,
-                                1,
-                            ),
-                            "stability_operations": len(operation_ids),
-                            "stability_placement_max_ms": round(
-                                max(ordered) * 1000.0, 1
-                            ),
-                            "stability_placement_median_ms": round(
-                                statistics.median(ordered) * 1000.0, 1
-                            ),
-                            "stability_placement_p95_ms": round(
-                                ordered[p95_index] * 1000.0, 1
-                            ),
-                            "stability_placements": len(placement_seconds),
-                        },
-                        sort_keys=True,
-                    )
-                )
+                    self._stability_delete(ctx, participant, created_uid)
+                self._assert_stability_feed_is_complete(ctx, sessions)
+                self._assert_no_stranded_collaboration_rows(database, configuration)
+                _echo_stability_metrics(ctx)
             finally:
                 for session in sessions:
                     store.close_session(
@@ -1556,6 +1456,220 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                         session.session_id,
                         "integration-test-complete",
                     )
+
+    def _stability_place(self, ctx, participant, index):
+        session, session_registry, writer = participant
+        descriptor = ctx.descriptor
+        store = ctx.store
+        collection = ctx.collection
+        bid_uid = ctx.bid_uid
+        started = time.perf_counter()
+        lock = store.acquire_locks(
+            descriptor.database_id,
+            session.session_id,
+            (collection,),
+            "bounded stability placement",
+        )[0]
+        session_registry.register_lock(
+            descriptor.database_id,
+            lock.resource,
+            lock.lock_token,
+        )
+        operation_id = str(uuid.uuid4())
+
+        def place(recorder, *, index=index, writer=writer):
+            created = writer.insert_takeoffs(
+                descriptor.database_id,
+                ctx.bid_key,
+                [
+                    InsertTakeoffSpec(
+                        condition_uid=ctx.condition_key,
+                        page_uid=ctx.page_key,
+                        area_uid="0",
+                        position=[float(index), 20.0],
+                    )
+                ],
+            )
+            recorder.record(
+                ResourceRef("takeoff", str(created[0]), bid_uid),
+                ChangeOperation.CREATE,
+            )
+            recorder.record(collection, ChangeOperation.UPDATE)
+            return created
+
+        try:
+            placed = writer.execute(
+                DatabaseMutationRequest(
+                    database_id=descriptor.database_id,
+                    session_id=session.session_id,
+                    operation_id=operation_id,
+                    mutation_type=(CollaborationMutationType.TAKEOFF_PLACEMENT.value),
+                    request_hash=_operation_request_hash(operation_id),
+                    resources=(collection, *ctx.dependencies),
+                    required_lock_tokens=session_registry.lock_tokens(
+                        descriptor.database_id,
+                        (collection,),
+                    ),
+                ),
+                place,
+            )
+        finally:
+            session_registry.remove_lock(
+                descriptor.database_id,
+                collection,
+            )
+            store.release_lock(
+                descriptor.database_id,
+                session.session_id,
+                lock.lock_token,
+            )
+        ctx.placement_seconds.append(time.perf_counter() - started)
+        self.assertEqual(
+            placed.outcome_status,
+            MutationOutcomeStatus.COMMITTED,
+        )
+        created_uid = str((placed.value or ())[0])
+        ctx.retained_uids.add(created_uid)
+        ctx.operation_ids.append(operation_id)
+        return created_uid
+
+    def _stability_delete(self, ctx, participant, created_uid):
+        session, session_registry, writer = participant
+        descriptor = ctx.descriptor
+        store = ctx.store
+        collection = ctx.collection
+        bid_uid = ctx.bid_uid
+        started = time.perf_counter()
+        takeoff_resource = ResourceRef("takeoff", created_uid, bid_uid)
+        delete_lock = store.acquire_locks(
+            descriptor.database_id,
+            session.session_id,
+            (takeoff_resource,),
+            "bounded stability immediate delete",
+        )[0]
+        session_registry.register_lock(
+            descriptor.database_id,
+            delete_lock.resource,
+            delete_lock.lock_token,
+        )
+        delete_operation_id = str(uuid.uuid4())
+
+        def delete(
+            recorder,
+            *,
+            created_uid=created_uid,
+            takeoff_resource=takeoff_resource,
+            writer=writer,
+        ):
+            writer.verify_plan_items_exist(
+                descriptor.database_id,
+                str(bid_uid),
+                (created_uid,),
+                (),
+            )
+            deleted = writer.delete_takeoffs(
+                descriptor.database_id,
+                (created_uid,),
+            )
+            recorder.record(takeoff_resource, ChangeOperation.DELETE)
+            recorder.record(collection, ChangeOperation.UPDATE)
+            return deleted
+
+        try:
+            deleted = writer.execute(
+                DatabaseMutationRequest(
+                    database_id=descriptor.database_id,
+                    session_id=session.session_id,
+                    operation_id=delete_operation_id,
+                    mutation_type=(CollaborationMutationType.PLAN_ITEMS_DELETE.value),
+                    request_hash=_operation_request_hash(delete_operation_id),
+                    resources=(
+                        takeoff_resource,
+                        collection,
+                        *ctx.dependencies,
+                    ),
+                    required_lock_tokens=session_registry.lock_tokens(
+                        descriptor.database_id,
+                        (takeoff_resource,),
+                    ),
+                ),
+                delete,
+            )
+        finally:
+            session_registry.remove_lock(
+                descriptor.database_id,
+                takeoff_resource,
+            )
+            store.release_lock(
+                descriptor.database_id,
+                session.session_id,
+                delete_lock.lock_token,
+            )
+        ctx.deletion_seconds.append(time.perf_counter() - started)
+        self.assertEqual(
+            deleted.outcome_status,
+            MutationOutcomeStatus.COMMITTED,
+        )
+        ctx.retained_uids.remove(created_uid)
+        ctx.operation_ids.append(delete_operation_id)
+
+    def _assert_stability_feed_is_complete(self, ctx, sessions):
+        store = ctx.store
+        descriptor = ctx.descriptor
+        for session in sessions:
+            observed = store.poll_changes(
+                descriptor.database_id,
+                session.last_acknowledged_version,
+                450,
+                session.session_id,
+            )
+            self.assertEqual(
+                len(
+                    {
+                        change.transaction_id
+                        for change in observed.observed_batch.changes
+                    }
+                ),
+                len(ctx.operation_ids),
+            )
+            self.assertTrue(observed.remote_batch.batch.changes)
+        hydrated = store.hydrate_operation(
+            descriptor.database_id,
+            ctx.operation_ids[-1],
+        )
+        hydrated_uids = {
+            takeoff.uid
+            for takeoff in hydrated.bid_data_by_bid[ctx.bid_uid].bid_takeoffs
+        }
+        self.assertEqual(hydrated_uids, ctx.retained_uids)
+
+    def _assert_no_stranded_collaboration_rows(self, database, configuration):
+        with (
+            database.connections.connection(
+                SqlConnectionRequest(
+                    database.location,
+                    password=configuration.password,
+                    read_only=True,
+                ),
+                autocommit=True,
+            ) as verification,
+            verification.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeTransactions]), "
+                "(SELECT COUNT(*) FROM [ostv].[ChangeLog]), "
+                "(SELECT COUNT(*) FROM [dbo].[BidTakeoffs]), "
+                "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions] marker "
+                "WHERE NOT EXISTS (SELECT 1 FROM [ostv].[ChangeLog] changes "
+                "WHERE changes.[TransactionId]=marker.[TransactionId])), "
+                "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
+                "WHERE ISJSON([ResultPayload])<>1), "
+                "(SELECT COUNT(*) FROM [ostv].[Locks])"
+            )
+            self.assertEqual(
+                tuple(int(value) for value in cursor.fetchone()),
+                (120, 240, 80, 0, 0, 0),
+            )
 
     @staticmethod
     def _drop_test_login(admin, windows_master, login):
@@ -1639,72 +1753,14 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
     def test_mutation_presents_owned_lock_across_bid_context_variants(self):
         configuration = DisposableSqlConfiguration.from_environment()
         _require_marked_server(configuration)
-        login = f"OSTV_IT_TMP_MUTATION_{secrets.token_hex(6).upper()}"
-        password = secrets.token_urlsafe(32)
-        admin = SqlConnectionManager()
-        windows_master = replace(
-            configuration.location,
-            authentication_mode=SqlAuthenticationMode.WINDOWS,
-            username="",
-            database="master",
+        admin, windows_master, login, password = _create_server_login(
+            configuration, "MUTATION"
         )
-        with (
-            admin.connection(
-                SqlConnectionRequest(windows_master, database_override="master"),
-                autocommit=True,
-            ) as lease,
-            lease.cursor() as cursor,
-        ):
-            cursor.execute(
-                "DECLARE @secret nvarchar(128)=?; "
-                "DECLARE @statement nvarchar(max)=N'CREATE LOGIN "
-                f"[{login}] WITH PASSWORD=' + QUOTENAME(@secret, NCHAR(39)) + "
-                "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF'; "
-                "EXEC sys.sp_executesql @statement",
-                password,
-            )
         try:
             with DisposableSqlDatabase(configuration) as database:
-                windows_database = replace(
-                    database.location,
-                    authentication_mode=SqlAuthenticationMode.WINDOWS,
-                    username="",
+                bid_uid, condition_uid, page_uid = self._seed_mutation_fixture(
+                    database, login
                 )
-                setup_stage = "opening the disposable database"
-                try:
-                    with (
-                        database.connections.connection(
-                            SqlConnectionRequest(windows_database),
-                            autocommit=True,
-                        ) as lease,
-                        lease.cursor() as cursor,
-                    ):
-                        setup_stage = "seeding the bid"
-                        cursor.execute(
-                            "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] "
-                            "DEFAULT VALUES"
-                        )
-                        bid_uid = int(cursor.fetchone()[0])
-                        setup_stage = "seeding the condition"
-                        cursor.execute(
-                            "INSERT INTO [dbo].[BidConditions] "
-                            "([BidUID]) OUTPUT INSERTED.[UID] VALUES (?)",
-                            bid_uid,
-                        )
-                        condition_uid = int(cursor.fetchone()[0])
-                        setup_stage = "seeding the page"
-                        cursor.execute(
-                            "INSERT INTO [dbo].[BidPages] "
-                            "([BidUID]) OUTPUT INSERTED.[UID] VALUES (?)",
-                            bid_uid,
-                        )
-                        page_uid = int(cursor.fetchone()[0])
-                        setup_stage = "creating the client user"
-                        cursor.execute(f"CREATE USER [{login}] FOR LOGIN [{login}]")
-                        setup_stage = "applying client permissions"
-                        apply_sql_client_permissions(cursor, login)
-                except DatabaseCatalogError:
-                    self.fail(f"Disposable SQL setup failed while {setup_stage}.")
                 client_location = replace(
                     database.location,
                     authentication_mode=SqlAuthenticationMode.SQL_SERVER,
@@ -1738,334 +1794,46 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                 )
                 sessions.register(descriptor.database_id, session.session_id)
                 bid_key = str(bid_uid)
-                condition_key = str(condition_uid)
-                page_key = str(page_uid)
-                stored_resource = ResourceRef("takeoffs_collection", bid_key)
                 requested_resource = ResourceRef(
                     "takeoffs_collection",
                     bid_key,
                     bid_uid,
                 )
-                dependencies = (
-                    ResourceRef("condition", condition_key, bid_uid),
-                    ResourceRef("page", page_key, bid_uid),
-                )
-                with (
-                    database.connections.connection(
-                        SqlConnectionRequest(
-                            client_location,
-                            password=password,
-                        ),
-                        autocommit=True,
-                    ) as seed_versions,
-                    seed_versions.cursor() as cursor,
-                ):
-                    cursor.execute(
-                        "INSERT INTO [ostv].[EntityVersions] "
-                        "([ResourceType], [ResourceId], [BidUID], "
-                        "[ModifiedBySessionId]) OUTPUT INSERTED.[Token] "
-                        "VALUES (?, ?, ?, ?)",
-                        requested_resource.resource_type,
-                        requested_resource.resource_id,
-                        requested_resource.bid_uid,
-                        session.session_id,
-                    )
-                    expected_collection_version = ConcurrencyToken.from_database(
-                        cursor.fetchone()[0]
-                    )
-                operation_id = "859945fa-fbf8-4b90-bafe-735976033238"
-                lock = store.acquire_locks(
-                    descriptor.database_id,
-                    session.session_id,
-                    (stored_resource,),
-                    "takeoff placement integration test",
-                )[0]
-                sessions.register_lock(
-                    descriptor.database_id,
-                    lock.resource,
-                    lock.lock_token,
-                )
-                writer = SqlProjectWriter(
-                    registry,
-                    credentials,
-                    sessions,
-                    database.connections,
-                )
-
-                def record_mutation(recorder):
-                    new_uids = writer.insert_takeoffs(
-                        descriptor.database_id,
-                        bid_key,
-                        [
-                            InsertTakeoffSpec(
-                                condition_uid=condition_key,
-                                page_uid=page_key,
-                                area_uid="0",
-                                position=[10.0, 20.0],
-                            )
-                        ],
-                    )
-                    for new_uid in new_uids:
-                        recorder.record(
-                            ResourceRef("takeoff", new_uid, bid_uid),
-                            ChangeOperation.CREATE,
-                        )
-                    recorder.record(requested_resource, ChangeOperation.UPDATE)
-                    return new_uids
-
-                result = writer.execute(
-                    DatabaseMutationRequest(
-                        database_id=descriptor.database_id,
-                        session_id=session.session_id,
-                        operation_id=operation_id,
-                        mutation_type=(
-                            CollaborationMutationType.TAKEOFF_PLACEMENT.value
-                        ),
-                        request_hash="a" * 64,
-                        resources=(requested_resource, *dependencies),
-                        expected_versions=(
-                            ExpectedResourceVersion(
-                                requested_resource,
-                                expected_collection_version,
-                            ),
-                        ),
-                        required_lock_tokens=sessions.lock_tokens(
-                            descriptor.database_id,
-                            (requested_resource, *dependencies),
-                        ),
+                ctx = SimpleNamespace(
+                    registry=registry,
+                    credentials=credentials,
+                    database=database,
+                    configuration=configuration,
+                    descriptor=descriptor,
+                    store=store,
+                    sessions=sessions,
+                    session=session,
+                    bid_uid=bid_uid,
+                    bid_key=bid_key,
+                    condition_key=str(condition_uid),
+                    page_key=str(page_uid),
+                    stored_resource=ResourceRef("takeoffs_collection", bid_key),
+                    requested_resource=requested_resource,
+                    dependencies=(
+                        ResourceRef("condition", str(condition_uid), bid_uid),
+                        ResourceRef("page", str(page_uid), bid_uid),
                     ),
-                    record_mutation,
                 )
-                self.assertEqual(
-                    result.outcome_status,
-                    MutationOutcomeStatus.COMMITTED,
-                    result.conflict.reason if result.conflict is not None else "",
-                )
-                self.assertEqual(len(result.value or ()), 1)
-                self.assertIn(requested_resource, result.resulting_versions)
-                with (
-                    database.connections.connection(
-                        SqlConnectionRequest(
-                            database.location,
-                            password=configuration.password,
-                            read_only=True,
-                        ),
-                        autocommit=True,
-                    ) as verification,
-                    verification.cursor() as cursor,
-                ):
-                    cursor.execute(
-                        "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
-                        "WHERE [TransactionId]=?), (SELECT COUNT(*) FROM "
-                        "[ostv].[ChangeLog] WHERE [TransactionId]=?), "
-                        "(SELECT COUNT(*) FROM [dbo].[BidTakeoffs] WHERE [UID]=?), "
-                        "(SELECT COUNT(*) FROM [ostv].[Locks] WHERE [LockToken]=?)",
-                        operation_id,
-                        operation_id,
-                        int((result.value or ())[0]),
-                        lock.lock_token,
-                    )
-                    self.assertEqual(tuple(cursor.fetchone()), (1, 2, 1, 0))
-                    cursor.execute(
-                        "SELECT CONVERT(nvarchar(36), [TransactionId]) FROM "
-                        "[ostv].[ChangeLog] WHERE [TransactionId]=?",
-                        operation_id,
-                    )
-                    stored_transaction_ids = {str(row[0]) for row in cursor.fetchall()}
-                    self.assertEqual(
-                        {value.lower() for value in stored_transaction_ids},
-                        {operation_id},
-                    )
-                    self.assertNotEqual(stored_transaction_ids, {operation_id})
-                    cursor.execute(
-                        "SELECT [OperationType], [RequestHash], "
-                        "[ResultFormatVersion], [ResultPayload] FROM "
-                        "[ostv].[ChangeTransactions] WHERE [TransactionId]=?",
-                        operation_id,
-                    )
-                    marker = cursor.fetchone()
-                    self.assertEqual(
-                        tuple(marker)[:3],
-                        (
-                            CollaborationMutationType.TAKEOFF_PLACEMENT.value,
-                            "a" * 64,
-                            1,
-                        ),
-                    )
-                    self.assertEqual(
-                        json.loads(str(marker[3])),
-                        {
-                            "value_available": True,
-                            "value": list(result.value or ()),
-                        },
-                    )
-                hydrated = store.hydrate_operation(
-                    descriptor.database_id,
-                    operation_id,
-                )
-                self.assertEqual(
-                    {change.transaction_id for change in hydrated.batch.changes},
-                    {operation_id},
-                )
-                created_uid = str((result.value or ())[0])
-                self.assertIn(
-                    created_uid,
-                    {
-                        takeoff.uid
-                        for takeoff in hydrated.bid_data_by_bid[bid_uid].bid_takeoffs
-                    },
-                )
-                sessions.remove_lock(descriptor.database_id, requested_resource)
-                store.release_lock(
-                    descriptor.database_id,
+                expected_collection_version = _seed_collection_version(
+                    database,
+                    SqlConnectionRequest(client_location, password=password),
+                    requested_resource,
                     session.session_id,
-                    lock.lock_token,
+                )
+                created_uid = self._assert_placement_presents_owned_lock(
+                    ctx, expected_collection_version
                 )
                 takeoff_resource = ResourceRef("takeoff", created_uid, bid_uid)
-                delete_lock = store.acquire_locks(
-                    descriptor.database_id,
-                    session.session_id,
-                    (takeoff_resource,),
-                    "takeoff deletion integration test",
-                )[0]
-                sessions.register_lock(
-                    descriptor.database_id,
-                    delete_lock.resource,
-                    delete_lock.lock_token,
+                delete_mutation = self._assert_takeoff_delete_commits(
+                    ctx, takeoff_resource, created_uid
                 )
-                delete_operation_id = "9b5f8bf6-f61c-48a0-b386-c8bd00ca536d"
-
-                def delete_mutation(recorder):
-                    writer.verify_plan_items_exist(
-                        descriptor.database_id,
-                        str(bid_uid),
-                        (created_uid,),
-                        (),
-                    )
-                    self.assertTrue(
-                        writer.delete_takeoffs(
-                            descriptor.database_id,
-                            [created_uid],
-                        )
-                    )
-                    recorder.record(takeoff_resource, ChangeOperation.DELETE)
-                    recorder.record(requested_resource, ChangeOperation.UPDATE)
-                    return True
-
-                delete_result = writer.execute(
-                    DatabaseMutationRequest(
-                        database_id=descriptor.database_id,
-                        session_id=session.session_id,
-                        operation_id=delete_operation_id,
-                        mutation_type=CollaborationMutationType.PLAN_ITEMS_DELETE.value,
-                        request_hash="b" * 64,
-                        resources=(
-                            takeoff_resource,
-                            requested_resource,
-                            *dependencies,
-                        ),
-                        required_lock_tokens=sessions.lock_tokens(
-                            descriptor.database_id,
-                            (takeoff_resource,),
-                        ),
-                    ),
-                    delete_mutation,
-                )
-                self.assertEqual(
-                    delete_result.outcome_status,
-                    MutationOutcomeStatus.COMMITTED,
-                )
-                with (
-                    database.connections.connection(
-                        SqlConnectionRequest(
-                            database.location,
-                            password=configuration.password,
-                            read_only=True,
-                        ),
-                        autocommit=True,
-                    ) as verification,
-                    verification.cursor() as cursor,
-                ):
-                    cursor.execute(
-                        "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
-                        "WHERE [TransactionId]=?), (SELECT COUNT(*) FROM "
-                        "[ostv].[ChangeLog] WHERE [TransactionId]=?), "
-                        "(SELECT COUNT(*) FROM [dbo].[BidTakeoffs] WHERE [UID]=?)",
-                        delete_operation_id,
-                        delete_operation_id,
-                        int(created_uid),
-                    )
-                    self.assertEqual(tuple(cursor.fetchone()), (1, 2, 0))
-                deleted_hydrated = store.hydrate_operation(
-                    descriptor.database_id,
-                    delete_operation_id,
-                )
-                self.assertEqual(
-                    {
-                        change.transaction_id
-                        for change in deleted_hydrated.batch.changes
-                    },
-                    {delete_operation_id},
-                )
-                repeated_delete_lock = store.acquire_locks(
-                    descriptor.database_id,
-                    session.session_id,
-                    (takeoff_resource,),
-                    "repeated takeoff deletion integration test",
-                )[0]
-                sessions.register_lock(
-                    descriptor.database_id,
-                    repeated_delete_lock.resource,
-                    repeated_delete_lock.lock_token,
-                )
-                repeated_delete_operation_id = "5ee50afb-b47a-49b0-b9fd-a9c6b4ddc573"
-                repeated_delete = writer.execute(
-                    DatabaseMutationRequest(
-                        database_id=descriptor.database_id,
-                        session_id=session.session_id,
-                        operation_id=repeated_delete_operation_id,
-                        mutation_type=(
-                            CollaborationMutationType.PLAN_ITEMS_DELETE.value
-                        ),
-                        request_hash="c" * 64,
-                        resources=(takeoff_resource, requested_resource, *dependencies),
-                        required_lock_tokens=sessions.lock_tokens(
-                            descriptor.database_id,
-                            (takeoff_resource,),
-                        ),
-                    ),
-                    delete_mutation,
-                )
-                self.assertEqual(
-                    repeated_delete.outcome_status,
-                    MutationOutcomeStatus.CONFLICT,
-                )
-                self.assertIn(
-                    "changed or was deleted",
-                    repeated_delete.conflict.reason,
-                )
-                with (
-                    database.connections.connection(
-                        SqlConnectionRequest(
-                            database.location,
-                            password=configuration.password,
-                            read_only=True,
-                        ),
-                        autocommit=True,
-                    ) as verification,
-                    verification.cursor() as cursor,
-                ):
-                    cursor.execute(
-                        "SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
-                        "WHERE [TransactionId]=?",
-                        repeated_delete_operation_id,
-                    )
-                    self.assertEqual(int(cursor.fetchone()[0]), 0)
-                sessions.remove_lock(descriptor.database_id, takeoff_resource)
-                store.release_lock(
-                    descriptor.database_id,
-                    session.session_id,
-                    repeated_delete_lock.lock_token,
+                self._assert_repeated_delete_conflicts(
+                    ctx, takeoff_resource, delete_mutation
                 )
                 store.close_session(
                     descriptor.database_id,
@@ -2073,14 +1841,367 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     "integration-test-complete",
                 )
         finally:
+            self._drop_test_login(admin, windows_master, login)
+
+    def _seed_mutation_fixture(self, database, login):
+        windows_database = replace(
+            database.location,
+            authentication_mode=SqlAuthenticationMode.WINDOWS,
+            username="",
+        )
+        setup_stage = "opening the disposable database"
+        try:
             with (
-                admin.connection(
-                    SqlConnectionRequest(windows_master, database_override="master"),
+                database.connections.connection(
+                    SqlConnectionRequest(windows_database),
                     autocommit=True,
                 ) as lease,
                 lease.cursor() as cursor,
             ):
-                cursor.execute(f"DROP LOGIN [{login}]")
+                setup_stage = "seeding the bid"
+                cursor.execute(
+                    "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] DEFAULT VALUES"
+                )
+                bid_uid = int(cursor.fetchone()[0])
+                setup_stage = "seeding the condition"
+                cursor.execute(
+                    "INSERT INTO [dbo].[BidConditions] "
+                    "([BidUID]) OUTPUT INSERTED.[UID] VALUES (?)",
+                    bid_uid,
+                )
+                condition_uid = int(cursor.fetchone()[0])
+                setup_stage = "seeding the page"
+                cursor.execute(
+                    "INSERT INTO [dbo].[BidPages] "
+                    "([BidUID]) OUTPUT INSERTED.[UID] VALUES (?)",
+                    bid_uid,
+                )
+                page_uid = int(cursor.fetchone()[0])
+                setup_stage = "creating the client user"
+                cursor.execute(f"CREATE USER [{login}] FOR LOGIN [{login}]")
+                setup_stage = "applying client permissions"
+                apply_sql_client_permissions(cursor, login)
+        except DatabaseCatalogError:
+            self.fail(f"Disposable SQL setup failed while {setup_stage}.")
+        return bid_uid, condition_uid, page_uid
+
+    def _assert_placement_presents_owned_lock(self, ctx, expected_collection_version):
+        descriptor = ctx.descriptor
+        store = ctx.store
+        sessions = ctx.sessions
+        session = ctx.session
+        requested_resource = ctx.requested_resource
+        dependencies = ctx.dependencies
+        bid_uid = ctx.bid_uid
+        operation_id = "859945fa-fbf8-4b90-bafe-735976033238"
+        lock = store.acquire_locks(
+            descriptor.database_id,
+            session.session_id,
+            (ctx.stored_resource,),
+            "takeoff placement integration test",
+        )[0]
+        sessions.register_lock(
+            descriptor.database_id,
+            lock.resource,
+            lock.lock_token,
+        )
+        writer = ctx.writer = SqlProjectWriter(
+            ctx.registry,
+            ctx.credentials,
+            sessions,
+            ctx.database.connections,
+        )
+
+        def record_mutation(recorder):
+            new_uids = writer.insert_takeoffs(
+                descriptor.database_id,
+                ctx.bid_key,
+                [
+                    InsertTakeoffSpec(
+                        condition_uid=ctx.condition_key,
+                        page_uid=ctx.page_key,
+                        area_uid="0",
+                        position=[10.0, 20.0],
+                    )
+                ],
+            )
+            for new_uid in new_uids:
+                recorder.record(
+                    ResourceRef("takeoff", new_uid, bid_uid),
+                    ChangeOperation.CREATE,
+                )
+            recorder.record(requested_resource, ChangeOperation.UPDATE)
+            return new_uids
+
+        result = writer.execute(
+            DatabaseMutationRequest(
+                database_id=descriptor.database_id,
+                session_id=session.session_id,
+                operation_id=operation_id,
+                mutation_type=(CollaborationMutationType.TAKEOFF_PLACEMENT.value),
+                request_hash="a" * 64,
+                resources=(requested_resource, *dependencies),
+                expected_versions=(
+                    ExpectedResourceVersion(
+                        requested_resource,
+                        expected_collection_version,
+                    ),
+                ),
+                required_lock_tokens=sessions.lock_tokens(
+                    descriptor.database_id,
+                    (requested_resource, *dependencies),
+                ),
+            ),
+            record_mutation,
+        )
+        self.assertEqual(
+            result.outcome_status,
+            MutationOutcomeStatus.COMMITTED,
+            result.conflict.reason if result.conflict is not None else "",
+        )
+        self.assertEqual(len(result.value or ()), 1)
+        self.assertIn(requested_resource, result.resulting_versions)
+        self._assert_placement_marker(ctx, operation_id, result, lock)
+        hydrated = store.hydrate_operation(
+            descriptor.database_id,
+            operation_id,
+        )
+        self.assertEqual(
+            {change.transaction_id for change in hydrated.batch.changes},
+            {operation_id},
+        )
+        created_uid = str((result.value or ())[0])
+        self.assertIn(
+            created_uid,
+            {takeoff.uid for takeoff in hydrated.bid_data_by_bid[bid_uid].bid_takeoffs},
+        )
+        sessions.remove_lock(descriptor.database_id, requested_resource)
+        store.release_lock(
+            descriptor.database_id,
+            session.session_id,
+            lock.lock_token,
+        )
+        return created_uid
+
+    def _assert_placement_marker(self, ctx, operation_id, result, lock):
+        database = ctx.database
+        with (
+            database.connections.connection(
+                SqlConnectionRequest(
+                    database.location,
+                    password=ctx.configuration.password,
+                    read_only=True,
+                ),
+                autocommit=True,
+            ) as verification,
+            verification.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
+                "WHERE [TransactionId]=?), (SELECT COUNT(*) FROM "
+                "[ostv].[ChangeLog] WHERE [TransactionId]=?), "
+                "(SELECT COUNT(*) FROM [dbo].[BidTakeoffs] WHERE [UID]=?), "
+                "(SELECT COUNT(*) FROM [ostv].[Locks] WHERE [LockToken]=?)",
+                operation_id,
+                operation_id,
+                int((result.value or ())[0]),
+                lock.lock_token,
+            )
+            self.assertEqual(tuple(cursor.fetchone()), (1, 2, 1, 0))
+            cursor.execute(
+                "SELECT CONVERT(nvarchar(36), [TransactionId]) FROM "
+                "[ostv].[ChangeLog] WHERE [TransactionId]=?",
+                operation_id,
+            )
+            stored_transaction_ids = {str(row[0]) for row in cursor.fetchall()}
+            self.assertEqual(
+                {value.lower() for value in stored_transaction_ids},
+                {operation_id},
+            )
+            self.assertNotEqual(stored_transaction_ids, {operation_id})
+            cursor.execute(
+                "SELECT [OperationType], [RequestHash], "
+                "[ResultFormatVersion], [ResultPayload] FROM "
+                "[ostv].[ChangeTransactions] WHERE [TransactionId]=?",
+                operation_id,
+            )
+            marker = cursor.fetchone()
+            self.assertEqual(
+                tuple(marker)[:3],
+                (
+                    CollaborationMutationType.TAKEOFF_PLACEMENT.value,
+                    "a" * 64,
+                    1,
+                ),
+            )
+            self.assertEqual(
+                json.loads(str(marker[3])),
+                {
+                    "value_available": True,
+                    "value": list(result.value or ()),
+                },
+            )
+
+    def _assert_takeoff_delete_commits(self, ctx, takeoff_resource, created_uid):
+        descriptor = ctx.descriptor
+        store = ctx.store
+        sessions = ctx.sessions
+        session = ctx.session
+        writer = ctx.writer
+        requested_resource = ctx.requested_resource
+        database = ctx.database
+        delete_lock = store.acquire_locks(
+            descriptor.database_id,
+            session.session_id,
+            (takeoff_resource,),
+            "takeoff deletion integration test",
+        )[0]
+        sessions.register_lock(
+            descriptor.database_id,
+            delete_lock.resource,
+            delete_lock.lock_token,
+        )
+        delete_operation_id = "9b5f8bf6-f61c-48a0-b386-c8bd00ca536d"
+
+        def delete_mutation(recorder):
+            writer.verify_plan_items_exist(
+                descriptor.database_id,
+                str(ctx.bid_uid),
+                (created_uid,),
+                (),
+            )
+            self.assertTrue(
+                writer.delete_takeoffs(
+                    descriptor.database_id,
+                    [created_uid],
+                )
+            )
+            recorder.record(takeoff_resource, ChangeOperation.DELETE)
+            recorder.record(requested_resource, ChangeOperation.UPDATE)
+            return True
+
+        delete_result = writer.execute(
+            DatabaseMutationRequest(
+                database_id=descriptor.database_id,
+                session_id=session.session_id,
+                operation_id=delete_operation_id,
+                mutation_type=CollaborationMutationType.PLAN_ITEMS_DELETE.value,
+                request_hash="b" * 64,
+                resources=(
+                    takeoff_resource,
+                    requested_resource,
+                    *ctx.dependencies,
+                ),
+                required_lock_tokens=sessions.lock_tokens(
+                    descriptor.database_id,
+                    (takeoff_resource,),
+                ),
+            ),
+            delete_mutation,
+        )
+        self.assertEqual(
+            delete_result.outcome_status,
+            MutationOutcomeStatus.COMMITTED,
+        )
+        with (
+            database.connections.connection(
+                SqlConnectionRequest(
+                    database.location,
+                    password=ctx.configuration.password,
+                    read_only=True,
+                ),
+                autocommit=True,
+            ) as verification,
+            verification.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
+                "WHERE [TransactionId]=?), (SELECT COUNT(*) FROM "
+                "[ostv].[ChangeLog] WHERE [TransactionId]=?), "
+                "(SELECT COUNT(*) FROM [dbo].[BidTakeoffs] WHERE [UID]=?)",
+                delete_operation_id,
+                delete_operation_id,
+                int(created_uid),
+            )
+            self.assertEqual(tuple(cursor.fetchone()), (1, 2, 0))
+        deleted_hydrated = store.hydrate_operation(
+            descriptor.database_id,
+            delete_operation_id,
+        )
+        self.assertEqual(
+            {change.transaction_id for change in deleted_hydrated.batch.changes},
+            {delete_operation_id},
+        )
+        return delete_mutation
+
+    def _assert_repeated_delete_conflicts(self, ctx, takeoff_resource, delete_mutation):
+        descriptor = ctx.descriptor
+        store = ctx.store
+        sessions = ctx.sessions
+        session = ctx.session
+        database = ctx.database
+        repeated_delete_lock = store.acquire_locks(
+            descriptor.database_id,
+            session.session_id,
+            (takeoff_resource,),
+            "repeated takeoff deletion integration test",
+        )[0]
+        sessions.register_lock(
+            descriptor.database_id,
+            repeated_delete_lock.resource,
+            repeated_delete_lock.lock_token,
+        )
+        repeated_delete_operation_id = "5ee50afb-b47a-49b0-b9fd-a9c6b4ddc573"
+        repeated_delete = ctx.writer.execute(
+            DatabaseMutationRequest(
+                database_id=descriptor.database_id,
+                session_id=session.session_id,
+                operation_id=repeated_delete_operation_id,
+                mutation_type=(CollaborationMutationType.PLAN_ITEMS_DELETE.value),
+                request_hash="c" * 64,
+                resources=(
+                    takeoff_resource,
+                    ctx.requested_resource,
+                    *ctx.dependencies,
+                ),
+                required_lock_tokens=sessions.lock_tokens(
+                    descriptor.database_id,
+                    (takeoff_resource,),
+                ),
+            ),
+            delete_mutation,
+        )
+        self.assertEqual(
+            repeated_delete.outcome_status,
+            MutationOutcomeStatus.CONFLICT,
+        )
+        self.assertIn(
+            "changed or was deleted",
+            repeated_delete.conflict.reason,
+        )
+        with (
+            database.connections.connection(
+                SqlConnectionRequest(
+                    database.location,
+                    password=ctx.configuration.password,
+                    read_only=True,
+                ),
+                autocommit=True,
+            ) as verification,
+            verification.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
+                "WHERE [TransactionId]=?",
+                repeated_delete_operation_id,
+            )
+            self.assertEqual(int(cursor.fetchone()[0]), 0)
+        sessions.remove_lock(descriptor.database_id, takeoff_resource)
+        store.release_lock(
+            descriptor.database_id,
+            session.session_id,
+            repeated_delete_lock.lock_token,
+        )
 
     def test_inverse_identity_commit_order_is_delivered_without_splitting(self):
         configuration = DisposableSqlConfiguration.from_environment()

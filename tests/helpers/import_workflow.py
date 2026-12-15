@@ -1,6 +1,5 @@
 import os
 import struct
-import xml.etree.ElementTree as ET
 from pathlib import Path, PureWindowsPath
 from typing import ClassVar
 
@@ -11,8 +10,26 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyFileEntry,
     HierarchyProjectInfo,
 )
+from ost_visualizer.infrastructure.mdb.xml_documents import (
+    parse_xml_file,
+)
 
 _CAB_DATA_BLOCK_SIZE = 32768
+
+
+def _minimal_cab_fixture_exceeds_one_uncompressed() -> ValueError:
+    return ValueError("minimal CAB fixture exceeds one uncompressed data block")
+
+
+def _cab_member_would_be_extracted(member_name, member_path, root) -> AssertionError:
+    return AssertionError(
+        "CAB member "
+        f"{member_name!r}"
+        " would be extracted to "
+        f"{member_path}"
+        ", outside the extraction folder "
+        f"{root}",
+    )
 
 
 class FakeImporter:
@@ -40,7 +57,7 @@ class InspectingImporter(FakeImporter):
         self.imported_image_contents = []
 
     def _record_imported_image(self, source_path):
-        root = ET.parse(source_path).getroot()
+        root = parse_xml_file(source_path).getroot()
         image_path = next(root.iter("BidPage")).get("ImagePath")
         self.imported_image_contents.append(Path(image_path).read_bytes())
 
@@ -104,10 +121,7 @@ class FakeOspCab:
         """
         member_path = root.joinpath(*PureWindowsPath(member_name).parts)
         if root.resolve() not in member_path.resolve().parents:
-            raise AssertionError(
-                f"CAB member {member_name!r} would be extracted to {member_path}, "
-                f"outside the extraction folder {root}"
-            )
+            raise _cab_member_would_be_extracted(member_name, member_path, root)
         return member_path
 
     def _normal_windows_path(self, value):
@@ -268,7 +282,7 @@ def _write_legacy_ansi_cab(path: Path, members: list[tuple[str, bytes]]) -> None
         )
         folder_data.extend(content)
     if len(folder_data) > _CAB_DATA_BLOCK_SIZE:
-        raise ValueError("minimal CAB fixture exceeds one uncompressed data block")
+        raise _minimal_cab_fixture_exceeds_one_uncompressed()
     file_table = b"".join(file_entries)
     files_offset = 36 + 8
     data_offset = files_offset + len(file_table)

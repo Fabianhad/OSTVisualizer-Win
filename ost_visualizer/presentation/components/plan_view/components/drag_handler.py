@@ -81,6 +81,54 @@ def _line_line_intersect(
     return p1x + d1x * t, p1y + d1y * t
 
 
+def _move_curved_line_endpoint(
+    pos: list[float], handle_idx: int, new_x: float, new_y: float
+) -> None:
+    old_lx = pos[2] - pos[0]
+    old_ly = pos[3] - pos[1]
+    old_len = math.hypot(old_lx, old_ly)
+    if old_len > _DEGENERATE_LENGTH_EPSILON:
+        old_perp_x, old_perp_y = -old_ly / old_len, old_lx / old_len
+        old_mx = (pos[0] + pos[2]) / 2.0
+        old_my = (pos[1] + pos[3]) / 2.0
+        perp_dist = (pos[4] - old_mx) * old_perp_x + (pos[5] - old_my) * old_perp_y
+    else:
+        perp_dist = 0.0
+    pos[handle_idx * 2] = new_x
+    pos[handle_idx * 2 + 1] = new_y
+    new_lx = pos[2] - pos[0]
+    new_ly = pos[3] - pos[1]
+    new_len = math.hypot(new_lx, new_ly)
+    new_mx = (pos[0] + pos[2]) / 2.0
+    new_my = (pos[1] + pos[3]) / 2.0
+    if new_len > _DEGENERATE_LENGTH_EPSILON:
+        new_perp_x, new_perp_y = -new_ly / new_len, new_lx / new_len
+        pos[4] = new_mx + new_perp_x * perp_dist
+        pos[5] = new_my + new_perp_y * perp_dist
+    else:
+        pos[4] = new_mx
+        pos[5] = new_my
+
+
+def _annotation_line_preview_path(ann, tx: list[float]) -> QPainterPath:
+    x1, y1, x2, y2 = tx[0], tx[1], tx[2], tx[3]
+    new_path = QPainterPath()
+    new_path.moveTo(x1, y1)
+    new_path.lineTo(x2, y2)
+    if ann.annotation_type == ANNOTATION_TYPE_ARROW:
+        arrow_size = max(ann.width * 20, 24.0)
+        angle = math.atan2(y2 - y1, x2 - x1)
+        arrow_angle = math.radians(30)
+        lx = x2 - arrow_size * math.cos(angle - arrow_angle)
+        ly = y2 - arrow_size * math.sin(angle - arrow_angle)
+        rx = x2 - arrow_size * math.cos(angle + arrow_angle)
+        ry = y2 - arrow_size * math.sin(angle + arrow_angle)
+        new_path.moveTo(lx, ly)
+        new_path.lineTo(x2, y2)
+        new_path.lineTo(rx, ry)
+    return new_path
+
+
 class DragHandlerMixin:
     def _build_area_annotation_path(
         self, annotation_type: str, area_pts: list[tuple[float, float]]
@@ -334,96 +382,101 @@ class DragHandlerMixin:
                 pos[i] = pos[i] + snapped_dx
                 pos[i + 1] = pos[i + 1] + snapped_dy
         elif corner_count > 0 and handle_idx >= corner_count:
-            edge_i = handle_idx - corner_count
-            ci0 = edge_i
-            ci1 = (edge_i + 1) % corner_count
-            if free_mode or corner_count < _MIN_POLYGON_POINTS:
-                snapped_dx, snapped_dy = self._snap_angle(0.0, 0.0, ost_dx, ost_dy)
-                pos[ci0 * 2] = self.snap_ost(pos[ci0 * 2] + snapped_dx)
-                pos[ci0 * 2 + 1] = self.snap_ost(pos[ci0 * 2 + 1] + snapped_dy)
-                pos[ci1 * 2] = self.snap_ost(pos[ci1 * 2] + snapped_dx)
-                pos[ci1 * 2 + 1] = self.snap_ost(pos[ci1 * 2 + 1] + snapped_dy)
-            else:
-                pos = self._constrained_edge_resize(
-                    pos, ost_dx, ost_dy, ci0, ci1, corner_count
-                )
+            pos = self._move_edge_handle(
+                pos, ost_dx, ost_dy, handle_idx, corner_count, free_mode=free_mode
+            )
         elif (
             handle_idx == _CURVE_CONTROL_HANDLE_INDEX
             and corner_count == 0
             and len(pos) >= _CURVED_POSITION_LENGTH
         ):
-            lx, ly = pos[2] - pos[0], pos[3] - pos[1]
-            line_len = math.hypot(lx, ly)
-            if line_len > _DEGENERATE_LENGTH_EPSILON:
-                dx_n, dy_n = lx / line_len, ly / line_len
-                perp_x, perp_y = -dy_n, dx_n
-                perp_proj = ost_dx * perp_x + ost_dy * perp_y
-                mx = (pos[0] + pos[2]) * 0.5
-                my = (pos[1] + pos[3]) * 0.5
-                if len(pos) >= _POSITION_WITH_CURVE_LENGTH:
-                    pos[6] = pos[6] - perp_proj
-                    offset = -pos[6]
-                    pos[4] = mx + perp_x * offset
-                    pos[5] = my + perp_y * offset
-                else:
-                    pos[4] = pos[4] + perp_x * perp_proj
-                    pos[5] = pos[5] + perp_y * perp_proj
+            self._move_curve_control_handle(pos, ost_dx, ost_dy)
         elif 0 <= handle_idx < n_pairs:
-            if n_pairs == 1:
-                move_dx, move_dy = self._snapped_anchor_move(
-                    pos[0], pos[1], ost_dx, ost_dy
-                )
-                new_x, new_y = pos[0] + move_dx, pos[1] + move_dy
-            else:
-                new_x = self.snap_ost(pos[handle_idx * 2] + ost_dx)
-                new_y = self.snap_ost(pos[handle_idx * 2 + 1] + ost_dy)
-            if (
-                n_pairs >= _LINE_ENDPOINT_COUNT
-                and corner_count == 0
-                and handle_idx < _LINE_ENDPOINT_COUNT
-            ):
-                other_idx = 1 - handle_idx
-                ox, oy = pos[other_idx * 2], pos[other_idx * 2 + 1]
-                new_x, new_y = self._snap_angle(ox, oy, new_x, new_y)
-            elif corner_count > 0:
-                prev_idx = (handle_idx - 1) % corner_count
-                ox, oy = pos[prev_idx * 2], pos[prev_idx * 2 + 1]
-                new_x, new_y = self._snap_angle(ox, oy, new_x, new_y)
-            if (
-                corner_count == 0
-                and len(pos) >= _CURVED_POSITION_LENGTH
-                and handle_idx < _LINE_ENDPOINT_COUNT
-            ):
-                old_lx = pos[2] - pos[0]
-                old_ly = pos[3] - pos[1]
-                old_len = math.hypot(old_lx, old_ly)
-                if old_len > _DEGENERATE_LENGTH_EPSILON:
-                    old_perp_x, old_perp_y = -old_ly / old_len, old_lx / old_len
-                    old_mx = (pos[0] + pos[2]) / 2.0
-                    old_my = (pos[1] + pos[3]) / 2.0
-                    perp_dist = (pos[4] - old_mx) * old_perp_x + (
-                        pos[5] - old_my
-                    ) * old_perp_y
-                else:
-                    perp_dist = 0.0
-                pos[handle_idx * 2] = new_x
-                pos[handle_idx * 2 + 1] = new_y
-                new_lx = pos[2] - pos[0]
-                new_ly = pos[3] - pos[1]
-                new_len = math.hypot(new_lx, new_ly)
-                new_mx = (pos[0] + pos[2]) / 2.0
-                new_my = (pos[1] + pos[3]) / 2.0
-                if new_len > _DEGENERATE_LENGTH_EPSILON:
-                    new_perp_x, new_perp_y = -new_ly / new_len, new_lx / new_len
-                    pos[4] = new_mx + new_perp_x * perp_dist
-                    pos[5] = new_my + new_perp_y * perp_dist
-                else:
-                    pos[4] = new_mx
-                    pos[5] = new_my
-            else:
-                pos[handle_idx * 2] = new_x
-                pos[handle_idx * 2 + 1] = new_y
+            self._move_vertex_handle(pos, ost_dx, ost_dy, handle_idx, corner_count)
         return pos
+
+    def _move_edge_handle(
+        self,
+        pos: list[float],
+        ost_dx: float,
+        ost_dy: float,
+        handle_idx: int,
+        corner_count: int,
+        *,
+        free_mode: bool,
+    ) -> list[float]:
+        edge_i = handle_idx - corner_count
+        ci0 = edge_i
+        ci1 = (edge_i + 1) % corner_count
+        if free_mode or corner_count < _MIN_POLYGON_POINTS:
+            snapped_dx, snapped_dy = self._snap_angle(0.0, 0.0, ost_dx, ost_dy)
+            pos[ci0 * 2] = self.snap_ost(pos[ci0 * 2] + snapped_dx)
+            pos[ci0 * 2 + 1] = self.snap_ost(pos[ci0 * 2 + 1] + snapped_dy)
+            pos[ci1 * 2] = self.snap_ost(pos[ci1 * 2] + snapped_dx)
+            pos[ci1 * 2 + 1] = self.snap_ost(pos[ci1 * 2 + 1] + snapped_dy)
+            return pos
+        return self._constrained_edge_resize(
+            pos, ost_dx, ost_dy, ci0, ci1, corner_count
+        )
+
+    @staticmethod
+    def _move_curve_control_handle(
+        pos: list[float], ost_dx: float, ost_dy: float
+    ) -> None:
+        lx, ly = pos[2] - pos[0], pos[3] - pos[1]
+        line_len = math.hypot(lx, ly)
+        if line_len <= _DEGENERATE_LENGTH_EPSILON:
+            return
+        dx_n, dy_n = lx / line_len, ly / line_len
+        perp_x, perp_y = -dy_n, dx_n
+        perp_proj = ost_dx * perp_x + ost_dy * perp_y
+        mx = (pos[0] + pos[2]) * 0.5
+        my = (pos[1] + pos[3]) * 0.5
+        if len(pos) >= _POSITION_WITH_CURVE_LENGTH:
+            pos[6] = pos[6] - perp_proj
+            offset = -pos[6]
+            pos[4] = mx + perp_x * offset
+            pos[5] = my + perp_y * offset
+        else:
+            pos[4] = pos[4] + perp_x * perp_proj
+            pos[5] = pos[5] + perp_y * perp_proj
+
+    def _move_vertex_handle(
+        self,
+        pos: list[float],
+        ost_dx: float,
+        ost_dy: float,
+        handle_idx: int,
+        corner_count: int,
+    ) -> None:
+        n_pairs = len(pos) // 2
+        if n_pairs == 1:
+            move_dx, move_dy = self._snapped_anchor_move(pos[0], pos[1], ost_dx, ost_dy)
+            new_x, new_y = pos[0] + move_dx, pos[1] + move_dy
+        else:
+            new_x = self.snap_ost(pos[handle_idx * 2] + ost_dx)
+            new_y = self.snap_ost(pos[handle_idx * 2 + 1] + ost_dy)
+        if (
+            n_pairs >= _LINE_ENDPOINT_COUNT
+            and corner_count == 0
+            and handle_idx < _LINE_ENDPOINT_COUNT
+        ):
+            other_idx = 1 - handle_idx
+            ox, oy = pos[other_idx * 2], pos[other_idx * 2 + 1]
+            new_x, new_y = self._snap_angle(ox, oy, new_x, new_y)
+        elif corner_count > 0:
+            prev_idx = (handle_idx - 1) % corner_count
+            ox, oy = pos[prev_idx * 2], pos[prev_idx * 2 + 1]
+            new_x, new_y = self._snap_angle(ox, oy, new_x, new_y)
+        if (
+            corner_count == 0
+            and len(pos) >= _CURVED_POSITION_LENGTH
+            and handle_idx < _LINE_ENDPOINT_COUNT
+        ):
+            _move_curved_line_endpoint(pos, handle_idx, new_x, new_y)
+        else:
+            pos[handle_idx * 2] = new_x
+            pos[handle_idx * 2 + 1] = new_y
 
     def _constrained_edge_resize(
         self,
@@ -486,6 +539,8 @@ class DragHandlerMixin:
         cs = self._scene_builder.get_coordinate_system()
         ann = self._current_annotations.get(uid)
         is_ann = ann is not None and ann.is_interactive
+        takeoff = None
+        condition = None
         if not is_ann:
             takeoff = self._current_takeoffs.get(uid)
             if not takeoff:
@@ -493,8 +548,6 @@ class DragHandlerMixin:
             condition = self._current_conditions.get(takeoff.condition_uid)
             if not condition:
                 return
-        else:
-            condition = None
         if condition is not None and condition.is_attachment:
             if not self._attachment_position_valid(takeoff, new_pos):
                 return
@@ -516,159 +569,23 @@ class DragHandlerMixin:
             and len(new_pos) >= _CURVED_POSITION_LENGTH
         )
         if is_ann or condition.is_linear:
-            if len(tx) >= _TWO_POINT_POSITION_LENGTH and n_h >= _LINE_ENDPOINT_COUNT:
-                self._handle_infos[0].item.setPos(self._pt_to_scene(tx[0], tx[1]))
-                self._handle_infos[1].item.setPos(self._pt_to_scene(tx[2], tx[3]))
-            if is_curved_linear and len(new_pos) >= _CURVED_POSITION_LENGTH:
-                rx = list(new_pos[:6])
-                rx[0], rx[1], rx[2], rx[3], rx[4], rx[5] = (
-                    self._linear_geom.proc_curved_pos(
-                        new_pos, rx[0], rx[1], rx[2], rx[3], rx[4], rx[5]
-                    )
-                )
-                ctrl_tx = cs.transform_vertices_to_2d(rx)
-                if len(ctrl_tx) >= _CURVED_POSITION_LENGTH:
-                    self._handle_infos[2].item.setPos(
-                        self._pt_to_scene(ctrl_tx[4], ctrl_tx[5])
-                    )
-        elif condition.is_area:
-            area_pts: list[tuple[float, float]] = [
-                (tx[i], tx[i + 1]) for i in range(0, len(tx) - 1, 2)
-            ]
-            is_area_vertex_drag = (
-                self._drag_handle_index >= 0 and len(tx) >= _MIN_AREA_POSITION_LENGTH
+            self._update_linear_drag_handles(
+                new_pos, cs, tx, n_h, is_curved_linear=is_curved_linear
             )
-            area_valid = True
-            if is_area_vertex_drag:
-                area_valid = self._polygon_edit_geometry_valid(new_pos, area_pts)
-            if area_valid and takeoff.is_hole:
-                area_valid = self._validate_hole_position(takeoff, new_pos)
-            if area_valid and is_area_vertex_drag:
-                area_valid = self._validate_parent_contains_holes(uid, new_pos)
-            if area_valid:
-                n = len(area_pts)
-                for i in range(min(n, n_h)):
-                    self._handle_infos[i].item.setPos(
-                        self._pt_to_scene(area_pts[i][0], area_pts[i][1])
-                    )
-                for i in range(n):
-                    mid_i = n + i
-                    if mid_i < n_h:
-                        p1, p2 = area_pts[i], area_pts[(i + 1) % n]
-                        mx, my = (p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2
-                        self._handle_infos[mid_i].item.setPos(self._pt_to_scene(mx, my))
-            if area_valid:
-                self._drag_last_valid_new_pos = list(new_pos)
-            if is_area_vertex_drag and area_valid:
-                new_path = QPainterPath()
-                new_path.moveTo(area_pts[0][0], area_pts[0][1])
-                for px, py in area_pts[1:]:
-                    new_path.lineTo(px, py)
-                new_path.closeSubpath()
-                items_for_uid = self._uid_to_items.get(uid, [])
-                if items_for_uid and isinstance(items_for_uid[0], QGraphicsPathItem):
-                    if takeoff.is_hole:
-                        self._apply_hole_cutout_preview_style(
-                            uid, items_for_uid[0], new_path
-                        )
-                    else:
-                        items_for_uid[0].setPos(0.0, 0.0)
-                        items_for_uid[0].setPath(new_path)
-                        self._refresh_takeoff_pattern_preview(
-                            uid, items_for_uid[0], new_path, condition
-                        )
-                if takeoff.is_hole:
-                    self._update_parent_hole_path(takeoff.parent_uid, uid, new_path)
-                elif self._has_child_holes(uid):
-                    self._rebuild_parent_with_holes(uid, new_path)
-                else:
-                    self._refresh_condition_text_labels_for_takeoff(uid)
+        elif condition.is_area:
+            self._update_area_drag_preview(uid, takeoff, condition, new_pos, tx, n_h)
         elif len(tx) >= _POINT_COORDINATE_COUNT and n_h >= 1:
             self._handle_infos[0].item.setPos(self._pt_to_scene(tx[0], tx[1]))
         if self._drag_handle_index >= 0 and len(tx) >= _TWO_POINT_POSITION_LENGTH:
-            x1, y1, x2, y2 = tx[0], tx[1], tx[2], tx[3]
-            items_for_uid = self._uid_to_items.get(uid, [])
-            path_item = (
-                items_for_uid[0]
-                if items_for_uid and isinstance(items_for_uid[0], QGraphicsPathItem)
-                else None
+            self._update_line_drag_path(
+                ann if is_ann else None,
+                condition,
+                uid,
+                new_pos,
+                cs,
+                tx,
+                is_curved_linear=is_curved_linear,
             )
-            if path_item is not None:
-                if is_ann:
-                    if ann.is_dimension:
-                        self._update_dimension_preview_items(ann, uid, new_pos, cs)
-                    else:
-                        new_path = QPainterPath()
-                        new_path.moveTo(x1, y1)
-                        new_path.lineTo(x2, y2)
-                        if ann.annotation_type == ANNOTATION_TYPE_ARROW:
-                            arrow_size = max(ann.width * 20, 24.0)
-                            angle = math.atan2(y2 - y1, x2 - x1)
-                            arrow_angle = math.radians(30)
-                            lx = x2 - arrow_size * math.cos(angle - arrow_angle)
-                            ly = y2 - arrow_size * math.sin(angle - arrow_angle)
-                            rx = x2 - arrow_size * math.cos(angle + arrow_angle)
-                            ry = y2 - arrow_size * math.sin(angle + arrow_angle)
-                            new_path.moveTo(lx, ly)
-                            new_path.lineTo(x2, y2)
-                            new_path.lineTo(rx, ry)
-                        path_item.setPos(0.0, 0.0)
-                        path_item.setPath(new_path)
-                elif condition.is_linear:
-                    thickness_ost = condition.thickness or 1.0
-                    thickness_px = max(
-                        cs.ost_to_screen_pixels(thickness_ost),
-                        MINIMUM_RENDERED_LINEAR_THICKNESS,
-                    )
-                    new_path = None
-                    if is_curved_linear and len(new_pos) >= _CURVED_POSITION_LENGTH:
-                        rx = list(new_pos[:6])
-                        rx[0], rx[1], rx[2], rx[3], rx[4], rx[5] = (
-                            self._linear_geom.proc_curved_pos(
-                                new_pos, rx[0], rx[1], rx[2], rx[3], rx[4], rx[5]
-                            )
-                        )
-                        ctrl_tx = cs.transform_vertices_to_2d(rx)
-                        if len(ctrl_tx) >= _CURVED_POSITION_LENGTH:
-                            cx1, cy1 = ctrl_tx[0], ctrl_tx[1]
-                            cx2, cy2 = ctrl_tx[2], ctrl_tx[3]
-                            ccx, ccy = ctrl_tx[4], ctrl_tx[5]
-                            curve_pts = self._linear_geom.gen_curve_pts(
-                                cx1, cy1, cx2, cy2, ccx, ccy, 24
-                            )
-                            if len(curve_pts) >= _MIN_CURVE_POINTS:
-                                inner, outer = (
-                                    self._linear_geom.gen_thick_curve_offsets(
-                                        curve_pts, thickness_px
-                                    )
-                                )
-                                new_path = QPainterPath()
-                                new_path.moveTo(inner[0][0], inner[0][1])
-                                for px, py in inner[1:]:
-                                    new_path.lineTo(px, py)
-                                for px, py in reversed(outer):
-                                    new_path.lineTo(px, py)
-                                new_path.closeSubpath()
-                    if new_path is None:
-                        seg_len = self._linear_geom.calc_chord_length(x1, y1, x2, y2)
-                        if seg_len >= _MIN_SEGMENT_LENGTH:
-                            ddx = (x2 - x1) / seg_len
-                            ddy = (y2 - y1) / seg_len
-                            ox = -ddy * thickness_px / 2
-                            oy = ddx * thickness_px / 2
-                            new_path = QPainterPath()
-                            new_path.moveTo(x1 + ox, y1 + oy)
-                            new_path.lineTo(x1 - ox, y1 - oy)
-                            new_path.lineTo(x2 - ox, y2 - oy)
-                            new_path.lineTo(x2 + ox, y2 + oy)
-                            new_path.closeSubpath()
-                    if new_path is not None:
-                        path_item.setPos(0.0, 0.0)
-                        path_item.setPath(new_path)
-                        pattern_angle = compute_line_angle(x1, y1, x2, y2)
-                        self._refresh_takeoff_pattern_preview(
-                            uid, path_item, new_path, condition, pattern_angle
-                        )
         is_body_move = self._drag_handle_index == -1 or (
             not is_ann
             and not condition.is_linear
@@ -676,35 +593,256 @@ class DragHandlerMixin:
             and self._drag_handle_index >= 0
         )
         if self._drag_item_orig_positions and is_body_move:
-            use_pos = self._drag_last_valid_new_pos or new_pos
-            if (
-                self._drag_orig_position
-                and len(use_pos) >= _POINT_COORDINATE_COUNT
-                and len(self._drag_orig_position) >= _POINT_COORDINATE_COUNT
-            ):
-                ost_dx = use_pos[0] - self._drag_orig_position[0]
-                ost_dy = use_pos[1] - self._drag_orig_position[1]
-                sdx, sdy = self.ost_to_scene_delta(ost_dx, ost_dy)
+            self._move_dragged_body_items(
+                uid, takeoff, condition, new_pos, cs, scene_dx, scene_dy
+            )
+
+    def _curved_control_vertices(self, new_pos: list[float], cs) -> list[float]:
+        rx = list(new_pos[:6])
+        rx[0], rx[1], rx[2], rx[3], rx[4], rx[5] = self._linear_geom.proc_curved_pos(
+            new_pos, rx[0], rx[1], rx[2], rx[3], rx[4], rx[5]
+        )
+        return cs.transform_vertices_to_2d(rx)
+
+    def _update_linear_drag_handles(
+        self,
+        new_pos: list[float],
+        cs,
+        tx: list[float],
+        n_h: int,
+        *,
+        is_curved_linear: bool,
+    ) -> None:
+        if len(tx) >= _TWO_POINT_POSITION_LENGTH and n_h >= _LINE_ENDPOINT_COUNT:
+            self._handle_infos[0].item.setPos(self._pt_to_scene(tx[0], tx[1]))
+            self._handle_infos[1].item.setPos(self._pt_to_scene(tx[2], tx[3]))
+        if is_curved_linear and len(new_pos) >= _CURVED_POSITION_LENGTH:
+            ctrl_tx = self._curved_control_vertices(new_pos, cs)
+            if len(ctrl_tx) >= _CURVED_POSITION_LENGTH:
+                self._handle_infos[2].item.setPos(
+                    self._pt_to_scene(ctrl_tx[4], ctrl_tx[5])
+                )
+
+    def _set_area_drag_handle_positions(
+        self, area_pts: list[tuple[float, float]], n_h: int
+    ) -> None:
+        n = len(area_pts)
+        for i in range(min(n, n_h)):
+            self._handle_infos[i].item.setPos(
+                self._pt_to_scene(area_pts[i][0], area_pts[i][1])
+            )
+        for i in range(n):
+            mid_i = n + i
+            if mid_i < n_h:
+                p1, p2 = area_pts[i], area_pts[(i + 1) % n]
+                mx, my = (p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2
+                self._handle_infos[mid_i].item.setPos(self._pt_to_scene(mx, my))
+
+    def _update_area_drag_preview(
+        self,
+        uid: str,
+        takeoff,
+        condition,
+        new_pos: list[float],
+        tx: list[float],
+        n_h: int,
+    ) -> None:
+        area_pts: list[tuple[float, float]] = [
+            (tx[i], tx[i + 1]) for i in range(0, len(tx) - 1, 2)
+        ]
+        is_area_vertex_drag = (
+            self._drag_handle_index >= 0 and len(tx) >= _MIN_AREA_POSITION_LENGTH
+        )
+        area_valid = True
+        if is_area_vertex_drag:
+            area_valid = self._polygon_edit_geometry_valid(new_pos, area_pts)
+        if area_valid and takeoff.is_hole:
+            area_valid = self._validate_hole_position(takeoff, new_pos)
+        if area_valid and is_area_vertex_drag:
+            area_valid = self._validate_parent_contains_holes(uid, new_pos)
+        if not area_valid:
+            return
+        self._set_area_drag_handle_positions(area_pts, n_h)
+        self._drag_last_valid_new_pos = list(new_pos)
+        if is_area_vertex_drag:
+            self._apply_area_vertex_drag_path(uid, takeoff, condition, area_pts)
+
+    def _apply_area_vertex_drag_path(
+        self,
+        uid: str,
+        takeoff,
+        condition,
+        area_pts: list[tuple[float, float]],
+    ) -> None:
+        new_path = QPainterPath()
+        new_path.moveTo(area_pts[0][0], area_pts[0][1])
+        for px, py in area_pts[1:]:
+            new_path.lineTo(px, py)
+        new_path.closeSubpath()
+        items_for_uid = self._uid_to_items.get(uid, [])
+        if items_for_uid and isinstance(items_for_uid[0], QGraphicsPathItem):
+            if takeoff.is_hole:
+                self._apply_hole_cutout_preview_style(uid, items_for_uid[0], new_path)
             else:
-                sdx, sdy = scene_dx, scene_dy
-            delta = QtCore.QPointF(sdx, sdy)
-            for item in self._uid_to_items.get(uid, []):
-                orig = self._drag_item_orig_positions.get(id(item))
-                if orig is not None:
-                    item.setPos(orig + delta)
-            if (
-                not is_ann
-                and condition.is_area
-                and takeoff.is_hole
-                and self._drag_last_valid_new_pos
-            ):
-                hole_tx = cs.transform_vertices_to_2d(use_pos)
-                moved_hole_path = QPainterPath()
-                moved_hole_path.moveTo(hole_tx[0], hole_tx[1])
-                for hi in range(2, len(hole_tx) - 1, 2):
-                    moved_hole_path.lineTo(hole_tx[hi], hole_tx[hi + 1])
-                moved_hole_path.closeSubpath()
-                self._update_parent_hole_path(takeoff.parent_uid, uid, moved_hole_path)
+                items_for_uid[0].setPos(0.0, 0.0)
+                items_for_uid[0].setPath(new_path)
+                self._refresh_takeoff_pattern_preview(
+                    uid, items_for_uid[0], new_path, condition
+                )
+        if takeoff.is_hole:
+            self._update_parent_hole_path(takeoff.parent_uid, uid, new_path)
+        elif self._has_child_holes(uid):
+            self._rebuild_parent_with_holes(uid, new_path)
+        else:
+            self._refresh_condition_text_labels_for_takeoff(uid)
+
+    def _update_line_drag_path(
+        self,
+        ann,
+        condition,
+        uid: str,
+        new_pos: list[float],
+        cs,
+        tx: list[float],
+        *,
+        is_curved_linear: bool,
+    ) -> None:
+        items_for_uid = self._uid_to_items.get(uid, [])
+        path_item = (
+            items_for_uid[0]
+            if items_for_uid and isinstance(items_for_uid[0], QGraphicsPathItem)
+            else None
+        )
+        if path_item is None:
+            return
+        if ann is not None:
+            if ann.is_dimension:
+                self._update_dimension_preview_items(ann, uid, new_pos, cs)
+            else:
+                path_item.setPos(0.0, 0.0)
+                path_item.setPath(_annotation_line_preview_path(ann, tx))
+        elif condition.is_linear:
+            self._update_linear_takeoff_drag_path(
+                condition,
+                uid,
+                new_pos,
+                cs,
+                tx,
+                path_item,
+                is_curved_linear=is_curved_linear,
+            )
+
+    def _update_linear_takeoff_drag_path(
+        self,
+        condition,
+        uid: str,
+        new_pos: list[float],
+        cs,
+        tx: list[float],
+        path_item,
+        *,
+        is_curved_linear: bool,
+    ) -> None:
+        x1, y1, x2, y2 = tx[0], tx[1], tx[2], tx[3]
+        thickness_ost = condition.thickness or 1.0
+        thickness_px = max(
+            cs.ost_to_screen_pixels(thickness_ost),
+            MINIMUM_RENDERED_LINEAR_THICKNESS,
+        )
+        new_path = None
+        if is_curved_linear and len(new_pos) >= _CURVED_POSITION_LENGTH:
+            new_path = self._curved_linear_drag_path(new_pos, cs, thickness_px)
+        if new_path is None:
+            new_path = self._straight_linear_drag_path(x1, y1, x2, y2, thickness_px)
+        if new_path is not None:
+            path_item.setPos(0.0, 0.0)
+            path_item.setPath(new_path)
+            pattern_angle = compute_line_angle(x1, y1, x2, y2)
+            self._refresh_takeoff_pattern_preview(
+                uid, path_item, new_path, condition, pattern_angle
+            )
+
+    def _curved_linear_drag_path(
+        self, new_pos: list[float], cs, thickness_px: float
+    ) -> QPainterPath | None:
+        ctrl_tx = self._curved_control_vertices(new_pos, cs)
+        if len(ctrl_tx) < _CURVED_POSITION_LENGTH:
+            return None
+        cx1, cy1 = ctrl_tx[0], ctrl_tx[1]
+        cx2, cy2 = ctrl_tx[2], ctrl_tx[3]
+        ccx, ccy = ctrl_tx[4], ctrl_tx[5]
+        curve_pts = self._linear_geom.gen_curve_pts(cx1, cy1, cx2, cy2, ccx, ccy, 24)
+        if len(curve_pts) < _MIN_CURVE_POINTS:
+            return None
+        inner, outer = self._linear_geom.gen_thick_curve_offsets(
+            curve_pts, thickness_px
+        )
+        new_path = QPainterPath()
+        new_path.moveTo(inner[0][0], inner[0][1])
+        for px, py in inner[1:]:
+            new_path.lineTo(px, py)
+        for px, py in reversed(outer):
+            new_path.lineTo(px, py)
+        new_path.closeSubpath()
+        return new_path
+
+    def _straight_linear_drag_path(
+        self, x1: float, y1: float, x2: float, y2: float, thickness_px: float
+    ) -> QPainterPath | None:
+        seg_len = self._linear_geom.calc_chord_length(x1, y1, x2, y2)
+        if seg_len < _MIN_SEGMENT_LENGTH:
+            return None
+        ddx = (x2 - x1) / seg_len
+        ddy = (y2 - y1) / seg_len
+        ox = -ddy * thickness_px / 2
+        oy = ddx * thickness_px / 2
+        new_path = QPainterPath()
+        new_path.moveTo(x1 + ox, y1 + oy)
+        new_path.lineTo(x1 - ox, y1 - oy)
+        new_path.lineTo(x2 - ox, y2 - oy)
+        new_path.lineTo(x2 + ox, y2 + oy)
+        new_path.closeSubpath()
+        return new_path
+
+    def _move_dragged_body_items(
+        self,
+        uid: str,
+        takeoff,
+        condition,
+        new_pos: list[float],
+        cs,
+        scene_dx: float,
+        scene_dy: float,
+    ) -> None:
+        use_pos = self._drag_last_valid_new_pos or new_pos
+        if (
+            self._drag_orig_position
+            and len(use_pos) >= _POINT_COORDINATE_COUNT
+            and len(self._drag_orig_position) >= _POINT_COORDINATE_COUNT
+        ):
+            ost_dx = use_pos[0] - self._drag_orig_position[0]
+            ost_dy = use_pos[1] - self._drag_orig_position[1]
+            sdx, sdy = self.ost_to_scene_delta(ost_dx, ost_dy)
+        else:
+            sdx, sdy = scene_dx, scene_dy
+        delta = QtCore.QPointF(sdx, sdy)
+        for item in self._uid_to_items.get(uid, []):
+            orig = self._drag_item_orig_positions.get(id(item))
+            if orig is not None:
+                item.setPos(orig + delta)
+        if (
+            condition is not None
+            and condition.is_area
+            and takeoff.is_hole
+            and self._drag_last_valid_new_pos
+        ):
+            hole_tx = cs.transform_vertices_to_2d(use_pos)
+            moved_hole_path = QPainterPath()
+            moved_hole_path.moveTo(hole_tx[0], hole_tx[1])
+            for hi in range(2, len(hole_tx) - 1, 2):
+                moved_hole_path.lineTo(hole_tx[hi], hole_tx[hi + 1])
+            moved_hole_path.closeSubpath()
+            self._update_parent_hole_path(takeoff.parent_uid, uid, moved_hole_path)
 
     def _update_ann_drag(self, ann, new_pos, uid, cs, scene_dx, scene_dy):
         atype = ann.annotation_type
@@ -717,94 +855,91 @@ class DragHandlerMixin:
             ANNOTATION_TYPE_HIGHLIGHT,
             ANNOTATION_TYPE_NAMED_VIEW,
         ):
-            if (
-                atype == ANNOTATION_TYPE_TEXT
-                and len(new_pos) >= _TEXT_BOX_POSITION_LENGTH
-            ):
-                cx, cy, w, h = new_pos[0], new_pos[1], new_pos[2], new_pos[3]
-                bx1, by1, bx2, by2 = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
-            elif len(new_pos) >= _TWO_POINT_POSITION_LENGTH:
-                n_pairs = len(new_pos) // 2
-                xs = [new_pos[i * 2] for i in range(n_pairs)]
-                ys = [new_pos[i * 2 + 1] for i in range(n_pairs)]
-                bx1, by1, bx2, by2 = min(xs), min(ys), max(xs), max(ys)
-            else:
-                bx1 = by1 = bx2 = by2 = 0
-            if not is_body and n_h >= _BOX_CORNER_COUNT:
-                self._update_bbox_handles(cs, bx1, by1, bx2, by2, n_h)
-                self._update_annotation_selection_outline_from_box(
-                    uid, cs, bx1, by1, bx2, by2
-                )
             if not is_body:
-                tx = cs.transform_vertices_to_2d([bx1, by1, bx2, by2])
-                highlight_points = None
-                if atype == ANNOTATION_TYPE_HIGHLIGHT:
-                    highlight_tx = cs.transform_vertices_to_2d(
-                        highlight_position_coordinates(new_pos)
-                    )
-                    highlight_points = [
-                        (highlight_tx[index], highlight_tx[index + 1])
-                        for index in range(0, len(highlight_tx) - 1, 2)
-                    ]
-                self._rebuild_ann_shape_path(
-                    atype,
-                    uid,
-                    tx[0],
-                    tx[1],
-                    tx[2],
-                    tx[3],
-                    highlight_points,
-                )
+                self._update_ann_box_drag(atype, new_pos, uid, cs, n_h)
         elif (
             atype in (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD)
             and len(new_pos) >= _TWO_POINT_POSITION_LENGTH
+        ) and not self._update_ann_area_drag(
+            atype, new_pos, uid, cs, n_h, is_body=is_body
         ):
-            tx = cs.transform_vertices_to_2d(new_pos)
-            area_pts = [(tx[i], tx[i + 1]) for i in range(0, len(tx) - 1, 2)]
-            is_vertex_drag = (
-                self._drag_handle_index >= 0 and len(area_pts) >= _MIN_POLYGON_POINTS
-            )
-            if is_vertex_drag and not self._polygon_edit_geometry_valid(
-                new_pos, area_pts
-            ):
-                return
-            n = len(area_pts)
-            if n_h >= n:
-                for i in range(n):
-                    self._handle_infos[i].item.setPos(
-                        self._pt_to_scene(area_pts[i][0], area_pts[i][1])
-                    )
-                for i in range(n):
-                    mid_i = n + i
-                    if mid_i < n_h:
-                        p1, p2 = area_pts[i], area_pts[(i + 1) % n]
-                        mx, my = (p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2
-                        self._handle_infos[mid_i].item.setPos(self._pt_to_scene(mx, my))
-            if not is_body:
-                new_path = self._build_area_annotation_path(atype, area_pts)
-                items = self._uid_to_items.get(uid, [])
-                if items and isinstance(items[0], QGraphicsPathItem):
-                    items[0].setPos(0.0, 0.0)
-                    items[0].setPath(new_path)
+            return
         if is_body and self._drag_item_orig_positions:
-            orig = self._drag_orig_position
-            start = 1 if ann.is_ink and len(new_pos) % 2 == 1 else 0
-            if orig and len(new_pos) >= start + 2 and len(orig) >= start + 2:
-                ost_dx = new_pos[start] - orig[start]
-                ost_dy = new_pos[start + 1] - orig[start + 1]
-                sdx, sdy = self.ost_to_scene_delta(ost_dx, ost_dy)
-            else:
-                sdx, sdy = scene_dx, scene_dy
-            delta = QPointF(sdx, sdy)
-            for item in self._uid_to_items.get(uid, []):
-                orig_p = self._drag_item_orig_positions.get(id(item))
-                if orig_p is not None:
-                    item.setPos(orig_p + delta)
-            for item in self._selection_items:
-                orig_p = self._drag_item_orig_positions.get(id(item))
-                if orig_p is not None:
-                    item.setPos(orig_p + delta)
+            self._move_ann_body_items(ann, new_pos, uid, scene_dx, scene_dy)
         self._drag_last_valid_new_pos = list(new_pos)
+
+    def _update_ann_box_drag(self, atype, new_pos, uid, cs, n_h):
+        if atype == ANNOTATION_TYPE_TEXT and len(new_pos) >= _TEXT_BOX_POSITION_LENGTH:
+            cx, cy, w, h = new_pos[0], new_pos[1], new_pos[2], new_pos[3]
+            bx1, by1, bx2, by2 = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
+        elif len(new_pos) >= _TWO_POINT_POSITION_LENGTH:
+            n_pairs = len(new_pos) // 2
+            xs = [new_pos[i * 2] for i in range(n_pairs)]
+            ys = [new_pos[i * 2 + 1] for i in range(n_pairs)]
+            bx1, by1, bx2, by2 = min(xs), min(ys), max(xs), max(ys)
+        else:
+            bx1 = by1 = bx2 = by2 = 0
+        if n_h >= _BOX_CORNER_COUNT:
+            self._update_bbox_handles(cs, bx1, by1, bx2, by2, n_h)
+            self._update_annotation_selection_outline_from_box(
+                uid, cs, bx1, by1, bx2, by2
+            )
+        tx = cs.transform_vertices_to_2d([bx1, by1, bx2, by2])
+        highlight_points = None
+        if atype == ANNOTATION_TYPE_HIGHLIGHT:
+            highlight_tx = cs.transform_vertices_to_2d(
+                highlight_position_coordinates(new_pos)
+            )
+            highlight_points = [
+                (highlight_tx[index], highlight_tx[index + 1])
+                for index in range(0, len(highlight_tx) - 1, 2)
+            ]
+        self._rebuild_ann_shape_path(
+            atype,
+            uid,
+            tx[0],
+            tx[1],
+            tx[2],
+            tx[3],
+            highlight_points,
+        )
+
+    def _update_ann_area_drag(self, atype, new_pos, uid, cs, n_h, *, is_body):
+        tx = cs.transform_vertices_to_2d(new_pos)
+        area_pts = [(tx[i], tx[i + 1]) for i in range(0, len(tx) - 1, 2)]
+        is_vertex_drag = (
+            self._drag_handle_index >= 0 and len(area_pts) >= _MIN_POLYGON_POINTS
+        )
+        if is_vertex_drag and not self._polygon_edit_geometry_valid(new_pos, area_pts):
+            return False
+        if n_h >= len(area_pts):
+            self._set_area_drag_handle_positions(area_pts, n_h)
+        if not is_body:
+            new_path = self._build_area_annotation_path(atype, area_pts)
+            items = self._uid_to_items.get(uid, [])
+            if items and isinstance(items[0], QGraphicsPathItem):
+                items[0].setPos(0.0, 0.0)
+                items[0].setPath(new_path)
+        return True
+
+    def _move_ann_body_items(self, ann, new_pos, uid, scene_dx, scene_dy):
+        orig = self._drag_orig_position
+        start = 1 if ann.is_ink and len(new_pos) % 2 == 1 else 0
+        if orig and len(new_pos) >= start + 2 and len(orig) >= start + 2:
+            ost_dx = new_pos[start] - orig[start]
+            ost_dy = new_pos[start + 1] - orig[start + 1]
+            sdx, sdy = self.ost_to_scene_delta(ost_dx, ost_dy)
+        else:
+            sdx, sdy = scene_dx, scene_dy
+        delta = QPointF(sdx, sdy)
+        for item in self._uid_to_items.get(uid, []):
+            orig_p = self._drag_item_orig_positions.get(id(item))
+            if orig_p is not None:
+                item.setPos(orig_p + delta)
+        for item in self._selection_items:
+            orig_p = self._drag_item_orig_positions.get(id(item))
+            if orig_p is not None:
+                item.setPos(orig_p + delta)
 
     def _update_bbox_handles(self, cs, ox1, oy1, ox2, oy2, n_h):
         corners_ost = [ox1, oy1, ox2, oy1, ox2, oy2, ox1, oy2]

@@ -15,6 +15,14 @@ from tests.presentation.utils.dialog_lifecycle_support import (
 )
 
 
+def _menu_failed() -> RuntimeError:
+    return RuntimeError("menu failed")
+
+
+def _unrelated_failure() -> RuntimeError:
+    return RuntimeError("unrelated failure")
+
+
 class ExecTransientMenuTests(unittest.TestCase):
     def test_repeated_transient_context_menus_return_to_owner_baseline(self):
         app = _dialog_lifecycle_support__app()
@@ -61,7 +69,7 @@ class ExecTransientMenuTests(unittest.TestCase):
 
         class FailingMenu(QtWidgets.QMenu):
             def exec(self, _global_pos):
-                raise RuntimeError("menu failed")
+                raise _menu_failed()
 
         try:
             menu = FailingMenu(owner)
@@ -84,7 +92,7 @@ class DeleteLaterIfValidTests(unittest.TestCase):
     def test_runtime_error_from_a_still_valid_object_is_not_hidden(self):
         class Failing:
             def deleteLater(self):
-                raise RuntimeError("unrelated failure")
+                raise _unrelated_failure()
 
         self.assertTrue(isValid(Failing()))
         with self.assertRaisesRegex(RuntimeError, "unrelated failure"):

@@ -18,6 +18,10 @@ from ost_visualizer.application.services.active_bid_write_guard import (
 )
 from ost_visualizer.application.services.annotation_write_service import (
     AnnotationWriteService,
+    AnnotationWriteUseCases,
+)
+from ost_visualizer.application.services.base_write_service import (
+    WriteServiceDependencies,
 )
 from ost_visualizer.application.use_cases.project.delete_annotations_use_case import (
     DeleteAnnotationsUseCase,
@@ -48,6 +52,17 @@ _BID_SCOPED_OPERATION_INDEX = 4
 
 
 DATABASE = "c:/jobs/CURRENT.mdb"
+
+
+def _annotation_write_service(**arguments):
+    use_cases = {
+        name: arguments.pop(name)
+        for name in AnnotationWriteUseCases.__dataclass_fields__
+    }
+    return AnnotationWriteService(
+        AnnotationWriteUseCases(**use_cases),
+        WriteServiceDependencies(**arguments),
+    )
 
 
 class _Harness:
@@ -85,7 +100,7 @@ class _Harness:
             "bid_write_guard": self.guard,
             "project_data_service": self.data,
         }
-        self.service = AnnotationWriteService(**self.arguments)
+        self.service = _annotation_write_service(**self.arguments)
 
     def operations(self):
         return [
@@ -379,6 +394,6 @@ class AnnotationWriteServiceTests(unittest.TestCase):
             "project_data_service",
         ):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
-                AnnotationWriteService(**(harness.arguments | {name: None}))
+                _annotation_write_service(**(harness.arguments | {name: None}))
         self.assertEqual(harness.executor.calls, 0)
         self.assertEqual(harness.writer.mock_calls, [])

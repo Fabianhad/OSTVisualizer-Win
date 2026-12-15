@@ -24,6 +24,7 @@ class _OpenFilesDialogStub:
         file_entries,
         working_directory_service,
         workspace_state_model,
+        *,
         sql_catalog=None,
         credential_store=None,
         sql_database_creator=None,

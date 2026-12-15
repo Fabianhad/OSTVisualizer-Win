@@ -98,15 +98,15 @@ class ConditionDuplicateReassignmentTests(unittest.TestCase):
         self.undo.set_active_bid(self.bid_ref)
         self.plan_handler = PlanViewActionHandler(
             self.plan,
-            self.state,
-            self.data,
-            self.write,
-            Mock(spec=AnnotationWriteService),
-            Mock(spec=PageSettingsBar),
-            self.undo,
-            EventBus(),
-            Mock(spec=DeferredPersistenceManager),
-            self.access,
+            ui_state_manager=self.state,
+            project_data_svc=self.data,
+            project_write_svc=self.write,
+            annotation_write_svc=Mock(spec=AnnotationWriteService),
+            page_settings_bar=Mock(spec=PageSettingsBar),
+            undo_svc=self.undo,
+            event_bus=EventBus(),
+            deferred_persistence_manager=Mock(spec=DeferredPersistenceManager),
+            ui_access_manager=self.access,
         )
         self.coordinator._plan_view_handler = self.plan_handler
         self.coordinator._deferred_persistence = Mock(spec=DeferredPersistenceManager)

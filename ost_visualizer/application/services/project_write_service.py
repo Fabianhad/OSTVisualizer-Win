@@ -93,8 +93,6 @@ from ...shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PREVIOUS_TAKEOFF_POSITIONS_COULD_NOT,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_CREATION_WAS_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_DELETION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_DID_NOT_RETURN,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_RESULT_IS_MISSING,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_RENAME_WAS_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROPERTY_MUTATION_NO_LONGER_OWNS,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROPERTY_UPDATE_COMMITTED_BUT_THE,
@@ -160,14 +158,51 @@ from ..dtos.update_condition_dto import (
     UpdateConditionResultDto,
 )
 from ..dtos.write_reload_result import WriteReloadResult
+from ..errors import (
+    all_layers_visibility_update_requires,
+    bulk_layer_visibility_update_requires_layer,
+    client_local_page_setting,
+    page_image_batch_requires_one_adjustment,
+    project_import_result_missing,
+    project_import_returned_no_result,
+    projectwriteservice_requires_annotation_write_use_cases,
+    projectwriteservice_requires_bid_write_guard,
+    projectwriteservice_requires_concurrency_tokens,
+    projectwriteservice_requires_mutation_executor,
+    projectwriteservice_requires_project_data_service,
+    projectwriteservice_requires_session_registry,
+    projectwriteservice_requires_sql_collaboration_provider,
+    property_mutation_requires_at_least_one,
+    queued_bid_deletion_requires,
+    queued_bid_duplication_requires,
+    queued_bid_move_requires,
+    queued_condition_deletion_requires_a_condition,
+    queued_condition_duplicate_requires_a_condition,
+    queued_condition_reorder_requires_conditions,
+    queued_condition_type_update_requires_changes,
+    queued_condition_update_requires_items,
+    queued_default_layer_deletion_requires_layers,
+    queued_folder_deletion_requires_a_folder,
+    queued_layer_deletion_requires,
+    queued_master_data_update_requires_changes,
+    queued_page_deletion_requires,
+    queued_project_deletion_requires,
+    queued_takeoff_placement_requires,
+    requested_condition_folder_is_still,
+    sql_ai_changesets_must_use,
+    sql_paste_must_use_the_collaboration,
+    sql_plan_geometry_must_use,
+    sql_plan_item_deletion_must_use,
+    sql_plan_properties_must_use,
+    unsupported_default_layer_update,
+    unsupported_page_setting_mutation,
+    unsupported_plan_property_mutation,
+)
 from ..events.app_events import AppEvents
-from ..interfaces.i_database_mutation_executor import IDatabaseMutationExecutor
-from ..interfaces.i_database_session_registry import IDatabaseSessionRegistry
 from ..interfaces.i_mdb_connection_manager import IMdbConnectionManager
 from ..layer_change_impact import layer_rename_preserves_rendering
 from ..use_cases.project.create_bid_use_case import CreateBidUseCase
 from ..use_cases.project.create_project_use_case import CreateProjectUseCase
-from ..use_cases.project.delete_annotations_use_case import DeleteAnnotationsUseCase
 from ..use_cases.project.delete_bids_use_case import DeleteBidsUseCase
 from ..use_cases.project.delete_condition_folders_use_case import (
     DeleteConditionFoldersUseCase,
@@ -179,7 +214,6 @@ from ..use_cases.project.delete_projects_use_case import DeleteProjectsUseCase
 from ..use_cases.project.delete_takeoffs_use_case import DeleteTakeoffsUseCase
 from ..use_cases.project.duplicate_bid_use_case import DuplicateBidUseCase
 from ..use_cases.project.duplicate_conditions_use_case import DuplicateConditionsUseCase
-from ..use_cases.project.insert_annotations_use_case import InsertAnnotationsUseCase
 from ..use_cases.project.insert_condition_folder_use_case import (
     InsertConditionFolderUseCase,
 )
@@ -192,15 +226,6 @@ from ..use_cases.project.rename_condition_folder_use_case import (
 )
 from ..use_cases.project.rename_project_use_case import RenameProjectUseCase
 from ..use_cases.project.renumber_conditions_use_case import RenumberConditionsUseCase
-from ..use_cases.project.save_annotation_positions_use_case import (
-    SaveAnnotationPositionsUseCase,
-)
-from ..use_cases.project.save_annotation_styles_use_case import (
-    SaveAnnotationStylesUseCase,
-)
-from ..use_cases.project.save_annotation_text_properties_use_case import (
-    SaveAnnotationTextPropertiesUseCase,
-)
 from ..use_cases.project.save_bid_areas_use_case import SaveBidAreasUseCase
 from ..use_cases.project.save_bid_selected_page_use_case import (
     SaveBidSelectedPageUseCase,
@@ -255,10 +280,12 @@ from ..use_cases.project.update_condition_use_case import UpdateConditionUseCase
 from ..use_cases.project.update_layer_name_use_case import UpdateLayerNameUseCase
 from ..use_cases.project.update_layer_show_use_case import UpdateLayerShowUseCase
 from ..utils.user_text import shared_user_text
-from .active_bid_write_guard import ActiveBidWriteGuard
-from .base_write_service import DatabaseMutationWriteService
-from .database_capability_service import DatabaseCapabilityService
-from .database_concurrency_token_service import DatabaseConcurrencyTokenService
+from .annotation_write_service import AnnotationWriteUseCases
+from .base_write_service import (
+    DatabaseMutationWriteService,
+    MutationGuards,
+    WriteServiceDependencies,
+)
 
 _MIN_UPDATE_TUPLE_LENGTH = 2
 _ALL_LAYERS_SHOW_VALUE_COUNT = 2
@@ -293,6 +320,21 @@ class BatchWriteResult:
         return self.success
 
 
+@dataclass(frozen=True)
+class _QueuedWriteOptions:
+    dependency_resources: tuple[ResourceRef, ...] = ()
+    captured_versions: tuple[ExpectedResourceVersion, ...] = ()
+    page_uid: str = ""
+    owning_surface: str = "desktop"
+    block_bid_child_locks: bool = False
+    block_bid_active_editors: bool = False
+    edit_lease_handle: EditLeaseHandle | None = None
+    mutation_type: CollaborationMutationType = CollaborationMutationType.PROJECT_WRITE
+
+
+_DEFAULT_QUEUED_WRITE_OPTIONS = _QueuedWriteOptions()
+
+
 class _BatchMemberRefused(Exception):
     """A batch member was refused, so the whole batch transaction rolls back."""
 
@@ -304,173 +346,172 @@ class DeleteValidationResult:
     failure_reason: str | None = None
 
 
+@dataclass(frozen=True)
+class ProjectWriteUseCases:
+    delete_bids: DeleteBidsUseCase
+    delete_projects: DeleteProjectsUseCase
+    create_project: CreateProjectUseCase
+    rename_project: RenameProjectUseCase
+    move_bids: MoveBidsUseCase
+    duplicate_bid: DuplicateBidUseCase
+    create_bid: CreateBidUseCase
+    delete_conditions: DeleteConditionsUseCase
+    duplicate_conditions: DuplicateConditionsUseCase
+    update_condition: UpdateConditionUseCase
+    renumber_conditions: RenumberConditionsUseCase
+    insert_condition: InsertConditionUseCase
+    insert_condition_folder: InsertConditionFolderUseCase
+    rename_condition_folder: RenameConditionFolderUseCase
+    delete_condition_folders: DeleteConditionFoldersUseCase
+    save_takeoff_positions: SaveTakeoffPositionsUseCase
+    save_takeoff_rotations: SaveTakeoffRotationsUseCase
+    save_takeoff_text_properties: SaveTakeoffTextPropertiesUseCase
+    save_takeoffs_area: SaveTakeoffsAreaUseCase
+    save_takeoffs_condition: SaveTakeoffsConditionUseCase
+    set_takeoffs_negative: SetTakeoffsNegativeUseCase
+    set_takeoff_curve: SetTakeoffCurveUseCase
+    insert_takeoffs: InsertTakeoffsUseCase
+    delete_takeoffs: DeleteTakeoffsUseCase
+    delete_pages: DeletePagesUseCase
+    save_cover_sheet: SaveCoverSheetUseCase
+    update_bid_job_status: UpdateBidJobStatusUseCase
+    save_job_statuses: SaveJobStatusesUseCase
+    save_bid_areas: SaveBidAreasUseCase
+    save_page_name: SavePageNameUseCase
+    save_page_scale: SavePageScaleUseCase
+    save_page_show_mode: SavePageShowModeUseCase
+    save_page_overlay_image: SavePageOverlayImageUseCase
+    save_page_overlay_rect: SavePageOverlayRectUseCase
+    save_page_overlay_placement: SavePageOverlayPlacementUseCase
+    save_page_invert: SavePageInvertUseCase
+    save_page_bitonal: SavePageBitonalUseCase
+    save_page_image_adjustments: SavePageImageAdjustmentsUseCase
+    save_page_area: SavePageAreaUseCase
+    save_employees: SaveEmployeesUseCase
+    save_pay_classes: SavePayClassesUseCase
+    save_condition_types: SaveConditionTypesUseCase
+    update_layer_show: UpdateLayerShowUseCase
+    update_all_layers_show: UpdateAllLayersShowUseCase
+    update_layer_name: UpdateLayerNameUseCase
+    insert_layer: InsertLayerUseCase
+    delete_layer: DeleteLayerUseCase
+    swap_layer_sequence: SwapLayerSequenceUseCase
+    save_bid_selected_page: SaveBidSelectedPageUseCase
+    save_page_view_state: SavePageViewStateUseCase
+
+
 class ProjectWriteService(DatabaseMutationWriteService):
     def __init__(
         self,
-        delete_bids: DeleteBidsUseCase,
-        delete_projects: DeleteProjectsUseCase,
-        create_project: CreateProjectUseCase,
-        rename_project: RenameProjectUseCase,
-        move_bids: MoveBidsUseCase,
-        duplicate_bid: DuplicateBidUseCase,
-        create_bid: CreateBidUseCase,
-        delete_conditions: DeleteConditionsUseCase,
-        duplicate_conditions: DuplicateConditionsUseCase,
-        update_condition: UpdateConditionUseCase,
-        renumber_conditions: RenumberConditionsUseCase,
-        insert_condition: InsertConditionUseCase,
-        insert_condition_folder: InsertConditionFolderUseCase,
-        rename_condition_folder: RenameConditionFolderUseCase,
-        delete_condition_folders: DeleteConditionFoldersUseCase,
-        save_takeoff_positions: SaveTakeoffPositionsUseCase,
-        save_takeoff_rotations: SaveTakeoffRotationsUseCase,
-        save_takeoff_text_properties: SaveTakeoffTextPropertiesUseCase,
-        save_takeoffs_area: SaveTakeoffsAreaUseCase,
-        save_takeoffs_condition: SaveTakeoffsConditionUseCase,
-        set_takeoffs_negative: SetTakeoffsNegativeUseCase,
-        set_takeoff_curve: SetTakeoffCurveUseCase,
-        insert_takeoffs: InsertTakeoffsUseCase,
-        delete_takeoffs: DeleteTakeoffsUseCase,
-        delete_pages: DeletePagesUseCase,
-        save_cover_sheet: SaveCoverSheetUseCase,
-        update_bid_job_status: UpdateBidJobStatusUseCase,
-        save_job_statuses: SaveJobStatusesUseCase,
-        save_bid_areas: SaveBidAreasUseCase,
-        save_page_name: SavePageNameUseCase,
-        save_page_scale: SavePageScaleUseCase,
-        save_page_show_mode: SavePageShowModeUseCase,
-        save_page_overlay_image: SavePageOverlayImageUseCase,
-        save_page_overlay_rect: SavePageOverlayRectUseCase,
-        save_page_overlay_placement: SavePageOverlayPlacementUseCase,
-        save_page_invert: SavePageInvertUseCase,
-        save_page_bitonal: SavePageBitonalUseCase,
-        save_page_image_adjustments: SavePageImageAdjustmentsUseCase,
-        save_page_area: SavePageAreaUseCase,
-        save_employees: SaveEmployeesUseCase,
-        save_pay_classes: SavePayClassesUseCase,
-        save_condition_types: SaveConditionTypesUseCase,
-        update_layer_show: UpdateLayerShowUseCase,
-        update_all_layers_show: UpdateAllLayersShowUseCase,
-        update_layer_name: UpdateLayerNameUseCase,
-        insert_layer: InsertLayerUseCase,
-        delete_layer: DeleteLayerUseCase,
-        swap_layer_sequence: SwapLayerSequenceUseCase,
-        save_bid_selected_page: SaveBidSelectedPageUseCase,
-        save_page_view_state: SavePageViewStateUseCase,
-        delete_annotations: DeleteAnnotationsUseCase,
-        insert_annotations: InsertAnnotationsUseCase,
-        save_annotation_positions: SaveAnnotationPositionsUseCase,
-        save_annotation_text_properties: SaveAnnotationTextPropertiesUseCase,
-        save_annotation_styles: SaveAnnotationStylesUseCase,
-        mutation_executor: IDatabaseMutationExecutor,
-        session_registry: IDatabaseSessionRegistry,
-        concurrency_tokens: DatabaseConcurrencyTokenService,
-        database_capability_service: DatabaseCapabilityService,
+        use_cases: ProjectWriteUseCases,
+        annotation_use_cases: AnnotationWriteUseCases,
+        dependencies: WriteServiceDependencies,
         sql_collaboration_provider: Callable[[], "SqlCollaborationCoordinator"],
         condition_family_reader: Callable[
             [str, str], tuple[dict[str, Condition], dict[str, BidConditionFolder]]
         ],
+        *,
         connection_manager: IMdbConnectionManager | None = None,
-        reload_database=None,
-        event_bus=None,
-        logger=None,
-        bid_write_guard: ActiveBidWriteGuard | None = None,
-        project_data_service=None,
         condition_type_uids_in_use_provider: Callable[[str], set] | None = None,
     ) -> None:
-        if bid_write_guard is None:
-            raise ValueError("ProjectWriteService requires bid_write_guard")
-        if project_data_service is None:
-            raise ValueError("ProjectWriteService requires project_data_service")
-        if mutation_executor is None:
-            raise ValueError("ProjectWriteService requires mutation_executor")
-        if session_registry is None:
-            raise ValueError("ProjectWriteService requires session_registry")
-        if concurrency_tokens is None:
-            raise ValueError("ProjectWriteService requires concurrency_tokens")
+        if dependencies.bid_write_guard is None:
+            raise projectwriteservice_requires_bid_write_guard()
+        if dependencies.project_data_service is None:
+            raise projectwriteservice_requires_project_data_service()
+        if dependencies.mutation_executor is None:
+            raise projectwriteservice_requires_mutation_executor()
+        if dependencies.session_registry is None:
+            raise projectwriteservice_requires_session_registry()
+        if dependencies.concurrency_tokens is None:
+            raise projectwriteservice_requires_concurrency_tokens()
         if sql_collaboration_provider is None:
-            raise ValueError("ProjectWriteService requires sql_collaboration_provider")
+            raise projectwriteservice_requires_sql_collaboration_provider()
         if any(
             collaborator is None
             for collaborator in (
-                delete_annotations,
-                insert_annotations,
-                save_annotation_positions,
-                save_annotation_text_properties,
-                save_annotation_styles,
+                annotation_use_cases.delete_annotations,
+                annotation_use_cases.insert_annotations,
+                annotation_use_cases.save_annotation_positions,
+                annotation_use_cases.save_annotation_text_properties,
+                annotation_use_cases.save_annotation_styles,
             )
         ):
-            raise ValueError("ProjectWriteService requires annotation write use cases")
+            raise projectwriteservice_requires_annotation_write_use_cases()
         super().__init__(
-            reload_database=reload_database,
-            event_bus=event_bus,
-            mutation_executor=mutation_executor,
-            session_registry=session_registry,
-            concurrency_tokens=concurrency_tokens,
-            database_capability_service=database_capability_service,
-            logger=logger,
+            reload_database=dependencies.reload_database,
+            event_bus=dependencies.event_bus,
+            mutation_executor=dependencies.mutation_executor,
+            session_registry=dependencies.session_registry,
+            concurrency_tokens=dependencies.concurrency_tokens,
+            database_capability_service=dependencies.database_capability_service,
+            logger=dependencies.logger,
         )
-        self._bid_write_guard = bid_write_guard
+        self._bid_write_guard = dependencies.bid_write_guard
         self._connection_manager = connection_manager
-        self._project_data = project_data_service
+        self._project_data = dependencies.project_data_service
         self._condition_family_reader = condition_family_reader
         self._condition_type_uids_in_use_provider = condition_type_uids_in_use_provider
         self._sql_collaboration_provider = sql_collaboration_provider
-        self._delete_bids = delete_bids
-        self._delete_projects = delete_projects
-        self._create_project = create_project
-        self._rename_project = rename_project
-        self._move_bids = move_bids
-        self._duplicate_bid = duplicate_bid
-        self._create_bid = create_bid
-        self._delete_conditions = delete_conditions
-        self._duplicate_conditions = duplicate_conditions
-        self._update_condition = update_condition
-        self._renumber_conditions = renumber_conditions
-        self._insert_condition = insert_condition
-        self._insert_condition_folder = insert_condition_folder
-        self._rename_condition_folder = rename_condition_folder
-        self._delete_condition_folders = delete_condition_folders
-        self._save_takeoff_positions = save_takeoff_positions
-        self._save_takeoff_rotations = save_takeoff_rotations
-        self._save_takeoff_text_properties = save_takeoff_text_properties
-        self._save_takeoffs_area = save_takeoffs_area
-        self._save_takeoffs_condition = save_takeoffs_condition
-        self._set_takeoffs_negative = set_takeoffs_negative
-        self._set_takeoff_curve = set_takeoff_curve
-        self._insert_takeoffs = insert_takeoffs
-        self._delete_takeoffs = delete_takeoffs
-        self._delete_pages = delete_pages
-        self._save_cover_sheet = save_cover_sheet
-        self._update_bid_job_status = update_bid_job_status
-        self._save_job_statuses = save_job_statuses
-        self._save_bid_areas = save_bid_areas
-        self._save_page_name = save_page_name
-        self._save_page_scale = save_page_scale
-        self._save_page_show_mode = save_page_show_mode
-        self._save_page_overlay_image = save_page_overlay_image
-        self._save_page_overlay_rect = save_page_overlay_rect
-        self._save_page_overlay_placement = save_page_overlay_placement
-        self._save_page_invert = save_page_invert
-        self._save_page_bitonal = save_page_bitonal
-        self._save_page_image_adjustments = save_page_image_adjustments
-        self._save_page_area = save_page_area
-        self._save_employees = save_employees
-        self._save_pay_classes = save_pay_classes
-        self._save_condition_types = save_condition_types
-        self._update_layer_show = update_layer_show
-        self._update_all_layers_show = update_all_layers_show
-        self._update_layer_name = update_layer_name
-        self._insert_layer = insert_layer
-        self._delete_layer = delete_layer
-        self._swap_layer_sequence = swap_layer_sequence
-        self._save_bid_selected_page = save_bid_selected_page
-        self._save_page_view_state = save_page_view_state
-        self._delete_annotations = delete_annotations
-        self._insert_annotations = insert_annotations
-        self._save_annotation_positions = save_annotation_positions
-        self._save_annotation_text_properties = save_annotation_text_properties
-        self._save_annotation_styles = save_annotation_styles
+        self._bind_use_cases(use_cases)
+        self._delete_annotations = annotation_use_cases.delete_annotations
+        self._insert_annotations = annotation_use_cases.insert_annotations
+        self._save_annotation_positions = annotation_use_cases.save_annotation_positions
+        self._save_annotation_text_properties = (
+            annotation_use_cases.save_annotation_text_properties
+        )
+        self._save_annotation_styles = annotation_use_cases.save_annotation_styles
+
+    def _bind_use_cases(self, use_cases: ProjectWriteUseCases) -> None:
+        self._delete_bids = use_cases.delete_bids
+        self._delete_projects = use_cases.delete_projects
+        self._create_project = use_cases.create_project
+        self._rename_project = use_cases.rename_project
+        self._move_bids = use_cases.move_bids
+        self._duplicate_bid = use_cases.duplicate_bid
+        self._create_bid = use_cases.create_bid
+        self._delete_conditions = use_cases.delete_conditions
+        self._duplicate_conditions = use_cases.duplicate_conditions
+        self._update_condition = use_cases.update_condition
+        self._renumber_conditions = use_cases.renumber_conditions
+        self._insert_condition = use_cases.insert_condition
+        self._insert_condition_folder = use_cases.insert_condition_folder
+        self._rename_condition_folder = use_cases.rename_condition_folder
+        self._delete_condition_folders = use_cases.delete_condition_folders
+        self._save_takeoff_positions = use_cases.save_takeoff_positions
+        self._save_takeoff_rotations = use_cases.save_takeoff_rotations
+        self._save_takeoff_text_properties = use_cases.save_takeoff_text_properties
+        self._save_takeoffs_area = use_cases.save_takeoffs_area
+        self._save_takeoffs_condition = use_cases.save_takeoffs_condition
+        self._set_takeoffs_negative = use_cases.set_takeoffs_negative
+        self._set_takeoff_curve = use_cases.set_takeoff_curve
+        self._insert_takeoffs = use_cases.insert_takeoffs
+        self._delete_takeoffs = use_cases.delete_takeoffs
+        self._delete_pages = use_cases.delete_pages
+        self._save_cover_sheet = use_cases.save_cover_sheet
+        self._update_bid_job_status = use_cases.update_bid_job_status
+        self._save_job_statuses = use_cases.save_job_statuses
+        self._save_bid_areas = use_cases.save_bid_areas
+        self._save_page_name = use_cases.save_page_name
+        self._save_page_scale = use_cases.save_page_scale
+        self._save_page_show_mode = use_cases.save_page_show_mode
+        self._save_page_overlay_image = use_cases.save_page_overlay_image
+        self._save_page_overlay_rect = use_cases.save_page_overlay_rect
+        self._save_page_overlay_placement = use_cases.save_page_overlay_placement
+        self._save_page_invert = use_cases.save_page_invert
+        self._save_page_bitonal = use_cases.save_page_bitonal
+        self._save_page_image_adjustments = use_cases.save_page_image_adjustments
+        self._save_page_area = use_cases.save_page_area
+        self._save_employees = use_cases.save_employees
+        self._save_pay_classes = use_cases.save_pay_classes
+        self._save_condition_types = use_cases.save_condition_types
+        self._update_layer_show = use_cases.update_layer_show
+        self._update_all_layers_show = use_cases.update_all_layers_show
+        self._update_layer_name = use_cases.update_layer_name
+        self._insert_layer = use_cases.insert_layer
+        self._delete_layer = use_cases.delete_layer
+        self._swap_layer_sequence = use_cases.swap_layer_sequence
+        self._save_bid_selected_page = use_cases.save_bid_selected_page
+        self._save_page_view_state = use_cases.save_page_view_state
 
     def _is_write_blocked(self) -> bool:
         return bool(
@@ -514,8 +555,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
             db_path,
             resources,
             execute,
-            block_bid_child_locks=block_bid_child_locks,
-            block_bid_active_editors=block_bid_active_editors,
+            guards=MutationGuards(
+                block_bid_child_locks=block_bid_child_locks,
+                block_bid_active_editors=block_bid_active_editors,
+            ),
         )
         return bool(
             result.outcome_status == MutationOutcomeStatus.COMMITTED and result.value
@@ -600,8 +643,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
             db_path,
             resources,
             delete,
-            block_bid_child_locks=True,
-            block_bid_active_editors=True,
+            guards=MutationGuards(
+                block_bid_child_locks=True,
+                block_bid_active_editors=True,
+            ),
         )
         success = bool(
             mutation.outcome_status == MutationOutcomeStatus.COMMITTED
@@ -713,7 +758,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             db_path,
             (source,),
             duplicate,
-            block_bid_child_locks=True,
+            guards=MutationGuards(block_bid_child_locks=True),
         )
         if (
             mutation.outcome_status != MutationOutcomeStatus.COMMITTED
@@ -1918,7 +1963,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         callback: Callable[[QueuedMutationResult], None],
     ) -> int:
         if not takeoff_specs:
-            raise ValueError("A queued takeoff placement requires at least one takeoff")
+            raise queued_takeoff_placement_requires()
         takeoff_specs = deepcopy(takeoff_specs)
         bid_value = int(bid_uid)
         collection = ResourceRef("takeoffs_collection", bid_uid, bid_value)
@@ -2238,7 +2283,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         publish_database_refreshed_after_write: bool = True,
     ) -> MutationExecutionResult:
         if self.uses_sql_collaboration_mutations(database_id):
-            raise ValueError("SQL plan-item deletion must use the collaboration queue")
+            raise sql_plan_item_deletion_must_use()
         if self._bid_write_guard.blocks_active_locked_bid_write(
             database_id, str(bid_uid)
         ):
@@ -2376,7 +2421,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         publish_database_refreshed_after_write: bool = True,
     ) -> MutationExecutionResult:
         if self.uses_sql_collaboration_mutations(database_id):
-            raise ValueError("SQL plan geometry must use the collaboration queue")
+            raise sql_plan_geometry_must_use()
         if self._bid_write_guard.blocks_active_locked_bid_write(
             database_id, str(bid_uid)
         ):
@@ -2844,7 +2889,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         publish_database_refreshed_after_write: bool = True,
     ) -> MutationExecutionResult:
         if self.uses_sql_collaboration_mutations(database_id):
-            raise ValueError("SQL plan properties must use the collaboration queue")
+            raise sql_plan_properties_must_use()
         if self._bid_write_guard.blocks_active_locked_bid_write(
             database_id, str(bid_uid)
         ):
@@ -3048,13 +3093,13 @@ class ProjectWriteService(DatabaseMutationWriteService):
             )
             changed_fields = ("style",)
         else:
-            raise ValueError("Unsupported plan property mutation")
+            raise unsupported_plan_property_mutation()
         if not success:
             raise RuntimeError(
                 PROJECT_WRITE_SERVICE_MESSAGE_THE_PLAN_PROPERTY_UPDATE_WAS_INCOMPLETE
             )
         if not resources:
-            raise ValueError("A property mutation requires at least one resource")
+            raise property_mutation_requires_at_least_one()
         return changed_fields
 
     def queue_plan_properties(
@@ -3168,8 +3213,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 operation_id=request.operation_id,
                 mutation_type=request.mutation_type.value,
                 request_hash=request.request_hash,
-                captured_versions=captured_versions,
                 publish_conflict_event=False,
+                guards=MutationGuards(captured_versions=captured_versions),
             )
             return MutationExecutionResult(
                 outcome_status=mutation.outcome_status,
@@ -3588,7 +3633,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         publish_database_refreshed_after_write: bool = True,
     ) -> MutationExecutionResult:
         if self.uses_sql_collaboration_mutations(database_id):
-            raise ValueError("SQL paste must use the collaboration queue")
+            raise sql_paste_must_use_the_collaboration()
         if self._bid_write_guard.blocks_active_locked_bid_write(
             database_id, str(payload.destination_bid_uid)
         ):
@@ -3852,7 +3897,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self, database_id: str, bid_uid: str, plan: AiChangesetWritePlan
     ) -> AiChangesetCommit:
         if self.uses_sql_collaboration_mutations(database_id):
-            raise ValueError("SQL AI changesets must use the collaboration queue")
+            raise sql_ai_changesets_must_use()
         resources, dependencies = self._ai_changeset_resources(bid_uid, plan)
         return self._execute_ai_mutation(
             database_id,
@@ -3882,15 +3927,16 @@ class ProjectWriteService(DatabaseMutationWriteService):
             callback,
             self._ai_changeset_work(database_id, bid_uid, plan),
             _ai_changeset_authoritative_result,
-            dependency_resources=dependencies,
-            owning_surface="ai-takeoff",
+            options=_QueuedWriteOptions(
+                dependency_resources=dependencies, owning_surface="ai-takeoff"
+            ),
         )
 
     def execute_ai_changeset_undo_local(
         self, database_id: str, bid_uid: str, plan: AiChangesetUndoPlan
     ) -> AiChangesetCommit:
         if self.uses_sql_collaboration_mutations(database_id):
-            raise ValueError("SQL AI changesets must use the collaboration queue")
+            raise sql_ai_changesets_must_use()
         return self._execute_ai_mutation(
             database_id,
             bid_uid,
@@ -3921,14 +3967,14 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_condition_uids=tuple(plan.condition_uids),
                 affected_families=("takeoffs", "conditions"),
             ),
-            owning_surface="ai-takeoff",
+            options=_QueuedWriteOptions(owning_surface="ai-takeoff"),
         )
 
     def execute_ai_scale_undo_local(
         self, database_id: str, bid_uid: str, plan: AiScaleUndoPlan
     ) -> AiChangesetCommit:
         if self.uses_sql_collaboration_mutations(database_id):
-            raise ValueError("SQL AI changesets must use the collaboration queue")
+            raise sql_ai_changesets_must_use()
         bid_value = int(bid_uid)
         resources = (
             ResourceRef("page", plan.page_uid, bid_value),
@@ -4353,9 +4399,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                         ) in decoded
                     }
                     if len(values) != 1:
-                        raise ValueError(
-                            "A page-image batch requires one adjustment set"
-                        )
+                        raise page_image_batch_requires_one_adjustment()
                     rotation, flip_x, flip_y, invert, bitonal = values.pop()
                     success = self._save_page_image_adjustments.execute(
                         database_id,
@@ -4395,7 +4439,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                         for layer_uid, show in decoded
                     )
                 else:
-                    raise ValueError("Unsupported page setting mutation")
+                    raise unsupported_page_setting_mutation()
                 if not success:
                     raise RuntimeError(
                         PROJECT_WRITE_SERVICE_MESSAGE_THE_PAGE_SETTING_UPDATE_WAS_INCOMPLETE
@@ -4461,52 +4505,43 @@ class ProjectWriteService(DatabaseMutationWriteService):
         work,
         authoritative_result,
         *,
-        dependency_resources: tuple[ResourceRef, ...] = (),
-        captured_versions: tuple[ExpectedResourceVersion, ...] = (),
-        page_uid: str = "",
-        owning_surface: str = "desktop",
-        block_bid_child_locks: bool = False,
-        block_bid_active_editors: bool = False,
-        edit_lease_handle: EditLeaseHandle | None = None,
-        mutation_type: CollaborationMutationType = (
-            CollaborationMutationType.PROJECT_WRITE
-        ),
+        options: "_QueuedWriteOptions" = _DEFAULT_QUEUED_WRITE_OPTIONS,
     ) -> int:
         bid_value = int(bid_uid) if bid_uid else None
+        edit_lease_handle = options.edit_lease_handle
         effective_owning_surface = (
             edit_lease_handle.owning_surface
             if edit_lease_handle is not None
-            else owning_surface
+            else options.owning_surface
         )
         request = QueuedMutationRequest(
             database_id=database_id,
             operation_id=str(uuid.uuid4()),
-            mutation_type=mutation_type,
+            mutation_type=options.mutation_type,
             owning_surface=effective_owning_surface,
             resources=resources,
-            dependency_resources=dependency_resources,
+            dependency_resources=options.dependency_resources,
             bid_uid=bid_value,
-            page_uid=page_uid,
+            page_uid=options.page_uid,
             payload=payload,
             edit_lease_handle=edit_lease_handle,
+        )
+        guards = MutationGuards(
+            block_bid_child_locks=options.block_bid_child_locks,
+            block_bid_active_editors=options.block_bid_active_editors,
+            captured_versions=options.captured_versions,
         )
 
         def execute() -> MutationExecutionResult:
             mutation = self._execute_database_mutation(
                 database_id,
-                tuple(sorted({*resources, *dependency_resources})),
+                tuple(sorted({*resources, *options.dependency_resources})),
                 work,
                 operation_id=request.operation_id,
                 mutation_type=request.mutation_type.value,
                 request_hash=request.request_hash,
-                block_bid_child_locks=block_bid_child_locks,
-                block_bid_active_editors=block_bid_active_editors,
                 publish_conflict_event=False,
-                **(
-                    {"captured_versions": captured_versions}
-                    if captured_versions
-                    else {}
-                ),
+                guards=guards,
             )
             authoritative = (
                 authoritative_result(mutation.value)
@@ -4561,9 +4596,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         def authoritative(value) -> AuthoritativeMutationResult:
             if not isinstance(value, dict):
-                raise RuntimeError(
-                    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_DID_NOT_RETURN
-                )
+                raise project_import_returned_no_result()
             mappings = []
             for result_name, projection_name in (
                 ("project_uids", "projects"),
@@ -4577,11 +4610,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             ):
                 mapping = value.get(result_name)
                 if not isinstance(mapping, dict):
-                    raise RuntimeError(
-                        PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_RESULT_IS_MISSING.format(
-                            result_name=result_name
-                        )
-                    )
+                    raise project_import_result_missing(result_name)
                 mappings.append(
                     (
                         projection_name,
@@ -4631,9 +4660,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
             callback,
             import_work,
             authoritative,
-            dependency_resources=dependencies,
-            owning_surface="project-import",
-            mutation_type=CollaborationMutationType.PROJECT_IMPORT,
+            options=_QueuedWriteOptions(
+                dependency_resources=dependencies,
+                owning_surface="project-import",
+                mutation_type=CollaborationMutationType.PROJECT_IMPORT,
+            ),
         )
 
     def queue_project_create(
@@ -4672,7 +4703,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 created_uid_maps=(("projects", (("0", str(value)),)),),
                 affected_families=("hierarchy",),
             ),
-            owning_surface="project-tree",
+            options=_QueuedWriteOptions(owning_surface="project-tree"),
         )
 
     def queue_bid_create(
@@ -4734,13 +4765,15 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 created_uid_maps=(("bids", (("0", str(value)),)),),
                 affected_families=("hierarchy",),
             ),
-            dependency_resources=(
-                default_layers,
-                *project_dependency,
-                *master_dependencies,
+            options=_QueuedWriteOptions(
+                dependency_resources=(
+                    default_layers,
+                    *project_dependency,
+                    *master_dependencies,
+                ),
+                owning_surface="new-project-dialog",
+                edit_lease_handle=edit_lease_handle,
             ),
-            owning_surface="new-project-dialog",
-            edit_lease_handle=edit_lease_handle,
         )
 
     def queue_project_rename(
@@ -4778,7 +4811,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 updated_resources=(resource,),
                 affected_families=("hierarchy",),
             ),
-            owning_surface="project-tree",
+            options=_QueuedWriteOptions(owning_surface="project-tree"),
         )
 
     def queue_bids_move(
@@ -4792,7 +4825,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     ) -> int:
         valid_uids = self._unique_nonempty_uids(bid_uids)
         if not valid_uids:
-            raise ValueError("A queued bid move requires at least one bid")
+            raise queued_bid_move_requires()
         for bid_uid in valid_uids:
             self._require_unlocked_active_bid(database_id, bid_uid)
         resources = tuple(ResourceRef("bid", uid, int(uid)) for uid in valid_uids)
@@ -4840,8 +4873,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 updated_resources=resources,
                 affected_families=("hierarchy",),
             ),
-            dependency_resources=collections,
-            owning_surface="project-tree",
+            options=_QueuedWriteOptions(
+                dependency_resources=collections, owning_surface="project-tree"
+            ),
         )
 
     def queue_bids_duplicate(
@@ -4853,7 +4887,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     ) -> int:
         valid_uids = self._unique_nonempty_uids(bid_uids)
         if not valid_uids:
-            raise ValueError("A queued bid duplication requires at least one bid")
+            raise queued_bid_duplication_requires()
         sources = tuple(ResourceRef("bid", uid, int(uid)) for uid in valid_uids)
         collection = ResourceRef("project_bids", target_project_uid or "orphan")
         payload = ProjectWritePayload.from_values(
@@ -4913,9 +4947,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 ),
                 affected_families=("hierarchy",),
             ),
-            dependency_resources=(collection,),
-            owning_surface="project-tree",
-            block_bid_child_locks=True,
+            options=_QueuedWriteOptions(
+                dependency_resources=(collection,),
+                owning_surface="project-tree",
+                block_bid_child_locks=True,
+            ),
         )
 
     def queue_bids_delete(
@@ -4926,7 +4962,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     ) -> int:
         valid_uids = self._unique_nonempty_uids(bid_uids)
         if not valid_uids:
-            raise ValueError("A queued bid deletion requires at least one bid")
+            raise queued_bid_deletion_requires()
         resources = tuple(ResourceRef("bid", uid, int(uid)) for uid in valid_uids)
         collection = ResourceRef("projects_collection", "database")
         payload = ProjectWritePayload.from_values(
@@ -4954,10 +4990,12 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 deleted_resources=resources,
                 affected_families=("hierarchy",),
             ),
-            dependency_resources=(collection,),
-            owning_surface="project-tree",
-            block_bid_child_locks=True,
-            block_bid_active_editors=True,
+            options=_QueuedWriteOptions(
+                dependency_resources=(collection,),
+                owning_surface="project-tree",
+                block_bid_child_locks=True,
+                block_bid_active_editors=True,
+            ),
         )
 
     def queue_projects_delete(
@@ -4968,7 +5006,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     ) -> int:
         valid_uids = self._unique_nonempty_uids(project_uids)
         if not valid_uids:
-            raise ValueError("A queued project deletion requires at least one project")
+            raise queued_project_deletion_requires()
         if self._bid_write_guard.blocks_active_locked_bid_project_delete(
             database_id, valid_uids
         ):
@@ -5012,10 +5050,12 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 updated_resources=bid_resources,
                 affected_families=("hierarchy",),
             ),
-            dependency_resources=(collection,),
-            owning_surface="project-tree",
-            block_bid_child_locks=True,
-            block_bid_active_editors=True,
+            options=_QueuedWriteOptions(
+                dependency_resources=(collection,),
+                owning_surface="project-tree",
+                block_bid_child_locks=True,
+                block_bid_active_editors=True,
+            ),
         )
 
     def queue_bid_job_status_update(
@@ -5059,8 +5099,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 updated_resources=(resource,),
                 affected_families=("hierarchy",),
             ),
-            owning_surface="project-tree",
-            edit_lease_handle=edit_lease_handle,
+            options=_QueuedWriteOptions(
+                owning_surface="project-tree", edit_lease_handle=edit_lease_handle
+            ),
         )
 
     def queue_bid_areas_save(
@@ -5153,9 +5194,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 deleted_resources=deleted_resources,
                 affected_families=("areas",),
             ),
-            dependency_resources=(collection,),
-            owning_surface="bid-areas-dialog",
-            edit_lease_handle=edit_lease_handle,
+            options=_QueuedWriteOptions(
+                dependency_resources=(collection,),
+                owning_surface="bid-areas-dialog",
+                edit_lease_handle=edit_lease_handle,
+            ),
         )
 
     def queue_cover_sheet_save(
@@ -5250,16 +5293,18 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     "annotations",
                 ),
             ),
-            dependency_resources=(
-                bid_resource,
-                page_collection,
-                condition_collection,
-                takeoff_collection,
-                annotation_collection,
-                *master_dependencies,
+            options=_QueuedWriteOptions(
+                dependency_resources=(
+                    bid_resource,
+                    page_collection,
+                    condition_collection,
+                    takeoff_collection,
+                    annotation_collection,
+                    *master_dependencies,
+                ),
+                owning_surface="cover-sheet-dialog",
+                edit_lease_handle=edit_lease_handle,
             ),
-            owning_surface="cover-sheet-dialog",
-            edit_lease_handle=edit_lease_handle,
         )
 
     def queue_condition_types_save(
@@ -5275,7 +5320,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         updated_items = list(values.get("updated") or ())
         deleted_uids = self._unique_nonempty_uids(values.get("deleted_uids") or [])
         if not new_items and not updated_items and not deleted_uids:
-            raise ValueError("A queued condition-type update requires changes")
+            raise queued_condition_type_update_requires_changes()
         collection = ResourceRef("condition_types_collection", "database")
         updated_resources = tuple(
             ResourceRef("condition_type", str(item["uid"])) for item in updated_items
@@ -5354,9 +5399,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 deleted_resources=deleted_resources,
                 affected_families=("hierarchy",),
             ),
-            dependency_resources=(collection,),
-            owning_surface="condition-types-dialog",
-            edit_lease_handle=edit_lease_handle,
+            options=_QueuedWriteOptions(
+                dependency_resources=(collection,),
+                owning_surface="condition-types-dialog",
+                edit_lease_handle=edit_lease_handle,
+            ),
         )
 
     def queue_default_layer_insert(
@@ -5397,8 +5444,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 created_uid_maps=(("default_layers", (("0", str(value)),)),),
                 affected_families=("default_layers",),
             ),
-            owning_surface="default-layers-dialog",
-            edit_lease_handle=edit_lease_handle,
+            options=_QueuedWriteOptions(
+                owning_surface="default-layers-dialog",
+                edit_lease_handle=edit_lease_handle,
+            ),
         )
 
     def queue_default_layers_delete(
@@ -5411,7 +5460,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     ) -> int:
         valid_uids = self._unique_nonempty_uids(layer_uids)
         if not valid_uids:
-            raise ValueError("A queued default-layer deletion requires layers")
+            raise queued_default_layer_deletion_requires_layers()
         collection = ResourceRef("default_layers_collection", "database")
         payload = ProjectWritePayload.from_values(
             "save_default_layers",
@@ -5440,8 +5489,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 ),
                 affected_families=("default_layers",),
             ),
-            owning_surface="default-layers-dialog",
-            edit_lease_handle=edit_lease_handle,
+            options=_QueuedWriteOptions(
+                owning_surface="default-layers-dialog",
+                edit_lease_handle=edit_lease_handle,
+            ),
         )
 
     def queue_default_layer_update(
@@ -5454,7 +5505,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         if operation not in {"rename", "show", "show_all", "reorder"}:
-            raise ValueError("Unsupported default-layer update")
+            raise unsupported_default_layer_update()
         values = deepcopy(values)
         collection = ResourceRef("default_layers_collection", "database")
         payload = ProjectWritePayload.from_values(
@@ -5498,8 +5549,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 updated_resources=(collection,),
                 affected_families=("default_layers",),
             ),
-            owning_surface="default-layers-dialog",
-            edit_lease_handle=edit_lease_handle,
+            options=_QueuedWriteOptions(
+                owning_surface="default-layers-dialog",
+                edit_lease_handle=edit_lease_handle,
+            ),
         )
 
     def queue_job_statuses_save(
@@ -5572,7 +5625,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         updated_items = list(values.get("updated") or ())
         deleted_uids = self._unique_nonempty_uids(values.get("deleted_uids") or [])
         if not new_items and not updated_items and not deleted_uids:
-            raise ValueError("A queued master-data update requires changes")
+            raise queued_master_data_update_requires_changes()
 
         def item_uid(item) -> str:
             if isinstance(item, dict):
@@ -5678,17 +5731,19 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     + (["employees"] if employee_collection else [])
                 ),
             ),
-            dependency_resources=tuple(
-                resource
-                for resource in (
-                    collection,
-                    hierarchy_collection,
-                    employee_collection,
-                )
-                if resource is not None
+            options=_QueuedWriteOptions(
+                dependency_resources=tuple(
+                    resource
+                    for resource in (
+                        collection,
+                        hierarchy_collection,
+                        employee_collection,
+                    )
+                    if resource is not None
+                ),
+                owning_surface=f"{family}-dialog",
+                edit_lease_handle=edit_lease_handle,
             ),
-            owning_surface=f"{family}-dialog",
-            edit_lease_handle=edit_lease_handle,
         )
 
     def queue_pages_delete(
@@ -5702,7 +5757,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     ) -> int:
         valid_page_uids = self._unique_nonempty_uids(page_uids)
         if not valid_page_uids:
-            raise ValueError("A queued page deletion requires at least one page")
+            raise queued_page_deletion_requires()
         self._require_unlocked_page_owners(database_id, bid_uid, valid_page_uids)
         bid_value = int(bid_uid)
         deleted_resources = {
@@ -5757,9 +5812,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_page_uids=tuple(valid_page_uids),
                 affected_families=("pages", "takeoffs", "annotations"),
             ),
-            dependency_resources=dependency_resources,
-            page_uid=valid_page_uids[0] if len(valid_page_uids) == 1 else "",
-            owning_surface=owning_surface,
+            options=_QueuedWriteOptions(
+                dependency_resources=dependency_resources,
+                page_uid=valid_page_uids[0] if len(valid_page_uids) == 1 else "",
+                owning_surface=owning_surface,
+            ),
         )
 
     def queue_condition_create(
@@ -5815,8 +5872,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_condition_uids=(str(value),),
                 affected_families=("conditions",),
             ),
-            dependency_resources=tuple(dependencies),
-            owning_surface="condition-sidebar",
+            options=_QueuedWriteOptions(
+                dependency_resources=tuple(dependencies),
+                owning_surface="condition-sidebar",
+            ),
         )
 
     def queue_conditions_delete(
@@ -5828,7 +5887,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     ) -> int:
         valid_uids = self._unique_nonempty_uids(condition_uids)
         if not valid_uids:
-            raise ValueError("A queued condition deletion requires a condition")
+            raise queued_condition_deletion_requires_a_condition()
         self._require_unlocked_active_bid(database_id, bid_uid)
         bid_value = int(bid_uid)
         resources = tuple(
@@ -5861,8 +5920,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_condition_uids=tuple(valid_uids),
                 affected_families=("conditions",),
             ),
-            dependency_resources=(collection,),
-            owning_surface="condition-sidebar",
+            options=_QueuedWriteOptions(
+                dependency_resources=(collection,), owning_surface="condition-sidebar"
+            ),
         )
 
     def queue_conditions_duplicate(
@@ -5877,7 +5937,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     ) -> int:
         source_uids = self._unique_nonempty_uids(condition_uids)
         if not source_uids:
-            raise ValueError("A queued condition duplicate requires a condition")
+            raise queued_condition_duplicate_requires_a_condition()
         self._require_unlocked_active_bid(database_id, bid_uid)
         bid_value = int(bid_uid)
         collection = ResourceRef("conditions_collection", bid_uid, bid_value)
@@ -5975,10 +6035,12 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     ("conditions", "takeoffs") if reassign_takeoffs else ("conditions",)
                 ),
             ),
-            dependency_resources=tuple(sorted(set(dependencies))),
-            captured_versions=captured_versions,
-            page_uid=reassign_takeoffs.page_uid if reassign_takeoffs else "",
-            owning_surface="condition-sidebar",
+            options=_QueuedWriteOptions(
+                dependency_resources=tuple(sorted(set(dependencies))),
+                captured_versions=captured_versions,
+                page_uid=reassign_takeoffs.page_uid if reassign_takeoffs else "",
+                owning_surface="condition-sidebar",
+            ),
         )
 
     def queue_conditions_update(
@@ -5994,7 +6056,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         changes = deepcopy(changes)
         valid_uids = self._unique_nonempty_uids(condition_uids)
         if not valid_uids or not changes:
-            raise ValueError("A queued condition update requires items and changes")
+            raise queued_condition_update_requires_items()
         self._require_unlocked_active_bid(database_id, bid_uid)
         bid_value = int(bid_uid)
         resources = tuple(
@@ -6054,9 +6116,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_condition_uids=tuple(valid_uids),
                 affected_families=("conditions",),
             ),
-            dependency_resources=tuple(dependencies),
-            owning_surface="condition-sidebar",
-            edit_lease_handle=edit_lease_handle,
+            options=_QueuedWriteOptions(
+                dependency_resources=tuple(dependencies),
+                owning_surface="condition-sidebar",
+                edit_lease_handle=edit_lease_handle,
+            ),
         )
 
     def queue_conditions_renumber(
@@ -6068,7 +6132,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     ) -> int:
         ordered_uids = self._unique_nonempty_uids(ordered_condition_uids)
         if not ordered_uids:
-            raise ValueError("A queued condition reorder requires conditions")
+            raise queued_condition_reorder_requires_conditions()
         self._require_unlocked_active_bid(database_id, bid_uid)
         bid_value = int(bid_uid)
         collection = ResourceRef("conditions_collection", bid_uid, bid_value)
@@ -6107,8 +6171,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_condition_uids=tuple(ordered_uids),
                 affected_families=("conditions",),
             ),
-            dependency_resources=resources,
-            owning_surface="condition-sidebar",
+            options=_QueuedWriteOptions(
+                dependency_resources=resources, owning_surface="condition-sidebar"
+            ),
         )
 
     def _require_unlocked_active_bid(self, database_id: str, bid_uid: str) -> None:
@@ -6176,8 +6241,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 created_uid_maps=(("condition_folders", (("0", str(value)),)),),
                 affected_families=("conditions",),
             ),
-            dependency_resources=dependencies,
-            owning_surface="condition-sidebar",
+            options=_QueuedWriteOptions(
+                dependency_resources=dependencies, owning_surface="condition-sidebar"
+            ),
         )
 
     def queue_condition_folder_rename(
@@ -6215,7 +6281,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 updated_resources=(resource,),
                 affected_families=("conditions",),
             ),
-            owning_surface="condition-sidebar",
+            options=_QueuedWriteOptions(owning_surface="condition-sidebar"),
         )
 
     def queue_condition_folders_delete(
@@ -6227,13 +6293,13 @@ class ProjectWriteService(DatabaseMutationWriteService):
     ) -> int:
         valid_uids = self._unique_nonempty_uids(folder_uids)
         if not valid_uids:
-            raise ValueError("A queued folder deletion requires a folder")
+            raise queued_folder_deletion_requires_a_folder()
         self._require_unlocked_active_bid(database_id, bid_uid)
         validation = self.validate_condition_folder_delete(
             database_id, bid_uid, valid_uids
         )
         if validation.blocked_uids:
-            raise ValueError("A requested condition folder is still in use")
+            raise requested_condition_folder_is_still()
         bid_value = int(bid_uid)
         resources = tuple(
             ResourceRef("condition_folder", uid, bid_value) for uid in valid_uids
@@ -6264,8 +6330,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 deleted_resources=resources,
                 affected_families=("conditions",),
             ),
-            dependency_resources=(collection,),
-            owning_surface="condition-sidebar",
+            options=_QueuedWriteOptions(
+                dependency_resources=(collection,), owning_surface="condition-sidebar"
+            ),
         )
 
     def queue_layer_insert(
@@ -6336,7 +6403,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     ) -> int:
         valid_uids = self._unique_nonempty_uids(layer_uids)
         if not valid_uids:
-            raise ValueError("A queued layer deletion requires at least one layer")
+            raise queued_layer_deletion_requires()
         self._require_unlocked_active_bid(database_id, bid_uid)
         bid_value = int(bid_uid)
         resources = tuple(ResourceRef("layer", uid, bid_value) for uid in valid_uids)
@@ -6367,7 +6434,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 deleted_resources=resources,
                 affected_families=("layers",),
             ),
-            dependency_resources=(collection,),
+            options=_QueuedWriteOptions(dependency_resources=(collection,)),
         )
 
     def queue_layer_reorder(
@@ -6413,7 +6480,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 updated_resources=resources,
                 affected_families=("layers",),
             ),
-            dependency_resources=(collection,),
+            options=_QueuedWriteOptions(dependency_resources=(collection,)),
         )
 
     def queue_all_layers_show(
@@ -6430,7 +6497,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         collection = ResourceRef("layers_collection", bid_uid, bid_value)
         captured_layer_uids = tuple(dict.fromkeys(str(uid) for uid in layer_uids))
         if not captured_layer_uids:
-            raise ValueError("A bulk Layer visibility update requires Layer UIDs")
+            raise bulk_layer_visibility_update_requires_layer()
         self._require_unlocked_active_bid(database_id, bid_uid)
         payload = ProjectWritePayload.from_values(
             "update_all_layers_show",
@@ -6465,7 +6532,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 updated_resources=(collection,),
                 affected_families=("layers",),
             ),
-            owning_surface=owning_surface,
+            options=_QueuedWriteOptions(owning_surface=owning_surface),
         )
 
     def queue_layer_rename(
@@ -6521,9 +6588,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         if not self.uses_sql_collaboration_mutations(database_id):
             return None
         if setting_kind in {"bid_selected_page", "view_state"}:
-            raise ValueError(
-                f"Client-local page setting must not enter the SQL queue: {setting_kind}"
-            )
+            raise client_local_page_setting(setting_kind)
         bid_uid = self._active_bid_uid_for(database_id)
         if bid_uid is None:
             return False
@@ -6550,9 +6615,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 if len(values) != _ALL_LAYERS_SHOW_VALUE_COUNT or not isinstance(
                     values[1], (list, tuple)
                 ):
-                    raise ValueError(
-                        "An all-Layers visibility update requires a value and Layer UIDs"
-                    )
+                    raise all_layers_visibility_update_requires()
                 sequence = self.queue_all_layers_show(
                     database_id,
                     str(bid_uid),

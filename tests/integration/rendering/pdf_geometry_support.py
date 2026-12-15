@@ -5,6 +5,22 @@ from pathlib import Path
 from ost_visualizer.application.dtos.color_dtos import ColorWithOpacity
 
 
+def _not_found(key, block) -> AssertionError:
+    return AssertionError(f"/{key} not found in {block}")
+
+
+def _normal_appearance_reference_not_found() -> AssertionError:
+    return AssertionError("Normal appearance reference not found")
+
+
+def _normal_appearance_object_not_found() -> AssertionError:
+    return AssertionError("Normal appearance object not found")
+
+
+def _appearance_stream_not_found() -> AssertionError:
+    return AssertionError("Appearance stream not found")
+
+
 def _write_pdf(
     path: Path,
     width: float,
@@ -97,27 +113,27 @@ def _annotation_blocks(pdf_text: str, subtype: str) -> list[str]:
 def _array_values(block: str, key: str) -> list[float]:
     match = re.search(rf"/{re.escape(key)}\s*\[\s*([^\]]+)\]", block)
     if match is None:
-        raise AssertionError(f"/{key} not found in {block}")
+        raise _not_found(key, block)
     return [float(value) for value in match.group(1).split()]
 
 
 def _appearance_block(pdf_text: str, annotation_block: str) -> str:
     match = re.search(r"/AP\s*<<\s*/N\s+(\d+)\s+0\s+R", annotation_block)
     if match is None:
-        raise AssertionError("Normal appearance reference not found")
+        raise _normal_appearance_reference_not_found()
     object_number = match.group(1)
     object_match = re.search(
         rf"{object_number} 0 obj\s*(.*?)\s*endobj", pdf_text, re.DOTALL
     )
     if object_match is None:
-        raise AssertionError("Normal appearance object not found")
+        raise _normal_appearance_object_not_found()
     return object_match.group(1)
 
 
 def _appearance_stream(appearance_block: str) -> str:
     stream_match = re.search(r"stream\r?\n(.*?)endstream", appearance_block, re.DOTALL)
     if stream_match is None:
-        raise AssertionError("Appearance stream not found")
+        raise _appearance_stream_not_found()
     payload = stream_match.group(1).encode("latin-1")
     if "/FlateDecode" in appearance_block:
         payload = zlib.decompress(payload)

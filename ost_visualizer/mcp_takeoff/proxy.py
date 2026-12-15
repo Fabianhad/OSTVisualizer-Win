@@ -16,6 +16,10 @@ PREVIEW_MAX_CHARS = 3000
 _MAX_UNIQUE_ATTEMPTS = 1000
 
 
+def _could_not_create_a_unique_output() -> FileExistsError:
+    return FileExistsError("Could not create a unique output file")
+
+
 class TakeoffProxy:
     def __init__(
         self,
@@ -123,7 +127,7 @@ class TakeoffProxy:
             except FileExistsError:
                 continue
             return path
-        raise FileExistsError("Could not create a unique output file")
+        raise _could_not_create_a_unique_output()
 
 
 def _image_section(structured: dict) -> dict:

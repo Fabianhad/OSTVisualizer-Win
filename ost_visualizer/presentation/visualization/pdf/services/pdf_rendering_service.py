@@ -9,8 +9,14 @@ from dataclasses import dataclass, field, replace
 from PySide6.QtCore import QObject, Signal
 
 from .....application.dtos.render_result_dto import RenderResult
+from .....application.interfaces.i_page_rendering_service import (
+    DEFAULT_PAGE_EFFECT_SWITCHES,
+    PageEffectSwitches,
+    RenderFrame,
+)
 from .....domain.entities.identity_refs import BidRef
 from .....domain.entities.page import Page
+from ....errors import pdf_rendering_service_is_shut_down
 from ...utils.image_effects import apply_page_image_effects, tint_image
 from .. import ost_pdf
 from ..page_cache import PageCache, scoped_pdf_render_cancellation_token
@@ -141,7 +147,7 @@ class PDFRenderingService:
     def _enqueue_request(self, request: _QueuedRequest) -> str:
         with self._lock:
             if self._shutdown_event.is_set():
-                raise RuntimeError("PDF rendering service is shut down")
+                raise pdf_rendering_service_is_shut_down()
             self._active_requests[request.request_id] = request
             counter = self._request_counter
             self._request_counter += 1
@@ -156,11 +162,11 @@ class PDFRenderingService:
         rotation: int,
         callback: Callable[[RenderResult], None],
         priority: int = 0,
+        *,
         invert: bool = False,
         bitonal: bool = False,
         tint_rgb: tuple[int, int, int] | None = None,
-        apply_invert_effect: bool = True,
-        apply_bitonal_effect: bool = True,
+        effect_switches: PageEffectSwitches = DEFAULT_PAGE_EFFECT_SWITCHES,
     ) -> str:
         request = RenderRequest(
             request_id=str(uuid.uuid4()),
@@ -176,8 +182,8 @@ class PDFRenderingService:
             page_entity=None,
             bid_ref=None,
             callback=callback,
-            apply_invert_effect=apply_invert_effect,
-            apply_bitonal_effect=apply_bitonal_effect,
+            apply_invert_effect=effect_switches.apply_invert_effect,
+            apply_bitonal_effect=effect_switches.apply_bitonal_effect,
         )
         return self._enqueue_request(request)
 
@@ -187,12 +193,10 @@ class PDFRenderingService:
         page_index: int,
         scale: float,
         rotation: int,
-        frame_x_pts: float,
-        frame_y_pts: float,
-        frame_w_pts: float,
-        frame_h_pts: float,
+        frame: RenderFrame,
         callback: Callable[[RenderResult], None],
         priority: int = 1,
+        *,
         invert: bool = False,
         bitonal: bool = False,
         tint_rgb: tuple[int, int, int] | None = None,
@@ -211,10 +215,10 @@ class PDFRenderingService:
             page_entity=None,
             bid_ref=None,
             callback=callback,
-            frame_x_pts=frame_x_pts,
-            frame_y_pts=frame_y_pts,
-            frame_w_pts=frame_w_pts,
-            frame_h_pts=frame_h_pts,
+            frame_x_pts=frame.x_pts,
+            frame_y_pts=frame.y_pts,
+            frame_w_pts=frame.w_pts,
+            frame_h_pts=frame.h_pts,
         )
         return self._enqueue_request(request)
 
@@ -281,10 +285,7 @@ class PDFRenderingService:
         bid_ref: BidRef | None,
         scale: float,
         rotation: int,
-        frame_x_pts: float,
-        frame_y_pts: float,
-        frame_w_pts: float,
-        frame_h_pts: float,
+        frame: RenderFrame,
         callback: Callable[[RenderResult], None],
         priority: int = 1,
     ) -> str:
@@ -303,10 +304,10 @@ class PDFRenderingService:
             page_entity=page_snapshot,
             bid_ref=bid_ref,
             callback=callback,
-            frame_x_pts=frame_x_pts,
-            frame_y_pts=frame_y_pts,
-            frame_w_pts=frame_w_pts,
-            frame_h_pts=frame_h_pts,
+            frame_x_pts=frame.x_pts,
+            frame_y_pts=frame.y_pts,
+            frame_w_pts=frame.w_pts,
+            frame_h_pts=frame.h_pts,
         )
         return self._enqueue_request(request)
 
@@ -379,31 +380,33 @@ class PDFRenderingService:
 
     def _execute_render(self, request: _QueuedRequest) -> RenderResult:
         try:
-            if isinstance(request, PdfTextRequest):
-                return self._execute_pdf_text(request)
-            if isinstance(request, WorkerJobRequest):
-                return RenderResult(request.request_id, True, request.job(), None)
-            if request.request_type == "page":
-                return self._execute_page_render(request)
-            if request.request_type == "tinted_page":
-                return self._execute_tinted_render(request)
-            if request.request_type == "composite":
-                return self._execute_composite(request)
-            if request.request_type == "overlay":
-                return self._execute_overlay(request)
-            if request.request_type == "frame":
-                return self._execute_frame_render(request)
-            if request.request_type == "composite_frame":
-                return self._execute_composite_frame(request)
+            return self._dispatch_render(request)
+        except Exception as exc:
+            logger.error("Render error: %s", exc, exc_info=True)
+            return RenderResult(request.request_id, False, None, str(exc))
+
+    def _dispatch_render(self, request: _QueuedRequest) -> RenderResult:
+        if isinstance(request, PdfTextRequest):
+            return self._execute_pdf_text(request)
+        if isinstance(request, WorkerJobRequest):
+            return RenderResult(request.request_id, True, request.job(), None)
+        handlers: dict[str, Callable[[RenderRequest], RenderResult]] = {
+            "page": self._execute_page_render,
+            "tinted_page": self._execute_tinted_render,
+            "composite": self._execute_composite,
+            "overlay": self._execute_overlay,
+            "frame": self._execute_frame_render,
+            "composite_frame": self._execute_composite_frame,
+        }
+        handler = handlers.get(request.request_type)
+        if handler is None:
             return RenderResult(
                 request.request_id,
                 False,
                 None,
                 f"Unknown request type: {request.request_type}",
             )
-        except Exception as exc:
-            logger.error("Render error: %s", exc, exc_info=True)
-            return RenderResult(request.request_id, False, None, str(exc))
+        return handler(request)
 
     def _execute_page_render(self, request: RenderRequest) -> RenderResult:
         image = self._page_cache.get_page(

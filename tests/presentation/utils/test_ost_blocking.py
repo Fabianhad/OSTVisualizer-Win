@@ -14,6 +14,10 @@ from tests.presentation.utils.dialog_lifecycle_support import (
 )
 
 
+def _exec_failed() -> RuntimeError:
+    return RuntimeError("exec failed")
+
+
 class DialogLifecycleTests(unittest.TestCase):
     def test_ost_blocking_skips_access_change_after_dialog_is_destroyed(self):
         _dialog_lifecycle_support__app()
@@ -139,7 +143,7 @@ class OstBlockingLifecycleTests(unittest.TestCase):
                 pass
 
             def exec(self):
-                raise RuntimeError("exec failed")
+                raise _exec_failed()
 
         dialog = Dialog()
         try:

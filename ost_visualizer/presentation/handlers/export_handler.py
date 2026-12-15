@@ -15,6 +15,7 @@ from ...application.dtos.export_dto import (
     ExportResultDto,
 )
 from ...application.dtos.page_export_data_dto import PageExportData
+from ...application.interfaces.i_pdf_exporter import PdfElevationCallouts
 from ...domain.entities.annotation_caption import AnnotationCaptionId
 from ...domain.entities.file_extensions import (
     CSV_EXTENSION,
@@ -117,6 +118,7 @@ class ExportHandler:
     def __init__(
         self,
         window,
+        *,
         config_model,
         export_service,
         summary_csv_export_service,
@@ -218,46 +220,8 @@ class ExportHandler:
         bid = self.project_data.get_current_bid()
         if not bid_ref or bid is None:
             return
-        valid_pages = []
-        first_page_name = ""
-        for page_uid in page_uids:
-            page = self.project_data.get_page(page_uid)
-            if not page or page.width_pts <= 0 or page.height_pts <= 0:
-                continue
-            if not first_page_name:
-                first_page_name = page.name or EXPORT_HANDLER_ITEM_PAGE
-            valid_pages.append(page)
-        if not valid_pages:
-            show_warning(
-                self.window,
-                EXPORT_HANDLER_TITLE_NO_VALID_PAGES,
-                EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
-            )
-            return
-        bid_name = bid.name
-        if len(valid_pages) == 1:
-            default_filename = EXPORT_HANDLER_LABEL_BID_AND_PAGE.format(
-                bid_name=bid_name, page_name=first_page_name
-            )
-            if not is_pdf_suffix(default_filename):
-                default_filename = f"{default_filename}{PDF_EXTENSION}"
-            dialog_title = EXPORT_HANDLER_TITLE_EXPORT_PAGE_AS_PDF
-        else:
-            default_filename = EXPORT_HANDLER_LABEL_PAGES_PDF.format(
-                bid_name=bid_name, page_count=len(valid_pages)
-            )
-            dialog_title = EXPORT_HANDLER_TITLE_EXPORT_PAGES_AS_PDF.format(
-                valid_pages_count=len(valid_pages)
-            )
-        filename, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self.window,
-            dialog_title,
-            default_filename,
-            EXPORT_HANDLER_FILE_FILTER_PDF_FILES_PDF_ALL_FILES,
-        )
+        filename = self._select_pdf_export_filename(bid_ref, bid, page_uids)
         if not filename:
-            return
-        if not self._export_context_is_current(bid_ref, bid, valid_pages):
             return
         pages_data = self._build_pdf_export_snapshot(page_uids)
         if not pages_data:
@@ -305,9 +269,11 @@ class ExportHandler:
                     config.display_mode_2d,
                     config.grayscale_enabled,
                     caption_settings=caption_settings,
-                    elevation_callouts_enabled=config.pdf_elevation_callouts_enabled,
-                    elevation_callout_settings=config.elevation_callout_settings(),
-                    elevation_callout_color=config.pdf_elevation_callout_color,
+                    elevation_callouts=PdfElevationCallouts(
+                        enabled=config.pdf_elevation_callouts_enabled,
+                        settings=config.elevation_callout_settings(),
+                        color=config.pdf_elevation_callout_color,
+                    ),
                     inactive_object_color=config.inactive_object_color,
                     page_area_selections=page_area_selections,
                     bid_annotations=bid_annotations,
@@ -354,6 +320,50 @@ class ExportHandler:
                 exc,
                 context="Error exporting PDF",
             )
+
+    def _select_pdf_export_filename(self, bid_ref, bid, page_uids: list[str]):
+        valid_pages = []
+        first_page_name = ""
+        for page_uid in page_uids:
+            page = self.project_data.get_page(page_uid)
+            if not page or page.width_pts <= 0 or page.height_pts <= 0:
+                continue
+            if not first_page_name:
+                first_page_name = page.name or EXPORT_HANDLER_ITEM_PAGE
+            valid_pages.append(page)
+        if not valid_pages:
+            show_warning(
+                self.window,
+                EXPORT_HANDLER_TITLE_NO_VALID_PAGES,
+                EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
+            )
+            return None
+        bid_name = bid.name
+        if len(valid_pages) == 1:
+            default_filename = EXPORT_HANDLER_LABEL_BID_AND_PAGE.format(
+                bid_name=bid_name, page_name=first_page_name
+            )
+            if not is_pdf_suffix(default_filename):
+                default_filename = f"{default_filename}{PDF_EXTENSION}"
+            dialog_title = EXPORT_HANDLER_TITLE_EXPORT_PAGE_AS_PDF
+        else:
+            default_filename = EXPORT_HANDLER_LABEL_PAGES_PDF.format(
+                bid_name=bid_name, page_count=len(valid_pages)
+            )
+            dialog_title = EXPORT_HANDLER_TITLE_EXPORT_PAGES_AS_PDF.format(
+                valid_pages_count=len(valid_pages)
+            )
+        filename, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self.window,
+            dialog_title,
+            default_filename,
+            EXPORT_HANDLER_FILE_FILTER_PDF_FILES_PDF_ALL_FILES,
+        )
+        if not filename:
+            return None
+        if not self._export_context_is_current(bid_ref, bid, valid_pages):
+            return None
+        return filename
 
     def _build_pdf_export_snapshot(self, page_uids: list[str]) -> list[PageExportData]:
         bid_conditions = deepcopy(self.project_data.get_bid_conditions())

@@ -8,6 +8,15 @@ from dataclasses import dataclass
 from string import Formatter
 from typing import Any, Union, get_args, get_origin
 
+from .errors import (
+    missing_required_argument,
+    missing_required_string_parameter,
+    must_be_an_object,
+    unknown_prompt,
+    unknown_resource,
+    unknown_tool,
+    unsupported_method,
+)
 from .output_artifacts import McpOutputFormatter
 
 
@@ -129,22 +138,13 @@ class OstMcpServer:
         if "id" not in request:
             return None
         request_id = request.get("id")
-        if not _is_valid_request_id(request_id):
-            return _error_response(None, -32600, "Invalid JSON-RPC id")
-        if request.get("jsonrpc") != "2.0":
-            return _error_response(request_id, -32600, "JSON-RPC version must be 2.0")
+        envelope_error = _envelope_error(request, request_id)
+        if envelope_error is not None:
+            return envelope_error
         method = request.get("method")
         params = request.get("params", {})
-        if not isinstance(method, str):
-            return _error_response(
-                request_id, -32600, "Missing or invalid JSON-RPC method"
-            )
         if params is None:
             params = {}
-        if not isinstance(params, dict):
-            return _error_response(
-                request_id, -32602, "JSON-RPC params must be an object"
-            )
         try:
             result = self._dispatch(method, params)
         except KeyError as exc:
@@ -156,45 +156,49 @@ class OstMcpServer:
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
     def _dispatch(self, method: str, params: dict) -> dict:
-        if method == "initialize":
-            protocol_version = params.get("protocolVersion") or "2025-06-18"
-            return {
-                "protocolVersion": protocol_version,
-                "capabilities": {
-                    "experimental": {},
-                    "prompts": {"listChanged": False},
-                    "resources": {"subscribe": False, "listChanged": False},
-                    "tools": {"listChanged": False},
-                },
-                "serverInfo": {"name": self.name, "version": "unknown"},
-            }
-        if method == "ping":
-            return {}
-        if method == "tools/list":
-            return {"tools": self.list_tools()}
-        if method == "tools/call":
-            name = _required_str(params, "name")
-            arguments = _optional_object(params, "arguments")
-            return self._call_tool(name, arguments)
-        if method == "resources/list":
-            return {"resources": self.list_resources()}
-        if method == "resources/templates/list":
-            return {"resourceTemplates": self.list_resource_templates()}
-        if method == "resources/read":
-            uri = _required_str(params, "uri")
-            return self._read_resource(uri)
-        if method == "prompts/list":
-            return {"prompts": self.list_prompts()}
-        if method == "prompts/get":
-            name = _required_str(params, "name")
-            arguments = _optional_object(params, "arguments")
-            return self._get_prompt(name, arguments)
-        raise KeyError(f"Unsupported method: {method}")
+        handlers: dict[str, Callable[[dict], dict]] = {
+            "initialize": self._initialize_result,
+            "ping": lambda _params: {},
+            "tools/list": lambda _params: {"tools": self.list_tools()},
+            "tools/call": lambda call_params: self._call_tool(
+                _required_str(call_params, "name"),
+                _optional_object(call_params, "arguments"),
+            ),
+            "resources/list": lambda _params: {"resources": self.list_resources()},
+            "resources/templates/list": lambda _params: {
+                "resourceTemplates": self.list_resource_templates()
+            },
+            "resources/read": lambda read_params: self._read_resource(
+                _required_str(read_params, "uri")
+            ),
+            "prompts/list": lambda _params: {"prompts": self.list_prompts()},
+            "prompts/get": lambda get_params: self._get_prompt(
+                _required_str(get_params, "name"),
+                _optional_object(get_params, "arguments"),
+            ),
+        }
+        handler = handlers.get(method)
+        if handler is None:
+            raise unsupported_method(method)
+        return handler(params)
+
+    def _initialize_result(self, params: dict) -> dict:
+        protocol_version = params.get("protocolVersion") or "2025-06-18"
+        return {
+            "protocolVersion": protocol_version,
+            "capabilities": {
+                "experimental": {},
+                "prompts": {"listChanged": False},
+                "resources": {"subscribe": False, "listChanged": False},
+                "tools": {"listChanged": False},
+            },
+            "serverInfo": {"name": self.name, "version": "unknown"},
+        }
 
     def _call_tool(self, name: str, arguments: dict) -> dict:
         handler = self._tools.get(name)
         if handler is None:
-            raise KeyError(f"Unknown tool: {name}")
+            raise unknown_tool(name)
         result = _invoke(handler.fn, arguments)
         formatted = self._format_result(f"tool-{name}", result)
         return {
@@ -211,7 +215,7 @@ class OstMcpServer:
     def _get_prompt(self, name: str, arguments: dict) -> dict:
         handler = self._prompts.get(name)
         if handler is None:
-            raise KeyError(f"Unknown prompt: {name}")
+            raise unknown_prompt(name)
         text = _invoke(handler.fn, arguments)
         return {
             "description": handler.description,
@@ -242,7 +246,7 @@ class OstMcpServer:
                     }
                 ]
             }
-        raise KeyError(f"Unknown resource: {uri}")
+        raise unknown_resource(uri)
 
     def _format_result(self, label: str, result: Any):
         if self._output_formatter is None:
@@ -264,7 +268,7 @@ def _invoke(fn: Callable, arguments: dict) -> Any:
         if name in arguments:
             call_arguments[name] = arguments[name]
         elif parameter.default is inspect.Parameter.empty:
-            raise TypeError(f"Missing required argument: {name}")
+            raise missing_required_argument(name)
     return fn(**call_arguments)
 
 
@@ -324,6 +328,14 @@ def _handler_description(fn: Callable) -> str:
     )
 
 
+_SCALAR_SCHEMA_TYPES = (
+    (str, "string"),
+    (int, "integer"),
+    (float, "number"),
+    (bool, "boolean"),
+)
+
+
 def _schema_for_annotation(annotation: Any) -> dict:
     if annotation is inspect.Parameter.empty:
         return {}
@@ -334,14 +346,9 @@ def _schema_for_annotation(annotation: Any) -> dict:
         schema = _schema_for_annotation(non_none[0]) if non_none else {}
         schema["nullable"] = True
         return schema
-    if annotation is str:
-        return {"type": "string"}
-    if annotation is int:
-        return {"type": "integer"}
-    if annotation is float:
-        return {"type": "number"}
-    if annotation is bool:
-        return {"type": "boolean"}
+    for scalar_type, schema_type in _SCALAR_SCHEMA_TYPES:
+        if annotation is scalar_type:
+            return {"type": schema_type}
     if annotation in (dict, Any):
         return {"type": "object"}
     if annotation is list:
@@ -376,7 +383,7 @@ def _match_uri_template(uri_template: str, uri: str) -> dict[str, str] | None:
 def _required_str(params: dict, name: str) -> str:
     value = params.get(name)
     if not isinstance(value, str) or not value:
-        raise TypeError(f"Missing required string parameter: {name}")
+        raise missing_required_string_parameter(name)
     return value
 
 
@@ -385,12 +392,25 @@ def _optional_object(params: dict, name: str) -> dict:
     if value is None:
         return {}
     if not isinstance(value, dict):
-        raise TypeError(f"{name} must be an object")
+        raise must_be_an_object(name)
     return value
 
 
 def _is_error_result(result: Any) -> bool:
     return isinstance(result, dict) and result.get("success") is False
+
+
+def _envelope_error(request: dict, request_id: Any) -> dict | None:
+    if not _is_valid_request_id(request_id):
+        return _error_response(None, -32600, "Invalid JSON-RPC id")
+    if request.get("jsonrpc") != "2.0":
+        return _error_response(request_id, -32600, "JSON-RPC version must be 2.0")
+    if not isinstance(request.get("method"), str):
+        return _error_response(request_id, -32600, "Missing or invalid JSON-RPC method")
+    params = request.get("params", {})
+    if params is not None and not isinstance(params, dict):
+        return _error_response(request_id, -32602, "JSON-RPC params must be an object")
+    return None
 
 
 def _is_valid_request_id(value: Any) -> bool:

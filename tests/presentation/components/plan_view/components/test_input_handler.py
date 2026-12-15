@@ -68,6 +68,7 @@ from ost_visualizer.presentation.components.plan_view.components.selection_manag
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.config import RIGHT_CLICK_CONTEXT_MENU_MAX_MS
 from ost_visualizer.presentation.modes.cursor import (
+    CURSOR_MODE_ALIGN_OVERLAY,
     CURSOR_MODE_ANNOTATION_PLACE,
     CURSOR_MODE_MOVE_OVERLAY,
     CURSOR_MODE_MOVE_OVERLAY_HANDLE,
@@ -110,6 +111,7 @@ from tests.presentation.components.plan_view.components.interaction_support impo
     AREA_CP_SUBTRACTED_FIRST_VERTEX_POSITION,
     AREA_CP_SUBTRACTED_SECOND_VERTEX_POSITION,
     AnnotationPlacementHarness,
+    BaseKeyHandler,
     CapturingMenu,
     FakeContextMenuEvent,
     FakeCursorViewport,
@@ -963,7 +965,20 @@ class _CtrlDragFixture(unittest.TestCase):
         view._annotation_only_selection = False
         view._hidden_layer_uids = set()
         view._current_page = None
-        view._current_conditions = {
+        view._current_conditions = self._area_control_point_conditions()
+        view._current_takeoffs = self._area_control_point_takeoffs(include_hole)
+        view._uid_to_items = self._add_area_control_point_items(
+            view._scene, include_hole
+        )
+        self._install_area_control_point_mapping(view)
+        self._install_area_control_point_edit_state(view)
+        self._install_area_control_point_flush(view)
+        self._install_area_control_point_context_menu(view)
+        return view
+
+    @staticmethod
+    def _area_control_point_conditions():
+        return {
             "area": Condition(
                 uid="area",
                 condition_type=Condition.TYPE_AREA,
@@ -975,7 +990,10 @@ class _CtrlDragFixture(unittest.TestCase):
                 layer_visible=True,
             ),
         }
-        view._current_takeoffs = {
+
+    @staticmethod
+    def _area_control_point_takeoffs(include_hole):
+        takeoffs = {
             "area1": Takeoff(
                 uid="area1",
                 condition_uid="area",
@@ -990,45 +1008,58 @@ class _CtrlDragFixture(unittest.TestCase):
             ),
         }
         if include_hole:
-            view._current_takeoffs["hole1"] = Takeoff(
+            takeoffs["hole1"] = Takeoff(
                 uid="hole1",
                 condition_uid="area",
                 page_uid="page-1",
                 parent_uid="area1",
                 position=list(AREA_CP_HOLE_ORIGINAL_POSITION),
             )
-        area_path = QPainterPath()
-        area_path.moveTo(0.0, 0.0)
-        area_path.lineTo(100.0, 0.0)
-        area_path.lineTo(100.0, 100.0)
-        area_path.lineTo(0.0, 100.0)
-        area_path.closeSubpath()
-        area_item = QGraphicsPathItem(area_path)
-        area_item.setData(0, "area1")
-        area_item.setZValue(0.5)
+        return takeoffs
+
+    @staticmethod
+    def _area_control_point_path_item(uid, points, z_value, *, closed):
+        path = QPainterPath()
+        path.moveTo(*points[0])
+        for point in points[1:]:
+            path.lineTo(*point)
+        if closed:
+            path.closeSubpath()
+        item = QGraphicsPathItem(path)
+        item.setData(0, uid)
+        item.setZValue(z_value)
+        return item
+
+    def _add_area_control_point_items(self, scene, include_hole):
+        area_item = self._area_control_point_path_item(
+            "area1",
+            [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)],
+            0.5,
+            closed=True,
+        )
         items_by_uid = {"area1": [area_item]}
         if include_hole:
-            hole_path = QPainterPath()
-            hole_path.moveTo(20.0, 20.0)
-            hole_path.lineTo(40.0, 20.0)
-            hole_path.lineTo(40.0, 40.0)
-            hole_path.lineTo(20.0, 40.0)
-            hole_path.closeSubpath()
-            hole_item = QGraphicsPathItem(hole_path)
-            hole_item.setData(0, "hole1")
-            hole_item.setZValue(0.6)
-            view._scene.addItem(hole_item)
+            hole_item = self._area_control_point_path_item(
+                "hole1",
+                [(20.0, 20.0), (40.0, 20.0), (40.0, 40.0), (20.0, 40.0)],
+                0.6,
+                closed=True,
+            )
+            scene.addItem(hole_item)
             items_by_uid["hole1"] = [hole_item]
-        linear_path = QPainterPath()
-        linear_path.moveTo(200.0, 0.0)
-        linear_path.lineTo(300.0, 0.0)
-        linear_item = QGraphicsPathItem(linear_path)
-        linear_item.setData(0, "linear1")
-        linear_item.setZValue(0.5)
-        view._scene.addItem(area_item)
-        view._scene.addItem(linear_item)
+        linear_item = self._area_control_point_path_item(
+            "linear1",
+            [(200.0, 0.0), (300.0, 0.0)],
+            0.5,
+            closed=False,
+        )
+        scene.addItem(area_item)
+        scene.addItem(linear_item)
         items_by_uid["linear1"] = [linear_item]
-        view._uid_to_items = items_by_uid
+        return items_by_uid
+
+    @staticmethod
+    def _install_area_control_point_mapping(view):
         view._current_annotations = {}
         view._hotlink_items = []
         view._current_page_transform = lambda: None
@@ -1051,6 +1082,9 @@ class _CtrlDragFixture(unittest.TestCase):
         view.mapFromScene = lambda point: QtCore.QPoint(int(point.x()), int(point.y()))
         del view.find_takeoff_at
         del view.find_takeoffs_at
+
+    @staticmethod
+    def _install_area_control_point_edit_state(view):
         view._position_before_edit = {}
         view._dirty_positions = {}
         view._dirty_ann_positions = {}
@@ -1074,6 +1108,8 @@ class _CtrlDragFixture(unittest.TestCase):
         view.update_selection_visuals = update_selection_visuals
         view._invalidate_snap_index = invalidate_snap_index
 
+    @staticmethod
+    def _install_area_control_point_flush(view):
         def flush_dirty_positions():
             if view._refreshing_overlays:
                 return
@@ -1097,6 +1133,9 @@ class _CtrlDragFixture(unittest.TestCase):
             view.positions_flushed.emit(takeoff_changes, ann_changes)
 
         view._flush_dirty_positions = flush_dirty_positions
+
+    @staticmethod
+    def _install_area_control_point_context_menu(view):
         view._add_common_context_submenus = lambda _menu: (0, None, None)
         view._add_context_clipboard_actions = lambda _menu: None
         view._add_context_page_actions = lambda _menu, **_options: None
@@ -1104,7 +1143,6 @@ class _CtrlDragFixture(unittest.TestCase):
         view._context_menu_action_state = lambda _key: {"enabled": True}
         view._suppress_next_context_menu = False
         view.reset_ctrl_held = lambda: None
-        return view
 
     def _make_annotation_control_point_view(self, annotation_type, selected_uids=None):
         view = self._make_area_control_point_view(set())
@@ -15892,3 +15930,191 @@ __all__ = [
     "AnnotationPlacementHarness",
     "FakeLinearGeom",
 ]
+
+
+class AlignOverlayPressAndReleaseTests(_RealViewGestureFixture):
+    def _align_view(self):
+        view = self._real_view()
+        view._cursor_mode = CURSOR_MODE_ALIGN_OVERLAY
+        self.align_presses = []
+        view._handle_overlay_align_press = self.align_presses.append
+        view._pre_zoom_persistent_mode = None
+        return view
+
+    def test_non_left_non_right_press_is_swallowed_without_zoom_toggle(self):
+        view = self._align_view()
+        persistent_mode = view._persistent_cursor_mode
+        for button in (Qt.MouseButton.MiddleButton, Qt.MouseButton.BackButton):
+            with self.subTest(button=button):
+                event = self._event(button, pos=(9, 11))
+                view.mousePressEvent(event)
+                self.assertTrue(event.isAccepted())
+        self.assertEqual(self.align_presses, [])
+        self.assertEqual(self.mode_requests, [])
+        self.assertEqual(view._persistent_cursor_mode, persistent_mode)
+        self.assertNotEqual(view._persistent_cursor_mode, CURSOR_MODE_ZOOM)
+        self.assertIsNone(view._pre_zoom_persistent_mode)
+        self.assertEqual(view._last_mouse_vp_pos, QtCore.QPoint(9, 11))
+
+    def test_right_press_without_advanced_controls_is_swallowed_without_pan(self):
+        view = self._align_view()
+        view._advanced_mouse_controls_enabled = False
+        event = self._event(Qt.MouseButton.RightButton)
+        view.mousePressEvent(event)
+        self.assertTrue(event.isAccepted())
+        self.assertFalse(view._right_pan_active)
+        self.assertFalse(view._panning)
+        self.assertEqual(self.align_presses, [])
+
+    def test_left_press_records_an_alignment_point(self):
+        view = self._align_view()
+        event = self._event(Qt.MouseButton.LeftButton, pos=(5, 6))
+        view.mousePressEvent(event)
+        self.assertTrue(event.isAccepted())
+        self.assertEqual(self.align_presses, [QtCore.QPoint(5, 6)])
+
+    def test_left_release_is_swallowed_before_select_band_handling(self):
+        view = self._align_view()
+        origin = QtCore.QPointF(1.0, 2.0)
+        view._select_band_origin = origin
+        view._select_band_active = True
+        event = self._event(
+            Qt.MouseButton.LeftButton,
+            pos=(25, 35),
+            event_type=QtCore.QEvent.Type.MouseButtonRelease,
+            buttons=Qt.MouseButton.NoButton,
+        )
+        view.mouseReleaseEvent(event)
+        self.assertTrue(event.isAccepted())
+        self.assertEqual(view._select_band_origin, origin)
+        self.assertTrue(view._select_band_active)
+        self.assertEqual(view._last_mouse_vp_pos, QtCore.QPoint(25, 35))
+
+
+class _ButtonMouseEvent(FakeMouseEvent):
+    def __init__(self, button, **kwargs):
+        super().__init__(**kwargs)
+        self._button = button
+
+    def button(self):
+        return self._button
+
+
+class ZoomModeDefaultPressTests(_CtrlDragFixture):
+    def test_non_left_zoom_press_reaches_the_default_handler_twice(self):
+        view = self._make_view(set())
+        view._cursor_mode = CURSOR_MODE_ZOOM
+        view._rubber_band_origin = None
+        received = []
+        with patch.object(
+            BaseKeyHandler,
+            "mousePressEvent",
+            lambda _self, event: received.append(event),
+            create=True,
+        ):
+            event = _ButtonMouseEvent(Qt.MouseButton.BackButton)
+            view.mousePressEvent(event)
+        self.assertEqual(received, [event, event])
+        self.assertFalse(event.accepted)
+        self.assertIsNone(view._rubber_band_origin)
+
+
+class ReleaseCommitOrderTests(_CtrlDragFixture):
+    def _view(self):
+        view = self._make_view({"t1"})
+        view.mapToScene = lambda point: QtCore.QPointF(point.x(), point.y())
+        view.mapFromScene = lambda point: QtCore.QPoint(int(point.x()), int(point.y()))
+        view._select_band_origin = QtCore.QPointF(3.0, 7.0)
+        view._select_band_dragged = True
+        view._select_band_active = False
+        view._zoom_press_ctrl = False
+        view._drag_plan_item_uid = "t1"
+        view._drag_orig_position = [0.0, 0.0, 10.0, 0.0]
+        view._drag_handle_index = -1
+        view._drag_handle_corner_count = 0
+        view._current_conditions = {
+            "c": Condition(uid="c", condition_type=Condition.TYPE_LINEAR)
+        }
+        view.scene_to_ost_delta = lambda dx, dy: (dx, dy)
+        view.compute_new_position = lambda *args, **kwargs: [2.0, 5.0, 12.0, 5.0]
+        view.events = []
+        view._flush_dirty_positions = lambda: view.events.append(
+            ("flush", view._drag_plan_item_uid)
+        )
+        view.finish_intelligent_paste_placement = lambda: view.events.append(
+            ("finish", view._drag_plan_item_uid)
+        )
+        view._update_cursor = lambda *args, **kwargs: view.events.append("cursor")
+        view._pdf_text_drag_anchor = None
+        return view
+
+    def test_a_committed_drag_flushes_before_clearing_the_drag_tracking(self):
+        view = self._view()
+        event = FakeMouseEvent(x=13, y=27, buttons=Qt.MouseButton.NoButton)
+        view.mouseReleaseEvent(event)
+        self.assertTrue(event.accepted)
+        self.assertEqual(view.events, [("flush", "t1"), ("finish", None), "cursor"])
+        self.assertEqual(view._current_takeoffs["t1"].position, [2.0, 5.0, 12.0, 5.0])
+
+
+class DuplicateShortcutTests(_CtrlDragFixture):
+    def _duplicate_view(self, editing, selected):
+        view = self._make_view(set(selected))
+        view._editing_enabled = editing
+        view.copy_selected_pdf_text = lambda: False
+        view.duplicated = []
+        view.duplicate_selected = lambda: view.duplicated.append(True)
+        return view
+
+    def test_ctrl_d_duplicates_only_with_edit_access_and_a_selection(self):
+        for editing, selected, duplicated in (
+            (True, ("t1",), True),
+            (False, ("t1",), False),
+            (True, (), False),
+        ):
+            with self.subTest(editing=editing, selected=selected):
+                view = self._duplicate_view(editing, selected)
+                event = FakeKeyEvent(Qt.Key.Key_D, Qt.KeyboardModifier.ControlModifier)
+                view.keyPressEvent(event)
+                self.assertEqual(view.duplicated, [True] if duplicated else [])
+                self.assertEqual(event.accepted, duplicated)
+
+
+class PolygonControlPointPositionGuardTests(_CtrlDragFixture):
+    def _edge(self, uid="area1"):
+        return PolygonControlPointTarget(
+            plan_item_uid=uid, kind="edge", edge_index=0, insert_point=(50.0, 0.0)
+        )
+
+    def test_a_model_position_without_a_plan_item_has_no_control_point(self):
+        view = self._make_area_control_point_view()
+        view._polygon_control_point_model_position = lambda uid: [
+            0.0,
+            0.0,
+            100.0,
+            0.0,
+            0.0,
+            100.0,
+        ]
+        self.assertIsNone(view._polygon_control_point_position(self._edge("ghost")))
+
+    def test_too_few_points_or_an_odd_coordinate_count_has_no_control_point(self):
+        view = self._make_area_control_point_view()
+        for label, position in (
+            ("two points", [0.0, 0.0, 100.0, 0.0]),
+            ("odd count", [0.0, 0.0, 100.0, 0.0, 0.0, 100.0, 7.0]),
+        ):
+            with self.subTest(label):
+                view._polygon_control_point_model_position = (
+                    lambda uid, position=position: list(position)
+                )
+                self.assertIsNone(view._polygon_control_point_position(self._edge()))
+
+    def test_an_unknown_target_kind_has_no_control_point(self):
+        view = self._make_area_control_point_view()
+        target = PolygonControlPointTarget(plan_item_uid="area1", kind="other")
+        self.assertIsNone(view._polygon_control_point_position(target))
+
+
+if __name__ == "__main__":
+    unittest.main()

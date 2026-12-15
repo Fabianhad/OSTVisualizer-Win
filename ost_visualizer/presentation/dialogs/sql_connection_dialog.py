@@ -21,8 +21,8 @@ from ..config import (
 from ..texts import (
     SQL_CONNECTION_DIALOG_BUTTON_CONNECT,
     SQL_CONNECTION_DIALOG_LABEL_CONNECT_USING,
+    SQL_CONNECTION_DIALOG_LABEL_LOGIN_CREDENTIAL,
     SQL_CONNECTION_DIALOG_LABEL_LOGIN_NAME,
-    SQL_CONNECTION_DIALOG_LABEL_PASSWORD,
     SQL_CONNECTION_DIALOG_LABEL_SQL_SERVER,
     SQL_CONNECTION_DIALOG_LABEL_USE_A_SEPARATE_ACCOUNT_WITH_PERMISSION,
     SQL_CONNECTION_DIALOG_MESSAGE_ENTER_A_SQL_SERVER_NAME,
@@ -98,7 +98,9 @@ class SqlConnectionFormMixin:
         self.password_input.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         self.password_input.setClearButtonEnabled(not read_only)
         credentials.addRow(SQL_CONNECTION_DIALOG_LABEL_LOGIN_NAME, self.username_input)
-        credentials.addRow(SQL_CONNECTION_DIALOG_LABEL_PASSWORD, self.password_input)
+        credentials.addRow(
+            SQL_CONNECTION_DIALOG_LABEL_LOGIN_CREDENTIAL, self.password_input
+        )
         authentication_layout.addLayout(credentials)
         connection_form.addRow("", authentication_layout)
         layout.addLayout(connection_form)

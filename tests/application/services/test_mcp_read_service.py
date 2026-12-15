@@ -52,6 +52,18 @@ from ost_visualizer.shared.texts import (
 )
 
 
+def _unexpected_database_path(file_path) -> AssertionError:
+    return AssertionError(f"Unexpected database path: {file_path}")
+
+
+def _unexpected_bid_database_path(file_path) -> AssertionError:
+    return AssertionError(f"Unexpected Bid database path: {file_path}")
+
+
+def _unexpected_pdf_page_index(file_path, page_index) -> AssertionError:
+    return AssertionError(f"Unexpected PDF page index: {file_path}/{page_index}")
+
+
 class FakeProjectRepository:
     def __init__(self):
         self.file_path = r"C:\jobs\private\demo.mdb"
@@ -255,13 +267,13 @@ class FakeProjectRepository:
     def load_file(self, file_path):
         self.calls.append(("load_file", file_path))
         if file_path != self.file_path:
-            raise AssertionError(f"Unexpected database path: {file_path}")
+            raise _unexpected_database_path(file_path)
         return FileLoadResult(success=True, hierarchy=self.hierarchy)
 
     def load_bid(self, bid_uid, file_path=None):
         self.calls.append(("load_bid", bid_uid, file_path))
         if file_path != self.file_path:
-            raise AssertionError(f"Unexpected Bid database path: {file_path}")
+            raise _unexpected_bid_database_path(file_path)
         return self.bid_data_by_uid.get(bid_uid, BidLoadResult())
 
 
@@ -277,7 +289,7 @@ class FakePdfMetadataProvider:
             r"C:\plans\A101-overlay.pdf": 0,
         }
         if expected_indexes[file_path] != page_index:
-            raise AssertionError(f"Unexpected PDF page index: {file_path}/{page_index}")
+            raise _unexpected_pdf_page_index(file_path, page_index)
         self.calls.append((operation, file_path, page_index))
 
     def get_page_info(self, file_path, page_index):

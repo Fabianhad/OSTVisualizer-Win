@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 
 from PySide6 import QtWidgets
 
@@ -13,7 +14,11 @@ from ...application.dtos.collaboration_dtos import (
 from ...application.dtos.collaboration_resource_catalog import CollaborationResourceType
 from ...domain.entities.config import Config
 from ..dialogs.cover_sheet.context import CoverSheetContext
-from ..dialogs.cover_sheet.dialog import CoverSheetDialog
+from ..dialogs.cover_sheet.dialog import CoverSheetDialog, CoverSheetDialogSources
+from ..errors import (
+    sql_cover_sheet_requires_the_collaboration,
+    sql_new_project_requires_the_collaboration,
+)
 from ..managers.ui_access_manager import Feature
 from ..services.modal_edit_lease_session import ModalEditLeaseSession
 from ..texts import (
@@ -43,34 +48,39 @@ from ..utils.ost_blocking import exec_with_ost_blocking
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class CoverSheetHandlerServices:
+    project_data_service: object
+    project_read_service: object
+    project_write_service: object
+    infrastructure_provider: object
+    event_bus: object
+    ui_state_manager: object
+    ui_access_manager: object
+    deferred_persistence_manager: object
+    workspace_state_model: object
+    config_service: object = None
+
+
 class CoverSheetHandler:
     def __init__(
         self,
         window,
         icon_provider,
-        project_data_service,
-        project_read_service,
-        project_write_service,
-        infrastructure_provider,
-        event_bus,
-        ui_state_manager,
-        ui_access_manager,
-        deferred_persistence_manager,
-        workspace_state_model,
-        config_service=None,
+        services: CoverSheetHandlerServices,
     ) -> None:
         self.window = window
         self.icon_provider = icon_provider
-        self.ui_state_manager = ui_state_manager
-        self._ui_access_manager = ui_access_manager
-        self._project_data = project_data_service
-        self._read_service = project_read_service
-        self._write_service = project_write_service
-        self._infrastructure_provider = infrastructure_provider
-        self._event_bus = event_bus
-        self._deferred_persistence = deferred_persistence_manager
-        self._workspace_state_model = workspace_state_model
-        self._config_service = config_service
+        self.ui_state_manager = services.ui_state_manager
+        self._ui_access_manager = services.ui_access_manager
+        self._project_data = services.project_data_service
+        self._read_service = services.project_read_service
+        self._write_service = services.project_write_service
+        self._infrastructure_provider = services.infrastructure_provider
+        self._event_bus = services.event_bus
+        self._deferred_persistence = services.deferred_persistence_manager
+        self._workspace_state_model = services.workspace_state_model
+        self._config_service = services.config_service
         self._ui_event_coordinator = None
 
     def set_ui_event_coordinator(self, coordinator) -> None:
@@ -105,9 +115,7 @@ class CoverSheetHandler:
         self, file_path: str, project_uid: str | None, data
     ) -> ModalEditLeaseSession:
         if self._ui_event_coordinator is None:
-            raise RuntimeError(
-                "SQL New Project requires the collaboration edit coordinator"
-            )
+            raise sql_new_project_requires_the_collaboration()
         resources = (
             ResourceRef("project_bids", project_uid or "orphan"),
             *self._master_data_edit_resources(data),
@@ -205,9 +213,7 @@ class CoverSheetHandler:
         lease_session = None
         if uses_sql_queue:
             if self._ui_event_coordinator is None:
-                raise RuntimeError(
-                    "SQL Cover Sheet requires the collaboration edit coordinator"
-                )
+                raise sql_cover_sheet_requires_the_collaboration()
             bid_value = int(bid_uid)
             resources = (
                 ResourceRef("cover_sheet", bid_uid, bid_value),
@@ -241,21 +247,19 @@ class CoverSheetHandler:
             self.icon_provider,
             self.window,
             data,
-            event_bus=self._event_bus,
-            database_id=file_path,
-            employee_usage_fn=lambda: (
-                self._project_data if uses_sql_queue else self._read_service
-            ).get_master_data_uids_in_use(file_path, "employees"),
-            pay_class_usage_fn=lambda: (
-                self._project_data if uses_sql_queue else self._read_service
-            ).get_master_data_uids_in_use(file_path, "pay_classes"),
-            job_status_usage_fn=lambda: (
-                self._project_data if uses_sql_queue else self._read_service
-            ).get_master_data_uids_in_use(file_path, "job_statuses"),
-            has_license=self._ui_access_manager.has_license(),
-            context=context,
-            save_job_statuses_async_fn=(
-                (
+            sources=CoverSheetDialogSources(
+                event_bus=self._event_bus,
+                database_id=file_path,
+                employee_usage_fn=lambda: (
+                    self._project_data if uses_sql_queue else self._read_service
+                ).get_master_data_uids_in_use(file_path, "employees"),
+                pay_class_usage_fn=lambda: (
+                    self._project_data if uses_sql_queue else self._read_service
+                ).get_master_data_uids_in_use(file_path, "pay_classes"),
+                job_status_usage_fn=lambda: (
+                    self._project_data if uses_sql_queue else self._read_service
+                ).get_master_data_uids_in_use(file_path, "job_statuses"),
+                save_job_statuses_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: self._save_master_data_async(
                             file_path,
@@ -270,15 +274,13 @@ class CoverSheetHandler:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            reload_job_statuses_fn=(
-                (lambda: self._project_data.get_job_status_snapshot(file_path))
+                else None,
+                reload_job_statuses_fn=(
+                    lambda: self._project_data.get_job_status_snapshot(file_path)
+                )
                 if uses_sql_queue
-                else None
-            ),
-            save_employees_async_fn=(
-                (
+                else None,
+                save_employees_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: self._save_master_data_async(
                             file_path,
@@ -293,10 +295,8 @@ class CoverSheetHandler:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            save_pay_classes_async_fn=(
-                (
+                else None,
+                save_pay_classes_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: self._save_master_data_async(
                             file_path,
@@ -311,20 +311,16 @@ class CoverSheetHandler:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            reload_employees_fn=(
-                (
+                else None,
+                reload_employees_fn=(
                     lambda: (
                         self._project_data.get_employee_snapshot(file_path),
                         self._project_data.get_pay_class_snapshot(file_path),
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            save_bid_areas_async_fn=(
-                (
+                else None,
+                save_bid_areas_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: self._save_bid_areas_async(
                             bid_ref,
@@ -336,13 +332,11 @@ class CoverSheetHandler:
                     )
                 )
                 if uses_sql_queue
-                else None
-            ),
-            reload_bid_areas_fn=(
-                self._reload_bid_area_snapshot if uses_sql_queue else None
-            ),
-            save_cover_sheet_async_fn=(
-                (
+                else None,
+                reload_bid_areas_fn=self._reload_bid_area_snapshot
+                if uses_sql_queue
+                else None,
+                save_cover_sheet_async_fn=(
                     lambda updates, completed: lease_session.submit_mutation(
                         lambda handle, lease_completed: (
                             self._save_locked_bid_status_async(
@@ -364,15 +358,15 @@ class CoverSheetHandler:
                     )
                 )
                 if uses_sql_queue
-                else None
+                else None,
+                get_used_area_uids_fn=self._project_data.get_assigned_area_uids_with_stored_takeoff,
+                pdf_page_sizes_fn=self._infrastructure_provider.get_pdf_page_sizes,
+                pdf_page_naming_fn=self._pdf_page_naming,
+                pages_with_takeoffs=pages_with_takeoffs,
+                pages_requiring_delete_confirmation=pages_requiring_delete_confirmation,
             ),
-            get_used_area_uids_fn=(
-                self._project_data.get_assigned_area_uids_with_stored_takeoff
-            ),
-            pdf_page_sizes_fn=self._infrastructure_provider.get_pdf_page_sizes,
-            pdf_page_naming_fn=self._pdf_page_naming,
-            pages_with_takeoffs=pages_with_takeoffs,
-            pages_requiring_delete_confirmation=pages_requiring_delete_confirmation,
+            has_license=self._ui_access_manager.has_license(),
+            context=context,
             workspace_state_model=self._workspace_state_model,
         )
 

@@ -8,6 +8,10 @@ from ...database.bid_owned_identity import (
 )
 from .identity_allocation import AccessIdentityAllocationMixin
 
+_DELETE_CONDITION_FOLDERS_SQL = (
+    "SELECT [BidConditionFolderUID] FROM [BidConditions] WHERE {where_sql}"
+)
+
 
 def _require_parent_folder_column(schema) -> None:
     if not schema.column_exists("BidConditionFolders", "ParentUID"):
@@ -150,8 +154,7 @@ class ConditionFolderOperationsMixin(AccessIdentityAllocationMixin):
                             "BidConditionFolderUID", uid_chunk
                         )
                         cursor.execute(
-                            "SELECT [BidConditionFolderUID] FROM [BidConditions] "
-                            f"WHERE {where_sql}",
+                            _DELETE_CONDITION_FOLDERS_SQL.format(where_sql=where_sql),
                             *where_params,
                         )
                         if cursor.fetchone():

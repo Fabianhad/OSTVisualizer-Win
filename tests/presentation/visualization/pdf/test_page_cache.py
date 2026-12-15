@@ -40,6 +40,14 @@ from tests.presentation.components.plan_view.visible_frame_support import (
 _SMALL_IMAGE_WIDTH = 16
 
 
+def _scope_failure() -> RuntimeError:
+    return RuntimeError("scope failure")
+
+
+def _native_render_failed() -> RuntimeError:
+    return RuntimeError("native render failed")
+
+
 def _fail_instead_of_hanging(seconds=20.0):
     """Class decorator: run each test body in a daemon thread with a deadline.
     A regression that turns an eviction or wait loop into an endless loop then
@@ -662,7 +670,7 @@ class PageCacheLifecycleTests(unittest.TestCase):
             ):
                 self.calls += 1
                 if self.calls == 1:
-                    raise RuntimeError("native render failed")
+                    raise _native_render_failed()
                 return QImage(16, 16, QImage.Format.Format_ARGB32)
 
         renderer = FailingThenSucceedingRenderer()
@@ -703,7 +711,7 @@ class PageCacheLifecycleTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "scope failure"),
                 scoped_pdf_render_cancellation_token(inner),
             ):
-                raise RuntimeError("scope failure")
+                raise _scope_failure()
             cache.get_page("after-error.pdf", 0, 1.0, 0)
         cache.get_page("unscoped.pdf", 0, 1.0, 0)
         self.assertEqual(

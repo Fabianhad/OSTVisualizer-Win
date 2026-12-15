@@ -13,6 +13,13 @@ from .serialization import decode_annotation_text, parse_position_storage
 _MIN_TEXT_POSITION_LENGTH = 4
 
 
+_APPEND_NAMED_VIEW_ROWS_SQL = (
+    "\n                    SELECT UID, BidPageUID, Name, {color_column}, "
+    "Position\n                    FROM BidNamedViews\n                    "
+    "WHERE BidUID = ?\n                    "
+)
+
+
 def _resolve_color(raw_color: Any, default: str = "#FF0000") -> str:
     if isinstance(raw_color, int):
         return int_color_to_hex(raw_color)
@@ -425,11 +432,7 @@ class AnnotationReaderMixin:
         try:
             color_column = schema.optional_column("BidNamedViews", "Color", "NULL")
             cursor.execute(
-                f"""
-                    SELECT UID, BidPageUID, Name, {color_column}, Position
-                    FROM BidNamedViews
-                    WHERE BidUID = ?
-                    """,
+                _APPEND_NAMED_VIEW_ROWS_SQL.format(color_column=color_column),
                 bid_uid,
             )
             for row in self._validated_annotation_rows(cursor, "BidNamedViews"):

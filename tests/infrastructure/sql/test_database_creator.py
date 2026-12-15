@@ -82,6 +82,10 @@ _MASTER_REQUEST_COUNT = 3
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _must_not_connect() -> AssertionError:
+    return AssertionError("must not connect")
+
+
 class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
     def test_sql_database_seed_writes_are_explicitly_qualified_to_dbo(self):
         class _RecordingCursor(_cleanup_support__CreationCursor):
@@ -596,7 +600,7 @@ class DatabaseCreatorPreconditionTests(unittest.TestCase):
     def test_initialization_requires_valid_database_name_before_connecting(self):
         class _NeverConnects:
             def connection(self, _request, *, autocommit=False):
-                raise AssertionError("must not connect")
+                raise _must_not_connect()
 
         creator = SqlDatabaseCreator(_NeverConnects())
         for name in ("", "master", "x" * 76):

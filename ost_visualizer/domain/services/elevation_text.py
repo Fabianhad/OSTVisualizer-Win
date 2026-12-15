@@ -1,6 +1,8 @@
 import re
 from math import isfinite
 
+from ..errors import elevation_out_of_range, zero_denominator_in_fraction
+
 _PRIME = "\u2032"
 IMPERIAL_FEET_INCHES = re.compile(
     r"^-?\s*\d+\s*[\'" + _PRIME + r"]\s*(?:-?\s*)?\s*\d+(?:\s+\d+/\d+)?\s*\"",
@@ -53,9 +55,7 @@ def _fraction_value(numerator_text: str, denominator_text: str) -> float:
     numerator = float(numerator_text)
     denominator = float(denominator_text)
     if denominator == 0.0:
-        raise ValueError(
-            f"zero denominator in fraction {numerator_text}/{denominator_text}"
-        )
+        raise zero_denominator_in_fraction(numerator_text, denominator_text)
     return numerator / denominator
 
 
@@ -157,7 +157,7 @@ def elevation_text_inches(text: str) -> float | None:
         else:
             return None
     except OverflowError as exc:
-        raise ValueError(f"elevation out of range: {elevation_text[:40]}") from exc
+        raise elevation_out_of_range(elevation_text[:40]) from exc
     if not isfinite(value):
-        raise ValueError(f"elevation out of range: {elevation_text[:40]}")
+        raise elevation_out_of_range(elevation_text[:40])
     return value

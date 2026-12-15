@@ -22,6 +22,14 @@ _RECONNECT_BACKOFF_SECONDS = 2.0
 _WINEVENT = "ost_visualizer.infrastructure.monitoring.transaction_monitor.ost_winevent"
 
 
+def _open_failed() -> OSError:
+    return OSError("open failed")
+
+
+def _notifier_boom() -> RuntimeError:
+    return RuntimeError("notifier boom")
+
+
 class _FakeWinEvent:
     def __init__(self, opens=True, wait_result=ost_winevent.WAIT_OBJECT_0) -> None:
         self.opens = opens
@@ -1416,14 +1424,14 @@ class _FailingNotifier(_RecordingNotifier):
     def post_message(self, title, message, severity="info") -> None:
         self.attempts.append((title, severity))
         if len(self.attempts) <= self._failures:
-            raise RuntimeError("notifier boom")
+            raise _notifier_boom()
         super().post_message(title, message, severity)
 
 
 class _RaisingOpenEvent(_ScriptedEvent):
     def open(self, name) -> bool:
         self.opened_names.append(name)
-        raise OSError("open failed")
+        raise _open_failed()
 
 
 class _FastBackoffStopFlag(threading.Event):

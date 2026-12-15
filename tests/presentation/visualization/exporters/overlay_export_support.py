@@ -4,6 +4,7 @@ import tempfile
 import zlib
 from types import SimpleNamespace
 
+from ost_visualizer.application.interfaces.i_pdf_exporter import PdfElevationCallouts
 from ost_visualizer.presentation.visualization.pdf import ost_pdf as _ost_pdf
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -23,6 +24,22 @@ from ost_visualizer.presentation.utils.image_show_mode import (
 from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
 
 _DISABLED_CAPTION_SETTINGS = AnnotationCaptionSettingsDto(False, ())
+
+
+def _clear_failed() -> RuntimeError:
+    return RuntimeError("clear failed")
+
+
+def _draw_failed() -> RuntimeError:
+    return RuntimeError("draw failed")
+
+
+def _pdfium_could_not_open(path) -> AssertionError:
+    return AssertionError(f"PDFium could not open {path}")
+
+
+def _pdfium_could_not_render_page(page_index) -> AssertionError:
+    return AssertionError(f"PDFium could not render page {page_index}")
 
 
 def _geometry(visible_box=(0.0, 0.0, 612.0, 792.0), user_unit=1.0, rotation=0):
@@ -100,11 +117,11 @@ class _Clearable:
 class _FailingClearable(_Clearable):
     def clear(self):
         super().clear()
-        raise RuntimeError("clear failed")
+        raise _clear_failed()
 
     def clear_cache(self):
         super().clear_cache()
-        raise RuntimeError("clear failed")
+        raise _clear_failed()
 
 
 class _ImageCache(_Clearable):
@@ -138,7 +155,7 @@ class _ExplodingPainter:
         return self.active
 
     def drawImage(self, *_args):
-        raise RuntimeError("draw failed")
+        raise _draw_failed()
 
     def end(self):
         self.active = False
@@ -176,7 +193,7 @@ def _export_single_page(exporter, page):
             display_mode="color",
             grayscale_enabled=False,
             caption_settings=_DISABLED_CAPTION_SETTINGS,
-            elevation_callouts_enabled=False,
+            elevation_callouts=PdfElevationCallouts(enabled=False),
             inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
         )
 
@@ -235,11 +252,11 @@ def _render_pdf_page(path, scale=1.0, page_index=0):
     """Render a PDF page with PDFium; the file handle is released before returning."""
     renderer = _ost_pdf.PDFRenderer()
     if not renderer.open(str(path)):
-        raise AssertionError(f"PDFium could not open {path}")
+        raise _pdfium_could_not_open(path)
     try:
         page = renderer.render_page(page_index, scale, 0)
         if page is None:
-            raise AssertionError(f"PDFium could not render page {page_index}")
+            raise _pdfium_could_not_render_page(page_index)
         return _RenderedPdfPage(
             page.width, page.height, page.stride, bytes(page.to_bytes())
         )

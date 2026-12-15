@@ -20,7 +20,6 @@ import itertools
 import json
 import math
 import os
-import random
 import re
 import shutil
 import subprocess
@@ -32,6 +31,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ost_visualizer.application.dtos.ai_takeoff_dtos import PIPE_READ_TIMEOUT_SECONDS
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from tools.console import echo
 
 _MAX_TITLE_LINE_LENGTH = 80
@@ -305,7 +307,7 @@ def structural_parts(relative: str) -> tuple[str, str] | None:
 def stratified_sample(
     rows: Sequence[dict], count: int, seed: int = 20261008, max_bytes: float = math.inf
 ) -> list[dict]:
-    rng = random.Random(seed)
+    rng = NonCryptographicRandom(seed)
     groups: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
     for row in rows:
         parts = structural_parts(row["rel"])

@@ -48,11 +48,19 @@ from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from tests.application.services.test_project_write_service import _CapturedQueueProvider
 from tests.helpers.mdb.operations import _SqliteCursorWrapper, _SqliteSchema
 
+_TAKEOFFS_SQL = (
+    "SELECT UID, BidPageUID, BidConditionUID, {parent_column} FROM BidTakeoffs"
+)
+
+
+def _missing(table) -> RuntimeError:
+    return RuntimeError(f"Missing {table}")
+
 
 class _Schema(_SqliteSchema):
     def require_table(self, table):
         if self.optional_table_missing(table):
-            raise RuntimeError(f"Missing {table}")
+            raise _missing(table)
 
 
 class _Cursor(_SqliteCursorWrapper):
@@ -191,7 +199,7 @@ class ConditionDuplicateTransactionTests(unittest.TestCase):
                 parent_uid=str(parent or 0),
             )
             for uid, page, condition, parent in self.db.execute(
-                f"SELECT UID, BidPageUID, BidConditionUID, {parent_column} FROM BidTakeoffs"
+                _TAKEOFFS_SQL.format(parent_column=parent_column)
             )
         ]
 

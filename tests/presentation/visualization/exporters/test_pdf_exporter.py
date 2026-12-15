@@ -19,6 +19,7 @@ from ost_visualizer.application.dtos.page_export_data_dto import (
     PageExportData,
     PageExportData as PageExportDto,
 )
+from ost_visualizer.application.interfaces.i_pdf_exporter import PdfElevationCallouts
 from ost_visualizer.application.render_quality import (
     INTERACTIVE_PDF_RENDER_SCALE,
     RASTER_NATIVE_RENDER_SCALE,
@@ -121,6 +122,18 @@ _FULL_CHANNEL = 255
 
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _inactive_painter_must_not_draw() -> AssertionError:
+    return AssertionError("an inactive painter must not draw")
+
+
+def _inactive_painter_must_not_be_ended() -> AssertionError:
+    return AssertionError("an inactive painter must not be ended")
+
+
+def _writer_exploded() -> OSError:
+    return OSError("writer exploded")
 
 
 class PDFOverlayExportTests(unittest.TestCase):
@@ -792,7 +805,7 @@ class PDFOverlayExportTests(unittest.TestCase):
                 display_mode="color",
                 grayscale_enabled=False,
                 caption_settings=_overlay_export_support__DISABLED_CAPTION_SETTINGS,
-                elevation_callouts_enabled=False,
+                elevation_callouts=PdfElevationCallouts(enabled=False),
                 inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
                 on_progress=lambda current, total, name: progress_calls.append(
                     (current, total, name)
@@ -827,7 +840,7 @@ class PDFOverlayExportTests(unittest.TestCase):
                 display_mode="color",
                 grayscale_enabled=False,
                 caption_settings=_overlay_export_support__DISABLED_CAPTION_SETTINGS,
-                elevation_callouts_enabled=False,
+                elevation_callouts=PdfElevationCallouts(enabled=False),
                 inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
                 on_progress=lambda current, total, name: progress_calls.append(
                     (current, total, name)
@@ -863,7 +876,7 @@ class PDFOverlayExportTests(unittest.TestCase):
                 display_mode="color",
                 grayscale_enabled=False,
                 caption_settings=_overlay_export_support__DISABLED_CAPTION_SETTINGS,
-                elevation_callouts_enabled=False,
+                elevation_callouts=PdfElevationCallouts(enabled=False),
                 inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
             )
         self.assertFalse(result.success)
@@ -1114,7 +1127,7 @@ class PDFOverlayExportTests(unittest.TestCase):
                     display_mode="color",
                     grayscale_enabled=False,
                     caption_settings=_overlay_export_support__DISABLED_CAPTION_SETTINGS,
-                    elevation_callouts_enabled=False,
+                    elevation_callouts=PdfElevationCallouts(enabled=False),
                     inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
                 )
             )
@@ -1146,7 +1159,7 @@ class PDFOverlayExportTests(unittest.TestCase):
                 if outcome == "exception":
 
                     def exploding_merge(_pages, _output_path):
-                        raise OSError("writer exploded")
+                        raise _writer_exploded()
 
                     writer.merge_pages_with_annotations = exploding_merge
                 exporter = _overlay_export_support__make_exporter(writer)
@@ -1834,6 +1847,26 @@ class PdfExportQuantityDataTests(unittest.TestCase):
         polygons, _callouts = self.collect([takeoff], [without_height])
         self.assertEqual(polygons[0].depth, 0.0)
 
+    def test_a_count_takeoff_without_drawable_vertices_is_left_out(self):
+        condition = Condition(
+            uid="c",
+            condition_type=Condition.TYPE_ATTACHMENT,
+            shape=shapes.SQUARE,
+            width=24.0,
+            display_size=100.0,
+        )
+        takeoff = Takeoff(uid="t", condition_uid="c", position=[100.0, 200.0])
+        with mock.patch(
+            "ost_visualizer.presentation.visualization.exporters.pdf_exporter."
+            "compute_count_vertices",
+            return_value=[],
+        ) as vertices:
+            polygons, callouts = self.collect([takeoff], [condition], callouts=True)
+        self.assertEqual((polygons, callouts), ([], []))
+        vertices.assert_called_once()
+        polygons, _callouts = self.collect([takeoff], [condition])
+        self.assertEqual(len(polygons), 1)
+
     def test_elevation_callouts_are_collected_for_every_family_when_enabled(self):
         conditions = [
             self.area_condition(uid="area"),
@@ -2449,7 +2482,7 @@ class PdfElevationCalloutTests(unittest.TestCase):
             Config.DISPLAY_MODE_ORIGINAL,
             False,
             AnnotationCaptionSettingsDto(False, ()),
-            True,
+            PdfElevationCallouts(enabled=True),
             inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
         )
         self.assertTrue(result.success)
@@ -3364,7 +3397,7 @@ class PdfExportAnnotationRoutingTests(unittest.TestCase):
                 display_mode="color",
                 grayscale_enabled=False,
                 caption_settings=_overlay_export_support__DISABLED_CAPTION_SETTINGS,
-                elevation_callouts_enabled=False,
+                elevation_callouts=PdfElevationCallouts(enabled=False),
                 inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
                 bid_annotations=annotations,
             )
@@ -3752,10 +3785,10 @@ class PdfRasterBackgroundFileTests(unittest.TestCase):
                 return False
 
             def drawImage(self, *_args):
-                raise AssertionError("an inactive painter must not draw")
+                raise _inactive_painter_must_not_draw()
 
             def end(self):
-                raise AssertionError("an inactive painter must not be ended")
+                raise _inactive_painter_must_not_be_ended()
 
         with patch(
             "ost_visualizer.presentation.visualization.exporters.pdf_exporter.QPainter",
@@ -3833,7 +3866,7 @@ class PdfRealExportRasterBackgroundTests(unittest.TestCase):
             display_mode="color",
             grayscale_enabled=False,
             caption_settings=_overlay_export_support__DISABLED_CAPTION_SETTINGS,
-            elevation_callouts_enabled=False,
+            elevation_callouts=PdfElevationCallouts(enabled=False),
             inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
         )
         self.assertTrue(result.success, result.error_message)

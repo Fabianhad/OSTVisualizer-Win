@@ -35,6 +35,10 @@ from ..entities.layer import (
     merge_layers_for_bid,
     normalize_layer_name,
 )
+from ..errors import (
+    annotation_layer_lookup_requires_the_current,
+    unsupported_master_data_usage_kind,
+)
 from .condition_quantity_service import compute_page_quantities
 from .page_scale_transform import (
     position_rescale_factor_between_page_scales,
@@ -151,7 +155,7 @@ class ProjectDataService:
                 for employee in self._employees_by_database.get(database_id, ())
                 if employee.pay_class_uid
             }
-        raise ValueError("Unsupported master-data usage kind")
+        raise unsupported_master_data_usage_kind()
 
     def get_used_job_status_uids(self, database_id: str) -> set[str]:
         return set(self._used_job_status_uids_by_database.get(database_id, ()))
@@ -623,7 +627,7 @@ class ProjectDataService:
             or normalize_path(current.file_path) != normalize_path(bid_ref.file_path)
             or str(current.bid_uid) != str(bid_ref.bid_uid)
         ):
-            raise ValueError("Annotation Layer lookup requires the current Bid context")
+            raise annotation_layer_lookup_requires_the_current()
         owned_layers = merge_layers_for_bid(
             [
                 layer

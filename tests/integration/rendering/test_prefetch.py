@@ -5,6 +5,9 @@ from typing import ClassVar
 from PySide6.QtGui import QImage
 
 from ost_visualizer.application.dtos.render_result_dto import RenderResult
+from ost_visualizer.application.interfaces.i_page_rendering_service import (
+    DEFAULT_PAGE_EFFECT_SWITCHES,
+)
 from ost_visualizer.application.render_quality import (
     INTERACTIVE_PDF_RENDER_SCALE,
 )
@@ -55,11 +58,11 @@ class FakeRenderingService:
         rotation,
         callback,
         priority=0,
+        *,
         invert=False,
         bitonal=False,
         tint_rgb=None,
-        apply_invert_effect=True,
-        apply_bitonal_effect=True,
+        effect_switches=DEFAULT_PAGE_EFFECT_SWITCHES,
     ):
         render_options = {
             "file_path": file_path,
@@ -71,8 +74,8 @@ class FakeRenderingService:
             "invert": invert,
             "bitonal": bitonal,
             "tint_rgb": tint_rgb,
-            "apply_invert_effect": apply_invert_effect,
-            "apply_bitonal_effect": apply_bitonal_effect,
+            "apply_invert_effect": effect_switches.apply_invert_effect,
+            "apply_bitonal_effect": effect_switches.apply_bitonal_effect,
         }
         return self._record("page", render_options)
 
@@ -192,11 +195,11 @@ class PrefetchCacheWorkflowTests(unittest.TestCase):
                 rotation,
                 callback,
                 priority=0,
+                *,
                 invert=False,
                 bitonal=False,
                 tint_rgb=None,
-                apply_invert_effect=True,
-                apply_bitonal_effect=True,
+                effect_switches=DEFAULT_PAGE_EFFECT_SWITCHES,
             ):
                 cache.get_page(
                     file_path,
@@ -211,11 +214,10 @@ class PrefetchCacheWorkflowTests(unittest.TestCase):
                     rotation,
                     callback,
                     priority,
-                    invert,
-                    bitonal,
-                    tint_rgb,
-                    apply_invert_effect,
-                    apply_bitonal_effect,
+                    invert=invert,
+                    bitonal=bitonal,
+                    tint_rgb=tint_rgb,
+                    effect_switches=effect_switches,
                 )
 
         rendering = CacheWarmingRenderingService()
@@ -250,28 +252,14 @@ class ViewerSyncPrefetchIntegrationTests(unittest.TestCase):
                 takeoffs,
                 conditions,
                 color_map,
-                bid_ref=None,
-                annotations=None,
-                page_area_selections=None,
-                hidden_layer_uids=None,
-                changed_takeoff_uids=None,
-                changed_annotation_uids=None,
-                changed_annotation_types=None,
-                force_overlay_refresh=False,
+                **overlay_options,
             ):
                 del (
                     page,
                     takeoffs,
                     conditions,
                     color_map,
-                    bid_ref,
-                    annotations,
-                    page_area_selections,
-                    hidden_layer_uids,
-                    changed_takeoff_uids,
-                    changed_annotation_uids,
-                    changed_annotation_types,
-                    force_overlay_refresh,
+                    overlay_options,
                 )
                 calls.append("refresh")
                 return False

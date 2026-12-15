@@ -18,6 +18,26 @@ _JOIN_TYPES = {
 }
 
 
+def _windows_returned_unsupported_computer_join_status(
+    join_status,
+) -> LicenseActivationIdentityError:
+    return LicenseActivationIdentityError(
+        f"Windows returned unsupported computer join status {join_status}",
+    )
+
+
+def _unable_to_query_the_current_windows() -> LicenseActivationIdentityError:
+    return LicenseActivationIdentityError(
+        "Unable to query the current Windows account and computer identity",
+    )
+
+
+def _windows_returned_an_invalid_account() -> LicenseActivationIdentityError:
+    return LicenseActivationIdentityError(
+        "Windows returned an invalid account or computer identity",
+    )
+
+
 class WindowsLicenseActivationIdentityProvider:
     def __init__(self, windows_api=win32api, windows_network_api=win32net) -> None:
         self._windows_api = windows_api
@@ -35,14 +55,10 @@ class WindowsLicenseActivationIdentityProvider:
                 None
             )
         except WindowsApiError as exc:
-            raise LicenseActivationIdentityError(
-                "Unable to query the current Windows account and computer identity"
-            ) from exc
+            raise _unable_to_query_the_current_windows() from exc
         join_type = _JOIN_TYPES.get(join_status)
         if join_type is None:
-            raise LicenseActivationIdentityError(
-                f"Windows returned unsupported computer join status {join_status}"
-            )
+            raise _windows_returned_unsupported_computer_join_status(join_status)
         normalized_join_name = (
             "" if join_type == WindowsJoinType.UNJOINED else join_name
         )
@@ -55,6 +71,4 @@ class WindowsLicenseActivationIdentityProvider:
                 join_name=normalized_join_name,
             )
         except ValueError as exc:
-            raise LicenseActivationIdentityError(
-                "Windows returned an invalid account or computer identity"
-            ) from exc
+            raise _windows_returned_an_invalid_account() from exc

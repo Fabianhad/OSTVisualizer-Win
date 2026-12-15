@@ -6,6 +6,12 @@ from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 
 from ...domain.entities.workspace_state import HeaderLayoutState
+from ..errors import (
+    header_columns_already_updating,
+    invalid_default_sort_column_for_header,
+    invalid_persisted_width_columns_for_header,
+    invalid_semantic_columns_for_header,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -39,9 +45,9 @@ class PersistentHeaderController(QtCore.QObject):
             or len(keys) != view.columnCount()
             or len(set(keys)) != len(keys)
         ):
-            raise ValueError(f"Invalid semantic columns for header {view_id}")
+            raise invalid_semantic_columns_for_header(view_id)
         if default_sort_column is not None and default_sort_column not in keys:
-            raise ValueError(f"Invalid default sort column for header {view_id}")
+            raise invalid_default_sort_column_for_header(view_id)
         self._view = view
         self._header = view.header()
         self._view_id = view_id
@@ -54,7 +60,7 @@ class PersistentHeaderController(QtCore.QObject):
             persisted_width_keys if persisted_width_keys is not None else keys
         )
         if not persisted_keys.issubset(keys):
-            raise ValueError(f"Invalid persisted-width columns for header {view_id}")
+            raise invalid_persisted_width_columns_for_header(view_id)
         self._all_persisted_width_keys = persisted_keys
         self._persisted_width_keys = persisted_keys
         self._default_widths = {
@@ -124,14 +130,14 @@ class PersistentHeaderController(QtCore.QObject):
 
     def begin_columns_update(self, column_keys: Sequence[str]) -> None:
         if self._columns_updating:
-            raise RuntimeError(f"Header columns already updating for {self._view_id}")
+            raise header_columns_already_updating(self._view_id)
         keys = tuple(column_keys)
         if (
             any(not isinstance(key, str) or not key for key in keys)
             or len(set(keys)) != len(keys)
             or not set(keys).issubset(self._default_widths)
         ):
-            raise ValueError(f"Invalid semantic columns for header {self._view_id}")
+            raise invalid_semantic_columns_for_header(self._view_id)
         self._columns_updating = True
         self._restoring = True
         self._view.setSortingEnabled(False)
@@ -142,7 +148,7 @@ class PersistentHeaderController(QtCore.QObject):
         if len(self._column_keys) != self._view.columnCount():
             self._columns_updating = False
             self._restoring = False
-            raise ValueError(f"Invalid semantic columns for header {self._view_id}")
+            raise invalid_semantic_columns_for_header(self._view_id)
         self._columns_updating = False
         self.restore()
 

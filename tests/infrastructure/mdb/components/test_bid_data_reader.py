@@ -51,6 +51,7 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
     IncoherentBidOwnedScopeError,
     MissingBidOwnedUidError,
 )
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.bid_settings_contract import (
     BidSettingsCardinalityError,
 )
@@ -122,6 +123,33 @@ from tests.integration.quantities.uom_support import (
 from tests.paths import REPO_ROOT
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+_INSERT_INSERT_SQL = "INSERT INTO {table} ({columns_sql}) VALUES ({marks})"
+_UPDATE_SQL = "UPDATE BidConditions SET {flag} = 0 WHERE UID = 1"
+_UPDATE_2_SQL = "UPDATE BidConditions SET {flag} = -1 WHERE UID = 2"
+_TEST_EACH_FONT_FLAG_IS_READ_FROM_ITS_OWN_COLUMN_SQL = (
+    "INSERT INTO BidTakeoffs (UID, BidUID, BidConditionUID, BidPageUID, "
+    "Position, {flag}) VALUES (?, 1, 10, 20, ?, 1)"
+)
+_INSERT_SQL = "INSERT INTO BidPages (UID, BidUID, {column}) VALUES (?, 1, -1)"
+_INSERT_INSERT_2_SQL = "INSERT INTO {table} ({columns}) VALUES ({marks})"
+
+
+def _assertion_error_message(label, actual, expected) -> AssertionError:
+    return AssertionError(f"{label}: {actual!r} != {expected!r}")
+
+
+def _database_creation_failed() -> AssertionError:
+    return AssertionError("database creation failed")
+
+
+def _two_bidsettings_rows_were_accepted() -> AssertionError:
+    return AssertionError("two BidSettings rows were accepted")
+
+
+def _accepted_bid_999(family_name) -> AssertionError:
+    return AssertionError(f"{family_name} accepted bid 999")
 
 
 class _SqliteBidReader(BidDataReaderMixin):
@@ -1434,7 +1462,10 @@ def _db(*ddl):
 def _insert(conn, table, columns, rows):
     marks = ", ".join("?" for _c in columns)
     conn.executemany(
-        f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({marks})", rows
+        _INSERT_INSERT_SQL.format(
+            table=table, columns_sql=", ".join(columns), marks=marks
+        ),
+        rows,
     )
 
 
@@ -2913,8 +2944,8 @@ class BidConditionReaderTests(unittest.TestCase):
             [(1, 1, "off"), (2, 1, "on")],
         )
         for flag in flags:
-            conn.execute(f"UPDATE BidConditions SET {flag} = 0 WHERE UID = 1")
-            conn.execute(f"UPDATE BidConditions SET {flag} = -1 WHERE UID = 2")
+            conn.execute(_UPDATE_SQL.format(flag=flag))
+            conn.execute(_UPDATE_2_SQL.format(flag=flag))
         conditions = self._read(conn)
         attributes = (
             "round_quantity",
@@ -3131,8 +3162,7 @@ class BidTakeoffReaderTests(unittest.TestCase):
         )
         for index, flag in enumerate(flags):
             conn.execute(
-                "INSERT INTO BidTakeoffs (UID, BidUID, BidConditionUID, BidPageUID, "
-                f"Position, {flag}) VALUES (?, 1, 10, 20, ?, 1)",
+                _TEST_EACH_FONT_FLAG_IS_READ_FROM_ITS_OWN_COLUMN_SQL.format(flag=flag),
                 (index + 1, b"1;2;3;4\n"),
             )
         takeoffs, _extras = self._read(conn)
@@ -3923,7 +3953,7 @@ class PageFlagIsolationTests(unittest.TestCase):
         conn = _db(f"CREATE TABLE BidPages ({BidPageReaderTests._COLUMNS})")
         for index, (column, _attribute) in enumerate(flags):
             conn.execute(
-                f"INSERT INTO BidPages (UID, BidUID, {column}) VALUES (?, 1, -1)",
+                _INSERT_SQL.format(column=column),
                 (index + 1,),
             )
         reader = _SqliteBidReader(conn)
@@ -4666,6 +4696,15 @@ class DeleteContentScanScopeTests(unittest.TestCase):
         self.assertEqual(Interrupted.policy_calls, 0)
 
 
+class _WarningMessageRecords(logging.Handler):
+    def __init__(self):
+        super().__init__(logging.WARNING)
+        self.messages = []
+
+    def emit(self, record):
+        self.messages.append(record.getMessage())
+
+
 class RealAccessReaderScenarios:
     """Reader scenarios that run in a child process against a real Access file.
     Creating Access databases in the test process exhausts the DAO client tasks,
@@ -4678,14 +4717,14 @@ class RealAccessReaderScenarios:
     @staticmethod
     def _expect(actual, expected, label):
         if actual != expected:
-            raise AssertionError(f"{label}: {actual!r} != {expected!r}")
+            raise _assertion_error_message(label, actual, expected)
 
     @staticmethod
     def _create(folder, name="reader.mdb"):
 
         path = Path(folder) / name
         if not access.DatabaseCreator().create_database(path, "Reader"):
-            raise AssertionError("database creation failed")
+            raise _database_creation_failed()
         return path
 
     @staticmethod
@@ -4726,7 +4765,9 @@ class RealAccessReaderScenarios:
         columns = ", ".join(f"[{name}]" for name in values)
         marks = ", ".join("?" for _name in values)
         return (
-            f"INSERT INTO [{table}] ({columns}) VALUES ({marks})",
+            _INSERT_INSERT_2_SQL.format(
+                table=bracketed(table), columns=columns, marks=marks
+            ),
             *values.values(),
         )
 
@@ -5100,12 +5141,6 @@ class RealAccessReaderScenarios:
     @classmethod
     def exercise_scoping_and_types(cls):
 
-        expect = cls._expect
-
-        class HydratingReader(MdbReader):
-            def _hydrates_bid_navigation_snapshots(self):
-                return True
-
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             path = cls._create(folder)
             source = str(path)
@@ -5114,816 +5149,849 @@ class RealAccessReaderScenarios:
             manager = MdbConnectionManager()
             reader = MdbReader(manager)
             try:
-                # --- text uids bound against Long columns select exactly one bid
-                expect(
-                    reader.get_pages_with_takeoffs(source, "101"),
-                    {"41", "42"},
-                    "pages with takeoffs 101",
-                )
-                expect(
-                    reader.get_pages_with_takeoffs(source, "102"),
-                    {"49"},
-                    "pages with takeoffs 102",
-                )
-                expect(
-                    reader.get_pages_with_takeoffs(source, "103"),
-                    set(),
-                    "pages with takeoffs 103",
-                )
-                expect(
-                    reader.get_pages_with_takeoffs(source, "104"),
-                    {"50"},
-                    "a NULL BidPageUID is not a page",
-                )
-                # A text uid that is not a number is compared with the Long
-                # column without an error and matches nothing.
-                expect(
-                    reader.get_pages_with_takeoffs(source, "abc"),
-                    set(),
-                    "non numeric text uid",
-                )
-                expect(
-                    reader.get_raw_bid_data(source, "abc").bid_row,
-                    {},
-                    "non numeric text uid raw bid row",
-                )
-                expect(
-                    reader.get_pages_with_takeoffs(source, "999"),
-                    set(),
-                    "pages with takeoffs unknown bid",
-                )
-                expect(
-                    reader.get_pages_with_delete_content(source, "101"),
-                    {"41", "42", "43", "44"},
-                    "delete content 101",
-                )
-                expect(
-                    reader.get_pages_with_delete_content(source, "102"),
-                    {"49"},
-                    "delete content 102",
-                )
-                expect(
-                    reader.get_pages_with_delete_content(source, "103"),
-                    set(),
-                    "delete content 103",
-                )
-                expect(
-                    reader.get_pages_with_delete_content(source, "104"),
-                    {"50"},
-                    "delete content 104",
-                )
-
-                # --- layers: BIT visibility, NULL vs 0 Sequence, sidebar OR filter
-                def layer_tuple(layer):
-                    return (
-                        layer.uid,
-                        layer.bid_uid,
-                        layer.name,
-                        layer.show,
-                        layer.sequence,
-                        layer.is_template,
-                        layer.is_locked,
-                    )
-
-                expect(
-                    [layer_tuple(layer) for layer in reader.get_default_layers(source)],
-                    [
-                        ("30", "", "Tpl A", True, 0, True, True),
-                        ("32", "", "Tpl C", True, 0, True, False),
-                        ("31", "", "Tpl B", True, 2, True, True),
-                    ],
-                    "default layers",
-                )
-                sidebar = reader.get_bid_layers_for_sidebar(source, "101")
-                expect(
-                    sorted(layer_tuple(layer) for layer in sidebar),
-                    [
-                        ("11", "101", "Image", False, 3, False, False),
-                        ("12", "101", "Capa \u00d1 oculta", False, 1, False, False),
-                        ("14", "101", "Capa visible", True, 0, False, True),
-                        ("30", "", "Tpl A", True, 0, True, True),
-                        ("31", "", "Tpl B", True, 2, True, True),
-                    ],
-                    "sidebar layers 101",
-                )
-                expect(
-                    sorted(
-                        layer_tuple(layer)
-                        for layer in reader.get_bid_layers_for_sidebar(source, "102")
-                    ),
-                    [
-                        ("13", "102", "Image", True, 0, False, False),
-                        ("30", "", "Tpl A", True, 0, True, True),
-                        ("31", "", "Tpl B", True, 2, True, True),
-                    ],
-                    "sidebar layers 102",
-                )
-                expect(
-                    all(isinstance(layer, BidLayer) for layer in sidebar),
-                    True,
-                    "layer type",
-                )
-                expect(
-                    sorted(
-                        layer_tuple(layer)
-                        for layer in reader.get_bid_layers_for_sidebar(source, "103")
-                    ),
-                    [
-                        ("30", "", "Tpl A", True, 0, True, True),
-                        ("31", "", "Tpl B", True, 2, True, True),
-                    ],
-                    "sidebar layers 103 (templates only)",
-                )
-                # --- the full load of bid 101
-                (
-                    conditions,
-                    takeoffs,
-                    areas,
-                    pages,
-                    selections,
-                    cdn_types,
-                    annotations,
-                    folders,
-                    selected_page,
-                    extras,
-                    cover_sheet,
-                    delete_content,
-                ) = reader.get_bid_data(source, "101")
-                expect(
-                    {
-                        uid: (
-                            c.name,
-                            c.condition_type,
-                            c.width,
-                            c.height,
-                            c.thickness,
-                            c.uom1,
-                            c.cdn_type_uid,
-                            c.cdn_type_name,
-                            c.folder_uid,
-                            c.layer_uid,
-                            c.layer_visible,
-                            c.round_quantity,
-                            c.round_up,
-                            c.display_name,
-                            c.display_size,
-                            c.notes,
-                        )
-                        for uid, c in conditions.items()
-                    },
-                    {
-                        "61": (
-                            "Losa \u00d1",
-                            2,
-                            1.5,
-                            8.25,
-                            0.5,
-                            13,
-                            "5",
-                            "Concrete \u00d1",
-                            "71",
-                            "12",
-                            False,
-                            True,
-                            0.25,
-                            True,
-                            100.0,
-                            "Notas: caf\u00e9 \u00f1",
-                        ),
-                        "62": (
-                            "Wall",
-                            0,
-                            0.0,
-                            0.0,
-                            0.0,
-                            13,
-                            None,
-                            "Unknown",
-                            None,
-                            "14",
-                            True,
-                            False,
-                            0.0,
-                            False,
-                            50.0,
-                            "",
-                        ),
-                    },
-                    "conditions 101",
-                )
-                expect(
-                    sorted(
-                        (
-                            t.uid,
-                            t.condition_uid,
-                            t.page_uid,
-                            t.area_uid,
-                            t.position,
-                            t.rotation,
-                            t.curve,
-                            t.parent_uid,
-                            t.is_negative,
-                            t.is_hole,
-                            t.dimension_font_name,
-                            t.dimension_font_color,
-                            t.dimension_font_size,
-                            t.dimension_font_bold,
-                            t.name_font_name,
-                            t.name_font_size,
-                            t.name_font_bold,
-                        )
-                        for t in takeoffs
-                    ),
-                    [
-                        (
-                            "91",
-                            "61",
-                            "41",
-                            "81",
-                            [0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0],
-                            90.0,
-                            5,
-                            "0",
-                            True,
-                            False,
-                            "Arial \u00d1",
-                            255,
-                            12,
-                            True,
-                            None,
-                            14,
-                            True,
-                        ),
-                        (
-                            "92",
-                            "61",
-                            "41",
-                            "0",
-                            [1.0, 1.0, 2.0, 1.0, 2.0, 2.0, 1.0, 2.0],
-                            0.0,
-                            -1,
-                            "91",
-                            False,
-                            True,
-                            None,
-                            0,
-                            None,
-                            False,
-                            None,
-                            None,
-                            False,
-                        ),
-                        (
-                            "93",
-                            "62",
-                            "42",
-                            "0",
-                            [1.0, 2.0, 3.0, 4.0],
-                            0.0,
-                            -1,
-                            "0",
-                            False,
-                            False,
-                            None,
-                            0,
-                            None,
-                            False,
-                            None,
-                            None,
-                            False,
-                        ),
-                    ],
-                    "takeoffs 101",
-                )
-                expect(
-                    {
-                        uid: (a.bid_uid, a.parent_uid, a.name, a.sequence, a.guid)
-                        for uid, a in areas.items()
-                    },
-                    {
-                        "81": ("101", "", "Zone A", 3, "GUID-A"),
-                        "82": ("101", "", "Zone B", 0, ""),
-                        "83": ("101", "81", "Sub \u00f1", 1, ""),
-                    },
-                    "areas 101",
-                )
-                expect(list(areas), ["82", "83", "81"], "area order (NULL first)")
-                expect(
-                    list(pages),
-                    ["43", "41", "42", "44", "46", "45", "47", "48"],
-                    "page order",
-                )
-                expect(
-                    [pages[uid].name for uid in pages],
-                    [
-                        "\u00d1o\u00f1o Planta Baja",
-                        "Last",
-                        "Mid",
-                        "Zebra",
-                        "a-first",
-                        "b-second",
-                        "same",
-                        "same",
-                    ],
-                    "page names",
-                )
-                expect(
-                    [pages[uid].sequence for uid in pages],
-                    [0, -2, 0, 1, 2, 2, 3, 3],
-                    "page sequences",
-                )
-                expect(
-                    [pages[uid].layer_visible for uid in pages],
-                    [False] * 8,
-                    "image layer of bid 101 is hidden",
-                )
-                page = pages["41"]
-                expect(
-                    (
-                        page.sheet_no,
-                        page.image_path,
-                        page.width_pts,
-                        page.height_pts,
-                        page.scale_factor1,
-                        page.scale_factor2,
-                        page.rotation,
-                        page.flip_x,
-                        page.flip_y,
-                        page.page_index,
-                        page.image_show_mode,
-                        page.zoom_fac,
-                        page.current_x,
-                        page.current_y,
-                        page.invert,
-                        page.bitonal,
-                        page.folder_uid,
-                    ),
-                    (
-                        "A-101",
-                        "C:\\plans\\\u00f1.pdf",
-                        612.0,
-                        810.0,
-                        0.25,
-                        12.0,
-                        90,
-                        True,
-                        False,
-                        2,
-                        2,
-                        1.25,
-                        10.5,
-                        -4.5,
-                        True,
-                        False,
-                        None,
-                    ),
-                    "page 41 values",
-                )
-                expect(
-                    {uid: pages[uid].overlay_resized for uid in sorted(pages)},
-                    {
-                        "41": True,
-                        "42": True,
-                        "43": False,
-                        "44": True,
-                        "45": False,
-                        "46": False,
-                        "47": False,
-                        "48": False,
-                    },
-                    "overlay resized stored as text",
-                )
-                bare = pages["43"]
-                expect(
-                    (
-                        bare.sheet_no,
-                        bare.image_path,
-                        bare.width_pts,
-                        bare.scale_factor1,
-                        bare.rotation,
-                        bare.page_index,
-                        bare.image_show_mode,
-                        bare.flip_x,
-                        bare.invert,
-                    ),
-                    ("", None, 0.0, 1.0, 0, 0, 0, False, False),
-                    "NULL page columns",
-                )
-                expect(pages["44"].folder_uid, "9", "page folder uid")
-                expect(
-                    selections,
-                    {
-                        "41": "82",
-                        "42": "81",
-                        "43": None,
-                        "44": "0",
-                        "45": None,
-                        "46": None,
-                        "47": None,
-                        "48": None,
-                    },
-                    "page area selections",
-                )
-                expect(
-                    {uid: ct.name for uid, ct in cdn_types.items()},
-                    {"5": "Concrete \u00d1", "6": "Wood"},
-                    "cdn types",
-                )
-                expect(annotations, [], "annotations")
-                expect(
-                    {
-                        uid: (f.name, f.bid_uid, f.parent_uid)
-                        for uid, f in folders.items()
-                    },
-                    {
-                        "71": ("Carpeta \u00d1", "101", ""),
-                        "72": ("Child", "101", "71"),
-                        "74": ("Zero", "101", ""),
-                    },
-                    "folders 101",
-                )
-                expect(selected_page, "42", "selected page")
-                typed = {
-                    "UID",
-                    "BidUID",
-                    "BidConditionUID",
-                    "BidPageUID",
-                    "BidAreaUID",
-                    "Position",
-                    "Rotation",
-                    "Curve",
-                    "ParentUID",
-                    "IsNegativeQuantity",
-                }
-                expect(
-                    sorted(extras["91"]),
-                    sorted(set(cls._columns(path, "BidTakeoffs")) - typed),
-                    "takeoff extras columns",
-                )
-                expect(
-                    {
-                        key: extras["91"][key]
-                        for key in (
-                            "Count",
-                            "FlipX",
-                            "FontBold",
-                            "FontColor",
-                            "FontName",
-                            "FontSize",
-                            "GUID",
-                            "NameFontBold",
-                            "NameFontName",
-                            "NameFontSize",
-                            "No",
-                            "Quantity",
-                            "TakeoffModified",
-                        )
-                    },
-                    {
-                        "Count": 0.1,
-                        "FlipX": False,
-                        "FontBold": True,
-                        "FontColor": 255,
-                        "FontName": "Arial \u00d1",
-                        "FontSize": -12,
-                        "GUID": None,
-                        "NameFontBold": True,
-                        "NameFontName": None,
-                        "NameFontSize": 14,
-                        "No": 7,
-                        "Quantity": 12.375,
-                        "TakeoffModified": False,
-                    },
-                    "takeoff extras values",
-                )
-                expect(sorted(extras), ["91", "92", "93"], "extras keys")
-                expect((cover_sheet, delete_content), (None, None), "navigation")
-                # --- the same load hydrates the navigation snapshots on request
-                hydrating = HydratingReader(manager)
-                hydrated = hydrating.get_bid_data(source, "101")
-                expect(hydrated[11], frozenset({"41", "42", "43", "44"}), "hydrated")
-                cover = hydrated[10]
-                expect(
-                    (
-                        cover.bid_uid,
-                        cover.job_name,
-                        cover.bid_date,
-                        cover.measure_base,
-                        cover.takeoff_increments,
-                        cover.scale_factor1,
-                        cover.scale_factor2,
-                        cover.notes,
-                    ),
-                    (
-                        "101",
-                        "\u00d1and\u00fa \u2013 caf\u00e9",
-                        "2024 1 2 0 0 0",
-                        1,
-                        0.5,
-                        0.25,
-                        12.0,
-                        "caf\u00e9 \u00d1",
-                    ),
-                    "cover sheet",
-                )
-                # --- the neighbour, an empty bid and an unknown bid
-                neighbour = reader.get_bid_data(source, "102")
-                expect(
-                    {uid: c.uom1 for uid, c in neighbour[0].items()},
-                    {"63": 2},
-                    "neighbour is imperial: its UOM stays",
-                )
-                expect([t.uid for t in neighbour[1]], ["94"], "neighbour takeoffs.")
-                expect(list(neighbour[2]), ["84"], "neighbour areas")
-                expect(list(neighbour[3]), ["49"], "neighbour pages")
-                expect(neighbour[3]["49"].layer_visible, True, "neighbour image")
-                expect(neighbour[4], {"49": "84"}, "neighbour selection")
-                expect(list(neighbour[7]), ["73"], "neighbour folders")
-                expect(neighbour[8], "49", "neighbour selected page")
-                for empty_uid in ("103", "999"):
-                    empty = reader.get_bid_data(source, empty_uid)
-                    expect(
-                        empty,
-                        ({}, [], {}, {}, {}, empty[5], [], {}, None, {}, None, None),
-                        f"empty bid {empty_uid}",
-                    )
-                # --- bid families
-                family_conditions, family_folders = reader.get_condition_family(
-                    source, "101"
-                )
-                expect(sorted(family_conditions), ["61", "62"], "family conditions.")
-                expect(sorted(family_folders), ["71", "72", "74"], "family folders")
-                expect(family_conditions["61"].uom1, 13, "family conditions are metric")
-                expect(
-                    sorted(reader.get_condition_family(source, "102")[0]),
-                    ["63"],
-                    "family conditions 102",
-                )
-                expect(
-                    [a.uid for a in reader.get_area_family(source, "101")],
-                    ["82", "83", "81"],
-                    "area family 101",
-                )
-                expect(
-                    [a.uid for a in reader.get_area_family(source, "102")],
-                    ["84"],
-                    "area family 102",
-                )
-                expect(reader.get_area_family(source, "103"), [], "area family 103")
-                for family in (reader.get_condition_family, reader.get_area_family):
-                    try:
-                        family(source, "999")
-                    except MissingBidOwnedUidError as exc:
-                        expect(
-                            "Bids has no row for UID 999" in str(exc),
-                            True,
-                            f"missing bid message {exc}",
-                        )
-                    else:
-                        raise AssertionError(f"{family.__name__} accepted bid 999")
-                # --- raw bid data: bid scoping, serialised Access types, ordering
-                raw = reader.get_raw_bid_data(source, "101")
-                expect(
-                    sorted(raw.bid_row),
-                    sorted(cls._columns(path, "Bids")),
-                    "bid row columns",
-                )
-                expect(
-                    {
-                        key: raw.bid_row[key]
-                        for key in (
-                            "UID",
-                            "JobName",
-                            "MeasureBase",
-                            "CreateDateTime",
-                            "BidDate",
-                            "Notes",
-                            "IsAccepted",
-                            "RecalcNeeded",
-                            "TakeoffIncrements",
-                            "HoursPerDay",
-                            "ScaleFactor1",
-                            "ScaleFactor2",
-                            "PageWidth",
-                            "JobStatusUID",
-                        )
-                    },
-                    {
-                        "UID": "101",
-                        "JobName": "\u00d1and\u00fa \u2013 caf\u00e9",
-                        "MeasureBase": "1",
-                        "CreateDateTime": "2024 3 5 14 7 9",
-                        "BidDate": "2024 1 2 0 0 0",
-                        "Notes": "caf\u00e9 \u00d1",
-                        "IsAccepted": "1",
-                        "RecalcNeeded": "0",
-                        "TakeoffIncrements": "0.5",
-                        "HoursPerDay": "8",
-                        "ScaleFactor1": "0.25",
-                        "ScaleFactor2": "12",
-                        "PageWidth": "NULL",
-                        "JobStatusUID": "NULL",
-                    },
-                    "bid row values",
-                )
-                expect(
-                    reader.get_raw_bid_data(source, "102").bid_row["JobName"],
-                    "Neighbour",
-                    "neighbour bid row",
-                )
-                expect(
-                    reader.get_raw_bid_data(source, "999").bid_row,
-                    {},
-                    "unknown bid row",
-                )
-                expect(
-                    sorted(raw.bid_tables),
-                    sorted([*RAW_BID_TABLES, "BidTakeoffTotals"]),
-                    "raw bid tables",
-                )
-                counts = {
-                    table: len(rows) for table, rows in raw.bid_tables.items() if rows
-                }
-                expect(
-                    counts,
-                    {
-                        "BidAreas": 3,
-                        "BidConditionFolders": 3,
-                        "BidConditions": 2,
-                        "BidHotLinks": 1,
-                        "BidLayers": 3,
-                        "BidPageFolders": 1,
-                        "BidPages": 8,
-                        "BidSettings": 1,
-                        "BidTakeoffTotals": 1,
-                    },
-                    "raw bid table row counts",
-                )
-                expect(
-                    raw.bid_tables["BidTakeoffTotals"][0]["Quantity1"],
-                    "12.5",
-                    "totals row of bid 101",
-                )
-                expect(
-                    sorted(row["UID"] for row in raw.bid_tables["BidPages"]),
-                    ["41", "42", "43", "44", "45", "46", "47", "48"],
-                    "raw pages",
-                )
-                expect(
-                    sorted(raw.page_tables),
-                    sorted(PAGE_SECTIONS),
-                    "raw page tables",
-                )
-                expect(
-                    {
-                        table: sorted(row["UID"] for row in rows)
-                        for table, rows in raw.page_tables.items()
-                        if rows
-                    },
-                    {
-                        "BidTakeoffs": ["91", "92", "93"],
-                        "BidTexts": ["201", "203"],
-                        "BidPageSettings": [
-                            "105",
-                            "106",
-                            "107",
-                            "108",
-                            "109",
-                            "111",
-                        ],
-                    },
-                    "raw page tables by BidUID or by page subquery",
-                )
-                takeoff_91 = next(
-                    row for row in raw.page_tables["BidTakeoffs"] if row["UID"] == "91"
-                )
-                expect(
-                    {
-                        key: takeoff_91[key]
-                        for key in (
-                            "BidConditionUID",
-                            "BidPageUID",
-                            "ParentUID",
-                            "Quantity",
-                            "Count",
-                            "Rotation",
-                            "Position",
-                            "IsNegativeQuantity",
-                            "FontName",
-                            "FontSize",
-                            "GUID",
-                            "Curve",
-                        )
-                    },
-                    {
-                        "BidConditionUID": "61",
-                        "BidPageUID": "41",
-                        "ParentUID": "NULL",
-                        "Quantity": "12.375",
-                        "Count": "0.1",
-                        "Rotation": "90",
-                        "Position": "0;0;10;0;10;10;0;10\n",
-                        "IsNegativeQuantity": "1",
-                        "FontName": "Arial \u00d1",
-                        "FontSize": "-12",
-                        "GUID": "NULL",
-                        "Curve": "5",
-                    },
-                    "raw takeoff serialisation",
-                )
-                expect(
-                    sorted(row["Name"] for row in raw.bid_tables["BidConditions"]),
-                    ["Losa \u00d1", "Wall"],
-                    "raw condition names",
-                )
-                expect(
-                    next(
-                        row["Notes"]
-                        for row in raw.bid_tables["BidConditions"]
-                        if row["UID"] == "61"
-                    ),
-                    "Notas: caf\u00e9 \u00f1",
-                    "raw LONGBINARY notes",
-                )
-                expect(
-                    [row["UID"] for row in raw.global_tables["JobStatuses"]],
-                    ["2", "3"],
-                    "global JobStatuses ordered by UID",
-                )
-                expect(
-                    raw.global_tables["JobStatuses"][0],
-                    {"UID": "2", "Locked": "1", "Name": "Lost", "Sequence": "1"},
-                    "global JobStatuses values",
-                )
-                expect(
-                    [
-                        (row["UID"], row["Name"], row["ExpandState"])
-                        for row in raw.global_tables["CdnTypes"]
-                    ],
-                    [("5", "Concrete \u00d1", "NULL"), ("6", "Wood", "NULL")],
-                    "global CdnTypes ordered by UID",
-                )
-                expect(
-                    sorted(raw.global_tables),
-                    sorted(RAW_GLOBAL_TABLES),
-                    "raw global tables",
-                )
-                expect(
-                    [
-                        (table, rows)
-                        for table, rows in raw.global_tables.items()
-                        if table in ("Employees", "PayClasses", "AccessLevels")
-                    ],
-                    [("Employees", []), ("PayClasses", []), ("AccessLevels", [])],
-                    "empty global tables",
-                )
-                raw_empty = reader.get_raw_bid_data(source, "103")
-                expect(
-                    {t: r for t, r in raw_empty.bid_tables.items() if r},
-                    {},
-                    "empty bid raw tables",
-                )
-                expect(
-                    {t: r for t, r in raw_empty.page_tables.items() if r},
-                    {},
-                    "empty bid page tables",
-                )
-                # --- statistics
-                expect(
-                    reader.get_database_statistics(source),
-                    {
-                        "projects": system_projects[0][0],
-                        "bids": 4,
-                        "takeoffs": 6,
-                        "conditions": 4,
-                        "pages": 10,
-                    },
-                    "statistics",
-                )
-                # --- a second settings row makes the double fetch raise, only for
-                # the bid that has it
-                cls._execute(
-                    path,
-                    [
-                        cls._insert(
-                            "BidSettings", UID=403, BidUID=102, BidPageSelectedUID=49
-                        )
-                    ],
-                )
-                manager.close_database(source)
-                try:
-                    reader.get_bid_data(source, "102")
-                except BidSettingsCardinalityError as exc:
-                    expect("Bids.UID=102" in str(exc), True, f"cardinality {exc}")
-                else:
-                    raise AssertionError("two BidSettings rows were accepted")
-                expect(
-                    reader.get_bid_data(source, "101")[8],
-                    "42",
-                    "bid 101 keeps its saved page",
+                cls._check_text_uid_scoping(reader, source)
+                cls._check_layer_values(reader, source)
+                cls._check_full_bid_load(reader, source, path, manager)
+                cls._check_neighbour_and_empty_bids(reader, source)
+                cls._check_bid_families(reader, source)
+                cls._check_raw_bid_data(reader, source, path)
+                cls._check_statistics_and_settings_cardinality(
+                    reader, source, path, manager, system_projects
                 )
             finally:
                 manager.close()
+
+    @classmethod
+    def _check_text_uid_scoping(cls, reader, source):
+        expect = cls._expect
+        # --- text uids bound against Long columns select exactly one bid
+        expect(
+            reader.get_pages_with_takeoffs(source, "101"),
+            {"41", "42"},
+            "pages with takeoffs 101",
+        )
+        expect(
+            reader.get_pages_with_takeoffs(source, "102"),
+            {"49"},
+            "pages with takeoffs 102",
+        )
+        expect(
+            reader.get_pages_with_takeoffs(source, "103"),
+            set(),
+            "pages with takeoffs 103",
+        )
+        expect(
+            reader.get_pages_with_takeoffs(source, "104"),
+            {"50"},
+            "a NULL BidPageUID is not a page",
+        )
+        # A text uid that is not a number is compared with the Long
+        # column without an error and matches nothing.
+        expect(
+            reader.get_pages_with_takeoffs(source, "abc"),
+            set(),
+            "non numeric text uid",
+        )
+        expect(
+            reader.get_raw_bid_data(source, "abc").bid_row,
+            {},
+            "non numeric text uid raw bid row",
+        )
+        expect(
+            reader.get_pages_with_takeoffs(source, "999"),
+            set(),
+            "pages with takeoffs unknown bid",
+        )
+        expect(
+            reader.get_pages_with_delete_content(source, "101"),
+            {"41", "42", "43", "44"},
+            "delete content 101",
+        )
+        expect(
+            reader.get_pages_with_delete_content(source, "102"),
+            {"49"},
+            "delete content 102",
+        )
+        expect(
+            reader.get_pages_with_delete_content(source, "103"),
+            set(),
+            "delete content 103",
+        )
+        expect(
+            reader.get_pages_with_delete_content(source, "104"),
+            {"50"},
+            "delete content 104",
+        )
+
+    @classmethod
+    def _check_layer_values(cls, reader, source):
+        expect = cls._expect
+
+        # --- layers: BIT visibility, NULL vs 0 Sequence, sidebar OR filter
+        def layer_tuple(layer):
+            return (
+                layer.uid,
+                layer.bid_uid,
+                layer.name,
+                layer.show,
+                layer.sequence,
+                layer.is_template,
+                layer.is_locked,
+            )
+
+        expect(
+            [layer_tuple(layer) for layer in reader.get_default_layers(source)],
+            [
+                ("30", "", "Tpl A", True, 0, True, True),
+                ("32", "", "Tpl C", True, 0, True, False),
+                ("31", "", "Tpl B", True, 2, True, True),
+            ],
+            "default layers",
+        )
+        sidebar = reader.get_bid_layers_for_sidebar(source, "101")
+        expect(
+            sorted(layer_tuple(layer) for layer in sidebar),
+            [
+                ("11", "101", "Image", False, 3, False, False),
+                ("12", "101", "Capa \u00d1 oculta", False, 1, False, False),
+                ("14", "101", "Capa visible", True, 0, False, True),
+                ("30", "", "Tpl A", True, 0, True, True),
+                ("31", "", "Tpl B", True, 2, True, True),
+            ],
+            "sidebar layers 101",
+        )
+        expect(
+            sorted(
+                layer_tuple(layer)
+                for layer in reader.get_bid_layers_for_sidebar(source, "102")
+            ),
+            [
+                ("13", "102", "Image", True, 0, False, False),
+                ("30", "", "Tpl A", True, 0, True, True),
+                ("31", "", "Tpl B", True, 2, True, True),
+            ],
+            "sidebar layers 102",
+        )
+        expect(
+            all(isinstance(layer, BidLayer) for layer in sidebar),
+            True,
+            "layer type",
+        )
+        expect(
+            sorted(
+                layer_tuple(layer)
+                for layer in reader.get_bid_layers_for_sidebar(source, "103")
+            ),
+            [
+                ("30", "", "Tpl A", True, 0, True, True),
+                ("31", "", "Tpl B", True, 2, True, True),
+            ],
+            "sidebar layers 103 (templates only)",
+        )
+
+    @classmethod
+    def _check_full_bid_load(cls, reader, source, path, manager):
+        expect = cls._expect
+
+        class HydratingReader(MdbReader):
+            def _hydrates_bid_navigation_snapshots(self):
+                return True
+
+        # --- the full load of bid 101
+        (
+            conditions,
+            takeoffs,
+            areas,
+            pages,
+            selections,
+            cdn_types,
+            annotations,
+            folders,
+            selected_page,
+            extras,
+            cover_sheet,
+            delete_content,
+        ) = reader.get_bid_data(source, "101")
+        expect(
+            {
+                uid: (
+                    c.name,
+                    c.condition_type,
+                    c.width,
+                    c.height,
+                    c.thickness,
+                    c.uom1,
+                    c.cdn_type_uid,
+                    c.cdn_type_name,
+                    c.folder_uid,
+                    c.layer_uid,
+                    c.layer_visible,
+                    c.round_quantity,
+                    c.round_up,
+                    c.display_name,
+                    c.display_size,
+                    c.notes,
+                )
+                for uid, c in conditions.items()
+            },
+            {
+                "61": (
+                    "Losa \u00d1",
+                    2,
+                    1.5,
+                    8.25,
+                    0.5,
+                    13,
+                    "5",
+                    "Concrete \u00d1",
+                    "71",
+                    "12",
+                    False,
+                    True,
+                    0.25,
+                    True,
+                    100.0,
+                    "Notas: caf\u00e9 \u00f1",
+                ),
+                "62": (
+                    "Wall",
+                    0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    13,
+                    None,
+                    "Unknown",
+                    None,
+                    "14",
+                    True,
+                    False,
+                    0.0,
+                    False,
+                    50.0,
+                    "",
+                ),
+            },
+            "conditions 101",
+        )
+        expect(
+            sorted(
+                (
+                    t.uid,
+                    t.condition_uid,
+                    t.page_uid,
+                    t.area_uid,
+                    t.position,
+                    t.rotation,
+                    t.curve,
+                    t.parent_uid,
+                    t.is_negative,
+                    t.is_hole,
+                    t.dimension_font_name,
+                    t.dimension_font_color,
+                    t.dimension_font_size,
+                    t.dimension_font_bold,
+                    t.name_font_name,
+                    t.name_font_size,
+                    t.name_font_bold,
+                )
+                for t in takeoffs
+            ),
+            [
+                (
+                    "91",
+                    "61",
+                    "41",
+                    "81",
+                    [0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0],
+                    90.0,
+                    5,
+                    "0",
+                    True,
+                    False,
+                    "Arial \u00d1",
+                    255,
+                    12,
+                    True,
+                    None,
+                    14,
+                    True,
+                ),
+                (
+                    "92",
+                    "61",
+                    "41",
+                    "0",
+                    [1.0, 1.0, 2.0, 1.0, 2.0, 2.0, 1.0, 2.0],
+                    0.0,
+                    -1,
+                    "91",
+                    False,
+                    True,
+                    None,
+                    0,
+                    None,
+                    False,
+                    None,
+                    None,
+                    False,
+                ),
+                (
+                    "93",
+                    "62",
+                    "42",
+                    "0",
+                    [1.0, 2.0, 3.0, 4.0],
+                    0.0,
+                    -1,
+                    "0",
+                    False,
+                    False,
+                    None,
+                    0,
+                    None,
+                    False,
+                    None,
+                    None,
+                    False,
+                ),
+            ],
+            "takeoffs 101",
+        )
+        expect(
+            {
+                uid: (a.bid_uid, a.parent_uid, a.name, a.sequence, a.guid)
+                for uid, a in areas.items()
+            },
+            {
+                "81": ("101", "", "Zone A", 3, "GUID-A"),
+                "82": ("101", "", "Zone B", 0, ""),
+                "83": ("101", "81", "Sub \u00f1", 1, ""),
+            },
+            "areas 101",
+        )
+        expect(list(areas), ["82", "83", "81"], "area order (NULL first)")
+        expect(
+            list(pages),
+            ["43", "41", "42", "44", "46", "45", "47", "48"],
+            "page order",
+        )
+        expect(
+            [pages[uid].name for uid in pages],
+            [
+                "\u00d1o\u00f1o Planta Baja",
+                "Last",
+                "Mid",
+                "Zebra",
+                "a-first",
+                "b-second",
+                "same",
+                "same",
+            ],
+            "page names",
+        )
+        expect(
+            [pages[uid].sequence for uid in pages],
+            [0, -2, 0, 1, 2, 2, 3, 3],
+            "page sequences",
+        )
+        expect(
+            [pages[uid].layer_visible for uid in pages],
+            [False] * 8,
+            "image layer of bid 101 is hidden",
+        )
+        page = pages["41"]
+        expect(
+            (
+                page.sheet_no,
+                page.image_path,
+                page.width_pts,
+                page.height_pts,
+                page.scale_factor1,
+                page.scale_factor2,
+                page.rotation,
+                page.flip_x,
+                page.flip_y,
+                page.page_index,
+                page.image_show_mode,
+                page.zoom_fac,
+                page.current_x,
+                page.current_y,
+                page.invert,
+                page.bitonal,
+                page.folder_uid,
+            ),
+            (
+                "A-101",
+                "C:\\plans\\\u00f1.pdf",
+                612.0,
+                810.0,
+                0.25,
+                12.0,
+                90,
+                True,
+                False,
+                2,
+                2,
+                1.25,
+                10.5,
+                -4.5,
+                True,
+                False,
+                None,
+            ),
+            "page 41 values",
+        )
+        expect(
+            {uid: pages[uid].overlay_resized for uid in sorted(pages)},
+            {
+                "41": True,
+                "42": True,
+                "43": False,
+                "44": True,
+                "45": False,
+                "46": False,
+                "47": False,
+                "48": False,
+            },
+            "overlay resized stored as text",
+        )
+        bare = pages["43"]
+        expect(
+            (
+                bare.sheet_no,
+                bare.image_path,
+                bare.width_pts,
+                bare.scale_factor1,
+                bare.rotation,
+                bare.page_index,
+                bare.image_show_mode,
+                bare.flip_x,
+                bare.invert,
+            ),
+            ("", None, 0.0, 1.0, 0, 0, 0, False, False),
+            "NULL page columns",
+        )
+        expect(pages["44"].folder_uid, "9", "page folder uid")
+        expect(
+            selections,
+            {
+                "41": "82",
+                "42": "81",
+                "43": None,
+                "44": "0",
+                "45": None,
+                "46": None,
+                "47": None,
+                "48": None,
+            },
+            "page area selections",
+        )
+        expect(
+            {uid: ct.name for uid, ct in cdn_types.items()},
+            {"5": "Concrete \u00d1", "6": "Wood"},
+            "cdn types",
+        )
+        expect(annotations, [], "annotations")
+        expect(
+            {uid: (f.name, f.bid_uid, f.parent_uid) for uid, f in folders.items()},
+            {
+                "71": ("Carpeta \u00d1", "101", ""),
+                "72": ("Child", "101", "71"),
+                "74": ("Zero", "101", ""),
+            },
+            "folders 101",
+        )
+        expect(selected_page, "42", "selected page")
+        typed = {
+            "UID",
+            "BidUID",
+            "BidConditionUID",
+            "BidPageUID",
+            "BidAreaUID",
+            "Position",
+            "Rotation",
+            "Curve",
+            "ParentUID",
+            "IsNegativeQuantity",
+        }
+        expect(
+            sorted(extras["91"]),
+            sorted(set(cls._columns(path, "BidTakeoffs")) - typed),
+            "takeoff extras columns",
+        )
+        expect(
+            {
+                key: extras["91"][key]
+                for key in (
+                    "Count",
+                    "FlipX",
+                    "FontBold",
+                    "FontColor",
+                    "FontName",
+                    "FontSize",
+                    "GUID",
+                    "NameFontBold",
+                    "NameFontName",
+                    "NameFontSize",
+                    "No",
+                    "Quantity",
+                    "TakeoffModified",
+                )
+            },
+            {
+                "Count": 0.1,
+                "FlipX": False,
+                "FontBold": True,
+                "FontColor": 255,
+                "FontName": "Arial \u00d1",
+                "FontSize": -12,
+                "GUID": None,
+                "NameFontBold": True,
+                "NameFontName": None,
+                "NameFontSize": 14,
+                "No": 7,
+                "Quantity": 12.375,
+                "TakeoffModified": False,
+            },
+            "takeoff extras values",
+        )
+        expect(sorted(extras), ["91", "92", "93"], "extras keys")
+        expect((cover_sheet, delete_content), (None, None), "navigation")
+        # --- the same load hydrates the navigation snapshots on request
+        hydrating = HydratingReader(manager)
+        hydrated = hydrating.get_bid_data(source, "101")
+        expect(hydrated[11], frozenset({"41", "42", "43", "44"}), "hydrated")
+        cover = hydrated[10]
+        expect(
+            (
+                cover.bid_uid,
+                cover.job_name,
+                cover.bid_date,
+                cover.measure_base,
+                cover.takeoff_increments,
+                cover.scale_factor1,
+                cover.scale_factor2,
+                cover.notes,
+            ),
+            (
+                "101",
+                "\u00d1and\u00fa \u2013 caf\u00e9",
+                "2024 1 2 0 0 0",
+                1,
+                0.5,
+                0.25,
+                12.0,
+                "caf\u00e9 \u00d1",
+            ),
+            "cover sheet",
+        )
+
+    @classmethod
+    def _check_neighbour_and_empty_bids(cls, reader, source):
+        expect = cls._expect
+        # --- the neighbour, an empty bid and an unknown bid
+        neighbour = reader.get_bid_data(source, "102")
+        expect(
+            {uid: c.uom1 for uid, c in neighbour[0].items()},
+            {"63": 2},
+            "neighbour is imperial: its UOM stays",
+        )
+        expect([t.uid for t in neighbour[1]], ["94"], "neighbour takeoffs.")
+        expect(list(neighbour[2]), ["84"], "neighbour areas")
+        expect(list(neighbour[3]), ["49"], "neighbour pages")
+        expect(neighbour[3]["49"].layer_visible, True, "neighbour image")
+        expect(neighbour[4], {"49": "84"}, "neighbour selection")
+        expect(list(neighbour[7]), ["73"], "neighbour folders")
+        expect(neighbour[8], "49", "neighbour selected page")
+        for empty_uid in ("103", "999"):
+            empty = reader.get_bid_data(source, empty_uid)
+            expect(
+                empty,
+                ({}, [], {}, {}, {}, empty[5], [], {}, None, {}, None, None),
+                f"empty bid {empty_uid}",
+            )
+
+    @classmethod
+    def _check_bid_families(cls, reader, source):
+        expect = cls._expect
+        # --- bid families
+        family_conditions, family_folders = reader.get_condition_family(source, "101")
+        expect(sorted(family_conditions), ["61", "62"], "family conditions.")
+        expect(sorted(family_folders), ["71", "72", "74"], "family folders")
+        expect(family_conditions["61"].uom1, 13, "family conditions are metric")
+        expect(
+            sorted(reader.get_condition_family(source, "102")[0]),
+            ["63"],
+            "family conditions 102",
+        )
+        expect(
+            [a.uid for a in reader.get_area_family(source, "101")],
+            ["82", "83", "81"],
+            "area family 101",
+        )
+        expect(
+            [a.uid for a in reader.get_area_family(source, "102")],
+            ["84"],
+            "area family 102",
+        )
+        expect(reader.get_area_family(source, "103"), [], "area family 103")
+        for family in (reader.get_condition_family, reader.get_area_family):
+            try:
+                family(source, "999")
+            except MissingBidOwnedUidError as exc:
+                expect(
+                    "Bids has no row for UID 999" in str(exc),
+                    True,
+                    f"missing bid message {exc}",
+                )
+            else:
+                raise _accepted_bid_999(family.__name__)
+
+    @classmethod
+    def _check_raw_bid_data(cls, reader, source, path):
+        expect = cls._expect
+        # --- raw bid data: bid scoping, serialised Access types, ordering
+        raw = reader.get_raw_bid_data(source, "101")
+        expect(
+            sorted(raw.bid_row),
+            sorted(cls._columns(path, "Bids")),
+            "bid row columns",
+        )
+        expect(
+            {
+                key: raw.bid_row[key]
+                for key in (
+                    "UID",
+                    "JobName",
+                    "MeasureBase",
+                    "CreateDateTime",
+                    "BidDate",
+                    "Notes",
+                    "IsAccepted",
+                    "RecalcNeeded",
+                    "TakeoffIncrements",
+                    "HoursPerDay",
+                    "ScaleFactor1",
+                    "ScaleFactor2",
+                    "PageWidth",
+                    "JobStatusUID",
+                )
+            },
+            {
+                "UID": "101",
+                "JobName": "\u00d1and\u00fa \u2013 caf\u00e9",
+                "MeasureBase": "1",
+                "CreateDateTime": "2024 3 5 14 7 9",
+                "BidDate": "2024 1 2 0 0 0",
+                "Notes": "caf\u00e9 \u00d1",
+                "IsAccepted": "1",
+                "RecalcNeeded": "0",
+                "TakeoffIncrements": "0.5",
+                "HoursPerDay": "8",
+                "ScaleFactor1": "0.25",
+                "ScaleFactor2": "12",
+                "PageWidth": "NULL",
+                "JobStatusUID": "NULL",
+            },
+            "bid row values",
+        )
+        expect(
+            reader.get_raw_bid_data(source, "102").bid_row["JobName"],
+            "Neighbour",
+            "neighbour bid row",
+        )
+        expect(
+            reader.get_raw_bid_data(source, "999").bid_row,
+            {},
+            "unknown bid row",
+        )
+        expect(
+            sorted(raw.bid_tables),
+            sorted([*RAW_BID_TABLES, "BidTakeoffTotals"]),
+            "raw bid tables",
+        )
+        counts = {table: len(rows) for table, rows in raw.bid_tables.items() if rows}
+        expect(
+            counts,
+            {
+                "BidAreas": 3,
+                "BidConditionFolders": 3,
+                "BidConditions": 2,
+                "BidHotLinks": 1,
+                "BidLayers": 3,
+                "BidPageFolders": 1,
+                "BidPages": 8,
+                "BidSettings": 1,
+                "BidTakeoffTotals": 1,
+            },
+            "raw bid table row counts",
+        )
+        expect(
+            raw.bid_tables["BidTakeoffTotals"][0]["Quantity1"],
+            "12.5",
+            "totals row of bid 101",
+        )
+        expect(
+            sorted(row["UID"] for row in raw.bid_tables["BidPages"]),
+            ["41", "42", "43", "44", "45", "46", "47", "48"],
+            "raw pages",
+        )
+        expect(
+            sorted(raw.page_tables),
+            sorted(PAGE_SECTIONS),
+            "raw page tables",
+        )
+        expect(
+            {
+                table: sorted(row["UID"] for row in rows)
+                for table, rows in raw.page_tables.items()
+                if rows
+            },
+            {
+                "BidTakeoffs": ["91", "92", "93"],
+                "BidTexts": ["201", "203"],
+                "BidPageSettings": [
+                    "105",
+                    "106",
+                    "107",
+                    "108",
+                    "109",
+                    "111",
+                ],
+            },
+            "raw page tables by BidUID or by page subquery",
+        )
+        takeoff_91 = next(
+            row for row in raw.page_tables["BidTakeoffs"] if row["UID"] == "91"
+        )
+        expect(
+            {
+                key: takeoff_91[key]
+                for key in (
+                    "BidConditionUID",
+                    "BidPageUID",
+                    "ParentUID",
+                    "Quantity",
+                    "Count",
+                    "Rotation",
+                    "Position",
+                    "IsNegativeQuantity",
+                    "FontName",
+                    "FontSize",
+                    "GUID",
+                    "Curve",
+                )
+            },
+            {
+                "BidConditionUID": "61",
+                "BidPageUID": "41",
+                "ParentUID": "NULL",
+                "Quantity": "12.375",
+                "Count": "0.1",
+                "Rotation": "90",
+                "Position": "0;0;10;0;10;10;0;10\n",
+                "IsNegativeQuantity": "1",
+                "FontName": "Arial \u00d1",
+                "FontSize": "-12",
+                "GUID": "NULL",
+                "Curve": "5",
+            },
+            "raw takeoff serialisation",
+        )
+        expect(
+            sorted(row["Name"] for row in raw.bid_tables["BidConditions"]),
+            ["Losa \u00d1", "Wall"],
+            "raw condition names",
+        )
+        expect(
+            next(
+                row["Notes"]
+                for row in raw.bid_tables["BidConditions"]
+                if row["UID"] == "61"
+            ),
+            "Notas: caf\u00e9 \u00f1",
+            "raw LONGBINARY notes",
+        )
+        expect(
+            [row["UID"] for row in raw.global_tables["JobStatuses"]],
+            ["2", "3"],
+            "global JobStatuses ordered by UID",
+        )
+        expect(
+            raw.global_tables["JobStatuses"][0],
+            {"UID": "2", "Locked": "1", "Name": "Lost", "Sequence": "1"},
+            "global JobStatuses values",
+        )
+        expect(
+            [
+                (row["UID"], row["Name"], row["ExpandState"])
+                for row in raw.global_tables["CdnTypes"]
+            ],
+            [("5", "Concrete \u00d1", "NULL"), ("6", "Wood", "NULL")],
+            "global CdnTypes ordered by UID",
+        )
+        expect(
+            sorted(raw.global_tables),
+            sorted(RAW_GLOBAL_TABLES),
+            "raw global tables",
+        )
+        expect(
+            [
+                (table, rows)
+                for table, rows in raw.global_tables.items()
+                if table in ("Employees", "PayClasses", "AccessLevels")
+            ],
+            [("Employees", []), ("PayClasses", []), ("AccessLevels", [])],
+            "empty global tables",
+        )
+        raw_empty = reader.get_raw_bid_data(source, "103")
+        expect(
+            {t: r for t, r in raw_empty.bid_tables.items() if r},
+            {},
+            "empty bid raw tables",
+        )
+        expect(
+            {t: r for t, r in raw_empty.page_tables.items() if r},
+            {},
+            "empty bid page tables",
+        )
+
+    @classmethod
+    def _check_statistics_and_settings_cardinality(
+        cls, reader, source, path, manager, system_projects
+    ):
+        expect = cls._expect
+        # --- statistics
+        expect(
+            reader.get_database_statistics(source),
+            {
+                "projects": system_projects[0][0],
+                "bids": 4,
+                "takeoffs": 6,
+                "conditions": 4,
+                "pages": 10,
+            },
+            "statistics",
+        )
+        # --- a second settings row makes the double fetch raise, only for
+        # the bid that has it
+        cls._execute(
+            path,
+            [cls._insert("BidSettings", UID=403, BidUID=102, BidPageSelectedUID=49)],
+        )
+        manager.close_database(source)
+        try:
+            reader.get_bid_data(source, "102")
+        except BidSettingsCardinalityError as exc:
+            expect("Bids.UID=102" in str(exc), True, f"cardinality {exc}")
+        else:
+            raise _two_bidsettings_rows_were_accepted()
+        expect(
+            reader.get_bid_data(source, "101")[8],
+            "42",
+            "bid 101 keeps its saved page",
+        )
 
     @classmethod
     def exercise_missing_optional_schema(cls):
@@ -6161,25 +6229,30 @@ class RealAccessReaderScenarios:
             finally:
                 manager.close()
 
+    @staticmethod
+    def _raised(call):
+        try:
+            call()
+        except Exception as exc:
+            return exc
+        return None
+
+    @staticmethod
+    def _stale_inspector(path):
+        connection = access._connect_mdb(path)
+        try:
+            stale = MdbSchemaInspector(connection)
+            for table in sorted(stale._get_tables()):
+                stale.get_columns(table)
+        finally:
+            connection.close()
+        return stale
+
     @classmethod
     def exercise_access_rejections_and_read_policy(cls):
 
         expect = cls._expect
-
-        class Records(logging.Handler):
-            def __init__(self):
-                super().__init__(logging.WARNING)
-                self.messages = []
-
-            def emit(self, record):
-                self.messages.append(record.getMessage())
-
-        def raised(call):
-            try:
-                call()
-            except Exception as exc:
-                return exc
-            return None
+        raised = cls._raised
 
         def expect_access_error(call, label):
             error = raised(call)
@@ -6193,13 +6266,7 @@ class RealAccessReaderScenarios:
             # An inspector that still describes the file as it was: the columns
             # dropped below are "known", so the reader's SQL names them and ACE
             # (not the schema checks) has to reject the statements.
-            connection = access._connect_mdb(path)
-            try:
-                stale = MdbSchemaInspector(connection)
-                for table in sorted(stale._get_tables()):
-                    stale.get_columns(table)
-            finally:
-                connection.close()
+            stale = cls._stale_inspector(path)
             drops = (
                 "DROP INDEX [BidTakeoffs_BidUID] ON [BidTakeoffs]",
                 "ALTER TABLE [BidTakeoffs] DROP COLUMN [BidUID]",
@@ -6226,7 +6293,7 @@ class RealAccessReaderScenarios:
                     return True
 
             manager = MdbConnectionManager()
-            records = Records()
+            records = _WarningMessageRecords()
             logger = logging.getLogger("test.real_access_reader")
             logger.addHandler(records)
             logger.propagate = False

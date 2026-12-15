@@ -31,6 +31,7 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.database.annotation_storage import (
     ANNOTATION_TABLE_BY_TYPE,
 )
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
 from ost_visualizer.presentation.main_window import TAB_INDEX_TAKEOFF, MainWindow
@@ -47,9 +48,26 @@ from tests.integration.ai_takeoff.access_app_support import (
 )
 from tests.presentation.windows.test_mesh_view_window import _native_renderer_off
 
+_TABLE_UIDS_SQL = "SELECT [UID] FROM {table} ORDER BY [UID]"
+
+
+def _tests_must_not_discover_or_load() -> RuntimeError:
+    return RuntimeError("tests must not discover or load databases at startup")
+
+
+def _realwindow_opens_a_generated_access_database() -> AssertionError:
+    return AssertionError(
+        "RealWindow opens a generated Access database: decorate the "
+        "test with in_access_child so it runs in its own process",
+    )
+
+
+def _real_window_did_not_finish_closing() -> AssertionError:
+    return AssertionError("the real window did not finish closing")
+
 
 def _refuse(*_args, **_kwargs):
-    raise RuntimeError("tests must not discover or load databases at startup")
+    raise _tests_must_not_discover_or_load()
 
 
 _PDF_WORKER_PREFIX = "PDFRenderWorker"
@@ -171,7 +189,7 @@ def table_uids(db: Path, table: str) -> list:
     connection = access._connect_mdb(db)
     try:
         cursor = connection.cursor()
-        cursor.execute(f"SELECT [UID] FROM [{table}] ORDER BY [UID]")
+        cursor.execute(_TABLE_UIDS_SQL.format(table=bracketed(table)))
         return [str(row[0]) for row in cursor.fetchall()]
     finally:
         connection.close()
@@ -188,10 +206,7 @@ def rect_annotation_uids(db: Path) -> list:
 class RealWindow:
     def __init__(self, testcase, locked: bool = False):
         if access._access_available() and os.environ.get(CHILD_ENV) != "1":
-            raise AssertionError(
-                "RealWindow opens a generated Access database: decorate the test "
-                "with in_access_child so it runs in its own process"
-            )
+            raise _realwindow_opens_a_generated_access_database()
         temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         testcase.addCleanup(temporary.cleanup)
         folder = Path(temporary.name)
@@ -288,7 +303,7 @@ class RealWindow:
                 ):
                     pump(0.05)
                 if isValid(window) and not window._application_shutdown_finalized:
-                    raise AssertionError("the real window did not finish closing")
+                    raise _real_window_did_not_finish_closing()
         finally:
             self.controller.cleanup()
             for top_level in (detached_window, window):

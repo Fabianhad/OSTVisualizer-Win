@@ -10,6 +10,7 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
 from ost_visualizer.application.dtos.paste_ref_remap_dto import PasteRefRemap
 from ost_visualizer.infrastructure.mdb.components.annotation_operations import (
     AnnotationOperationsMixin,
+    _AnnotationInsertRow,
 )
 from tests.helpers.mdb.annotation_write_support import (
     RealContractAnnotationOps,
@@ -40,6 +41,44 @@ from tests.integration.annotations.dimension_support import (
     _DimensionWriteOps as _dimension_support__DimensionWriteOps,
     _Schema as _dimension_support__Schema,
 )
+
+_SELECT_SQL = (
+    "SELECT BidUID, BidPageUID, BidLayerUID, Color, Width, Position FROM "
+    "{table} WHERE UID=?"
+)
+_INSERT_SQL = "INSERT INTO {table} VALUES (?, 1, X'00', 'Times', 5, 30, 1, 1, 1, 3)"
+_SELECT_2_SQL = "SELECT BidUID, BidPageUID, Color, Width, Position FROM {table}"
+_SELECT_3_SQL = "SELECT BidTakeoffFromUID, BidTakeoffToUID FROM {table}"
+_INSERT_2_SQL = "INSERT INTO {table} (UID, BidUID, Position) VALUES (1, 1, ?)"
+_SELECT_4_SQL = "SELECT Position FROM {table} WHERE UID=1"
+_SELECT_5_SQL = "SELECT UID, Color, Width FROM {table} ORDER BY UID"
+_INSERT_3_SQL = "INSERT INTO {table} VALUES (?, ?)"
+_SELECT_6_SQL = "SELECT UID FROM {table} ORDER BY UID"
+_SELECT_7_SQL = "SELECT UID, BidUID, BidPageUID FROM {table}"
+_SELECT_8_SQL = "SELECT COUNT(*) FROM {table}"
+_SELECT_9_SQL = "SELECT Color FROM {table}"
+_SELECT_10_SQL = (
+    "SELECT UID, BidTakeoffFromUID, BidTakeoffToUID FROM {table} ORDER BY UID"
+)
+_INSERT_4_SQL = "INSERT INTO BidALines VALUES ({uid}, 1, 100, 4)"
+_SELECT_11_SQL = "SELECT * FROM {table}"
+_MISSING_COLUMN_MESSAGE_SQL = "INSERT INTO {table} (UID, BidUID) VALUES (1, 1)"
+
+
+def _expected_one_statement_starting_with_got(
+    statement_prefix, len_matches
+) -> AssertionError:
+    return AssertionError(
+        f"expected one statement starting with {statement_prefix!r}, got {len_matches}",
+    )
+
+
+def _empty_batch_must_not_open() -> AssertionError:
+    return AssertionError("an empty batch must not open a connection")
+
+
+def _numeric_text_parameter(parameter, query) -> AssertionError:
+    return AssertionError(f"numeric text parameter {parameter!r} in {query}")
 
 
 class AnnotationOperationsPersistenceTests(unittest.TestCase):
@@ -524,8 +563,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         ):
             with self.subTest(table=table, uid=uid):
                 row = conn.execute(
-                    f"SELECT BidUID, BidPageUID, BidLayerUID, Color, Width, Position "
-                    f"FROM {table} WHERE UID=?",
+                    _SELECT_SQL.format(table=table),
                     (uid,),
                 ).fetchone()
                 self.assertEqual(
@@ -663,7 +701,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                 """
             )
             conn.executemany(
-                f"INSERT INTO {table} VALUES (?, 1, X'00', 'Times', 5, 30, 1, 1, 1, 3)",
+                _INSERT_SQL.format(table=table),
                 ((1,), (2,)),
             )
         self.assertTrue(
@@ -1032,9 +1070,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         spec_positions = {spec.annotation_type: spec.position for spec in specs}
         for table, annotation_type in expected_tables.items():
             with self.subTest(annotation_type=annotation_type):
-                rows = conn.execute(
-                    f"SELECT BidUID, BidPageUID, Color, Width, Position FROM {table}"
-                ).fetchall()
+                rows = conn.execute(_SELECT_2_SQL.format(table=table)).fetchall()
                 self.assertEqual(len(rows), 1)
                 self.assertEqual(rows[0][:4], (1, 3, 255, 2))
                 self.assertEqual(
@@ -1050,9 +1086,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         for table in ("BidALines", "BidArrows"):
             with self.subTest(takeoff_references=table):
                 self.assertEqual(
-                    conn.execute(
-                        f"SELECT BidTakeoffFromUID, BidTakeoffToUID FROM {table}"
-                    ).fetchall(),
+                    conn.execute(_SELECT_3_SQL.format(table=table)).fetchall(),
                     [(None, None)],
                 )
         highlight_row = conn.execute(
@@ -1138,16 +1172,18 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                 operations._execute_annotation_insert(
                     None,
                     _dimension_support__Schema(),
-                    "BidHotLinks",
-                    "hotlink",
-                    1,
-                    2,
-                    3,
-                    None,
-                    b"position",
-                    255,
-                    0,
-                    {"BidPageViewUID": raw_target},
+                    _AnnotationInsertRow(
+                        "BidHotLinks",
+                        "hotlink",
+                        1,
+                        2,
+                        3,
+                        None,
+                        b"position",
+                        255,
+                        0,
+                        {"BidPageViewUID": raw_target},
+                    ),
                 )
                 self.assertEqual(
                     captured_values,
@@ -1171,16 +1207,18 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                 operations._execute_annotation_insert(
                     None,
                     _dimension_support__Schema(),
-                    "BidHotLinks",
-                    "hotlink",
-                    1,
-                    2,
-                    3,
-                    None,
-                    b"position",
-                    255,
-                    0,
-                    properties,
+                    _AnnotationInsertRow(
+                        "BidHotLinks",
+                        "hotlink",
+                        1,
+                        2,
+                        3,
+                        None,
+                        b"position",
+                        255,
+                        0,
+                        properties,
+                    ),
                     ref_remap=remap,
                 )
                 self.assertEqual(captured_values["BidPageViewUID"], expected_target)
@@ -1464,7 +1502,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                 """
             )
             conn.execute(
-                f"INSERT INTO {table} (UID, BidUID, Position) VALUES (1, 1, ?)",
+                _INSERT_2_SQL.format(table=table),
                 (encode_position([0.0, 0.0, 10.0, 0.0, 0.0, 10.0]),),
             )
         positions = {
@@ -1485,9 +1523,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
             ("cloud", "BidAnnotationClouds"),
         ):
             with self.subTest(annotation_type=annotation_type):
-                stored = conn.execute(
-                    f"SELECT Position FROM {table} WHERE UID=1"
-                ).fetchone()[0]
+                stored = conn.execute(_SELECT_4_SQL.format(table=table)).fetchone()[0]
                 self.assertEqual(
                     stored,
                     serialize_position_for_table(table, positions[annotation_type]),
@@ -1686,9 +1722,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         }
         for annotation_type, table in expected_shape_tables.items():
             with self.subTest(annotation_type=annotation_type):
-                rows = conn.execute(
-                    f"SELECT UID, Color, Width FROM {table} ORDER BY UID"
-                ).fetchall()
+                rows = conn.execute(_SELECT_5_SQL.format(table=table)).fetchall()
                 self.assertEqual(rows, [(1, 0x44AA00, 6), (2, 0xFF0000, 4)])
         dimension_rows = conn.execute(
             "SELECT UID, FontColor FROM BidDimensions ORDER BY UID"
@@ -1827,7 +1861,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         for table in ("BidAnnotationRects", "BidAnnotationOvals"):
             conn.execute(f"CREATE TABLE {table} (UID INTEGER, BidUID INTEGER)")
             conn.executemany(
-                f"INSERT INTO {table} VALUES (?, ?)", ((1, 1), (2, 2), (3, 1))
+                _INSERT_3_SQL.format(table=table), ((1, 1), (2, 2), (3, 1))
             )
         conn.commit()
         ops = _dimension_support__DimensionWriteOps(conn)
@@ -1839,9 +1873,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                 self.assertFalse(ops.delete_annotations("bid.mdb", annotations))
                 for table in ("BidAnnotationRects", "BidAnnotationOvals"):
                     self.assertEqual(
-                        conn.execute(
-                            f"SELECT UID FROM {table} ORDER BY UID"
-                        ).fetchall(),
+                        conn.execute(_SELECT_6_SQL.format(table=table)).fetchall(),
                         [(1,), (2,), (3,)],
                     )
         self.assertTrue(
@@ -2051,9 +2083,7 @@ class RealContractAnnotationInsertTests(unittest.TestCase):
                 )
                 self.assertEqual(result, ["1"])
                 self.assertEqual(
-                    conn.execute(
-                        f"SELECT UID, BidUID, BidPageUID FROM {table}"
-                    ).fetchall(),
+                    conn.execute(_SELECT_7_SQL.format(table=table)).fetchall(),
                     [(1, 1, 3)],
                 )
                 self.assertEqual(
@@ -2085,7 +2115,7 @@ class RealContractAnnotationInsertTests(unittest.TestCase):
                         self.assertIsInstance(failure, RuntimeError)
                         self.assertEqual(str(failure), f"Missing {table}.{missing}")
                     self.assertEqual(
-                        conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0
+                        conn.execute(_SELECT_8_SQL.format(table=table)).fetchone()[0], 0
                     )
 
     def test_failed_insert_rolls_back_earlier_rows_of_the_same_batch(self):
@@ -2109,7 +2139,7 @@ class RealContractAnnotationInsertTests(unittest.TestCase):
         self.assertFalse(conn.in_transaction)
         for table in ("BidAnnotationRects", "BidAnnotationOvals"):
             self.assertEqual(
-                conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0
+                conn.execute(_SELECT_8_SQL.format(table=table)).fetchone()[0], 0
             )
 
     def test_layer_is_only_validated_and_stored_when_the_table_has_the_column(self):
@@ -2408,7 +2438,7 @@ class RealContractAnnotationUpdateDeleteTests(unittest.TestCase):
             )
         for table in ("BidAnnotationRects", "BidAnnotationOvals"):
             self.assertEqual(
-                conn.execute(f"SELECT Color FROM {table}").fetchall(), [(100,)]
+                conn.execute(_SELECT_9_SQL.format(table=table)).fetchall(), [(100,)]
             )
 
     def test_text_property_failure_midway_rolls_back_earlier_updates(self):
@@ -2894,10 +2924,7 @@ class RealContractAnnotationInsertValueTests(unittest.TestCase):
         for table in ("BidALines", "BidArrows", "BidDimensions"):
             with self.subTest(table=table):
                 self.assertEqual(
-                    conn.execute(
-                        f"SELECT UID, BidTakeoffFromUID, BidTakeoffToUID FROM {table} "
-                        "ORDER BY UID"
-                    ).fetchall(),
+                    conn.execute(_SELECT_10_SQL.format(table=table)).fetchall(),
                     [(1, 21, 22), (2, None, None), (3, None, None), (4, None, None)],
                 )
 
@@ -2981,7 +3008,7 @@ class RealContractAnnotationInsertValueTests(unittest.TestCase):
     def test_empty_batches_succeed_without_touching_the_database(self):
         class NoConnectionOps(RealContractAnnotationOps):
             def _connection(self, _db_path):
-                raise AssertionError("an empty batch must not open a connection")
+                raise _empty_batch_must_not_open()
 
         ops = NoConnectionOps(annotation_database())
         self.assertIs(ops.save_annotation_text_properties("bid.mdb", []), True)
@@ -3181,10 +3208,7 @@ class RealContractAnnotationBatchSemanticsTests(unittest.TestCase):
     def test_style_width_is_truncated_and_missing_widths_become_zero(self):
         conn = _database_with_bid(
             _annotation_table_ddl("BidALines", ("UID", "BidUID", "Color", "Width")),
-            *(
-                f"INSERT INTO BidALines VALUES ({uid}, 1, 100, 4)"
-                for uid in (1, 2, 3, 4)
-            ),
+            *(_INSERT_4_SQL.format(uid=uid) for uid in (1, 2, 3, 4)),
         )
         ops = RealContractAnnotationOps(conn)
         self.assertIs(
@@ -3272,7 +3296,7 @@ class RealContractAnnotationBatchSemanticsTests(unittest.TestCase):
                 conn = database()
                 ops = RealContractAnnotationOps(conn)
                 before = {
-                    table: conn.execute(f"SELECT * FROM {table}").fetchall()
+                    table: conn.execute(_SELECT_11_SQL.format(table=table)).fetchall()
                     for table in ("BidAnnotationRects", "BidTexts")
                 }
                 with self.assertLogs(
@@ -3282,7 +3306,7 @@ class RealContractAnnotationBatchSemanticsTests(unittest.TestCase):
                 self.assertIs(outcome, False)
                 self.assertEqual(str(logs.records[0].exc_info[1]), message)
                 after = {
-                    table: conn.execute(f"SELECT * FROM {table}").fetchall()
+                    table: conn.execute(_SELECT_11_SQL.format(table=table)).fetchall()
                     for table in ("BidAnnotationRects", "BidTexts")
                 }
                 self.assertEqual(after, before)
@@ -3395,7 +3419,7 @@ class _NumericTextRejectingCursor(ListParamCursor):
         self._executed.append((query, flat))
         for parameter in flat:
             if isinstance(parameter, str) and parameter.strip().lstrip("-").isdigit():
-                raise AssertionError(f"numeric text parameter {parameter!r} in {query}")
+                raise _numeric_text_parameter(parameter, query)
         return super().execute(query, *params)
 
 
@@ -3434,9 +3458,8 @@ class _StrictParameterAnnotationOps(ReraisingRealContractAnnotationOps):
         """Parameters of the single recorded statement starting with the prefix."""
         matches = self.statements(statement_prefix)
         if len(matches) != 1:
-            raise AssertionError(
-                f"expected one statement starting with {statement_prefix!r}, "
-                f"got {len(matches)}"
+            raise _expected_one_statement_starting_with_got(
+                statement_prefix, len(matches)
             )
         return matches[0]
 
@@ -4080,7 +4103,7 @@ class AnnotationOperationsRequiredColumnTests(unittest.TestCase):
     def _missing_column_message(self, table, columns, update):
         conn = _database_with_bid(
             _annotation_table_ddl(table, columns),
-            f"INSERT INTO {table} (UID, BidUID) VALUES (1, 1)",
+            _MISSING_COLUMN_MESSAGE_SQL.format(table=table),
         )
         ops = RealContractAnnotationOps(conn)
         with self.assertLogs("test.annotation_write_support", level="ERROR") as logs:

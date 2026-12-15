@@ -5,6 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
 )
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.components.annotation_operations import (
     AnnotationOperationsMixin,
 )
@@ -17,6 +18,12 @@ from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
 from ost_visualizer.presentation.components.plan_view.components.selection_manager import (
     SelectionManagerMixin,
 )
+
+_EXECUTE_INSERT_VALUES_SQL = "INSERT INTO {table} ({col_list}) VALUES ({placeholders})"
+
+
+def _missing_required_columns(missing) -> AssertionError:
+    return AssertionError(f"missing required columns: {missing}")
 
 
 class _FakeCursor:
@@ -169,11 +176,13 @@ class _DimensionWriteOps(AccessBulkWriteMixin, AnnotationOperationsMixin):
     ):
         missing = [column for column in required_columns if column not in values]
         if missing:
-            raise AssertionError(f"missing required columns: {missing}")
+            raise _missing_required_columns(missing)
         col_list = ", ".join(f"[{column}]" for column in values)
         placeholders = ", ".join("?" for _ in values)
         cursor.execute(
-            f"INSERT INTO [{table}] ({col_list}) VALUES ({placeholders})",
+            _EXECUTE_INSERT_VALUES_SQL.format(
+                table=bracketed(table), col_list=col_list, placeholders=placeholders
+            ),
             list(values.values()),
         )
 

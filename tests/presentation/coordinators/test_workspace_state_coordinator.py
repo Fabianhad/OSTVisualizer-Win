@@ -37,6 +37,18 @@ from tests.presentation.windows.detached_lifecycle_support import (
 )
 
 
+def _sidebar_gone() -> RuntimeError:
+    return RuntimeError("sidebar gone")
+
+
+def _wrapped_c_object_deleted() -> RuntimeError:
+    return RuntimeError("wrapped C++ object deleted")
+
+
+def _failed(name) -> RuntimeError:
+    return RuntimeError(f"{name} failed")
+
+
 class _SplitterCaptureShell:
     """Shell double for state capture with configurable splitter geometry."""
 
@@ -213,7 +225,7 @@ def _build_cleanup_coordinator(failing_filter_attempts=1):
         def removeEventFilter(self, _filter):
             self.attempts += 1
             if self.attempts <= failing_filter_attempts:
-                raise RuntimeError(f"{self.name} failed")
+                raise _failed(self.name)
 
     conditions = SimpleNamespace(group_by_type_changed=Signal("conditions"))
     summary = SimpleNamespace(summary_ui_state_changed=Signal("summary"))
@@ -340,7 +352,7 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         healthy_sidebar_accessor = fixture.shell.get_conditions_sidebar
 
         def broken_sidebar():
-            raise RuntimeError("sidebar gone")
+            raise _sidebar_gone()
 
         fixture.shell.get_conditions_sidebar = broken_sidebar
         with self.assertRaises(ExceptionGroup) as raised:
@@ -1560,7 +1572,7 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         key = WorkspaceStateCoordinator._DETACHED_VIEW
 
         def removeEventFilter(_filter):
-            raise RuntimeError("wrapped C++ object deleted")
+            raise _wrapped_c_object_deleted()
 
         window.removeEventFilter = removeEventFilter
         coordinator._tracked_detached_destroy_callbacks = {key: callback}

@@ -23,6 +23,14 @@ from ..actions.action_ids import (
     ACTION_SHOW_OVERLAY_IMAGE,
 )
 from ..config import RIGHT_CLICK_CONTEXT_MENU_MAX_MS
+from ..errors import (
+    page_elevation_identities_must_belong,
+    page_elevations_must_be_finite,
+    renderer_did_not_load_kit_parts,
+    specify_either_bid_ref_or_file,
+    there_is_no_tower_crane_kit,
+    unknown_section_cut,
+)
 from ..managers.context_menu_manager import ContextMenuManager
 from ..managers.shortcut_registry import KEY_DELETE_SELECTION
 from ..modes.cursor import CURSOR_MODE_DEFAULT, CURSOR_MODE_PAN, CURSOR_MODE_ZOOM
@@ -82,13 +90,13 @@ def tower_crane_part_prefix(model_id: str) -> str:
 
 def _require_tower_crane_kit(kit, model_id: str):
     if kit is None:
-        raise ValueError(f"there is no tower crane kit for {model_id!r}")
+        raise there_is_no_tower_crane_kit(model_id)
     return kit
 
 
 def _require_no_missing_kit_parts(missing: list[str]) -> None:
     if missing:
-        raise ValueError(f"the renderer did not load kit parts: {', '.join(missing)}")
+        raise renderer_did_not_load_kit_parts(", ".join(missing))
 
 
 class OpenGLViewer(QtWidgets.QWidget):
@@ -108,25 +116,7 @@ class OpenGLViewer(QtWidgets.QWidget):
 
     def __init__(self, parent: QtWidgets.QWidget | None, color_service) -> None:
         super().__init__(parent)
-        self._destroyed = False
-        self._renderer: ost_renderer.Renderer | None = None
-        self._render_surface_size: tuple[int, int] | None = None
-        self._surface_window: QtGui.QWindow | None = None
-        self._surface_screen: QtGui.QScreen | None = None
-        self._current_bid_ref: BidRef | None = None
-        self._displayed_scene_page_uids: tuple[str, ...] = ()
-        self._loading_bid_ref: BidRef | None = None
-        self._accepted_scene_bid_ref: BidRef | None = None
-        self._requested_scene_page_uids: tuple[str, ...] | None = None
-        self._page_floor_elevations: dict[str, float] = {}
-        self._latest_scene_generation = 0
-        self._scene_refresh_pending = False
-        self._camera_initialized_for_scene = False
-        self._saved_camera_states: dict[BidRef, _CameraState] = {}
-        self._pending_camera_reset = False
-        self._render_suspended = True
-        self._surface_hidden = True
-        self._color_service = color_service
+        self._init_scene_state(color_service)
         self._edges_visible = False
         self._tower_crane_visible = True
         self._tower_crane_count = 0
@@ -151,6 +141,31 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._mesh_data_ready.connect(
             self._apply_queued_mesh_data, QtCore.Qt.ConnectionType.QueuedConnection
         )
+        self._init_interaction_state()
+        self.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.DefaultContextMenu)
+
+    def _init_scene_state(self, color_service) -> None:
+        self._destroyed = False
+        self._renderer: ost_renderer.Renderer | None = None
+        self._render_surface_size: tuple[int, int] | None = None
+        self._surface_window: QtGui.QWindow | None = None
+        self._surface_screen: QtGui.QScreen | None = None
+        self._current_bid_ref: BidRef | None = None
+        self._displayed_scene_page_uids: tuple[str, ...] = ()
+        self._loading_bid_ref: BidRef | None = None
+        self._accepted_scene_bid_ref: BidRef | None = None
+        self._requested_scene_page_uids: tuple[str, ...] | None = None
+        self._page_floor_elevations: dict[str, float] = {}
+        self._latest_scene_generation = 0
+        self._scene_refresh_pending = False
+        self._camera_initialized_for_scene = False
+        self._saved_camera_states: dict[BidRef, _CameraState] = {}
+        self._pending_camera_reset = False
+        self._render_suspended = True
+        self._surface_hidden = True
+        self._color_service = color_service
+
+    def _init_interaction_state(self) -> None:
         self._camera_moving = False
         self._click_pos: QtCore.QPointF | None = None
         self._click_threshold = _CLICK_DRAG_THRESHOLD_PX
@@ -178,7 +193,6 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._context_menu_command_trigger = None
         self._context_menu_action_state = None
         self._context_menu_conditions_fn = dict
-        self.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.DefaultContextMenu)
 
     def paintEngine(self) -> None:
         return None
@@ -1025,7 +1039,7 @@ class OpenGLViewer(QtWidgets.QWidget):
 
     def set_section_cut(self, cut: str, fraction: float) -> None:
         if cut not in _SECTION_CUT_AXES:
-            raise ValueError(f"Unknown section cut: {cut!r}")
+            raise unknown_section_cut(cut)
         fraction = min(1.0, max(0.0, float(fraction)))
         if fraction == self._section_cut_fractions[cut]:
             return
@@ -1214,12 +1228,9 @@ class OpenGLViewer(QtWidgets.QWidget):
         }
         unexpected = set(validated).difference(scene_identity.page_uids)
         if unexpected:
-            raise ValueError(
-                "Page elevation identities must belong to the scene request: "
-                f"{sorted(unexpected)}"
-            )
+            raise page_elevation_identities_must_belong(sorted(unexpected))
         if not all(math.isfinite(elevation) for elevation in validated.values()):
-            raise ValueError("Page elevations must be finite")
+            raise page_elevations_must_be_finite()
         return validated
 
     @QtCore.Slot(object)
@@ -1266,6 +1277,52 @@ class OpenGLViewer(QtWidgets.QWidget):
         )
         if not self._ensure_renderer():
             return
+        meshes, footing_colors = self._build_scene_meshes(
+            vertices_list,
+            normals_list,
+            indices_list,
+            colors,
+            condition_uids,
+            takeoff_uids,
+        )
+        if not self._claim_scene_result(scene_identity):
+            return
+        bid_ref = scene_identity.bid_ref
+        was_loading = bid_ref == self._loading_bid_ref
+        is_same_bid = bid_ref == self._current_bid_ref
+        is_new_bid = bid_ref != self._current_bid_ref
+        if not is_same_bid:
+            self.suspend_rendering()
+        self._current_bid_ref = bid_ref
+        self._displayed_scene_page_uids = scene_identity.page_uids
+        self._loading_bid_ref = None
+        self._scene_refresh_pending = False
+        self._page_floor_elevations = validated_page_floor_elevations
+        self._cancel_scene_pointer_interaction()
+        if is_new_bid:
+            self._selected_takeoff_uids.clear()
+            self._camera_initialized_for_scene = False
+        self._replace_scene_content(
+            meshes,
+            tower_cranes,
+            footing_colors,
+            has_pages=bool(scene_identity.page_uids),
+        )
+        self._reconcile_selected_takeoffs_with_scene()
+        if is_same_bid and self._camera_initialized_for_scene:
+            self._stabilize_preserved_camera_for_current_scene()
+        self.scene_content_changed.emit()
+        self._present_applied_scene(is_same_bid=is_same_bid, was_loading=was_loading)
+
+    def _build_scene_meshes(
+        self,
+        vertices_list: Sequence[Sequence[float]],
+        normals_list: Sequence[Sequence[float]],
+        indices_list: Sequence[Sequence[int]],
+        colors: Sequence[object],
+        condition_uids: Sequence[str] | None,
+        takeoff_uids: Sequence[str] | None,
+    ) -> tuple[list, dict[str, tuple[float, float, float]]]:
         meshes = []
         footing_colors: dict[str, tuple[float, float, float]] = {}
         for i, (verts, norms, idxs, color) in enumerate(
@@ -1285,37 +1342,28 @@ class OpenGLViewer(QtWidgets.QWidget):
                 mesh.takeoff_uid = takeoff_uids[i]
                 footing_colors[str(takeoff_uids[i])] = (r, g, b)
             meshes.append(mesh)
-        if not self._claim_scene_result(scene_identity):
-            return
-        bid_ref = scene_identity.bid_ref
-        was_loading = bid_ref == self._loading_bid_ref
-        is_same_bid = bid_ref == self._current_bid_ref
-        is_new_bid = bid_ref != self._current_bid_ref
-        if not is_same_bid:
-            self.suspend_rendering()
-        self._current_bid_ref = bid_ref
-        self._displayed_scene_page_uids = scene_identity.page_uids
-        self._loading_bid_ref = None
-        self._scene_refresh_pending = False
-        self._page_floor_elevations = validated_page_floor_elevations
-        self._cancel_scene_pointer_interaction()
-        if is_new_bid:
-            self._selected_takeoff_uids.clear()
-            self._camera_initialized_for_scene = False
+        return meshes, footing_colors
+
+    def _replace_scene_content(
+        self,
+        meshes: list,
+        tower_cranes: Sequence[TowerCranePlacement],
+        footing_colors: dict[str, tuple[float, float, float]],
+        *,
+        has_pages: bool,
+    ) -> None:
         self._renderer.scene.clear()
         for mesh in meshes:
             self._renderer.scene.add_mesh(mesh)
         self._add_tower_cranes(tower_cranes, footing_colors)
-        if scene_identity.page_uids:
+        if has_pages:
             self._replace_plan_texture()
         else:
             self._current_plan_texture = None
             self._has_visible_plan_texture = False
             self._renderer.clear_plan_texture()
-        self._reconcile_selected_takeoffs_with_scene()
-        if is_same_bid and self._camera_initialized_for_scene:
-            self._stabilize_preserved_camera_for_current_scene()
-        self.scene_content_changed.emit()
+
+    def _present_applied_scene(self, *, is_same_bid: bool, was_loading: bool) -> None:
         if not self._has_renderable_content():
             if not is_same_bid or was_loading:
                 self._camera_initialized_for_scene = False
@@ -1435,7 +1483,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         file_path: str | None = None,
     ) -> None:
         if bid_ref is not None and file_path is not None:
-            raise ValueError("Specify either bid_ref or file_path, not both")
+            raise specify_either_bid_ref_or_file()
         if bid_ref is not None:
             self._saved_camera_states.pop(bid_ref, None)
             return

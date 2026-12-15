@@ -1,9 +1,11 @@
 import math
-import random
 import time
 import unittest
 from unittest import mock
 
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.domain.services import (
     ai_dashed_outline as dashed,
     ai_dashed_outline as dashed_module,
@@ -485,7 +487,7 @@ class CornerChainScalingTests(unittest.TestCase):
 
     def test_corner_chains_match_a_brute_force_reference_on_random_pages(self):
 
-        rng = random.Random(29)
+        rng = NonCryptographicRandom(29)
         compared = 0
         for _ in range(400):
             lines, members, pieces = self.random_page(rng)

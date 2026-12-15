@@ -12,6 +12,7 @@ from pathlib import Path
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.console import echo
+from tools.executables import git_executable
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -51,7 +52,7 @@ def main():
     )
     args = parser.parse_args()
     archive = subprocess.check_output(
-        ["git", "archive", args.baseline, "tests"], cwd=ROOT
+        [git_executable(), "archive", args.baseline, "tests"], cwd=ROOT
     )
     with tarfile.open(fileobj=io.BytesIO(archive)) as saved:
         old = signatures(

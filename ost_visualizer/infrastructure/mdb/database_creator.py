@@ -20,6 +20,7 @@ from ...shared.texts import (
     ACCESS_DATABASE_CREATOR_LABEL_WRITING_SCHEMA_FIELD_METADATA,
 )
 from ..database.schema_model import DatabaseSchemaModel, schema_model_from_access_ddl
+from ..errors import vbscript_completed_but_mdb_file, vbscript_failed_rc
 from .reference_schema_metadata import (
     EXPLICIT_INDEXES,
     FIELD_DEFAULTS,
@@ -976,9 +977,7 @@ class DatabaseCreator:
                 check=False,
             )
             if result.returncode != 0:
-                raise RuntimeError(
-                    f"VBScript failed (rc={result.returncode}): {result.stderr}"
-                )
+                raise vbscript_failed_rc(result.returncode, result.stderr)
             if (
                 isinstance(result.stderr, str)
                 and result.stderr.strip()
@@ -986,7 +985,7 @@ class DatabaseCreator:
             ):
                 raise _NotCreatedHere(result.stderr.strip())
             if not db_path.exists():
-                raise RuntimeError("VBScript completed but MDB file was not created")
+                raise vbscript_completed_but_mdb_file()
         finally:
             if vbs_path is not None:
                 try:

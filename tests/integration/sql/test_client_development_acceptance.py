@@ -27,7 +27,19 @@ from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.schema_inspector import SqlSchemaInspector
 from tests.helpers import skips
 from tests.paths import REPO_ROOT
+from tools.executables import powershell_executable
 from tools.manage_sql_development import DATABASE_MARKER_PROPERTY, read_secrets
+
+
+def _sql_development_secrets_file_is_missing() -> RuntimeError:
+    return RuntimeError("The SQL development secrets file is missing.")
+
+
+def _refusing_client_integration_tests_the_sql() -> RuntimeError:
+    return RuntimeError(
+        "Refusing client integration tests: the SQL development "
+        "database ownership marker is missing or invalid.",
+    )
 
 
 def _same_secret(actual, expected) -> bool:
@@ -67,7 +79,7 @@ class SqlClientDevelopmentIntegrationTests(unittest.TestCase):
         cls.secrets_path = REPO_ROOT / ".secrets" / "sql-development.json"
         cls.development = read_secrets(cls.secrets_path)
         if cls.development is None:
-            raise RuntimeError("The SQL development secrets file is missing.")
+            raise _sql_development_secrets_file_is_missing()
         cls._require_owned_database()
 
     @classmethod
@@ -90,10 +102,7 @@ class SqlClientDevelopmentIntegrationTests(unittest.TestCase):
             )
             row = cursor.fetchone()
         if row is None or not _same_secret(row[0], cls.development.ownership_marker):
-            raise RuntimeError(
-                "Refusing client integration tests: the SQL development database "
-                "ownership marker is missing or invalid."
-            )
+            raise _refusing_client_integration_tests_the_sql()
 
     def test_secrets_file_acl_is_restricted(self):
         command = (
@@ -107,7 +116,13 @@ class SqlClientDevelopmentIntegrationTests(unittest.TestCase):
             "Current=$current;Sids=$sids}|ConvertTo-Json -Compress"
         )
         completed = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+            [
+                powershell_executable(),
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                command,
+            ],
             check=True,
             capture_output=True,
             text=True,

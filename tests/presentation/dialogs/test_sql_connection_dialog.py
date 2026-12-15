@@ -36,8 +36,8 @@ from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
 from ost_visualizer.presentation.texts import (
     SQL_CONNECTION_DIALOG_BUTTON_CONNECT,
     SQL_CONNECTION_DIALOG_LABEL_CONNECT_USING,
+    SQL_CONNECTION_DIALOG_LABEL_LOGIN_CREDENTIAL,
     SQL_CONNECTION_DIALOG_LABEL_LOGIN_NAME,
-    SQL_CONNECTION_DIALOG_LABEL_PASSWORD,
     SQL_CONNECTION_DIALOG_LABEL_SQL_SERVER,
     SQL_CONNECTION_DIALOG_MESSAGE_ENTER_A_SQL_SERVER_NAME,
     SQL_CONNECTION_DIALOG_MESSAGE_ENTER_BOTH_A_LOGIN_NAME_AND,
@@ -57,6 +57,8 @@ from tests.helpers.sql.database_foundation_support import (
     _app as _database_foundation_support__app,
     _IconProvider as _database_foundation_support__IconProvider,
 )
+
+_FIXTURE_OTHER = "other"
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -322,7 +324,7 @@ class SqlConnectionFormContractTests(NoModalWarnings, unittest.TestCase):
             form_rows(credentials),
             [
                 (SQL_CONNECTION_DIALOG_LABEL_LOGIN_NAME, dialog.username_input),
-                (SQL_CONNECTION_DIALOG_LABEL_PASSWORD, dialog.password_input),
+                (SQL_CONNECTION_DIALOG_LABEL_LOGIN_CREDENTIAL, dialog.password_input),
             ],
         )
         self.assertEqual(
@@ -529,7 +531,7 @@ class SqlConnectionFormContractTests(NoModalWarnings, unittest.TestCase):
             f"SqlConnectionDialogResult(location={result.location!r}, password=<redacted>)",
         )
         with self.assertRaises(dataclasses.FrozenInstanceError):
-            result.password = "other"
+            result.password = _FIXTURE_OTHER
 
     def test_creator_mode_prompts_for_a_separate_account_and_locks_the_server(self):
         dialog = self.make(creator_for=_creation_handoff_support__CREATOR)

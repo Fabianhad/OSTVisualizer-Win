@@ -17,7 +17,13 @@ from tests.sql_server.python.ostv_sql_admin.environment_support import (
     windows_safe_replace,
 )
 
-PASSWORD = "unique-admin-secret"
+_FIXTURE_FOREIGN_CREDENTIAL = "foreign-password"
+
+ADMIN_CREDENTIAL = "unique-admin-secret"
+
+
+def _connection_failed(admin_credential) -> RuntimeError:
+    return RuntimeError(f"connection failed with {admin_credential}")
 
 
 def _config(root: Path) -> common.DeploymentConfig:
@@ -43,7 +49,7 @@ def _secret(**overrides) -> common.ConnectionSecret:
         "port": 11433,
         "database": "OSTVisualizer",
         "username": "OSTV_PROVISIONER",
-        "password": PASSWORD,
+        "password": ADMIN_CREDENTIAL,
         "encrypt": True,
         "trust_server_certificate": False,
         "ownership_marker": "marker",
@@ -140,8 +146,8 @@ class SqlAdminHelperTests(unittest.TestCase):
         self.assertFalse(location.trust_server_certificate)
         self.assertEqual(location.connection_timeout_seconds, 10)
         self.assertEqual(location.command_timeout_seconds, 600)
-        self.assertNotIn(PASSWORD, repr(location))
-        self.assertNotIn(PASSWORD, json.dumps(location.to_dict()))
+        self.assertNotIn(ADMIN_CREDENTIAL, repr(location))
+        self.assertNotIn(ADMIN_CREDENTIAL, json.dumps(location.to_dict()))
 
     def test_drain_results_advances_until_no_result_sets_remain(self):
         class Cursor:
@@ -440,7 +446,7 @@ class SqlAdminSecretCreationTests(unittest.TestCase):
         foreign = _secret(
             username="OSTV_CLIENT",
             ownership_marker=str(uuid.uuid4()),
-            password="foreign-password",
+            password=_FIXTURE_FOREIGN_CREDENTIAL,
         )
         common.write_secret(self.config.secrets_directory / "client.json", foreign)
         with self.assertRaisesRegex(
@@ -874,7 +880,7 @@ class SqlAdminMainTests(unittest.TestCase):
 
     def test_failures_are_redacted_on_stderr_and_nothing_is_printed_to_stdout(self):
         def explode(config):
-            raise RuntimeError(f"connection failed with {PASSWORD}")
+            raise _connection_failed(ADMIN_CREDENTIAL)
 
         code, out, err = self.run_main(
             ["provision"],
@@ -882,7 +888,7 @@ class SqlAdminMainTests(unittest.TestCase):
             provision_database={"side_effect": explode},
             _redacted_error={
                 "side_effect": lambda e: common.redact_text(
-                    f"{type(e).__name__}: {e}", (PASSWORD,)
+                    f"{type(e).__name__}: {e}", (ADMIN_CREDENTIAL,)
                 )
             },
         )
@@ -909,3 +915,1680 @@ class SqlAdminMainTests(unittest.TestCase):
                 ):
                     admin.main(argv)
                 self.assertEqual(raised.exception.code, 2)
+
+
+class _JournalCursor:
+    def __init__(self, journal, database):
+        self._journal = journal
+        self._database = database
+
+    def execute(self, sql, *parameters):
+        self._journal.note("execute", self._database, sql, *parameters)
+
+    def close(self):
+        self._journal.note("close-cursor", self._database)
+
+
+class _JournalConnection:
+    def __init__(self, journal, database):
+        self._journal = journal
+        self.database = database
+
+    def cursor(self):
+        return _JournalCursor(self._journal, self.database)
+
+
+_LABEL_LIMIT = 40
+
+_JOURNAL_RESULTS = {
+    "validate_environment": {
+        "schema_version": 1,
+        "schema_checksum": "checksum",
+        "client_editability": True,
+        "schema_valid": True,
+    },
+    "database_marker": "marker",
+    "_resolve_backup_path": (Path("a.bak"), "/var/opt/mssql/backup/a.bak"),
+    "_fingerprint_connection": {"database_sha256": "abc"},
+    "_backup": Path("quarantine.bak"),
+    "SqlConnectionManager": "manager",
+    "_location": "location",
+}
+
+
+class _Journal:
+    def __init__(self, failures=None, results=None, scalars=None):
+        self.events = []
+        self.failures = dict(failures or {})
+        self.results = {**_JOURNAL_RESULTS, **(results or {})}
+        self.scalars = dict(scalars or {})
+
+    def label(self, value):
+        if isinstance(value, _JournalCursor):
+            return f"cursor:{value._database}"
+        if isinstance(value, _JournalConnection):
+            return f"connection:{value.database}"
+        if isinstance(value, common.ConnectionSecret):
+            return f"secret:{value.username}@{value.database}"
+        if isinstance(value, common.DeploymentConfig):
+            return "config"
+        if isinstance(value, Path):
+            return value.name
+        text = str(value)
+        return text if len(text) <= _LABEL_LIMIT else text[:_LABEL_LIMIT] + "..."
+
+    def note(self, name, *parts):
+        self.events.append(tuple(str(self.label(part)) for part in (name, *parts)))
+
+    def record(self, name, *args, **kwargs):
+        self.note(
+            name, *args, *(f"{key}={self.label(kwargs[key])}" for key in sorted(kwargs))
+        )
+        failure = self.failures.get(name)
+        if failure is not None:
+            raise failure
+        return self.results.get(name)
+
+    def recorder(self, name):
+        return lambda *args, **kwargs: self.record(name, *args, **kwargs)
+
+    @contextlib.contextmanager
+    def connect(self, secret, *, database, app=None):
+        self.record("connect", secret, database=database, app=app)
+        try:
+            yield _JournalConnection(self, database)
+        finally:
+            self.note("disconnect", database)
+
+    def scalar(self, connection, sql, *parameters):
+        self.record("scalar", connection, sql, *parameters)
+        return self.scalars.get((sql, *parameters))
+
+    def creator(self, manager):
+        self.record("SqlDatabaseCreator", manager)
+        journal = self
+
+        class _Creator:
+            def create_database(self, *args, **kwargs):
+                return journal.record("create_database", *args, **kwargs)
+
+        return _Creator()
+
+    def inspector(self):
+        journal = self
+
+        class _Inspector:
+            def inspect(self, *args):
+                journal.record("inspect", *args)
+                return "inventory"
+
+        return _Inspector()
+
+    def validator(self, _schema):
+        journal = self
+
+        class _Validator:
+            def validate(self, inventory):
+                journal.record("validate", inventory)
+                return "report"
+
+        return _Validator()
+
+
+_JOURNALED = (
+    "read_secret",
+    "verify_secret_matches",
+    "require_marker",
+    "_require_owned_server",
+    "database_marker",
+    "_backup",
+    "set_extended_property",
+    "_configure_client",
+    "validate_environment",
+    "_drop_created_database",
+    "_drop_created_client_login",
+    "_resolve_backup_path",
+    "require_private_file",
+    "_require_database_absent",
+    "_restore_database_files",
+    "_fingerprint_connection",
+    "_require_matching_fingerprint",
+    "_adopt_restored_database_identity",
+    "_require_canonical",
+    "_location",
+    "SqlConnectionManager",
+)
+
+
+class _FixedClock:
+    @staticmethod
+    def now(_zone):
+        return datetime(2026, 1, 2, 3, 4, 5)
+
+
+class SqlAdminOperationJournalTests(unittest.TestCase):
+    MARKER = "11111111-2222-3333-4444-555555555555"
+
+    def run_journaled(self, operation, journal, *args):
+        def secret(path):
+            journal.record("read_secret", path)
+            role = Path(path).stem
+            return _secret(
+                username="OSTV_CLIENT" if role == "client" else "OSTV_PROVISIONER",
+                ownership_marker="marker",
+            )
+
+        with contextlib.ExitStack() as stack:
+            for name in _JOURNALED:
+                stack.enter_context(patch.object(admin, name, journal.recorder(name)))
+            stack.enter_context(patch.object(admin, "read_secret", secret))
+            stack.enter_context(patch.object(admin, "connect", journal.connect))
+            stack.enter_context(patch.object(admin, "scalar", journal.scalar))
+            stack.enter_context(
+                patch.object(admin, "SqlDatabaseCreator", journal.creator)
+            )
+            stack.enter_context(
+                patch.object(admin, "SqlSchemaInspector", journal.inspector)
+            )
+            stack.enter_context(
+                patch.object(admin, "SqlSchemaValidator", journal.validator)
+            )
+            stack.enter_context(
+                patch.object(
+                    admin.uuid,
+                    "uuid4",
+                    return_value=uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+                )
+            )
+            stack.enter_context(
+                patch.object(admin.secrets, "token_hex", return_value="0badf00d")
+            )
+            stack.enter_context(patch.object(admin, "datetime", _FixedClock))
+            return operation(*args)
+
+    def provision(self, journal):
+        with tempfile.TemporaryDirectory() as folder:
+            return self.run_journaled(
+                admin.provision_database, journal, _config(Path(folder))
+            )
+
+    def migrate(
+        self,
+        journal,
+        *,
+        fingerprint_text='{"database_sha256": "abc"}',
+        opt_in="restore-migration-OSTVisualizer",
+    ):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            marker_path = root / "marker.txt"
+            marker_path.write_text(f" {self.MARKER}\n", encoding="utf-8")
+            fingerprint_path = root / "fingerprint.json"
+            fingerprint_path.write_text(fingerprint_text, encoding="utf-8")
+            with patch.dict(
+                os.environ,
+                {"OSTV_CONFIRM_DESTRUCTIVE": opt_in},
+            ):
+                return self.run_journaled(
+                    admin.restore_migration,
+                    journal,
+                    _config(root),
+                    root / "a.bak",
+                    marker_path,
+                    fingerprint_path,
+                )
+
+    P_NEW_EVENTS: ClassVar[list] = [
+        ("read_secret", "admin.json"),
+        ("read_secret", "client.json"),
+        (
+            "verify_secret_matches",
+            "secret:OSTV_PROVISIONER@OSTVisualizer",
+            "config",
+            "role=admin",
+        ),
+        (
+            "verify_secret_matches",
+            "secret:OSTV_CLIENT@OSTVisualizer",
+            "config",
+            "role=client",
+        ),
+        ("require_marker", "marker", "marker", "credential"),
+        ("connect", "secret:OSTV_PROVISIONER@master", "app=None", "database=master"),
+        (
+            "_require_owned_server",
+            "connection:master",
+            "secret:OSTV_PROVISIONER@OSTVisualizer",
+            "config",
+        ),
+        (
+            "scalar",
+            "connection:master",
+            "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0...",
+            "OSTVisualizer",
+        ),
+        (
+            "scalar",
+            "connection:master",
+            "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
+            "OSTV_CLIENT",
+        ),
+        ("disconnect", "master"),
+        ("SqlConnectionManager",),
+        ("SqlDatabaseCreator", "manager"),
+        ("_location", "secret:OSTV_PROVISIONER@OSTVisualizer", "master"),
+        (
+            "create_database",
+            "location",
+            "OSTVisualizer",
+            "unique-admin-secret",
+            "actor=OSTV_PROVISIONER",
+            "application_version=container-server",
+        ),
+        ("connect", "secret:OSTV_PROVISIONER@master", "app=None", "database=master"),
+        (
+            "_require_owned_server",
+            "connection:master",
+            "secret:OSTV_PROVISIONER@OSTVisualizer",
+            "config",
+        ),
+        ("scalar", "connection:master", "SELECT DB_ID(?)", "OSTVisualizer"),
+        ("disconnect", "master"),
+        (
+            "connect",
+            "secret:OSTV_PROVISIONER@OSTVisualizer",
+            "app=None",
+            "database=OSTVisualizer",
+        ),
+        (
+            "set_extended_property",
+            "cursor:OSTVisualizer",
+            "OSTVisualizerDisposableTestRun",
+            "provision-aaaaaaaa-bbbb-cccc-dddd-eeeeee...",
+        ),
+        (
+            "set_extended_property",
+            "cursor:OSTVisualizer",
+            "OSTVisualizerUbuntuDatabase",
+            "marker",
+        ),
+        ("close-cursor", "OSTVisualizer"),
+        ("disconnect", "OSTVisualizer"),
+        (
+            "_configure_client",
+            "config",
+            "secret:OSTV_PROVISIONER@master",
+            "secret:OSTV_PROVISIONER@OSTVisualizer",
+            "secret:OSTV_CLIENT@OSTVisualizer",
+            "rotate=False",
+        ),
+        ("validate_environment", "config", "run_backup=False"),
+        (
+            "connect",
+            "secret:OSTV_PROVISIONER@OSTVisualizer",
+            "app=None",
+            "database=OSTVisualizer",
+        ),
+        (
+            "execute",
+            "OSTVisualizer",
+            "IF EXISTS (SELECT 1 FROM sys.extended_pr...",
+            "OSTVisualizerDisposableTestRun",
+            "OSTVisualizerDisposableTestRun",
+        ),
+        ("close-cursor", "OSTVisualizer"),
+        ("disconnect", "OSTVisualizer"),
+    ]
+    M_SUCCESS_EVENTS: ClassVar[list] = [
+        ("_resolve_backup_path", "config", "a.bak"),
+        ("require_private_file", "marker.txt", "label=migration validation file"),
+        ("require_private_file", "fingerprint.json", "label=migration validation file"),
+        ("read_secret", "admin.json"),
+        (
+            "connect",
+            "secret:OSTV_PROVISIONER@master",
+            "app=OSTV Container Migration",
+            "database=master",
+        ),
+        (
+            "_require_owned_server",
+            "connection:master",
+            "secret:OSTV_PROVISIONER@OSTVisualizer",
+            "config",
+        ),
+        (
+            "_require_database_absent",
+            "connection:master",
+            "OSTVisualizer",
+            "The migration target database already ex...",
+        ),
+        (
+            "_require_database_absent",
+            "connection:master",
+            "OSTV_MIGRATE_20260102_030405_0badf00d",
+            "The unique migration staging database al...",
+        ),
+        ("scalar", "connection:master", "SELECT SUSER_ID(?)", "OSTV_CLIENT"),
+        (
+            "_restore_database_files",
+            "connection:master",
+            "/var/opt/mssql/backup/a.bak",
+            "OSTV_MIGRATE_20260102_030405_0badf00d",
+            "OSTV_MIGRATE_20260102_030405_0badf00d.mdf",
+            "OSTV_MIGRATE_20260102_030405_0badf00d_log.ldf",
+        ),
+        (
+            "scalar",
+            "connection:master",
+            "SELECT DB_ID(?)",
+            "OSTV_MIGRATE_20260102_030405_0badf00d",
+        ),
+        ("disconnect", "master"),
+        (
+            "connect",
+            "secret:OSTV_PROVISIONER@OSTV_MIGRATE_20260102_030405_0badf00d",
+            "app=OSTV Migration Validation",
+            "database=OSTV_MIGRATE_20260102_030405_0b...",
+        ),
+        (
+            "set_extended_property",
+            "cursor:OSTV_MIGRATE_20260102_030405_0badf00d",
+            "OSTVisualizerDisposableTestRun",
+            "migration-aaaaaaaa-bbbb-cccc-dddd-eeeeee...",
+        ),
+        ("close-cursor", "OSTV_MIGRATE_20260102_030405_0badf00d"),
+        ("database_marker", "connection:OSTV_MIGRATE_20260102_030405_0badf00d"),
+        (
+            "require_marker",
+            "marker",
+            "11111111-2222-3333-4444-555555555555",
+            "source database",
+        ),
+        (
+            "_fingerprint_connection",
+            "OSTVisualizer",
+            "connection:OSTV_MIGRATE_20260102_030405_0badf00d",
+        ),
+        (
+            "_require_matching_fingerprint",
+            "{'database_sha256': 'abc'}",
+            "{'database_sha256': 'abc'}",
+        ),
+        (
+            "_adopt_restored_database_identity",
+            "connection:OSTV_MIGRATE_20260102_030405_0badf00d",
+        ),
+        (
+            "_location",
+            "secret:OSTV_PROVISIONER@OSTVisualizer",
+            "OSTV_MIGRATE_20260102_030405_0badf00d",
+        ),
+        ("inspect", "location", "unique-admin-secret"),
+        ("validate", "inventory"),
+        ("_require_canonical", "report", "The adopted migration database is not ca..."),
+        (
+            "set_extended_property",
+            "cursor:OSTV_MIGRATE_20260102_030405_0badf00d",
+            "OSTVisualizerUbuntuDatabase",
+            "marker",
+        ),
+        ("close-cursor", "OSTV_MIGRATE_20260102_030405_0badf00d"),
+        ("disconnect", "OSTV_MIGRATE_20260102_030405_0badf00d"),
+        (
+            "connect",
+            "secret:OSTV_PROVISIONER@master",
+            "app=OSTV Migration Adoption",
+            "database=master",
+        ),
+        (
+            "_require_owned_server",
+            "connection:master",
+            "secret:OSTV_PROVISIONER@OSTVisualizer",
+            "config",
+        ),
+        (
+            "_require_database_absent",
+            "connection:master",
+            "OSTVisualizer",
+            "The migration target appeared during val...",
+        ),
+        ("execute", "master", "ALTER DATABASE [OSTV_MIGRATE_20260102_03..."),
+        ("close-cursor", "master"),
+        ("execute", "master", "ALTER AUTHORIZATION ON DATABASE::[OSTVis..."),
+        ("close-cursor", "master"),
+        ("disconnect", "master"),
+        ("read_secret", "client.json"),
+        (
+            "_configure_client",
+            "config",
+            "secret:OSTV_PROVISIONER@master",
+            "secret:OSTV_PROVISIONER@OSTVisualizer",
+            "secret:OSTV_CLIENT@OSTVisualizer",
+            "rotate=True",
+        ),
+        ("validate_environment", "config", "run_backup=False"),
+        (
+            "connect",
+            "secret:OSTV_PROVISIONER@OSTVisualizer",
+            "app=OSTV Migration Finalization",
+            "database=OSTVisualizer",
+        ),
+        (
+            "execute",
+            "OSTVisualizer",
+            "IF EXISTS (SELECT 1 FROM sys.extended_pr...",
+            "OSTVisualizerDisposableTestRun",
+            "OSTVisualizerDisposableTestRun",
+        ),
+        ("close-cursor", "OSTVisualizer"),
+        ("disconnect", "OSTVisualizer"),
+    ]
+
+    def test_provision_creates_marks_configures_validates_then_clears_the_disposable_mark(
+        self,
+    ):
+        journal = _Journal(scalars={("SELECT DB_ID(?)", "OSTVisualizer"): 5})
+        self.assertEqual(
+            self.provision(journal),
+            {
+                "status": "configured",
+                "database_created": True,
+                "schema_version": 1,
+                "schema_checksum": "checksum",
+                "client_verified": True,
+            },
+        )
+        self.assertEqual(
+            journal.events,
+            [
+                ("read_secret", "admin.json"),
+                ("read_secret", "client.json"),
+                (
+                    "verify_secret_matches",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                    "role=admin",
+                ),
+                (
+                    "verify_secret_matches",
+                    "secret:OSTV_CLIENT@OSTVisualizer",
+                    "config",
+                    "role=client",
+                ),
+                ("require_marker", "marker", "marker", "credential"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@master",
+                    "app=None",
+                    "database=master",
+                ),
+                (
+                    "_require_owned_server",
+                    "connection:master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                ),
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0...",
+                    "OSTVisualizer",
+                ),
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
+                    "OSTV_CLIENT",
+                ),
+                ("disconnect", "master"),
+                ("SqlConnectionManager",),
+                ("SqlDatabaseCreator", "manager"),
+                ("_location", "secret:OSTV_PROVISIONER@OSTVisualizer", "master"),
+                (
+                    "create_database",
+                    "location",
+                    "OSTVisualizer",
+                    "unique-admin-secret",
+                    "actor=OSTV_PROVISIONER",
+                    "application_version=container-server",
+                ),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@master",
+                    "app=None",
+                    "database=master",
+                ),
+                (
+                    "_require_owned_server",
+                    "connection:master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                ),
+                ("scalar", "connection:master", "SELECT DB_ID(?)", "OSTVisualizer"),
+                ("disconnect", "master"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=None",
+                    "database=OSTVisualizer",
+                ),
+                (
+                    "set_extended_property",
+                    "cursor:OSTVisualizer",
+                    "OSTVisualizerDisposableTestRun",
+                    "provision-aaaaaaaa-bbbb-cccc-dddd-eeeeee...",
+                ),
+                (
+                    "set_extended_property",
+                    "cursor:OSTVisualizer",
+                    "OSTVisualizerUbuntuDatabase",
+                    "marker",
+                ),
+                ("close-cursor", "OSTVisualizer"),
+                ("disconnect", "OSTVisualizer"),
+                (
+                    "_configure_client",
+                    "config",
+                    "secret:OSTV_PROVISIONER@master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "secret:OSTV_CLIENT@OSTVisualizer",
+                    "rotate=False",
+                ),
+                ("validate_environment", "config", "run_backup=False"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=None",
+                    "database=OSTVisualizer",
+                ),
+                (
+                    "execute",
+                    "OSTVisualizer",
+                    "IF EXISTS (SELECT 1 FROM sys.extended_pr...",
+                    "OSTVisualizerDisposableTestRun",
+                    "OSTVisualizerDisposableTestRun",
+                ),
+                ("close-cursor", "OSTVisualizer"),
+                ("disconnect", "OSTVisualizer"),
+            ],
+        )
+
+    def test_provision_of_an_owned_existing_database_only_marks_configures_and_validates(
+        self,
+    ):
+        journal = _Journal(
+            scalars={
+                (
+                    "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0 ELSE 1 END",
+                    "OSTVisualizer",
+                ): 1,
+                (
+                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THEN 0 ELSE 1 END",
+                    "OSTV_CLIENT",
+                ): 1,
+            }
+        )
+        self.assertEqual(
+            self.provision(journal),
+            {
+                "status": "configured",
+                "database_created": False,
+                "schema_version": 1,
+                "schema_checksum": "checksum",
+                "client_verified": True,
+            },
+        )
+        self.assertEqual(
+            journal.events,
+            [
+                ("read_secret", "admin.json"),
+                ("read_secret", "client.json"),
+                (
+                    "verify_secret_matches",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                    "role=admin",
+                ),
+                (
+                    "verify_secret_matches",
+                    "secret:OSTV_CLIENT@OSTVisualizer",
+                    "config",
+                    "role=client",
+                ),
+                ("require_marker", "marker", "marker", "credential"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@master",
+                    "app=None",
+                    "database=master",
+                ),
+                (
+                    "_require_owned_server",
+                    "connection:master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                ),
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0...",
+                    "OSTVisualizer",
+                ),
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
+                    "OSTV_CLIENT",
+                ),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=None",
+                    "database=OSTVisualizer",
+                ),
+                ("database_marker", "connection:OSTVisualizer"),
+                ("require_marker", "marker", "marker", "database"),
+                ("disconnect", "OSTVisualizer"),
+                ("disconnect", "master"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=None",
+                    "database=OSTVisualizer",
+                ),
+                (
+                    "set_extended_property",
+                    "cursor:OSTVisualizer",
+                    "OSTVisualizerUbuntuDatabase",
+                    "marker",
+                ),
+                ("close-cursor", "OSTVisualizer"),
+                ("disconnect", "OSTVisualizer"),
+                (
+                    "_configure_client",
+                    "config",
+                    "secret:OSTV_PROVISIONER@master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "secret:OSTV_CLIENT@OSTVisualizer",
+                    "rotate=False",
+                ),
+                ("validate_environment", "config", "run_backup=False"),
+            ],
+        )
+
+    def test_provision_quarantines_and_refuses_an_existing_unmarked_database(self):
+        journal = _Journal(
+            scalars={
+                (
+                    "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0 ELSE 1 END",
+                    "OSTVisualizer",
+                ): 1
+            },
+            results={"database_marker": ""},
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.provision(journal)
+        self.assertEqual(
+            str(raised.exception),
+            (
+                "The configured database already exists without the OST "
+                "Visualizer ownership marker. A copy-only backup was created "
+                "at quarantine.bak; the database was not modified."
+            ),
+        )
+        self.assertEqual(journal.events[:8], self.P_NEW_EVENTS[:8])
+        self.assertEqual(
+            journal.events[8:],
+            [
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
+                    "OSTV_CLIENT",
+                ),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=None",
+                    "database=OSTVisualizer",
+                ),
+                ("database_marker", "connection:OSTVisualizer"),
+                (
+                    "_backup",
+                    "config",
+                    "connection:master",
+                    "OSTVisualizer",
+                    "prefix=unowned-mismatch",
+                ),
+                ("disconnect", "OSTVisualizer"),
+                ("disconnect", "master"),
+            ],
+        )
+
+    def test_provision_drops_a_half_created_database_and_the_new_client_login(self):
+        journal = _Journal(
+            scalars={("SELECT DB_ID(?)", "OSTVisualizer"): 5},
+            failures={"create_database": RuntimeError("create")},
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.provision(journal)
+        self.assertEqual(str(raised.exception), "create")
+        self.assertEqual(journal.events[:13], self.P_NEW_EVENTS[:13])
+        self.assertEqual(
+            journal.events[13:],
+            [
+                (
+                    "create_database",
+                    "location",
+                    "OSTVisualizer",
+                    "unique-admin-secret",
+                    "actor=OSTV_PROVISIONER",
+                    "application_version=container-server",
+                ),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@master",
+                    "app=None",
+                    "database=master",
+                ),
+                (
+                    "_require_owned_server",
+                    "connection:master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                ),
+                ("scalar", "connection:master", "SELECT DB_ID(?)", "OSTVisualizer"),
+                ("disconnect", "master"),
+                (
+                    "_drop_created_database",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "OSTVisualizer",
+                    "allow_configured_name=True",
+                    "disposable_marker=None",
+                ),
+                (
+                    "_drop_created_client_login",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                ),
+            ],
+        )
+
+    def test_provision_failure_before_any_database_exists_drops_only_the_new_login(
+        self,
+    ):
+        journal = _Journal(failures={"create_database": RuntimeError("create")})
+        with self.assertRaises(RuntimeError) as raised:
+            self.provision(journal)
+        self.assertEqual(str(raised.exception), "create")
+        self.assertEqual(journal.events[:13], self.P_NEW_EVENTS[:13])
+        self.assertEqual(
+            journal.events[13:],
+            [
+                (
+                    "create_database",
+                    "location",
+                    "OSTVisualizer",
+                    "unique-admin-secret",
+                    "actor=OSTV_PROVISIONER",
+                    "application_version=container-server",
+                ),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@master",
+                    "app=None",
+                    "database=master",
+                ),
+                (
+                    "_require_owned_server",
+                    "connection:master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                ),
+                ("scalar", "connection:master", "SELECT DB_ID(?)", "OSTVisualizer"),
+                ("disconnect", "master"),
+                (
+                    "_drop_created_client_login",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                ),
+            ],
+        )
+
+    def test_provision_validation_failure_drops_the_marked_database_and_reports_both_errors(
+        self,
+    ):
+        journal = _Journal(
+            scalars={("SELECT DB_ID(?)", "OSTVisualizer"): 5},
+            failures={
+                "validate_environment": RuntimeError("validate"),
+                "_drop_created_client_login": RuntimeError("login"),
+            },
+        )
+        with self.assertRaises(ExceptionGroup) as raised:
+            self.provision(journal)
+        self.assertEqual(
+            str(raised.exception),
+            (
+                "Database provisioning and deterministic cleanup both failed. "
+                "(2 sub-exceptions)"
+            ),
+        )
+        self.assertEqual(
+            [str(error) for error in raised.exception.exceptions], ["validate", "login"]
+        )
+        self.assertEqual(journal.events[:24], self.P_NEW_EVENTS[:24])
+        self.assertEqual(
+            journal.events[24:],
+            [
+                ("validate_environment", "config", "run_backup=False"),
+                (
+                    "_drop_created_database",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "OSTVisualizer",
+                    "allow_configured_name=True",
+                    "disposable_marker=provision-aaaaaaaa-bbb...",
+                ),
+                (
+                    "_drop_created_client_login",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                ),
+            ],
+        )
+
+    def test_provision_failure_on_an_existing_database_keeps_the_database_and_login(
+        self,
+    ):
+        journal = _Journal(
+            scalars={
+                (
+                    "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0 ELSE 1 END",
+                    "OSTVisualizer",
+                ): 1,
+                (
+                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THEN 0 ELSE 1 END",
+                    "OSTV_CLIENT",
+                ): 1,
+            },
+            failures={"_configure_client": RuntimeError("client")},
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.provision(journal)
+        self.assertEqual(str(raised.exception), "client")
+        self.assertEqual(
+            journal.events,
+            [
+                ("read_secret", "admin.json"),
+                ("read_secret", "client.json"),
+                (
+                    "verify_secret_matches",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                    "role=admin",
+                ),
+                (
+                    "verify_secret_matches",
+                    "secret:OSTV_CLIENT@OSTVisualizer",
+                    "config",
+                    "role=client",
+                ),
+                ("require_marker", "marker", "marker", "credential"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@master",
+                    "app=None",
+                    "database=master",
+                ),
+                (
+                    "_require_owned_server",
+                    "connection:master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                ),
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0...",
+                    "OSTVisualizer",
+                ),
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
+                    "OSTV_CLIENT",
+                ),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=None",
+                    "database=OSTVisualizer",
+                ),
+                ("database_marker", "connection:OSTVisualizer"),
+                ("require_marker", "marker", "marker", "database"),
+                ("disconnect", "OSTVisualizer"),
+                ("disconnect", "master"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=None",
+                    "database=OSTVisualizer",
+                ),
+                (
+                    "set_extended_property",
+                    "cursor:OSTVisualizer",
+                    "OSTVisualizerUbuntuDatabase",
+                    "marker",
+                ),
+                ("close-cursor", "OSTVisualizer"),
+                ("disconnect", "OSTVisualizer"),
+                (
+                    "_configure_client",
+                    "config",
+                    "secret:OSTV_PROVISIONER@master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "secret:OSTV_CLIENT@OSTVisualizer",
+                    "rotate=False",
+                ),
+            ],
+        )
+
+    def test_provision_without_a_validation_report_is_refused(self):
+        journal = _Journal(
+            scalars={
+                (
+                    "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0 ELSE 1 END",
+                    "OSTVisualizer",
+                ): 1,
+                (
+                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THEN 0 ELSE 1 END",
+                    "OSTV_CLIENT",
+                ): 1,
+            },
+            results={"validate_environment": None},
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.provision(journal)
+        self.assertEqual(
+            str(raised.exception),
+            "Database provisioning ended without canonical validation.",
+        )
+        self.assertEqual(journal.events[:8], self.P_NEW_EVENTS[:8])
+        self.assertEqual(
+            journal.events[8:],
+            [
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
+                    "OSTV_CLIENT",
+                ),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=None",
+                    "database=OSTVisualizer",
+                ),
+                ("database_marker", "connection:OSTVisualizer"),
+                ("require_marker", "marker", "marker", "database"),
+                ("disconnect", "OSTVisualizer"),
+                ("disconnect", "master"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=None",
+                    "database=OSTVisualizer",
+                ),
+                (
+                    "set_extended_property",
+                    "cursor:OSTVisualizer",
+                    "OSTVisualizerUbuntuDatabase",
+                    "marker",
+                ),
+                ("close-cursor", "OSTVisualizer"),
+                ("disconnect", "OSTVisualizer"),
+                (
+                    "_configure_client",
+                    "config",
+                    "secret:OSTV_PROVISIONER@master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "secret:OSTV_CLIENT@OSTVisualizer",
+                    "rotate=False",
+                ),
+                ("validate_environment", "config", "run_backup=False"),
+            ],
+        )
+
+    def test_migration_restores_validates_renames_configures_and_clears_the_mark(self):
+        journal = _Journal(
+            scalars={("SELECT DB_ID(?)", "OSTV_MIGRATE_20260102_030405_0badf00d"): 9}
+        )
+        self.assertEqual(
+            self.migrate(journal),
+            {
+                "status": "migration-restored",
+                "schema_valid": True,
+                "data_fingerprint_match": True,
+                "database_sha256": "abc",
+            },
+        )
+        self.assertEqual(
+            journal.events,
+            [
+                ("_resolve_backup_path", "config", "a.bak"),
+                (
+                    "require_private_file",
+                    "marker.txt",
+                    "label=migration validation file",
+                ),
+                (
+                    "require_private_file",
+                    "fingerprint.json",
+                    "label=migration validation file",
+                ),
+                ("read_secret", "admin.json"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@master",
+                    "app=OSTV Container Migration",
+                    "database=master",
+                ),
+                (
+                    "_require_owned_server",
+                    "connection:master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                ),
+                (
+                    "_require_database_absent",
+                    "connection:master",
+                    "OSTVisualizer",
+                    "The migration target database already ex...",
+                ),
+                (
+                    "_require_database_absent",
+                    "connection:master",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d",
+                    "The unique migration staging database al...",
+                ),
+                ("scalar", "connection:master", "SELECT SUSER_ID(?)", "OSTV_CLIENT"),
+                (
+                    "_restore_database_files",
+                    "connection:master",
+                    "/var/opt/mssql/backup/a.bak",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d.mdf",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d_log.ldf",
+                ),
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT DB_ID(?)",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d",
+                ),
+                ("disconnect", "master"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTV_MIGRATE_20260102_030405_0badf00d",
+                    "app=OSTV Migration Validation",
+                    "database=OSTV_MIGRATE_20260102_030405_0b...",
+                ),
+                (
+                    "set_extended_property",
+                    "cursor:OSTV_MIGRATE_20260102_030405_0badf00d",
+                    "OSTVisualizerDisposableTestRun",
+                    "migration-aaaaaaaa-bbbb-cccc-dddd-eeeeee...",
+                ),
+                ("close-cursor", "OSTV_MIGRATE_20260102_030405_0badf00d"),
+                ("database_marker", "connection:OSTV_MIGRATE_20260102_030405_0badf00d"),
+                (
+                    "require_marker",
+                    "marker",
+                    "11111111-2222-3333-4444-555555555555",
+                    "source database",
+                ),
+                (
+                    "_fingerprint_connection",
+                    "OSTVisualizer",
+                    "connection:OSTV_MIGRATE_20260102_030405_0badf00d",
+                ),
+                (
+                    "_require_matching_fingerprint",
+                    "{'database_sha256': 'abc'}",
+                    "{'database_sha256': 'abc'}",
+                ),
+                (
+                    "_adopt_restored_database_identity",
+                    "connection:OSTV_MIGRATE_20260102_030405_0badf00d",
+                ),
+                (
+                    "_location",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d",
+                ),
+                ("inspect", "location", "unique-admin-secret"),
+                ("validate", "inventory"),
+                (
+                    "_require_canonical",
+                    "report",
+                    "The adopted migration database is not ca...",
+                ),
+                (
+                    "set_extended_property",
+                    "cursor:OSTV_MIGRATE_20260102_030405_0badf00d",
+                    "OSTVisualizerUbuntuDatabase",
+                    "marker",
+                ),
+                ("close-cursor", "OSTV_MIGRATE_20260102_030405_0badf00d"),
+                ("disconnect", "OSTV_MIGRATE_20260102_030405_0badf00d"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@master",
+                    "app=OSTV Migration Adoption",
+                    "database=master",
+                ),
+                (
+                    "_require_owned_server",
+                    "connection:master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                ),
+                (
+                    "_require_database_absent",
+                    "connection:master",
+                    "OSTVisualizer",
+                    "The migration target appeared during val...",
+                ),
+                ("execute", "master", "ALTER DATABASE [OSTV_MIGRATE_20260102_03..."),
+                ("close-cursor", "master"),
+                ("execute", "master", "ALTER AUTHORIZATION ON DATABASE::[OSTVis..."),
+                ("close-cursor", "master"),
+                ("disconnect", "master"),
+                ("read_secret", "client.json"),
+                (
+                    "_configure_client",
+                    "config",
+                    "secret:OSTV_PROVISIONER@master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "secret:OSTV_CLIENT@OSTVisualizer",
+                    "rotate=True",
+                ),
+                ("validate_environment", "config", "run_backup=False"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=OSTV Migration Finalization",
+                    "database=OSTVisualizer",
+                ),
+                (
+                    "execute",
+                    "OSTVisualizer",
+                    "IF EXISTS (SELECT 1 FROM sys.extended_pr...",
+                    "OSTVisualizerDisposableTestRun",
+                    "OSTVisualizerDisposableTestRun",
+                ),
+                ("close-cursor", "OSTVisualizer"),
+                ("disconnect", "OSTVisualizer"),
+            ],
+        )
+
+    def test_migration_restore_failure_drops_the_unmarked_staging_database(self):
+        journal = _Journal(
+            scalars={("SELECT DB_ID(?)", "OSTV_MIGRATE_20260102_030405_0badf00d"): 9},
+            failures={"_restore_database_files": RuntimeError("restore")},
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.migrate(journal)
+        self.assertEqual(str(raised.exception), "restore")
+        self.assertEqual(journal.events[:9], self.M_SUCCESS_EVENTS[:9])
+        self.assertEqual(
+            journal.events[9:],
+            [
+                (
+                    "_restore_database_files",
+                    "connection:master",
+                    "/var/opt/mssql/backup/a.bak",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d.mdf",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d_log.ldf",
+                ),
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT DB_ID(?)",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d",
+                ),
+                ("disconnect", "master"),
+                (
+                    "_drop_created_database",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d",
+                    "disposable_marker=None",
+                ),
+                (
+                    "_drop_created_client_login",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                ),
+            ],
+        )
+
+    def test_migration_restore_failure_without_a_database_keeps_the_existing_login(
+        self,
+    ):
+        journal = _Journal(
+            scalars={("SELECT SUSER_ID(?)", "OSTV_CLIENT"): 3},
+            failures={"_restore_database_files": RuntimeError("restore")},
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.migrate(journal)
+        self.assertEqual(str(raised.exception), "restore")
+        self.assertEqual(journal.events[:9], self.M_SUCCESS_EVENTS[:9])
+        self.assertEqual(
+            journal.events[9:],
+            [
+                (
+                    "_restore_database_files",
+                    "connection:master",
+                    "/var/opt/mssql/backup/a.bak",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d.mdf",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d_log.ldf",
+                ),
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT DB_ID(?)",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d",
+                ),
+                ("disconnect", "master"),
+            ],
+        )
+
+    def test_migration_fingerprint_mismatch_drops_the_marked_staging_database(self):
+        journal = _Journal(
+            scalars={("SELECT DB_ID(?)", "OSTV_MIGRATE_20260102_030405_0badf00d"): 9},
+            failures={
+                "_require_matching_fingerprint": RuntimeError("mismatch"),
+                "_drop_created_database": RuntimeError("drop"),
+            },
+        )
+        with self.assertRaises(ExceptionGroup) as raised:
+            self.migrate(journal)
+        self.assertEqual(
+            str(raised.exception),
+            ("Migration and deterministic cleanup both failed. (2 sub-exceptions)"),
+        )
+        self.assertEqual(
+            [str(error) for error in raised.exception.exceptions], ["mismatch", "drop"]
+        )
+        self.assertEqual(journal.events[:18], self.M_SUCCESS_EVENTS[:18])
+        self.assertEqual(
+            journal.events[18:],
+            [
+                (
+                    "_require_matching_fingerprint",
+                    "{'database_sha256': 'abc'}",
+                    "{'database_sha256': 'abc'}",
+                ),
+                ("disconnect", "OSTV_MIGRATE_20260102_030405_0badf00d"),
+                (
+                    "_drop_created_database",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d",
+                    "disposable_marker=migration-aaaaaaaa-bbb...",
+                ),
+                (
+                    "_drop_created_client_login",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                ),
+            ],
+        )
+
+    def test_migration_mark_failure_drops_the_staging_database_without_a_marker(self):
+        journal = _Journal(
+            scalars={("SELECT DB_ID(?)", "OSTV_MIGRATE_20260102_030405_0badf00d"): 9},
+            failures={"set_extended_property": RuntimeError("mark")},
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.migrate(journal)
+        self.assertEqual(str(raised.exception), "mark")
+        self.assertEqual(journal.events[:13], self.M_SUCCESS_EVENTS[:13])
+        self.assertEqual(
+            journal.events[13:],
+            [
+                (
+                    "set_extended_property",
+                    "cursor:OSTV_MIGRATE_20260102_030405_0badf00d",
+                    "OSTVisualizerDisposableTestRun",
+                    "migration-aaaaaaaa-bbbb-cccc-dddd-eeeeee...",
+                ),
+                ("close-cursor", "OSTV_MIGRATE_20260102_030405_0badf00d"),
+                ("disconnect", "OSTV_MIGRATE_20260102_030405_0badf00d"),
+                (
+                    "_drop_created_database",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d",
+                    "disposable_marker=None",
+                ),
+                (
+                    "_drop_created_client_login",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                ),
+            ],
+        )
+
+    def test_migration_validation_failure_drops_the_renamed_database_and_keeps_the_login(
+        self,
+    ):
+        journal = _Journal(
+            scalars={
+                ("SELECT DB_ID(?)", "OSTV_MIGRATE_20260102_030405_0badf00d"): 9,
+                ("SELECT SUSER_ID(?)", "OSTV_CLIENT"): 3,
+            },
+            failures={"validate_environment": RuntimeError("validate")},
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.migrate(journal)
+        self.assertEqual(str(raised.exception), "validate")
+        self.assertEqual(journal.events[:37], self.M_SUCCESS_EVENTS[:37])
+        self.assertEqual(
+            journal.events[37:],
+            [
+                ("validate_environment", "config", "run_backup=False"),
+                (
+                    "_drop_created_database",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "OSTVisualizer",
+                    "disposable_marker=migration-aaaaaaaa-bbb...",
+                ),
+            ],
+        )
+
+    def test_migration_reports_the_operation_and_both_cleanup_failures_together(self):
+        journal = _Journal(
+            scalars={("SELECT DB_ID(?)", "OSTV_MIGRATE_20260102_030405_0badf00d"): 9},
+            failures={
+                "_configure_client": RuntimeError("client"),
+                "_drop_created_database": RuntimeError("drop"),
+                "_drop_created_client_login": RuntimeError("login"),
+            },
+        )
+        with self.assertRaises(ExceptionGroup) as raised:
+            self.migrate(journal)
+        self.assertEqual(
+            str(raised.exception),
+            ("Migration and deterministic cleanup both failed. (3 sub-exceptions)"),
+        )
+        self.assertEqual(
+            [str(error) for error in raised.exception.exceptions],
+            ["client", "drop", "login"],
+        )
+        self.assertEqual(journal.events[:36], self.M_SUCCESS_EVENTS[:36])
+        self.assertEqual(
+            journal.events[36:],
+            [
+                (
+                    "_configure_client",
+                    "config",
+                    "secret:OSTV_PROVISIONER@master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "secret:OSTV_CLIENT@OSTVisualizer",
+                    "rotate=True",
+                ),
+                (
+                    "_drop_created_database",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "OSTVisualizer",
+                    "disposable_marker=migration-aaaaaaaa-bbb...",
+                ),
+                (
+                    "_drop_created_client_login",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                ),
+            ],
+        )
+
+    def test_migration_without_a_validated_fingerprint_is_refused(self):
+        journal = _Journal(
+            scalars={("SELECT DB_ID(?)", "OSTV_MIGRATE_20260102_030405_0badf00d"): 9},
+            results={"_fingerprint_connection": None},
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.migrate(journal)
+        self.assertEqual(
+            str(raised.exception), "Migration ended without a validated fingerprint."
+        )
+        self.assertEqual(journal.events[:17], self.M_SUCCESS_EVENTS[:17])
+        self.assertEqual(
+            journal.events[17:],
+            [
+                (
+                    "_fingerprint_connection",
+                    "OSTVisualizer",
+                    "connection:OSTV_MIGRATE_20260102_030405_0badf00d",
+                ),
+                ("_require_matching_fingerprint", "None", "{'database_sha256': 'abc'}"),
+                (
+                    "_adopt_restored_database_identity",
+                    "connection:OSTV_MIGRATE_20260102_030405_0badf00d",
+                ),
+                (
+                    "_location",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "OSTV_MIGRATE_20260102_030405_0badf00d",
+                ),
+                ("inspect", "location", "unique-admin-secret"),
+                ("validate", "inventory"),
+                (
+                    "_require_canonical",
+                    "report",
+                    "The adopted migration database is not ca...",
+                ),
+                (
+                    "set_extended_property",
+                    "cursor:OSTV_MIGRATE_20260102_030405_0badf00d",
+                    "OSTVisualizerUbuntuDatabase",
+                    "marker",
+                ),
+                ("close-cursor", "OSTV_MIGRATE_20260102_030405_0badf00d"),
+                ("disconnect", "OSTV_MIGRATE_20260102_030405_0badf00d"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@master",
+                    "app=OSTV Migration Adoption",
+                    "database=master",
+                ),
+                (
+                    "_require_owned_server",
+                    "connection:master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                ),
+                (
+                    "_require_database_absent",
+                    "connection:master",
+                    "OSTVisualizer",
+                    "The migration target appeared during val...",
+                ),
+                ("execute", "master", "ALTER DATABASE [OSTV_MIGRATE_20260102_03..."),
+                ("close-cursor", "master"),
+                ("execute", "master", "ALTER AUTHORIZATION ON DATABASE::[OSTVis..."),
+                ("close-cursor", "master"),
+                ("disconnect", "master"),
+                ("read_secret", "client.json"),
+                (
+                    "_configure_client",
+                    "config",
+                    "secret:OSTV_PROVISIONER@master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "secret:OSTV_CLIENT@OSTVisualizer",
+                    "rotate=True",
+                ),
+                ("validate_environment", "config", "run_backup=False"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=OSTV Migration Finalization",
+                    "database=OSTVisualizer",
+                ),
+                (
+                    "execute",
+                    "OSTVisualizer",
+                    "IF EXISTS (SELECT 1 FROM sys.extended_pr...",
+                    "OSTVisualizerDisposableTestRun",
+                    "OSTVisualizerDisposableTestRun",
+                ),
+                ("close-cursor", "OSTVisualizer"),
+                ("disconnect", "OSTVisualizer"),
+            ],
+        )
+
+    def test_migration_without_a_validation_report_is_refused(self):
+        journal = _Journal(
+            scalars={("SELECT DB_ID(?)", "OSTV_MIGRATE_20260102_030405_0badf00d"): 9},
+            results={"validate_environment": None},
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.migrate(journal)
+        self.assertEqual(
+            str(raised.exception), "Migration ended without canonical validation."
+        )
+        self.assertEqual(journal.events, self.M_SUCCESS_EVENTS)
+
+    def test_migration_requires_the_destructive_opt_in_before_touching_anything(self):
+        journal = _Journal()
+        with self.assertRaises(RuntimeError) as raised:
+            self.migrate(journal, opt_in="restore-migration-Other")
+        self.assertEqual(
+            str(raised.exception),
+            (
+                "Set OSTV_CONFIRM_DESTRUCTIVE=restore-migration-OSTVisualizer "
+                "for migration restore."
+            ),
+        )
+        self.assertEqual(journal.events, [])
+
+    def test_migration_refuses_an_unreadable_expected_fingerprint(self):
+        journal = _Journal()
+        with self.assertRaises(RuntimeError) as raised:
+            self.migrate(journal, fingerprint_text="{broken")
+        self.assertEqual(
+            str(raised.exception), "The expected migration fingerprint is unreadable."
+        )
+        self.assertEqual(journal.events[:2], self.M_SUCCESS_EVENTS[:2])
+        self.assertEqual(
+            journal.events[2:],
+            [
+                (
+                    "require_private_file",
+                    "fingerprint.json",
+                    "label=migration validation file",
+                )
+            ],
+        )
+
+    def test_provision_failure_on_an_existing_database_drops_only_the_new_login(self):
+        journal = _Journal(
+            scalars={
+                (
+                    "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0 ELSE 1 END",
+                    "OSTVisualizer",
+                ): 1
+            },
+            failures={"_configure_client": RuntimeError("client")},
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.provision(journal)
+        self.assertEqual(str(raised.exception), "client")
+        self.assertEqual(
+            journal.events,
+            [
+                ("read_secret", "admin.json"),
+                ("read_secret", "client.json"),
+                (
+                    "verify_secret_matches",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                    "role=admin",
+                ),
+                (
+                    "verify_secret_matches",
+                    "secret:OSTV_CLIENT@OSTVisualizer",
+                    "config",
+                    "role=client",
+                ),
+                ("require_marker", "marker", "marker", "credential"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@master",
+                    "app=None",
+                    "database=master",
+                ),
+                (
+                    "_require_owned_server",
+                    "connection:master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "config",
+                ),
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0...",
+                    "OSTVisualizer",
+                ),
+                (
+                    "scalar",
+                    "connection:master",
+                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
+                    "OSTV_CLIENT",
+                ),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=None",
+                    "database=OSTVisualizer",
+                ),
+                ("database_marker", "connection:OSTVisualizer"),
+                ("require_marker", "marker", "marker", "database"),
+                ("disconnect", "OSTVisualizer"),
+                ("disconnect", "master"),
+                (
+                    "connect",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "app=None",
+                    "database=OSTVisualizer",
+                ),
+                (
+                    "set_extended_property",
+                    "cursor:OSTVisualizer",
+                    "OSTVisualizerUbuntuDatabase",
+                    "marker",
+                ),
+                ("close-cursor", "OSTVisualizer"),
+                ("disconnect", "OSTVisualizer"),
+                (
+                    "_configure_client",
+                    "config",
+                    "secret:OSTV_PROVISIONER@master",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                    "secret:OSTV_CLIENT@OSTVisualizer",
+                    "rotate=False",
+                ),
+                (
+                    "_drop_created_client_login",
+                    "config",
+                    "secret:OSTV_PROVISIONER@OSTVisualizer",
+                ),
+            ],
+        )

@@ -33,7 +33,7 @@ _PREFETCH_SHARED_CACHE_MAX_BYTES = _PAGE_CACHE_MAX_BYTES
 _BASE_RASTER_MAX_PIXELS = 20_000_000
 _IMAGE_BYTES_PER_PIXEL = 4
 _CACHEABLE_RENDER_HEADROOM = 0.95
-_CANCEL_TOKEN_KEY = "native_cancel_token"
+_NATIVE_CANCEL_KEY = "native_cancel_token"
 _render_context = threading.local()
 _FileSignature = SourceFileSignature
 _PageMetadataCacheKey = tuple[str, _FileSignature, int]
@@ -43,20 +43,20 @@ _PageCountCacheKey = tuple[str, _FileSignature]
 @contextmanager
 def scoped_pdf_render_cancellation_token(native_cancel_token) -> Iterator[None]:
     state = _render_context.__dict__
-    had_previous = _CANCEL_TOKEN_KEY in state
-    previous_token = state.get(_CANCEL_TOKEN_KEY)
-    state[_CANCEL_TOKEN_KEY] = native_cancel_token
+    had_previous = _NATIVE_CANCEL_KEY in state
+    previous_token = state.get(_NATIVE_CANCEL_KEY)
+    state[_NATIVE_CANCEL_KEY] = native_cancel_token
     try:
         yield
     finally:
         if had_previous:
-            state[_CANCEL_TOKEN_KEY] = previous_token
+            state[_NATIVE_CANCEL_KEY] = previous_token
         else:
-            state.pop(_CANCEL_TOKEN_KEY, None)
+            state.pop(_NATIVE_CANCEL_KEY, None)
 
 
 def _current_pdf_render_cancel_token():
-    return _render_context.__dict__.get(_CANCEL_TOKEN_KEY)
+    return _render_context.__dict__.get(_NATIVE_CANCEL_KEY)
 
 
 @dataclass(frozen=True)

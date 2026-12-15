@@ -16,6 +16,7 @@ from ...domain.entities.database_descriptor import DatabaseBackend
 from ...shared.texts import (
     WRITER_ROUTER_MESSAGE_DATABASE_WRITER_OPERATION_HAS_NO_ACTIVE,
 )
+from ..errors import sql_page_view_state_must_use, sql_selected_page_state_must_use
 from ..mdb.mdb_writer import MdbWriter
 from ..sql.writer import SqlProjectWriter
 from .bid_owned_identity import MissingBidOwnedUidError
@@ -377,9 +378,7 @@ class DatabaseProjectWriter(SqlProjectWriter):
             resolve_database_backend(self._descriptor_registry, db_path)
             == DatabaseBackend.SQL_SERVER
         ):
-            raise RuntimeError(
-                "SQL page view state must use per-user workspace persistence"
-            )
+            raise sql_page_view_state_must_use()
         return MdbWriter.save_page_view_state(
             self, db_path, page_uid, zoom_fac, current_x, current_y
         )
@@ -389,9 +388,7 @@ class DatabaseProjectWriter(SqlProjectWriter):
             resolve_database_backend(self._descriptor_registry, db_path)
             == DatabaseBackend.SQL_SERVER
         ):
-            raise RuntimeError(
-                "SQL selected-page state must use per-user workspace persistence"
-            )
+            raise sql_selected_page_state_must_use()
         return MdbWriter.save_bid_selected_page(self, db_path, bid_uid, page_uid)
 
 

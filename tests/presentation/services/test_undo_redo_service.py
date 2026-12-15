@@ -35,6 +35,14 @@ from ost_visualizer.presentation.texts import (
 _UNDO_MODULE = "ost_visualizer.presentation.services.undo_redo_service"
 
 
+def _write_failed() -> RuntimeError:
+    return RuntimeError("write failed")
+
+
+def _submit_failed() -> RuntimeError:
+    return RuntimeError("submit failed")
+
+
 class UndoRedoServiceTests(unittest.TestCase):
     def test_restore_rebinds_captured_lifetime_not_later_reused_uid(self):
         bid_ref = BidRef("database", "7")
@@ -108,7 +116,7 @@ class UndoRedoServiceTests(unittest.TestCase):
 
     def test_exception_during_redo_leaves_entry_on_redo_stack(self):
         def fail():
-            raise RuntimeError("write failed")
+            raise _write_failed()
 
         self.service.push_local(lambda: True, fail)
         self.service.undo()
@@ -120,7 +128,7 @@ class UndoRedoServiceTests(unittest.TestCase):
 
     def test_exception_during_undo_leaves_entry_on_undo_stack(self):
         def fail():
-            raise RuntimeError("write failed")
+            raise _write_failed()
 
         self.service.push_local(fail, lambda: True)
         with self.assertLogs(self.service.logger, level="ERROR"):
@@ -130,7 +138,7 @@ class UndoRedoServiceTests(unittest.TestCase):
 
     def test_exception_while_submitting_async_history_releases_the_transition(self):
         def explode(_complete):
-            raise RuntimeError("submit failed")
+            raise _submit_failed()
 
         self.service.push(explode, lambda _complete: None)
         with (
@@ -949,7 +957,7 @@ class UndoRedoServiceLockedBidRefusalTests(unittest.TestCase):
         self,
     ):
         def failing(_complete):
-            raise RuntimeError("submit failed")
+            raise _submit_failed()
 
         self.history.push(failing, failing)
         with (
@@ -980,7 +988,7 @@ class UndoRedoServiceLockedBidRefusalTests(unittest.TestCase):
             )
 
         def failing(_complete):
-            raise RuntimeError("submit failed")
+            raise _submit_failed()
 
         self.history.push(committed, failing)
         self.history.undo()

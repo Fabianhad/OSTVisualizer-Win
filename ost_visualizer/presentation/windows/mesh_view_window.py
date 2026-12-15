@@ -168,6 +168,29 @@ class MeshViewWindow(QtWidgets.QMainWindow):
         toolbar.setFloatable(False)
         toolbar.setIconSize(QtCore.QSize(*DEFAULT_ICON_SIZE))
         toolbar.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly)
+        cursor_actions = self._add_cursor_actions(toolbar)
+        camera_actions = self._add_camera_actions(toolbar)
+        self._add_zoom_combo(toolbar)
+        main_layout.addWidget(toolbar)
+        self._build_viewer(central, main_layout, toolbar)
+        self._install_viewer_callbacks(
+            negative_check_fn,
+            curved_check_fn,
+            selected_context_state_fn,
+            context_menu_conditions_fn,
+        )
+        self._connect_viewer_signals()
+        self._connect_toolbar_actions(cursor_actions, camera_actions)
+        SceneNavigationControls(
+            self.viewer,
+            [*cursor_actions, *camera_actions],
+            self._zoom_combo,
+            toolbar,
+        )
+
+    def _add_cursor_actions(
+        self, toolbar: QtWidgets.QToolBar
+    ) -> tuple[QtGui.QAction, QtGui.QAction, QtGui.QAction]:
         cursor_group = QtGui.QActionGroup(toolbar)
         cursor_group.setExclusive(True)
         default_action = QtGui.QAction(ACTION_ORBIT_LABEL, toolbar)
@@ -189,6 +212,11 @@ class MeshViewWindow(QtWidgets.QMainWindow):
         zoom_mode_action.setToolTip(ACTION_ZOOM_TOOLTIP)
         cursor_group.addAction(zoom_mode_action)
         toolbar.addAction(zoom_mode_action)
+        return default_action, pan_action, zoom_mode_action
+
+    def _add_camera_actions(
+        self, toolbar: QtWidgets.QToolBar
+    ) -> tuple[QtGui.QAction, QtGui.QAction, QtGui.QAction]:
         fit_action = QtGui.QAction(ACTION_RESET_VIEW_LABEL, toolbar)
         IconManager.apply(fit_action, IconId.RESET_VIEW)
         fit_action.setToolTip(ACTION_RESET_VIEW_TOOLTIP)
@@ -206,6 +234,9 @@ class MeshViewWindow(QtWidgets.QMainWindow):
             ACTION_ZOOM_OUT: zoom_out_action,
             ACTION_RESET_VIEW: fit_action,
         }
+        return fit_action, zoom_in_action, zoom_out_action
+
+    def _add_zoom_combo(self, toolbar: QtWidgets.QToolBar) -> None:
         self._zoom_combo = PopupTrackingComboBox(
             popup_hidden_delay_ms=VIEWER_ZOOM_POPUP_HIDDEN_DELAY_MS
         )
@@ -217,7 +248,13 @@ class MeshViewWindow(QtWidgets.QMainWindow):
         self._zoom_combo.setCurrentIndex(-1)
         self._zoom_combo.setEditText("100%")
         toolbar.addWidget(self._zoom_combo)
-        main_layout.addWidget(toolbar)
+
+    def _build_viewer(
+        self,
+        central: QtWidgets.QWidget,
+        main_layout: QtWidgets.QVBoxLayout,
+        toolbar: QtWidgets.QToolBar,
+    ) -> None:
         self.viewer = OpenGLViewer(central, self._color_service)
         self.viewer.set_zoom_cursor(make_zoom_cursor())
         self.viewer.set_context_menu_command_handlers(
@@ -228,6 +265,14 @@ class MeshViewWindow(QtWidgets.QMainWindow):
         self.section_cut_controls.set_height_reference(toolbar)
         main_layout.addWidget(self.section_cut_controls)
         main_layout.addWidget(self.viewer, 1)
+
+    def _install_viewer_callbacks(
+        self,
+        negative_check_fn,
+        curved_check_fn,
+        selected_context_state_fn,
+        context_menu_conditions_fn,
+    ) -> None:
         if negative_check_fn:
             self.viewer.set_negative_check_fn(negative_check_fn)
         if curved_check_fn:
@@ -236,6 +281,8 @@ class MeshViewWindow(QtWidgets.QMainWindow):
             self.viewer.set_selected_context_state_fn(selected_context_state_fn)
         if context_menu_conditions_fn:
             self.viewer.set_context_menu_conditions_fn(context_menu_conditions_fn)
+
+    def _connect_viewer_signals(self) -> None:
         self.viewer.mesh_clicked.connect(self.mesh_clicked)
         self.viewer.elements_deleted.connect(self.elements_deleted)
         self.viewer.assign_to_area_requested.connect(self.assign_to_area_requested)
@@ -251,6 +298,14 @@ class MeshViewWindow(QtWidgets.QMainWindow):
         self.viewer.tower_crane_visibility_requested.connect(
             self.tower_crane_visibility_requested
         )
+
+    def _connect_toolbar_actions(
+        self,
+        cursor_actions: tuple[QtGui.QAction, QtGui.QAction, QtGui.QAction],
+        camera_actions: tuple[QtGui.QAction, QtGui.QAction, QtGui.QAction],
+    ) -> None:
+        default_action, pan_action, zoom_mode_action = cursor_actions
+        fit_action, zoom_in_action, zoom_out_action = camera_actions
         default_action.toggled.connect(
             lambda checked: (
                 self.viewer.set_cursor_mode(CURSOR_MODE_DEFAULT) if checked else None
@@ -275,19 +330,6 @@ class MeshViewWindow(QtWidgets.QMainWindow):
         self._zoom_combo.popup_hidden.connect(self._on_zoom_popup_hidden)
         self._zoom_combo.activated.connect(self._on_zoom_combo_activated)
         self._zoom_combo.lineEdit().returnPressed.connect(self._on_zoom_text_entered)
-        SceneNavigationControls(
-            self.viewer,
-            [
-                default_action,
-                pan_action,
-                zoom_mode_action,
-                fit_action,
-                zoom_in_action,
-                zoom_out_action,
-            ],
-            self._zoom_combo,
-            toolbar,
-        )
 
     def _on_zoom_popup_shown(self) -> None:
         self._popup_open = True

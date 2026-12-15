@@ -55,6 +55,10 @@ _HINT_TEXT_RIGHT = 760.0
 ACCESS_PATH = "C:/jobs/tower.mdb"
 
 
+def _repository_must_not_be_read() -> AssertionError:
+    return AssertionError("repository must not be read")
+
+
 class FakeProjectData:
     def __init__(self, bid_ref, bid, pages, conditions, takeoffs):
         self.bid_ref = bid_ref
@@ -139,7 +143,7 @@ class SpyRepository:
 
     def load(self, bid_key):
         self.keys.append(bid_key)
-        raise AssertionError("repository must not be read")
+        raise _repository_must_not_be_read()
 
 
 def _pages():

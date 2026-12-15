@@ -16,6 +16,8 @@ from ost_visualizer.domain.entities.database_descriptor import (
 from ost_visualizer.domain.entities.file_state import FileEntry
 from tests.helpers import skips
 
+_FIXTURE_MUST_NOT_BE_PERSISTED = "must-not-be-persisted"
+
 SCHEMA_VERSION = 1
 
 
@@ -50,7 +52,7 @@ class DatabaseDescriptorDatabaseDescriptorTests(unittest.TestCase):
         )
         self.assertEqual(DatabaseDescriptor.from_dict(descriptor.to_dict()), descriptor)
         polluted = descriptor.to_dict()
-        polluted["location"]["password"] = "must-not-be-persisted"
+        polluted["location"]["password"] = _FIXTURE_MUST_NOT_BE_PERSISTED
         with self.assertRaisesRegex(ValueError, "unsupported format"):
             DatabaseDescriptor.from_dict(polluted)
 

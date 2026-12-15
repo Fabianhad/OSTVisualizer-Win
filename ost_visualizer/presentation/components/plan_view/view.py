@@ -5,10 +5,12 @@ import uuid
 import weakref
 from collections.abc import Callable, Collection
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import (
     TYPE_CHECKING,
     NamedTuple,
+    TypedDict,
+    Unpack,
     cast,
 )
 
@@ -52,7 +54,10 @@ from ....application.interfaces.i_linear_geometry import ILinearGeometry
 from ....application.interfaces.i_page_load_strategy_service import (
     IPageLoadStrategyService,
 )
-from ....application.interfaces.i_page_rendering_service import IPageRenderingService
+from ....application.interfaces.i_page_rendering_service import (
+    IPageRenderingService,
+    PageEffectSwitches,
+)
 from ....application.render_quality import (
     INTERACTIVE_PDF_RENDER_SCALE,
     baseline_render_scale,
@@ -132,6 +137,7 @@ from ...utils.annotation_paste import position_paste_anchor
 from ...utils.annotation_style_controls import TEXT_FONT_SIZES
 from ...utils.color_swatch import rounded_color_swatch
 from ...utils.image_show_mode import SHOW_BOTH
+from ...utils.keyword_options import reject_unknown_options
 from ...utils.messagebox import show_warning
 from ...utils.theme import set_palette_background
 from ...utils.themed_icon import recolor_svg
@@ -291,6 +297,107 @@ _VIEW_KEEPING_IDENTITY_KEYS = frozenset(
 )
 
 
+@dataclass(frozen=True)
+class _PdfTextBoxMapping:
+    raw_width_pts: float
+    raw_height_pts: float
+    intrinsic_rotation: int
+    view_scale: float
+    source_layer: str = PDF_INTELLIGENCE_SOURCE_MAIN
+    source_width_pts: float = 0.0
+    source_height_pts: float = 0.0
+
+
+def _takeoff_refresh_closure(
+    current_by_uid: dict[str, Takeoff],
+    incoming_by_uid: dict[str, Takeoff],
+    changed_uids: set[str],
+) -> tuple[set[str], set[str]]:
+    dependency_root_uids = set()
+    for takeoff_by_uid in (current_by_uid, incoming_by_uid):
+        for uid in changed_uids:
+            takeoff = takeoff_by_uid.get(uid)
+            if takeoff is None:
+                continue
+            dependency_root_uids.add(
+                str(takeoff.parent_uid)
+                if takeoff.is_hole and takeoff.parent_uid
+                else uid
+            )
+    affected_current_uids = {
+        uid
+        for uid, takeoff in current_by_uid.items()
+        if uid in dependency_root_uids
+        or (takeoff.is_hole and str(takeoff.parent_uid) in dependency_root_uids)
+    }
+    affected_incoming_uids = {
+        uid
+        for uid, takeoff in incoming_by_uid.items()
+        if uid in dependency_root_uids
+        or (takeoff.is_hole and str(takeoff.parent_uid) in dependency_root_uids)
+    }
+    return affected_current_uids, affected_incoming_uids
+
+
+@dataclass(frozen=True)
+class _SavedOverlaySelection:
+    selected_uids: set[str]
+    takeoff_selection: set[str]
+    annotation_selection: set[tuple[str, str]]
+    pending_takeoffs: set[str]
+    pending_annotations: set[tuple[str, str]]
+
+
+class OverlayRefreshOptions(TypedDict, total=False):
+    bid_ref: BidRef | None
+    annotations: list[BidAnnotation] | None
+    page_area_selections: dict[str, str | None] | None
+    hidden_layer_uids: set[str] | None
+    changed_takeoff_uids: list[str] | None
+    changed_annotation_uids: list[str] | None
+    changed_annotation_types: list[str] | None
+    force_overlay_refresh: bool
+
+
+@dataclass(frozen=True)
+class _OverlayRefreshRequest:
+    page: Page
+    takeoffs: list[Takeoff]
+    conditions: dict[str, Condition]
+    color_map: dict[str, str]
+    annotations: list[BidAnnotation] | None
+    page_area_selections: dict[str, str | None] | None
+    bid_ref: BidRef | None
+    hidden_layer_uids: set[str] | None
+    changed_takeoff_uids: list[str] | None
+    changed_annotation_uids: list[str] | None
+    changed_annotation_types: list[str] | None
+
+
+@dataclass(frozen=True)
+class _AnnotationRefreshPlan:
+    annotation_dict: dict[str, BidAnnotation]
+    db_uid_map: dict[str, str]
+    affected_current_keys: set[str]
+    affected_incoming_keys: set[str]
+
+
+_TAKEOFF_TEXT_STYLE_GETTERS: dict[str, Callable[[Takeoff], object]] = {
+    "dimension_font_name": lambda takeoff: takeoff.dimension_font_name,
+    "dimension_font_color": lambda takeoff: takeoff.dimension_font_color,
+    "dimension_font_size": lambda takeoff: takeoff.dimension_font_size,
+    "dimension_font_bold": lambda takeoff: takeoff.dimension_font_bold,
+    "dimension_font_italic": lambda takeoff: takeoff.dimension_font_italic,
+    "dimension_font_underline": lambda takeoff: takeoff.dimension_font_underline,
+    "name_font_name": lambda takeoff: takeoff.name_font_name,
+    "name_font_color": lambda takeoff: takeoff.name_font_color,
+    "name_font_size": lambda takeoff: takeoff.name_font_size,
+    "name_font_bold": lambda takeoff: takeoff.name_font_bold,
+    "name_font_italic": lambda takeoff: takeoff.name_font_italic,
+    "name_font_underline": lambda takeoff: takeoff.name_font_underline,
+}
+
+
 class TakeoffPlanView(
     InputHandlerMixin,
     ZoomHandlerMixin,
@@ -384,6 +491,44 @@ class TakeoffPlanView(
         self._render_loading_bar = PageRenderLoadingBar(self)
         self._missing_file_bar = PageMissingFileBar(self)
         self.viewport().installEventFilter(self)
+        self._init_render_state()
+        self._init_overlay_move_and_rotation_state()
+        self._init_selection_and_snap_state()
+        self._init_drag_and_place_state()
+        self._init_pdf_text_and_inline_edit_state()
+        view_ref = weakref.ref(self)
+
+        def release_inline_edit_on_destroy() -> None:
+            view = view_ref()
+            if view is not None:
+                view._inline_text_lifetime_item = None
+                view._editing_text_document = None
+                view._set_inline_text_edit_target()
+                view._editing_text_original = ""
+
+        self.destroyed.connect(release_inline_edit_on_destroy)
+        self._text_annotation_inline_edit_enabled: bool = True
+        self._text_annotation_inline_edit_allowed_fn = None
+        self._annotation_placement_allowed_fn = None
+        self._condition_text_toolbar = self._build_condition_text_toolbar()
+        self._condition_text_toolbar.hide()
+        self._scene.focusItemChanged.connect(self._on_scene_focus_item_changed)
+        self.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        self.setViewportUpdateMode(
+            QGraphicsView.ViewportUpdateMode.MinimalViewportUpdate
+        )
+        self.setDragMode(QGraphicsView.DragMode.NoDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self._set_palette_background()
+        self._position_viewport_overlay_bars()
+        self.zoom_changed.connect(self._update_overlay_move_handle_position)
+
+    def _init_render_state(self) -> None:
         self._current_page_loading_token: str | None = None
         self._visible_frame_loading_token: str | None = None
         self._background_item: ImageBackgroundItem | None = None
@@ -438,6 +583,8 @@ class TakeoffPlanView(
         self._zoom_cursor: QCursor = QCursor(Qt.CursorShape.CrossCursor)
         self._rotate_cursor: QCursor = QCursor(Qt.CursorShape.CrossCursor)
         self._move_overlay_cursor: QCursor = QCursor(Qt.CursorShape.SizeAllCursor)
+
+    def _init_overlay_move_and_rotation_state(self) -> None:
         self._overlay_rect_save_handler: (
             Callable[[tuple[float, float, float, float]], bool] | None
         ) = None
@@ -478,6 +625,8 @@ class TakeoffPlanView(
         self._rotate_ost_center: tuple[float, float] = (0.0, 0.0)
         self._dirty_rotations: dict[str, float] = {}
         self._rotation_before_edit: dict[str, float] = {}
+
+    def _init_selection_and_snap_state(self) -> None:
         self._rubber_band: QRubberBand | None = None
         self._rubber_band_origin = None
         self._load_initial_view_mode: str = "fit"
@@ -531,6 +680,8 @@ class TakeoffPlanView(
         self._snap_to_takeoffs_threshold_px: int = Config.DEFAULT_SNAP_THRESHOLD_PX
         self._snap_to_right_angle_enabled: bool = False
         self._snap_to_right_angle_threshold_px: int = Config.DEFAULT_SNAP_THRESHOLD_PX
+
+    def _init_drag_and_place_state(self) -> None:
         self._intelligent_paste_pending_uids: list[str] = []
         self._intelligent_paste_pending_source_anchor_ost: (
             tuple[float, float] | None
@@ -577,6 +728,8 @@ class TakeoffPlanView(
         self._draft_named_view_uid: str | None = None
         self._named_view_name_validator: Callable[[str, str | None], bool] | None = None
         self._place_preview_items: list[QGraphicsItem] = []
+
+    def _init_pdf_text_and_inline_edit_state(self) -> None:
         self._takeoff_snap_index = None
         self._pdf_snap_index = None
         self._takeoff_snap_index_dirty: bool = True
@@ -622,37 +775,6 @@ class TakeoffPlanView(
         self._editing_text_original: str = ""
         self._finishing_text_annotation_edit: bool = False
         self._finishing_named_view_rename: bool = False
-        view_ref = weakref.ref(self)
-
-        def release_inline_edit_on_destroy() -> None:
-            view = view_ref()
-            if view is not None:
-                view._inline_text_lifetime_item = None
-                view._editing_text_document = None
-                view._set_inline_text_edit_target()
-                view._editing_text_original = ""
-
-        self.destroyed.connect(release_inline_edit_on_destroy)
-        self._text_annotation_inline_edit_enabled: bool = True
-        self._text_annotation_inline_edit_allowed_fn = None
-        self._annotation_placement_allowed_fn = None
-        self._condition_text_toolbar = self._build_condition_text_toolbar()
-        self._condition_text_toolbar.hide()
-        self._scene.focusItemChanged.connect(self._on_scene_focus_item_changed)
-        self.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        self.setViewportUpdateMode(
-            QGraphicsView.ViewportUpdateMode.MinimalViewportUpdate
-        )
-        self.setDragMode(QGraphicsView.DragMode.NoDrag)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
-        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self._set_palette_background()
-        self._position_viewport_overlay_bars()
-        self.zoom_changed.connect(self._update_overlay_move_handle_position)
 
     def _build_condition_text_toolbar(self) -> QFrame:
         toolbar = QFrame(self)
@@ -1085,31 +1207,25 @@ class TakeoffPlanView(
         item = self._selected_text_item
         if item is None:
             return None
-        uid = self._selected_text_annotation_uid
-        if uid is None:
-            if item.data(2) != "condition_label":
-                self._clear_text_toolbar_target()
-                return None
-            return item
-        if item.scene() is not self._scene:
-            self._clear_text_toolbar_target()
-            return None
-        ann = self._current_annotations.get(uid)
-        if ann is None:
-            self._clear_text_toolbar_target()
-            return None
-        if ann.is_text:
-            if self._text_annotation_item(uid) is not item:
-                self._clear_text_toolbar_target()
-                return None
-            return item
-        if ann.is_dimension:
-            if not self._is_dimension_text_label_item(item):
-                self._clear_text_toolbar_target()
-                return None
+        if self._is_valid_text_toolbar_target(item):
             return item
         self._clear_text_toolbar_target()
         return None
+
+    def _is_valid_text_toolbar_target(self, item: QGraphicsTextItem) -> bool:
+        uid = self._selected_text_annotation_uid
+        if uid is None:
+            return item.data(2) == "condition_label"
+        if item.scene() is not self._scene:
+            return False
+        ann = self._current_annotations.get(uid)
+        if ann is None:
+            return False
+        if ann.is_text:
+            return self._text_annotation_item(uid) is item
+        if ann.is_dimension:
+            return bool(self._is_dimension_text_label_item(item))
+        return False
 
     def _apply_condition_text_format(self) -> None:
         item = self._active_text_toolbar_item()
@@ -2298,31 +2414,10 @@ class TakeoffPlanView(
         )
 
     def _takeoff_text_style_value(self, takeoff: Takeoff, key: str):
-        if key == "dimension_font_name":
-            return takeoff.dimension_font_name
-        if key == "dimension_font_color":
-            return takeoff.dimension_font_color
-        if key == "dimension_font_size":
-            return takeoff.dimension_font_size
-        if key == "dimension_font_bold":
-            return takeoff.dimension_font_bold
-        if key == "dimension_font_italic":
-            return takeoff.dimension_font_italic
-        if key == "dimension_font_underline":
-            return takeoff.dimension_font_underline
-        if key == "name_font_name":
-            return takeoff.name_font_name
-        if key == "name_font_color":
-            return takeoff.name_font_color
-        if key == "name_font_size":
-            return takeoff.name_font_size
-        if key == "name_font_bold":
-            return takeoff.name_font_bold
-        if key == "name_font_italic":
-            return takeoff.name_font_italic
-        if key == "name_font_underline":
-            return takeoff.name_font_underline
-        raise KeyError(key)
+        getter = _TAKEOFF_TEXT_STYLE_GETTERS.get(key)
+        if getter is None:
+            raise KeyError(key)
+        return getter(takeoff)
 
     def _apply_takeoff_text_style_values(
         self, takeoff: Takeoff, values: dict[str, object]
@@ -3039,7 +3134,15 @@ class TakeoffPlanView(
         elif page_info["media_width_pts"] and page_info["media_height_pts"]:
             raw_width_pts = float(page_info["media_width_pts"])
             raw_height_pts = float(page_info["media_height_pts"])
-        view_scale = self._scene_scale
+        mapping = _PdfTextBoxMapping(
+            raw_width_pts,
+            raw_height_pts,
+            intrinsic_rotation,
+            self._scene_scale,
+            source_layer,
+            page_width_pts,
+            page_height_pts,
+        )
         origin_x, origin_y = visible_origin
         mapped_runs: list[PdfTextRun] = []
         for run in raw_runs:
@@ -3048,13 +3151,7 @@ class TakeoffPlanView(
                 float(run.right) - origin_x,
                 float(run.bottom) - origin_y,
                 float(run.top) - origin_y,
-                raw_width_pts,
-                raw_height_pts,
-                intrinsic_rotation,
-                view_scale,
-                source_layer,
-                page_width_pts,
-                page_height_pts,
+                mapping,
             )
             if rect is None or not run.text:
                 continue
@@ -3066,13 +3163,7 @@ class TakeoffPlanView(
                     float(raw_char.right) - origin_x,
                     float(raw_char.bottom) - origin_y,
                     float(raw_char.top) - origin_y,
-                    raw_width_pts,
-                    raw_height_pts,
-                    intrinsic_rotation,
-                    view_scale,
-                    source_layer,
-                    page_width_pts,
-                    page_height_pts,
+                    mapping,
                 )
                 if char_rect is None or not raw_char.text:
                     continue
@@ -3106,16 +3197,13 @@ class TakeoffPlanView(
         right: float,
         bottom: float,
         top: float,
-        raw_width_pts: float,
-        raw_height_pts: float,
-        intrinsic_rotation: int,
-        view_scale: float,
-        source_layer: str = PDF_INTELLIGENCE_SOURCE_MAIN,
-        source_width_pts: float = 0.0,
-        source_height_pts: float = 0.0,
+        mapping: _PdfTextBoxMapping,
     ) -> tuple[float, float, float, float] | None:
         if right <= left or top <= bottom:
             return None
+        raw_width_pts = mapping.raw_width_pts
+        raw_height_pts = mapping.raw_height_pts
+        intrinsic_rotation = mapping.intrinsic_rotation
         corners = (
             self._pdf_raw_point_to_page_point(
                 left, bottom, raw_width_pts, raw_height_pts, intrinsic_rotation
@@ -3130,19 +3218,19 @@ class TakeoffPlanView(
                 right, top, raw_width_pts, raw_height_pts, intrinsic_rotation
             ),
         )
-        if source_layer == PDF_INTELLIGENCE_SOURCE_OVERLAY:
+        if mapping.source_layer == PDF_INTELLIGENCE_SOURCE_OVERLAY:
             corners = tuple(
                 self._pdf_intelligence_point_to_page_point(
-                    source_layer,
+                    mapping.source_layer,
                     x,
                     y,
-                    source_width_pts,
-                    source_height_pts,
+                    mapping.source_width_pts,
+                    mapping.source_height_pts,
                 )
                 for x, y in corners
             )
-        xs = [point[0] * view_scale for point in corners]
-        ys = [point[1] * view_scale for point in corners]
+        xs = [point[0] * mapping.view_scale for point in corners]
+        ys = [point[1] * mapping.view_scale for point in corners]
         return min(xs), min(ys), max(xs), max(ys)
 
     def _pdf_text_page_local_point(self, scene_pos: QtCore.QPointF) -> QtCore.QPointF:
@@ -4100,60 +4188,59 @@ class TakeoffPlanView(
     def _element_center(self, uid: str, cs, mode: str = "screen"):
         takeoff = self._current_takeoffs.get(uid)
         if takeoff and takeoff.position:
-            pos = cs.parse_position(takeoff.position)
-            if not pos or len(pos) < _POINT_COORDINATE_COUNT:
-                return None
-            tx = cs.transform_vertices_to_2d(pos) if mode == "screen" else pos
-            condition = self._current_conditions.get(takeoff.condition_uid)
-            if (
-                len(pos) >= _CURVED_POSITION_LENGTH
-                and condition
-                and condition.is_linear
-                and takeoff.curve >= 0
-            ):
-                rx = list(pos[:6])
-                rx[0], rx[1], rx[2], rx[3], rx[4], rx[5] = (
-                    self._linear_geom.proc_curved_pos(
-                        pos, rx[0], rx[1], rx[2], rx[3], rx[4], rx[5]
-                    )
+            return self._takeoff_element_center(takeoff, cs, mode)
+        ann = self._current_annotations.get(uid)
+        if ann and ann.is_interactive and len(ann.position) >= _POINT_COORDINATE_COUNT:
+            return self._annotation_element_center(ann, cs, mode)
+        return None
+
+    def _takeoff_element_center(self, takeoff: Takeoff, cs, mode: str):
+        pos = cs.parse_position(takeoff.position)
+        if not pos or len(pos) < _POINT_COORDINATE_COUNT:
+            return None
+        tx = cs.transform_vertices_to_2d(pos) if mode == "screen" else pos
+        condition = self._current_conditions.get(takeoff.condition_uid)
+        if (
+            len(pos) >= _CURVED_POSITION_LENGTH
+            and condition
+            and condition.is_linear
+            and takeoff.curve >= 0
+        ):
+            rx = list(pos[:6])
+            rx[0], rx[1], rx[2], rx[3], rx[4], rx[5] = (
+                self._linear_geom.proc_curved_pos(
+                    pos, rx[0], rx[1], rx[2], rx[3], rx[4], rx[5]
                 )
-                pts = cs.transform_vertices_to_2d(rx) if mode == "screen" else rx
-                return pts[4], pts[5]
-            n = len(tx) // 2
-            if condition and condition.is_area and n >= _MIN_POLYGON_POINTS:
-                return polygon_centroid(tx, n)
-            if (
-                condition
-                and condition.is_linear
-                and len(tx) >= _TWO_POINT_POSITION_LENGTH
-            ):
-                return (tx[0] + tx[2]) / 2, (tx[1] + tx[3]) / 2
+            )
+            pts = cs.transform_vertices_to_2d(rx) if mode == "screen" else rx
+            return pts[4], pts[5]
+        n = len(tx) // 2
+        if condition and condition.is_area and n >= _MIN_POLYGON_POINTS:
+            return polygon_centroid(tx, n)
+        if condition and condition.is_linear and len(tx) >= _TWO_POINT_POSITION_LENGTH:
+            return (tx[0] + tx[2]) / 2, (tx[1] + tx[3]) / 2
+        xs = [tx[i * 2] for i in range(n)]
+        ys = [tx[i * 2 + 1] for i in range(n)]
+        return (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+
+    @staticmethod
+    def _annotation_element_center(ann: BidAnnotation, cs, mode: str):
+        pos = ann.position
+        if ann.is_text:
+            tx = cs.transform_vertices_to_2d(pos[:2]) if mode == "screen" else pos[:2]
+            return tx[0], tx[1]
+        if ann.is_ink:
+            start = 1 if len(pos) % 2 == 1 else 0
+            coords = pos[start:]
+            tx = cs.transform_vertices_to_2d(coords) if mode == "screen" else coords
+        else:
+            tx = cs.transform_vertices_to_2d(pos) if mode == "screen" else pos
+        n = len(tx) // 2
+        if n >= _MIN_LINE_POINTS:
             xs = [tx[i * 2] for i in range(n)]
             ys = [tx[i * 2 + 1] for i in range(n)]
             return (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-        ann = self._current_annotations.get(uid)
-        if ann and ann.is_interactive and len(ann.position) >= _POINT_COORDINATE_COUNT:
-            pos = ann.position
-            if ann.is_text:
-                tx = (
-                    cs.transform_vertices_to_2d(pos[:2])
-                    if mode == "screen"
-                    else pos[:2]
-                )
-                return tx[0], tx[1]
-            if ann.is_ink:
-                start = 1 if len(pos) % 2 == 1 else 0
-                coords = pos[start:]
-                tx = cs.transform_vertices_to_2d(coords) if mode == "screen" else coords
-            else:
-                tx = cs.transform_vertices_to_2d(pos) if mode == "screen" else pos
-            n = len(tx) // 2
-            if n >= _MIN_LINE_POINTS:
-                xs = [tx[i * 2] for i in range(n)]
-                ys = [tx[i * 2 + 1] for i in range(n)]
-                return (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-            return tx[0], tx[1]
-        return None
+        return tx[0], tx[1]
 
     def _is_rotatable_uid(self, uid: str) -> bool:
         ann = self._current_annotations.get(uid)
@@ -4429,8 +4516,10 @@ class TakeoffPlanView(
                 invert=page.invert,
                 bitonal=page.bitonal,
                 tint_rgb=tint_rgb,
-                apply_invert_effect=True,
-                apply_bitonal_effect=tint_rgb is None,
+                effect_switches=PageEffectSwitches(
+                    apply_invert_effect=True,
+                    apply_bitonal_effect=tint_rgb is None,
+                ),
             )
         )
 
@@ -5103,16 +5192,7 @@ class TakeoffPlanView(
         next_render_identity = self._build_render_identity(page, resolved_bid_ref)
         strategy = self._load_coordinator.determine_load_strategy(page)
         project_changed = resolved_bid_ref != self._current_bid_ref
-        if not page.layer_visible:
-            expected_visual_kind = None
-        elif strategy.load_composite:
-            expected_visual_kind = VISUAL_KIND_COMPOSITE
-        elif strategy.load_main:
-            expected_visual_kind = VISUAL_KIND_PAGE
-        elif strategy.load_overlay:
-            expected_visual_kind = VISUAL_KIND_OVERLAY
-        else:
-            expected_visual_kind = None
+        expected_visual_kind = self._expected_visual_kind(page, strategy)
         has_loaded_visual_layer = (
             not strategy.needs_async_loading
             or self._loaded_visual_kind == expected_visual_kind
@@ -5154,18 +5234,12 @@ class TakeoffPlanView(
             return True
         self._cancel_pending_renders()
         saved_selection = set() if project_changed else set(self._selected_uids)
-        if project_changed:
-            saved_takeoff_selection: set[str] = set()
-            saved_annotation_selection: set[tuple[str, str]] = set()
-            saved_pending_takeoffs: set[str] = set()
-            saved_pending_annotations: set[tuple[str, str]] = set()
-        else:
-            saved_takeoff_selection, saved_annotation_selection = (
-                self._selected_overlay_identities()
-            )
-            saved_pending_takeoffs, saved_pending_annotations = (
-                self._overlay_identities_for_keys(self._pending_mutation_uids)
-            )
+        (
+            saved_takeoff_selection,
+            saved_annotation_selection,
+            saved_pending_takeoffs,
+            saved_pending_annotations,
+        ) = self._saved_overlay_identities_for_load(project_changed)
         page_changed = (
             self._current_page is not None and self._current_page.uid != page.uid
         )
@@ -5192,44 +5266,20 @@ class TakeoffPlanView(
         if not preserve_place and saved_cursor != CURSOR_MODE_PLACE:
             self._apply_cursor_mode(saved_cursor)
             self.cursor_mode_change_requested.emit(saved_cursor)
-        self._current_takeoffs = {t.uid: t for t in takeoffs}
-        self._invalidate_snap_index()
-        self._current_conditions = conditions
-        self._cancel_backout_if_invalid()
-        self._current_color_map = color_map
-        self._current_page_area_selections = page_area_selections
-        self._current_page = page
-        self._current_bid_page_uid = page.uid
-        self._current_render_identity = next_render_identity
-        self._advance_render_generation()
-        self._current_rotation = page.rotation
-        self._current_flip_x = page.flip_x
-        self._current_flip_y = page.flip_y
-        has_image_file = bool(page.has_image and page.image_path)
-        is_pdf_image = has_image_file and is_pdf_suffix(page.image_path)
-        self._scene_scale = strategy.view_scale
-        rotation = page.rotation
-        self._can_zoom_rerender = (
-            is_pdf_image
-            and (strategy.load_main or strategy.load_composite)
-            and page.layer_visible
+        self._store_loaded_page_models(
+            page,
+            takeoffs,
+            conditions,
+            color_map,
+            page_area_selections,
+            next_render_identity,
         )
-        self._is_composite_mode = strategy.load_composite
-        pdf_width_pts = strategy.pdf_width_pts
-        pdf_height_pts = strategy.pdf_height_pts
-        self._pdf_width_pts = pdf_width_pts
-        self._pdf_height_pts = pdf_height_pts
-        self._overlay_pdf_width_pts = strategy.overlay_pdf_width_pts
-        self._overlay_pdf_height_pts = strategy.overlay_pdf_height_pts
-        if strategy.show_canvas:
-            self._ensure_page_canvas(
-                strategy.placeholder_width,
-                strategy.placeholder_height,
-            )
+        rotation = page.rotation
+        self._apply_load_strategy_scene_state(page, strategy)
         page_info = self._scene_builder.build_page_info(
             page,
-            pdf_width_pts,
-            pdf_height_pts,
+            strategy.pdf_width_pts,
+            strategy.pdf_height_pts,
             strategy.view_scale,
             rotation,
         )
@@ -5260,67 +5310,156 @@ class TakeoffPlanView(
         if self._selected_uids or saved_selection:
             self.update_selection_visuals()
         if strategy.needs_async_loading:
-            self._pending_page_data = self._load_coordinator.create_pending_page_data(
+            self._start_async_page_visual_load(
                 page,
                 strategy,
-                pdf_width_pts,
-                pdf_height_pts,
+                resolved_bid_ref,
+                next_render_identity,
+                rotation,
             )
-            self._pending_page_data["load_token"] = self._current_load_token
-            self._pending_page_data["render_identity"] = dict(next_render_identity)
-            self._start_current_page_render_loading()
-            if strategy.load_composite or strategy.load_main:
-                if strategy.load_composite:
-                    base_raster_scale = self._cache_aware_base_raster_scale(
-                        strategy.main_scale,
-                        pdf_width_pts,
-                        pdf_height_pts,
-                    )
-                else:
-                    base_raster_scale = self._target_base_raster_scale(
-                        strategy.main_scale
-                    )
-                self._pending_page_data["base_raster_scale"] = base_raster_scale
-                if strategy.load_composite:
-                    self.load_composite_async(
-                        page,
-                        resolved_bid_ref,
-                        base_raster_scale,
-                    )
-                else:
-                    self.load_page_async(
-                        page.image_path,
-                        page.page_index,
-                        base_raster_scale,
-                        page.invert,
-                        page.bitonal,
-                        tint_rgb=(
-                            (255, 80, 80)
-                            if page.image_show_mode == SHOW_BOTH and page.has_overlay
-                            else None
-                        ),
-                    )
-            elif strategy.load_overlay:
-                overlay_is_pdf = bool(
-                    page.overlay_image_path and is_pdf_suffix(page.overlay_image_path)
-                )
-                overlay_render_scale = baseline_render_scale(is_pdf=overlay_is_pdf)
-                if overlay_is_pdf:
-                    overlay_render_scale = self._target_base_raster_scale(
-                        INTERACTIVE_PDF_RENDER_SCALE
-                    )
-                self._pending_page_data["overlay_render_scale"] = overlay_render_scale
-                self._pending_page_data["base_raster_scale"] = overlay_render_scale
-                self.load_overlay_async(
-                    page,
-                    page.image_show_mode,
-                    rotation,
-                    overlay_render_scale,
-                )
         else:
             self._loaded_visual_kind = expected_visual_kind
             self._mark_load_geometry_ready()
         return True
+
+    @staticmethod
+    def _expected_visual_kind(page: Page, strategy) -> str | None:
+        if not page.layer_visible:
+            return None
+        if strategy.load_composite:
+            return VISUAL_KIND_COMPOSITE
+        if strategy.load_main:
+            return VISUAL_KIND_PAGE
+        if strategy.load_overlay:
+            return VISUAL_KIND_OVERLAY
+        return None
+
+    def _saved_overlay_identities_for_load(
+        self, project_changed: bool
+    ) -> tuple[set[str], set[tuple[str, str]], set[str], set[tuple[str, str]]]:
+        if project_changed:
+            return set(), set(), set(), set()
+        saved_takeoff_selection, saved_annotation_selection = (
+            self._selected_overlay_identities()
+        )
+        saved_pending_takeoffs, saved_pending_annotations = (
+            self._overlay_identities_for_keys(self._pending_mutation_uids)
+        )
+        return (
+            saved_takeoff_selection,
+            saved_annotation_selection,
+            saved_pending_takeoffs,
+            saved_pending_annotations,
+        )
+
+    def _store_loaded_page_models(
+        self,
+        page: Page,
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        page_area_selections: dict[str, str | None] | None,
+        next_render_identity: dict,
+    ) -> None:
+        self._current_takeoffs = {t.uid: t for t in takeoffs}
+        self._invalidate_snap_index()
+        self._current_conditions = conditions
+        self._cancel_backout_if_invalid()
+        self._current_color_map = color_map
+        self._current_page_area_selections = page_area_selections
+        self._current_page = page
+        self._current_bid_page_uid = page.uid
+        self._current_render_identity = next_render_identity
+        self._advance_render_generation()
+        self._current_rotation = page.rotation
+        self._current_flip_x = page.flip_x
+        self._current_flip_y = page.flip_y
+
+    def _apply_load_strategy_scene_state(self, page: Page, strategy) -> None:
+        has_image_file = bool(page.has_image and page.image_path)
+        is_pdf_image = has_image_file and is_pdf_suffix(page.image_path)
+        self._scene_scale = strategy.view_scale
+        self._can_zoom_rerender = (
+            is_pdf_image
+            and (strategy.load_main or strategy.load_composite)
+            and page.layer_visible
+        )
+        self._is_composite_mode = strategy.load_composite
+        self._pdf_width_pts = strategy.pdf_width_pts
+        self._pdf_height_pts = strategy.pdf_height_pts
+        self._overlay_pdf_width_pts = strategy.overlay_pdf_width_pts
+        self._overlay_pdf_height_pts = strategy.overlay_pdf_height_pts
+        if strategy.show_canvas:
+            self._ensure_page_canvas(
+                strategy.placeholder_width,
+                strategy.placeholder_height,
+            )
+
+    def _start_async_page_visual_load(
+        self,
+        page: Page,
+        strategy,
+        resolved_bid_ref: BidRef | None,
+        next_render_identity: dict,
+        rotation: int,
+    ) -> None:
+        pdf_width_pts = strategy.pdf_width_pts
+        pdf_height_pts = strategy.pdf_height_pts
+        self._pending_page_data = self._load_coordinator.create_pending_page_data(
+            page,
+            strategy,
+            pdf_width_pts,
+            pdf_height_pts,
+        )
+        self._pending_page_data["load_token"] = self._current_load_token
+        self._pending_page_data["render_identity"] = dict(next_render_identity)
+        self._start_current_page_render_loading()
+        if strategy.load_composite or strategy.load_main:
+            if strategy.load_composite:
+                base_raster_scale = self._cache_aware_base_raster_scale(
+                    strategy.main_scale,
+                    pdf_width_pts,
+                    pdf_height_pts,
+                )
+            else:
+                base_raster_scale = self._target_base_raster_scale(strategy.main_scale)
+            self._pending_page_data["base_raster_scale"] = base_raster_scale
+            if strategy.load_composite:
+                self.load_composite_async(
+                    page,
+                    resolved_bid_ref,
+                    base_raster_scale,
+                )
+            else:
+                self.load_page_async(
+                    page.image_path,
+                    page.page_index,
+                    base_raster_scale,
+                    page.invert,
+                    page.bitonal,
+                    tint_rgb=(
+                        (255, 80, 80)
+                        if page.image_show_mode == SHOW_BOTH and page.has_overlay
+                        else None
+                    ),
+                )
+        elif strategy.load_overlay:
+            overlay_is_pdf = bool(
+                page.overlay_image_path and is_pdf_suffix(page.overlay_image_path)
+            )
+            overlay_render_scale = baseline_render_scale(is_pdf=overlay_is_pdf)
+            if overlay_is_pdf:
+                overlay_render_scale = self._target_base_raster_scale(
+                    INTERACTIVE_PDF_RENDER_SCALE
+                )
+            self._pending_page_data["overlay_render_scale"] = overlay_render_scale
+            self._pending_page_data["base_raster_scale"] = overlay_render_scale
+            self.load_overlay_async(
+                page,
+                page.image_show_mode,
+                rotation,
+                overlay_render_scale,
+            )
 
     def _refresh_overlays(
         self,
@@ -5406,53 +5545,15 @@ class TakeoffPlanView(
         page_area_selections: dict[str, str | None] | None,
         bid_ref: BidRef | None,
     ) -> None:
-        saved_text_annotation_identity = self._annotation_identity_for_key(
-            self._selected_text_annotation_uid
-        )
-        saved_dimension_label_identity = self._annotation_identity_for_key(
-            self._selected_dimension_text_label_target()
-        )
-        saved_condition_label_target = self._selected_condition_text_label_target()
+        saved_text_targets = self._capture_text_toolbar_targets()
         self._clear_text_selection()
         self._remove_text_annotation_draft()
         self._remove_named_view_draft()
         self.clear_selection_items()
-        saved_selection = set(self._selected_uids)
-        saved_takeoff_selection, saved_annotation_selection = (
-            self._selected_overlay_identities()
-        )
-        saved_pending_takeoffs, saved_pending_annotations = (
-            self._overlay_identities_for_keys(self._pending_mutation_uids)
-        )
+        saved = self._capture_overlay_selection()
         self._selected_uids.clear()
-        self._drag_plan_item_uid = None
-        self._drag_handle_index = -2
-        self._drag_orig_position = []
-        self._drag_item_orig_positions = {}
-        self._drag_item_orig_paths = {}
-        self._drag_item_orig_text_states = {}
-        self._drag_uid_orig_items = {}
-        self._drag_multi_orig_positions = {}
-        self._drag_last_valid_new_pos = []
-        self._drag_model_orig_position = None
-        self._drag_position_before_edit_existed = False
-        self._remove_rotate_handle()
-        self._rotation_drag_uid = None
-        self._rotation_drag_active = False
-        items_to_remove: set = set()
-        for item in self._takeoff_items:
-            items_to_remove.add(item)
-        for item, _ in self._hotlink_items:
-            items_to_remove.add(item)
-        active_inline_item = self._active_inline_text_item()
-        if active_inline_item in items_to_remove:
-            self._clear_inline_text_edit_state()
-        for item in items_to_remove:
-            if item.scene() is self._scene:
-                self._scene.removeItem(item)
-        self._takeoff_items.clear()
-        self._hotlink_items.clear()
-        self._uid_to_items = {}
+        self._reset_drag_state_for_overlay_refresh()
+        self._remove_current_overlay_items()
         self._current_page = page
         self._current_bid_page_uid = page.uid if page else None
         self._current_bid_ref = bid_ref
@@ -5482,25 +5583,94 @@ class TakeoffPlanView(
         self._apply_page_transform_to_items()
         if self._defer_page_visual_reveal:
             self._set_page_overlay_items_visible(False)
-        self._restore_selected_overlay_identities(
-            saved_takeoff_selection,
-            saved_annotation_selection,
-        )
-        self._restore_pending_overlay_identities(
-            saved_pending_takeoffs,
-            saved_pending_annotations,
-        )
-        if self._selected_uids or saved_selection:
+        self._restore_overlay_selection(saved)
+        if self._selected_uids or saved.selected_uids:
             self.update_selection_visuals()
+        self._restore_text_toolbar_targets(saved_text_targets)
+        self._restore_rotate_tool_after_overlay_refresh()
+        self._update_cursor()
+
+    def _capture_text_toolbar_targets(
+        self,
+    ) -> tuple[tuple[str, str] | None, tuple[str, str] | None, object]:
+        return (
+            self._annotation_identity_for_key(self._selected_text_annotation_uid),
+            self._annotation_identity_for_key(
+                self._selected_dimension_text_label_target()
+            ),
+            self._selected_condition_text_label_target(),
+        )
+
+    def _restore_text_toolbar_targets(
+        self,
+        targets: tuple[tuple[str, str] | None, tuple[str, str] | None, object],
+    ) -> None:
+        text_identity, dimension_label_identity, condition_label_target = targets
         self._restore_selected_text_annotation_toolbar(
-            self._annotation_key_for_identity(saved_text_annotation_identity)
+            self._annotation_key_for_identity(text_identity)
         )
         self._restore_selected_dimension_text_label_toolbar(
-            self._annotation_key_for_identity(saved_dimension_label_identity)
+            self._annotation_key_for_identity(dimension_label_identity)
         )
-        self._restore_selected_condition_text_label_toolbar(
-            saved_condition_label_target
+        self._restore_selected_condition_text_label_toolbar(condition_label_target)
+
+    def _capture_overlay_selection(self) -> _SavedOverlaySelection:
+        selected_uids = set(self._selected_uids)
+        takeoff_selection, annotation_selection = self._selected_overlay_identities()
+        pending_takeoffs, pending_annotations = self._overlay_identities_for_keys(
+            self._pending_mutation_uids
         )
+        return _SavedOverlaySelection(
+            selected_uids,
+            takeoff_selection,
+            annotation_selection,
+            pending_takeoffs,
+            pending_annotations,
+        )
+
+    def _restore_overlay_selection(self, saved: _SavedOverlaySelection) -> None:
+        self._restore_selected_overlay_identities(
+            saved.takeoff_selection,
+            saved.annotation_selection,
+        )
+        self._restore_pending_overlay_identities(
+            saved.pending_takeoffs,
+            saved.pending_annotations,
+        )
+
+    def _reset_drag_state_for_overlay_refresh(self) -> None:
+        self._drag_plan_item_uid = None
+        self._drag_handle_index = -2
+        self._drag_orig_position = []
+        self._drag_item_orig_positions = {}
+        self._drag_item_orig_paths = {}
+        self._drag_item_orig_text_states = {}
+        self._drag_uid_orig_items = {}
+        self._drag_multi_orig_positions = {}
+        self._drag_last_valid_new_pos = []
+        self._drag_model_orig_position = None
+        self._drag_position_before_edit_existed = False
+        self._remove_rotate_handle()
+        self._rotation_drag_uid = None
+        self._rotation_drag_active = False
+
+    def _remove_current_overlay_items(self) -> None:
+        items_to_remove: set = set()
+        for item in self._takeoff_items:
+            items_to_remove.add(item)
+        for item, _ in self._hotlink_items:
+            items_to_remove.add(item)
+        active_inline_item = self._active_inline_text_item()
+        if active_inline_item in items_to_remove:
+            self._clear_inline_text_edit_state()
+        for item in items_to_remove:
+            if item.scene() is self._scene:
+                self._scene.removeItem(item)
+        self._takeoff_items.clear()
+        self._hotlink_items.clear()
+        self._uid_to_items = {}
+
+    def _restore_rotate_tool_after_overlay_refresh(self) -> None:
         if self._cursor_mode == CURSOR_MODE_ROTATE:
             if not (
                 self._selected_uids and self._create_rotate_handle(self._selected_uids)
@@ -5513,7 +5683,6 @@ class TakeoffPlanView(
         ):
             self._apply_cursor_mode(CURSOR_MODE_SELECT)
             self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
-        self._update_cursor()
 
     def refresh_current_page_overlays(
         self,
@@ -5521,16 +5690,21 @@ class TakeoffPlanView(
         takeoffs: list[Takeoff],
         conditions: dict[str, Condition],
         color_map: dict[str, str],
-        bid_ref: BidRef | None = None,
-        annotations: list[BidAnnotation] | None = None,
-        page_area_selections: dict[str, str | None] | None = None,
-        hidden_layer_uids: set[str] | None = None,
-        changed_takeoff_uids: list[str] | None = None,
-        changed_annotation_uids: list[str] | None = None,
-        changed_annotation_types: list[str] | None = None,
-        force_overlay_refresh: bool = False,
+        **options: Unpack[OverlayRefreshOptions],
     ) -> bool:
-        page_area_selections = self._snapshot_page_area_selections(page_area_selections)
+        reject_unknown_options(
+            "refresh_current_page_overlays", options, OverlayRefreshOptions
+        )
+        bid_ref = options.get("bid_ref")
+        annotations = options.get("annotations")
+        hidden_layer_uids = options.get("hidden_layer_uids")
+        changed_takeoff_uids = options.get("changed_takeoff_uids")
+        changed_annotation_uids = options.get("changed_annotation_uids")
+        changed_annotation_types = options.get("changed_annotation_types")
+        force_overlay_refresh = options.get("force_overlay_refresh", False)
+        page_area_selections = self._snapshot_page_area_selections(
+            options.get("page_area_selections")
+        )
         if self._current_bid_page_uid != page.uid:
             return False
         next_render_identity = self._build_render_identity(page, bid_ref)
@@ -5549,17 +5723,19 @@ class TakeoffPlanView(
             not force_overlay_refresh
             and not hidden_layers_changed
             and self._can_skip_unchanged_overlay_refresh(
-                page=page,
-                takeoffs=takeoffs,
-                conditions=conditions,
-                color_map=color_map,
-                annotations=annotations,
-                page_area_selections=page_area_selections,
-                bid_ref=bid_ref,
-                hidden_layer_uids=hidden_layer_uids,
-                changed_takeoff_uids=changed_takeoff_uids,
-                changed_annotation_uids=changed_annotation_uids,
-                changed_annotation_types=changed_annotation_types,
+                _OverlayRefreshRequest(
+                    page=page,
+                    takeoffs=takeoffs,
+                    conditions=conditions,
+                    color_map=color_map,
+                    annotations=annotations,
+                    page_area_selections=page_area_selections,
+                    bid_ref=bid_ref,
+                    hidden_layer_uids=hidden_layer_uids,
+                    changed_takeoff_uids=changed_takeoff_uids,
+                    changed_annotation_uids=changed_annotation_uids,
+                    changed_annotation_types=changed_annotation_types,
+                )
             )
         ):
             return True
@@ -5652,42 +5828,75 @@ class TakeoffPlanView(
         return refreshed
 
     def _can_skip_unchanged_overlay_refresh(
+        self, request: _OverlayRefreshRequest
+    ) -> bool:
+        if (
+            request.changed_takeoff_uids
+            or request.changed_annotation_uids
+            or request.changed_annotation_types
+        ):
+            return False
+        if request.hidden_layer_uids is None:
+            return False
+        if self._has_unflushed_overlay_edits():
+            return False
+        if not self._overlay_refresh_models_match(request):
+            return False
+        return self._incoming_annotations_match_current(request.annotations)
+
+    def _has_unflushed_overlay_edits(self) -> bool:
+        if self._defer_page_visual_reveal:
+            return True
+        if self._editing_annotation_uids():
+            return True
+        return bool(self._dirty_positions or self._dirty_ann_positions)
+
+    def _overlay_refresh_models_match(self, request: _OverlayRefreshRequest) -> bool:
+        if request.page != self._current_page:
+            return False
+        if request.bid_ref != self._current_bid_ref:
+            return False
+        return self._overlay_inputs_match_current(
+            request.takeoffs,
+            request.conditions,
+            request.color_map,
+            request.page_area_selections,
+        )
+
+    def _overlay_inputs_match_current(
         self,
-        page: Page,
         takeoffs: list[Takeoff],
         conditions: dict[str, Condition],
         color_map: dict[str, str],
-        annotations: list[BidAnnotation] | None,
         page_area_selections: dict[str, str | None] | None,
-        bid_ref: BidRef | None,
-        hidden_layer_uids: set[str] | None,
-        changed_takeoff_uids: list[str] | None,
-        changed_annotation_uids: list[str] | None,
-        changed_annotation_types: list[str] | None,
     ) -> bool:
-        if changed_takeoff_uids or changed_annotation_uids or changed_annotation_types:
-            return False
-        if hidden_layer_uids is None:
-            return False
-        if self._defer_page_visual_reveal:
-            return False
-        if self._editing_annotation_uids():
-            return False
-        if self._dirty_positions or self._dirty_ann_positions:
-            return False
-        if page != self._current_page:
-            return False
-        if bid_ref != self._current_bid_ref:
-            return False
         incoming_takeoffs = {str(takeoff.uid): takeoff for takeoff in takeoffs}
         if incoming_takeoffs != self._current_takeoffs:
             return False
+        return self._overlay_styles_match_current(
+            conditions, color_map, page_area_selections
+        )
+
+    def _overlay_styles_match_current(
+        self,
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        page_area_selections: dict[str, str | None] | None,
+        *,
+        allow_page_area_change: bool = False,
+    ) -> bool:
         if conditions != self._current_conditions:
             return False
         if color_map != self._current_color_map:
             return False
-        if page_area_selections != self._current_page_area_selections:
-            return False
+        return (
+            allow_page_area_change
+            or page_area_selections == self._current_page_area_selections
+        )
+
+    def _incoming_annotations_match_current(
+        self, annotations: list[BidAnnotation] | None
+    ) -> bool:
         annotation_dict, db_uid_map = _build_annotation_dict(
             annotations or [],
             takeoff_uids=set(self._current_takeoffs.keys()),
@@ -5869,6 +6078,7 @@ class TakeoffPlanView(
 
     def _try_refresh_changed_annotation_overlays(
         self,
+        *,
         page: Page,
         takeoffs: list[Takeoff],
         conditions: dict[str, Condition],
@@ -5887,15 +6097,49 @@ class TakeoffPlanView(
         )
         if changed_identities is None:
             return False
-        incoming_takeoffs = {str(takeoff.uid): takeoff for takeoff in takeoffs}
-        if incoming_takeoffs != self._current_takeoffs:
+        if not self._overlay_inputs_match_current(
+            takeoffs, conditions, color_map, page_area_selections
+        ):
             return False
-        if conditions != self._current_conditions:
+        plan = self._annotation_refresh_plan(annotations, changed_identities)
+        if plan is None:
             return False
-        if color_map != self._current_color_map:
-            return False
-        if page_area_selections != self._current_page_area_selections:
-            return False
+        saved_text_targets = self._capture_text_toolbar_targets()
+        saved = self._capture_overlay_selection()
+        self._remove_annotation_overlay_items(plan.affected_current_keys)
+        new_items, hotlinks, ann_uid_to_items = self._build_changed_annotation_items(
+            page, plan
+        )
+        self._takeoff_items.extend(new_items)
+        self._hotlink_items.extend(hotlinks)
+        self._adopt_incoming_overlay_state(
+            page,
+            bid_ref,
+            conditions,
+            color_map,
+            page_area_selections,
+            plan.annotation_dict,
+            plan.db_uid_map,
+        )
+        for key in plan.affected_incoming_keys:
+            self._register_uid_items(key, ann_uid_to_items.get(key, []))
+        self._prepare_new_overlay_items(new_items)
+        self._restore_overlay_selection(saved)
+        affected_keys = plan.affected_current_keys | plan.affected_incoming_keys
+        if (
+            self._selected_uids != saved.selected_uids
+            or saved.selected_uids & affected_keys
+        ):
+            self.update_selection_visuals()
+        self._restore_text_toolbar_targets(saved_text_targets)
+        self._update_cursor()
+        return True
+
+    def _annotation_refresh_plan(
+        self,
+        annotations: list[BidAnnotation] | None,
+        changed_identities: set[tuple[str, str]],
+    ) -> _AnnotationRefreshPlan | None:
         incoming_annotations = self._annotations_with_dirty_positions(annotations or [])
         annotation_dict, db_uid_map = _build_annotation_dict(
             incoming_annotations or [],
@@ -5908,26 +6152,26 @@ class TakeoffPlanView(
             annotation_dict, db_uid_map
         )
         if current_by_identity is None or incoming_by_identity is None:
-            return False
+            return None
         current_identities = set(current_by_identity)
         incoming_identities = set(incoming_by_identity)
         if not changed_identities.issubset(current_identities | incoming_identities):
-            return False
+            return None
         affected_current = current_identities & changed_identities
         affected_incoming = incoming_identities & changed_identities
         if not affected_current and not affected_incoming:
-            return False
+            return None
         if (current_identities - changed_identities) != (
             incoming_identities - changed_identities
         ):
-            return False
-        for identity in current_identities - changed_identities:
-            current_key = current_by_identity[identity]
-            incoming_key = incoming_by_identity[identity]
-            if current_key != incoming_key:
-                return False
-            if self._current_annotations[current_key] != annotation_dict[incoming_key]:
-                return False
+            return None
+        if not self._unchanged_annotations_match(
+            current_identities - changed_identities,
+            current_by_identity,
+            incoming_by_identity,
+            annotation_dict,
+        ):
+            return None
         affected_current_keys = {
             current_by_identity[identity] for identity in affected_current
         }
@@ -5940,22 +6184,37 @@ class TakeoffPlanView(
             or editing_uids & affected_incoming_keys
             or editing_uids & {identity[0] for identity in changed_identities}
         ):
-            return False
-        saved_text_annotation_identity = self._annotation_identity_for_key(
-            self._selected_text_annotation_uid
+            return None
+        return _AnnotationRefreshPlan(
+            annotation_dict,
+            db_uid_map,
+            affected_current_keys,
+            affected_incoming_keys,
         )
-        saved_dimension_label_identity = self._annotation_identity_for_key(
-            self._selected_dimension_text_label_target()
-        )
-        saved_condition_label_target = self._selected_condition_text_label_target()
-        saved_selection = set(self._selected_uids)
-        saved_takeoff_selection, saved_annotation_selection = (
-            self._selected_overlay_identities()
-        )
-        saved_pending_takeoffs, saved_pending_annotations = (
-            self._overlay_identities_for_keys(self._pending_mutation_uids)
-        )
-        self._remove_annotation_overlay_items(affected_current_keys)
+
+    def _unchanged_annotations_match(
+        self,
+        unchanged_identities: set[tuple[str, str]],
+        current_by_identity: dict[tuple[str, str], str],
+        incoming_by_identity: dict[tuple[str, str], str],
+        annotation_dict: dict[str, BidAnnotation],
+    ) -> bool:
+        for identity in unchanged_identities:
+            current_key = current_by_identity[identity]
+            incoming_key = incoming_by_identity[identity]
+            if current_key != incoming_key:
+                return False
+            if self._current_annotations[current_key] != annotation_dict[incoming_key]:
+                return False
+        return True
+
+    def _build_changed_annotation_items(
+        self, page: Page, plan: _AnnotationRefreshPlan
+    ) -> tuple[
+        list[QGraphicsItem],
+        "list[tuple[QGraphicsItem, HotlinkDto]]",
+        dict[str, list[QGraphicsItem]],
+    ]:
         page_info = self._scene_builder.build_page_info(
             page,
             self._pdf_width_pts,
@@ -5965,23 +6224,28 @@ class TakeoffPlanView(
         )
         annotations_to_render = [
             (key, annotation)
-            for key, annotation in annotation_dict.items()
-            if key in affected_incoming_keys
+            for key, annotation in plan.annotation_dict.items()
+            if key in plan.affected_incoming_keys
         ]
-        new_items: list[QGraphicsItem] = []
-        hotlinks: list[tuple[QGraphicsItem, HotlinkDto]] = []
-        ann_uid_to_items: dict[str, list[QGraphicsItem]] = {}
-        if annotations_to_render:
-            new_items, hotlinks, ann_uid_to_items = (
-                self._scene_builder.add_annotation_overlays(
-                    self._scene,
-                    annotations_to_render,
-                    page_info,
-                    self._current_bid_page_uid,
-                )
-            )
-        self._takeoff_items.extend(new_items)
-        self._hotlink_items.extend(hotlinks)
+        if not annotations_to_render:
+            return [], [], {}
+        return self._scene_builder.add_annotation_overlays(
+            self._scene,
+            annotations_to_render,
+            page_info,
+            self._current_bid_page_uid,
+        )
+
+    def _adopt_incoming_overlay_state(
+        self,
+        page: Page,
+        bid_ref: BidRef | None,
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        page_area_selections: dict[str, str | None] | None,
+        annotation_dict: dict[str, BidAnnotation],
+        db_uid_map: dict[str, str],
+    ) -> None:
         self._current_page = page
         self._current_bid_page_uid = page.uid
         self._current_bid_ref = bid_ref
@@ -5991,8 +6255,8 @@ class TakeoffPlanView(
         self._current_page_area_selections = page_area_selections
         self._current_annotations = annotation_dict
         self._ann_db_uid_map = db_uid_map
-        for key in affected_incoming_keys:
-            self._register_uid_items(key, ann_uid_to_items.get(key, []))
+
+    def _prepare_new_overlay_items(self, new_items: list[QGraphicsItem]) -> None:
         page_transform = self._current_page_transform()
         if page_transform is not None:
             for item in new_items:
@@ -6000,28 +6264,6 @@ class TakeoffPlanView(
         if self._defer_page_visual_reveal:
             for item in new_items:
                 item.setVisible(False)
-        self._restore_selected_overlay_identities(
-            saved_takeoff_selection,
-            saved_annotation_selection,
-        )
-        self._restore_pending_overlay_identities(
-            saved_pending_takeoffs,
-            saved_pending_annotations,
-        )
-        affected_keys = affected_current_keys | affected_incoming_keys
-        if self._selected_uids != saved_selection or saved_selection & affected_keys:
-            self.update_selection_visuals()
-        self._restore_selected_text_annotation_toolbar(
-            self._annotation_key_for_identity(saved_text_annotation_identity)
-        )
-        self._restore_selected_dimension_text_label_toolbar(
-            self._annotation_key_for_identity(saved_dimension_label_identity)
-        )
-        self._restore_selected_condition_text_label_toolbar(
-            saved_condition_label_target
-        )
-        self._update_cursor()
-        return True
 
     def _try_refresh_changed_takeoff_overlays(
         self,
@@ -6040,31 +6282,22 @@ class TakeoffPlanView(
         current_by_uid = {
             str(uid): takeoff for uid, takeoff in self._current_takeoffs.items()
         }
-        current_uids = set(current_by_uid)
         incoming_by_uid = {str(takeoff.uid): takeoff for takeoff in takeoffs}
-        incoming_uids = set(incoming_by_uid)
         changed_uids = {str(uid) for uid in changed_takeoff_uids if uid}
-        if not changed_uids or not changed_uids.intersection(
-            current_uids | incoming_uids
+        if not self._takeoff_change_is_isolated(
+            current_by_uid, incoming_by_uid, changed_uids
         ):
             return False
-        if current_uids.symmetric_difference(incoming_uids) - changed_uids:
-            return False
-        unchanged_uids = (current_uids & incoming_uids) - changed_uids
-        if any(current_by_uid[uid] != incoming_by_uid[uid] for uid in unchanged_uids):
-            return False
-        if conditions != self._current_conditions:
-            return False
-        if color_map != self._current_color_map:
-            return False
-        if (
-            not allow_page_area_change
-            and page_area_selections != self._current_page_area_selections
+        if not self._overlay_styles_match_current(
+            conditions,
+            color_map,
+            page_area_selections,
+            allow_page_area_change=allow_page_area_change,
         ):
             return False
         annotation_dict, db_uid_map = _build_annotation_dict(
             annotations or [],
-            takeoff_uids=incoming_uids,
+            takeoff_uids=set(incoming_by_uid),
         )
         if (
             annotation_dict != self._current_annotations
@@ -6073,79 +6306,32 @@ class TakeoffPlanView(
             return False
         if any(uid in self._current_annotations for uid in changed_uids):
             return False
-        dependency_root_uids = set()
-        for takeoff_by_uid in (current_by_uid, incoming_by_uid):
-            for uid in changed_uids:
-                takeoff = takeoff_by_uid.get(uid)
-                if takeoff is None:
-                    continue
-                dependency_root_uids.add(
-                    str(takeoff.parent_uid)
-                    if takeoff.is_hole and takeoff.parent_uid
-                    else uid
-                )
-        affected_current_uids = {
-            uid
-            for uid, takeoff in current_by_uid.items()
-            if uid in dependency_root_uids
-            or (takeoff.is_hole and str(takeoff.parent_uid) in dependency_root_uids)
-        }
-        affected_incoming_uids = {
-            uid
-            for uid, takeoff in incoming_by_uid.items()
-            if uid in dependency_root_uids
-            or (takeoff.is_hole and str(takeoff.parent_uid) in dependency_root_uids)
-        }
-        affected_takeoffs = [
-            incoming_by_uid[uid] for uid in sorted(affected_incoming_uids)
-        ]
-        new_items: list[QGraphicsItem] = []
-        uid_to_items: dict[str, list[QGraphicsItem]] = {}
-        try:
-            page_info = self._scene_builder.build_page_info(
-                page,
-                self._pdf_width_pts,
-                self._pdf_height_pts,
-                self._scene_scale,
-                page.rotation,
-            )
-            if affected_takeoffs:
-                new_items, uid_to_items = (
-                    self._scene_builder.add_takeoff_overlays_subset(
-                        self._scene,
-                        takeoffs,
-                        affected_takeoffs,
-                        conditions,
-                        color_map,
-                        page_info,
-                        page_area_selections,
-                        inactive_object_color=self._inactive_object_color,
-                    )
-                )
-        except ValueError:
-            return False
-        if set(uid_to_items) != affected_incoming_uids:
-            for item in new_items:
-                if item.scene() is self._scene:
-                    self._scene.removeItem(item)
-            return False
-        saved_selection = set(self._selected_uids)
-        saved_takeoff_selection, saved_annotation_selection = (
-            self._selected_overlay_identities()
+        affected_current_uids, affected_incoming_uids = _takeoff_refresh_closure(
+            current_by_uid, incoming_by_uid, changed_uids
         )
-        saved_pending_takeoffs, saved_pending_annotations = (
-            self._overlay_identities_for_keys(self._pending_mutation_uids)
+        built = self._build_changed_takeoff_items(
+            page,
+            takeoffs,
+            [incoming_by_uid[uid] for uid in sorted(affected_incoming_uids)],
+            conditions,
+            color_map,
+            page_area_selections,
         )
+        if built is None or set(built[1]) != affected_incoming_uids:
+            self._remove_unused_overlay_items(built)
+            return False
+        new_items, uid_to_items = built
+        saved = self._capture_overlay_selection()
         self._remove_annotation_overlay_items(affected_current_uids)
-        self._current_page = page
-        self._current_bid_page_uid = page.uid
-        self._current_bid_ref = bid_ref
-        self._current_render_identity = self._build_render_identity(page, bid_ref)
-        self._current_conditions = conditions
-        self._current_color_map = color_map
-        self._current_page_area_selections = page_area_selections
-        self._current_annotations = annotation_dict
-        self._ann_db_uid_map = db_uid_map
+        self._adopt_incoming_overlay_state(
+            page,
+            bid_ref,
+            conditions,
+            color_map,
+            page_area_selections,
+            annotation_dict,
+            db_uid_map,
+        )
         self._current_takeoffs = incoming_by_uid
         for uid in sorted(affected_incoming_uids):
             self._register_uid_items(uid, uid_to_items[uid])
@@ -6154,26 +6340,77 @@ class TakeoffPlanView(
             takeoffs,
             self._uid_to_items,
         )
-        page_transform = self._current_page_transform()
-        if page_transform is not None:
-            for item in new_items:
-                item.setTransform(page_transform)
-        if self._defer_page_visual_reveal:
-            for item in new_items:
-                item.setVisible(False)
-        self._restore_selected_overlay_identities(
-            saved_takeoff_selection,
-            saved_annotation_selection,
-        )
-        self._restore_pending_overlay_identities(
-            saved_pending_takeoffs,
-            saved_pending_annotations,
-        )
-        if self._selected_uids != saved_selection or saved_selection & changed_uids:
+        self._prepare_new_overlay_items(new_items)
+        self._restore_overlay_selection(saved)
+        if (
+            self._selected_uids != saved.selected_uids
+            or saved.selected_uids & changed_uids
+        ):
             self.update_selection_visuals()
         self._invalidate_snap_index()
         self._update_cursor()
         return True
+
+    @staticmethod
+    def _takeoff_change_is_isolated(
+        current_by_uid: dict[str, Takeoff],
+        incoming_by_uid: dict[str, Takeoff],
+        changed_uids: set[str],
+    ) -> bool:
+        current_uids = set(current_by_uid)
+        incoming_uids = set(incoming_by_uid)
+        if not changed_uids or not changed_uids.intersection(
+            current_uids | incoming_uids
+        ):
+            return False
+        if current_uids.symmetric_difference(incoming_uids) - changed_uids:
+            return False
+        unchanged_uids = (current_uids & incoming_uids) - changed_uids
+        return not any(
+            current_by_uid[uid] != incoming_by_uid[uid] for uid in unchanged_uids
+        )
+
+    def _build_changed_takeoff_items(
+        self,
+        page: Page,
+        takeoffs: list[Takeoff],
+        affected_takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        page_area_selections: dict[str, str | None] | None,
+    ) -> tuple[list[QGraphicsItem], dict[str, list[QGraphicsItem]]] | None:
+        try:
+            page_info = self._scene_builder.build_page_info(
+                page,
+                self._pdf_width_pts,
+                self._pdf_height_pts,
+                self._scene_scale,
+                page.rotation,
+            )
+            if not affected_takeoffs:
+                return [], {}
+            return self._scene_builder.add_takeoff_overlays_subset(
+                self._scene,
+                takeoffs,
+                affected_takeoffs,
+                conditions,
+                color_map,
+                page_info,
+                page_area_selections,
+                inactive_object_color=self._inactive_object_color,
+            )
+        except ValueError:
+            return None
+
+    def _remove_unused_overlay_items(
+        self,
+        built: tuple[list[QGraphicsItem], dict[str, list[QGraphicsItem]]] | None,
+    ) -> None:
+        if built is None:
+            return
+        for item in built[0]:
+            if item.scene() is self._scene:
+                self._scene.removeItem(item)
 
     def clear(
         self,
@@ -6192,6 +6429,24 @@ class TakeoffPlanView(
         self._clear_missing_page_file_status()
         self.cancel_overlay_move_mode(restore_preview=True)
         self.finish_intelligent_paste_placement()
+        self._clear_place_session_for_reset(preserve_place_session)
+        self._flush_dirty_rotations()
+        self._flush_dirty_positions()
+        self._clear_page_visual_items()
+        self._clear_scene_overlay_models()
+        self._clear_drag_and_rotation_state()
+        if not preserve_place_session:
+            self._apply_cursor_mode(CURSOR_MODE_SELECT)
+        self._clear_paste_backout_session()
+        self._clear_current_page_state()
+        if report_selection_cleared:
+            self.takeoff_selection_changed.emit([])
+        if not preserve_place_session:
+            self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
+        if notify_page_cleared and had_page:
+            self.page_cleared.emit()
+
+    def _clear_place_session_for_reset(self, preserve_place_session: bool) -> None:
         if self._place_session_uid is not None and not preserve_place_session:
             self._exit_place_mode()
         elif preserve_place_session and self._place_session_uid is not None:
@@ -6206,8 +6461,8 @@ class TakeoffPlanView(
         if not preserve_place_session:
             self._clear_backout_state()
             self._exit_annotation_place_mode()
-        self._flush_dirty_rotations()
-        self._flush_dirty_positions()
+
+    def _clear_page_visual_items(self) -> None:
         self._cancel_high_res_frame_requests()
         if self._is_live_graphics_item(self._background_item):
             self._background_item.clear_image()
@@ -6224,6 +6479,8 @@ class TakeoffPlanView(
         self._visible_frame_scale = 0.0
         self._cancel_optional_base_correction()
         self._base_raster_scale = 0.0
+
+    def _clear_scene_overlay_models(self) -> None:
         self._selection_items.clear()
         self._handle_infos.clear()
         self._selected_uids.clear()
@@ -6247,6 +6504,8 @@ class TakeoffPlanView(
         self._current_annotations = {}
         self._ann_db_uid_map = {}
         self._hidden_layer_uids.clear()
+
+    def _clear_drag_and_rotation_state(self) -> None:
         self._select_band_origin = None
         self._select_band_active = False
         self._select_band_dragged = False
@@ -6283,14 +6542,16 @@ class TakeoffPlanView(
         self._rotate_ost_center = (0.0, 0.0)
         self._dirty_rotations.clear()
         self._rotation_before_edit.clear()
-        if not preserve_place_session:
-            self._apply_cursor_mode(CURSOR_MODE_SELECT)
+
+    def _clear_paste_backout_session(self) -> None:
         if self._paste_backout_active:
             self._paste_backout_active = False
             self._paste_backout_sources = []
             self._paste_backout_source_bid_uid = None
             self._paste_backout_group_centroid = (0.0, 0.0)
             self.clear_paste_backout_preview()
+
+    def _clear_current_page_state(self) -> None:
         self._current_page = None
         self._current_bid_ref = None
         self._current_bid_page_uid = None
@@ -6322,12 +6583,6 @@ class TakeoffPlanView(
         self._saved_scroll_state = None
         self._pending_page_data = None
         self._deferred_page_visual_result = None
-        if report_selection_cleared:
-            self.takeoff_selection_changed.emit([])
-        if not preserve_place_session:
-            self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
-        if notify_page_cleared and had_page:
-            self.page_cleared.emit()
 
     def set_cursor_mode(self, mode: str) -> None:
         if mode in EDITING_CURSOR_MODES and not (

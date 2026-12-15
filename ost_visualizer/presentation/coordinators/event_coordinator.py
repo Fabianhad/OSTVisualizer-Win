@@ -1,5 +1,7 @@
 from collections.abc import Iterable
 
+from ..errors import eventbus_subscription_cleanup_failed
+
 
 class EventCoordinator:
     def __init__(self, event_bus):
@@ -36,4 +38,4 @@ class EventCoordinator:
         if len(errors) == 1:
             raise errors[0]
         if errors:
-            raise ExceptionGroup("EventBus subscription cleanup failed", errors)
+            raise eventbus_subscription_cleanup_failed(errors)

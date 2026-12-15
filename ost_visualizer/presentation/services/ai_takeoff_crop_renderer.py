@@ -5,6 +5,7 @@ import zlib
 from PySide6.QtGui import QImage
 
 from ...application.dtos.ai_takeoff_dtos import CropPlan
+from ..errors import cannot_encode_an_empty_image
 from ..visualization.utils.image_bands import convert_to_format
 
 PNG_COMPRESSION_LEVEL = 6
@@ -41,7 +42,7 @@ def render_crop_png(pdf_source, plan: CropPlan) -> dict:
 
 def encode_png(image: QImage) -> bytes:
     if image.isNull():
-        raise ValueError("Cannot encode an empty image")
+        raise cannot_encode_an_empty_image()
     rgba = convert_to_format(image, QImage.Format.Format_RGBA8888)
     width = rgba.width()
     height = rgba.height()

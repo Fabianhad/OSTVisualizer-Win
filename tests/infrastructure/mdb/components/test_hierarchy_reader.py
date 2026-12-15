@@ -33,6 +33,10 @@ _PageRow = namedtuple(
 )
 
 
+def _missing(table, column) -> RuntimeError:
+    return RuntimeError(f"Missing {table}.{column}")
+
+
 class _Cursor:
     def __init__(self, folder_rows, page_rows):
         self._folder_rows = folder_rows
@@ -150,7 +154,7 @@ class _SqliteHierarchySchema:
 
     def require_column(self, table, column):
         if not self.column_exists(table, column):
-            raise RuntimeError(f"Missing {table}.{column}")
+            raise _missing(table, column)
 
     def optional_column(self, table, column, default):
         if self.column_exists(table, column):

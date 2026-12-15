@@ -22,6 +22,22 @@ from ost_visualizer.presentation.windows.mesh_view_window import MeshViewWindow
 from tests.presentation.windows.detached_controls_support import FakeWindowIconProvider
 
 
+def _timer_stop_failed() -> RuntimeError:
+    return RuntimeError("timer stop failed")
+
+
+def _viewer_already_deleted() -> RuntimeError:
+    return RuntimeError("viewer already deleted")
+
+
+def _viewer_cleanup_failed() -> RuntimeError:
+    return RuntimeError("viewer cleanup failed")
+
+
+def _signal_already_disconnected() -> RuntimeError:
+    return RuntimeError("signal already disconnected")
+
+
 class MeshViewWindowCleanupTests(unittest.TestCase):
     def test_mesh_window_cleanup_clears_external_callback_references(self):
         window = MeshViewWindow.__new__(MeshViewWindow)
@@ -72,19 +88,19 @@ class MeshViewWindowCleanupTests(unittest.TestCase):
 
         def fail_timer_stop():
             cleanup_calls.append("timer-stop")
-            raise RuntimeError("timer stop failed")
+            raise _timer_stop_failed()
 
         def fail_viewer_block(_blocked):
             cleanup_calls.append("viewer-block")
-            raise RuntimeError("viewer already deleted")
+            raise _viewer_already_deleted()
 
         def fail_viewer_cleanup():
             cleanup_calls.append("viewer-cleanup")
-            raise RuntimeError("viewer cleanup failed")
+            raise _viewer_cleanup_failed()
 
         def already_disconnected(_callback):
             cleanup_calls.append("timer-disconnect")
-            raise RuntimeError("signal already disconnected")
+            raise _signal_already_disconnected()
 
         window._is_closing = False
         window._resize_timer = SimpleNamespace(

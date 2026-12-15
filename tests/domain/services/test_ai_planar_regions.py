@@ -2,7 +2,6 @@ import inspect
 import itertools
 import linecache
 import math
-import random
 import re
 import sys
 import time
@@ -12,6 +11,9 @@ from dataclasses import FrozenInstanceError
 from typing import ClassVar
 from unittest import mock
 
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.domain.services import ai_planar_regions as planar
 from ost_visualizer.domain.services.ai_linework import SegmentGrid
 from ost_visualizer.domain.services.ai_planar_regions import (
@@ -388,7 +390,7 @@ class PlanarGapClosingTests(unittest.TestCase):
                 self.assertEqual(regions[0].gaps, ())
 
     def test_slanted_lines_crossing_walls_far_from_the_origin_stay_open(self):
-        generator = random.Random(20261007)
+        generator = NonCryptographicRandom(20261007)
         for trial in range(40):
             left = generator.uniform(5000.0, 14000.0)
             bottom = generator.uniform(5000.0, 14000.0)
@@ -535,7 +537,7 @@ class PlanarRegionHelperTests(unittest.TestCase):
                 self.assertIs(_ring_inside(inner, outer), expected)
 
     def test_candidate_pairs_include_every_pair_within_the_padding(self):
-        generator = random.Random(20261007)
+        generator = NonCryptographicRandom(20261007)
         segments = []
         for _ in range(300):
             x = generator.uniform(1000.0, 1100.0)
@@ -718,7 +720,7 @@ class PlanarScaleTests(unittest.TestCase):
                 (col * size, row * size, col * size, (row + 1) * size)
                 for row in range(count)
             )
-        rng = random.Random(5)
+        rng = NonCryptographicRandom(5)
         for _ in range(800):
             x, y = rng.uniform(0, count * size), rng.uniform(0, count * size)
             segments.append((x, y, x + 2.0, y + 1.0))
@@ -1075,7 +1077,7 @@ class _CountingClock:
 
 class RegionSplitDifferentialTests(unittest.TestCase):
     def test_random_small_pages_match_the_bounding_box_pairing(self):
-        rng = random.Random(20261010)
+        rng = NonCryptographicRandom(20261010)
         for page in range(60):
             segments = _random_page(rng, rng.randint(5, 140))
             gap = rng.choice((0.0, 0.0, 3.0, 12.0))
@@ -1096,7 +1098,7 @@ class RegionSplitDifferentialTests(unittest.TestCase):
                 self.assertEqual(current, reference)
 
     def test_every_pair_that_splits_is_still_a_candidate(self):
-        rng = random.Random(77)
+        rng = NonCryptographicRandom(77)
         for page in range(40):
             segments = _finite_pairs(_random_page(rng, rng.randint(10, 160)))
             for tolerance in (0.5, 2.0):
@@ -1151,7 +1153,7 @@ class RegionSplitWorkTests(unittest.TestCase):
                 self.assert_near_linear(_diagonal_hatch(600, 2.5, angle, flip_every=2))
 
     def test_a_horizontal_hatch_with_angle_noise_across_zero_stays_linear(self):
-        rng = random.Random(5)
+        rng = NonCryptographicRandom(5)
         segments = []
         for index in range(800):
             y = 100.0 + index * 1.5
@@ -1198,7 +1200,7 @@ class RegionSplitWorkTests(unittest.TestCase):
         self.assertEqual(work.oversized, 1)
 
     def test_tiny_pieces_mixed_with_very_long_lines_stay_bounded(self):
-        rng = random.Random(9)
+        rng = NonCryptographicRandom(9)
         segments = []
         for _ in range(3000):
             x, y = rng.uniform(0, 2000), rng.uniform(0, 2000)
@@ -1812,7 +1814,7 @@ class NearParallelPairingTests(unittest.TestCase):
         return segments
 
     def test_every_truly_crossing_near_parallel_pair_is_a_candidate(self):
-        rng = random.Random(20261106)
+        rng = NonCryptographicRandom(20261106)
         checked = 0
         for _ in range(120):
             segments = self._scene(rng, 30)
@@ -2131,7 +2133,7 @@ class PairingLatticeOracleTests(unittest.TestCase):
     """Integer endpoints make many boxes touch exactly; the pairing must keep every such pair."""
 
     def test_candidates_cover_every_pair_within_the_padding_on_an_integer_lattice(self):
-        rng = random.Random(20261106)
+        rng = NonCryptographicRandom(20261106)
         for padding in (0.5, 1.0, 2.0):
             for page in range(25):
                 segments = []
@@ -2468,7 +2470,7 @@ class PairingContractTests(unittest.TestCase):
         self.assertEqual(_candidate_pairs([second, first], 0.5), [(0, 1)])
 
     def test_touching_pairs_are_candidates_wherever_they_meet_a_cell(self):
-        rng = random.Random(20261107)
+        rng = NonCryptographicRandom(20261107)
         checked = 0
         for _page in range(40):
             scale = rng.choice((0.7, 3.0, 40.0))
@@ -2834,7 +2836,7 @@ class PlanarInvariantTests(unittest.TestCase):
     def test_every_region_is_a_counter_clockwise_ring_with_consistent_area_and_holes(
         self,
     ):
-        rng = random.Random(20261107)
+        rng = NonCryptographicRandom(20261107)
         seen = 0
         for _page in range(25):
             segments = _random_page(rng, rng.randint(20, 120))
@@ -2863,7 +2865,7 @@ class PlanarInvariantTests(unittest.TestCase):
         self.assertGreater(seen, 50)
 
     def test_the_regions_do_not_depend_on_segment_order_or_direction(self):
-        rng = random.Random(7)
+        rng = NonCryptographicRandom(7)
         for page in range(20):
             segments = []
             for _ in range(rng.randint(2, 5)):
@@ -3127,7 +3129,7 @@ class PlanarScaleWorkTests(unittest.TestCase):
                 (col * 10.0, row * 10.0, col * 10.0, (row + 1) * 10.0)
                 for row in range(60)
             )
-        rng = random.Random(5)
+        rng = NonCryptographicRandom(5)
         for _ in range(800):
             x, y = rng.uniform(0, 600), rng.uniform(0, 600)
             segments.append((x, y, x + 2.0, y + 1.0))
@@ -3202,7 +3204,7 @@ class SloppyDrawingTests(unittest.TestCase):
         self.assertEqual([round(region.area, 4) for region in regions], [1600.0])
 
     def test_sloppy_double_drawn_walls_never_give_duplicate_or_clockwise_regions(self):
-        rng = random.Random(99)
+        rng = NonCryptographicRandom(99)
         checked = 0
         for page in range(300):
             segments, tolerance, gap = _sloppy_drawing(rng)
@@ -3316,7 +3318,7 @@ def _doubled_wall_scenes():
         ("walled box with two lines", box, 0.5, 5.0),
         ("rectangle", rectangle, 0.2, 5.0),
     ]
-    rng = random.Random(2026)
+    rng = NonCryptographicRandom(2026)
     for index in range(14):
         width, height = rng.choice((60, 80, 100)), rng.choice((40, 60, 100))
         walls = _rect(0, 0, width, height)
@@ -3353,7 +3355,7 @@ class SegmentOrderIndependenceTests(unittest.TestCase):
     """
 
     def test_the_report_equals_the_sorted_input_for_every_permutation(self):
-        rng = random.Random(1)
+        rng = NonCryptographicRandom(1)
         for name, segments, snap, gap in _doubled_wall_scenes():
             expected = find_planar_regions_report(sorted(segments), snap, gap)
             for _ in range(40):
@@ -3395,7 +3397,7 @@ class SegmentOrderIndependenceTests(unittest.TestCase):
             self.assertAlmostEqual(area, clean, delta=0.01 * clean)
 
     def test_closing_segments_and_gaps_do_not_depend_on_the_order_either(self):
-        rng = random.Random(3)
+        rng = NonCryptographicRandom(3)
         frame = [
             (0, 0, 100, 0),
             (100, 0, 100, 60),
@@ -3420,7 +3422,7 @@ class SegmentOrderIndependenceTests(unittest.TestCase):
             self.assertEqual(report, expected)
 
     def test_suppressed_symbols_are_reported_in_a_fixed_order(self):
-        rng = random.Random(4)
+        rng = NonCryptographicRandom(4)
         segments = (
             _rect(0, 0, 200, 100) + _rect(150, 40, 154, 44) + _rect(20, 40, 24, 44)
         )
@@ -3437,7 +3439,7 @@ class SegmentOrderIndependenceTests(unittest.TestCase):
             self.assertEqual(report.suppressed, expected)
 
     def test_opening_candidates_do_not_depend_on_the_order(self):
-        rng = random.Random(5)
+        rng = NonCryptographicRandom(5)
         wall_with_gaps = (
             _polyline([(0, 0), (30, 0)])
             + _polyline([(34, 0), (60, 0)])
@@ -3454,7 +3456,7 @@ class SegmentOrderIndependenceTests(unittest.TestCase):
                     )
 
     def test_a_large_random_floor_plan_is_order_independent(self):
-        rng = random.Random(6)
+        rng = NonCryptographicRandom(6)
         segments = []
         for column in range(8):
             for row in range(8):
@@ -3584,7 +3586,7 @@ class CanonicalOrderHelperTests(unittest.TestCase):
             *_polyline([(5.0, 25.0), (5.0, 5.0), (25.0, 5.0)]),
             *_polyline([(5.0, -25.0), (5.0, -5.0), (25.0, -5.0)]),
         ]
-        rng = random.Random(8)
+        rng = NonCryptographicRandom(8)
         for _ in range(10):
             index = _VertexIndex(0.5)
             edges, _drawn = planar._split_segments(

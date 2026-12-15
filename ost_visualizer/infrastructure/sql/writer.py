@@ -91,6 +91,16 @@ from ..database.settings_cardinality import (
     normalize_next_bid_number,
     persist_next_bid_number,
 )
+from ..database.sql_text import bracketed
+from ..errors import (
+    imported_boolean_value_is_invalid,
+    imported_date_value_is_invalid,
+    no_importable_columns,
+    sql_identity_has_not_been_generated,
+    sql_server_did_not_return,
+    unresolved_imported_reference,
+    unsupported_sql_import_type,
+)
 from ..mdb.components.constants import (
     BID_TABLES_WRITE_ORDER,
     TAKEOFF_ANNOTATION_REFERENCE_COLUMNS,
@@ -141,6 +151,126 @@ _IMPORT_PARENT_TABLE_BY_REFERENCE = {
 }
 
 
+_VERIFY_PLAN_ITEMS_EXIST_SELECT_SQL = (
+    "(requested.[TableName]=N'{table}' AND NOT EXISTS (SELECT 1 FROM "
+    "{table_2} target WITH (UPDLOCK, HOLDLOCK) WHERE "
+    "target.[UID]=requested.[UID] AND target.[BidUID]=@ExpectedBidUID))"
+)
+_VERIFY_PLAN_ITEMS_EXIST_SET_SQL = (
+    "SET NOCOUNT ON; DECLARE @ExpectedBidUID bigint=?; DECLARE "
+    "@RequestedTakeoffs TABLE ([UID] bigint NOT NULL PRIMARY KEY); INSERT "
+    "INTO @RequestedTakeoffs ([UID]) SELECT source.[UID] FROM OPENJSON(?) "
+    "WITH ([UID] bigint '$') source; DECLARE @RequestedAnnotations TABLE "
+    "([TableName] nvarchar(128) NOT NULL, [UID] bigint NOT NULL, PRIMARY KEY "
+    "([TableName], [UID])); INSERT INTO @RequestedAnnotations ([TableName], "
+    "[UID]) SELECT source.[TableName], source.[UID] FROM OPENJSON(?) WITH "
+    "([TableName] nvarchar(128) '$.table', [UID] bigint '$.uid') source; "
+    "DECLARE @Status int=0; IF EXISTS (SELECT 1 FROM @RequestedTakeoffs "
+    "requested LEFT JOIN [BidTakeoffs] target WITH (UPDLOCK, HOLDLOCK) ON "
+    "target.[UID]=requested.[UID] WHERE target.[UID] IS NULL OR "
+    "target.[BidUID]<>@ExpectedBidUID) SET @Status=1; ELSE IF EXISTS (SELECT "
+    "1 FROM [BidTakeoffs] child WITH (UPDLOCK, HOLDLOCK) JOIN "
+    "@RequestedTakeoffs parent ON parent.[UID]=child.[ParentUID] LEFT JOIN "
+    "@RequestedTakeoffs selected ON selected.[UID]=child.[UID] WHERE "
+    "selected.[UID] IS NULL) SET @Status=2; ELSE IF EXISTS (SELECT 1 FROM "
+    "@RequestedAnnotations requested WHERE {missing_annotation_predicate}) "
+    "SET @Status=3; SELECT @Status"
+)
+_RUN_DELETE_TAKEOFFS_DELETE_SQL = (
+    "DELETE target FROM {table} target WHERE EXISTS (SELECT 1 FROM "
+    "@Requested requested WHERE {requested_reference_match}); SET "
+    "@Affected+=@@ROWCOUNT;"
+)
+_RUN_DELETE_TAKEOFFS_UPDATE_SQL = (
+    "UPDATE child SET {column}=NULL FROM [BidTakeoffs] child WHERE EXISTS "
+    "(SELECT 1 FROM @Requested requested WHERE "
+    "requested.[UID]=child.{column}); SET @Affected+=@@ROWCOUNT;"
+)
+_RUN_DELETE_TAKEOFFS_SET_SQL = (
+    "SET NOCOUNT ON; DECLARE @Requested TABLE ([UID] bigint NOT NULL PRIMARY "
+    "KEY); INSERT INTO @Requested ([UID]) SELECT source.[UID] FROM "
+    "OPENJSON(?) WITH ([UID] bigint '$') source; DECLARE @Affected int=0; "
+    "{reference_deletes} DELETE target FROM [BidPercents] target WHERE "
+    "EXISTS (SELECT 1 FROM @Requested requested WHERE "
+    "requested.[UID]=target.[BidTakeoffUID]); SET @Affected+=@@ROWCOUNT; "
+    "{self_reference_updates} DECLARE @Expected int=(SELECT COUNT(*) FROM "
+    "@Requested); DELETE target FROM [BidTakeoffs] target JOIN @Requested "
+    "requested ON requested.[UID]=target.[UID]; DECLARE @Deleted "
+    "int=@@ROWCOUNT; SET @Affected+=@Deleted; IF @Deleted<>@Expected THROW "
+    "51000, 'The takeoff deletion was incomplete.', 1; SELECT @Affected"
+)
+_FINISH_MUTATION_SQL = (
+    "SET NOCOUNT ON; DECLARE @Changes TABLE ([Ordinal] int NOT NULL PRIMARY "
+    "KEY, [ResourceType] nvarchar(64) NOT NULL, [ResourceId] nvarchar(128) "
+    "NOT NULL, [BidUID] int NULL, [IsDeleted] bit NOT NULL, [IsFeed] bit NOT "
+    "NULL, [Operation] nvarchar(32) NOT NULL, [ChangedFields] nvarchar(1024) "
+    "NULL, [Payload] nvarchar(4000) NULL); INSERT INTO @Changes SELECT "
+    "[Ordinal], [ResourceType], [ResourceId], [BidUID], [IsDeleted], "
+    "[IsFeed], [Operation], [ChangedFields], [Payload] FROM OPENJSON(?) WITH "
+    "([Ordinal] int '$.ordinal', [ResourceType] nvarchar(64) "
+    "'$.resource_type', [ResourceId] nvarchar(128) '$.resource_id', [BidUID] "
+    "int '$.bid_uid', [IsDeleted] bit '$.is_deleted', [IsFeed] bit "
+    "'$.is_feed', [Operation] nvarchar(32) '$.operation', [ChangedFields] "
+    "nvarchar(1024) '$.changed_fields', [Payload] nvarchar(4000) "
+    "'$.payload'); DECLARE @Versions TABLE ([ResourceType] nvarchar(64) NOT "
+    "NULL, [ResourceId] nvarchar(128) NOT NULL, [Token] varbinary(8) NOT "
+    "NULL, PRIMARY KEY ([ResourceType], [ResourceId])); UPDATE target WITH "
+    "(UPDLOCK, HOLDLOCK) SET [BidUID]=source.[BidUID], "
+    "[IsDeleted]=source.[IsDeleted], [ModifiedAt]=SYSUTCDATETIME(), "
+    "[ModifiedBySessionId]=? OUTPUT INSERTED.[ResourceType], "
+    "INSERTED.[ResourceId], INSERTED.[Token] INTO @Versions FROM "
+    "[ostv].[EntityVersions] target JOIN @Changes source ON "
+    "target.[ResourceType]=source.[ResourceType] AND "
+    "target.[ResourceId]=source.[ResourceId]; INSERT INTO "
+    "[ostv].[EntityVersions] ([ResourceType], [ResourceId], [BidUID], "
+    "[IsDeleted], [ModifiedBySessionId]) OUTPUT INSERTED.[ResourceType], "
+    "INSERTED.[ResourceId], INSERTED.[Token] INTO @Versions SELECT "
+    "source.[ResourceType], source.[ResourceId], source.[BidUID], "
+    "source.[IsDeleted], ? FROM @Changes source WHERE NOT EXISTS (SELECT 1 "
+    "FROM [ostv].[EntityVersions] target WITH (UPDLOCK, HOLDLOCK) WHERE "
+    "target.[ResourceType]=source.[ResourceType] AND "
+    "target.[ResourceId]=source.[ResourceId]); DECLARE @DatabaseGuid "
+    "uniqueidentifier=(SELECT m.[DatabaseGuid] FROM "
+    "[ostv].[DatabaseMetadata] m WHERE "
+    "{database_metadata_current_database_predicate}); INSERT INTO "
+    "[ostv].[ChangeLog] ([TransactionId], [SourceSessionId], [DatabaseGuid], "
+    "[BidUID], [ResourceType], [ResourceId], [Operation], [ResultVersion], "
+    "[ChangedFields], [Payload], [SourceKind]) SELECT ?, ?, @DatabaseGuid, "
+    "source.[BidUID], source.[ResourceType], source.[ResourceId], "
+    "source.[Operation], versions.[Token], source.[ChangedFields], "
+    "source.[Payload], N'ost_visualizer' FROM @Changes source JOIN @Versions "
+    "versions ON versions.[ResourceType]=source.[ResourceType] AND "
+    "versions.[ResourceId]=source.[ResourceId] WHERE source.[IsFeed]=1 ORDER "
+    "BY source.[Ordinal]; DECLARE @ConsumedTokens TABLE ([LockToken] "
+    "nvarchar(36) NOT NULL PRIMARY KEY); INSERT INTO @ConsumedTokens SELECT "
+    "LOWER([value]) FROM OPENJSON(?); DELETE locks FROM [ostv].[Locks] locks "
+    "JOIN @ConsumedTokens tokens ON "
+    "tokens.[LockToken]=LOWER(CONVERT(nvarchar(36), locks.[LockToken])) "
+    "WHERE locks.[OwnerSessionId]=?; IF @@ROWCOUNT<>(SELECT COUNT(*) FROM "
+    "@ConsumedTokens) THROW 51000, 'A validated SQL edit lock could not be "
+    "consumed.', 1; INSERT INTO [ostv].[ChangeTransactions] "
+    "([TransactionId], [SourceSessionId], [DatabaseGuid], "
+    "[ResourceFamilySummary], [OperationType], [RequestHash], "
+    "[ResultFormatVersion], [ResultPayload]) VALUES (?, ?, @DatabaseGuid, ?, "
+    "?, ?, ?, ?); SELECT changes.[Ordinal], versions.[Token] FROM @Changes "
+    "changes JOIN @Versions versions ON "
+    "versions.[ResourceType]=changes.[ResourceType] AND "
+    "versions.[ResourceId]=changes.[ResourceId] ORDER BY changes.[Ordinal];"
+)
+_EXECUTE_INSERT_VALUES_SQL = (
+    "INSERT INTO [dbo].{table} ({columns}) OUTPUT INSERTED.[UID] VALUES "
+    "({placeholders})"
+)
+_WRITE_REMAPPED_IDENTITY_GRAPH_SQL = "UPDATE [dbo].{table} SET {column}=? WHERE [UID]=?"
+_INSERT_IDENTITY_RAW_SQL = (
+    "INSERT INTO [dbo].{table} ({column_sql}) OUTPUT INSERTED.[UID] VALUES "
+    "({placeholders})"
+)
+_LOAD_EXISTING_UID_CANDIDATES_BY_COLUMN_SQL = (
+    "SELECT [UID], {column} FROM [dbo].{table}"
+)
+
+
 class _DeferredIdentity(int):
     def __new__(cls, placeholder: int):
         instance = int.__new__(cls, placeholder)
@@ -153,7 +283,7 @@ class _DeferredIdentity(int):
     @property
     def resolved(self) -> int:
         if self._resolved is None:
-            raise RuntimeError("SQL identity has not been generated yet")
+            raise sql_identity_has_not_been_generated()
         return self._resolved
 
     def __int__(self) -> int:
@@ -326,42 +456,18 @@ class SqlProjectWriter(MdbWriter):
             )
             missing_annotation_predicate = (
                 " OR ".join(
-                    "(requested.[TableName]=N'"
-                    + table
-                    + "' AND NOT EXISTS (SELECT 1 FROM ["
-                    + table
-                    + "] target WITH (UPDLOCK, HOLDLOCK) "
-                    "WHERE target.[UID]=requested.[UID] AND "
-                    "target.[BidUID]=@ExpectedBidUID))"
+                    _VERIFY_PLAN_ITEMS_EXIST_SELECT_SQL.format(
+                        table=table, table_2=bracketed(table)
+                    )
                     for table in annotation_tables
                 )
                 or "1=0"
             )
             with connection.cursor() as cursor:
                 cursor.execute(
-                    "SET NOCOUNT ON; DECLARE @ExpectedBidUID bigint=?; "
-                    "DECLARE @RequestedTakeoffs TABLE "
-                    "([UID] bigint NOT NULL PRIMARY KEY); INSERT INTO "
-                    "@RequestedTakeoffs ([UID]) SELECT source.[UID] FROM "
-                    "OPENJSON(?) WITH ([UID] bigint '$') source; DECLARE "
-                    "@RequestedAnnotations TABLE ([TableName] nvarchar(128) "
-                    "NOT NULL, [UID] bigint NOT NULL, PRIMARY KEY "
-                    "([TableName], [UID])); INSERT INTO @RequestedAnnotations "
-                    "([TableName], [UID]) SELECT source.[TableName], source.[UID] "
-                    "FROM OPENJSON(?) WITH ([TableName] nvarchar(128) '$.table', "
-                    "[UID] bigint '$.uid') source; DECLARE @Status int=0; "
-                    "IF EXISTS (SELECT 1 FROM @RequestedTakeoffs requested "
-                    "LEFT JOIN [BidTakeoffs] target WITH (UPDLOCK, HOLDLOCK) "
-                    "ON target.[UID]=requested.[UID] WHERE target.[UID] IS NULL "
-                    "OR target.[BidUID]<>@ExpectedBidUID) "
-                    "SET @Status=1; ELSE IF EXISTS (SELECT 1 FROM [BidTakeoffs] "
-                    "child WITH (UPDLOCK, HOLDLOCK) JOIN @RequestedTakeoffs parent "
-                    "ON parent.[UID]=child.[ParentUID] LEFT JOIN "
-                    "@RequestedTakeoffs selected ON selected.[UID]=child.[UID] "
-                    "WHERE selected.[UID] IS NULL) SET @Status=2; ELSE IF EXISTS "
-                    "(SELECT 1 FROM @RequestedAnnotations requested WHERE "
-                    f"{missing_annotation_predicate}) SET @Status=3; "
-                    "SELECT @Status",
+                    _VERIFY_PLAN_ITEMS_EXIST_SET_SQL.format(
+                        missing_annotation_predicate=missing_annotation_predicate
+                    ),
                     int(bid_uid),
                     json.dumps(normalized_takeoffs, separators=(",", ":")),
                     json.dumps(
@@ -438,38 +544,22 @@ class SqlProjectWriter(MdbWriter):
                 for column in TAKEOFF_ANNOTATION_REFERENCE_COLUMNS
             )
             reference_deletes = " ".join(
-                "DELETE target FROM ["
-                + table
-                + "] target WHERE EXISTS (SELECT 1 FROM @Requested requested "
-                "WHERE " + requested_reference_match + "); SET @Affected+="
-                "@@ROWCOUNT;"
+                _RUN_DELETE_TAKEOFFS_DELETE_SQL.format(
+                    table=bracketed(table),
+                    requested_reference_match=requested_reference_match,
+                )
                 for table in TAKEOFF_REFERENCE_TABLES
             )
             self_reference_updates = " ".join(
-                "UPDATE child SET ["
-                + column
-                + "]=NULL FROM [BidTakeoffs] child WHERE EXISTS (SELECT 1 "
-                "FROM @Requested requested WHERE requested.[UID]=child.["
-                + column
-                + "]); SET @Affected+=@@ROWCOUNT;"
+                _RUN_DELETE_TAKEOFFS_UPDATE_SQL.format(column=bracketed(column))
                 for column in TAKEOFF_SELF_REFERENCE_COLUMNS
             )
             with connection.cursor() as cursor:
                 cursor.execute(
-                    "SET NOCOUNT ON; DECLARE @Requested TABLE ([UID] bigint "
-                    "NOT NULL PRIMARY KEY); INSERT INTO @Requested ([UID]) "
-                    "SELECT source.[UID] FROM OPENJSON(?) WITH ([UID] bigint '$') "
-                    f"source; DECLARE @Affected int=0; {reference_deletes} "
-                    "DELETE target FROM [BidPercents] target WHERE EXISTS "
-                    "(SELECT 1 FROM @Requested requested WHERE requested.[UID]="
-                    "target.[BidTakeoffUID]); SET @Affected+=@@ROWCOUNT; "
-                    f"{self_reference_updates} "
-                    "DECLARE @Expected int=(SELECT COUNT(*) FROM @Requested); "
-                    "DELETE target FROM [BidTakeoffs] target JOIN @Requested "
-                    "requested ON requested.[UID]=target.[UID]; DECLARE @Deleted "
-                    "int=@@ROWCOUNT; SET @Affected+=@Deleted; IF @Deleted<>"
-                    "@Expected THROW 51000, 'The takeoff deletion was incomplete.', "
-                    "1; SELECT @Affected",
+                    _RUN_DELETE_TAKEOFFS_SET_SQL.format(
+                        reference_deletes=reference_deletes,
+                        self_reference_updates=self_reference_updates,
+                    ),
                     json.dumps(tuple(dict.fromkeys(uids)), separators=(",", ":")),
                 )
                 affected = cursor.fetchone()
@@ -929,83 +1019,9 @@ class SqlProjectWriter(MdbWriter):
         cursor = state.lease.cursor()
         try:
             cursor.execute(
-                "SET NOCOUNT ON; "
-                "DECLARE @Changes TABLE ("
-                "[Ordinal] int NOT NULL PRIMARY KEY, "
-                "[ResourceType] nvarchar(64) NOT NULL, "
-                "[ResourceId] nvarchar(128) NOT NULL, "
-                "[BidUID] int NULL, [IsDeleted] bit NOT NULL, "
-                "[IsFeed] bit NOT NULL, [Operation] nvarchar(32) NOT NULL, "
-                "[ChangedFields] nvarchar(1024) NULL, "
-                "[Payload] nvarchar(4000) NULL); "
-                "INSERT INTO @Changes SELECT [Ordinal], [ResourceType], "
-                "[ResourceId], [BidUID], [IsDeleted], [IsFeed], [Operation], "
-                "[ChangedFields], [Payload] FROM OPENJSON(?) WITH ("
-                "[Ordinal] int '$.ordinal', "
-                "[ResourceType] nvarchar(64) '$.resource_type', "
-                "[ResourceId] nvarchar(128) '$.resource_id', "
-                "[BidUID] int '$.bid_uid', [IsDeleted] bit '$.is_deleted', "
-                "[IsFeed] bit '$.is_feed', "
-                "[Operation] nvarchar(32) '$.operation', "
-                "[ChangedFields] nvarchar(1024) '$.changed_fields', "
-                "[Payload] nvarchar(4000) '$.payload'); "
-                "DECLARE @Versions TABLE ("
-                "[ResourceType] nvarchar(64) NOT NULL, "
-                "[ResourceId] nvarchar(128) NOT NULL, "
-                "[Token] varbinary(8) NOT NULL, "
-                "PRIMARY KEY ([ResourceType], [ResourceId])); "
-                "UPDATE target WITH (UPDLOCK, HOLDLOCK) SET "
-                "[BidUID]=source.[BidUID], [IsDeleted]=source.[IsDeleted], "
-                "[ModifiedAt]=SYSUTCDATETIME(), [ModifiedBySessionId]=? "
-                "OUTPUT INSERTED.[ResourceType], INSERTED.[ResourceId], "
-                "INSERTED.[Token] INTO @Versions "
-                "FROM [ostv].[EntityVersions] target JOIN @Changes source "
-                "ON target.[ResourceType]=source.[ResourceType] AND "
-                "target.[ResourceId]=source.[ResourceId]; "
-                "INSERT INTO [ostv].[EntityVersions] "
-                "([ResourceType], [ResourceId], [BidUID], [IsDeleted], "
-                "[ModifiedBySessionId]) OUTPUT INSERTED.[ResourceType], "
-                "INSERTED.[ResourceId], INSERTED.[Token] INTO @Versions "
-                "SELECT source.[ResourceType], source.[ResourceId], "
-                "source.[BidUID], source.[IsDeleted], ? FROM @Changes source "
-                "WHERE NOT EXISTS (SELECT 1 FROM [ostv].[EntityVersions] target "
-                "WITH (UPDLOCK, HOLDLOCK) WHERE "
-                "target.[ResourceType]=source.[ResourceType] AND "
-                "target.[ResourceId]=source.[ResourceId]); "
-                "DECLARE @DatabaseGuid uniqueidentifier=(SELECT m.[DatabaseGuid] "
-                "FROM [ostv].[DatabaseMetadata] m WHERE "
-                + DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
-                + "); "
-                "INSERT INTO [ostv].[ChangeLog] ([TransactionId], "
-                "[SourceSessionId], [DatabaseGuid], [BidUID], [ResourceType], "
-                "[ResourceId], [Operation], [ResultVersion], [ChangedFields], "
-                "[Payload], [SourceKind]) SELECT ?, ?, @DatabaseGuid, "
-                "source.[BidUID], source.[ResourceType], source.[ResourceId], "
-                "source.[Operation], versions.[Token], source.[ChangedFields], "
-                "source.[Payload], N'ost_visualizer' FROM @Changes source "
-                "JOIN @Versions versions ON "
-                "versions.[ResourceType]=source.[ResourceType] AND "
-                "versions.[ResourceId]=source.[ResourceId] "
-                "WHERE source.[IsFeed]=1 ORDER BY source.[Ordinal]; "
-                "DECLARE @ConsumedTokens TABLE ([LockToken] nvarchar(36) "
-                "NOT NULL PRIMARY KEY); INSERT INTO @ConsumedTokens SELECT "
-                "LOWER([value]) FROM OPENJSON(?); DELETE locks FROM "
-                "[ostv].[Locks] locks JOIN @ConsumedTokens tokens ON "
-                "tokens.[LockToken]=LOWER(CONVERT(nvarchar(36), "
-                "locks.[LockToken])) WHERE locks.[OwnerSessionId]=?; "
-                "IF @@ROWCOUNT<>(SELECT COUNT(*) FROM @ConsumedTokens) "
-                "THROW 51000, 'A validated SQL edit lock could not be "
-                "consumed.', 1; "
-                "INSERT INTO [ostv].[ChangeTransactions] "
-                "([TransactionId], [SourceSessionId], [DatabaseGuid], "
-                "[ResourceFamilySummary], [OperationType], [RequestHash], "
-                "[ResultFormatVersion], [ResultPayload]) VALUES "
-                "(?, ?, @DatabaseGuid, ?, ?, ?, ?, ?); "
-                "SELECT changes.[Ordinal], versions.[Token] FROM @Changes changes "
-                "JOIN @Versions versions ON "
-                "versions.[ResourceType]=changes.[ResourceType] AND "
-                "versions.[ResourceId]=changes.[ResourceId] "
-                "ORDER BY changes.[Ordinal];",
+                _FINISH_MUTATION_SQL.format(
+                    database_metadata_current_database_predicate=DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
+                ),
                 json.dumps(changes, separators=(",", ":")),
                 state.request.session_id,
                 state.request.session_id,
@@ -1211,8 +1227,9 @@ class SqlProjectWriter(MdbWriter):
         columns = ", ".join(f"[{column}]" for column in resolved_values)
         placeholders = ", ".join("?" for _ in resolved_values)
         cursor.execute(
-            f"INSERT INTO [dbo].[{table}] ({columns}) "
-            f"OUTPUT INSERTED.[UID] VALUES ({placeholders})",
+            _EXECUTE_INSERT_VALUES_SQL.format(
+                table=bracketed(table), columns=columns, placeholders=placeholders
+            ),
             list(resolved_values.values()),
         )
         row = cursor.fetchone()
@@ -1501,11 +1518,11 @@ class SqlProjectWriter(MdbWriter):
             for table, row_uid, column, parent_table, target_source_uid in pending:
                 target_uid = identity_map.get((parent_table, target_source_uid))
                 if target_uid is None:
-                    raise RuntimeError(
-                        f"Unresolved imported reference {table}.{column}"
-                    )
+                    raise unresolved_imported_reference(table, column)
                 cursor.execute(
-                    f"UPDATE [dbo].[{table}] SET [{column}]=? WHERE [UID]=?",
+                    _WRITE_REMAPPED_IDENTITY_GRAPH_SQL.format(
+                        table=bracketed(table), column=bracketed(column)
+                    ),
                     target_uid,
                     row_uid,
                 )
@@ -1532,7 +1549,7 @@ class SqlProjectWriter(MdbWriter):
             )
         filtered = {column: value for column, value in row.items() if column != "UID"}
         if not filtered:
-            raise RuntimeError(f"No importable columns for {table}")
+            raise no_importable_columns(table)
         columns = list(filtered)
         values = [
             self._convert_sql_import_value(
@@ -1548,13 +1565,16 @@ class SqlProjectWriter(MdbWriter):
             column_sql = ", ".join(f"[{column}]" for column in columns)
             placeholders = ", ".join("?" for _ in columns)
             cursor.execute(
-                f"INSERT INTO [dbo].[{table}] ({column_sql}) "
-                f"OUTPUT INSERTED.[UID] VALUES ({placeholders})",
+                _INSERT_IDENTITY_RAW_SQL.format(
+                    table=bracketed(table),
+                    column_sql=column_sql,
+                    placeholders=placeholders,
+                ),
                 values,
             )
             result = cursor.fetchone()
             if result is None:
-                raise RuntimeError(f"SQL Server did not return an identity for {table}")
+                raise sql_server_did_not_return(table)
             return int(result[0])
         finally:
             cursor.close()
@@ -1568,7 +1588,7 @@ class SqlProjectWriter(MdbWriter):
         if normalized == "datetime2":
             converted = self._convert_access_value(value, "datetime")
             if converted is None and value not in (None, "", "NULL"):
-                raise ValueError("Imported date value is invalid")
+                raise imported_date_value_is_invalid()
             return converted
         if normalized == "varbinary":
             return self._convert_access_value(
@@ -1576,6 +1596,10 @@ class SqlProjectWriter(MdbWriter):
             )
         if value is None or value == "NULL":
             return None
+        return self._convert_sql_import_text(value, normalized, type_name)
+
+    @staticmethod
+    def _convert_sql_import_text(value: str, normalized: str, type_name: str):
         if normalized in {"int", "smallint", "bigint"}:
             return int(value) if value != "" else None
         if normalized == "float":
@@ -1585,10 +1609,10 @@ class SqlProjectWriter(MdbWriter):
                 return True
             if value in {"False", "false", "0", ""}:
                 return False
-            raise ValueError("Imported Boolean value is invalid")
+            raise imported_boolean_value_is_invalid()
         if normalized in {"nvarchar", "varchar", "char"}:
             return value
-        raise RuntimeError(f"Unsupported SQL import type: {type_name}")
+        raise unsupported_sql_import_type(type_name)
 
     def _get_table_info(self, connection, table: str):
         del connection
@@ -1618,7 +1642,11 @@ class SqlProjectWriter(MdbWriter):
     ) -> MasterDataCandidateIndex:
         cursor = connection.cursor()
         try:
-            cursor.execute(f"SELECT [UID], [{column}] FROM [dbo].[{table}]")
+            cursor.execute(
+                _LOAD_EXISTING_UID_CANDIDATES_BY_COLUMN_SQL.format(
+                    column=bracketed(column), table=bracketed(table)
+                )
+            )
             rows = cursor.fetchall()
         finally:
             cursor.close()

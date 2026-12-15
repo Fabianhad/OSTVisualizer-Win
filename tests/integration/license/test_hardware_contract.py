@@ -1,4 +1,5 @@
 import json
+import logging
 import tempfile
 import unittest
 import uuid
@@ -35,6 +36,15 @@ SYSTEM_UUID = uuid.UUID("00112233-4455-6677-8899-AABBCCDDEEFF")
 # sha256("OST_VISUALIZER_HWID|v1|smbios_system_uuid|<UUID upper>") per AGENTS.md,
 # computed independently of build_hwid so the contract is pinned, not echoed.
 EXPECTED_HWID = "v1:B216EAC22D5562B0F8448312C46EE0C55E5F8AB6EF7BB1D8F799C020761525AD"
+
+
+LICENSE_CACHE_NOT_AN_OBJECT_LOG = (
+    "Invalid license cache: expected JSON object; clearing license cache"
+)
+
+
+def _windows_account_query_failed() -> LicenseActivationIdentityError:
+    return LicenseActivationIdentityError("Windows account query failed")
 
 
 class MemoryLicenseRepository:
@@ -110,7 +120,7 @@ class RejectingHardwareIdApi:
 
 class UnavailableActivationIdentityApi:
     def activate(self, _license_key, _hwid):
-        raise LicenseActivationIdentityError("Windows account query failed")
+        raise _windows_account_query_failed()
 
 
 class HwidV1LicenseContractTests(unittest.TestCase):
@@ -263,6 +273,29 @@ class HwidV1LicenseContractTests(unittest.TestCase):
             )
             self.assertFalse(aggregate.has_license())
             self.assertFalse(cache_path.exists())
+
+    def test_a_cache_that_is_not_a_json_object_is_cleared_and_startup_continues(self):
+        for payload in ([1], "text", 5, True):
+            with (
+                self.subTest(payload=payload),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
+                cache_path = Path(temp_dir) / "license_cache.json"
+                cache_path.write_text(json.dumps(payload), encoding="utf-8")
+                logger = logging.getLogger("tests.license_cache_not_an_object")
+                with self.assertLogs(logger, level="ERROR") as captured:
+                    aggregate = LicenseAggregate(
+                        JsonLicenseRepository(cache_path),
+                        hwid_provider=lambda: self.hwid,
+                        signature_verifier=AcceptingSignatureVerifier(),
+                        logger=logger,
+                    )
+                self.assertFalse(aggregate.has_license())
+                self.assertFalse(cache_path.exists())
+                self.assertEqual(
+                    [record.getMessage() for record in captured.records],
+                    [LICENSE_CACHE_NOT_AN_OBJECT_LOG],
+                )
 
     def test_cache_with_current_hwid_version_is_retained_on_load(self):
         # Positive control for the unversioned-cache test: the identical file

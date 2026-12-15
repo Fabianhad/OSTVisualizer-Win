@@ -11,6 +11,7 @@ from .....domain.entities.annotation import int_color_to_hex
 from .....domain.entities.condition import Condition
 from .....domain.entities.takeoff import Takeoff
 from .....domain.services.uom_service import (
+    ConditionQuantityRequest,
     calculate_condition_quantities,
     get_uom_label,
 )
@@ -63,6 +64,7 @@ class TakeoffRenderer:
         line_width: float,
         uid: str,
         condition_uid: str,
+        *,
         is_negative: bool = False,
         takeoff: Takeoff | None = None,
         hole_positions: list[list[float]] | None = None,
@@ -343,26 +345,28 @@ class TakeoffRenderer:
         if takeoff is None:
             return ""
         q1, q2, q3 = calculate_condition_quantities(
-            condition_type=condition.condition_type,
-            calc_type1=condition.calc_type1,
-            calc_type2=condition.calc_type2,
-            calc_type3=condition.calc_type3,
-            uom1=condition.uom1,
-            uom2=condition.uom2,
-            uom3=condition.uom3,
-            width=condition.width,
-            height=condition.height,
-            depth=condition.depth,
-            thickness=condition.thickness,
-            position=takeoff.position,
-            hole_positions=hole_positions,
-            rise=condition.rise,
-            run=condition.run,
-            grid_size1=condition.grid_size1,
-            grid_size2=condition.grid_size2,
-            gap=condition.gap,
-            round_quantity=condition.round_quantity,
-            round_up=condition.round_up,
+            ConditionQuantityRequest(
+                condition_type=condition.condition_type,
+                calc_type1=condition.calc_type1,
+                calc_type2=condition.calc_type2,
+                calc_type3=condition.calc_type3,
+                uom1=condition.uom1,
+                uom2=condition.uom2,
+                uom3=condition.uom3,
+                width=condition.width,
+                height=condition.height,
+                depth=condition.depth,
+                thickness=condition.thickness,
+                position=takeoff.position,
+                hole_positions=hole_positions,
+                rise=condition.rise,
+                run=condition.run,
+                grid_size1=condition.grid_size1,
+                grid_size2=condition.grid_size2,
+                gap=condition.gap,
+                round_quantity=condition.round_quantity,
+                round_up=condition.round_up,
+            )
         )
         values = ((q1, condition.uom1), (q2, condition.uom2), (q3, condition.uom3))
         return "\n".join(f"{value:.2f} {get_uom_label(uom)}" for value, uom in values)
@@ -513,7 +517,7 @@ class TakeoffRenderer:
             line_width,
             takeoff.uid,
             takeoff.condition_uid,
-            is_negative,
+            is_negative=is_negative,
             takeoff=takeoff,
             hole_positions=None,
         )
@@ -757,7 +761,7 @@ class TakeoffRenderer:
             2.0,
             takeoff.uid,
             takeoff.condition_uid,
-            is_negative,
+            is_negative=is_negative,
             takeoff=takeoff,
             hole_positions=[hole.position for hole in holes if hole.position],
         )

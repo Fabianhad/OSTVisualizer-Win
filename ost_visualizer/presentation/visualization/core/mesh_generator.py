@@ -1,4 +1,5 @@
 import math
+from dataclasses import dataclass
 from typing import Any
 
 from ....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
@@ -52,6 +53,15 @@ class MeshData:
 
     def __bool__(self):
         return bool(self.vertices) and bool(self.faces)
+
+
+@dataclass(frozen=True)
+class LinearMeshProfile:
+    height: float
+    thickness: float
+    z_offset: float = 0
+    rise: float | None = None
+    run: float | None = None
 
 
 class MeshGenerator:
@@ -158,17 +168,18 @@ class MeshGenerator:
         y_from: float,
         x2: float,
         y2: float,
-        thickness: float,
+        profile: LinearMeshProfile,
         drop_value: float,
-        z_offset: float,
-        element_height: float,
-        rise: float | None = None,
-        run: float | None = None,
         slope_from_x: float | None = None,
         slope_from_y: float | None = None,
     ) -> MeshData | None:
         if drop_value == 0:
             return None
+        thickness = profile.thickness
+        z_offset = profile.z_offset
+        element_height = profile.height
+        rise = profile.rise
+        run = profile.run
         x_from_3d, y_from_3d = self._cs.transform_to_3d(x_from, y_from)
         x2_3d, y2_3d = self._cs.transform_to_3d(x2, y2)
         real_thickness = self._cs.ost_to_real_units(thickness)
@@ -243,16 +254,17 @@ class MeshGenerator:
         y2: float,
         cx: float,
         cy: float,
-        thickness: float,
+        profile: LinearMeshProfile,
         drop_value: float,
-        z_offset: float,
-        element_height: float,
-        rise: float | None = None,
-        run: float | None = None,
         position: list[float] | None = None,
     ) -> MeshData | None:
         if drop_value == 0:
             return None
+        thickness = profile.thickness
+        z_offset = profile.z_offset
+        element_height = profile.height
+        rise = profile.rise
+        run = profile.run
         x1, y1, x2, y2, cx, cy = proc_curved_pos(position or [], x1, y1, x2, y2, cx, cy)
         x1_3d, y1_3d = self._cs.transform_to_3d(x1, y1)
         x2_3d, y2_3d = self._cs.transform_to_3d(x2, y2)
@@ -330,14 +342,15 @@ class MeshGenerator:
         y2: float,
         cx: float,
         cy: float,
-        height: float,
-        thickness: float,
-        z_offset: float = 0,
+        profile: LinearMeshProfile,
         segments: int | None = None,
-        rise: float | None = None,
-        run: float | None = None,
         position: list[float] | None = None,
     ) -> MeshData | None:
+        height = profile.height
+        thickness = profile.thickness
+        z_offset = profile.z_offset
+        rise = profile.rise
+        run = profile.run
         x1, y1, x2, y2, cx, cy = proc_curved_pos(position or [], x1, y1, x2, y2, cx, cy)
         x1_3d, y1_3d = self._cs.transform_to_3d(x1, y1)
         x2_3d, y2_3d = self._cs.transform_to_3d(x2, y2)
@@ -439,7 +452,7 @@ class MeshGenerator:
             real_z_offset,
             -rotation,
             0.0,
-            True,
+            include_centers=True,
         )
         if not vertices:
             return None
@@ -484,7 +497,7 @@ class MeshGenerator:
             real_z_offset,
             -rotation,
             0.0,
-            True,
+            include_centers=True,
         )
         if not vertices:
             return None
@@ -529,7 +542,7 @@ class MeshGenerator:
             real_z_offset,
             -rotation,
             angle_offset,
-            True,
+            include_centers=True,
         )
         if not vertices:
             return None

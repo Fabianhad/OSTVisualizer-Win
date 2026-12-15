@@ -18,6 +18,10 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
 )
 from ost_visualizer.application.services.annotation_write_service import (
     AnnotationWriteService,
+    AnnotationWriteUseCases,
+)
+from ost_visualizer.application.services.base_write_service import (
+    WriteServiceDependencies,
 )
 from ost_visualizer.application.use_cases.project.delete_annotations_use_case import (
     DeleteAnnotationsUseCase,
@@ -236,17 +240,21 @@ class AnnotationLayerOwnershipTests(unittest.TestCase):
         guard = Mock()
         guard.blocks_active_locked_bid_write.return_value = False
         return AnnotationWriteService(
-            Mock(),
-            Mock(),
-            Mock(),
-            InsertAnnotationsUseCase(writer),
-            DeleteAnnotationsUseCase(writer),
-            mutation_executor=writer,
-            session_registry=sessions,
-            concurrency_tokens=tokens,
-            database_capability_service=Mock(),
-            bid_write_guard=guard,
-            project_data_service=self.data,
+            AnnotationWriteUseCases(
+                Mock(),
+                Mock(),
+                Mock(),
+                InsertAnnotationsUseCase(writer),
+                DeleteAnnotationsUseCase(writer),
+            ),
+            WriteServiceDependencies(
+                mutation_executor=writer,
+                session_registry=sessions,
+                concurrency_tokens=tokens,
+                database_capability_service=Mock(),
+                bid_write_guard=guard,
+                project_data_service=self.data,
+            ),
         )
 
     def test_action_rejection_has_no_projection_or_history_and_can_retry(self):

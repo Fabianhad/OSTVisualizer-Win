@@ -47,6 +47,7 @@ from pathlib import Path
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.console import echo
+from tools.errors import unexpected_structure
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_VERSION = 1
@@ -361,7 +362,7 @@ def _load_state(path):
         and all(_valid_fingerprint(entry) for entry in data["suspects"].values())
     )
     if not valid:
-        raise ValueError("unexpected structure")
+        raise unexpected_structure()
     return data
 
 

@@ -141,6 +141,7 @@ from tests.application.services.write_permission_support import (
     _SequenceUseCase as _permissions__SequenceUseCase,
     _UseCase as _permissions__UseCase,
     _write_service as _permissions__write_service,
+    build_project_write_service,
 )
 from tests.helpers.annotation_geometry import ANNOTATION_POSITIONS
 from tests.helpers.sql.strict_sql_fakes import (
@@ -149,6 +150,30 @@ from tests.helpers.sql.strict_sql_fakes import (
 from tests.paths import REPO_ROOT as _B1_REPO_ROOT
 
 _SETUP_COLUMN = 3
+
+
+def _selected_item_was_deleted(error_type):
+    return error_type("selected item was deleted")
+
+
+def _usage_query_failed() -> RuntimeError:
+    return RuntimeError("usage query failed")
+
+
+def _selected_takeoff_was_deleted() -> RuntimeError:
+    return RuntimeError("selected takeoff was deleted")
+
+
+def _selected_plan_item_was_deleted() -> RuntimeError:
+    return RuntimeError("selected plan item was deleted")
+
+
+def _restart_ost_visualizer_and_try_again() -> DatabaseConnectionUnavailableError:
+    return DatabaseConnectionUnavailableError("Restart OST Visualizer and try again.")
+
+
+def _conditions_could_not_be_read() -> OSError:
+    return OSError("the conditions could not be read")
 
 
 class _SequenceUseCase:
@@ -314,7 +339,7 @@ class ProjectWriteServiceCollaborationTests(unittest.TestCase):
                 self.verifications.append(
                     (database_id, bid_uid, tuple(takeoff_uids), tuple(annotations))
                 )
-                raise RuntimeError("selected takeoff was deleted")
+                raise _selected_takeoff_was_deleted()
 
         executor = MutationExecutor()
         save_calls = []
@@ -394,7 +419,7 @@ class ProjectWriteServiceCollaborationTests(unittest.TestCase):
                 self.verifications.append(
                     (database_id, bid_uid, tuple(takeoff_uids), tuple(annotations))
                 )
-                raise RuntimeError("selected plan item was deleted")
+                raise _selected_plan_item_was_deleted()
 
         executor = MutationExecutor()
         save_calls = []
@@ -979,9 +1004,7 @@ class BidLockPermissionTests(unittest.TestCase):
     def test_takeoff_insert_exhaustion_returns_structured_failure(self):
         class UnavailableExecutor:
             def execute(self, _request, _operation):
-                raise DatabaseConnectionUnavailableError(
-                    "Restart OST Visualizer and try again."
-                )
+                raise _restart_ost_visualizer_and_try_again()
 
         project_data = _permissions__ProjectData()
         service, _, _, _ = _permissions__write_service(
@@ -4138,7 +4161,7 @@ class _Harness:
             bid_write_guard=ActiveBidWriteGuard(self.data),
             project_data_service=self.data,
         )
-        self.service = ProjectWriteService(**self.constructor_arguments)
+        self.service = build_project_write_service(**self.constructor_arguments)
 
     @staticmethod
     def resource_text(resource):
@@ -14943,7 +14966,7 @@ class ProjectWritePlanContractTests(unittest.TestCase):
             pass
 
         def explode(*_args, **_kwargs):
-            raise Gone("selected item was deleted")
+            raise _selected_item_was_deleted(Gone)
 
         for label, results, command in _plan_local_rows():
             harness = _Harness(results, sql=False)
@@ -15263,7 +15286,7 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
             "sql_collaboration_provider",
         ):
             with self.subTest(missing=name), self.assertRaisesRegex(ValueError, name):
-                ProjectWriteService(**{**arguments, name: None})
+                build_project_write_service(**{**arguments, name: None})
         for name in (
             "delete_annotations",
             "insert_annotations",
@@ -15275,8 +15298,8 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
                 self.subTest(missing=name),
                 self.assertRaisesRegex(ValueError, "annotation write use cases"),
             ):
-                ProjectWriteService(**{**arguments, name: None})
-        ProjectWriteService(**arguments)
+                build_project_write_service(**{**arguments, name: None})
+        build_project_write_service(**arguments)
 
     def test_blocked_write_state_comes_from_the_connection_manager_only(self):
         harness = _Harness()
@@ -18690,7 +18713,7 @@ class ProjectWriteResultShapeSweepTests(unittest.TestCase):
         )
 
         def failing(_database_id):
-            raise RuntimeError("usage query failed")
+            raise _usage_query_failed()
 
         service._condition_type_uids_in_use_provider = failing
         with self.assertLogs("test.project_write_harness", level="WARNING") as logged:
@@ -19853,7 +19876,7 @@ class ProjectWriteRenumberResultTests(unittest.TestCase):
 
         def read_family(_db, _bid):
             if not reload_ok:
-                raise OSError("the conditions could not be read")
+                raise _conditions_could_not_be_read()
             return {"10": Condition(uid="10"), "11": Condition(uid="11")}, {}
 
         harness.service._condition_family_reader = read_family
@@ -21367,7 +21390,7 @@ class ProjectWriteFailureMessageContractTests(unittest.TestCase):
             with self.subTest(name):
                 arguments = dict(harness.constructor_arguments, **{name: None})
                 with self.assertRaises(ValueError) as raised:
-                    ProjectWriteService(**arguments)
+                    build_project_write_service(**arguments)
                 self.assertEqual(str(raised.exception), message)
 
 
@@ -21659,6 +21682,46 @@ class ProjectWriteWorkErrorMessageContractTests(unittest.TestCase):
             str(raised.exception),
             PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_DID_NOT_RETURN,
         )
+
+    def test_a_project_import_result_without_a_mapping_names_the_missing_family(self):
+        complete = {
+            name: {}
+            for name in (
+                "project_uids",
+                "bid_uids",
+                "page_uids",
+                "condition_uids",
+                "layer_uids",
+                "area_uids",
+                "takeoff_uids",
+                "annotation_uids",
+            )
+        }
+        for name, value in (
+            ("project_uids", None),
+            ("bid_uids", []),
+            ("annotation_uids", "9"),
+        ):
+            with self.subTest(name=name, value=value):
+                result = {**complete, name: value}
+                if value is None:
+                    del result[name]
+                harness = _Harness()
+                harness.service.queue_project_import(
+                    self.DATABASE,
+                    "9",
+                    _import_payload(),
+                    lambda _recorder, result=result: result,
+                    lambda _result: None,
+                )
+                _request, execute, _callback = harness.provider.requests[0]
+                with self.assertRaises(RuntimeError) as raised:
+                    execute()
+                self.assertEqual(type(raised.exception), RuntimeError)
+                self.assertEqual(
+                    str(raised.exception),
+                    f"The project import result is missing {name}.",
+                )
 
     def test_an_incomplete_paste_identity_map_names_the_missing_family(self):
         for label in ("paste same bid", "paste cross bid"):

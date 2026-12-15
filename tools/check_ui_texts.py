@@ -20,6 +20,11 @@ from pathlib import Path
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.console import echo
+from tools.errors import (
+    allowlist_entry_without_a_reason,
+    error_dialog_allowlist_entry_without,
+    log_text_baseline_entry_without,
+)
 
 _MIN_MENU_ENTRY_FIELDS = 2
 _TEXT_PAIR_LENGTH = 2
@@ -225,26 +230,24 @@ def _text_nodes(node, resolve=_no_names, visiting=frozenset()):
                 leaf, (ast.List, ast.Tuple, ast.Name, ast.Attribute)
             ):
                 yield from _text_nodes(leaf, resolve, visiting)
-    elif (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "format"
-        and _is_text_leaf(node.func.value)
-    ):
-        yield node.func.value
-    elif (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "join"
-        and node.args
-    ):
-        yield from _text_nodes(node.args[0], resolve, visiting)
+    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        yield from _method_call_text_nodes(node, resolve, visiting)
     elif isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.SetComp)):
         yield from _text_nodes(node.elt, resolve, visiting)
+    elif isinstance(node, (ast.List, ast.Tuple)):
+        for element in node.elts:
+            yield from _text_nodes(element, resolve, visiting)
+    elif _is_text_leaf(node):
+        yield node
+
+
+def _method_call_text_nodes(node, resolve, visiting):
+    if node.func.attr == "format" and _is_text_leaf(node.func.value):
+        yield node.func.value
+    elif node.func.attr == "join" and node.args:
+        yield from _text_nodes(node.args[0], resolve, visiting)
     elif (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "get"
+        node.func.attr == "get"
         and isinstance(node.func.value, (ast.Name, ast.Attribute))
         and node.args
     ):
@@ -256,11 +259,6 @@ def _text_nodes(node, resolve=_no_names, visiting=frozenset()):
                         yield from _text_nodes(value, resolve, visiting | {key})
         if len(node.args) > 1:
             yield from _text_nodes(node.args[1], resolve, visiting)
-    elif isinstance(node, (ast.List, ast.Tuple)):
-        for element in node.elts:
-            yield from _text_nodes(element, resolve, visiting)
-    elif _is_text_leaf(node):
-        yield node
 
 
 def _scope_nodes(scope):
@@ -1123,6 +1121,10 @@ def _lower_sink_arguments(node):
         arguments = _error_call_arguments(node.exc)
         if arguments:
             return arguments
+    if isinstance(node, ast.Return) and isinstance(node.value, ast.Call):
+        arguments = _error_call_arguments(node.value)
+        if arguments:
+            return arguments
     if isinstance(node, ast.Call):
         return [
             keyword.value
@@ -1303,6 +1305,42 @@ def find_lower_user_text(source, relative_path, factories=None):
     if factories is None:
         factories = lower_factories([tree])
     nodes = {}
+    arguments, strict, labelled, progress, listed = _scoped_lower_arguments(
+        tree, factories
+    )
+    arguments.extend((argument, _no_names) for argument in _lower_returned_text(tree))
+    arguments.extend((argument, _no_names) for argument in _lower_free_positions(tree))
+    _record_accepted_leaves(nodes, arguments, is_people_sentence)
+    _record_accepted_leaves(nodes, labelled, is_result_label)
+    _record_accepted_leaves(
+        nodes,
+        strict,
+        lambda text: len(_PLACEHOLDER.sub("X", text).split()) >= _MIN_PHRASE_WORDS,
+    )
+    _record_accepted_leaves(
+        nodes,
+        progress,
+        lambda text: re.search(r"[A-Za-z]", _PLACEHOLDER.sub("", text)),
+    )
+    _record_accepted_leaves(
+        nodes,
+        [(argument, _no_names) for argument, _resolve in listed],
+        is_listed_sentence,
+    )
+    for leaf in built_name_texts(tree):
+        nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, _literal_text(leaf))
+    if _is_application_module(relative_path):
+        for leaf in (*_words_appended_after_values(tree), *built_phrases(tree)):
+            nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, _literal_text(leaf))
+    for leaf in (*audited_texts(tree), *_label_prefix_messages(tree)):
+        nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, _literal_text(leaf))
+    return [
+        (relative_path, line, text)
+        for line, _column, text in sorted(nodes.values(), key=lambda item: item[:2])
+    ]
+
+
+def _scoped_lower_arguments(tree, factories):
     module_names = _assignments(tree)
     arguments = []
     strict = []
@@ -1336,44 +1374,15 @@ def find_lower_user_text(source, relative_path, factories=None):
             listed.extend(
                 (argument, resolve) for argument in _people_list_arguments(node)
             )
-    arguments.extend((argument, _no_names) for argument in _lower_returned_text(tree))
-    arguments.extend((argument, _no_names) for argument in _lower_free_positions(tree))
+    return arguments, strict, labelled, progress, listed
+
+
+def _record_accepted_leaves(nodes, arguments, accept):
     for argument, resolve in arguments:
         for leaf in _text_nodes(argument, resolve):
             text = _literal_text(leaf)
-            if is_people_sentence(text):
+            if accept(text):
                 nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, text)
-    for argument, resolve in labelled:
-        for leaf in _text_nodes(argument, resolve):
-            text = _literal_text(leaf)
-            if is_result_label(text):
-                nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, text)
-    for argument, resolve in strict:
-        for leaf in _text_nodes(argument, resolve):
-            text = _literal_text(leaf)
-            if len(_PLACEHOLDER.sub("X", text).split()) >= _MIN_PHRASE_WORDS:
-                nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, text)
-    for argument, resolve in progress:
-        for leaf in _text_nodes(argument, resolve):
-            text = _literal_text(leaf)
-            if re.search(r"[A-Za-z]", _PLACEHOLDER.sub("", text)):
-                nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, text)
-    for argument, _resolve in listed:
-        for leaf in _text_nodes(argument):
-            text = _literal_text(leaf)
-            if is_listed_sentence(text):
-                nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, text)
-    for leaf in built_name_texts(tree):
-        nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, _literal_text(leaf))
-    if _is_application_module(relative_path):
-        for leaf in (*_words_appended_after_values(tree), *built_phrases(tree)):
-            nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, _literal_text(leaf))
-    for leaf in (*audited_texts(tree), *_label_prefix_messages(tree)):
-        nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, _literal_text(leaf))
-    return [
-        (relative_path, line, text)
-        for line, _column, text in sorted(nodes.values(), key=lambda item: item[:2])
-    ]
 
 
 def scan_lower(repo_root=REPO_ROOT):
@@ -1577,7 +1586,7 @@ def load_log_text_baseline(path=LOG_TEXT_BASELINE):
     entries = json.loads(path.read_text(encoding="utf-8"))
     for entry in entries:
         if not entry.get("reason", "").strip():
-            raise ValueError(f"log text baseline entry without a reason: {entry}")
+            raise log_text_baseline_entry_without(entry)
     return {(entry["file"], entry["text"]) for entry in entries}
 
 
@@ -1631,7 +1640,7 @@ def load_error_dialog_allowlist(path=ERROR_DIALOG_ALLOWLIST):
     entries = json.loads(path.read_text(encoding="utf-8"))
     for entry in entries:
         if not entry.get("reason", "").strip():
-            raise ValueError(f"error dialog allowlist entry without a reason: {entry}")
+            raise error_dialog_allowlist_entry_without(entry)
     return {(entry["file"], entry["kind"]) for entry in entries}
 
 
@@ -1645,7 +1654,7 @@ def load_allowlist(path=ALLOWLIST):
     entries = json.loads(path.read_text(encoding="utf-8"))
     for entry in entries:
         if not entry.get("reason", "").strip():
-            raise ValueError(f"allowlist entry without a reason: {entry}")
+            raise allowlist_entry_without_a_reason(entry)
     return {(entry["file"], entry["text"]) for entry in entries}
 
 

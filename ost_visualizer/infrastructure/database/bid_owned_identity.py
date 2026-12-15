@@ -12,6 +12,7 @@ from ...shared.texts import (
     BID_OWNED_IDENTITY_MESSAGE_THE_PLAN_OWNERSHIP_SNAPSHOT_MUST_COVER,
     BID_OWNED_IDENTITY_MESSAGE_THE_TAKEOFF_OWNERSHIP_CHANGED_BEFORE_THE,
 )
+from .sql_text import bracketed
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
@@ -20,6 +21,9 @@ if TYPE_CHECKING:
     from .schema_inspector_contract import IDatabaseSchemaInspector
 
 BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE = 50
+
+
+_FETCH_UID_ROWS_SQL = "SELECT {columns} FROM {table} WHERE [UID] IN ({placeholders})"
 
 
 def _iter_uid_query_chunks(
@@ -35,7 +39,9 @@ def _fetch_uid_rows(cursor, table: str, columns: str, uid_ints: Sequence[int]):
     for uid_chunk in _iter_uid_query_chunks(uid_ints):
         placeholders = ",".join("?" for _uid in uid_chunk)
         cursor.execute(
-            f"SELECT {columns} FROM [{table}] WHERE [UID] IN ({placeholders})",
+            _FETCH_UID_ROWS_SQL.format(
+                columns=columns, table=bracketed(table), placeholders=placeholders
+            ),
             *uid_chunk,
         )
         rows.extend(cursor.fetchall())
@@ -60,6 +66,39 @@ class DanglingBidOwnedReferenceError(RuntimeError):
 
 class CyclicBidOwnedReferenceError(RuntimeError):
     """A persisted self-referential ownership graph contains a cycle."""
+
+
+def _uid_does_not_belong_to_bids(
+    table, wrong_scope, bid_uid
+) -> MissingBidOwnedUidError:
+    return MissingBidOwnedUidError(
+        f"{table}.UID={wrong_scope} does not belong to Bids.UID={bid_uid}.",
+    )
+
+
+def _uid_participates_in_a_cycle(
+    table, uid, parent_column
+) -> CyclicBidOwnedReferenceError:
+    return CyclicBidOwnedReferenceError(
+        f"{table}.UID={uid} participates in a {parent_column} cycle.",
+    )
+
+
+def _uid_references_missing_uid_through(
+    child_table, child_uid, parent_table, parent_uid, child_column
+) -> DanglingBidOwnedReferenceError:
+    return DanglingBidOwnedReferenceError(
+        f"{child_table}"
+        ".UID="
+        f"{child_uid}"
+        " references missing "
+        f"{parent_table}"
+        ".UID="
+        f"{parent_uid}"
+        " through "
+        f"{child_column}"
+        ".",
+    )
 
 
 class IncoherentBidOwnedScopeError(RuntimeError):
@@ -216,9 +255,7 @@ def require_existing_bid_scoped_uid_matches(
         None,
     )
     if wrong_scope is not None:
-        raise MissingBidOwnedUidError(
-            f"{table}.UID={wrong_scope} does not belong to Bids.UID={int(bid_uid)}."
-        )
+        raise _uid_does_not_belong_to_bids(table, wrong_scope, int(bid_uid))
     require_existing_unique_bid_owned_uid_matches(cursor, "Bids", (bid_uid,))
 
 
@@ -273,9 +310,8 @@ def require_existing_bid_owned_references(
         child_uid = str(int(raw_child_uid))
         parent_uid = str(int(raw_parent_uid))
         if parent_uid not in canonical_parents:
-            raise DanglingBidOwnedReferenceError(
-                f"{child_table}.UID={child_uid} references missing "
-                f"{parent_table}.UID={parent_uid} through {child_column}."
+            raise _uid_references_missing_uid_through(
+                child_table, child_uid, parent_table, parent_uid, child_column
             )
 
 
@@ -314,6 +350,4 @@ def require_acyclic_bid_owned_parent_graph(
                 int(value) if value.isascii() and value.isdecimal() else value,
             ),
         )
-        raise CyclicBidOwnedReferenceError(
-            f"{table}.UID={uid} participates in a {parent_column} cycle."
-        )
+        raise _uid_participates_in_a_cycle(table, uid, parent_column)

@@ -1,9 +1,13 @@
+from ...database.sql_text import bracketed
 from ..raw_bid_integrity import BID_RELATIONSHIPS
+
+_NEXT_UID_SQL = "SELECT MAX([UID]) FROM {table}"
+_NEXT_UID_PRESERVING_REFERENCES_SQL = "SELECT MAX({child_column}) FROM {child_table}"
 
 
 class AccessIdentityAllocationMixin:
     def _next_uid(self, cursor, table: str) -> int:
-        cursor.execute(f"SELECT MAX([UID]) FROM [{table}]")
+        cursor.execute(_NEXT_UID_SQL.format(table=bracketed(table)))
         result = cursor.fetchone()[0]
         return int(result) + 1 if result is not None else 1
 
@@ -27,8 +31,10 @@ class AccessIdentityAllocationMixin:
             ):
                 continue
             cursor.execute(
-                f"SELECT MAX([{relationship.child_column}]) "
-                f"FROM [{relationship.child_table}]"
+                _NEXT_UID_PRESERVING_REFERENCES_SQL.format(
+                    child_column=bracketed(relationship.child_column),
+                    child_table=bracketed(relationship.child_table),
+                )
             )
             row = cursor.fetchone()
             if row is None or row[0] in (None, "", 0, "0"):

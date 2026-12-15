@@ -60,6 +60,9 @@ NAMED_VIEW_POSITION = [
 ]
 
 
+_INSERT_SQL = "INSERT INTO {table} ({columns}) VALUES ({placeholders})"
+
+
 class _RecordingCursor(_dimension_support__FakeCursor):
     def __init__(self, rows_by_table, executions, failing_table=None):
         super().__init__(rows_by_table)
@@ -950,7 +953,7 @@ class SqliteBackedAnnotationReaderTests(unittest.TestCase):
         columns = ", ".join(values)
         placeholders = ", ".join("?" for _value in values)
         conn.execute(
-            f"INSERT INTO {table} ({columns}) VALUES ({placeholders})",
+            _INSERT_SQL.format(table=table, columns=columns, placeholders=placeholders),
             tuple(values.values()),
         )
 

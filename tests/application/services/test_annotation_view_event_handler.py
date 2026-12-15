@@ -11,6 +11,26 @@ from ost_visualizer.application.services.annotation_view_event_handler import (
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 
 
+def _no_graph() -> RuntimeError:
+    return RuntimeError("no graph")
+
+
+def _view_failed() -> RuntimeError:
+    return RuntimeError("view failed")
+
+
+def _unsubscribe_failed() -> RuntimeError:
+    return RuntimeError("unsubscribe failed")
+
+
+def _failed_execution() -> RuntimeError:
+    return RuntimeError("failed execution")
+
+
+def _failed_construction() -> RuntimeError:
+    return RuntimeError("failed construction")
+
+
 class AnnotationViewEventHandlerLifecycleTests(unittest.TestCase):
     def test_annotation_view_event_handler_shutdown_releases_cached_use_case_graph(
         self,
@@ -72,7 +92,7 @@ class AnnotationViewEventHandlerLifecycleTests(unittest.TestCase):
             def unsubscribe(self, event_type, callback):
                 self.attempts += 1
                 if self.attempts == 1:
-                    raise RuntimeError("unsubscribe failed")
+                    raise _unsubscribe_failed()
                 super().unsubscribe(event_type, callback)
 
         bus = RetryingBus()
@@ -111,12 +131,12 @@ class AnnotationViewEventHandlerLifecycleTests(unittest.TestCase):
                 def execute(event, *, events=events, failure_stage=failure_stage):
                     events.append(event.hotlink_uid)
                     if failure_stage == "execute" and len(events) == 1:
-                        raise RuntimeError("failed execution")
+                        raise _failed_execution()
 
                 def factory(*, calls=calls, failure_stage=failure_stage):
                     calls.append("create")
                     if failure_stage == "factory" and len(calls) == 1:
-                        raise RuntimeError("failed construction")
+                        raise _failed_construction()
                     return SimpleNamespace(execute_from_hotlink=execute)
 
                 handler = AnnotationViewEventHandler(
@@ -203,7 +223,7 @@ class AnnotationViewEventHandlerDefaultsAndErrorTests(unittest.TestCase):
         def execute(event):
             calls.append(event.hotlink_uid)
             if event.hotlink_uid == "bad":
-                raise RuntimeError("view failed")
+                raise _view_failed()
 
         logger = self._Logger()
         bus = EventBus()
@@ -226,7 +246,7 @@ class AnnotationViewEventHandlerDefaultsAndErrorTests(unittest.TestCase):
 
         def factory():
             attempts.append(1)
-            raise RuntimeError("no graph")
+            raise _no_graph()
 
         logger = self._Logger()
         handler = AnnotationViewEventHandler(

@@ -20,6 +20,16 @@ FileOperationHandler = with_workspace_state(FileOperationHandler)
 OpenFilesDialog = with_workspace_state(OpenFilesDialog)
 
 
+def _selected_database_is_no_longer_available() -> DatabaseCatalogError:
+    return DatabaseCatalogError(
+        "The selected database is no longer available to this login."
+    )
+
+
+def _creation_was_not_requested() -> AssertionError:
+    return AssertionError("creation was not requested")
+
+
 def _app():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
@@ -60,9 +70,7 @@ class _Catalog:
         for entry in self.entries:
             if entry.name == database_name:
                 return entry
-        raise DatabaseCatalogError(
-            "The selected database is no longer available to this login."
-        )
+        raise _selected_database_is_no_longer_available()
 
 
 class _SqlDatabaseCreator:
@@ -76,7 +84,7 @@ class _SqlDatabaseCreator:
         actor="",
     ):
         _ = application_version, actor
-        raise AssertionError("creation was not requested")
+        raise _creation_was_not_requested()
 
 
 class _FakeApiFunction:

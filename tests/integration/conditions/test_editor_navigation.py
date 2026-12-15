@@ -59,6 +59,9 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyFileEntry,
 )
 from ost_visualizer.domain.services.project_data_service import ProjectDataService
+from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
+    EditConditionDialogDependencies,
+)
 from ost_visualizer.presentation.texts import (
     CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION,
 )
@@ -877,93 +880,20 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             with self.subTest(sql=sql):
                 harness = self._make_harness(sql=sql, foldered=True)
                 if sql:
-                    queue_update = harness.writer.queue_conditions_update
-
-                    def enqueue(
-                        *args, _harness=harness, _queue_update=queue_update, **kwargs
-                    ):
-                        QtCore.QTimer.singleShot(
-                            0,
-                            lambda: _queue_update(*args, **kwargs),
-                        )
-                        return len(_harness.writer.writes) + 1
-
-                    harness.writer.queue_conditions_update = enqueue
+                    self._defer_queued_condition_updates(harness)
                 errors = []
                 prompts = []
                 warnings = []
-
-                def answer_message_box(*, prompts=prompts, warnings=warnings):
-                    box = self.app.activeModalWidget()
-                    if not isinstance(box, QtWidgets.QMessageBox):
-                        return
-                    if box.text() == "Do you want to save your changes?":
-                        prompts.append(box.text())
-                        box.button(QtWidgets.QMessageBox.StandardButton.Yes).click()
-                    else:
-                        warnings.append(box.text())
-                        box.accept()
-
-                def interact(*, errors=errors, harness=harness):
-                    dialog = self.app.activeModalWidget()
-                    try:
-                        self.assertIsInstance(dialog, EditConditionDialog)
-                        self.widgets.append(dialog)
-                        for target_uid, button in (
-                            ("c2", dialog._next_btn),
-                            ("c3", dialog._next_btn),
-                            ("c2", dialog._prev_btn),
-                            ("c1", dialog._prev_btn),
-                        ):
-                            old_owners = dict(harness.data.conditions)
-                            source_uid = dialog._current_uid
-                            edited_name = f"Edited before {target_uid}"
-                            dialog._name_edit.setText(edited_name)
-                            button.click()
-                            deadline = QtCore.QDeadlineTimer(10000)
-                            while dialog._save_pending and not deadline.hasExpired():
-                                self.app.processEvents()
-                            self.assertFalse(dialog._save_pending)
-                            self.assertEqual(dialog._current_uid, target_uid)
-                            self.assertEqual(
-                                harness.sidebar.get_selected_condition_uids(),
-                                [target_uid],
-                            )
-                            self.assertEqual(
-                                harness.data.conditions[source_uid].name, edited_name
-                            )
-                            for uid, owner in old_owners.items():
-                                self.assertIsNot(harness.data.conditions[uid], owner)
-                                self.assertIs(
-                                    dialog._conditions_map[uid],
-                                    harness.data.conditions[uid],
-                                )
-                        self.assertFalse(dialog._prev_btn.isEnabled())
-                    except Exception as error:
-                        errors.append(error)
-                    finally:
-                        if isinstance(dialog, EditConditionDialog) and isValid(dialog):
-                            dialog._dirty = False
-                            dialog.reject()
-
+                answer_message_box = self._save_yes_message_box_answerer(
+                    prompts, warnings
+                )
+                interact = self._rebind_navigation_interaction(errors, harness)
                 responder = QtCore.QTimer(harness.sidebar)
                 responder.timeout.connect(answer_message_box)
                 responder.start(1)
                 watchdog = QtCore.QTimer(harness.sidebar)
                 watchdog.setSingleShot(True)
-
-                def close_stuck_modal(*, errors=errors, watchdog=watchdog):
-                    # Turns a modal that never closes (interact() failed before it
-                    # could reject the editor) into a reported failure, not a hang.
-                    stuck = self.app.activeModalWidget()
-                    if stuck is not None:
-                        errors.append(AssertionError("a modal widget stayed open"))
-                        if hasattr(stuck, "_dirty"):
-                            stuck._dirty = False
-                        stuck.reject()
-                        watchdog.start(1000)
-
-                watchdog.timeout.connect(close_stuck_modal)
+                watchdog.timeout.connect(self._stuck_modal_closer(errors, watchdog))
                 watchdog.start(60000)
                 QtCore.QTimer.singleShot(0, interact)
                 try:
@@ -980,6 +910,95 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 if sql:
                     self.assertEqual(len(harness.lease_requests), 5)
                     self.assertEqual(harness.ended_leases, harness.lease_handles[-1:])
+
+    @staticmethod
+    def _defer_queued_condition_updates(harness):
+        queue_update = harness.writer.queue_conditions_update
+
+        def enqueue(*args, _harness=harness, _queue_update=queue_update, **kwargs):
+            QtCore.QTimer.singleShot(
+                0,
+                lambda: _queue_update(*args, **kwargs),
+            )
+            return len(_harness.writer.writes) + 1
+
+        harness.writer.queue_conditions_update = enqueue
+
+    def _save_yes_message_box_answerer(self, prompts, warnings):
+        def answer_message_box(*, prompts=prompts, warnings=warnings):
+            box = self.app.activeModalWidget()
+            if not isinstance(box, QtWidgets.QMessageBox):
+                return
+            if box.text() == "Do you want to save your changes?":
+                prompts.append(box.text())
+                box.button(QtWidgets.QMessageBox.StandardButton.Yes).click()
+            else:
+                warnings.append(box.text())
+                box.accept()
+
+        return answer_message_box
+
+    def _rebind_navigation_interaction(self, errors, harness):
+        def interact(*, errors=errors, harness=harness):
+            dialog = self.app.activeModalWidget()
+            try:
+                self.assertIsInstance(dialog, EditConditionDialog)
+                self.widgets.append(dialog)
+                for target_uid, button in (
+                    ("c2", dialog._next_btn),
+                    ("c3", dialog._next_btn),
+                    ("c2", dialog._prev_btn),
+                    ("c1", dialog._prev_btn),
+                ):
+                    self._navigate_and_assert_rebound(
+                        harness, dialog, target_uid, button
+                    )
+                self.assertFalse(dialog._prev_btn.isEnabled())
+            except Exception as error:
+                errors.append(error)
+            finally:
+                if isinstance(dialog, EditConditionDialog) and isValid(dialog):
+                    dialog._dirty = False
+                    dialog.reject()
+
+        return interact
+
+    def _navigate_and_assert_rebound(self, harness, dialog, target_uid, button):
+        old_owners = dict(harness.data.conditions)
+        source_uid = dialog._current_uid
+        edited_name = f"Edited before {target_uid}"
+        dialog._name_edit.setText(edited_name)
+        button.click()
+        deadline = QtCore.QDeadlineTimer(10000)
+        while dialog._save_pending and not deadline.hasExpired():
+            self.app.processEvents()
+        self.assertFalse(dialog._save_pending)
+        self.assertEqual(dialog._current_uid, target_uid)
+        self.assertEqual(
+            harness.sidebar.get_selected_condition_uids(),
+            [target_uid],
+        )
+        self.assertEqual(harness.data.conditions[source_uid].name, edited_name)
+        for uid, owner in old_owners.items():
+            self.assertIsNot(harness.data.conditions[uid], owner)
+            self.assertIs(
+                dialog._conditions_map[uid],
+                harness.data.conditions[uid],
+            )
+
+    def _stuck_modal_closer(self, errors, watchdog):
+        def close_stuck_modal(*, errors=errors, watchdog=watchdog):
+            # Turns a modal that never closes (interact() failed before it
+            # could reject the editor) into a reported failure, not a hang.
+            stuck = self.app.activeModalWidget()
+            if stuck is not None:
+                errors.append(AssertionError("a modal widget stayed open"))
+                if hasattr(stuck, "_dirty"):
+                    stuck._dirty = False
+                stuck.reject()
+                watchdog.start(1000)
+
+        return close_stuck_modal
 
     def test_external_replacement_after_own_save_is_not_adopted(self):
         for sql in (False, True):
@@ -1508,14 +1527,16 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             conditions["c1"],
             list(conditions),
             conditions,
-            {},
-            {},
-            lambda _uid: False,
-            lambda uid, dto: (
-                saves.append((uid, dto)) or UpdateConditionResultDto(success=True)
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda uid, dto: (
+                    saves.append((uid, dto)) or UpdateConditionResultDto(success=True)
+                ),
+                read_service=_ReadService(),
             ),
-            make_workspace_state_model(),
-            read_service=_ReadService(),
+            workspace_state_model=make_workspace_state_model(),
         )
         self.widgets.append(dialog)
         navigated = []

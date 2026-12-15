@@ -9,6 +9,10 @@ from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 
 from ost_visualizer.application.dtos.render_result_dto import RenderResult
+from ost_visualizer.application.interfaces.i_page_rendering_service import (
+    PageEffectSwitches,
+    RenderFrame,
+)
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
@@ -22,6 +26,14 @@ from ost_visualizer.presentation.visualization.pdf.services.pdf_rendering_servic
 _SERVICE_LOGGER = (
     "ost_visualizer.presentation.visualization.pdf.services.pdf_rendering_service"
 )
+
+
+def _extraction_failed() -> ValueError:
+    return ValueError("extraction failed")
+
+
+def _callback_failed() -> ValueError:
+    return ValueError("callback failed")
 
 
 def _solid_image(color, size=10):
@@ -174,10 +186,7 @@ class PdfRenderingRequestLifecycleTests(unittest.TestCase):
                 "page_index": 0,
                 "scale": 2.0,
                 "rotation": 0,
-                "frame_x_pts": 0.0,
-                "frame_y_pts": 0.0,
-                "frame_w_pts": 100.0,
-                "frame_h_pts": 100.0,
+                "frame": RenderFrame(0.0, 0.0, 100.0, 100.0),
             }
             service.render_frame_async(
                 callback=collector("frame-a"),
@@ -218,10 +227,7 @@ class PdfRenderingRequestLifecycleTests(unittest.TestCase):
                     0,
                     2.0,
                     0,
-                    0.0,
-                    0.0,
-                    100.0,
-                    100.0,
+                    RenderFrame(0.0, 0.0, 100.0, 100.0),
                     lambda _r: None,
                     RenderPriority.VISIBLE_FRAME,
                 ),
@@ -446,14 +452,14 @@ class PdfRenderingRequestLifecycleTests(unittest.TestCase):
         entry_points = {
             "page": lambda: service.render_page_async("page.pdf", 0, 1.0, 0, noop),
             "frame": lambda: service.render_frame_async(
-                "page.pdf", 0, 1.0, 0, 0.0, 0.0, 10.0, 10.0, noop
+                "page.pdf", 0, 1.0, 0, RenderFrame(0.0, 0.0, 10.0, 10.0), noop
             ),
             "composite": lambda: service.render_composite_async(
                 page, None, 1.0, 0, noop
             ),
             "overlay": lambda: service.render_overlay_async(page, 1, 0, 1.0, noop),
             "composite_frame": lambda: service.render_composite_frame_async(
-                page, None, 1.0, 0, 0.0, 0.0, 10.0, 10.0, noop
+                page, None, 1.0, 0, RenderFrame(0.0, 0.0, 10.0, 10.0), noop
             ),
             "pdf_text": lambda: service.extract_pdf_text_async("page.pdf", 0, noop),
         }
@@ -493,7 +499,10 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
             ("inverted", {"invert": True}, "#00ffff"),
             (
                 "inversion deferred downstream",
-                {"invert": True, "apply_invert_effect": False},
+                {
+                    "invert": True,
+                    "effect_switches": PageEffectSwitches(apply_invert_effect=False),
+                },
                 "#ff0000",
             ),
         )
@@ -536,17 +545,14 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
                 page, 2, 0, 1.0, callback
             ),
             "frame": lambda callback: service.render_frame_async(
-                "page.pdf", 0, 1.0, 0, 0.0, 0.0, 10.0, 10.0, callback
+                "page.pdf", 0, 1.0, 0, RenderFrame(0.0, 0.0, 10.0, 10.0), callback
             ),
             "tinted frame": lambda callback: service.render_frame_async(
                 "page.pdf",
                 0,
                 1.0,
                 0,
-                0.0,
-                0.0,
-                10.0,
-                10.0,
+                RenderFrame(0.0, 0.0, 10.0, 10.0),
                 callback,
                 tint_rgb=(255, 80, 80),
             ),
@@ -577,7 +583,7 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
         service = self._service(renderer)
         plain = self._run(
             lambda callback: service.render_frame_async(
-                "page.pdf", 0, 2.0, 0, 5.0, 6.0, 7.0, 8.0, callback
+                "page.pdf", 0, 2.0, 0, RenderFrame(5.0, 6.0, 7.0, 8.0), callback
             )
         )
         tinted = self._run(
@@ -586,10 +592,7 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
                 0,
                 2.0,
                 0,
-                5.0,
-                6.0,
-                7.0,
-                8.0,
+                RenderFrame(5.0, 6.0, 7.0, 8.0),
                 callback,
                 tint_rgb=(80, 80, 255),
             )
@@ -654,7 +657,7 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
         service = self._service(SolidRenderer())
 
         def job():
-            raise ValueError("extraction failed")
+            raise _extraction_failed()
 
         with self.assertLogs(_SERVICE_LOGGER, level="ERROR"):
             result = self._run(lambda callback: service.run_job_async(job, callback))
@@ -692,7 +695,7 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
         service = self._service(SolidRenderer())
 
         def failing_callback(_result):
-            raise ValueError("callback failed")
+            raise _callback_failed()
 
         with self.assertLogs(_SERVICE_LOGGER, level="ERROR") as captured:
             request_id = service.render_page_async(
@@ -786,7 +789,12 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
         service._composite_renderer = composites
         page = Page(uid="p", name="P", image_path="a.pdf", invert=True)
         request_id = service.render_composite_frame_async(
-            page, None, 1.5, 270, 1.0, 2.0, 30.0, 40.0, lambda _result: None
+            page,
+            None,
+            1.5,
+            270,
+            RenderFrame(1.0, 2.0, 30.0, 40.0),
+            lambda _result: None,
         )
         request = service._active_requests[request_id]
         result = service._execute_render(request)
@@ -809,7 +817,7 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
         ]
         frame = service._active_requests[
             service.render_composite_frame_async(
-                page, None, 1.0, 0, 0.0, 0.0, 5.0, 5.0, lambda _r: None
+                page, None, 1.0, 0, RenderFrame(0.0, 0.0, 5.0, 5.0), lambda _r: None
             )
         ]
         for request, message in (
@@ -833,7 +841,7 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
         )
         frame = self._run(
             lambda callback: service.render_composite_frame_async(
-                page, None, 1.0, 0, 0.0, 0.0, 5.0, 5.0, callback
+                page, None, 1.0, 0, RenderFrame(0.0, 0.0, 5.0, 5.0), callback
             )
         )
         for result in (composite, frame):
@@ -918,7 +926,10 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
         results = {}
         for name, effects in (
             ("applied", {}),
-            ("deferred", {"apply_bitonal_effect": False}),
+            (
+                "deferred",
+                {"effect_switches": PageEffectSwitches(apply_bitonal_effect=False)},
+            ),
         ):
             results[name] = self._run(
                 lambda callback, effects=effects, name=name: service.render_page_async(
@@ -990,11 +1001,11 @@ class PdfRenderingRequestSchedulingTests(unittest.TestCase):
                 "a.pdf", 1, 2.0, 90, noop, tint_rgb=(1, 2, 3)
             ),
             "frame": service.render_frame_async(
-                "a.pdf", 1, 2.0, 90, 1.0, 2.0, 3.0, 4.0, noop
+                "a.pdf", 1, 2.0, 90, RenderFrame(1.0, 2.0, 3.0, 4.0), noop
             ),
             "composite": service.render_composite_async(page, None, 2.0, 0, noop),
             "composite_frame": service.render_composite_frame_async(
-                page, None, 2.0, 0, 1.0, 2.0, 3.0, 4.0, noop
+                page, None, 2.0, 0, RenderFrame(1.0, 2.0, 3.0, 4.0), noop
             ),
             "overlay": service.render_overlay_async(page, 1, 0, 2.0, noop),
         }
@@ -1058,7 +1069,7 @@ class PdfRenderingRequestSchedulingTests(unittest.TestCase):
         ]
         frame = self.service._active_requests[
             self.service.render_composite_frame_async(
-                page, None, 2.0, 0, 0.0, 0.0, 5.0, 5.0, noop
+                page, None, 2.0, 0, RenderFrame(0.0, 0.0, 5.0, 5.0), noop
             )
         ]
         page.takeoffs.append(Takeoff(uid="t2", condition_uid="c1"))

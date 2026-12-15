@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,16 @@ from .use_cases.project.import_project_files_from_args_use_case import (
 )
 
 
+@dataclass(frozen=True)
+class AppControllerServices:
+    project_data_service: Any
+    file_loading_service: Any
+    load_files_from_config_use_case: Any
+    working_directory_service: Any
+    file_state_model: Any
+    database_descriptor_registry: Any = None
+
+
 class AppController:
     def __init__(
         self,
@@ -35,24 +46,19 @@ class AppController:
         event_bus: IEventBus,
         logger: logging.Logger,
         orchestrators: AppOrchestrators,
-        project_data_service,
-        file_loading_service,
-        load_files_from_config_use_case,
-        working_directory_service,
-        file_state_model,
-        database_descriptor_registry=None,
+        services: AppControllerServices,
         cleanup_hooks: list[Callable[[], None]] | None = None,
     ):
         self.container = container
         self.event_bus = event_bus
         self.logger = logger
         self.orchestrators = orchestrators
-        self._project_data_service = project_data_service
-        self._file_loading_service = file_loading_service
-        self._load_files_from_config_use_case = load_files_from_config_use_case
-        self._working_directory_service = working_directory_service
-        self._file_state_model = file_state_model
-        self._database_descriptor_registry = database_descriptor_registry
+        self._project_data_service = services.project_data_service
+        self._file_loading_service = services.file_loading_service
+        self._load_files_from_config_use_case = services.load_files_from_config_use_case
+        self._working_directory_service = services.working_directory_service
+        self._file_state_model = services.file_state_model
+        self._database_descriptor_registry = services.database_descriptor_registry
         self._cleanup_hooks: list[Callable[[], None]] = list(cleanup_hooks or [])
         self._subscriptions = []
         self._cleaned_up = False
@@ -244,6 +250,7 @@ class AppControllerBuilder:
         repository_factory: Callable[[], IAnnotationViewRepository],
         event_bus_factory: Callable[[], IEventBus],
         scene_notifier: IThreadSceneNotifier,
+        *,
         ost_signaler=None,
     ):
         self.container = container
@@ -295,15 +302,19 @@ class AppControllerBuilder:
             event_bus=event_bus,
             logger=self.logger,
             orchestrators=orchestrators,
-            project_data_service=self.container.get("project_data_service"),
-            file_loading_service=self.container.get("file_loading_service"),
-            load_files_from_config_use_case=self.container.get(
-                "load_files_from_config_use_case"
-            ),
-            working_directory_service=self.container.get("working_directory_service"),
-            file_state_model=self.container.get("file_state_model"),
-            database_descriptor_registry=(
-                self.infrastructure_provider.get_database_descriptor_registry()
+            services=AppControllerServices(
+                project_data_service=self.container.get("project_data_service"),
+                file_loading_service=self.container.get("file_loading_service"),
+                load_files_from_config_use_case=self.container.get(
+                    "load_files_from_config_use_case"
+                ),
+                working_directory_service=self.container.get(
+                    "working_directory_service"
+                ),
+                file_state_model=self.container.get("file_state_model"),
+                database_descriptor_registry=(
+                    self.infrastructure_provider.get_database_descriptor_registry()
+                ),
             ),
             cleanup_hooks=cleanup_hooks,
         )

@@ -12,6 +12,10 @@ _FORMATS = {5120: "b", 5121: "B", 5122: "h", 5123: "H", 5125: "I", 5126: "f"}
 _IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
 
+def _model_has_no_geometry_below() -> AssertionError:
+    return AssertionError("the model has no geometry below the footing top")
+
+
 def glb_positions(data: bytes, node_name=None):
     """World-space ``(x, y, z)`` of every vertex of flat (unparented) mesh nodes.
     With ``node_name`` only that node is read (a kit part, in its own frame).
@@ -177,5 +181,5 @@ def mast_anchor_bounds(data: bytes, below_m: float = -0.05):
     """
     anchors = [p for p in glb_positions(data, "base") if p[1] < below_m]
     if not anchors:
-        raise AssertionError("the model has no geometry below the footing top")
+        raise _model_has_no_geometry_below()
     return bounds_of(anchors)

@@ -67,7 +67,10 @@ from ost_visualizer.presentation.actions.action_ids import (
     ACTION_ZOOM_IN,
     ACTION_ZOOM_OUT,
 )
-from ost_visualizer.presentation.builders.component_builder import ComponentBuilder
+from ost_visualizer.presentation.builders.component_builder import (
+    ComponentBuilder,
+    ComponentBuildServices,
+)
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
 from ost_visualizer.presentation.components.page_combo import PageComboBox
 from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
@@ -99,6 +102,9 @@ from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
 )
 from ost_visualizer.presentation.coordinators.workspace_state_coordinator import (
     WorkspaceStateCoordinator,
+)
+from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
+    CoverSheetDialogSources,
 )
 from ost_visualizer.presentation.handlers.cover_sheet_handler import CoverSheetHandler
 from ost_visualizer.presentation.main_window import MainWindow
@@ -240,6 +246,40 @@ def renderers():
         linear_geometry=FakeLinearGeometry(),
         prefetch_coordinator=None,
     )
+
+
+def _write_square_pdf(destination, color):
+    writer = QtGui.QPdfWriter(destination)
+    writer.setResolution(72)
+    writer.setPageSize(
+        QtGui.QPageSize(QtCore.QSizeF(64, 64), QtGui.QPageSize.Unit.Point)
+    )
+    writer.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0))
+    painter = QtGui.QPainter(writer)
+    painter.fillRect(QtCore.QRectF(0, 0, 64, 64), QtGui.QColor(color))
+    painter.end()
+    del writer
+
+
+def _plane_center(plane):
+    image = QtGui.QImage(
+        plane.pixels_rgba,
+        plane.width_px,
+        plane.height_px,
+        QtGui.QImage.Format.Format_RGBA8888,
+    )
+    return image.pixelColor(plane.width_px // 2, plane.height_px // 2)
+
+
+def _render_scene_pixels(surface):
+    image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_ARGB32)
+    image.fill(QtCore.Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(image)
+    surface._scene.render(
+        painter, QtCore.QRectF(0, 0, 64, 64), surface._scene.sceneRect()
+    )
+    painter.end()
+    return image
 
 
 class CrossSurfacePresentationTests(unittest.TestCase):
@@ -1357,6 +1397,39 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     self.assertEqual(other.get_selected_uids(), ["other-surface"])
 
     def test_tool_only_change_supersedes_pending_annotation_reactivation(self):
+        rig = self._tool_change_rig()
+        for detached in (False, True):
+            for intent in ("rect", "arrow", "line", "pan", "select", "takeoff"):
+                if detached and intent == "takeoff":
+                    continue
+                for empty, phase, outcome in (
+                    (empty, phase, outcome)
+                    for empty in (False, True)
+                    for phase in ("refresh", "undo-redo", "replace-page")
+                    for outcome in (
+                        MutationOutcomeStatus.COMMITTED,
+                        MutationOutcomeStatus.REJECTED,
+                    )
+                ):
+                    with self.subTest(
+                        detached=detached,
+                        intent=intent,
+                        empty=empty,
+                        phase=phase,
+                        outcome=outcome,
+                    ):
+                        self._assert_tool_change_supersedes_reactivation(
+                            rig,
+                            SimpleNamespace(
+                                detached=detached,
+                                intent=intent,
+                                empty=empty,
+                                phase=phase,
+                                outcome=outcome,
+                            ),
+                        )
+
+    def _tool_change_rig(self):
         FakeWriteService = importlib.import_module(
             "tests.presentation.handlers.test_plan_view_action_handler"
         ).FakeWriteService
@@ -1387,184 +1460,174 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         spec = InsertAnnotationSpec(
             self.data.page.uid, "text", [10.0, 10.0, 40.0, 40.0], "#ff0000", 1.0
         )
-        for detached in (False, True):
-            for intent in ("rect", "arrow", "line", "pan", "select", "takeoff"):
-                if detached and intent == "takeoff":
-                    continue
-                for empty, phase, outcome in (
-                    (empty, phase, outcome)
-                    for empty in (False, True)
-                    for phase in ("refresh", "undo-redo", "replace-page")
-                    for outcome in (
-                        MutationOutcomeStatus.COMMITTED,
-                        MutationOutcomeStatus.REJECTED,
-                    )
-                ):
-                    with self.subTest(
-                        detached=detached,
-                        intent=intent,
-                        empty=empty,
-                        phase=phase,
-                        outcome=outcome,
-                    ):
-                        self.data.annotations = [
-                            BidAnnotation(
-                                uid=uid,
-                                annotation_type="rect",
-                                page_uid=self.data.page.uid,
-                                position=[10.0, 10.0, 40.0, 40.0],
-                            )
-                            for uid in ("old", "newer", "other-surface")
-                        ]
-                        self.refresh()
-                        surface = (
-                            self.detached.plan_view if detached else self.main_plan
-                        )
-                        other = self.main_plan if detached else self.detached.plan_view
-                        surface.set_selection_enabled(True)
-                        other.set_selection_enabled(True)
-                        surface.set_selected_uids(set() if empty else {"old"})
-                        other.set_selected_uids({"other-surface"})
-                        self.assertTrue(surface.activate_annotation_placement("text"))
-                        if detached:
-                            self.detached._queue_sql_annotation_insert(
-                                self.bid_ref, [spec], reactivate_annotation_type="text"
-                            )
-                        else:
-                            handler._queue_sql_annotation_insert(
-                                self.bid_ref,
-                                [spec],
-                                lambda *, surface=surface: (
-                                    surface.activate_annotation_placement("text")
+        return SimpleNamespace(
+            write=write,
+            handler=handler,
+            condition=condition,
+            histories=histories,
+            spec=spec,
+        )
+
+    def _assert_tool_change_supersedes_reactivation(self, rig, case):
+        detached = case.detached
+        intent = case.intent
+        write = rig.write
+        self.data.annotations = [
+            BidAnnotation(
+                uid=uid,
+                annotation_type="rect",
+                page_uid=self.data.page.uid,
+                position=[10.0, 10.0, 40.0, 40.0],
+            )
+            for uid in ("old", "newer", "other-surface")
+        ]
+        self.refresh()
+        surface = self.detached.plan_view if detached else self.main_plan
+        other = self.main_plan if detached else self.detached.plan_view
+        surface.set_selection_enabled(True)
+        other.set_selection_enabled(True)
+        surface.set_selected_uids(set() if case.empty else {"old"})
+        other.set_selected_uids({"other-surface"})
+        self.assertTrue(surface.activate_annotation_placement("text"))
+        if detached:
+            self.detached._queue_sql_annotation_insert(
+                self.bid_ref, [rig.spec], reactivate_annotation_type="text"
+            )
+        else:
+            rig.handler._queue_sql_annotation_insert(
+                self.bid_ref,
+                [rig.spec],
+                lambda *, surface=surface: surface.activate_annotation_placement(
+                    "text"
+                ),
+            )
+        queued = write.queued_pastes[-1]
+        history = rig.histories[int(detached)]
+        history.clear()
+        if case.phase == "replace-page":
+            previous_page = self.data.page
+            self.data.page = deepcopy(previous_page)
+            self.data.bid.pages_without_folder = [self.data.page]
+            self.refresh()
+            self.assertIsNot(self.data.page, previous_page)
+        expected = self._change_tool_without_selection(rig, surface, intent)
+        other.activate_annotation_placement("oval")
+        if case.phase == "undo-redo":
+            self._replay_style_history(rig, surface, detached, history)
+        self._complete_reactivating_insert(rig, queued, case.outcome)
+        self.assertEqual(surface.annotation_place_type, expected[0])
+        self.assertEqual(surface._cursor_mode, expected[1])
+        self.assertEqual(surface.place_condition_uid, expected[2])
+        if detached:
+            self.assertTrue(self._detached_tool_button(intent).isChecked())
+        self.assertEqual(other.annotation_place_type, "oval")
+        self.assertEqual(other.get_selected_uids(), ["other-surface"])
+
+    def _change_tool_without_selection(self, rig, surface, intent):
+        selection_before = set(surface.get_selected_uids())
+        revision_before = surface.selection_revision
+        tool_revision_before = surface.tool_revision
+        if intent == "takeoff":
+            surface.set_editing_enabled(True)
+            self.assertTrue(surface.activate_place_for_condition(rig.condition.uid))
+        elif intent in ("pan", "select"):
+            surface.set_cursor_mode(intent)
+        else:
+            self.assertTrue(surface.activate_annotation_placement(intent))
+        expected_type = surface.annotation_place_type
+        expected_mode = surface._cursor_mode
+        expected_condition = surface.place_condition_uid
+        self.assertEqual(set(surface.get_selected_uids()), selection_before)
+        self.assertEqual(surface.selection_revision, revision_before)
+        self.assertGreater(surface.tool_revision, tool_revision_before)
+        return expected_type, expected_mode, expected_condition
+
+    def _replay_style_history(self, rig, surface, detached, history):
+        write = rig.write
+        before = [("old", "rect", {"Width": 1.0})]
+        after = [("old", "rect", {"Width": 4.0})]
+        if detached:
+            self.detached._push_sql_annotation_property_history(
+                self.bid_ref,
+                "annotation_style",
+                before,
+                after,
+                (self.data.page.uid,),
+            )
+        else:
+            rig.handler._push_sql_property_history(
+                self.bid_ref,
+                "annotation_style",
+                before,
+                after,
+                (self.data.page.uid,),
+                (),
+            )
+        for action in (
+            surface.undo_requested.emit,
+            surface.redo_requested.emit,
+        ):
+            action()
+            update = write.queued_properties[-1]
+            self.data.annotations[0].width = update[3][0][2]["Width"]
+            self.refresh()
+            update[-1](
+                QueuedMutationResult(
+                    database_id=self.bid_ref.file_path,
+                    runtime_generation=1,
+                    operation_id=uuid.uuid4().hex,
+                    outcome_status=MutationOutcomeStatus.COMMITTED,
+                )
+            )
+        self.assertTrue(history.can_undo())
+        self.assertFalse(history.can_redo())
+
+    def _complete_reactivating_insert(self, rig, queued, outcome):
+        if outcome == MutationOutcomeStatus.COMMITTED:
+            self.data.annotations.append(
+                BidAnnotation(
+                    uid="inserted",
+                    annotation_type="text",
+                    page_uid=self.data.page.uid,
+                    position=list(rig.spec.position),
+                    properties={"Text": "Inserted"},
+                )
+            )
+        self.refresh()
+        queued[3](
+            QueuedMutationResult(
+                database_id=self.bid_ref.file_path,
+                runtime_generation=1,
+                operation_id=uuid.uuid4().hex,
+                outcome_status=outcome,
+                authoritative_result=AuthoritativeMutationResult(
+                    created_resource_ids=("inserted",),
+                    created_uid_maps=(
+                        (
+                            "annotations",
+                            (
+                                (
+                                    queued[1].annotation_source_uids[0],
+                                    "inserted",
                                 ),
-                            )
-                        queued = write.queued_pastes[-1]
-                        history = histories[int(detached)]
-                        history.clear()
-                        if phase == "replace-page":
-                            previous_page = self.data.page
-                            self.data.page = deepcopy(previous_page)
-                            self.data.bid.pages_without_folder = [self.data.page]
-                            self.refresh()
-                            self.assertIsNot(self.data.page, previous_page)
-                        selection_before = set(surface.get_selected_uids())
-                        revision_before = surface.selection_revision
-                        tool_revision_before = surface.tool_revision
-                        if intent == "takeoff":
-                            surface.set_editing_enabled(True)
-                            self.assertTrue(
-                                surface.activate_place_for_condition(condition.uid)
-                            )
-                        elif intent in ("pan", "select"):
-                            surface.set_cursor_mode(intent)
-                        else:
-                            self.assertTrue(
-                                surface.activate_annotation_placement(intent)
-                            )
-                        expected_type = surface.annotation_place_type
-                        expected_mode = surface._cursor_mode
-                        expected_condition = surface.place_condition_uid
-                        self.assertEqual(
-                            set(surface.get_selected_uids()), selection_before
-                        )
-                        self.assertEqual(surface.selection_revision, revision_before)
-                        self.assertGreater(surface.tool_revision, tool_revision_before)
-                        other.activate_annotation_placement("oval")
-                        if phase == "undo-redo":
-                            before = [("old", "rect", {"Width": 1.0})]
-                            after = [("old", "rect", {"Width": 4.0})]
-                            if detached:
-                                self.detached._push_sql_annotation_property_history(
-                                    self.bid_ref,
-                                    "annotation_style",
-                                    before,
-                                    after,
-                                    (self.data.page.uid,),
-                                )
-                            else:
-                                handler._push_sql_property_history(
-                                    self.bid_ref,
-                                    "annotation_style",
-                                    before,
-                                    after,
-                                    (self.data.page.uid,),
-                                    (),
-                                )
-                            for action in (
-                                surface.undo_requested.emit,
-                                surface.redo_requested.emit,
-                            ):
-                                action()
-                                update = write.queued_properties[-1]
-                                self.data.annotations[0].width = update[3][0][2][
-                                    "Width"
-                                ]
-                                self.refresh()
-                                update[-1](
-                                    QueuedMutationResult(
-                                        database_id=self.bid_ref.file_path,
-                                        runtime_generation=1,
-                                        operation_id=uuid.uuid4().hex,
-                                        outcome_status=MutationOutcomeStatus.COMMITTED,
-                                    )
-                                )
-                            self.assertTrue(history.can_undo())
-                            self.assertFalse(history.can_redo())
-                        if outcome == MutationOutcomeStatus.COMMITTED:
-                            self.data.annotations.append(
-                                BidAnnotation(
-                                    uid="inserted",
-                                    annotation_type="text",
-                                    page_uid=self.data.page.uid,
-                                    position=list(spec.position),
-                                    properties={"Text": "Inserted"},
-                                )
-                            )
-                        self.refresh()
-                        queued[3](
-                            QueuedMutationResult(
-                                database_id=self.bid_ref.file_path,
-                                runtime_generation=1,
-                                operation_id=uuid.uuid4().hex,
-                                outcome_status=outcome,
-                                authoritative_result=AuthoritativeMutationResult(
-                                    created_resource_ids=("inserted",),
-                                    created_uid_maps=(
-                                        (
-                                            "annotations",
-                                            (
-                                                (
-                                                    queued[1].annotation_source_uids[0],
-                                                    "inserted",
-                                                ),
-                                            ),
-                                        ),
-                                    ),
-                                ),
-                            )
-                        )
-                        self.assertEqual(surface.annotation_place_type, expected_type)
-                        self.assertEqual(surface._cursor_mode, expected_mode)
-                        self.assertEqual(
-                            surface.place_condition_uid, expected_condition
-                        )
-                        if detached:
-                            if intent in ("pan", "select"):
-                                button = (
-                                    self.detached._btn_pan
-                                    if intent == "pan"
-                                    else self.detached._btn_select
-                                )
-                            else:
-                                key = next(
-                                    spec.action_key
-                                    for spec in self.detached._config.annotation_tool_specs
-                                    if spec.annotation_type == intent
-                                )
-                                button = self.detached._annotation_tool_buttons[key]
-                            self.assertTrue(button.isChecked())
-                        self.assertEqual(other.annotation_place_type, "oval")
-                        self.assertEqual(other.get_selected_uids(), ["other-surface"])
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        )
+
+    def _detached_tool_button(self, intent):
+        if intent in ("pan", "select"):
+            return (
+                self.detached._btn_pan if intent == "pan" else self.detached._btn_select
+            )
+        key = next(
+            spec.action_key
+            for spec in self.detached._config.annotation_tool_specs
+            if spec.annotation_type == intent
+        )
+        return self.detached._annotation_tool_buttons[key]
 
     def _main_edit_action_projection(self):
         _Access = importlib.import_module(
@@ -1798,31 +1861,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self.assertFalse(any(a.isEnabled() for a in actions))
 
     def test_paste_history_projection_does_not_replay_old_result_selection(self):
-        FakeWriteService = importlib.import_module(
-            "tests.presentation.handlers.test_plan_view_action_handler"
-        ).FakeWriteService
-        PlanViewActionHandlerTests = importlib.import_module(
-            "tests.presentation.handlers.test_plan_view_action_handler"
-        ).PlanViewActionHandlerTests
-
-        write = FakeWriteService()
-        handler = PlanViewActionHandlerTests._paste_handler(
-            self, plan_view=self.main_plan, write=write, data=self.data
-        )
-        handler._ui_state = self.state
-        self.data.get_takeoff = lambda _uid: None
-        self.detached._project_write_svc = write
-        self.detached._annotation_write_coordinator = handler._annotation_writes
-        histories = [UndoRedoService(), UndoRedoService()]
-        handler._undo_svc, self.detached._undo_svc = histories
-        for surface, history in zip(
-            (self.main_plan, self.detached.plan_view), histories, strict=False
-        ):
-            history.set_active_bid(self.bid_ref)
-            surface.undo_requested.connect(history.undo)
-            surface.redo_requested.connect(history.redo)
-        self.addCleanup(self.main_plan.undo_requested.disconnect, histories[0].undo)
-        self.addCleanup(self.main_plan.redo_requested.disconnect, histories[0].redo)
+        write, handler, histories = self._paste_handler_with_histories()
         spec = InsertAnnotationSpec(
             self.data.page.uid, "rect", [10.0, 10.0, 40.0, 40.0], "#ff0000", 1.0
         )
@@ -1832,103 +1871,19 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             annotation_source_uids=("rect/source",),
             annotation_specs=(spec,),
         )
-
-        def committed(uid=None):
-            return QueuedMutationResult(
-                database_id=self.bid_ref.file_path,
-                runtime_generation=1,
-                operation_id=uuid.uuid4().hex,
-                outcome_status=MutationOutcomeStatus.COMMITTED,
-                authoritative_result=(
-                    AuthoritativeMutationResult(
-                        created_resource_ids=(uid,),
-                        created_uid_maps=(("annotations", (("rect/source", uid),)),),
-                    )
-                    if uid
-                    else None
-                ),
-            )
-
-        def insert(uid):
-            self.data.annotations.append(
-                BidAnnotation(
-                    uid=uid,
-                    annotation_type="rect",
-                    page_uid=self.data.page.uid,
-                    position=list(spec.position),
-                )
-            )
-            self.refresh()
-
+        rig = SimpleNamespace(
+            write=write,
+            handler=handler,
+            histories=histories,
+            spec=spec,
+            payload=payload,
+        )
         for detached in (False, True):
             for older_pending in (False, True):
                 with self.subTest(detached=detached, older_pending=older_pending):
-                    self.data.annotations = []
-                    self.refresh()
-                    surface = self.detached.plan_view if detached else self.main_plan
-                    other = self.main_plan if detached else self.detached.plan_view
-                    surface.set_selection_enabled(True)
-                    other.set_selection_enabled(True)
-                    history = histories[int(detached)]
-                    history.clear()
-                    insert("other-surface")
-                    other.set_selected_uids({"other-surface"})
+                    self._assert_paste_history_projection(rig, detached, older_pending)
 
-                    def paste(*, detached=detached):
-                        if detached:
-                            self.detached._queue_sql_annotation_insert(
-                                self.bid_ref, [spec], source_uids=["rect/source"]
-                            )
-                        else:
-                            handler._queue_sql_plan_items_paste_payload(
-                                self.bid_ref, self.data.page.uid, payload, ()
-                            )
-                        return write.queued_pastes[-1][3]
-
-                    if older_pending:
-                        older_completion = paste()
-                        # Authoritative insertion precedes B; only A's UI completion is delayed.
-                        insert("older")
-                    completion = paste()
-                    insert("pasted")
-                    paste_result = committed("pasted")
-                    completion(paste_result)
-                    self.assertEqual(surface.get_selected_uids(), ["pasted"])
-                    if older_pending:
-                        queued_delete_count = len(write.queued_deletes)
-                        self.assertFalse(history.can_undo())
-                        surface.undo_requested.emit()
-                        self.assertEqual(len(write.queued_deletes), queued_delete_count)
-                        older_completion(committed("older"))
-                    self.assertTrue(history.can_undo())
-                    surface.undo_requested.emit()
-                    deletion = write.queued_deletes[-1]
-                    self.assertEqual(deletion[3], [("pasted", "rect")])
-                    self.data.annotations = [
-                        a for a in self.data.annotations if a.uid != "pasted"
-                    ]
-                    self.refresh()
-                    deletion[-1](committed())
-                    self.assertEqual(surface.get_selected_uids(), [])
-                    self.assertFalse(surface._selection_items)
-                    self.assertTrue(history.can_redo())
-                    completion(paste_result)
-                    self.assertEqual(surface.get_selected_uids(), [])
-                    self.assertFalse(surface._selection_items)
-                    self.assertEqual(history.can_undo(), older_pending)
-                    self.assertTrue(history.can_redo())
-                    surface.redo_requested.emit()
-                    insert("redone")
-                    write.queued_pastes[-1][3](committed("redone"))
-                    surface.set_selected_uids({"redone"})
-                    completion(paste_result)
-                    self.assertEqual(surface.get_selected_uids(), ["redone"])
-                    self.assertTrue(surface._selection_items)
-                    self.assertTrue(history.can_undo())
-                    self.assertFalse(history.can_redo())
-                    self.assertEqual(other.get_selected_uids(), ["other-surface"])
-
-    def test_late_edit_results_do_not_replace_selection_after_history_moves(self):
+    def _paste_handler_with_histories(self):
         FakeWriteService = importlib.import_module(
             "tests.presentation.handlers.test_plan_view_action_handler"
         ).FakeWriteService
@@ -1954,17 +1909,113 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             surface.redo_requested.connect(history.redo)
         self.addCleanup(self.main_plan.undo_requested.disconnect, histories[0].undo)
         self.addCleanup(self.main_plan.redo_requested.disconnect, histories[0].redo)
-        old_position, new_position = [10.0, 10.0, 40.0, 40.0], [20.0, 20.0, 50.0, 50.0]
-        changes = [("old", "rect", old_position, new_position)]
+        return write, handler, histories
 
-        def result(outcome):
-            return QueuedMutationResult(
-                database_id=self.bid_ref.file_path,
-                runtime_generation=1,
-                operation_id=uuid.uuid4().hex,
-                outcome_status=outcome,
+    def _committed_paste_result(self, uid=None):
+        return QueuedMutationResult(
+            database_id=self.bid_ref.file_path,
+            runtime_generation=1,
+            operation_id=uuid.uuid4().hex,
+            outcome_status=MutationOutcomeStatus.COMMITTED,
+            authoritative_result=(
+                AuthoritativeMutationResult(
+                    created_resource_ids=(uid,),
+                    created_uid_maps=(("annotations", (("rect/source", uid),)),),
+                )
+                if uid
+                else None
+            ),
+        )
+
+    def _insert_pasted_rect(self, spec, uid):
+        self.data.annotations.append(
+            BidAnnotation(
+                uid=uid,
+                annotation_type="rect",
+                page_uid=self.data.page.uid,
+                position=list(spec.position),
             )
+        )
+        self.refresh()
 
+    def _assert_paste_history_projection(self, rig, detached, older_pending):
+        write = rig.write
+        spec = rig.spec
+        committed = self._committed_paste_result
+        self.data.annotations = []
+        self.refresh()
+        surface = self.detached.plan_view if detached else self.main_plan
+        other = self.main_plan if detached else self.detached.plan_view
+        surface.set_selection_enabled(True)
+        other.set_selection_enabled(True)
+        history = rig.histories[int(detached)]
+        history.clear()
+        self._insert_pasted_rect(spec, "other-surface")
+        other.set_selected_uids({"other-surface"})
+
+        def paste(*, detached=detached):
+            if detached:
+                self.detached._queue_sql_annotation_insert(
+                    self.bid_ref, [spec], source_uids=["rect/source"]
+                )
+            else:
+                rig.handler._queue_sql_plan_items_paste_payload(
+                    self.bid_ref, self.data.page.uid, rig.payload, ()
+                )
+            return write.queued_pastes[-1][3]
+
+        if older_pending:
+            older_completion = paste()
+            # Authoritative insertion precedes B; only A's UI completion is delayed.
+            self._insert_pasted_rect(spec, "older")
+        completion = paste()
+        self._insert_pasted_rect(spec, "pasted")
+        paste_result = committed("pasted")
+        completion(paste_result)
+        self.assertEqual(surface.get_selected_uids(), ["pasted"])
+        if older_pending:
+            queued_delete_count = len(write.queued_deletes)
+            self.assertFalse(history.can_undo())
+            surface.undo_requested.emit()
+            self.assertEqual(len(write.queued_deletes), queued_delete_count)
+            older_completion(committed("older"))
+        self.assertTrue(history.can_undo())
+        surface.undo_requested.emit()
+        deletion = write.queued_deletes[-1]
+        self.assertEqual(deletion[3], [("pasted", "rect")])
+        self.data.annotations = [a for a in self.data.annotations if a.uid != "pasted"]
+        self.refresh()
+        deletion[-1](committed())
+        self.assertEqual(surface.get_selected_uids(), [])
+        self.assertFalse(surface._selection_items)
+        self.assertTrue(history.can_redo())
+        completion(paste_result)
+        self.assertEqual(surface.get_selected_uids(), [])
+        self.assertFalse(surface._selection_items)
+        self.assertEqual(history.can_undo(), older_pending)
+        self.assertTrue(history.can_redo())
+        surface.redo_requested.emit()
+        self._insert_pasted_rect(spec, "redone")
+        write.queued_pastes[-1][3](committed("redone"))
+        surface.set_selected_uids({"redone"})
+        completion(paste_result)
+        self.assertEqual(surface.get_selected_uids(), ["redone"])
+        self.assertTrue(surface._selection_items)
+        self.assertTrue(history.can_undo())
+        self.assertFalse(history.can_redo())
+        self.assertEqual(other.get_selected_uids(), ["other-surface"])
+
+    def test_late_edit_results_do_not_replace_selection_after_history_moves(self):
+        write, handler, histories = self._paste_handler_with_histories()
+        old_position, new_position = [10.0, 10.0, 40.0, 40.0], [20.0, 20.0, 50.0, 50.0]
+        rig = SimpleNamespace(
+            write=write,
+            handler=handler,
+            histories=histories,
+            old_position=old_position,
+            new_position=new_position,
+            changes=[("old", "rect", old_position, new_position)],
+        )
         for detached in (False, True):
             for kind in ("geometry", "delete", "properties"):
                 for outcome in (
@@ -1975,166 +2026,201 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                         with self.subTest(
                             detached=detached, kind=kind, outcome=outcome, intent=intent
                         ):
-                            self.data.annotations = [
-                                BidAnnotation(
-                                    uid=uid,
-                                    annotation_type="rect",
-                                    page_uid=self.data.page.uid,
-                                    position=list(old_position),
-                                )
-                                for uid in ("old", "newer", "other-surface")
-                            ]
-                            self.refresh()
-                            surface = (
-                                self.detached.plan_view if detached else self.main_plan
+                            self._assert_late_edit_result_keeps_selection(
+                                rig,
+                                SimpleNamespace(
+                                    detached=detached,
+                                    kind=kind,
+                                    outcome=outcome,
+                                    intent=intent,
+                                ),
                             )
-                            other_surface = (
-                                self.main_plan if detached else self.detached.plan_view
-                            )
-                            surface.set_selection_enabled(True)
-                            other_surface.set_selection_enabled(True)
-                            surface.set_selected_uids({"old"})
-                            other_surface.set_selected_uids({"other-surface"})
-                            history = histories[int(detached)]
-                            history.clear()
-                            restore = Mock()
-                            if kind == "geometry":
-                                if detached:
-                                    self.detached._queue_sql_annotation_geometry(
-                                        self.bid_ref.file_path, changes
-                                    )
-                                else:
-                                    handler._queue_sql_plan_geometry(
-                                        self.bid_ref, annotation_changes=changes
-                                    )
-                                completion = write.queued_geometry[-1][3]
-                            elif kind == "properties":
-                                before = {"Width": 1.0}
-                                after = {"Width": 4.0}
-                                style_changes = [("old", "rect", before, after)]
-                                restore.side_effect = (
-                                    lambda *, style_changes=style_changes, surface=surface: (
-                                        surface.restore_annotation_styles(style_changes)
-                                    )
-                                )
-                                if detached:
-                                    self.detached._queue_sql_annotation_properties(
-                                        self.bid_ref.file_path,
-                                        "annotation_style",
-                                        [("old", "rect", before, after)],
-                                        restore,
-                                    )
-                                else:
-                                    handler._queue_sql_plan_properties(
-                                        self.bid_ref,
-                                        "annotation_style",
-                                        [("old", "rect", after)],
-                                        old_updates=[("old", "rect", before)],
-                                        plan_uids={"old"},
-                                        annotation_identities={("old", "rect")},
-                                        page_uids=(self.data.page.uid,),
-                                        restore=restore,
-                                    )
-                                completion = write.queued_properties[-1][-1]
-                            else:
-                                if detached:
-                                    self.detached._queue_sql_annotation_delete(
-                                        self.bid_ref,
-                                        [self.data.annotations[0]],
-                                        set(),
-                                        {("old", "rect")},
-                                    )
-                                else:
-                                    handler._queue_sql_plan_items_delete(
-                                        self.bid_ref,
-                                        {"old"},
-                                        [],
-                                        [self.data.annotations[0]],
-                                        {},
-                                        set(),
-                                        {("old", "rect")},
-                                    )
-                                completion = write.queued_deletes[-1][-1]
-                            if intent != "unchanged":
-                                surface.set_selected_uids({"newer"})
-                            if intent == "clear":
-                                surface.clear_selection()
-                            if intent in ("undo", "redo"):
-                                before = [("newer", "rect", old_position)]
-                                after = [("newer", "rect", new_position)]
-                                if detached:
-                                    self.detached._push_sql_annotation_geometry_history(
-                                        self.bid_ref,
-                                        before,
-                                        after,
-                                        (self.data.page.uid,),
-                                    )
-                                else:
-                                    handler._push_sql_geometry_history(
-                                        self.bid_ref,
-                                        [],
-                                        [],
-                                        before,
-                                        after,
-                                        [],
-                                        [],
-                                        (self.data.page.uid,),
-                                    )
-                                queued_geometry_count = len(write.queued_geometry)
-                                self.assertFalse(history.can_undo())
-                                surface.undo_requested.emit()
-                                if intent == "redo":
-                                    surface.redo_requested.emit()
-                                self.assertEqual(
-                                    len(write.queued_geometry), queued_geometry_count
-                                )
-                                self.assertFalse(history.can_redo())
-                            expected = set(surface.get_selected_uids())
-                            history_before = (history.can_undo(), history.can_redo())
-                            if outcome == MutationOutcomeStatus.COMMITTED:
-                                if kind == "delete":
-                                    self.data.annotations.pop(0)
-                                elif kind == "properties":
-                                    self.data.annotations[0].width = 4.0
-                                else:
-                                    self.data.annotations[0].position = list(
-                                        new_position
-                                    )
-                            self.refresh()
-                            if intent == "unchanged":
-                                expected = (
-                                    set()
-                                    if kind == "delete"
-                                    and outcome == MutationOutcomeStatus.COMMITTED
-                                    else {"old"}
-                                )
-                            completion(result(outcome))
-                            if kind == "properties":
-                                self.assertEqual(
-                                    restore.call_count,
-                                    int(outcome == MutationOutcomeStatus.REJECTED),
-                                )
-                            self.assertEqual(set(surface.get_selected_uids()), expected)
-                            self.assertEqual(
-                                bool(surface._selection_items), bool(expected)
-                            )
-                            self.assertEqual(
-                                other_surface.get_selected_uids(), ["other-surface"]
-                            )
-                            if intent in ("undo", "redo"):
-                                self.assertTrue(history.can_undo())
-                                self.assertFalse(history.can_redo())
-                            elif outcome == MutationOutcomeStatus.REJECTED:
-                                self.assertEqual(
-                                    (history.can_undo(), history.can_redo()),
-                                    history_before,
-                                )
-                            else:
-                                self.assertTrue(history.can_undo())
-                                self.assertFalse(history.can_redo())
+
+    def _assert_late_edit_result_keeps_selection(self, rig, case):
+        detached = case.detached
+        kind = case.kind
+        outcome = case.outcome
+        intent = case.intent
+        self.data.annotations = [
+            BidAnnotation(
+                uid=uid,
+                annotation_type="rect",
+                page_uid=self.data.page.uid,
+                position=list(rig.old_position),
+            )
+            for uid in ("old", "newer", "other-surface")
+        ]
+        self.refresh()
+        surface = self.detached.plan_view if detached else self.main_plan
+        other_surface = self.main_plan if detached else self.detached.plan_view
+        surface.set_selection_enabled(True)
+        other_surface.set_selection_enabled(True)
+        surface.set_selected_uids({"old"})
+        other_surface.set_selected_uids({"other-surface"})
+        history = rig.histories[int(detached)]
+        history.clear()
+        restore = Mock()
+        completion = self._queue_late_annotation_edit(rig, case, surface, restore)
+        if intent != "unchanged":
+            surface.set_selected_uids({"newer"})
+        if intent == "clear":
+            surface.clear_selection()
+        if intent in ("undo", "redo"):
+            self._move_geometry_history_without_requeue(rig, case, surface, history)
+        expected = set(surface.get_selected_uids())
+        history_before = (history.can_undo(), history.can_redo())
+        if outcome == MutationOutcomeStatus.COMMITTED:
+            if kind == "delete":
+                self.data.annotations.pop(0)
+            elif kind == "properties":
+                self.data.annotations[0].width = 4.0
+            else:
+                self.data.annotations[0].position = list(rig.new_position)
+        self.refresh()
+        if intent == "unchanged":
+            expected = (
+                set()
+                if kind == "delete" and outcome == MutationOutcomeStatus.COMMITTED
+                else {"old"}
+            )
+        completion(
+            QueuedMutationResult(
+                database_id=self.bid_ref.file_path,
+                runtime_generation=1,
+                operation_id=uuid.uuid4().hex,
+                outcome_status=outcome,
+            )
+        )
+        if kind == "properties":
+            self.assertEqual(
+                restore.call_count,
+                int(outcome == MutationOutcomeStatus.REJECTED),
+            )
+        self.assertEqual(set(surface.get_selected_uids()), expected)
+        self.assertEqual(bool(surface._selection_items), bool(expected))
+        self.assertEqual(other_surface.get_selected_uids(), ["other-surface"])
+        if intent in ("undo", "redo"):
+            self.assertTrue(history.can_undo())
+            self.assertFalse(history.can_redo())
+        elif outcome == MutationOutcomeStatus.REJECTED:
+            self.assertEqual(
+                (history.can_undo(), history.can_redo()),
+                history_before,
+            )
+        else:
+            self.assertTrue(history.can_undo())
+            self.assertFalse(history.can_redo())
+
+    def _queue_late_annotation_edit(self, rig, case, surface, restore):
+        write = rig.write
+        handler = rig.handler
+        detached = case.detached
+        if case.kind == "geometry":
+            if detached:
+                self.detached._queue_sql_annotation_geometry(
+                    self.bid_ref.file_path, rig.changes
+                )
+            else:
+                handler._queue_sql_plan_geometry(
+                    self.bid_ref, annotation_changes=rig.changes
+                )
+            return write.queued_geometry[-1][3]
+        if case.kind == "properties":
+            before = {"Width": 1.0}
+            after = {"Width": 4.0}
+            style_changes = [("old", "rect", before, after)]
+            restore.side_effect = (
+                lambda *, style_changes=style_changes, surface=surface: (
+                    surface.restore_annotation_styles(style_changes)
+                )
+            )
+            if detached:
+                self.detached._queue_sql_annotation_properties(
+                    self.bid_ref.file_path,
+                    "annotation_style",
+                    [("old", "rect", before, after)],
+                    restore,
+                )
+            else:
+                handler._queue_sql_plan_properties(
+                    self.bid_ref,
+                    "annotation_style",
+                    [("old", "rect", after)],
+                    old_updates=[("old", "rect", before)],
+                    plan_uids={"old"},
+                    annotation_identities={("old", "rect")},
+                    page_uids=(self.data.page.uid,),
+                    restore=restore,
+                )
+            return write.queued_properties[-1][-1]
+        if detached:
+            self.detached._queue_sql_annotation_delete(
+                self.bid_ref,
+                [self.data.annotations[0]],
+                set(),
+                {("old", "rect")},
+            )
+        else:
+            handler._queue_sql_plan_items_delete(
+                self.bid_ref,
+                {"old"},
+                [],
+                [self.data.annotations[0]],
+                {},
+                set(),
+                {("old", "rect")},
+            )
+        return write.queued_deletes[-1][-1]
+
+    def _move_geometry_history_without_requeue(self, rig, case, surface, history):
+        write = rig.write
+        before = [("newer", "rect", rig.old_position)]
+        after = [("newer", "rect", rig.new_position)]
+        if case.detached:
+            self.detached._push_sql_annotation_geometry_history(
+                self.bid_ref,
+                before,
+                after,
+                (self.data.page.uid,),
+            )
+        else:
+            rig.handler._push_sql_geometry_history(
+                self.bid_ref,
+                [],
+                [],
+                before,
+                after,
+                [],
+                [],
+                (self.data.page.uid,),
+            )
+        queued_geometry_count = len(write.queued_geometry)
+        self.assertFalse(history.can_undo())
+        surface.undo_requested.emit()
+        if case.intent == "redo":
+            surface.redo_requested.emit()
+        self.assertEqual(len(write.queued_geometry), queued_geometry_count)
+        self.assertFalse(history.can_redo())
 
     def test_deleted_layer_relationship_stays_cleared_across_four_surface_reopen(self):
 
+        rig = self._deleted_layer_reopen_rig()
+        with patch(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator.MeshViewWindow",
+            side_effect=rig.create_mesh,
+        ):
+            generation = 0
+            for timing in ("after-result", "before-result", "closed-before-delete"):
+                for failed_old_result in (False, True):
+                    with self.subTest(
+                        timing=timing, failed_old_result=failed_old_result
+                    ):
+                        generation += 10
+                        self._assert_deleted_layer_stays_cleared(
+                            rig, timing, failed_old_result, generation
+                        )
+
+    def _deleted_layer_reopen_rig(self):
         page = self.data.page
         condition = Condition(uid="condition-1", layer_uid="deleted-layer")
         takeoff = Takeoff(
@@ -2216,116 +2302,120 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             coordinator.set_mesh_window_visible(True)
             return window, coordinator.get_mesh_window()
 
-        with patch(
-            "ost_visualizer.presentation.coordinators.ui_event_coordinator.MeshViewWindow",
-            side_effect=create_mesh,
-        ):
-            generation = 0
-            for timing in ("after-result", "before-result", "closed-before-delete"):
-                for failed_old_result in (False, True):
-                    with self.subTest(
-                        timing=timing, failed_old_result=failed_old_result
-                    ):
-                        generation += 10
-                        condition.layer_uid, condition.layer_visible = (
-                            "deleted-layer",
-                            True,
-                        )
-                        self.data.hidden_layers.clear()
-                        self.viewer.update_plan_view(page.uid)
-                        detached_plan, detached_mesh = reopen()
-                        coordinator._on_native_scene_updated(
-                            geometries=[
-                                mesh_geometry(page.uid, 0.0, takeoff_uid=takeoff.uid)
-                            ],
-                            scene_identity=MeshSceneIdentity(
-                                self.bid_ref, (page.uid,), generation
-                            ),
-                            scene_failed=False,
-                        )
-                        for plan in (self.main_plan, detached_plan.plan_view):
-                            plan.set_selection_enabled(True)
-                            plan.set_selected_uids({takeoff.uid})
-                            self.assertEqual(
-                                plan.get_selected_uids(),
-                                [takeoff.uid] if plan is self.main_plan else [],
-                            )
-                        pending = MeshSceneIdentity(
-                            self.bid_ref, (page.uid,), generation + 1
-                        )
-                        condition.layer_visible = False
-                        self.data.hidden_layers.add("deleted-layer")
-                        self.viewer.update_plan_view(page.uid)
-                        self.bus.publish(
-                            AppEvents.LAYER_VISIBILITY_CHANGED,
-                            file_path=self.bid_ref.file_path,
-                            bid_uid=self.bid_ref.bid_uid,
-                            layer_uid="deleted-layer",
-                            show=False,
-                        )
-                        self.assertFalse(self.main_plan.get_selected_uids())
-                        coordinator.visualization_service.pending_mesh_scene_identity = pending
-                        for mesh in (main_mesh, detached_mesh.viewer):
-                            mesh.prepare_scene_refresh(self.bid_ref, [page.uid])
-                        if timing == "closed-before-delete":
-                            self.manager.close_view()
-                            coordinator.set_mesh_window_visible(False)
-                        # Authoritative deletion clears the reference; a hidden replacement
-                        # with the same raw UID must not inherit the old relationship.
-                        condition.layer_uid = None
-                        condition.layer_visible = True
-                        self.data.hidden_layers.add("deleted-layer")
-                        self.viewer.update_plan_view(page.uid)
-                        self.bus.publish(
-                            AppEvents.REMOTE_BID_CONTENT_CHANGED,
-                            database_id=self.bid_ref.file_path,
-                            bid_uid=self.bid_ref.bid_uid,
-                            families=["layers"],
-                        )
-                        self.manager.close_view()
-                        coordinator.set_mesh_window_visible(False)
-                        if timing != "after-result":
-                            current_plan, current_mesh = reopen()
-                            self.assertIsNot(current_plan, detached_plan)
-                            self.assertIsNot(current_mesh, detached_mesh)
-                        coordinator.visualization_service.pending_mesh_scene_identity = None
-                        coordinator._on_native_scene_updated(
-                            geometries=[
-                                mesh_geometry(page.uid, 0.0, takeoff_uid=takeoff.uid)
-                            ],
-                            scene_identity=MeshSceneIdentity(
-                                self.bid_ref, (page.uid,), generation + 2
-                            ),
-                            scene_failed=False,
-                        )
-                        if timing == "after-result":
-                            current_plan, current_mesh = reopen()
-                        coordinator._on_native_scene_updated(
-                            geometries=[],
-                            scene_identity=pending,
-                            scene_failed=failed_old_result,
-                        )
-                        for plan in (self.main_plan, current_plan.plan_view):
-                            self.assertIsNone(
-                                plan._current_conditions[condition.uid].layer_uid
-                            )
-                            self.assertTrue(
-                                plan._uid_to_items[takeoff.uid][0].isVisible()
-                            )
-                            self.assertFalse(plan.get_selected_uids())
-                            plan.set_selected_uids({takeoff.uid})
-                            self.assertEqual(
-                                plan.get_selected_uids(),
-                                [takeoff.uid] if plan is self.main_plan else [],
-                            )
-                        for mesh in (main_mesh, current_mesh.viewer):
-                            self.assertEqual(
-                                mesh._renderer.scene.takeoff_uids, [takeoff.uid]
-                            )
-                            self.assertTrue(mesh.has_renderable_content)
-                        self.assertTrue(current_mesh._zoom_combo.isEnabled())
-                        self.manager.close_view()
-                        coordinator.set_mesh_window_visible(False)
+        return SimpleNamespace(
+            page=page,
+            condition=condition,
+            takeoff=takeoff,
+            coordinator=coordinator,
+            main_mesh=main_mesh,
+            create_mesh=create_mesh,
+            reopen=reopen,
+        )
+
+    def _assert_deleted_layer_stays_cleared(
+        self, rig, timing, failed_old_result, generation
+    ):
+        page = rig.page
+        takeoff = rig.takeoff
+        coordinator = rig.coordinator
+        rig.condition.layer_uid, rig.condition.layer_visible = (
+            "deleted-layer",
+            True,
+        )
+        self.data.hidden_layers.clear()
+        self.viewer.update_plan_view(page.uid)
+        detached_plan, detached_mesh = rig.reopen()
+        coordinator._on_native_scene_updated(
+            geometries=[mesh_geometry(page.uid, 0.0, takeoff_uid=takeoff.uid)],
+            scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), generation),
+            scene_failed=False,
+        )
+        for plan in (self.main_plan, detached_plan.plan_view):
+            plan.set_selection_enabled(True)
+            plan.set_selected_uids({takeoff.uid})
+            self.assertEqual(
+                plan.get_selected_uids(),
+                [takeoff.uid] if plan is self.main_plan else [],
+            )
+        pending = self._hide_layer_with_pending_scene(
+            rig, detached_mesh, timing, generation
+        )
+        self._clear_deleted_layer_reference(rig)
+        if timing != "after-result":
+            current_plan, current_mesh = rig.reopen()
+            self.assertIsNot(current_plan, detached_plan)
+            self.assertIsNot(current_mesh, detached_mesh)
+        coordinator.visualization_service.pending_mesh_scene_identity = None
+        coordinator._on_native_scene_updated(
+            geometries=[mesh_geometry(page.uid, 0.0, takeoff_uid=takeoff.uid)],
+            scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), generation + 2),
+            scene_failed=False,
+        )
+        if timing == "after-result":
+            current_plan, current_mesh = rig.reopen()
+        coordinator._on_native_scene_updated(
+            geometries=[],
+            scene_identity=pending,
+            scene_failed=failed_old_result,
+        )
+        self._assert_cleared_layer_on_four_surfaces(rig, current_plan, current_mesh)
+        self.manager.close_view()
+        coordinator.set_mesh_window_visible(False)
+
+    def _hide_layer_with_pending_scene(self, rig, detached_mesh, timing, generation):
+        page = rig.page
+        coordinator = rig.coordinator
+        pending = MeshSceneIdentity(self.bid_ref, (page.uid,), generation + 1)
+        rig.condition.layer_visible = False
+        self.data.hidden_layers.add("deleted-layer")
+        self.viewer.update_plan_view(page.uid)
+        self.bus.publish(
+            AppEvents.LAYER_VISIBILITY_CHANGED,
+            file_path=self.bid_ref.file_path,
+            bid_uid=self.bid_ref.bid_uid,
+            layer_uid="deleted-layer",
+            show=False,
+        )
+        self.assertFalse(self.main_plan.get_selected_uids())
+        coordinator.visualization_service.pending_mesh_scene_identity = pending
+        for mesh in (rig.main_mesh, detached_mesh.viewer):
+            mesh.prepare_scene_refresh(self.bid_ref, [page.uid])
+        if timing == "closed-before-delete":
+            self.manager.close_view()
+            coordinator.set_mesh_window_visible(False)
+        return pending
+
+    def _clear_deleted_layer_reference(self, rig):
+        # Authoritative deletion clears the reference; a hidden replacement
+        # with the same raw UID must not inherit the old relationship.
+        rig.condition.layer_uid = None
+        rig.condition.layer_visible = True
+        self.data.hidden_layers.add("deleted-layer")
+        self.viewer.update_plan_view(rig.page.uid)
+        self.bus.publish(
+            AppEvents.REMOTE_BID_CONTENT_CHANGED,
+            database_id=self.bid_ref.file_path,
+            bid_uid=self.bid_ref.bid_uid,
+            families=["layers"],
+        )
+        self.manager.close_view()
+        rig.coordinator.set_mesh_window_visible(False)
+
+    def _assert_cleared_layer_on_four_surfaces(self, rig, current_plan, current_mesh):
+        takeoff = rig.takeoff
+        for plan in (self.main_plan, current_plan.plan_view):
+            self.assertIsNone(plan._current_conditions[rig.condition.uid].layer_uid)
+            self.assertTrue(plan._uid_to_items[takeoff.uid][0].isVisible())
+            self.assertFalse(plan.get_selected_uids())
+            plan.set_selected_uids({takeoff.uid})
+            self.assertEqual(
+                plan.get_selected_uids(),
+                [takeoff.uid] if plan is self.main_plan else [],
+            )
+        for mesh in (rig.main_mesh, current_mesh.viewer):
+            self.assertEqual(mesh._renderer.scene.takeoff_uids, [takeoff.uid])
+            self.assertTrue(mesh.has_renderable_content)
+        self.assertTrue(current_mesh._zoom_combo.isEnabled())
 
     def test_persisted_detached_preference_waits_for_current_page_after_deletion(self):
 
@@ -2437,202 +2527,12 @@ class CrossSurfacePresentationTests(unittest.TestCase):
 
     def _assert_page_composition_projection(self, *, remote, texture_only=False):
         with tempfile.TemporaryDirectory() as directory:
-            for name, color in (("original", "red"), ("overlay", "blue")):
-                image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
-                image.fill(QtGui.QColor(color))
-                self.assertTrue(image.save(str(Path(directory) / f"{name}.tif")))
-            page = self.data.page
-            page.image_path = str(Path(directory) / "original.tif")
-            page.overlay_image_path = str(Path(directory) / "overlay.tif")
-            page.width_pts = page.height_pts = 64.0
-            page.overlay_rect = (0.0, 0.0, 64.0 / 72.0, 64.0 / 72.0)
-            for surface in (self.main_plan, self.detached.plan_view):
-                surface._rendering_service = PDFRenderingService(
-                    PageCache(), num_workers=1
-                )
-                surface._load_coordinator = PageLoadStrategyService(
-                    SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
-                )
-                surface.resize(300, 300)
-            self.main_plan.show()
-            self.detached.show()
-            cache = PageCache()
-            self.addCleanup(cache.clear)
-            provider = NativePageImagePlaneProvider(
-                self.data,
-                self.state,
-                cache,
-                SimpleNamespace(
-                    build_pages=lambda _uids: [
-                        {
-                            "page_width": 64.0,
-                            "page_height": 64.0,
-                            "width": 64.0,
-                            "height": 64.0,
-                            "pdf_page_index": 0,
-                            "rotation": 0,
-                        }
-                    ],
-                    image_layer_visible=lambda _uids: True,
-                ),
-            )
-            main_mesh = OpenGLViewer(None, FakeColorService())
-            detached_mesh = MeshViewWindow(FakeWindowIconProvider(), FakeColorService())
-            self.addCleanup(main_mesh.deleteLater)
-            self.addCleanup(main_mesh.cleanup)
-            self.addCleanup(detached_mesh.deleteLater)
-            self.addCleanup(detached_mesh.cleanup)
-            for mesh in (main_mesh, detached_mesh.viewer):
-                mesh._renderer = MeshRendererBoundary(FakeMeshScene([]))
-                mesh.set_plan_texture_provider(provider.build_for_scene)
-                mesh.prepare_scene_refresh(self.bid_ref, [page.uid])
-                mesh.apply_mesh_data(
-                    [],
-                    [],
-                    [],
-                    [],
-                    scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), 1),
-                    page_floor_elevations={page.uid: 0.0},
-                    takeoff_uids=[],
-                )
-            self.coordinator.plan_view = self.main_plan
-            self.coordinator.opengl_viewer = main_mesh
-            self.coordinator._mesh_window = detached_mesh
-            self.coordinator._update_plan_view = self.viewer.update_plan_view
-            self.coordinator._update_export_menu_state = lambda: None
-            for surface in (
-                self.main_plan,
-                self.detached.plan_view,
-                main_mesh,
-                detached_mesh.viewer,
-            ):
-                surface.set_context_menu_command_handlers(
-                    lambda _key: None,
-                    lambda key: {
-                        "enabled": (
-                            bool(page.overlay_image_path)
-                            if key == ACTION_SHOW_OVERLAY_IMAGE
-                            else True
-                        )
-                    },
-                )
+            rig = self._page_composition_rig(directory)
+            rig.remote = remote
+            rig.texture_only = texture_only
+            page = rig.page
             if remote:
-                self.state.selected_page_uids = [page.uid]
-                self.state.set_page_selection = lambda uids: None
-                self.data.select_pages = lambda uids: uids
-                self.coordinator._deferred_persistence = Mock(
-                    spec=DeferredPersistenceManager
-                )
-                self.coordinator._undo_service = None
-                self.coordinator._pending_takeoff_page_uids = None
-                self.coordinator._sidebar = Mock(spec=SidebarCoordinator)
-                self.coordinator._bid_data_cache = None
-                self.coordinator.takeoff_sidebar = Mock(spec=PageComboBox)
-                self.coordinator._restore_project_tree_bid_selection_if_needed = (
-                    lambda: None
-                )
-                generation = 1
-
-                def complete_mesh_refresh(page_uids):
-                    nonlocal generation
-                    generation += 1
-                    for mesh in (main_mesh, detached_mesh.viewer):
-                        mesh.prepare_scene_refresh(self.bid_ref, page_uids)
-                        mesh.apply_mesh_data(
-                            [],
-                            [],
-                            [],
-                            [],
-                            scene_identity=MeshSceneIdentity(
-                                self.bid_ref, tuple(page_uids), generation
-                            ),
-                            page_floor_elevations={page.uid: 0.0},
-                            takeoff_uids=[],
-                        )
-
-                self.coordinator._request_or_defer_mesh_refresh = complete_mesh_refresh
-                for handler in (
-                    self.coordinator._invalidate_refreshed_image_sources,
-                    self.coordinator._on_remote_bid_content_changed,
-                ):
-                    self.bus.subscribe(AppEvents.REMOTE_BID_CONTENT_CHANGED, handler)
-                    self.addCleanup(
-                        self.bus.unsubscribe,
-                        AppEvents.REMOTE_BID_CONTENT_CHANGED,
-                        handler,
-                    )
-
-            def project_mode(mode):
-                if remote:
-                    page.image_show_mode = mode
-                    if texture_only:
-                        BidLoadResult = importlib.import_module(
-                            "tests.helpers.sql.collaboration"
-                        ).BidLoadResult
-                        ConflictResolutionService = importlib.import_module(
-                            "tests.helpers.sql.collaboration"
-                        ).ConflictResolutionService
-                        HydratedDatabaseChangeBatch = importlib.import_module(
-                            "tests.helpers.sql.collaboration"
-                        ).HydratedDatabaseChangeBatch
-                        RemoteChangeReconciliationService = importlib.import_module(
-                            "tests.helpers.sql.collaboration"
-                        ).RemoteChangeReconciliationService
-                        ResourceRef = importlib.import_module(
-                            "tests.helpers.sql.collaboration"
-                        ).ResourceRef
-                        _batch = importlib.import_module(
-                            "tests.helpers.sql.collaboration"
-                        )._batch
-                        _change = importlib.import_module(
-                            "tests.helpers.sql.collaboration"
-                        )._change
-                        _ProjectData = importlib.import_module(
-                            "tests.helpers.sql.collaboration"
-                        )._ProjectData
-                        _token_service = importlib.import_module(
-                            "tests.helpers.sql.collaboration"
-                        )._token_service
-
-                        data = _ProjectData(self.bid_ref.file_path)
-                        data.bid_ref = self.bid_ref
-                        tokens, drafts = _token_service()
-                        service = RemoteChangeReconciliationService(
-                            data, self.bus, tokens, drafts, ConflictResolutionService()
-                        )
-                        change = _change(
-                            self.bid_ref.file_path,
-                            ResourceRef("page", page.uid, 1),
-                            changed_fields=("show_mode", "invert", "bitonal"),
-                        )
-                        service.apply(
-                            HydratedDatabaseChangeBatch(
-                                _batch(
-                                    self.bid_ref.file_path, "epoch", 1, 2, (change,)
-                                ),
-                                bid_data_by_bid={
-                                    1: BidLoadResult(pages={page.uid: page})
-                                },
-                                cover_sheet_by_bid={1: object()},
-                                page_delete_content_uids_by_bid={1: frozenset()},
-                            )
-                        )
-                        self.assertEqual(
-                            generation, 1, "Texture-only change regenerated meshes"
-                        )
-                    else:
-                        self.bus.publish(
-                            AppEvents.REMOTE_BID_CONTENT_CHANGED,
-                            database_id=self.bid_ref.file_path,
-                            bid_uid=self.bid_ref.bid_uid,
-                            families=["pages"],
-                            resource_uids_by_family={"pages": [page.uid]},
-                        )
-                else:
-                    self.coordinator._project_page_show_mode_if_current(
-                        self.bid_ref, page.uid, mode
-                    )
-
+                self._wire_remote_page_composition(rig)
             original_path, overlay_path = page.image_path, page.overlay_image_path
             cases = [
                 (mode, True, True, invert, bitonal)
@@ -2664,126 +2564,335 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     page.invert, page.bitonal = (
                         (invert, bitonal) if remote else (False, False)
                     )
-                    project_mode(mode)
-                    for flag, value in (("invert", invert), ("bitonal", bitonal)):
-                        if value and not remote:
-                            write = (
-                                self.coordinator._set_page_invert
-                                if flag == "invert"
-                                else self.coordinator._set_page_bitonal
-                            )
-                            self.coordinator._project_page_image_flag_if_current(
-                                self.bid_ref, page.uid, flag, write, value
-                            )
-                    self._wait_for_pages_loaded()
-                    for surface in (
-                        self.main_plan,
-                        self.detached.plan_view,
-                        main_mesh,
-                        detached_mesh.viewer,
-                    ):
-                        menu = QtWidgets.QMenu()
-                        self.addCleanup(menu.deleteLater)
-                        overlay_action, original_action = (
-                            surface._add_common_context_submenus(menu)[-2:]
-                        )
-                        self.assertEqual(
-                            overlay_action.isChecked(),
-                            mode in (1, 2),
-                            type(surface).__name__,
-                        )
-                        self.assertEqual(
-                            original_action.isChecked(),
-                            mode in (0, 2),
-                            type(surface).__name__,
-                        )
-                    color = self._scene_center_color(self.main_plan)
-                    self.assertEqual(
-                        self._scene_center_color(self.detached.plan_view), color
-                    )
-                    for mesh in (main_mesh, detached_mesh.viewer):
-                        texture = mesh._current_plan_texture
-                        if not original_present and not overlay_present:
-                            self.assertIsNone(texture)
-                            self.assertFalse(mesh.has_renderable_content)
-                            continue
-                        self.assertIsNotNone(texture)
-                        self.assertTrue(mesh.has_renderable_content)
-                        offset = (
-                            texture.height_px // 2 * texture.width_px
-                            + texture.width_px // 2
-                        ) * 4
-                        self.assertEqual(
-                            texture.pixels_rgba[offset : offset + 4],
-                            bytes(color.getRgb()),
-                        )
-                    self.assertEqual(
-                        detached_mesh._zoom_combo.isEnabled(),
-                        original_present or overlay_present,
+                    self._project_composition_mode(rig, mode)
+                    self._assert_composition_case(
+                        rig,
+                        mode,
+                        (original_present, overlay_present),
+                        (invert, bitonal),
                     )
             if texture_only:
                 return
             page.image_path, page.overlay_image_path = original_path, overlay_path
             page.invert = page.bitonal = False
             page.overlay_rect = (32.0 / 72.0, 16.0 / 72.0, 32.0 / 72.0, 16.0 / 72.0)
-            for mode, overlay_rotation, rotation in (
-                (1, 0.0, 0),
-                (2, 0.0, 0),
-                (1, 1.5707963267948966, 0),
-                (2, 1.5707963267948966, 90),
-            ):
-                with self.subTest(
-                    placed_mode=mode,
-                    overlay_rotation=overlay_rotation,
-                    rotation=rotation,
-                ):
-                    page.overlay_rotation, page.rotation = overlay_rotation, rotation
-                    project_mode(mode)
-                    self._wait_for_pages_loaded()
-                    output = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGBA8888)
-                    output.fill(QtCore.Qt.GlobalColor.transparent)
-                    painter = QtGui.QPainter(output)
-                    self.main_plan._scene.render(
-                        painter,
-                        QtCore.QRectF(0, 0, 64, 64),
-                        self.main_plan._page_scene_rect(),
-                    )
-                    painter.end()
-                    for mesh in (main_mesh, detached_mesh.viewer):
-                        texture = mesh._current_plan_texture
-                        for x, y in ((8, 8), (24, 24), (40, 24), (56, 40)):
-                            offset = (
-                                int(y * texture.height_px / 64) * texture.width_px
-                                + int(x * texture.width_px / 64)
-                            ) * 4
-                            self.assertEqual(
-                                texture.pixels_rgba[offset : offset + 4],
-                                bytes(output.pixelColor(x, y).getRgb()),
-                            )
+            self._assert_placed_overlay_composition(rig)
             if remote:
-                page.rotation = 0
-                page.overlay_rotation = 0.0
-                page.overlay_rect = (0.0, 0.0, 64.0 / 72.0, 64.0 / 72.0)
-                project_mode(2)
-                for path, color in ((original_path, "green"), (overlay_path, "orange")):
-                    with self.subTest(same_path=path):
-                        before = main_mesh._current_plan_texture.pixels_rgba
-                        stat = os.stat(path)
-                        image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
-                        image.fill(QtGui.QColor(color))
-                        self.assertTrue(image.save(path))
-                        self.assertEqual(os.stat(path).st_size, stat.st_size)
-                        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-                        self.assertEqual(os.stat(path).st_mtime_ns, stat.st_mtime_ns)
-                        project_mode(2)
-                        texture = main_mesh._current_plan_texture
-                        self.assertNotEqual(texture.pixels_rgba, before)
+                self._assert_same_path_composition_refresh(
+                    rig, original_path, overlay_path
+                )
+
+    def _page_composition_rig(self, directory):
+        for name, color in (("original", "red"), ("overlay", "blue")):
+            image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
+            image.fill(QtGui.QColor(color))
+            self.assertTrue(image.save(str(Path(directory) / f"{name}.tif")))
+        page = self.data.page
+        page.image_path = str(Path(directory) / "original.tif")
+        page.overlay_image_path = str(Path(directory) / "overlay.tif")
+        page.width_pts = page.height_pts = 64.0
+        page.overlay_rect = (0.0, 0.0, 64.0 / 72.0, 64.0 / 72.0)
+        for surface in (self.main_plan, self.detached.plan_view):
+            surface._rendering_service = PDFRenderingService(PageCache(), num_workers=1)
+            surface._load_coordinator = PageLoadStrategyService(
+                SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
+            )
+            surface.resize(300, 300)
+        self.main_plan.show()
+        self.detached.show()
+        cache = PageCache()
+        self.addCleanup(cache.clear)
+        provider = NativePageImagePlaneProvider(
+            self.data,
+            self.state,
+            cache,
+            SimpleNamespace(
+                build_pages=lambda _uids: [
+                    {
+                        "page_width": 64.0,
+                        "page_height": 64.0,
+                        "width": 64.0,
+                        "height": 64.0,
+                        "pdf_page_index": 0,
+                        "rotation": 0,
+                    }
+                ],
+                image_layer_visible=lambda _uids: True,
+            ),
+        )
+        main_mesh = OpenGLViewer(None, FakeColorService())
+        detached_mesh = MeshViewWindow(FakeWindowIconProvider(), FakeColorService())
+        self.addCleanup(main_mesh.deleteLater)
+        self.addCleanup(main_mesh.cleanup)
+        self.addCleanup(detached_mesh.deleteLater)
+        self.addCleanup(detached_mesh.cleanup)
+        for mesh in (main_mesh, detached_mesh.viewer):
+            mesh._renderer = MeshRendererBoundary(FakeMeshScene([]))
+            mesh.set_plan_texture_provider(provider.build_for_scene)
+            mesh.prepare_scene_refresh(self.bid_ref, [page.uid])
+            mesh.apply_mesh_data(
+                [],
+                [],
+                [],
+                [],
+                scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), 1),
+                page_floor_elevations={page.uid: 0.0},
+                takeoff_uids=[],
+            )
+        self.coordinator.plan_view = self.main_plan
+        self.coordinator.opengl_viewer = main_mesh
+        self.coordinator._mesh_window = detached_mesh
+        self.coordinator._update_plan_view = self.viewer.update_plan_view
+        self.coordinator._update_export_menu_state = lambda: None
+        for surface in (
+            self.main_plan,
+            self.detached.plan_view,
+            main_mesh,
+            detached_mesh.viewer,
+        ):
+            surface.set_context_menu_command_handlers(
+                lambda _key: None,
+                lambda key: {
+                    "enabled": (
+                        bool(page.overlay_image_path)
+                        if key == ACTION_SHOW_OVERLAY_IMAGE
+                        else True
+                    )
+                },
+            )
+        return SimpleNamespace(
+            page=page, main_mesh=main_mesh, detached_mesh=detached_mesh, generation=1
+        )
+
+    def _wire_remote_page_composition(self, rig):
+        page = rig.page
+        self.state.selected_page_uids = [page.uid]
+        self.state.set_page_selection = lambda uids: None
+        self.data.select_pages = lambda uids: uids
+        self.coordinator._deferred_persistence = Mock(spec=DeferredPersistenceManager)
+        self.coordinator._undo_service = None
+        self.coordinator._pending_takeoff_page_uids = None
+        self.coordinator._sidebar = Mock(spec=SidebarCoordinator)
+        self.coordinator._bid_data_cache = None
+        self.coordinator.takeoff_sidebar = Mock(spec=PageComboBox)
+        self.coordinator._restore_project_tree_bid_selection_if_needed = lambda: None
+
+        def complete_mesh_refresh(page_uids):
+            rig.generation += 1
+            for mesh in (rig.main_mesh, rig.detached_mesh.viewer):
+                mesh.prepare_scene_refresh(self.bid_ref, page_uids)
+                mesh.apply_mesh_data(
+                    [],
+                    [],
+                    [],
+                    [],
+                    scene_identity=MeshSceneIdentity(
+                        self.bid_ref, tuple(page_uids), rig.generation
+                    ),
+                    page_floor_elevations={page.uid: 0.0},
+                    takeoff_uids=[],
+                )
+
+        self.coordinator._request_or_defer_mesh_refresh = complete_mesh_refresh
+        for handler in (
+            self.coordinator._invalidate_refreshed_image_sources,
+            self.coordinator._on_remote_bid_content_changed,
+        ):
+            self.bus.subscribe(AppEvents.REMOTE_BID_CONTENT_CHANGED, handler)
+            self.addCleanup(
+                self.bus.unsubscribe,
+                AppEvents.REMOTE_BID_CONTENT_CHANGED,
+                handler,
+            )
+
+    def _project_composition_mode(self, rig, mode):
+        page = rig.page
+        if rig.remote:
+            page.image_show_mode = mode
+            if rig.texture_only:
+                self._apply_texture_only_page_change(rig)
+            else:
+                self.bus.publish(
+                    AppEvents.REMOTE_BID_CONTENT_CHANGED,
+                    database_id=self.bid_ref.file_path,
+                    bid_uid=self.bid_ref.bid_uid,
+                    families=["pages"],
+                    resource_uids_by_family={"pages": [page.uid]},
+                )
+        else:
+            self.coordinator._project_page_show_mode_if_current(
+                self.bid_ref, page.uid, mode
+            )
+
+    def _apply_texture_only_page_change(self, rig):
+        page = rig.page
+        BidLoadResult = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        ).BidLoadResult
+        ConflictResolutionService = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        ).ConflictResolutionService
+        HydratedDatabaseChangeBatch = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        ).HydratedDatabaseChangeBatch
+        RemoteChangeReconciliationService = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        ).RemoteChangeReconciliationService
+        ResourceRef = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        ).ResourceRef
+        _batch = importlib.import_module("tests.helpers.sql.collaboration")._batch
+        _change = importlib.import_module("tests.helpers.sql.collaboration")._change
+        _ProjectData = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        )._ProjectData
+        _token_service = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        )._token_service
+
+        data = _ProjectData(self.bid_ref.file_path)
+        data.bid_ref = self.bid_ref
+        tokens, drafts = _token_service()
+        service = RemoteChangeReconciliationService(
+            data, self.bus, tokens, drafts, ConflictResolutionService()
+        )
+        change = _change(
+            self.bid_ref.file_path,
+            ResourceRef("page", page.uid, 1),
+            changed_fields=("show_mode", "invert", "bitonal"),
+        )
+        service.apply(
+            HydratedDatabaseChangeBatch(
+                _batch(self.bid_ref.file_path, "epoch", 1, 2, (change,)),
+                bid_data_by_bid={1: BidLoadResult(pages={page.uid: page})},
+                cover_sheet_by_bid={1: object()},
+                page_delete_content_uids_by_bid={1: frozenset()},
+            )
+        )
+        self.assertEqual(rig.generation, 1, "Texture-only change regenerated meshes")
+
+    def _assert_composition_case(self, rig, mode, present, flags):
+        original_present, overlay_present = present
+        page = rig.page
+        main_mesh = rig.main_mesh
+        detached_mesh = rig.detached_mesh
+        for flag, value in (("invert", flags[0]), ("bitonal", flags[1])):
+            if value and not rig.remote:
+                write = (
+                    self.coordinator._set_page_invert
+                    if flag == "invert"
+                    else self.coordinator._set_page_bitonal
+                )
+                self.coordinator._project_page_image_flag_if_current(
+                    self.bid_ref, page.uid, flag, write, value
+                )
+        self._wait_for_pages_loaded()
+        for surface in (
+            self.main_plan,
+            self.detached.plan_view,
+            main_mesh,
+            detached_mesh.viewer,
+        ):
+            menu = QtWidgets.QMenu()
+            self.addCleanup(menu.deleteLater)
+            overlay_action, original_action = surface._add_common_context_submenus(
+                menu
+            )[-2:]
+            self.assertEqual(
+                overlay_action.isChecked(),
+                mode in (1, 2),
+                type(surface).__name__,
+            )
+            self.assertEqual(
+                original_action.isChecked(),
+                mode in (0, 2),
+                type(surface).__name__,
+            )
+        color = self._scene_center_color(self.main_plan)
+        self.assertEqual(self._scene_center_color(self.detached.plan_view), color)
+        for mesh in (main_mesh, detached_mesh.viewer):
+            texture = mesh._current_plan_texture
+            if not original_present and not overlay_present:
+                self.assertIsNone(texture)
+                self.assertFalse(mesh.has_renderable_content)
+                continue
+            self.assertIsNotNone(texture)
+            self.assertTrue(mesh.has_renderable_content)
+            offset = (
+                texture.height_px // 2 * texture.width_px + texture.width_px // 2
+            ) * 4
+            self.assertEqual(
+                texture.pixels_rgba[offset : offset + 4],
+                bytes(color.getRgb()),
+            )
+        self.assertEqual(
+            detached_mesh._zoom_combo.isEnabled(),
+            original_present or overlay_present,
+        )
+
+    def _assert_placed_overlay_composition(self, rig):
+        page = rig.page
+        for mode, overlay_rotation, rotation in (
+            (1, 0.0, 0),
+            (2, 0.0, 0),
+            (1, 1.5707963267948966, 0),
+            (2, 1.5707963267948966, 90),
+        ):
+            with self.subTest(
+                placed_mode=mode,
+                overlay_rotation=overlay_rotation,
+                rotation=rotation,
+            ):
+                page.overlay_rotation, page.rotation = overlay_rotation, rotation
+                self._project_composition_mode(rig, mode)
+                self._wait_for_pages_loaded()
+                output = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGBA8888)
+                output.fill(QtCore.Qt.GlobalColor.transparent)
+                painter = QtGui.QPainter(output)
+                self.main_plan._scene.render(
+                    painter,
+                    QtCore.QRectF(0, 0, 64, 64),
+                    self.main_plan._page_scene_rect(),
+                )
+                painter.end()
+                for mesh in (rig.main_mesh, rig.detached_mesh.viewer):
+                    texture = mesh._current_plan_texture
+                    for x, y in ((8, 8), (24, 24), (40, 24), (56, 40)):
+                        offset = (
+                            int(y * texture.height_px / 64) * texture.width_px
+                            + int(x * texture.width_px / 64)
+                        ) * 4
                         self.assertEqual(
-                            detached_mesh.viewer._current_plan_texture.pixels_rgba,
-                            texture.pixels_rgba,
+                            texture.pixels_rgba[offset : offset + 4],
+                            bytes(output.pixelColor(x, y).getRgb()),
                         )
-                        expected = QtGui.QColor(*texture.pixels_rgba[:4])
-                        self._wait_for_scene_colors([expected] * 2)
+
+    def _assert_same_path_composition_refresh(self, rig, original_path, overlay_path):
+        page = rig.page
+        main_mesh = rig.main_mesh
+        page.rotation = 0
+        page.overlay_rotation = 0.0
+        page.overlay_rect = (0.0, 0.0, 64.0 / 72.0, 64.0 / 72.0)
+        self._project_composition_mode(rig, 2)
+        for path, color in ((original_path, "green"), (overlay_path, "orange")):
+            with self.subTest(same_path=path):
+                before = main_mesh._current_plan_texture.pixels_rgba
+                stat = os.stat(path)
+                image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
+                image.fill(QtGui.QColor(color))
+                self.assertTrue(image.save(path))
+                self.assertEqual(os.stat(path).st_size, stat.st_size)
+                os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                self.assertEqual(os.stat(path).st_mtime_ns, stat.st_mtime_ns)
+                self._project_composition_mode(rig, 2)
+                texture = main_mesh._current_plan_texture
+                self.assertNotEqual(texture.pixels_rgba, before)
+                self.assertEqual(
+                    rig.detached_mesh.viewer._current_plan_texture.pixels_rgba,
+                    texture.pixels_rgba,
+                )
+                expected = QtGui.QColor(*texture.pixels_rgba[:4])
+                self._wait_for_scene_colors([expected] * 2)
 
     def test_original_sql_rejection_keeps_four_surfaces_authoritative_after_pending_close(
         self,
@@ -2803,117 +2912,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             )
         )
         with tempfile.TemporaryDirectory() as directory:
-            paths = {}
-            for color in ("red", "blue"):
-                image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
-                image.fill(QtGui.QColor(color))
-                path = str(Path(directory) / f"{color}.tif")
-                self.assertTrue(image.save(path))
-                paths[color] = path
-            page = self.data.page
-            page.image_path = paths["red"]
-            page.overlay_image_path = ""
-            page.image_show_mode = 0
-            page.width_pts = page.height_pts = 64.0
-            view = self.detached.view
-            texture_cache = PageCache()
-            self.addCleanup(texture_cache.clear)
-            provider = NativePageImagePlaneProvider(
-                self.data,
-                self.state,
-                texture_cache,
-                SimpleNamespace(
-                    build_pages=lambda _uids: [
-                        {
-                            "page_width": 64.0,
-                            "page_height": 64.0,
-                            "width": 64.0,
-                            "height": 64.0,
-                            "pdf_page_index": 0,
-                            "rotation": 0,
-                        }
-                    ],
-                    image_layer_visible=lambda _uids: True,
-                ),
-            )
-
-            def configure_plan(surface):
-                cache = PageCache()
-                # An unrelated cached candidate must not replace the accepted source.
-                cache.get_page(paths["blue"], 0, 1.0, 0)
-                surface._rendering_service = PDFRenderingService(cache, num_workers=1)
-                surface._load_coordinator = PageLoadStrategyService(
-                    SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
-                )
-                surface.resize(300, 300)
-
-            def configure_mesh(surface):
-                surface._renderer = MeshRendererBoundary(FakeMeshScene([]))
-                surface.set_plan_texture_provider(provider.build_for_scene)
-                surface.prepare_scene_refresh(self.bid_ref, [page.uid])
-                surface.apply_mesh_data(
-                    [],
-                    [],
-                    [],
-                    [],
-                    scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), 1),
-                    page_floor_elevations={page.uid: 0.0},
-                    takeoff_uids=[],
-                )
-
-            def new_detached_mesh():
-                window = MeshViewWindow(FakeWindowIconProvider(), FakeColorService())
-                self.addCleanup(delete_later_if_valid, window)
-                self.addCleanup(window.cleanup)
-                configure_mesh(window.viewer)
-                return window
-
-            configure_plan(self.main_plan)
-            configure_plan(self.detached.plan_view)
-            self.main_plan.show()
-            self.detached.show()
-            main_mesh = OpenGLViewer(None, FakeColorService())
-            self.addCleanup(main_mesh.deleteLater)
-            self.addCleanup(main_mesh.cleanup)
-            configure_mesh(main_mesh)
-            detached_mesh = new_detached_mesh()
-            texture_cache.get_page(paths["blue"], 0, 1.0, 0)
-
-            def assert_surfaces(color):
-                self.refresh()
-                self._wait_for_scene_colors([QtGui.QColor(color)] * 2)
-                pixel = b"\xff\x00\x00\xff" if color == "red" else b"\x00\x00\xff\xff"
-                for surface in (main_mesh, detached_mesh.viewer):
-                    surface.update_plan_texture()
-                    self.assertEqual(
-                        surface._current_plan_texture.pixels_rgba[:4], pixel
-                    )
-                    self.assertEqual(
-                        surface._renderer.plan_texture_calls[-1][0][:4], pixel
-                    )
-                    self.assertTrue(surface.has_renderable_content)
-                for surface in (
-                    self.main_plan,
-                    self.detached.plan_view,
-                    main_mesh,
-                    detached_mesh.viewer,
-                ):
-                    surface.set_overlay_display_mode(page.image_show_mode)
-                    surface.set_context_menu_command_handlers(
-                        lambda _key: None,
-                        lambda key: {"enabled": key != ACTION_SHOW_OVERLAY_IMAGE},
-                    )
-                    menu = QtWidgets.QMenu()
-                    self.addCleanup(menu.deleteLater)
-                    overlay, original = surface._add_common_context_submenus(menu)[-2:]
-                    self.assertTrue(original.isChecked())
-                    self.assertFalse(overlay.isChecked())
-                    self.assertFalse(overlay.isEnabled())
-                self.assertEqual(
-                    self.detached._scale_combo.currentText(),
-                    self.bar.scale_combo.currentText(),
-                )
-
+            rig = self._original_rejection_rig(directory)
+            page = rig.page
+            paths = rig.paths
             data = _cover_sheet_data(image_path=page.image_path)
             data.bid_uid = self.bid_ref.bid_uid
             data.pages_without_folder[0].uid = page.uid
@@ -2921,56 +2922,21 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 FakeWindowIconProvider(),
                 None,
                 data,
-                save_cover_sheet_async_fn=lambda updates, completed: (
-                    handler._save_cover_sheet_async(self.bid_ref, updates, completed)
+                sources=CoverSheetDialogSources(
+                    save_cover_sheet_async_fn=lambda updates, completed: (
+                        handler._save_cover_sheet_async(
+                            self.bid_ref, updates, completed
+                        )
+                    )
                 ),
             )
             self.addCleanup(dialog.deleteLater)
             self.addCleanup(dialog.reject)
-            assert_surfaces("red")
+            self._assert_original_surfaces(rig, "red")
             for candidate in (paths["blue"], ""):
-                editor = _path_editor(dialog, dialog.plan_tree.topLevelItem(0), 4)
-                editor.begin_path_edit()
-                editor.setText(candidate)
-                editor.editingFinished.emit()
-                dialog.accept()
-                self.assertTrue(dialog._operation_pending)
-                assert_surfaces("red")
-                old_plan = self.detached
-                old_mesh = detached_mesh
-                self.manager.close_view()
-                detached_mesh.close()
-                queued[-1][1](
-                    QueuedMutationResult(
-                        database_id=self.bid_ref.file_path,
-                        runtime_generation=1,
-                        operation_id=str(uuid.uuid4()),
-                        outcome_status=MutationOutcomeStatus.REJECTED,
-                        message="Original save rejected",
-                    )
+                self._reject_original_candidate_after_close(
+                    rig, dialog, queued, candidate
                 )
-                self.assertFalse(dialog._operation_pending)
-                self.assertEqual(page.image_path, paths["red"])
-                self.detached = AnnotationViewWindow(
-                    FakeWindowIconProvider(),
-                    view,
-                    self.bus,
-                    PageViewDto(page=page, bid_ref=self.bid_ref),
-                    FakeColorService(),
-                    renderers(),
-                    bid=self.data.bid,
-                    annotation_write_coordinator=SimpleNamespace(),
-                    navigation_source=DetachedViewNavigationSource.RESTORE,
-                )
-                self.addCleanup(delete_later_if_valid, self.detached)
-                self.addCleanup(self.detached.cleanup)
-                self.manager._window = self.detached
-                configure_plan(self.detached.plan_view)
-                self.detached.show()
-                detached_mesh = new_detached_mesh()
-                self.assertIsNot(self.detached, old_plan)
-                self.assertIsNot(detached_mesh, old_mesh)
-                assert_surfaces("red")
             self.assertEqual(errors, [("Cover Sheet", "Original save rejected")] * 2)
             editor = _path_editor(dialog, dialog.plan_tree.topLevelItem(0), 4)
             editor.begin_path_edit()
@@ -2988,271 +2954,182 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 )
             )
             self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
-            assert_surfaces("blue")
+            self._assert_original_surfaces(rig, "blue")
             self.assertEqual(len(errors), 2)
+
+    def _original_rejection_rig(self, directory):
+        paths = {}
+        for color in ("red", "blue"):
+            image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
+            image.fill(QtGui.QColor(color))
+            path = str(Path(directory) / f"{color}.tif")
+            self.assertTrue(image.save(path))
+            paths[color] = path
+        page = self.data.page
+        page.image_path = paths["red"]
+        page.overlay_image_path = ""
+        page.image_show_mode = 0
+        page.width_pts = page.height_pts = 64.0
+        view = self.detached.view
+        texture_cache = PageCache()
+        self.addCleanup(texture_cache.clear)
+        provider = NativePageImagePlaneProvider(
+            self.data,
+            self.state,
+            texture_cache,
+            SimpleNamespace(
+                build_pages=lambda _uids: [
+                    {
+                        "page_width": 64.0,
+                        "page_height": 64.0,
+                        "width": 64.0,
+                        "height": 64.0,
+                        "pdf_page_index": 0,
+                        "rotation": 0,
+                    }
+                ],
+                image_layer_visible=lambda _uids: True,
+            ),
+        )
+
+        def configure_plan(surface):
+            cache = PageCache()
+            # An unrelated cached candidate must not replace the accepted source.
+            cache.get_page(paths["blue"], 0, 1.0, 0)
+            surface._rendering_service = PDFRenderingService(cache, num_workers=1)
+            surface._load_coordinator = PageLoadStrategyService(
+                SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
+            )
+            surface.resize(300, 300)
+
+        def configure_mesh(surface):
+            surface._renderer = MeshRendererBoundary(FakeMeshScene([]))
+            surface.set_plan_texture_provider(provider.build_for_scene)
+            surface.prepare_scene_refresh(self.bid_ref, [page.uid])
+            surface.apply_mesh_data(
+                [],
+                [],
+                [],
+                [],
+                scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), 1),
+                page_floor_elevations={page.uid: 0.0},
+                takeoff_uids=[],
+            )
+
+        def new_detached_mesh():
+            window = MeshViewWindow(FakeWindowIconProvider(), FakeColorService())
+            self.addCleanup(delete_later_if_valid, window)
+            self.addCleanup(window.cleanup)
+            configure_mesh(window.viewer)
+            return window
+
+        configure_plan(self.main_plan)
+        configure_plan(self.detached.plan_view)
+        self.main_plan.show()
+        self.detached.show()
+        main_mesh = OpenGLViewer(None, FakeColorService())
+        self.addCleanup(main_mesh.deleteLater)
+        self.addCleanup(main_mesh.cleanup)
+        configure_mesh(main_mesh)
+        detached_mesh = new_detached_mesh()
+        texture_cache.get_page(paths["blue"], 0, 1.0, 0)
+        return SimpleNamespace(
+            paths=paths,
+            page=page,
+            view=view,
+            configure_plan=configure_plan,
+            new_detached_mesh=new_detached_mesh,
+            main_mesh=main_mesh,
+            detached_mesh=detached_mesh,
+        )
+
+    def _assert_original_surfaces(self, rig, color):
+        main_mesh = rig.main_mesh
+        detached_mesh = rig.detached_mesh
+        self.refresh()
+        self._wait_for_scene_colors([QtGui.QColor(color)] * 2)
+        pixel = b"\xff\x00\x00\xff" if color == "red" else b"\x00\x00\xff\xff"
+        for surface in (main_mesh, detached_mesh.viewer):
+            surface.update_plan_texture()
+            self.assertEqual(surface._current_plan_texture.pixels_rgba[:4], pixel)
+            self.assertEqual(surface._renderer.plan_texture_calls[-1][0][:4], pixel)
+            self.assertTrue(surface.has_renderable_content)
+        for surface in (
+            self.main_plan,
+            self.detached.plan_view,
+            main_mesh,
+            detached_mesh.viewer,
+        ):
+            surface.set_overlay_display_mode(rig.page.image_show_mode)
+            surface.set_context_menu_command_handlers(
+                lambda _key: None,
+                lambda key: {"enabled": key != ACTION_SHOW_OVERLAY_IMAGE},
+            )
+            menu = QtWidgets.QMenu()
+            self.addCleanup(menu.deleteLater)
+            overlay, original = surface._add_common_context_submenus(menu)[-2:]
+            self.assertTrue(original.isChecked())
+            self.assertFalse(overlay.isChecked())
+            self.assertFalse(overlay.isEnabled())
+        self.assertEqual(
+            self.detached._scale_combo.currentText(),
+            self.bar.scale_combo.currentText(),
+        )
+
+    def _reject_original_candidate_after_close(self, rig, dialog, queued, candidate):
+        page = rig.page
+        editor = _path_editor(dialog, dialog.plan_tree.topLevelItem(0), 4)
+        editor.begin_path_edit()
+        editor.setText(candidate)
+        editor.editingFinished.emit()
+        dialog.accept()
+        self.assertTrue(dialog._operation_pending)
+        self._assert_original_surfaces(rig, "red")
+        old_plan = self.detached
+        old_mesh = rig.detached_mesh
+        self.manager.close_view()
+        rig.detached_mesh.close()
+        queued[-1][1](
+            QueuedMutationResult(
+                database_id=self.bid_ref.file_path,
+                runtime_generation=1,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.REJECTED,
+                message="Original save rejected",
+            )
+        )
+        self.assertFalse(dialog._operation_pending)
+        self.assertEqual(page.image_path, rig.paths["red"])
+        self.detached = AnnotationViewWindow(
+            FakeWindowIconProvider(),
+            rig.view,
+            self.bus,
+            PageViewDto(page=page, bid_ref=self.bid_ref),
+            FakeColorService(),
+            renderers(),
+            bid=self.data.bid,
+            annotation_write_coordinator=SimpleNamespace(),
+            navigation_source=DetachedViewNavigationSource.RESTORE,
+        )
+        self.addCleanup(delete_later_if_valid, self.detached)
+        self.addCleanup(self.detached.cleanup)
+        self.manager._window = self.detached
+        rig.configure_plan(self.detached.plan_view)
+        self.detached.show()
+        rig.detached_mesh = rig.new_detached_mesh()
+        self.assertIsNot(self.detached, old_plan)
+        self.assertIsNot(rig.detached_mesh, old_mesh)
+        self._assert_original_surfaces(rig, "red")
 
     def test_late_original_overlay_results_preserve_newer_four_surface_composition(
         self,
     ):
-        original_queue, errors = [], []
-        original_handler = CoverSheetHandler.__new__(CoverSheetHandler)
-        original_handler.window = None
-        original_handler._write_service = SimpleNamespace(
-            queue_cover_sheet_save=lambda _db, _bid, updates, callback: (
-                original_queue.append((updates, callback)) or 1
-            )
-        )
-        original_handler._ui_event_coordinator = self.coordinator
-        self.coordinator.present_queued_mutation_error = lambda _db, title, _result: (
-            errors.append(title)
-        )
-        service = FakeProjectWriteService()
-        service.queue_sql_settings = True
-        persistence = DeferredPersistenceManager(
-            service, FakeSqlWorkspaceService(service)
-        )
-        self.addCleanup(persistence.cleanup)
-        self.coordinator._deferred_persistence = persistence
-        self.coordinator._project_write_service = service
-        self.coordinator._save_current_page_view_state = lambda **_options: None
-        self.coordinator.plan_view = self.main_plan
-        self.coordinator._update_plan_view = self.viewer.update_plan_view
-        self.coordinator._update_export_menu_state = lambda: None
+        rig = SimpleNamespace(original_queue=[], errors=[])
+        self._wire_late_overlay_handlers(rig)
         with tempfile.TemporaryDirectory() as directory:
-            paths = {}
-            for color in ("red", "blue", "green", "yellow"):
-                path = str(Path(directory) / f"{color}.tif")
-                image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
-                image.fill(QtGui.QColor(color))
-                self.assertTrue(image.save(path))
-                paths[color] = path
-            page = self.data.page
-            page.width_pts = page.height_pts = 64.0
-            page.overlay_rect = (0.0, 0.0, 64.0 / 72.0, 64.0 / 72.0)
-            pages = {page.uid: page}
-            self.data.get_page = lambda uid: pages.get(str(uid))
-            self.data.get_all_pages = lambda: list(pages.values())
-            cache = PageCache()
-            self.addCleanup(cache.clear)
-            provider = NativePageImagePlaneProvider(
-                self.data,
-                self.state,
-                cache,
-                SimpleNamespace(
-                    build_pages=lambda _uids: [
-                        {
-                            "page_width": 64.0,
-                            "page_height": 64.0,
-                            "width": 64.0,
-                            "height": 64.0,
-                            "pdf_page_index": 0,
-                            "rotation": 0,
-                        }
-                    ],
-                    image_layer_visible=lambda _uids: True,
-                ),
-            )
-            for plan in (self.main_plan, self.detached.plan_view):
-                plan._rendering_service = PDFRenderingService(
-                    PageCache(), num_workers=1
-                )
-                plan._load_coordinator = PageLoadStrategyService(
-                    SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
-                )
-                plan.resize(300, 300)
-            self.main_plan.show()
-            self.detached.show()
-            main_mesh = OpenGLViewer(None, FakeColorService())
-            detached_mesh = MeshViewWindow(FakeWindowIconProvider(), FakeColorService())
-            self.addCleanup(main_mesh.deleteLater)
-            self.addCleanup(main_mesh.cleanup)
-            self.addCleanup(detached_mesh.deleteLater)
-            self.addCleanup(detached_mesh.cleanup)
-            self.coordinator.opengl_viewer = main_mesh
-            self.coordinator._mesh_window = detached_mesh
-            for surface in (
-                self.main_plan,
-                self.detached.plan_view,
-                main_mesh,
-                detached_mesh.viewer,
-            ):
-                surface.set_context_menu_command_handlers(
-                    lambda _key: None, lambda _key: {"enabled": True}
-                )
-            for mesh in (main_mesh, detached_mesh.viewer):
-                mesh._renderer = MeshRendererBoundary(FakeMeshScene([]))
-                mesh.set_plan_texture_provider(provider.build_for_scene)
-                mesh.prepare_scene_refresh(self.bid_ref, [page.uid])
-                mesh.apply_mesh_data(
-                    [],
-                    [],
-                    [],
-                    [],
-                    scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), 1),
-                    page_floor_elevations={page.uid: 0.0},
-                    takeoff_uids=[],
-                )
-            mesh_publication = importlib.import_module(
-                "tests.presentation.coordinators.ui_event_coordinator_support"
-            ).mesh_publication
-
-            active = [self.detached.view]
-
-            def create_view(*, bid_ref, target_page_uid, target_named_view_uid):
-                active[0] = AnnotationView(
-                    uid=uuid.uuid4().hex,
-                    file_path=bid_ref.file_path,
-                    bid_uid=bid_ref.bid_uid,
-                    target_page_uid=target_page_uid,
-                    target_named_view_uid=target_named_view_uid,
-                )
-                return active[0]
-
-            def plan_renderers(*_args):
-                result = renderers()
-                result.rendering_service = PDFRenderingService(
-                    PageCache(), num_workers=1
-                )
-                result.load_coordinator = PageLoadStrategyService(
-                    SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
-                )
-                return result
-
-            self.manager.repository = SimpleNamespace(
-                get_active_view=lambda: active[0],
-                create_view=create_view,
-                update_view=lambda _view: None,
-            )
-            self.manager._coord_factory = SimpleNamespace(create=object)
-            self.manager._infrastructure_provider = SimpleNamespace(
-                create_plan_view_renderers=plan_renderers
-            )
-            coordinator = self.coordinator
-            configure_mesh_state(
-                coordinator,
-                opengl_viewer=main_mesh,
-                mesh_window=detached_mesh,
-                last_mesh_scene=mesh_publication(
-                    ([], [], [], []),
-                    MeshSceneIdentity(self.bid_ref, (page.uid,), 1),
-                    {page.uid: 0.0},
-                ),
-            )
-            coordinator.ui_access_manager = self.access
-            coordinator._plan_texture_provider = provider.build_for_scene
-            coordinator._icon_provider = FakeWindowIconProvider()
-            coordinator._color_service = FakeColorService()
-            coordinator._plan_view_handler = None
-            coordinator._mesh_window_action = None
-            coordinator.main_window.menu_controller = None
-            coordinator._nav = SimpleNamespace(is_refreshing=False)
-            coordinator._plan_view_signaler = Mock(spec=QtVoidCallback)
-
-            def create_mesh(**kwargs):
-                window = MeshViewWindow(**kwargs)
-                window.viewer._renderer = MeshRendererBoundary(FakeMeshScene([]))
-                window.viewer.hide()
-                window.show_initial_window = window.show
-                self.addCleanup(delete_later_if_valid, window)
-                self.addCleanup(window.cleanup)
-                return window
-
-            patcher = patch(
-                "ost_visualizer.presentation.coordinators.ui_event_coordinator.MeshViewWindow",
-                side_effect=create_mesh,
-            )
-            patcher.start()
-            self.addCleanup(patcher.stop)
-            WorkspaceState = importlib.import_module(
-                "ost_visualizer.domain.entities.workspace_state"
-            ).WorkspaceState
-            JsonWorkspaceStateRepository = importlib.import_module(
-                "ost_visualizer.infrastructure.persistence.repositories.json_workspace_state_repository"
-            ).JsonWorkspaceStateRepository
-            WorkspaceStateCoordinator = importlib.import_module(
-                "ost_visualizer.presentation.coordinators.workspace_state_coordinator"
-            ).WorkspaceStateCoordinator
-            MainWindow = importlib.import_module(
-                "ost_visualizer.presentation.main_window"
-            ).MainWindow
-
-            saved_workspace = WorkspaceState()
-            saved_workspace.detached_windows.annotation_view.open = True
-            saved_workspace.detached_windows.mesh_view.open = True
-            workspace_repository = JsonWorkspaceStateRepository(
-                Path(directory) / "workspace.json"
-            )
-            owner = SimpleNamespace(
-                ui_state_manager=self.state,
-                plan_view=self.main_plan,
-                _project_data_service=self.data,
-                is_takeoff_tab_active=lambda: True,
-            )
-            owner.get_active_takeoff_page_uid = lambda: (
-                MainWindow.get_active_takeoff_page_uid(owner)
-            )
-            owner.can_open_annotation_window = lambda: (
-                MainWindow.can_open_annotation_window(owner)
-            )
-
-            def restore_workspace():
-                restore = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-                restore._state = workspace_repository.load()
-                restore._takeoff_workspace_ready = True
-                restore._pending_annotation_restore = (
-                    restore._state.detached_windows.annotation_view.open
-                )
-                restore._pending_mesh_restore = (
-                    restore._state.detached_windows.mesh_view.open
-                )
-                restore._schedule_track_detached_window = lambda _key: None
-                restore._shell = SimpleNamespace(
-                    can_restore_annotation_window=lambda: (
-                        MainWindow.can_restore_annotation_window(owner)
-                    ),
-                    set_annotation_window_visible=lambda _visible, **options: (
-                        self.manager.open_view(
-                            self.bid_ref, owner.get_active_takeoff_page_uid(), **options
-                        )
-                    ),
-                    is_annotation_window_open=self.manager.is_view_open,
-                    is_takeoff_tab_active=lambda: True,
-                    set_mesh_window_visible=coordinator.set_mesh_window_visible,
-                    get_mesh_window=coordinator.get_mesh_window,
-                )
-                restore._try_restore_annotation_window()
-                restore._try_restore_mesh_window()
-                self.assertFalse(restore._pending_annotation_restore)
-                self.assertFalse(restore._pending_mesh_restore)
-
-            def reopen(*, workspace=False):
-                nonlocal detached_mesh
-                old_plan, old_mesh = self.detached, detached_mesh
-                self.manager.close_view()
-                coordinator.set_mesh_window_visible(False)
-                if workspace:
-                    restore_workspace()
-                else:
-                    self.manager.open_view(
-                        self.bid_ref,
-                        page.uid,
-                        navigation_source=DetachedViewNavigationSource.RESTORE,
-                    )
-                self.detached = self.manager.get_window()
-                self.addCleanup(delete_later_if_valid, self.detached)
-                self.addCleanup(self.detached.cleanup)
-                self.detached.plan_view.resize(300, 300)
-                self.detached.show()
-                if not workspace:
-                    coordinator.set_mesh_window_visible(True)
-                detached_mesh = coordinator.get_mesh_window()
-                self.assertIsNot(self.detached, old_plan)
-                self.assertIsNot(detached_mesh, old_mesh)
-                for surface in (self.detached.plan_view, detached_mesh.viewer):
-                    surface.set_context_menu_command_handlers(
-                        lambda _key: None, lambda _key: {"enabled": True}
-                    )
-
+            self._build_late_overlay_surfaces(rig, directory)
+            self._wire_late_overlay_reopen(rig)
+            self._wire_late_overlay_workspace(rig, directory)
             for original_status in (
                 MutationOutcomeStatus.COMMITTED,
                 MutationOutcomeStatus.REJECTED,
@@ -3283,248 +3160,545 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                 original_first=original_first,
                                 context=context,
                             ):
-                                page.image_path, page.overlay_image_path = (
-                                    paths["red"],
-                                    paths["blue"],
-                                )
-                                self.coordinator._project_page_show_mode_if_current(
-                                    self.bid_ref, page.uid, 0
-                                )
-                                if context in {
-                                    "workspace",
-                                    "workspace-replace-page",
-                                    "workspace-replace-bid-page",
-                                }:
-                                    annotation_view = (
-                                        saved_workspace.detached_windows.annotation_view
-                                    )
-                                    annotation_view.geometry_b64 = (
-                                        WorkspaceStateCoordinator._encode_byte_array(
-                                            self.detached.saveGeometry()
-                                        )
-                                    )
-                                    workspace_repository.save(saved_workspace)
-                                data = _cover_sheet_data(image_path=page.image_path)
-                                data.bid_uid = self.bid_ref.bid_uid
-                                data.pages_without_folder[0].uid = page.uid
-                                dialog = CoverSheetDialog(
-                                    FakeWindowIconProvider(),
-                                    None,
-                                    data,
-                                    save_cover_sheet_async_fn=lambda updates, completed: (
-                                        original_handler._save_cover_sheet_async(
-                                            self.bid_ref, updates, completed
-                                        )
+                                self._assert_late_original_overlay_case(
+                                    rig,
+                                    SimpleNamespace(
+                                        original_status=original_status,
+                                        overlay_status=overlay_status,
+                                        mode=mode,
+                                        original_first=original_first,
+                                        context=context,
                                     ),
                                 )
-                                self.addCleanup(dialog.deleteLater)
-                                self.addCleanup(dialog.reject)
-                                editor = _path_editor(
-                                    dialog, dialog.plan_tree.topLevelItem(0), 4
-                                )
-                                editor.begin_path_edit()
-                                editor.setText(paths["blue"])
-                                editor.editingFinished.emit()
-                                dialog.accept()
-                                self.assertTrue(dialog._operation_pending)
-                                self.coordinator._save_page_overlay_image(
-                                    self.bid_ref.file_path, page.uid, paths["red"]
-                                )
-                                self.assertEqual(
-                                    (page.image_path, page.overlay_image_path),
-                                    (paths["red"], paths["blue"]),
-                                )
-                                if context in {
-                                    "replace-page",
-                                    "workspace-replace-page",
-                                }:
-                                    previous_page = page
-                                    page = deepcopy(page)
-                                    pages[page.uid] = page
-                                    self.data.page = page
-                                    self.data.bid.pages_without_folder = [page]
-                                    self.assertIsNot(page, previous_page)
-                                    if context == "workspace-replace-bid-page":
-                                        previous_bid = self.data.bid
-                                        self.data.bid = deepcopy(previous_bid)
-                                        self.data.bid.pages_without_folder = [page]
-                                        self.assertIsNot(self.data.bid, previous_bid)
-                                # Delay presentation callbacks until a newer authoritative pair
-                                # has projected; SQL execution itself remains FIFO.
-                                page.image_path, page.overlay_image_path = (
-                                    paths["green"],
-                                    paths["yellow"],
-                                )
-                                self.coordinator._project_page_show_mode_if_current(
-                                    self.bid_ref, page.uid, mode
-                                )
-                                texture = main_mesh._current_plan_texture
-                                offset = (
-                                    texture.height_px // 2 * texture.width_px
-                                    + texture.width_px // 2
-                                ) * 4
-                                expected_color = QtGui.QColor(
-                                    *texture.pixels_rgba[offset : offset + 4]
-                                )
-                                if mode != _SHOW_BOTH_MODE:
-                                    self.assertEqual(
-                                        expected_color,
-                                        QtGui.QColor(
-                                            "green" if mode == 0 else "yellow"
-                                        ),
-                                    )
-                                self._wait_for_scene_colors([expected_color] * 2)
-                                textures = [
-                                    mesh._current_plan_texture.pixels_rgba
-                                    for mesh in (main_mesh, detached_mesh.viewer)
-                                ]
-                                self.assertEqual(textures[0], textures[1])
-                                colors = [expected_color] * 2
-                                if context == "navigate":
-                                    other_page = deepcopy(page)
-                                    other_page.uid = "other-page"
-                                    other_page.image_path = paths["blue"]
-                                    other_page.image_show_mode = 0
-                                    pages[other_page.uid] = other_page
-                                    self.data.bid.pages_without_folder = [
-                                        page,
-                                        other_page,
-                                    ]
-                                    self.state.active_page_uid = other_page.uid
-                                    self.viewer.update_plan_view(other_page.uid)
-                                    self.coordinator._update_page_settings_bar(
-                                        other_page.uid
-                                    )
-                                    colors[0] = QtGui.QColor("blue")
-                                    self._wait_for_scene_colors(colors)
-                                callbacks = [
-                                    (original_queue[-1][1], original_status),
-                                    (
-                                        service.queued_setting_callbacks[-1],
-                                        overlay_status,
-                                    ),
-                                ]
-                                if not original_first:
-                                    callbacks.reverse()
-                                if context in {
-                                    "workspace",
-                                    "workspace-replace-page",
-                                    "workspace-replace-bid-page",
-                                }:
-                                    self.detached.plan_view.set_selection_enabled(True)
-                                    self.detached.plan_view.activate_annotation_placement(
-                                        "rect"
-                                    )
-                                    reopen(workspace=True)
-                                    self.assertIsNone(
-                                        self.detached.plan_view.annotation_place_type
-                                    )
-                                    self.assertFalse(
-                                        self.detached.plan_view.get_selected_uids()
-                                    )
-                                elif context == "reopen-before":
-                                    reopen()
-                                prior_errors = len(errors)
-                                for callback, outcome in callbacks:
-                                    if context == "reopen-after":
-                                        self.manager.close_view()
-                                        coordinator.set_mesh_window_visible(False)
-                                    callback(
-                                        QueuedMutationResult(
-                                            database_id=self.bid_ref.file_path,
-                                            runtime_generation=1,
-                                            operation_id=uuid.uuid4().hex,
-                                            outcome_status=outcome,
-                                            message="Save rejected",
-                                        )
-                                    )
-                                    if context == "reopen-after":
-                                        reopen()
-                                    self._wait_for_scene_colors(colors)
-                                    self.assertEqual(
-                                        (
-                                            page.image_path,
-                                            page.overlay_image_path,
-                                            page.image_show_mode,
-                                        ),
-                                        (paths["green"], paths["yellow"], mode),
-                                    )
-                                    for mesh, texture in zip(
-                                        (main_mesh, detached_mesh.viewer),
-                                        textures,
-                                        strict=False,
-                                    ):
-                                        self.assertEqual(
-                                            mesh._current_plan_texture.pixels_rgba,
-                                            texture,
-                                        )
-                                        self.assertEqual(
-                                            mesh._renderer.plan_texture_calls[-1][0],
-                                            texture,
-                                        )
-                                    for surface in (
-                                        self.main_plan,
-                                        self.detached.plan_view,
-                                        main_mesh,
-                                        detached_mesh.viewer,
-                                    ):
-                                        menu = QtWidgets.QMenu()
-                                        overlay, original = (
-                                            surface._add_common_context_submenus(menu)[
-                                                -2:
-                                            ]
-                                        )
-                                        surface_mode = (
-                                            0
-                                            if context == "navigate"
-                                            and surface is self.main_plan
-                                            else mode
-                                        )
-                                        self.assertEqual(
-                                            (original.isChecked(), overlay.isChecked()),
-                                            (
-                                                surface_mode in (0, 2),
-                                                surface_mode in (1, 2),
-                                            ),
-                                        )
-                                        menu.deleteLater()
-                                self.assertFalse(dialog._operation_pending)
-                                self.assertEqual(
-                                    len(errors) - prior_errors,
-                                    int(
-                                        original_status
-                                        == MutationOutcomeStatus.REJECTED
-                                    )
-                                    + int(
-                                        overlay_status == MutationOutcomeStatus.REJECTED
-                                    ),
-                                )
-                                self.assertCountEqual(
-                                    errors[prior_errors:],
-                                    (
-                                        ["Cover Sheet"]
-                                        if original_status
-                                        == MutationOutcomeStatus.REJECTED
-                                        else []
-                                    )
-                                    + (
-                                        ["Replace Overlay Image"]
-                                        if overlay_status
-                                        == MutationOutcomeStatus.REJECTED
-                                        else []
-                                    ),
-                                )
-                                if context == "navigate":
-                                    self.assertEqual(
-                                        self.main_plan.current_page_uid, other_page.uid
-                                    )
-                                    self.state.active_page_uid = page.uid
-                                    self.viewer.update_plan_view(page.uid)
-                                    self.coordinator._update_page_settings_bar(page.uid)
-                                    self._wait_for_scene_colors([expected_color] * 2)
-                                    pages.pop(other_page.uid)
-                                    self.data.bid.pages_without_folder = [page]
-                                dialog.reject()
+
+    def _wire_late_overlay_handlers(self, rig):
+        original_queue = rig.original_queue
+        errors = rig.errors
+        original_handler = CoverSheetHandler.__new__(CoverSheetHandler)
+        original_handler.window = None
+        original_handler._write_service = SimpleNamespace(
+            queue_cover_sheet_save=lambda _db, _bid, updates, callback: (
+                original_queue.append((updates, callback)) or 1
+            )
+        )
+        original_handler._ui_event_coordinator = self.coordinator
+        self.coordinator.present_queued_mutation_error = lambda _db, title, _result: (
+            errors.append(title)
+        )
+        service = FakeProjectWriteService()
+        service.queue_sql_settings = True
+        persistence = DeferredPersistenceManager(
+            service, FakeSqlWorkspaceService(service)
+        )
+        self.addCleanup(persistence.cleanup)
+        self.coordinator._deferred_persistence = persistence
+        self.coordinator._project_write_service = service
+        self.coordinator._save_current_page_view_state = lambda **_options: None
+        self.coordinator.plan_view = self.main_plan
+        self.coordinator._update_plan_view = self.viewer.update_plan_view
+        self.coordinator._update_export_menu_state = lambda: None
+        rig.original_handler = original_handler
+        rig.service = service
+
+    def _build_late_overlay_surfaces(self, rig, directory):
+        paths = {}
+        for color in ("red", "blue", "green", "yellow"):
+            path = str(Path(directory) / f"{color}.tif")
+            image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
+            image.fill(QtGui.QColor(color))
+            self.assertTrue(image.save(path))
+            paths[color] = path
+        page = self.data.page
+        page.width_pts = page.height_pts = 64.0
+        page.overlay_rect = (0.0, 0.0, 64.0 / 72.0, 64.0 / 72.0)
+        pages = {page.uid: page}
+        self.data.get_page = lambda uid: pages.get(str(uid))
+        self.data.get_all_pages = lambda: list(pages.values())
+        cache = PageCache()
+        self.addCleanup(cache.clear)
+        provider = NativePageImagePlaneProvider(
+            self.data,
+            self.state,
+            cache,
+            SimpleNamespace(
+                build_pages=lambda _uids: [
+                    {
+                        "page_width": 64.0,
+                        "page_height": 64.0,
+                        "width": 64.0,
+                        "height": 64.0,
+                        "pdf_page_index": 0,
+                        "rotation": 0,
+                    }
+                ],
+                image_layer_visible=lambda _uids: True,
+            ),
+        )
+        for plan in (self.main_plan, self.detached.plan_view):
+            plan._rendering_service = PDFRenderingService(PageCache(), num_workers=1)
+            plan._load_coordinator = PageLoadStrategyService(
+                SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
+            )
+            plan.resize(300, 300)
+        self.main_plan.show()
+        self.detached.show()
+        main_mesh = OpenGLViewer(None, FakeColorService())
+        detached_mesh = MeshViewWindow(FakeWindowIconProvider(), FakeColorService())
+        self.addCleanup(main_mesh.deleteLater)
+        self.addCleanup(main_mesh.cleanup)
+        self.addCleanup(detached_mesh.deleteLater)
+        self.addCleanup(detached_mesh.cleanup)
+        self.coordinator.opengl_viewer = main_mesh
+        self.coordinator._mesh_window = detached_mesh
+        for surface in (
+            self.main_plan,
+            self.detached.plan_view,
+            main_mesh,
+            detached_mesh.viewer,
+        ):
+            surface.set_context_menu_command_handlers(
+                lambda _key: None, lambda _key: {"enabled": True}
+            )
+        for mesh in (main_mesh, detached_mesh.viewer):
+            mesh._renderer = MeshRendererBoundary(FakeMeshScene([]))
+            mesh.set_plan_texture_provider(provider.build_for_scene)
+            mesh.prepare_scene_refresh(self.bid_ref, [page.uid])
+            mesh.apply_mesh_data(
+                [],
+                [],
+                [],
+                [],
+                scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), 1),
+                page_floor_elevations={page.uid: 0.0},
+                takeoff_uids=[],
+            )
+        rig.paths = paths
+        rig.page = page
+        rig.pages = pages
+        rig.provider = provider
+        rig.main_mesh = main_mesh
+        rig.detached_mesh = detached_mesh
+
+    def _wire_late_overlay_reopen(self, rig):
+        page = rig.page
+        mesh_publication = importlib.import_module(
+            "tests.presentation.coordinators.ui_event_coordinator_support"
+        ).mesh_publication
+
+        active = [self.detached.view]
+
+        def create_view(*, bid_ref, target_page_uid, target_named_view_uid):
+            active[0] = AnnotationView(
+                uid=uuid.uuid4().hex,
+                file_path=bid_ref.file_path,
+                bid_uid=bid_ref.bid_uid,
+                target_page_uid=target_page_uid,
+                target_named_view_uid=target_named_view_uid,
+            )
+            return active[0]
+
+        def plan_renderers(*_args):
+            result = renderers()
+            result.rendering_service = PDFRenderingService(PageCache(), num_workers=1)
+            result.load_coordinator = PageLoadStrategyService(
+                SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
+            )
+            return result
+
+        self.manager.repository = SimpleNamespace(
+            get_active_view=lambda: active[0],
+            create_view=create_view,
+            update_view=lambda _view: None,
+        )
+        self.manager._coord_factory = SimpleNamespace(create=object)
+        self.manager._infrastructure_provider = SimpleNamespace(
+            create_plan_view_renderers=plan_renderers
+        )
+        coordinator = self.coordinator
+        configure_mesh_state(
+            coordinator,
+            opengl_viewer=rig.main_mesh,
+            mesh_window=rig.detached_mesh,
+            last_mesh_scene=mesh_publication(
+                ([], [], [], []),
+                MeshSceneIdentity(self.bid_ref, (page.uid,), 1),
+                {page.uid: 0.0},
+            ),
+        )
+        coordinator.ui_access_manager = self.access
+        coordinator._plan_texture_provider = rig.provider.build_for_scene
+        coordinator._icon_provider = FakeWindowIconProvider()
+        coordinator._color_service = FakeColorService()
+        coordinator._plan_view_handler = None
+        coordinator._mesh_window_action = None
+        coordinator.main_window.menu_controller = None
+        coordinator._nav = SimpleNamespace(is_refreshing=False)
+        coordinator._plan_view_signaler = Mock(spec=QtVoidCallback)
+
+        def create_mesh(**kwargs):
+            window = MeshViewWindow(**kwargs)
+            window.viewer._renderer = MeshRendererBoundary(FakeMeshScene([]))
+            window.viewer.hide()
+            window.show_initial_window = window.show
+            self.addCleanup(delete_later_if_valid, window)
+            self.addCleanup(window.cleanup)
+            return window
+
+        patcher = patch(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator.MeshViewWindow",
+            side_effect=create_mesh,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _wire_late_overlay_workspace(self, rig, directory):
+        coordinator = self.coordinator
+        WorkspaceState = importlib.import_module(
+            "ost_visualizer.domain.entities.workspace_state"
+        ).WorkspaceState
+        JsonWorkspaceStateRepository = importlib.import_module(
+            "ost_visualizer.infrastructure.persistence.repositories.json_workspace_state_repository"
+        ).JsonWorkspaceStateRepository
+        WorkspaceStateCoordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.workspace_state_coordinator"
+        ).WorkspaceStateCoordinator
+        MainWindow = importlib.import_module(
+            "ost_visualizer.presentation.main_window"
+        ).MainWindow
+
+        saved_workspace = WorkspaceState()
+        saved_workspace.detached_windows.annotation_view.open = True
+        saved_workspace.detached_windows.mesh_view.open = True
+        workspace_repository = JsonWorkspaceStateRepository(
+            Path(directory) / "workspace.json"
+        )
+        owner = SimpleNamespace(
+            ui_state_manager=self.state,
+            plan_view=self.main_plan,
+            _project_data_service=self.data,
+            is_takeoff_tab_active=lambda: True,
+        )
+        owner.get_active_takeoff_page_uid = lambda: (
+            MainWindow.get_active_takeoff_page_uid(owner)
+        )
+        owner.can_open_annotation_window = lambda: (
+            MainWindow.can_open_annotation_window(owner)
+        )
+
+        def restore_workspace():
+            restore = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
+            restore._state = workspace_repository.load()
+            restore._takeoff_workspace_ready = True
+            restore._pending_annotation_restore = (
+                restore._state.detached_windows.annotation_view.open
+            )
+            restore._pending_mesh_restore = (
+                restore._state.detached_windows.mesh_view.open
+            )
+            restore._schedule_track_detached_window = lambda _key: None
+            restore._shell = SimpleNamespace(
+                can_restore_annotation_window=lambda: (
+                    MainWindow.can_restore_annotation_window(owner)
+                ),
+                set_annotation_window_visible=lambda _visible, **options: (
+                    self.manager.open_view(
+                        self.bid_ref, owner.get_active_takeoff_page_uid(), **options
+                    )
+                ),
+                is_annotation_window_open=self.manager.is_view_open,
+                is_takeoff_tab_active=lambda: True,
+                set_mesh_window_visible=coordinator.set_mesh_window_visible,
+                get_mesh_window=coordinator.get_mesh_window,
+            )
+            restore._try_restore_annotation_window()
+            restore._try_restore_mesh_window()
+            self.assertFalse(restore._pending_annotation_restore)
+            self.assertFalse(restore._pending_mesh_restore)
+
+        rig.saved_workspace = saved_workspace
+        rig.workspace_repository = workspace_repository
+        rig.workspace_coordinator_class = WorkspaceStateCoordinator
+        rig.restore_workspace = restore_workspace
+
+    def _reopen_late_overlay_surfaces(self, rig, *, workspace=False):
+        coordinator = self.coordinator
+        old_plan, old_mesh = self.detached, rig.detached_mesh
+        self.manager.close_view()
+        coordinator.set_mesh_window_visible(False)
+        if workspace:
+            rig.restore_workspace()
+        else:
+            self.manager.open_view(
+                self.bid_ref,
+                rig.page.uid,
+                navigation_source=DetachedViewNavigationSource.RESTORE,
+            )
+        self.detached = self.manager.get_window()
+        self.addCleanup(delete_later_if_valid, self.detached)
+        self.addCleanup(self.detached.cleanup)
+        self.detached.plan_view.resize(300, 300)
+        self.detached.show()
+        if not workspace:
+            coordinator.set_mesh_window_visible(True)
+        rig.detached_mesh = coordinator.get_mesh_window()
+        self.assertIsNot(self.detached, old_plan)
+        self.assertIsNot(rig.detached_mesh, old_mesh)
+        for surface in (self.detached.plan_view, rig.detached_mesh.viewer):
+            surface.set_context_menu_command_handlers(
+                lambda _key: None, lambda _key: {"enabled": True}
+            )
+
+    def _assert_late_original_overlay_case(self, rig, case):
+        context = case.context
+        mode = case.mode
+        paths = rig.paths
+        dialog = self._open_late_original_and_overlay_saves(rig, context)
+        if context in {
+            "replace-page",
+            "workspace-replace-page",
+        }:
+            self._replace_late_overlay_page(rig, context)
+        page = rig.page
+        # Delay presentation callbacks until a newer authoritative pair
+        # has projected; SQL execution itself remains FIFO.
+        page.image_path, page.overlay_image_path = (
+            paths["green"],
+            paths["yellow"],
+        )
+        self.coordinator._project_page_show_mode_if_current(
+            self.bid_ref, page.uid, mode
+        )
+        expected_color, textures = self._newer_overlay_projection(rig, mode)
+        colors = [expected_color] * 2
+        other_page = None
+        if context == "navigate":
+            other_page = self._navigate_away_from_late_overlay_page(rig)
+            colors[0] = QtGui.QColor("blue")
+            self._wait_for_scene_colors(colors)
+        callbacks = [
+            (rig.original_queue[-1][1], case.original_status),
+            (
+                rig.service.queued_setting_callbacks[-1],
+                case.overlay_status,
+            ),
+        ]
+        if not case.original_first:
+            callbacks.reverse()
+        if context in {
+            "workspace",
+            "workspace-replace-page",
+            "workspace-replace-bid-page",
+        }:
+            self.detached.plan_view.set_selection_enabled(True)
+            self.detached.plan_view.activate_annotation_placement("rect")
+            self._reopen_late_overlay_surfaces(rig, workspace=True)
+            self.assertIsNone(self.detached.plan_view.annotation_place_type)
+            self.assertFalse(self.detached.plan_view.get_selected_uids())
+        elif context == "reopen-before":
+            self._reopen_late_overlay_surfaces(rig)
+        prior_errors = len(rig.errors)
+        for callback, outcome in callbacks:
+            self._complete_late_overlay_callback(
+                rig, case, (callback, outcome), (colors, textures)
+            )
+        self._assert_late_overlay_errors(rig, case, dialog, prior_errors)
+        if context == "navigate":
+            self.assertEqual(self.main_plan.current_page_uid, other_page.uid)
+            self.state.active_page_uid = page.uid
+            self.viewer.update_plan_view(page.uid)
+            self.coordinator._update_page_settings_bar(page.uid)
+            self._wait_for_scene_colors([expected_color] * 2)
+            rig.pages.pop(other_page.uid)
+            self.data.bid.pages_without_folder = [page]
+        dialog.reject()
+
+    def _open_late_original_and_overlay_saves(self, rig, context):
+        page = rig.page
+        paths = rig.paths
+        page.image_path, page.overlay_image_path = (
+            paths["red"],
+            paths["blue"],
+        )
+        self.coordinator._project_page_show_mode_if_current(self.bid_ref, page.uid, 0)
+        if context in {
+            "workspace",
+            "workspace-replace-page",
+            "workspace-replace-bid-page",
+        }:
+            annotation_view = rig.saved_workspace.detached_windows.annotation_view
+            annotation_view.geometry_b64 = (
+                rig.workspace_coordinator_class._encode_byte_array(
+                    self.detached.saveGeometry()
+                )
+            )
+            rig.workspace_repository.save(rig.saved_workspace)
+        data = _cover_sheet_data(image_path=page.image_path)
+        data.bid_uid = self.bid_ref.bid_uid
+        data.pages_without_folder[0].uid = page.uid
+        dialog = CoverSheetDialog(
+            FakeWindowIconProvider(),
+            None,
+            data,
+            sources=CoverSheetDialogSources(
+                save_cover_sheet_async_fn=lambda updates, completed: (
+                    rig.original_handler._save_cover_sheet_async(
+                        self.bid_ref, updates, completed
+                    )
+                )
+            ),
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.reject)
+        editor = _path_editor(dialog, dialog.plan_tree.topLevelItem(0), 4)
+        editor.begin_path_edit()
+        editor.setText(paths["blue"])
+        editor.editingFinished.emit()
+        dialog.accept()
+        self.assertTrue(dialog._operation_pending)
+        self.coordinator._save_page_overlay_image(
+            self.bid_ref.file_path, page.uid, paths["red"]
+        )
+        self.assertEqual(
+            (page.image_path, page.overlay_image_path),
+            (paths["red"], paths["blue"]),
+        )
+        return dialog
+
+    def _replace_late_overlay_page(self, rig, context):
+        previous_page = rig.page
+        page = deepcopy(previous_page)
+        rig.page = page
+        rig.pages[page.uid] = page
+        self.data.page = page
+        self.data.bid.pages_without_folder = [page]
+        self.assertIsNot(page, previous_page)
+        if context == "workspace-replace-bid-page":
+            previous_bid = self.data.bid
+            self.data.bid = deepcopy(previous_bid)
+            self.data.bid.pages_without_folder = [page]
+            self.assertIsNot(self.data.bid, previous_bid)
+
+    def _newer_overlay_projection(self, rig, mode):
+        texture = rig.main_mesh._current_plan_texture
+        offset = (texture.height_px // 2 * texture.width_px + texture.width_px // 2) * 4
+        expected_color = QtGui.QColor(*texture.pixels_rgba[offset : offset + 4])
+        if mode != _SHOW_BOTH_MODE:
+            self.assertEqual(
+                expected_color,
+                QtGui.QColor("green" if mode == 0 else "yellow"),
+            )
+        self._wait_for_scene_colors([expected_color] * 2)
+        textures = [
+            mesh._current_plan_texture.pixels_rgba
+            for mesh in (rig.main_mesh, rig.detached_mesh.viewer)
+        ]
+        self.assertEqual(textures[0], textures[1])
+        return expected_color, textures
+
+    def _navigate_away_from_late_overlay_page(self, rig):
+        page = rig.page
+        other_page = deepcopy(page)
+        other_page.uid = "other-page"
+        other_page.image_path = rig.paths["blue"]
+        other_page.image_show_mode = 0
+        rig.pages[other_page.uid] = other_page
+        self.data.bid.pages_without_folder = [
+            page,
+            other_page,
+        ]
+        self.state.active_page_uid = other_page.uid
+        self.viewer.update_plan_view(other_page.uid)
+        self.coordinator._update_page_settings_bar(other_page.uid)
+        return other_page
+
+    def _complete_late_overlay_callback(self, rig, case, completion, expected):
+        callback, outcome = completion
+        colors, textures = expected
+        context = case.context
+        mode = case.mode
+        page = rig.page
+        paths = rig.paths
+        if context == "reopen-after":
+            self.manager.close_view()
+            self.coordinator.set_mesh_window_visible(False)
+        callback(
+            QueuedMutationResult(
+                database_id=self.bid_ref.file_path,
+                runtime_generation=1,
+                operation_id=uuid.uuid4().hex,
+                outcome_status=outcome,
+                message="Save rejected",
+            )
+        )
+        if context == "reopen-after":
+            self._reopen_late_overlay_surfaces(rig)
+        self._wait_for_scene_colors(colors)
+        self.assertEqual(
+            (
+                page.image_path,
+                page.overlay_image_path,
+                page.image_show_mode,
+            ),
+            (paths["green"], paths["yellow"], mode),
+        )
+        main_mesh = rig.main_mesh
+        detached_mesh = rig.detached_mesh
+        for mesh, texture in zip(
+            (main_mesh, detached_mesh.viewer),
+            textures,
+            strict=False,
+        ):
+            self.assertEqual(
+                mesh._current_plan_texture.pixels_rgba,
+                texture,
+            )
+            self.assertEqual(
+                mesh._renderer.plan_texture_calls[-1][0],
+                texture,
+            )
+        for surface in (
+            self.main_plan,
+            self.detached.plan_view,
+            main_mesh,
+            detached_mesh.viewer,
+        ):
+            menu = QtWidgets.QMenu()
+            overlay, original = surface._add_common_context_submenus(menu)[-2:]
+            surface_mode = (
+                0 if context == "navigate" and surface is self.main_plan else mode
+            )
+            self.assertEqual(
+                (original.isChecked(), overlay.isChecked()),
+                (
+                    surface_mode in (0, 2),
+                    surface_mode in (1, 2),
+                ),
+            )
+            menu.deleteLater()
+
+    def _assert_late_overlay_errors(self, rig, case, dialog, prior_errors):
+        errors = rig.errors
+        original_status = case.original_status
+        overlay_status = case.overlay_status
+        self.assertFalse(dialog._operation_pending)
+        self.assertEqual(
+            len(errors) - prior_errors,
+            int(original_status == MutationOutcomeStatus.REJECTED)
+            + int(overlay_status == MutationOutcomeStatus.REJECTED),
+        )
+        self.assertCountEqual(
+            errors[prior_errors:],
+            (
+                ["Cover Sheet"]
+                if original_status == MutationOutcomeStatus.REJECTED
+                else []
+            )
+            + (
+                ["Replace Overlay Image"]
+                if overlay_status == MutationOutcomeStatus.REJECTED
+                else []
+            ),
+        )
 
     def test_navigation_projects_changed_source_without_image_refresh_event(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3741,29 +3915,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
     ):
 
         with tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:
-            paths = []
-            for color in ("red", "blue"):
-                if raster_overlay and color == "blue":
-                    path = str(Path(directory) / "blue.tif")
-                    image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
-                    image.fill(QtGui.QColor(color))
-                    image.setDotsPerMeterX(2835)
-                    image.setDotsPerMeterY(2835)
-                    self.assertTrue(image.save(path))
-                    paths.append(path)
-                    continue
-                path = str(Path(directory) / f"{color}.pdf")
-                writer = QtGui.QPdfWriter(path)
-                writer.setResolution(72)
-                writer.setPageSize(
-                    QtGui.QPageSize(QtCore.QSizeF(64, 64), QtGui.QPageSize.Unit.Point)
-                )
-                writer.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0))
-                painter = QtGui.QPainter(writer)
-                painter.fillRect(QtCore.QRectF(0, 0, 64, 64), QtGui.QColor(color))
-                painter.end()
-                del writer
-                paths.append(path)
+            paths = self._write_placement_sources(directory, raster_overlay)
             page = self.data.page
             page.image_path, page.overlay_image_path = paths
             page.width_pts = page.height_pts = 64.0
@@ -3783,30 +3935,13 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 )
                 for _ in range(2)
             ]
-            for surface in (self.main_plan, self.detached.plan_view):
-                surface._rendering_service = PDFRenderingService(cache, num_workers=1)
-                cleanup.callback(surface._rendering_service.shutdown)
-                surface._load_coordinator = PageLoadStrategyService(
-                    SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
-                )
-                surface.set_disable_high_resolution_images(True)
-                surface.resize(300, 300)
-                surface.show()
+            self._configure_cached_plan_surfaces(cache, cleanup)
 
             def planes():
                 return [
                     provider.build_for_scene([page.uid], {page.uid: 0.0})
                     for provider in providers
                 ]
-
-            def center(plane):
-                image = QtGui.QImage(
-                    plane.pixels_rgba,
-                    plane.width_px,
-                    plane.height_px,
-                    QtGui.QImage.Format.Format_RGBA8888,
-                )
-                return image.pixelColor(plane.width_px // 2, plane.height_px // 2)
 
             with (
                 patch.object(
@@ -3824,7 +3959,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             ):
                 before_planes = planes()
                 self.refresh()
-                self._wait_for_scene_colors([center(before_planes[0])] * 2)
+                self._wait_for_scene_colors([_plane_center(before_planes[0])] * 2)
                 raster_count, composition_count = raster.call_count, compose.call_count
                 source_signatures = [cache.file_signature(path) for path in paths]
                 if setting_kind == "invert":
@@ -3838,107 +3973,15 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     self.coordinator._invalidate_refreshed_image_sources,
                 )
                 if remote:
-                    self.bus.subscribe(
-                        AppEvents.REMOTE_BID_CONTENT_CHANGED,
-                        self.coordinator._invalidate_refreshed_image_sources,
-                    )
-                    BidLoadResult = importlib.import_module(
-                        "tests.helpers.sql.collaboration"
-                    ).BidLoadResult
-                    ConflictResolutionService = importlib.import_module(
-                        "tests.helpers.sql.collaboration"
-                    ).ConflictResolutionService
-                    HydratedDatabaseChangeBatch = importlib.import_module(
-                        "tests.helpers.sql.collaboration"
-                    ).HydratedDatabaseChangeBatch
-                    RemoteChangeReconciliationService = importlib.import_module(
-                        "tests.helpers.sql.collaboration"
-                    ).RemoteChangeReconciliationService
-                    ResourceRef = importlib.import_module(
-                        "tests.helpers.sql.collaboration"
-                    ).ResourceRef
-                    _batch = importlib.import_module(
-                        "tests.helpers.sql.collaboration"
-                    )._batch
-                    _change = importlib.import_module(
-                        "tests.helpers.sql.collaboration"
-                    )._change
-                    _ProjectData = importlib.import_module(
-                        "tests.helpers.sql.collaboration"
-                    )._ProjectData
-                    _token_service = importlib.import_module(
-                        "tests.helpers.sql.collaboration"
-                    )._token_service
-
-                    projection_data = _ProjectData(self.bid_ref.file_path)
-                    projection_data.bid_ref = self.bid_ref
-                    tokens, drafts = _token_service()
-                    reconciliation = RemoteChangeReconciliationService(
-                        projection_data,
-                        self.bus,
-                        tokens,
-                        drafts,
-                        ConflictResolutionService(),
-                    )
-                    bid_uid = int(self.bid_ref.bid_uid)
-                    change = _change(
-                        self.bid_ref.file_path,
-                        ResourceRef("page", page.uid, bid_uid),
-                        changed_fields=(setting_kind,),
-                    )
-                    hydrated = HydratedDatabaseChangeBatch(
-                        _batch(self.bid_ref.file_path, "epoch", 1, 2, (change,)),
-                        bid_data_by_bid={
-                            bid_uid: BidLoadResult(pages={page.uid: page})
-                        },
-                        cover_sheet_by_bid={bid_uid: object()},
-                        page_delete_content_uids_by_bid={bid_uid: frozenset()},
-                    )
-                    self.assertTrue(reconciliation.apply(hydrated).applied)
+                    self._apply_remote_placement_setting(page, setting_kind)
                 else:
-                    service = ProjectWriteService.__new__(ProjectWriteService)
-                    BaseWriteService.__init__(service, lambda _path: True, self.bus)
-                    service._bid_write_guard = SimpleNamespace(
-                        blocks_active_locked_bid_write=lambda _path: False
-                    )
-                    service._active_bid_uid_for = lambda _path: int(
-                        self.bid_ref.bid_uid
-                    )
-                    service._execute_boolean_resource_mutation = (
-                        lambda _path, _resources, _operation, save, _fields: save()
-                    )
-                    if setting_kind == "invert":
-                        service._save_page_invert = SimpleNamespace(
-                            execute=lambda *_args: True
-                        )
-                        self.assertTrue(
-                            service.save_page_invert(
-                                self.bid_ref.file_path, page.uid, True
-                            )
-                        )
-                    elif setting_kind == "bitonal":
-                        service._save_page_bitonal = SimpleNamespace(
-                            execute=lambda *_args: True
-                        )
-                        self.assertTrue(
-                            service.save_page_bitonal(
-                                self.bid_ref.file_path, page.uid, True
-                            )
-                        )
-                    else:
-                        service._save_page_overlay_rect = SimpleNamespace(
-                            execute=lambda *_args: True
-                        )
-                        result = service.save_page_overlay_rect_result(
-                            self.bid_ref.file_path, page.uid, page.overlay_rect
-                        )
-                        self.assertTrue(result.write_success and result.reload_success)
+                    self._save_local_placement_setting(page, setting_kind)
                 self.viewer.update_plan_view(page.uid)
                 self.coordinator._update_page_settings_bar(page.uid)
                 if not remote and setting_kind in {"invert", "bitonal"}:
                     self.manager.refresh_active_view()
                 after_planes = planes()
-                self._wait_for_scene_colors([center(after_planes[0])] * 2)
+                self._wait_for_scene_colors([_plane_center(after_planes[0])] * 2)
                 self.assertNotEqual(
                     before_planes[0].pixels_rgba, after_planes[0].pixels_rgba
                 )
@@ -3961,6 +4004,120 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 self.assertEqual(
                     [cache.file_signature(path) for path in paths], source_signatures
                 )
+
+    def _write_placement_sources(self, directory, raster_overlay):
+        paths = []
+        for color in ("red", "blue"):
+            if raster_overlay and color == "blue":
+                path = str(Path(directory) / "blue.tif")
+                image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
+                image.fill(QtGui.QColor(color))
+                image.setDotsPerMeterX(2835)
+                image.setDotsPerMeterY(2835)
+                self.assertTrue(image.save(path))
+                paths.append(path)
+                continue
+            path = str(Path(directory) / f"{color}.pdf")
+            _write_square_pdf(path, color)
+            paths.append(path)
+        return paths
+
+    def _configure_cached_plan_surfaces(self, cache, cleanup):
+        for surface in (self.main_plan, self.detached.plan_view):
+            surface._rendering_service = PDFRenderingService(cache, num_workers=1)
+            cleanup.callback(surface._rendering_service.shutdown)
+            surface._load_coordinator = PageLoadStrategyService(
+                SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
+            )
+            surface.set_disable_high_resolution_images(True)
+            surface.resize(300, 300)
+            surface.show()
+
+    def _apply_remote_placement_setting(self, page, setting_kind):
+        self.bus.subscribe(
+            AppEvents.REMOTE_BID_CONTENT_CHANGED,
+            self.coordinator._invalidate_refreshed_image_sources,
+        )
+        BidLoadResult = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        ).BidLoadResult
+        ConflictResolutionService = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        ).ConflictResolutionService
+        HydratedDatabaseChangeBatch = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        ).HydratedDatabaseChangeBatch
+        RemoteChangeReconciliationService = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        ).RemoteChangeReconciliationService
+        ResourceRef = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        ).ResourceRef
+        _batch = importlib.import_module("tests.helpers.sql.collaboration")._batch
+        _change = importlib.import_module("tests.helpers.sql.collaboration")._change
+        _ProjectData = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        )._ProjectData
+        _token_service = importlib.import_module(
+            "tests.helpers.sql.collaboration"
+        )._token_service
+
+        projection_data = _ProjectData(self.bid_ref.file_path)
+        projection_data.bid_ref = self.bid_ref
+        tokens, drafts = _token_service()
+        reconciliation = RemoteChangeReconciliationService(
+            projection_data,
+            self.bus,
+            tokens,
+            drafts,
+            ConflictResolutionService(),
+        )
+        bid_uid = int(self.bid_ref.bid_uid)
+        change = _change(
+            self.bid_ref.file_path,
+            ResourceRef("page", page.uid, bid_uid),
+            changed_fields=(setting_kind,),
+        )
+        hydrated = HydratedDatabaseChangeBatch(
+            _batch(self.bid_ref.file_path, "epoch", 1, 2, (change,)),
+            bid_data_by_bid={bid_uid: BidLoadResult(pages={page.uid: page})},
+            cover_sheet_by_bid={bid_uid: object()},
+            page_delete_content_uids_by_bid={bid_uid: frozenset()},
+        )
+        self.assertTrue(reconciliation.apply(hydrated).applied)
+
+    def _local_page_write_service(self):
+        service = ProjectWriteService.__new__(ProjectWriteService)
+        BaseWriteService.__init__(service, lambda _path: True, self.bus)
+        service._bid_write_guard = SimpleNamespace(
+            blocks_active_locked_bid_write=lambda _path: False
+        )
+        service._active_bid_uid_for = lambda _path: int(self.bid_ref.bid_uid)
+        return service
+
+    def _save_local_placement_setting(self, page, setting_kind):
+        service = self._local_page_write_service()
+        service._execute_boolean_resource_mutation = (
+            lambda _path, _resources, _operation, save, _fields: save()
+        )
+        if setting_kind == "invert":
+            service._save_page_invert = SimpleNamespace(execute=lambda *_args: True)
+            self.assertTrue(
+                service.save_page_invert(self.bid_ref.file_path, page.uid, True)
+            )
+        elif setting_kind == "bitonal":
+            service._save_page_bitonal = SimpleNamespace(execute=lambda *_args: True)
+            self.assertTrue(
+                service.save_page_bitonal(self.bid_ref.file_path, page.uid, True)
+            )
+        else:
+            service._save_page_overlay_rect = SimpleNamespace(
+                execute=lambda *_args: True
+            )
+            result = service.save_page_overlay_rect_result(
+                self.bid_ref.file_path, page.uid, page.overlay_rect
+            )
+            self.assertTrue(result.write_success and result.reload_success)
 
     def test_ordinary_layer_rename_reuses_pdf_rasters_on_main_and_detached(self):
         self._assert_pdf_scale_projection(
@@ -3997,19 +4154,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:
             path = str(Path(directory) / "scale.pdf")
-
-            def write_pdf(destination, color):
-                writer = QtGui.QPdfWriter(destination)
-                writer.setResolution(72)
-                writer.setPageSize(
-                    QtGui.QPageSize(QtCore.QSizeF(64, 64), QtGui.QPageSize.Unit.Point)
-                )
-                writer.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0))
-                painter = QtGui.QPainter(writer)
-                painter.fillRect(QtCore.QRectF(0, 0, 64, 64), QtGui.QColor(color))
-                painter.end()
-
-            write_pdf(path, "red")
+            _write_square_pdf(path, "red")
             page = self.data.page
             page.image_path = path
             page.width_pts = page.height_pts = 64.0
@@ -4023,15 +4168,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 cache,
                 PageVisualizationMetadataService(plane_data),
             )
-            for surface in (self.main_plan, self.detached.plan_view):
-                surface._rendering_service = PDFRenderingService(cache, num_workers=1)
-                cleanup.callback(surface._rendering_service.shutdown)
-                surface._load_coordinator = PageLoadStrategyService(
-                    SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
-                )
-                surface.set_disable_high_resolution_images(True)
-                surface.resize(300, 300)
-                surface.show()
+            self._configure_cached_plan_surfaces(cache, cleanup)
             original_render = PageRenderer.render
             with patch.object(
                 PageRenderer, "render", autospec=True, side_effect=original_render
@@ -4049,19 +4186,8 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     surface._scene.sceneRect()
                     for surface in (self.main_plan, self.detached.plan_view)
                 ]
-
-                def pixels(surface):
-                    image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_ARGB32)
-                    image.fill(QtCore.Qt.GlobalColor.transparent)
-                    painter = QtGui.QPainter(image)
-                    surface._scene.render(
-                        painter, QtCore.QRectF(0, 0, 64, 64), surface._scene.sceneRect()
-                    )
-                    painter.end()
-                    return image
-
                 before_pixels = [
-                    pixels(surface)
+                    _render_scene_pixels(surface)
                     for surface in (self.main_plan, self.detached.plan_view)
                 ]
                 if setting_kind == "name":
@@ -4069,120 +4195,16 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 elif setting_kind != "layer_name":
                     page.scale_factor2 = 24.0
                 if database_refresh:
-                    self.bus.subscribe(
-                        AppEvents.DATABASE_REFRESHED,
-                        self.coordinator._invalidate_refreshed_image_sources,
+                    self._publish_pdf_scale_refresh(
+                        page,
+                        setting_kind,
+                        remote=remote,
+                        local_completion=local_completion,
                     )
-                    if remote:
-                        self.bus.subscribe(
-                            AppEvents.REMOTE_BID_CONTENT_CHANGED,
-                            self.coordinator._invalidate_refreshed_image_sources,
-                        )
-                        self.bus.publish(
-                            AppEvents.REMOTE_BID_CONTENT_CHANGED,
-                            database_id=self.bid_ref.file_path,
-                            bid_uid=self.bid_ref.bid_uid,
-                            families=["pages"],
-                            resource_uids_by_family={"pages": [page.uid]},
-                            image_sources_unchanged=True,
-                            local_completion=local_completion,
-                        )
-                    else:
-                        service = ProjectWriteService.__new__(ProjectWriteService)
-                        BaseWriteService.__init__(service, lambda _path: True, self.bus)
-                        service._bid_write_guard = SimpleNamespace(
-                            blocks_active_locked_bid_write=lambda _path: False
-                        )
-                        service._active_bid_uid_for = lambda _path: int(
-                            self.bid_ref.bid_uid
-                        )
-                        service._project_data = SimpleNamespace(
-                            get_page=lambda _uid: page,
-                            apply_page_name=lambda _ref, _page, _name: True,
-                            apply_page_scales=lambda _bid_ref, page_uids, _sf1, _sf2: (
-                                tuple(page_uids)
-                            ),
-                        )
-                        service._execute_boolean_resource_mutation = (
-                            lambda _path, _resources, _operation, save, _fields: save()
-                        )
-                        if setting_kind == "layer_name":
-                            BidLayer = importlib.import_module(
-                                "ost_visualizer.domain.entities.layer"
-                            ).BidLayer
-
-                            layers = [
-                                BidLayer(
-                                    "layer-1", self.bid_ref.bid_uid, "Walls", True, 1
-                                )
-                            ]
-                            service._project_data = SimpleNamespace(
-                                get_bid_layer_snapshot=lambda: list(layers)
-                            )
-                            service._update_layer_name = SimpleNamespace(
-                                execute=lambda *_args: True
-                            )
-
-                            def reload_layers(_path):
-                                layers[0] = BidLayer(
-                                    "layer-1",
-                                    self.bid_ref.bid_uid,
-                                    "Partitions",
-                                    True,
-                                    1,
-                                )
-                                return True
-
-                            service._reload_database = reload_layers
-                            self.assertTrue(
-                                service.update_layer_name(
-                                    self.bid_ref.file_path, "layer-1", "Partitions"
-                                )
-                            )
-                        elif setting_kind == "name":
-                            service._save_page_name = SimpleNamespace(
-                                execute=lambda *_args: True
-                            )
-                            self.assertTrue(
-                                service.save_page_name(
-                                    self.bid_ref.file_path, page.uid, page.name
-                                )
-                            )
-                        else:
-                            service._save_page_scale = SimpleNamespace(
-                                execute=lambda *_args: True
-                            )
-                            self.assertTrue(
-                                service.save_page_scale(
-                                    self.bid_ref.file_path, page.uid, 1.0, 24.0
-                                )
-                            )
                 self.refresh()
                 self._wait_for_scene_colors([QtGui.QColor("red")] * 2)
-                self.assertEqual(
-                    self.bar.scale_combo.currentText(),
-                    self.detached._scale_combo.currentText(),
-                )
-                self.assertEqual(
-                    self.detached._scale_combo.currentData(), (1.0, page.scale_factor2)
-                )
-                if setting_kind == "name":
-                    self.assertIn(
-                        "Renamed sheet", self.detached._page_combo.currentText()
-                    )
-                self.assertEqual(
-                    before_rects,
-                    [
-                        surface._scene.sceneRect()
-                        for surface in (self.main_plan, self.detached.plan_view)
-                    ],
-                )
-                self.assertEqual(
-                    before_pixels,
-                    [
-                        pixels(surface)
-                        for surface in (self.main_plan, self.detached.plan_view)
-                    ],
+                self._assert_pdf_scale_surfaces_unchanged(
+                    page, setting_kind, before_rects, before_pixels
                 )
                 after_plane = plane_provider.build_for_scene(
                     [page.uid], {page.uid: 0.0}
@@ -4199,66 +4221,186 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 self.assertEqual(set(cache._cache), set(before_cache))
                 for key, image in before_cache.items():
                     self.assertIs(cache._cache[key], image)
-                # Calibrated OverlayRect is rescaled by normal scale persistence.
-                # Its physical placement and composed pixels therefore survive.
-                CompositeRenderer = importlib.import_module(
-                    "ost_visualizer.presentation.visualization.pdf.services.composite_renderer"
-                ).CompositeRenderer
+                calls = self._assert_overlay_rect_rescale_keeps_composition(
+                    page, directory, cache, render
+                )
+                self._assert_source_replacement_rerasterizes(
+                    SimpleNamespace(
+                        page=page,
+                        directory=directory,
+                        path=path,
+                        plane_provider=plane_provider,
+                        render=render,
+                        before_plane=before_plane,
+                    ),
+                    calls,
+                )
 
-                overlay = QtGui.QImage(16, 16, QtGui.QImage.Format.Format_RGB32)
-                overlay.fill(QtGui.QColor("blue"))
-                page.overlay_image_path = str(Path(directory) / "overlay.tif")
-                self.assertTrue(overlay.save(page.overlay_image_path))
-                page.image_show_mode = 1
-                page.overlay_rect = (2.0, 2.0, 12.0, 12.0)
-                compositor = CompositeRenderer(cache)
-                composition = compositor.render_composite(page, self.bid_ref, 1.0, 0)
-                self.assertIsNotNone(composition)
-                calls = render.call_count
-                page.scale_factor2 *= 2
-                page.overlay_rect = tuple(value * 2 for value in page.overlay_rect)
-                self.assertEqual(
-                    compositor.render_composite(page, self.bid_ref, 1.0, 0), composition
+    def _publish_pdf_scale_refresh(
+        self, page, setting_kind, *, remote, local_completion
+    ):
+        self.bus.subscribe(
+            AppEvents.DATABASE_REFRESHED,
+            self.coordinator._invalidate_refreshed_image_sources,
+        )
+        if remote:
+            self.bus.subscribe(
+                AppEvents.REMOTE_BID_CONTENT_CHANGED,
+                self.coordinator._invalidate_refreshed_image_sources,
+            )
+            self.bus.publish(
+                AppEvents.REMOTE_BID_CONTENT_CHANGED,
+                database_id=self.bid_ref.file_path,
+                bid_uid=self.bid_ref.bid_uid,
+                families=["pages"],
+                resource_uids_by_family={"pages": [page.uid]},
+                image_sources_unchanged=True,
+                local_completion=local_completion,
+            )
+        else:
+            self._save_local_pdf_scale_setting(page, setting_kind)
+
+    def _save_local_pdf_scale_setting(self, page, setting_kind):
+        service = self._local_page_write_service()
+        service._project_data = SimpleNamespace(
+            get_page=lambda _uid: page,
+            apply_page_name=lambda _ref, _page, _name: True,
+            apply_page_scales=lambda _bid_ref, page_uids, _sf1, _sf2: tuple(page_uids),
+        )
+        service._execute_boolean_resource_mutation = (
+            lambda _path, _resources, _operation, save, _fields: save()
+        )
+        if setting_kind == "layer_name":
+            BidLayer = importlib.import_module(
+                "ost_visualizer.domain.entities.layer"
+            ).BidLayer
+
+            layers = [BidLayer("layer-1", self.bid_ref.bid_uid, "Walls", True, 1)]
+            service._project_data = SimpleNamespace(
+                get_bid_layer_snapshot=lambda: list(layers)
+            )
+            service._update_layer_name = SimpleNamespace(execute=lambda *_args: True)
+
+            def reload_layers(_path):
+                layers[0] = BidLayer(
+                    "layer-1",
+                    self.bid_ref.bid_uid,
+                    "Partitions",
+                    True,
+                    1,
                 )
-                self.assertEqual(render.call_count, calls)
-                # Changing calibration alone with an unchanged stored rectangle
-                # really does change composition, but still not PDF rasterization.
-                page.scale_factor2 *= 2
-                self.assertNotEqual(
-                    compositor.render_composite(page, self.bid_ref, 1.0, 0), composition
+                return True
+
+            service._reload_database = reload_layers
+            self.assertTrue(
+                service.update_layer_name(
+                    self.bid_ref.file_path, "layer-1", "Partitions"
                 )
-                self.assertEqual(render.call_count, calls)
-                # A genuine source replacement must still miss the raster cache.
-                replacement_path = str(Path(directory) / "replacement.pdf")
-                write_pdf(replacement_path, "blue")
-                page.image_path = replacement_path
-                page.image_show_mode = 0
-                refresh_service = BaseWriteService(lambda _path: True, self.bus)
-                refresh_service.reload_and_notify(self.bid_ref.file_path)
-                self.refresh()
-                self._wait_for_scene_colors([QtGui.QColor("blue")] * 2)
-                blue_plane = plane_provider.build_for_scene([page.uid], {page.uid: 0.0})
-                self.assertGreater(render.call_count, calls)
-                self.assertNotEqual(blue_plane.pixels_rgba, before_plane.pixels_rgba)
-                # Replace content in place, preserving both size and timestamp.
-                # The explicit refresh must advance the source incarnation.
-                calls = render.call_count
-                old_stat = os.stat(replacement_path)
-                replacement_bytes = Path(path).read_bytes()
-                self.assertLessEqual(len(replacement_bytes), old_stat.st_size)
-                replacement_bytes = replacement_bytes.ljust(old_stat.st_size, b" ")
-                self.assertEqual(len(replacement_bytes), old_stat.st_size)
-                with open(replacement_path, "r+b") as destination:
-                    destination.write(replacement_bytes)
-                os.utime(
-                    replacement_path, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns)
-                )
-                refresh_service.reload_and_notify(self.bid_ref.file_path)
-                self.refresh()
-                self._wait_for_scene_colors([QtGui.QColor("red")] * 2)
-                red_plane = plane_provider.build_for_scene([page.uid], {page.uid: 0.0})
-                self.assertEqual(red_plane.pixels_rgba, before_plane.pixels_rgba)
-                self.assertGreater(render.call_count, calls)
+            )
+        elif setting_kind == "name":
+            service._save_page_name = SimpleNamespace(execute=lambda *_args: True)
+            self.assertTrue(
+                service.save_page_name(self.bid_ref.file_path, page.uid, page.name)
+            )
+        else:
+            service._save_page_scale = SimpleNamespace(execute=lambda *_args: True)
+            self.assertTrue(
+                service.save_page_scale(self.bid_ref.file_path, page.uid, 1.0, 24.0)
+            )
+
+    def _assert_pdf_scale_surfaces_unchanged(
+        self, page, setting_kind, before_rects, before_pixels
+    ):
+        self.assertEqual(
+            self.bar.scale_combo.currentText(),
+            self.detached._scale_combo.currentText(),
+        )
+        self.assertEqual(
+            self.detached._scale_combo.currentData(), (1.0, page.scale_factor2)
+        )
+        if setting_kind == "name":
+            self.assertIn("Renamed sheet", self.detached._page_combo.currentText())
+        self.assertEqual(
+            before_rects,
+            [
+                surface._scene.sceneRect()
+                for surface in (self.main_plan, self.detached.plan_view)
+            ],
+        )
+        self.assertEqual(
+            before_pixels,
+            [
+                _render_scene_pixels(surface)
+                for surface in (self.main_plan, self.detached.plan_view)
+            ],
+        )
+
+    def _assert_overlay_rect_rescale_keeps_composition(
+        self, page, directory, cache, render
+    ):
+        # Calibrated OverlayRect is rescaled by normal scale persistence.
+        # Its physical placement and composed pixels therefore survive.
+        CompositeRenderer = importlib.import_module(
+            "ost_visualizer.presentation.visualization.pdf.services.composite_renderer"
+        ).CompositeRenderer
+
+        overlay = QtGui.QImage(16, 16, QtGui.QImage.Format.Format_RGB32)
+        overlay.fill(QtGui.QColor("blue"))
+        page.overlay_image_path = str(Path(directory) / "overlay.tif")
+        self.assertTrue(overlay.save(page.overlay_image_path))
+        page.image_show_mode = 1
+        page.overlay_rect = (2.0, 2.0, 12.0, 12.0)
+        compositor = CompositeRenderer(cache)
+        composition = compositor.render_composite(page, self.bid_ref, 1.0, 0)
+        self.assertIsNotNone(composition)
+        calls = render.call_count
+        page.scale_factor2 *= 2
+        page.overlay_rect = tuple(value * 2 for value in page.overlay_rect)
+        self.assertEqual(
+            compositor.render_composite(page, self.bid_ref, 1.0, 0), composition
+        )
+        self.assertEqual(render.call_count, calls)
+        # Changing calibration alone with an unchanged stored rectangle
+        # really does change composition, but still not PDF rasterization.
+        page.scale_factor2 *= 2
+        self.assertNotEqual(
+            compositor.render_composite(page, self.bid_ref, 1.0, 0), composition
+        )
+        self.assertEqual(render.call_count, calls)
+        return calls
+
+    def _assert_source_replacement_rerasterizes(self, rig, calls):
+        page = rig.page
+        render = rig.render
+        # A genuine source replacement must still miss the raster cache.
+        replacement_path = str(Path(rig.directory) / "replacement.pdf")
+        _write_square_pdf(replacement_path, "blue")
+        page.image_path = replacement_path
+        page.image_show_mode = 0
+        refresh_service = BaseWriteService(lambda _path: True, self.bus)
+        refresh_service.reload_and_notify(self.bid_ref.file_path)
+        self.refresh()
+        self._wait_for_scene_colors([QtGui.QColor("blue")] * 2)
+        blue_plane = rig.plane_provider.build_for_scene([page.uid], {page.uid: 0.0})
+        self.assertGreater(render.call_count, calls)
+        self.assertNotEqual(blue_plane.pixels_rgba, rig.before_plane.pixels_rgba)
+        # Replace content in place, preserving both size and timestamp.
+        # The explicit refresh must advance the source incarnation.
+        calls = render.call_count
+        old_stat = os.stat(replacement_path)
+        replacement_bytes = Path(rig.path).read_bytes()
+        self.assertLessEqual(len(replacement_bytes), old_stat.st_size)
+        replacement_bytes = replacement_bytes.ljust(old_stat.st_size, b" ")
+        self.assertEqual(len(replacement_bytes), old_stat.st_size)
+        with open(replacement_path, "r+b") as destination:
+            destination.write(replacement_bytes)
+        os.utime(replacement_path, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns))
+        refresh_service.reload_and_notify(self.bid_ref.file_path)
+        self.refresh()
+        self._wait_for_scene_colors([QtGui.QColor("red")] * 2)
+        red_plane = rig.plane_provider.build_for_scene([page.uid], {page.uid: 0.0})
+        self.assertEqual(red_plane.pixels_rgba, rig.before_plane.pixels_rgba)
+        self.assertGreater(render.call_count, calls)
 
     def test_custom_scale_has_same_label_in_main_and_detached_after_refresh(self):
         original_count = self.detached._scale_combo.count()
@@ -4455,6 +4597,55 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self._assert_detached_3d_image_results(overlapping=False)
 
     def _assert_detached_3d_image_results(self, *, overlapping, reopen_pending=False):
+        rig = self._detached_3d_image_rig()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch(
+                "ost_visualizer.presentation.coordinators.ui_event_coordinator.MeshViewWindow",
+                side_effect=rig.create_window,
+            ),
+        ):
+            self._publish_detached_3d_image_scene(rig, directory)
+            coordinator = rig.coordinator
+            if overlapping:
+                coordinator.set_mesh_window_visible(True, initial_is_maximized=False)
+                rig.window = coordinator.get_mesh_window()
+                rig.generation = 1
+                for effect in (False, True):
+                    for image_first in (False, True):
+                        for scene_failed in (False, True):
+                            for outcome in (
+                                MutationOutcomeStatus.COMMITTED,
+                                MutationOutcomeStatus.REJECTED,
+                            ):
+                                with self.subTest(
+                                    effect=effect,
+                                    image_first=image_first,
+                                    scene_failed=scene_failed,
+                                    outcome=outcome,
+                                ):
+                                    self._assert_overlapping_3d_image_case(
+                                        rig,
+                                        SimpleNamespace(
+                                            effect=effect,
+                                            image_first=image_first,
+                                            scene_failed=scene_failed,
+                                            outcome=outcome,
+                                        ),
+                                        reopen_pending=reopen_pending,
+                                    )
+                coordinator.set_mesh_window_visible(False)
+                return
+            for before in (False, True):
+                for outcome in (
+                    MutationOutcomeStatus.COMMITTED,
+                    MutationOutcomeStatus.REJECTED,
+                ):
+                    with self.subTest(reopen_before_terminal=before, outcome=outcome):
+                        self._assert_reopened_3d_image_case(rig, before, outcome)
+            coordinator.set_mesh_window_visible(False)
+
+    def _detached_3d_image_rig(self):
         coordinator = self.coordinator
         coordinator._icon_provider = FakeWindowIconProvider()
         coordinator._color_service = SimpleNamespace(
@@ -4496,273 +4687,215 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             self.addCleanup(window.cleanup)
             return window
 
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            patch(
-                "ost_visualizer.presentation.coordinators.ui_event_coordinator.MeshViewWindow",
-                side_effect=create_window,
+        return SimpleNamespace(
+            coordinator=coordinator,
+            main_mesh=main_mesh,
+            service=service,
+            persistence=persistence,
+            destroyed=destroyed,
+            create_window=create_window,
+        )
+
+    def _publish_detached_3d_image_scene(self, rig, directory):
+        coordinator = rig.coordinator
+        page = self.data.page
+        for name, color in (("original", "red"), ("overlay", "blue")):
+            image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
+            image.fill(QtGui.QColor(color))
+            self.assertTrue(image.save(str(Path(directory) / f"{name}.tif")))
+        page.image_path = str(Path(directory) / "original.tif")
+        page.overlay_image_path = str(Path(directory) / "overlay.tif")
+        page.width_pts = page.height_pts = 64.0
+        page.overlay_rect = (0.0, 0.0, 64.0 / 72.0, 64.0 / 72.0)
+        cache = PageCache()
+        self.addCleanup(cache.clear)
+        provider = NativePageImagePlaneProvider(
+            self.data,
+            self.state,
+            cache,
+            SimpleNamespace(
+                build_pages=lambda _uids: [
+                    {
+                        "page_width": 64.0,
+                        "page_height": 64.0,
+                        "width": 64.0,
+                        "height": 64.0,
+                        "pdf_page_index": 0,
+                        "rotation": 0,
+                    }
+                ],
+                image_layer_visible=lambda _uids: True,
             ),
-        ):
-            page = self.data.page
-            for name, color in (("original", "red"), ("overlay", "blue")):
-                image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
-                image.fill(QtGui.QColor(color))
-                self.assertTrue(image.save(str(Path(directory) / f"{name}.tif")))
-            page.image_path = str(Path(directory) / "original.tif")
-            page.overlay_image_path = str(Path(directory) / "overlay.tif")
-            page.width_pts = page.height_pts = 64.0
-            page.overlay_rect = (0.0, 0.0, 64.0 / 72.0, 64.0 / 72.0)
-            cache = PageCache()
-            self.addCleanup(cache.clear)
-            provider = NativePageImagePlaneProvider(
-                self.data,
-                self.state,
-                cache,
-                SimpleNamespace(
-                    build_pages=lambda _uids: [
-                        {
-                            "page_width": 64.0,
-                            "page_height": 64.0,
-                            "width": 64.0,
-                            "height": 64.0,
-                            "pdf_page_index": 0,
-                            "rotation": 0,
-                        }
-                    ],
-                    image_layer_visible=lambda _uids: True,
-                ),
+        )
+        coordinator.set_plan_texture_provider(provider.build_for_scene)
+        rig.main_mesh.prepare_scene_refresh(self.bid_ref, [page.uid])
+        coordinator._on_native_scene_updated(
+            geometries=[mesh_geometry(page.uid, 0.0)],
+            scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), 1),
+            scene_failed=False,
+        )
+        rig.page = page
+
+    def _assert_current_3d_image_mode(self, rig, mode):
+        window = rig.coordinator.get_mesh_window()
+        self.assertTrue(window._zoom_combo.isEnabled())
+        for surface in (rig.main_mesh, window.viewer):
+            self.assertEqual(surface._image_show_mode, mode)
+            texture = surface._current_plan_texture
+            self.assertEqual(
+                texture.pixels_rgba[:4],
+                b"\x00\x00\xff\xff" if mode == 1 else b"\xff\x00\x00\xff",
             )
-            coordinator.set_plan_texture_provider(provider.build_for_scene)
-            main_mesh.prepare_scene_refresh(self.bid_ref, [page.uid])
+            self.assertEqual(
+                surface._renderer.plan_texture_calls[-1][0], texture.pixels_rgba
+            )
+        return window
+
+    def _assert_overlapping_3d_image_case(self, rig, case, *, reopen_pending):
+        coordinator = rig.coordinator
+        page = rig.page
+        page.invert = False
+        page.image_show_mode = 0
+        rig.generation += 1
+        for surface in (rig.main_mesh, rig.window.viewer):
+            surface.prepare_scene_refresh(self.bid_ref, [page.uid])
+        coordinator._on_native_scene_updated(
+            geometries=[mesh_geometry(page.uid, 0.0, takeoff_uid="accepted")],
+            scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), rig.generation),
+            scene_failed=False,
+        )
+        rig.generation += 1
+        identity = MeshSceneIdentity(self.bid_ref, (page.uid,), rig.generation)
+        for surface in (rig.main_mesh, rig.window.viewer):
+            surface.prepare_scene_refresh(self.bid_ref, [page.uid])
+        if case.effect:
+            coordinator.toggle_page_invert(True)
+        else:
+            coordinator._on_overlay_display_mode_requested(1)
+        self.assertTrue(rig.persistence.flush())
+        coordinator.visualization_service.pending_mesh_scene_identity = identity
+        if reopen_pending:
+            self._reopen_pending_3d_window(rig)
+
+        def image_complete(*, outcome=case.outcome):
+            rig.service.queued_setting_callbacks[-1](
+                QueuedMutationResult(
+                    database_id=self.bid_ref.file_path,
+                    runtime_generation=1,
+                    operation_id=str(uuid.uuid4()),
+                    outcome_status=outcome,
+                )
+            )
+
+        def scene_complete(*, identity=identity, scene_failed=case.scene_failed):
+            coordinator.visualization_service.pending_mesh_scene_identity = None
             coordinator._on_native_scene_updated(
-                geometries=[mesh_geometry(page.uid, 0.0)],
-                scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), 1),
-                scene_failed=False,
+                geometries=(
+                    []
+                    if scene_failed
+                    else [
+                        mesh_geometry(
+                            page.uid,
+                            0.0,
+                            takeoff_uid="replacement",
+                        )
+                    ]
+                ),
+                scene_identity=identity,
+                scene_failed=scene_failed,
             )
 
-            def assert_current(mode):
-                window = coordinator.get_mesh_window()
-                self.assertTrue(window._zoom_combo.isEnabled())
-                for surface in (main_mesh, window.viewer):
-                    self.assertEqual(surface._image_show_mode, mode)
-                    texture = surface._current_plan_texture
-                    self.assertEqual(
-                        texture.pixels_rgba[:4],
-                        b"\x00\x00\xff\xff" if mode == 1 else b"\xff\x00\x00\xff",
-                    )
-                    self.assertEqual(
-                        surface._renderer.plan_texture_calls[-1][0], texture.pixels_rgba
-                    )
-                return window
+        for complete in (
+            (image_complete, scene_complete)
+            if case.image_first
+            else (scene_complete, image_complete)
+        ):
+            complete()
+        self._assert_overlapping_3d_image_outcome(rig, case)
 
-            if overlapping:
-                coordinator.set_mesh_window_visible(True, initial_is_maximized=False)
-                window = coordinator.get_mesh_window()
-                generation = 1
-                for effect in (False, True):
-                    for image_first in (False, True):
-                        for scene_failed in (False, True):
-                            for outcome in (
-                                MutationOutcomeStatus.COMMITTED,
-                                MutationOutcomeStatus.REJECTED,
-                            ):
-                                with self.subTest(
-                                    effect=effect,
-                                    image_first=image_first,
-                                    scene_failed=scene_failed,
-                                    outcome=outcome,
-                                ):
-                                    page.invert = False
-                                    page.image_show_mode = 0
-                                    generation += 1
-                                    for surface in (main_mesh, window.viewer):
-                                        surface.prepare_scene_refresh(
-                                            self.bid_ref, [page.uid]
-                                        )
-                                    coordinator._on_native_scene_updated(
-                                        geometries=[
-                                            mesh_geometry(
-                                                page.uid, 0.0, takeoff_uid="accepted"
-                                            )
-                                        ],
-                                        scene_identity=MeshSceneIdentity(
-                                            self.bid_ref, (page.uid,), generation
-                                        ),
-                                        scene_failed=False,
-                                    )
-                                    generation += 1
-                                    identity = MeshSceneIdentity(
-                                        self.bid_ref, (page.uid,), generation
-                                    )
-                                    for surface in (main_mesh, window.viewer):
-                                        surface.prepare_scene_refresh(
-                                            self.bid_ref, [page.uid]
-                                        )
-                                    if effect:
-                                        coordinator.toggle_page_invert(True)
-                                    else:
-                                        coordinator._on_overlay_display_mode_requested(
-                                            1
-                                        )
-                                    self.assertTrue(persistence.flush())
-                                    coordinator.visualization_service.pending_mesh_scene_identity = identity
-                                    if reopen_pending:
-                                        previous_window = window
-                                        coordinator.set_mesh_window_visible(False)
-                                        QtCore.QCoreApplication.sendPostedEvents(
-                                            None, QtCore.QEvent.Type.DeferredDelete
-                                        )
-                                        self.assertIn(id(previous_window), destroyed)
-                                        coordinator.set_mesh_window_visible(
-                                            True, initial_is_maximized=False
-                                        )
-                                        window = coordinator.get_mesh_window()
-                                        self.assertIsNot(window, previous_window)
+    def _reopen_pending_3d_window(self, rig):
+        coordinator = rig.coordinator
+        previous_window = rig.window
+        coordinator.set_mesh_window_visible(False)
+        QtCore.QCoreApplication.sendPostedEvents(
+            None, QtCore.QEvent.Type.DeferredDelete
+        )
+        self.assertIn(id(previous_window), rig.destroyed)
+        coordinator.set_mesh_window_visible(True, initial_is_maximized=False)
+        rig.window = coordinator.get_mesh_window()
+        self.assertIsNot(rig.window, previous_window)
 
-                                    def image_complete(*, outcome=outcome):
-                                        service.queued_setting_callbacks[-1](
-                                            QueuedMutationResult(
-                                                database_id=self.bid_ref.file_path,
-                                                runtime_generation=1,
-                                                operation_id=str(uuid.uuid4()),
-                                                outcome_status=outcome,
-                                            )
-                                        )
+    def _assert_overlapping_3d_image_outcome(self, rig, case):
+        effect = case.effect
+        scene_failed = case.scene_failed
+        committed = case.outcome == MutationOutcomeStatus.COMMITTED
+        expected = (
+            b"\x00\xff\xff\xff"
+            if committed and effect
+            else (b"\x00\x00\xff\xff" if committed else b"\xff\x00\x00\xff")
+        )
+        for surface in (rig.main_mesh, rig.window.viewer):
+            self.assertEqual(
+                surface._renderer.scene.takeoff_uids,
+                [("accepted" if scene_failed else "replacement")],
+            )
+            self.assertEqual(
+                surface._current_plan_texture.pixels_rgba[:4],
+                expected,
+            )
+            self.assertEqual(
+                surface._renderer.plan_texture_calls[-1][0][:4],
+                expected,
+            )
+            self.assertEqual(
+                surface._image_show_mode,
+                1 if committed and not effect else 0,
+            )
+            self.assertEqual(surface._renderer.resume_calls, 0)
+        self.assertTrue(rig.window._zoom_combo.isEnabled())
 
-                                    def scene_complete(
-                                        *, identity=identity, scene_failed=scene_failed
-                                    ):
-                                        coordinator.visualization_service.pending_mesh_scene_identity = None
-                                        coordinator._on_native_scene_updated(
-                                            geometries=(
-                                                []
-                                                if scene_failed
-                                                else [
-                                                    mesh_geometry(
-                                                        page.uid,
-                                                        0.0,
-                                                        takeoff_uid="replacement",
-                                                    )
-                                                ]
-                                            ),
-                                            scene_identity=identity,
-                                            scene_failed=scene_failed,
-                                        )
-
-                                    for complete in (
-                                        (image_complete, scene_complete)
-                                        if image_first
-                                        else (scene_complete, image_complete)
-                                    ):
-                                        complete()
-                                    committed = (
-                                        outcome == MutationOutcomeStatus.COMMITTED
-                                    )
-                                    expected = (
-                                        b"\x00\xff\xff\xff"
-                                        if committed and effect
-                                        else (
-                                            b"\x00\x00\xff\xff"
-                                            if committed
-                                            else b"\xff\x00\x00\xff"
-                                        )
-                                    )
-                                    for surface in (main_mesh, window.viewer):
-                                        self.assertEqual(
-                                            surface._renderer.scene.takeoff_uids,
-                                            [
-                                                (
-                                                    "accepted"
-                                                    if scene_failed
-                                                    else "replacement"
-                                                )
-                                            ],
-                                        )
-                                        self.assertEqual(
-                                            surface._current_plan_texture.pixels_rgba[
-                                                :4
-                                            ],
-                                            expected,
-                                        )
-                                        self.assertEqual(
-                                            surface._renderer.plan_texture_calls[-1][0][
-                                                :4
-                                            ],
-                                            expected,
-                                        )
-                                        self.assertEqual(
-                                            surface._image_show_mode,
-                                            1 if committed and not effect else 0,
-                                        )
-                                        self.assertEqual(
-                                            surface._renderer.resume_calls, 0
-                                        )
-                                    self.assertTrue(window._zoom_combo.isEnabled())
-                coordinator.set_mesh_window_visible(False)
-                return
-            for before in (False, True):
-                for outcome in (
-                    MutationOutcomeStatus.COMMITTED,
-                    MutationOutcomeStatus.REJECTED,
-                ):
-                    with self.subTest(reopen_before_terminal=before, outcome=outcome):
-                        coordinator._project_page_show_mode_if_current(
-                            self.bid_ref, page.uid, 0
-                        )
-                        coordinator.set_mesh_window_visible(
-                            True, initial_is_maximized=False
-                        )
-                        old = assert_current(0)
-                        old.viewer.set_zoom_percent(175.0)
-                        coordinator._on_overlay_display_mode_requested(1)
-                        self.assertTrue(persistence.flush())
-                        assert_current(1)
-                        coordinator.set_mesh_window_visible(False)
-                        QtCore.QCoreApplication.sendPostedEvents(
-                            None, QtCore.QEvent.Type.DeferredDelete
-                        )
-                        self.assertIn(id(old), destroyed)
-                        if before:
-                            coordinator.set_mesh_window_visible(
-                                True, initial_is_maximized=False
-                            )
-                            new = assert_current(1)
-                            self.assertIsNot(new, old)
-                            new.viewer.set_zoom_percent(225.0)
-                        service.queued_setting_callbacks[-1](
-                            QueuedMutationResult(
-                                database_id=self.bid_ref.file_path,
-                                runtime_generation=1,
-                                operation_id=str(uuid.uuid4()),
-                                outcome_status=outcome,
-                            )
-                        )
-                        expected = (
-                            1 if outcome == MutationOutcomeStatus.COMMITTED else 0
-                        )
-                        if not before:
-                            coordinator.set_mesh_window_visible(
-                                True, initial_is_maximized=False
-                            )
-                        current = assert_current(expected)
-                        self.assertIsNot(current, old)
-                        if before:
-                            self.assertAlmostEqual(
-                                current.viewer.get_zoom_percent(), 225.0, places=4
-                            )
-                        else:
-                            self.assertAlmostEqual(
-                                current.viewer.get_zoom_percent(), 100.0, places=5
-                            )
-                        coordinator.set_mesh_window_visible(False)
-                        QtCore.QCoreApplication.sendPostedEvents(
-                            None, QtCore.QEvent.Type.DeferredDelete
-                        )
-                        coordinator.set_mesh_window_visible(
-                            True, initial_is_maximized=False
-                        )
-                        self.assertIsNot(assert_current(expected), current)
-            coordinator.set_mesh_window_visible(False)
+    def _assert_reopened_3d_image_case(self, rig, before, outcome):
+        coordinator = rig.coordinator
+        coordinator._project_page_show_mode_if_current(self.bid_ref, rig.page.uid, 0)
+        coordinator.set_mesh_window_visible(True, initial_is_maximized=False)
+        old = self._assert_current_3d_image_mode(rig, 0)
+        old.viewer.set_zoom_percent(175.0)
+        coordinator._on_overlay_display_mode_requested(1)
+        self.assertTrue(rig.persistence.flush())
+        self._assert_current_3d_image_mode(rig, 1)
+        coordinator.set_mesh_window_visible(False)
+        QtCore.QCoreApplication.sendPostedEvents(
+            None, QtCore.QEvent.Type.DeferredDelete
+        )
+        self.assertIn(id(old), rig.destroyed)
+        if before:
+            coordinator.set_mesh_window_visible(True, initial_is_maximized=False)
+            new = self._assert_current_3d_image_mode(rig, 1)
+            self.assertIsNot(new, old)
+            new.viewer.set_zoom_percent(225.0)
+        rig.service.queued_setting_callbacks[-1](
+            QueuedMutationResult(
+                database_id=self.bid_ref.file_path,
+                runtime_generation=1,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=outcome,
+            )
+        )
+        expected = 1 if outcome == MutationOutcomeStatus.COMMITTED else 0
+        if not before:
+            coordinator.set_mesh_window_visible(True, initial_is_maximized=False)
+        current = self._assert_current_3d_image_mode(rig, expected)
+        self.assertIsNot(current, old)
+        if before:
+            self.assertAlmostEqual(current.viewer.get_zoom_percent(), 225.0, places=4)
+        else:
+            self.assertAlmostEqual(current.viewer.get_zoom_percent(), 100.0, places=5)
+        coordinator.set_mesh_window_visible(False)
+        QtCore.QCoreApplication.sendPostedEvents(
+            None, QtCore.QEvent.Type.DeferredDelete
+        )
+        coordinator.set_mesh_window_visible(True, initial_is_maximized=False)
+        self.assertIsNot(self._assert_current_3d_image_mode(rig, expected), current)
 
     def test_manager_reopen_before_and_after_terminal_display_mode_result(self):
         service = FakeProjectWriteService()
@@ -4887,6 +5020,42 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self._assert_sql_image_rejection(source_save=True)
 
     def _assert_sql_image_rejection(self, *, source_save):
+        rig = self._sql_image_rejection_rig(source_save)
+        with tempfile.TemporaryDirectory() as directory:
+            page = self._prepare_sql_image_page(rig, directory)
+            for surface in (self.main_plan, self.detached.plan_view):
+                surface._rendering_service = PDFRenderingService(
+                    PageCache(), num_workers=1
+                )
+                surface._load_coordinator = PageLoadStrategyService(
+                    SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
+                )
+                surface.resize(300, 300)
+            self.main_plan.show()
+            self.detached.show()
+            self.refresh()
+            self._wait_for_scene_colors([QtGui.QColor("red")] * 2)
+            if source_save:
+                self._assert_sql_overlay_source_rejections(rig, page, directory)
+                return
+            self.coordinator._on_overlay_display_mode_requested(1)
+            self._wait_for_scene_colors([QtGui.QColor("blue")] * 2)
+            self._assert_sql_image_mode(rig, 1)
+            self.assertTrue(rig.persistence.flush())
+            self.assertEqual(page.image_show_mode, 1)
+            rig.service.queued_setting_callbacks[-1](
+                QueuedMutationResult(
+                    database_id=self.bid_ref.file_path,
+                    runtime_generation=1,
+                    operation_id=str(uuid.uuid4()),
+                    outcome_status=MutationOutcomeStatus.REJECTED,
+                )
+            )
+            self.assertEqual(page.image_show_mode, 0)
+            self._wait_for_scene_colors([QtGui.QColor("red")] * 2)
+            self._assert_sql_image_mode(rig, 0)
+
+    def _sql_image_rejection_rig(self, source_save):
         service = FakeProjectWriteService()
         service.queue_sql_settings = True
         persistence = DeferredPersistenceManager(
@@ -4924,185 +5093,168 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     )
                 },
             )
+        return SimpleNamespace(
+            source_save=source_save,
+            service=service,
+            persistence=persistence,
+            mesh=mesh,
+            detached_mesh=detached_mesh,
+        )
 
-        def assert_image_mode(mode):
-            for surface in (
-                self.main_plan,
-                self.detached.plan_view,
-                mesh,
-                detached_mesh.viewer,
-            ):
-                menu = QtWidgets.QMenu()
-                self.addCleanup(menu.deleteLater)
-                overlay, original = surface._add_common_context_submenus(menu)[-2:]
+    def _assert_sql_image_mode(self, rig, mode):
+        mesh = rig.mesh
+        detached_mesh = rig.detached_mesh
+        for surface in (
+            self.main_plan,
+            self.detached.plan_view,
+            mesh,
+            detached_mesh.viewer,
+        ):
+            menu = QtWidgets.QMenu()
+            self.addCleanup(menu.deleteLater)
+            overlay, original = surface._add_common_context_submenus(menu)[-2:]
+            self.assertEqual(
+                overlay.isChecked(), mode in (1, 2), type(surface).__name__
+            )
+            self.assertEqual(original.isChecked(), mode in (0, 2))
+        if not rig.source_save:
+            expected_pixel = b"\xff\x00\x00\xff" if mode == 0 else b"\x00\x00\xff\xff"
+            for surface in (mesh, detached_mesh.viewer):
                 self.assertEqual(
-                    overlay.isChecked(), mode in (1, 2), type(surface).__name__
+                    surface._current_plan_texture.pixels_rgba[:4], expected_pixel
                 )
-                self.assertEqual(original.isChecked(), mode in (0, 2))
-            if not source_save:
-                expected_pixel = (
-                    b"\xff\x00\x00\xff" if mode == 0 else b"\x00\x00\xff\xff"
+                self.assertEqual(
+                    surface._renderer.plan_texture_calls[-1][0][:4], expected_pixel
                 )
-                for surface in (mesh, detached_mesh.viewer):
-                    self.assertEqual(
-                        surface._current_plan_texture.pixels_rgba[:4], expected_pixel
-                    )
-                    self.assertEqual(
-                        surface._renderer.plan_texture_calls[-1][0][:4], expected_pixel
-                    )
 
-        with tempfile.TemporaryDirectory() as directory:
-            image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
-            for name, color in (("original", "red"), ("overlay", "blue")):
-                image.fill(QtGui.QColor(color))
-                self.assertTrue(image.save(str(Path(directory) / f"{name}.tif")))
-            page = self.data.page
-            page.image_path = str(Path(directory) / "original.tif")
-            page.overlay_image_path = str(Path(directory) / "overlay.tif")
-            page.width_pts = page.height_pts = 64.0
-            page.overlay_rect = (0.0, 0.0, 64.0 / 72.0, 64.0 / 72.0)
-            if not source_save:
-                texture_cache = PageCache()
-                self.addCleanup(texture_cache.clear)
-                texture_provider = NativePageImagePlaneProvider(
-                    self.data,
-                    self.state,
-                    texture_cache,
-                    SimpleNamespace(
-                        build_pages=lambda _uids: [
-                            {
-                                "page_width": 64.0,
-                                "page_height": 64.0,
-                                "width": 64.0,
-                                "height": 64.0,
-                                "pdf_page_index": 0,
-                                "rotation": 0,
-                            }
-                        ],
-                        image_layer_visible=lambda _uids: True,
-                    ),
+    def _prepare_sql_image_page(self, rig, directory):
+        image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGB32)
+        for name, color in (("original", "red"), ("overlay", "blue")):
+            image.fill(QtGui.QColor(color))
+            self.assertTrue(image.save(str(Path(directory) / f"{name}.tif")))
+        page = self.data.page
+        page.image_path = str(Path(directory) / "original.tif")
+        page.overlay_image_path = str(Path(directory) / "overlay.tif")
+        page.width_pts = page.height_pts = 64.0
+        page.overlay_rect = (0.0, 0.0, 64.0 / 72.0, 64.0 / 72.0)
+        if not rig.source_save:
+            texture_cache = PageCache()
+            self.addCleanup(texture_cache.clear)
+            texture_provider = NativePageImagePlaneProvider(
+                self.data,
+                self.state,
+                texture_cache,
+                SimpleNamespace(
+                    build_pages=lambda _uids: [
+                        {
+                            "page_width": 64.0,
+                            "page_height": 64.0,
+                            "width": 64.0,
+                            "height": 64.0,
+                            "pdf_page_index": 0,
+                            "rotation": 0,
+                        }
+                    ],
+                    image_layer_visible=lambda _uids: True,
+                ),
+            )
+            for surface in (rig.mesh, rig.detached_mesh.viewer):
+                surface._renderer = MeshRendererBoundary(FakeMeshScene([]))
+                surface.set_plan_texture_provider(texture_provider.build_for_scene)
+                surface.prepare_scene_refresh(self.bid_ref, [page.uid])
+                surface.apply_mesh_data(
+                    [],
+                    [],
+                    [],
+                    [],
+                    scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), 1),
+                    page_floor_elevations={page.uid: 0.0},
+                    takeoff_uids=[],
                 )
-                for surface in (mesh, detached_mesh.viewer):
-                    surface._renderer = MeshRendererBoundary(FakeMeshScene([]))
-                    surface.set_plan_texture_provider(texture_provider.build_for_scene)
-                    surface.prepare_scene_refresh(self.bid_ref, [page.uid])
-                    surface.apply_mesh_data(
-                        [],
-                        [],
-                        [],
-                        [],
-                        scene_identity=MeshSceneIdentity(self.bid_ref, (page.uid,), 1),
-                        page_floor_elevations={page.uid: 0.0},
-                        takeoff_uids=[],
-                    )
-            for surface in (self.main_plan, self.detached.plan_view):
-                surface._rendering_service = PDFRenderingService(
-                    PageCache(), num_workers=1
-                )
-                surface._load_coordinator = PageLoadStrategyService(
-                    SimpleNamespace(get_page_size=lambda *_args: (64.0, 64.0))
-                )
-                surface.resize(300, 300)
-            self.main_plan.show()
-            self.detached.show()
-            self.refresh()
-            self._wait_for_scene_colors([QtGui.QColor("red")] * 2)
-            if source_save:
-                page.image_show_mode = 1
-                self.coordinator._sync_overlay_display_mode(page.uid)
-                self.refresh()
-                self._wait_for_scene_colors([QtGui.QColor("blue")] * 2)
-                queued_service = ProjectWriteService.__new__(ProjectWriteService)
-                provider = _CapturedQueueProvider()
-                queued_service._project_data = self.data
-                # Unlocked Bid: page settings are refused at queue time on a locked one.
-                queued_service._bid_write_guard = SimpleNamespace(
-                    blocks_active_locked_bid_write=lambda *_args: False
-                )
-                queued_service._sql_collaboration_provider = lambda: provider
-                queued_service.logger = logging.getLogger("test.sql.images")
-                self.coordinator._project_write_service = queued_service
-                self.coordinator._flush_deferred_for_file = lambda _path: True
-                self.coordinator._is_cleaning_up = False
-                self.coordinator._prepare_for_modal_mutation_error = lambda _path: None
-                for replacement, title in (
-                    ("replacement.tif", "Replace Overlay Image"),
-                    ("", "Remove Overlay Image"),
-                ):
-                    with (
-                        self.subTest(replacement=replacement),
-                        patch(
-                            "ost_visualizer.presentation.coordinators.ui_event_coordinator.show_warning"
-                        ) as warning,
-                    ):
-                        self.coordinator._save_page_overlay_image(
-                            self.bid_ref.file_path, page.uid, replacement
-                        )
-                        request, _execute, complete = provider.requests[-1]
-                        warning.assert_not_called()
-                        complete(
-                            QueuedMutationResult(
-                                database_id=self.bid_ref.file_path,
-                                runtime_generation=1,
-                                operation_id=request.operation_id,
-                                outcome_status=MutationOutcomeStatus.REJECTED,
-                                message="Image save rejected",
-                            )
-                        )
-                        self.assertEqual(
-                            page.overlay_image_path,
-                            str(Path(directory) / "overlay.tif"),
-                        )
-                        self._wait_for_scene_colors([QtGui.QColor("blue")] * 2)
-                        warning.assert_called_once()
-                        assert_image_mode(1)
-                        self.assertEqual(
-                            warning.call_args.args[1:], (title, "Image save rejected")
-                        )
-                self.assertEqual(len(provider.requests), 2)
-                with patch(
+        return page
+
+    def _assert_sql_overlay_source_rejections(self, rig, page, directory):
+        page.image_show_mode = 1
+        self.coordinator._sync_overlay_display_mode(page.uid)
+        self.refresh()
+        self._wait_for_scene_colors([QtGui.QColor("blue")] * 2)
+        queued_service = ProjectWriteService.__new__(ProjectWriteService)
+        provider = _CapturedQueueProvider()
+        queued_service._project_data = self.data
+        # Unlocked Bid: page settings are refused at queue time on a locked one.
+        queued_service._bid_write_guard = SimpleNamespace(
+            blocks_active_locked_bid_write=lambda *_args: False
+        )
+        queued_service._sql_collaboration_provider = lambda: provider
+        queued_service.logger = logging.getLogger("test.sql.images")
+        self.coordinator._project_write_service = queued_service
+        self.coordinator._flush_deferred_for_file = lambda _path: True
+        self.coordinator._is_cleaning_up = False
+        self.coordinator._prepare_for_modal_mutation_error = lambda _path: None
+        for replacement, title in (
+            ("replacement.tif", "Replace Overlay Image"),
+            ("", "Remove Overlay Image"),
+        ):
+            with (
+                self.subTest(replacement=replacement),
+                patch(
                     "ost_visualizer.presentation.coordinators.ui_event_coordinator.show_warning"
-                ) as warning:
-                    self.coordinator._save_page_overlay_image(
-                        self.bid_ref.file_path, page.uid, ""
+                ) as warning,
+            ):
+                self.coordinator._save_page_overlay_image(
+                    self.bid_ref.file_path, page.uid, replacement
+                )
+                request, _execute, complete = provider.requests[-1]
+                warning.assert_not_called()
+                complete(
+                    QueuedMutationResult(
+                        database_id=self.bid_ref.file_path,
+                        runtime_generation=1,
+                        operation_id=request.operation_id,
+                        outcome_status=MutationOutcomeStatus.REJECTED,
+                        message="Image save rejected",
                     )
-                    request, _execute, complete = provider.requests[-1]
-                    self.assertEqual(len(provider.requests), 3)
-                    self._wait_for_scene_colors([QtGui.QColor("blue")] * 2)
-                    # The queue projects the authoritative result before completion.
-                    page.overlay_image_path = ""
-                    page.overlay_rect = None
-                    page.image_show_mode = 0
-                    self.coordinator._sync_overlay_display_mode(page.uid)
-                    self.refresh()
-                    complete(
-                        QueuedMutationResult(
-                            database_id=self.bid_ref.file_path,
-                            runtime_generation=1,
-                            operation_id=request.operation_id,
-                            outcome_status=MutationOutcomeStatus.COMMITTED,
-                        )
-                    )
-                    warning.assert_not_called()
-                    self._wait_for_scene_colors([QtGui.QColor("red")] * 2)
-                    assert_image_mode(0)
-                return
-            self.coordinator._on_overlay_display_mode_requested(1)
+                )
+                self.assertEqual(
+                    page.overlay_image_path,
+                    str(Path(directory) / "overlay.tif"),
+                )
+                self._wait_for_scene_colors([QtGui.QColor("blue")] * 2)
+                warning.assert_called_once()
+                self._assert_sql_image_mode(rig, 1)
+                self.assertEqual(
+                    warning.call_args.args[1:], (title, "Image save rejected")
+                )
+        self.assertEqual(len(provider.requests), 2)
+        self._assert_committed_sql_overlay_removal(rig, page, provider)
+
+    def _assert_committed_sql_overlay_removal(self, rig, page, provider):
+        with patch(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator.show_warning"
+        ) as warning:
+            self.coordinator._save_page_overlay_image(
+                self.bid_ref.file_path, page.uid, ""
+            )
+            request, _execute, complete = provider.requests[-1]
+            self.assertEqual(len(provider.requests), 3)
             self._wait_for_scene_colors([QtGui.QColor("blue")] * 2)
-            assert_image_mode(1)
-            self.assertTrue(persistence.flush())
-            self.assertEqual(page.image_show_mode, 1)
-            service.queued_setting_callbacks[-1](
+            # The queue projects the authoritative result before completion.
+            page.overlay_image_path = ""
+            page.overlay_rect = None
+            page.image_show_mode = 0
+            self.coordinator._sync_overlay_display_mode(page.uid)
+            self.refresh()
+            complete(
                 QueuedMutationResult(
                     database_id=self.bid_ref.file_path,
                     runtime_generation=1,
-                    operation_id=str(uuid.uuid4()),
-                    outcome_status=MutationOutcomeStatus.REJECTED,
+                    operation_id=request.operation_id,
+                    outcome_status=MutationOutcomeStatus.COMMITTED,
                 )
             )
-            self.assertEqual(page.image_show_mode, 0)
+            warning.assert_not_called()
             self._wait_for_scene_colors([QtGui.QColor("red")] * 2)
-            assert_image_mode(0)
+            self._assert_sql_image_mode(rig, 0)
 
     def test_source_replacement_and_removal_repaint_main_and_detached_plan(self):
         surfaces = (self.main_plan, self.detached.plan_view)
@@ -5511,32 +5663,34 @@ class SceneControlPresentationTests(unittest.TestCase):
             "ost_visualizer.presentation.builders.component_builder.PlanViewActionHandler"
         ):
             bundle = ComponentBuilder(host).build_components(
-                event_bus=EventBus(),
-                color_service=FakeColorService(),
-                coordinate_transformer_factory=SimpleNamespace(create=lambda: None),
-                infrastructure_provider=SimpleNamespace(
-                    create_plan_view_renderers=lambda *_args: renderer_services
-                ),
-                project_read_service=project_read_service
-                or SimpleNamespace(
-                    get_uom_label=lambda *_args: "", get_bid_areas=lambda *_args: []
-                ),
-                project_write_service=project_write_service
-                or SimpleNamespace(
-                    uses_sql_collaboration_mutations=lambda *_args: False,
-                    save_bid_areas_result=lambda *_args: None,
-                    reload_and_notify=lambda *_args: True,
-                ),
-                project_data_service=self.main_data,
-                annotation_write_service=SimpleNamespace(),
-                register_hotlink_adapter_fn=lambda adapter: self.addCleanup(
-                    adapter.shutdown
-                ),
-                ui_state_manager=self.main_state,
-                ui_event_handler=handler,
-                deferred_persistence_manager=SimpleNamespace(),
-                page_visualization_metadata_service=SimpleNamespace(),
-                workspace_state_model=make_workspace_state_model(),
+                ComponentBuildServices(
+                    event_bus=EventBus(),
+                    color_service=FakeColorService(),
+                    coordinate_transformer_factory=SimpleNamespace(create=lambda: None),
+                    infrastructure_provider=SimpleNamespace(
+                        create_plan_view_renderers=lambda *_args: renderer_services
+                    ),
+                    project_read_service=project_read_service
+                    or SimpleNamespace(
+                        get_uom_label=lambda *_args: "", get_bid_areas=lambda *_args: []
+                    ),
+                    project_write_service=project_write_service
+                    or SimpleNamespace(
+                        uses_sql_collaboration_mutations=lambda *_args: False,
+                        save_bid_areas_result=lambda *_args: None,
+                        reload_and_notify=lambda *_args: True,
+                    ),
+                    project_data_service=self.main_data,
+                    annotation_write_service=SimpleNamespace(),
+                    register_hotlink_adapter_fn=lambda adapter: self.addCleanup(
+                        adapter.shutdown
+                    ),
+                    ui_state_manager=self.main_state,
+                    ui_event_handler=handler,
+                    deferred_persistence_manager=SimpleNamespace(),
+                    page_visualization_metadata_service=SimpleNamespace(),
+                    workspace_state_model=make_workspace_state_model(),
+                )
             )
         host.setCentralWidget(bundle.central_widget)
         self.addCleanup(bundle.plan_view.cleanup)
@@ -5839,6 +5993,27 @@ class SceneControlPresentationTests(unittest.TestCase):
             self.assertEqual(len(windows), 4)
 
     def test_page_deletion_reopen_rejects_pending_3d_content_and_recovers(self):
+        rig = self._page_deletion_3d_rig()
+        with patch(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator.MeshViewWindow",
+            side_effect=rig.create_window,
+        ):
+            generation = 0
+            for closed_when_deleted in (False, True):
+                for failed_old_result in (False, True):
+                    with self.subTest(
+                        closed_when_deleted=closed_when_deleted,
+                        failed_old_result=failed_old_result,
+                    ):
+                        generation += 10
+                        self._assert_page_deletion_3d_case(
+                            rig,
+                            generation,
+                            closed_when_deleted=closed_when_deleted,
+                            failed_old_result=failed_old_result,
+                        )
+
+    def _page_deletion_3d_rig(self):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._is_cleaning_up = False
         coordinator.ui_state_manager = PresentationUiState()
@@ -5874,108 +6049,105 @@ class SceneControlPresentationTests(unittest.TestCase):
             self.addCleanup(window.cleanup)
             return window
 
-        with patch(
-            "ost_visualizer.presentation.coordinators.ui_event_coordinator.MeshViewWindow",
-            side_effect=create_window,
-        ):
-            generation = 0
-            for closed_when_deleted in (False, True):
-                for failed_old_result in (False, True):
-                    with self.subTest(
-                        closed_when_deleted=closed_when_deleted,
-                        failed_old_result=failed_old_result,
-                    ):
-                        generation += 10
-                        page = coordinator.project_data.page
-                        pages.clear()
-                        pages[page.uid] = page
-                        selected_pages[:] = [page.uid]
-                        coordinator.project_data.bid.pages_without_folder = [page]
-                        coordinator.ui_state_manager.active_page_uid = page.uid
-                        coordinator._request_or_defer_mesh_refresh(selected_pages)
-                        coordinator._on_native_scene_updated(
-                            geometries=[mesh_geometry(page.uid, 0.0)],
-                            scene_identity=MeshSceneIdentity(
-                                bid_ref, (page.uid,), generation
-                            ),
-                            scene_failed=False,
-                        )
-                        coordinator.set_mesh_window_visible(True)
-                        old = coordinator.get_mesh_window()
-                        self.assertTrue(old._zoom_combo.isEnabled())
-                        for surface in (main, old.viewer):
-                            surface.set_selected_takeoffs(["takeoff-1"])
-                            self.assertEqual(
-                                surface._selected_takeoff_uids, ["takeoff-1"]
-                            )
-                        pending = MeshSceneIdentity(
-                            bid_ref, (page.uid,), generation + 1
-                        )
-                        coordinator.visualization_service.pending_mesh_scene_identity = pending
-                        coordinator._request_or_defer_mesh_refresh(selected_pages)
-                        if closed_when_deleted:
-                            coordinator.set_mesh_window_visible(False)
-                        selected_pages.clear()
-                        pages.clear()
-                        coordinator.project_data.bid.pages_without_folder.clear()
-                        self.assertIsNone(coordinator.project_data.get_page(page.uid))
-                        coordinator.ui_state_manager.active_page_uid = None
-                        coordinator._request_or_defer_mesh_refresh([])
-                        coordinator.visualization_service.pending_mesh_scene_identity = None
-                        coordinator._on_native_scene_updated(
-                            geometries=[],
-                            scene_identity=MeshSceneIdentity(
-                                bid_ref, (), generation + 2
-                            ),
-                            scene_failed=False,
-                        )
-                        coordinator.set_mesh_window_visible(False)
-                        coordinator.set_mesh_window_visible(True)
-                        reopened = coordinator.get_mesh_window()
-                        self.assertIsNot(reopened, old)
-                        coordinator._on_native_scene_updated(
-                            geometries=[mesh_geometry(page.uid, 0.0)],
-                            scene_identity=pending,
-                            scene_failed=failed_old_result,
-                        )
-                        for surface in (main, reopened.viewer):
-                            self.assertFalse(surface.has_renderable_content)
-                            self.assertIsNone(surface._current_plan_texture)
-                            self.assertFalse(surface._selected_takeoff_uids)
-                        self.assertFalse(reopened._zoom_combo.isEnabled())
-                        self.assertEqual(reopened._zoom_combo.currentText(), "")
-                        self.assertEqual(
-                            coordinator._last_mesh_scene.scene_identity.page_uids, ()
-                        )
-                        replacement = deepcopy(page)
-                        replacement.uid = "replacement-page"
-                        pages[replacement.uid] = replacement
-                        selected_pages[:] = [replacement.uid]
-                        coordinator.project_data.bid.pages_without_folder = [
-                            replacement
-                        ]
-                        coordinator.ui_state_manager.active_page_uid = replacement.uid
-                        coordinator._request_or_defer_mesh_refresh(selected_pages)
-                        coordinator._on_native_scene_updated(
-                            geometries=[
-                                mesh_geometry(
-                                    replacement.uid,
-                                    0.0,
-                                    takeoff_uid="replacement-takeoff",
-                                )
-                            ],
-                            scene_identity=MeshSceneIdentity(
-                                bid_ref, (replacement.uid,), generation + 3
-                            ),
-                            scene_failed=False,
-                        )
-                        for surface in (main, reopened.viewer):
-                            self.assertEqual(
-                                surface._renderer.scene.takeoff_uids,
-                                ["replacement-takeoff"],
-                            )
-                        self.assertTrue(reopened._zoom_combo.isEnabled())
-                        coordinator.set_mesh_window_visible(False)
+        return SimpleNamespace(
+            coordinator=coordinator,
+            pages=pages,
+            selected_pages=selected_pages,
+            main=main,
+            bid_ref=bid_ref,
+            create_window=create_window,
+        )
+
+    def _assert_page_deletion_3d_case(
+        self, rig, generation, *, closed_when_deleted, failed_old_result
+    ):
+        coordinator = rig.coordinator
+        pages = rig.pages
+        selected_pages = rig.selected_pages
+        main = rig.main
+        bid_ref = rig.bid_ref
+        page = coordinator.project_data.page
+        pages.clear()
+        pages[page.uid] = page
+        selected_pages[:] = [page.uid]
+        coordinator.project_data.bid.pages_without_folder = [page]
+        coordinator.ui_state_manager.active_page_uid = page.uid
+        coordinator._request_or_defer_mesh_refresh(selected_pages)
+        coordinator._on_native_scene_updated(
+            geometries=[mesh_geometry(page.uid, 0.0)],
+            scene_identity=MeshSceneIdentity(bid_ref, (page.uid,), generation),
+            scene_failed=False,
+        )
+        coordinator.set_mesh_window_visible(True)
+        old = coordinator.get_mesh_window()
+        self.assertTrue(old._zoom_combo.isEnabled())
+        for surface in (main, old.viewer):
+            surface.set_selected_takeoffs(["takeoff-1"])
+            self.assertEqual(surface._selected_takeoff_uids, ["takeoff-1"])
+        pending = MeshSceneIdentity(bid_ref, (page.uid,), generation + 1)
+        coordinator.visualization_service.pending_mesh_scene_identity = pending
+        coordinator._request_or_defer_mesh_refresh(selected_pages)
+        if closed_when_deleted:
+            coordinator.set_mesh_window_visible(False)
+        selected_pages.clear()
+        pages.clear()
+        coordinator.project_data.bid.pages_without_folder.clear()
+        self.assertIsNone(coordinator.project_data.get_page(page.uid))
+        coordinator.ui_state_manager.active_page_uid = None
+        coordinator._request_or_defer_mesh_refresh([])
+        coordinator.visualization_service.pending_mesh_scene_identity = None
+        coordinator._on_native_scene_updated(
+            geometries=[],
+            scene_identity=MeshSceneIdentity(bid_ref, (), generation + 2),
+            scene_failed=False,
+        )
+        coordinator.set_mesh_window_visible(False)
+        coordinator.set_mesh_window_visible(True)
+        reopened = coordinator.get_mesh_window()
+        self.assertIsNot(reopened, old)
+        coordinator._on_native_scene_updated(
+            geometries=[mesh_geometry(page.uid, 0.0)],
+            scene_identity=pending,
+            scene_failed=failed_old_result,
+        )
+        for surface in (main, reopened.viewer):
+            self.assertFalse(surface.has_renderable_content)
+            self.assertIsNone(surface._current_plan_texture)
+            self.assertFalse(surface._selected_takeoff_uids)
+        self.assertFalse(reopened._zoom_combo.isEnabled())
+        self.assertEqual(reopened._zoom_combo.currentText(), "")
+        self.assertEqual(coordinator._last_mesh_scene.scene_identity.page_uids, ())
+        self._assert_replacement_page_3d_recovers(rig, page, reopened, generation)
+
+    def _assert_replacement_page_3d_recovers(self, rig, page, reopened, generation):
+        coordinator = rig.coordinator
+        replacement = deepcopy(page)
+        replacement.uid = "replacement-page"
+        rig.pages[replacement.uid] = replacement
+        rig.selected_pages[:] = [replacement.uid]
+        coordinator.project_data.bid.pages_without_folder = [replacement]
+        coordinator.ui_state_manager.active_page_uid = replacement.uid
+        coordinator._request_or_defer_mesh_refresh(rig.selected_pages)
+        coordinator._on_native_scene_updated(
+            geometries=[
+                mesh_geometry(
+                    replacement.uid,
+                    0.0,
+                    takeoff_uid="replacement-takeoff",
+                )
+            ],
+            scene_identity=MeshSceneIdentity(
+                rig.bid_ref, (replacement.uid,), generation + 3
+            ),
+            scene_failed=False,
+        )
+        for surface in (rig.main, reopened.viewer):
+            self.assertEqual(
+                surface._renderer.scene.takeoff_uids,
+                ["replacement-takeoff"],
+            )
+        self.assertTrue(reopened._zoom_combo.isEnabled())
+        coordinator.set_mesh_window_visible(False)
 
     def test_detached_3d_zoom_menu_uses_its_own_content_and_camera(self):
         parent = QtWidgets.QWidget()

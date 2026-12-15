@@ -54,6 +54,63 @@ _SqliteMdbOps = RealContractOps
 _SqliteDuplicateOps = RealContractOps
 
 
+_INSERT_SQL = "INSERT INTO {table} (UID, BidUID, BidConditionUID) VALUES (?, 1, ?)"
+_SELECT_SQL = "SELECT UID FROM {table}"
+_COLS_SQL = "SELECT {names_sql} FROM BidConditions WHERE {where}"
+_TEST_EVERY_UPDATABLE_FIELD_WRITES_ITS_OWN_COLUMN_SQL = (
+    "SELECT {column} FROM BidConditions WHERE UID = 10"
+)
+_INSERT_2_SQL = (
+    "INSERT INTO BidConditions VALUES (10, 1, 'Wall', {uom_linear_feet}, "
+    "{calc_linear_length})"
+)
+_UIDS_SQL = "SELECT UID FROM {table} {where} ORDER BY UID"
+_INSERT_3_SQL = "INSERT INTO {table} VALUES (1)"
+_SELECT_2_SQL = "SELECT UID FROM {table} ORDER BY UID"
+
+
+def _numeric_text_bound_as_a_parameter(parameter, query) -> AssertionError:
+    return AssertionError(
+        f"numeric text bound as a parameter: {parameter!r} in {query}"
+    )
+
+
+def _database_creation_failed() -> AssertionError:
+    return AssertionError("database creation failed")
+
+
+def _overflowing_shift(result) -> AssertionError:
+    return AssertionError(f"overflowing shift: {result!r}")
+
+
+def _overflowing_shift_changed_rows(refs) -> AssertionError:
+    return AssertionError(f"overflowing shift changed rows: {refs}")
+
+
+def _free_number_below_the_limit(result) -> AssertionError:
+    return AssertionError(f"free number below the limit: {result!r}")
+
+
+def _free_number_below_the_limit_2(refs) -> AssertionError:
+    return AssertionError(f"free number below the limit: {refs}")
+
+
+def _renumber_near_the_limit(renumbered, rows) -> AssertionError:
+    return AssertionError(f"renumber near the limit: {renumbered} {rows}")
+
+
+def _no_overflow_error(label) -> AssertionError:
+    return AssertionError(f"{label}: no overflow error")
+
+
+def _changed_rows(label, rows) -> AssertionError:
+    return AssertionError(f"{label} changed rows: {rows}")
+
+
+def _assertion_error_message(label, exc) -> AssertionError:
+    return AssertionError(f"{label}: {exc}")
+
+
 class ConditionOperationsPersistenceTests(unittest.TestCase):
     def test_delete_condition_removes_all_ancillary_condition_dependents(self):
         conn = sqlite3.connect(":memory:")
@@ -95,7 +152,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
                 "BidConditionUID INTEGER REFERENCES BidConditions(UID))"
             )
             conn.executemany(
-                f"INSERT INTO {table} (UID, BidUID, BidConditionUID) VALUES (?, 1, ?)",
+                _INSERT_SQL.format(table=table),
                 ((deleted_uid, 10), (surviving_uid, 11)),
             )
         conn.executemany(
@@ -129,7 +186,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
         ):
             with self.subTest(table=table):
                 self.assertEqual(
-                    conn.execute(f"SELECT UID FROM {table}").fetchall(),
+                    conn.execute(_SELECT_SQL.format(table=table)).fetchall(),
                     [(surviving_uid,)],
                 )
 
@@ -811,9 +868,7 @@ def _strict_identifier_execute(self, query, *params):
         return _StrictExecute.original(self, query, *params)
     for parameter in flat:
         if isinstance(parameter, str) and parameter.strip().lstrip("-").isdigit():
-            raise AssertionError(
-                f"numeric text bound as a parameter: {parameter!r} in {query[:80]}"
-            )
+            raise _numeric_text_bound_as_a_parameter(parameter, query[:80])
     return _StrictExecute.original(self, query, *params)
 
 
@@ -938,7 +993,7 @@ _COLUMN_OF_FIELD = {
 
 def _cols(conn, names, where="1=1"):
     return conn.execute(
-        f"SELECT {', '.join(names)} FROM BidConditions WHERE {where}"
+        _COLS_SQL.format(names_sql=", ".join(names), where=where)
     ).fetchone()
 
 
@@ -1101,7 +1156,9 @@ class ConditionUpdateContractTests(unittest.TestCase):
                     True,
                 )
                 stored = conn.execute(
-                    f"SELECT {column} FROM BidConditions WHERE UID = 10"
+                    _TEST_EVERY_UPDATABLE_FIELD_WRITES_ITS_OWN_COLUMN_SQL.format(
+                        column=column
+                    )
                 ).fetchone()[0]
                 if column == "Notes":
                     self.assertEqual(stored, encode_text_blob(value))
@@ -1704,7 +1761,9 @@ class ConditionDuplicateContractTests(unittest.TestCase):
             "INSERT INTO Bids VALUES (1)",
             "INSERT INTO Bids VALUES (2)",
             "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, UOM1 INTEGER, Quantity1 INTEGER)",
-            f"INSERT INTO BidConditions VALUES (10, 1, 'Wall', {UOM_LINEAR_FEET}, {CALC_LINEAR_LENGTH})",
+            _INSERT_2_SQL.format(
+                uom_linear_feet=UOM_LINEAR_FEET, calc_linear_length=CALC_LINEAR_LENGTH
+            ),
         )
         RealContractOps(conn).duplicate_conditions_to_bid("x.mdb", "1", "2", ["10"])
         self.assertEqual(
@@ -1874,9 +1933,7 @@ class ConditionDeleteCascadeContractTests(unittest.TestCase):
         return conn
 
     def _uids(self, conn, table, where=""):
-        return [
-            r[0] for r in conn.execute(f"SELECT UID FROM {table} {where} ORDER BY UID")
-        ]
+        return [r[0] for r in conn.execute(_UIDS_SQL.format(table=table, where=where))]
 
     def test_deleting_a_condition_removes_every_dependent_of_that_condition_in_that_bid_only(
         self,
@@ -1931,7 +1988,7 @@ class ConditionDeleteCascadeContractTests(unittest.TestCase):
             with self.subTest(table=table):
                 conn = _full_db(
                     f"CREATE TABLE {table} (UID INTEGER)",
-                    f"INSERT INTO {table} VALUES (1)",
+                    _INSERT_3_SQL.format(table=table),
                 )
                 conn.execute(
                     "INSERT INTO BidConditions (UID, BidUID, RefNo, Name, Type) VALUES (10, 1, 1, 'c', 0)"
@@ -2411,10 +2468,7 @@ class ConditionEdgeContractTests(unittest.TestCase):
         ):
             with self.subTest(table=table):
                 self.assertEqual(
-                    [
-                        row[0]
-                        for row in conn.execute(f"SELECT UID FROM {table} ORDER BY UID")
-                    ],
+                    [row[0] for row in conn.execute(_SELECT_2_SQL.format(table=table))],
                     expected,
                 )
         self.assertEqual(
@@ -2445,7 +2499,7 @@ class ConditionEdgeContractTests(unittest.TestCase):
             with self.subTest(table=table):
                 conn = _full_db(
                     f"CREATE TABLE {table} (UID INTEGER)",
-                    f"INSERT INTO {table} VALUES (1)",
+                    _INSERT_3_SQL.format(table=table),
                 )
                 conn.execute(
                     "INSERT INTO BidConditions (UID, BidUID, RefNo, Name, Type) VALUES (10, 1, 1, 'c', 0)"
@@ -2505,7 +2559,7 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             db_path = Path(folder) / "numbers.mdb"
             if not access.DatabaseCreator().create_database(db_path, "Numbers"):
-                raise AssertionError("database creation failed")
+                raise _database_creation_failed()
             connection = access._connect_mdb(db_path)
             try:
                 cursor = connection.cursor()
@@ -2541,23 +2595,19 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
                 "the highest condition number."
             )
             if (result.success, result.error) != (False, expected_error):
-                raise AssertionError(f"overflowing shift: {result!r}")
+                raise _overflowing_shift(result)
             if cls._refs(db_path) != start:
-                raise AssertionError(
-                    f"overflowing shift changed rows: {cls._refs(db_path)}"
-                )
+                raise _overflowing_shift_changed_rows(cls._refs(db_path))
             result = save(2, 2147483646)
             if not result.success:
-                raise AssertionError(f"free number below the limit: {result!r}")
+                raise _free_number_below_the_limit(result)
             expected = [
                 (1, 1, "kept"),
                 (2, 2147483646, "renamed"),
                 (3, 2147483647, "kept"),
             ]
             if cls._refs(db_path) != expected:
-                raise AssertionError(
-                    f"free number below the limit: {cls._refs(db_path)}"
-                )
+                raise _free_number_below_the_limit_2(cls._refs(db_path))
 
     @classmethod
     def _allocation_limit_through_real_access(cls):
@@ -2565,7 +2615,7 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             db_path = Path(folder) / "allocation.mdb"
             if not access.DatabaseCreator().create_database(db_path, "Allocation"):
-                raise AssertionError("database creation failed")
+                raise _database_creation_failed()
             connection = access._connect_mdb(db_path)
             try:
                 cursor = connection.cursor()
@@ -2629,13 +2679,13 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
                     call(MdbWriter(manager))
                 except ConditionNumberOverflowError as exc:
                     if str(exc) != message:
-                        raise AssertionError(f"{label}: {exc}") from exc
+                        raise _assertion_error_message(label, exc) from exc
                 else:
-                    raise AssertionError(f"{label}: no overflow error")
+                    raise _no_overflow_error(label)
                 finally:
                     manager.close()
                 if rows() != start:
-                    raise AssertionError(f"{label} changed rows: {rows()}")
+                    raise _changed_rows(label, rows())
             manager = MdbConnectionManager()
             try:
                 renumbered = MdbWriter(manager).renumber_conditions(
@@ -2648,7 +2698,7 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
                 (2, 11, 1),
                 (3, 12, 2147483647),
             ]:
-                raise AssertionError(f"renumber near the limit: {renumbered} {rows()}")
+                raise _renumber_near_the_limit(renumbered, rows())
 
     def test_adding_conditions_at_the_limit_on_real_access(self):
         self._run_scenario("_allocation_limit_through_real_access")

@@ -1,11 +1,11 @@
 import logging
 import os
-import random
 import traceback
 import unittest
 import uuid
 from dataclasses import dataclass
 from itertools import permutations, product
+from types import SimpleNamespace
 from typing import ClassVar
 
 from PySide6 import QtWidgets
@@ -33,6 +33,9 @@ import weakref
 from PySide6.QtWidgets import QApplication
 
 from ost_visualizer.application.dtos.collaboration_dtos import MutationRejectionReason
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 
 _ALL_LAYERS_VALUE_COUNT = 2
 _FAILED_ATTEMPTS = 2
@@ -40,6 +43,68 @@ _FAILED_ATTEMPTS = 2
 
 DEFAULT_CHAOS_SEEDS = (101, 202, 303, 404, 505)
 DEFAULT_CHAOS_STEPS = 35
+
+
+def _completion_queued_before_cancel_for_file(before, layer_model) -> AssertionError:
+    return AssertionError(
+        "a completion queued before cancel_for_file touched the "
+        "layer model: "
+        f"{before}"
+        " -> "
+        f"{layer_model}",
+    )
+
+
+def _writes_still_pending_after_settling(pending_count) -> AssertionError:
+    return AssertionError(f"{pending_count} writes still pending after settling")
+
+
+def _visual_state_leaked_after_settling(visual_states) -> AssertionError:
+    return AssertionError(f"visual state leaked after settling: {visual_states}")
+
+
+def _layer_ui_diverged_from_database(layer_model, authoritative) -> AssertionError:
+    return AssertionError(
+        f"layer UI {layer_model} diverged from database {authoritative}"
+    )
+
+
+def _pending_count_went_negative() -> AssertionError:
+    return AssertionError("pending_count went negative")
+
+
+def _client_local_page_setting(setting_kind) -> ValueError:
+    return ValueError(f"client-local page setting {setting_kind}")
+
+
+def _client_state_unavailable() -> RuntimeError:
+    return RuntimeError("client state unavailable")
+
+
+def _deleted_bid_still_has_pending_selected(bid_uid) -> AssertionError:
+    return AssertionError(
+        f"deleted bid {bid_uid!r} still has pending selected-page write"
+    )
+
+
+def _expected_blocked_flush_for_file_returned() -> AssertionError:
+    return AssertionError("expected-blocked flush_for_file returned False")
+
+
+def _flush_increased_pending_writes() -> AssertionError:
+    return AssertionError("flush increased pending writes")
+
+
+def _database_unavailable() -> RuntimeError:
+    return RuntimeError("database unavailable")
+
+
+def _all_layers_update_needs_a_value() -> ValueError:
+    return ValueError("an all-Layers update needs a value and Layer UIDs")
+
+
+def _pending_visual_write_has_no_visual(key) -> AssertionError:
+    return AssertionError(f"pending visual write {key} has no visual revision state")
 
 
 def _chaos_app():
@@ -200,7 +265,7 @@ class DeferredPersistenceChaosHarness:
     def __init__(self, seed: int, test_case: unittest.TestCase, *, sql: bool = False):
         self.seed = seed
         self.test_case = test_case
-        self.rng = random.Random(seed)
+        self.rng = NonCryptographicRandom(seed)
         self.history: list[ChaosActionResult] = []
         self.service = DeferredChaosWriteService()
         self.service.queue_mode = "accept" if sql else None
@@ -356,10 +421,7 @@ class DeferredPersistenceChaosHarness:
         )
         self._deliver(committed, callback)
         if self.layer_model != before:
-            raise AssertionError(
-                "a completion queued before cancel_for_file touched the layer "
-                f"model: {before} -> {self.layer_model}"
-            )
+            raise _completion_queued_before_cancel_for_file(before, self.layer_model)
         return ChaosActionResult("deliver_stale_completion")
 
     def action_cancel_deleting_bid_selected_page(self) -> ChaosActionResult:
@@ -413,43 +475,34 @@ class DeferredPersistenceChaosHarness:
         while self.service.queued_completions:
             self.action_deliver_queued_completion()
         if self.manager.pending_count:
-            raise AssertionError(
-                f"{self.manager.pending_count} writes still pending after settling"
-            )
+            raise _writes_still_pending_after_settling(self.manager.pending_count)
         if self.manager._visual_states:
-            raise AssertionError(
-                "visual state leaked after settling: "
-                f"{sorted(self.manager._visual_states)}"
+            raise _visual_state_leaked_after_settling(
+                sorted(self.manager._visual_states)
             )
         authoritative = {
             uid: self.service.layer_state.get(uid, True) for uid in self.LAYER_UIDS
         }
         if self.layer_model != authoritative:
-            raise AssertionError(
-                f"layer UI {self.layer_model} diverged from database {authoritative}"
-            )
+            raise _layer_ui_diverged_from_database(self.layer_model, authoritative)
 
     def _assert_invariants(self) -> None:
         if self.manager.pending_count < 0:
-            raise AssertionError("pending_count went negative")
+            raise _pending_count_went_negative()
         for key, item in self.manager._pending.items():
             if item.visual_revision:
                 state = self.manager._visual_states.get(key)
                 if state is None or item.visual_revision not in state.revisions:
-                    raise AssertionError(
-                        f"pending visual write {key} has no visual revision state"
-                    )
+                    raise _pending_visual_write_has_no_visual(key)
         for bid_uid in self.deleted_bid_uids:
             if ("bid_selected_page", "chaos.mdb", bid_uid) in self.manager._pending:
-                raise AssertionError(
-                    f"deleted bid {bid_uid!r} still has pending selected-page write"
-                )
+                raise _deleted_bid_still_has_pending_selected(bid_uid)
         if self.service.expected_blocked:
             before_pending = self.manager.pending_count
             if not self.manager.flush_for_file("chaos.mdb"):
-                raise AssertionError("expected-blocked flush_for_file returned False")
+                raise _expected_blocked_flush_for_file_returned()
             if self.manager.pending_count > before_pending:
-                raise AssertionError("flush increased pending writes")
+                raise _flush_increased_pending_writes()
 
     def _failure_message(self, index: int, action_name: str, exc: BaseException) -> str:
         return (
@@ -896,7 +949,7 @@ class DeferredPersistenceManagerScheduleTests(_DeferredPersistenceManagerFixture
         def write_overlay_rect():
             attempts.append("write")
             if len(attempts) == 1:
-                raise RuntimeError("database unavailable")
+                raise _database_unavailable()
             return True
 
         self.assertTrue(
@@ -4666,7 +4719,7 @@ class DeferredPersistenceManagerVisualStateContractTests(
         def update_layer_show(*args, **kwargs):
             attempts.append(args)
             if len(attempts) == 1:
-                raise RuntimeError("database unavailable")
+                raise _database_unavailable()
             return True
 
         self.service.update_layer_show = update_layer_show
@@ -5244,12 +5297,12 @@ class _StrictSqlPageSettingQueue:
         callback=None,
     ):
         if setting_kind in {"bid_selected_page", "view_state"}:
-            raise ValueError(f"client-local page setting {setting_kind}")
+            raise _client_local_page_setting(setting_kind)
         if setting_kind == "all_layers_show":
             if len(values) != _ALL_LAYERS_VALUE_COUNT or not isinstance(
                 values[1], (list, tuple)
             ):
-                raise ValueError("an all-Layers update needs a value and Layer UIDs")
+                raise _all_layers_update_needs_a_value()
         else:
             PageSettingsPayload.from_updates(setting_kind, [[str(page_uid), *values]])
         self.requests.append((database_id, page_uid, setting_kind, list(values)))
@@ -6358,7 +6411,7 @@ class DeferredPersistenceManagerRaisingWriteTests(_DeferredPersistenceManagerFix
 
         def explode(*_args, **_kwargs):
             attempts.append("attempt")
-            raise RuntimeError("client state unavailable")
+            raise _client_state_unavailable()
 
         for backend in ("mdb", "sql"):
             with self.subTest(backend=backend):
@@ -6443,7 +6496,7 @@ class DeferredPersistenceManagerRaisingWriteTests(_DeferredPersistenceManagerFix
                 def flaky(*args, _succeed=succeed, _attempts=attempts, **kwargs):
                     _attempts.append("attempt")
                     if len(_attempts) <= _FAILED_ATTEMPTS:
-                        raise RuntimeError("database unavailable")
+                        raise _database_unavailable()
                     return _succeed(*args, **kwargs)
 
                 setattr(self.service, method, flaky)
@@ -6487,6 +6540,90 @@ class DeferredPersistenceManagerUidTypeTests(_DeferredPersistenceManagerFixture)
             outcome_status=status,
         )
 
+    def _schedule_visual_writes(self, ctx):
+        manager, s, hooks = ctx.manager, ctx.s, ctx.hooks
+        manager.schedule_layer_show(self.DB, s(1), False, **hooks("l1 F"))
+        manager.flush()
+        manager.schedule_layer_show(self.DB, s(2), False, **hooks("l2 F"))
+        manager.flush()
+        manager.schedule_all_layers_show(
+            self.DB, s(7), True, [s(1), s(2), s(1)], **hooks("bulk T")
+        )
+        manager.flush()
+        manager.schedule_layer_show(self.DB, s(2), True, **hooks("l2 T"))
+        manager.flush()
+        manager.schedule_layer_show(self.DB, s(1), True, **hooks("l1 T"))
+        manager.flush()
+        for show in (1, 2):
+            manager.schedule_page_show_mode(
+                self.DB, s(11), show, bid_uid=s(7), **hooks(f"mode {show}")
+            )
+            manager.flush()
+        for show in (True, False):
+            manager.schedule_page_invert(
+                self.DB, s(12), show, bid_uid=s(8), **hooks(f"invert {show}")
+            )
+            manager.flush()
+            manager.schedule_page_bitonal(
+                self.DB, s(13), show, **hooks(f"bitonal {show}")
+            )
+            manager.flush()
+        manager.schedule_layer_show(self.DB, s(4), False, **hooks("l4 F"))
+
+    def _query_and_reproject(self, ctx):
+        manager, q, answers, log = ctx.manager, ctx.q, ctx.answers, ctx.log
+        answers.append(manager.has_all_layers_show_revision(self.DB, q(7)))
+        answers.append(manager.has_all_layers_show_revision(self.DB, q(8)))
+        answers.extend(
+            manager.has_all_layers_show_revision(self.DB, q(99), layers)
+            for layers in ([q(1)], [q(3)], [q(4)], [q(2), q(3)], [q(3)])
+        )
+        manager.reproject_newer_layer_visual_revisions(self.DB, [q(1)])
+        log.append("-- layer reproject")
+        manager.reproject_newer_layer_visual_revisions(self.DB, [q(2)])
+        log.append("-- page reproject")
+        manager.reproject_newer_page_visual_revisions(self.DB, [q(11)], q(7))
+        manager.reproject_newer_page_visual_revisions(self.DB, [q(12)], q(7))
+        manager.reproject_newer_page_visual_revisions(self.DB, [q(12)], q(8))
+        manager.reproject_newer_page_visual_revisions(self.DB, [q(13)])
+        manager.reproject_newer_page_visual_revisions(self.DB, [q(11)], q(9))
+
+    def _schedule_cancel_and_invalidate(self, ctx):
+        manager, s, q, answers, keys = ctx.manager, ctx.s, ctx.q, ctx.answers, ctx.keys
+        manager.schedule_page_view_state(self.DB, s(7), s(11), 1.0, 2.0, 3.0)
+        manager.schedule_bid_selected_page(self.DB, s(7), s(11))
+        manager.schedule_page_show_mode(self.DB, s(14), 1, bid_uid=s(7))
+        manager.schedule_page_invert(self.DB, s(15), True)
+        manager.schedule_page_bitonal(self.DB, s(16), True, bid_uid=s(8))
+        answers.append(keys(manager._pending))
+        manager.cancel_pages(self.DB, q(7), [q(14), q(15), q(11), q(13)])
+        answers.append(keys(manager._pending))
+        answers.append(keys(manager._visual_states))
+        manager.schedule_bid_selected_page(self.DB, s(7), s(12))
+        manager.cancel_bid_selected_pages(self.DB, [q(7)])
+        answers.append(keys(manager._pending))
+        manager.invalidate_page_visual_revisions(self.DB, [q(12)], q(7))
+        answers.append(keys(manager._visual_states))
+        manager.invalidate_page_visual_revisions(self.DB, [q(12)], q(8))
+        answers.append(keys(manager._visual_states))
+        manager.invalidate_page_visual_revisions(self.DB, [q(13)])
+        manager.invalidate_layer_visual_revisions(self.DB, [q(3)])
+        answers.append(keys(manager._visual_states))
+
+    def _complete_queued_settings(self, ctx, reverse, all_committed):
+        ctx.log.append("-- completions")
+        callbacks = list(ctx.service.queued_setting_callbacks)
+        order = list(reversed(callbacks)) if reverse else callbacks
+        for index, callback in enumerate(order):
+            callback(
+                self._result(
+                    MutationOutcomeStatus.COMMITTED
+                    if all_committed or index % 3
+                    else MutationOutcomeStatus.REJECTED
+                )
+            )
+            ctx.log.append(f"-- completion {index}")
+
     def _run(self, schedule_type, query_type, reverse=False, all_committed=False):
         service = FakeProjectWriteService()
         service.queue_sql_settings = True
@@ -6511,80 +6648,21 @@ class DeferredPersistenceManagerUidTypeTests(_DeferredPersistenceManagerFixture)
         def keys(mapping):
             return sorted(tuple(map(str, key)) for key in mapping)
 
+        ctx = SimpleNamespace(
+            manager=manager,
+            service=service,
+            log=log,
+            answers=answers,
+            s=s,
+            q=q,
+            hooks=hooks,
+            keys=keys,
+        )
         try:
-            manager.schedule_layer_show(self.DB, s(1), False, **hooks("l1 F"))
-            manager.flush()
-            manager.schedule_layer_show(self.DB, s(2), False, **hooks("l2 F"))
-            manager.flush()
-            manager.schedule_all_layers_show(
-                self.DB, s(7), True, [s(1), s(2), s(1)], **hooks("bulk T")
-            )
-            manager.flush()
-            manager.schedule_layer_show(self.DB, s(2), True, **hooks("l2 T"))
-            manager.flush()
-            manager.schedule_layer_show(self.DB, s(1), True, **hooks("l1 T"))
-            manager.flush()
-            for show in (1, 2):
-                manager.schedule_page_show_mode(
-                    self.DB, s(11), show, bid_uid=s(7), **hooks(f"mode {show}")
-                )
-                manager.flush()
-            for show in (True, False):
-                manager.schedule_page_invert(
-                    self.DB, s(12), show, bid_uid=s(8), **hooks(f"invert {show}")
-                )
-                manager.flush()
-                manager.schedule_page_bitonal(
-                    self.DB, s(13), show, **hooks(f"bitonal {show}")
-                )
-                manager.flush()
-            manager.schedule_layer_show(self.DB, s(4), False, **hooks("l4 F"))
-            answers.append(manager.has_all_layers_show_revision(self.DB, q(7)))
-            answers.append(manager.has_all_layers_show_revision(self.DB, q(8)))
-            answers.extend(
-                manager.has_all_layers_show_revision(self.DB, q(99), layers)
-                for layers in ([q(1)], [q(3)], [q(4)], [q(2), q(3)], [q(3)])
-            )
-            manager.reproject_newer_layer_visual_revisions(self.DB, [q(1)])
-            log.append("-- layer reproject")
-            manager.reproject_newer_layer_visual_revisions(self.DB, [q(2)])
-            log.append("-- page reproject")
-            manager.reproject_newer_page_visual_revisions(self.DB, [q(11)], q(7))
-            manager.reproject_newer_page_visual_revisions(self.DB, [q(12)], q(7))
-            manager.reproject_newer_page_visual_revisions(self.DB, [q(12)], q(8))
-            manager.reproject_newer_page_visual_revisions(self.DB, [q(13)])
-            manager.reproject_newer_page_visual_revisions(self.DB, [q(11)], q(9))
-            manager.schedule_page_view_state(self.DB, s(7), s(11), 1.0, 2.0, 3.0)
-            manager.schedule_bid_selected_page(self.DB, s(7), s(11))
-            manager.schedule_page_show_mode(self.DB, s(14), 1, bid_uid=s(7))
-            manager.schedule_page_invert(self.DB, s(15), True)
-            manager.schedule_page_bitonal(self.DB, s(16), True, bid_uid=s(8))
-            answers.append(keys(manager._pending))
-            manager.cancel_pages(self.DB, q(7), [q(14), q(15), q(11), q(13)])
-            answers.append(keys(manager._pending))
-            answers.append(keys(manager._visual_states))
-            manager.schedule_bid_selected_page(self.DB, s(7), s(12))
-            manager.cancel_bid_selected_pages(self.DB, [q(7)])
-            answers.append(keys(manager._pending))
-            manager.invalidate_page_visual_revisions(self.DB, [q(12)], q(7))
-            answers.append(keys(manager._visual_states))
-            manager.invalidate_page_visual_revisions(self.DB, [q(12)], q(8))
-            answers.append(keys(manager._visual_states))
-            manager.invalidate_page_visual_revisions(self.DB, [q(13)])
-            manager.invalidate_layer_visual_revisions(self.DB, [q(3)])
-            answers.append(keys(manager._visual_states))
-            log.append("-- completions")
-            callbacks = list(service.queued_setting_callbacks)
-            order = list(reversed(callbacks)) if reverse else callbacks
-            for index, callback in enumerate(order):
-                callback(
-                    self._result(
-                        MutationOutcomeStatus.COMMITTED
-                        if all_committed or index % 3
-                        else MutationOutcomeStatus.REJECTED
-                    )
-                )
-                log.append(f"-- completion {index}")
+            self._schedule_visual_writes(ctx)
+            self._query_and_reproject(ctx)
+            self._schedule_cancel_and_invalidate(ctx)
+            self._complete_queued_settings(ctx, reverse, all_committed)
             manager.invalidate_layer_visual_revisions(self.DB, [q(2)])
             answers.append(keys(manager._visual_states))
             requests = [

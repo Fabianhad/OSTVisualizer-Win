@@ -15,6 +15,14 @@ from shiboken6 import isValid
 QT_OWNED_TOP_LEVEL_OBJECT_NAMES = frozenset({"qtooltip_label"})
 
 
+def _test_left_top_level_widgets_alive(leaked) -> AssertionError:
+    return AssertionError(
+        "the test left top-level widgets alive: "
+        f"{leaked}"
+        "; delete them (shiboken6.delete or deleteLater) in a cleanup",
+    )
+
+
 def flush_deferred_deletes() -> None:
     app = QtWidgets.QApplication.instance()
     if app is None:
@@ -55,9 +63,6 @@ def guard_top_level_widgets(testcase) -> None:
     def check():
         leaked = leaked_top_levels(before)
         if leaked:
-            raise AssertionError(
-                f"the test left top-level widgets alive: {leaked}; delete them "
-                "(shiboken6.delete or deleteLater) in a cleanup"
-            )
+            raise _test_left_top_level_widgets_alive(leaked)
 
     testcase.addCleanup(check)

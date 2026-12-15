@@ -24,6 +24,10 @@ from tests.helpers.workspace_state import with_workspace_state
 FileOperationHandler = with_workspace_state(FileOperationHandler)
 
 
+def _index_inventory_query() -> AssertionError:
+    return AssertionError("index inventory query has no FROM sys.indexes")
+
+
 def DatabaseMutationRequest(
     *,
     database_id,
@@ -149,7 +153,7 @@ class _InspectionCursor:
         self._last_sql = sql
         self.executed.append(sql)
         if "SELECT s.name, t.name, i.name" in sql and "FROM sys.indexes i" not in sql:
-            raise AssertionError("index inventory query has no FROM sys.indexes")
+            raise _index_inventory_query()
         return self
 
     def __enter__(self):
@@ -196,6 +200,55 @@ class _InspectionManager:
         yield self.lease
 
 
+_CREATION_FETCHONE_RESPONSES = (
+    ("snapshot_isolation_state", (1,)),
+    ("retention_period", None),
+    ("IS_ROLEMEMBER", (1, 1, 1, 1, 1)),
+    ("COUNT(*) FROM sys.tables", (0,)),
+    ("FROM sys.tables", (len(SQL_CLIENT_DIRECT_WRITE_TABLES), 0, 0)),
+    ("VIEW CHANGE TRACKING", (1, 1, 0, 0, 1)),
+    ("sp_getapplock", (0,)),
+    ("FROM [ostv].[Sessions]", (1,)),
+    ("database_guid", ("00000000-0000-0000-0000-000000000001",)),
+)
+
+_WRITER_FETCHONE_RESPONSES = (
+    ("DECLARE @MutationResources TABLE", None),
+    ("DECLARE @LockResult int", (0, None, None, None, None, 1)),
+    ("ostv_permission_snapshot", _canonical_writer_permission_snapshot),
+    ("IS_ROLEMEMBER", (1, 1, 1, 1, 1)),
+    (
+        "SchemaMigrations",
+        (
+            SQL_SCHEMA_V1.version,
+            SQL_SCHEMA_V1.checksum,
+            "READ_WRITE",
+            "ost_visualizer_only",
+            "disabled",
+            None,
+            1,
+            1,
+            1,
+            1,
+        ),
+    ),
+    ("FROM sys.tables", (len(SQL_CLIENT_DIRECT_WRITE_TABLES), 0, 0)),
+    ("VIEW CHANGE TRACKING", (1, 1, 0, 0, 1)),
+    ("sp_getapplock", (0,)),
+    ("FROM [ostv].[Sessions]", (1,)),
+    ("SELECT TOP (1) [DatabaseGuid]", ("00000000-0000-0000-0000-000000000001",)),
+    ("SELECT MAX([RefNo])", (None,)),
+    ("OUTPUT INSERTED.[Token]", (b"\x00\x00\x00\x00\x00\x00\x00\x01",)),
+)
+
+
+def _first_marker_response(sql, responses, default):
+    for marker, response in responses:
+        if marker in sql:
+            return response() if callable(response) else response
+    return default
+
+
 class _CreationCursor:
     def __init__(self):
         self._last_sql = ""
@@ -232,25 +285,9 @@ class _CreationCursor:
                 1,
                 1,
             )
-        if "snapshot_isolation_state" in self._last_sql:
-            return (1,)
-        if "retention_period" in self._last_sql:
-            return None
-        if "IS_ROLEMEMBER" in self._last_sql:
-            return (1, 1, 1, 1, 1)
-        if "COUNT(*) FROM sys.tables" in self._last_sql:
-            return (0,)
-        if "FROM sys.tables" in self._last_sql:
-            return (len(SQL_CLIENT_DIRECT_WRITE_TABLES), 0, 0)
-        if "VIEW CHANGE TRACKING" in self._last_sql:
-            return (1, 1, 0, 0, 1)
-        if "sp_getapplock" in self._last_sql:
-            return (0,)
-        if "FROM [ostv].[Sessions]" in self._last_sql:
-            return (1,)
-        if "database_guid" in self._last_sql:
-            return ("00000000-0000-0000-0000-000000000001",)
-        return (0,)
+        return _first_marker_response(
+            self._last_sql, _CREATION_FETCHONE_RESPONSES, (0,)
+        )
 
     def close(self):
         pass
@@ -289,42 +326,7 @@ class _WriterCursor(_CreationCursor):
         self.close_count = 0
 
     def fetchone(self):
-        if "DECLARE @MutationResources TABLE" in self._last_sql:
-            return None
-        if "DECLARE @LockResult int" in self._last_sql:
-            return (0, None, None, None, None, 1)
-        if "ostv_permission_snapshot" in self._last_sql:
-            return _canonical_writer_permission_snapshot()
-        if "IS_ROLEMEMBER" in self._last_sql:
-            return (1, 1, 1, 1, 1)
-        if "SchemaMigrations" in self._last_sql:
-            return (
-                SQL_SCHEMA_V1.version,
-                SQL_SCHEMA_V1.checksum,
-                "READ_WRITE",
-                "ost_visualizer_only",
-                "disabled",
-                None,
-                1,
-                1,
-                1,
-                1,
-            )
-        if "FROM sys.tables" in self._last_sql:
-            return (len(SQL_CLIENT_DIRECT_WRITE_TABLES), 0, 0)
-        if "VIEW CHANGE TRACKING" in self._last_sql:
-            return (1, 1, 0, 0, 1)
-        if "sp_getapplock" in self._last_sql:
-            return (0,)
-        if "FROM [ostv].[Sessions]" in self._last_sql:
-            return (1,)
-        if "SELECT TOP (1) [DatabaseGuid]" in self._last_sql:
-            return ("00000000-0000-0000-0000-000000000001",)
-        if "SELECT MAX([RefNo])" in self._last_sql:
-            return (None,)
-        if "OUTPUT INSERTED.[Token]" in self._last_sql:
-            return (b"\x00\x00\x00\x00\x00\x00\x00\x01",)
-        return None
+        return _first_marker_response(self._last_sql, _WRITER_FETCHONE_RESPONSES, None)
 
     def fetchall(self):
         if self._last_sql.startswith("SELECT [UID], [BidUID] FROM ["):

@@ -1,3 +1,4 @@
+import dataclasses
 import inspect
 import json
 import logging
@@ -64,7 +65,9 @@ from ost_visualizer.presentation.dialogs.sql_database_dialog import (
     SqlDatabasePropertiesResult,
 )
 from ost_visualizer.presentation.handlers.file_operation_handler import (
+    FileOperationDatabaseServices,
     FileOperationHandler,
+    FileOperationHandlerServices,
 )
 from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers.deferred_persistence_manager import (
@@ -132,10 +135,45 @@ from tests.presentation.utils.header_support import (
     _IconProvider as _header_support__IconProvider,
 )
 
+_FIXTURE_CREDENTIAL = "secret"
+_FIXTURE_PW = "pw"
+
 _FAILING_SAVE = 2
 
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _dialog_failed() -> RuntimeError:
+    return RuntimeError("dialog failed")
+
+
+def _coordinator_closed() -> RuntimeError:
+    return RuntimeError("coordinator closed")
+
+
+def _no_drain_after_a_failed_flush() -> AssertionError:
+    return AssertionError("no drain after a failed flush")
+
+
+def _disk_unavailable() -> OSError:
+    return OSError("disk unavailable")
+
+
+def _destroyed_dialog_must_not_be_read() -> AssertionError:
+    return AssertionError("a destroyed dialog must not be read")
+
+
+def _credential_store_unavailable() -> OSError:
+    return OSError("credential store unavailable")
+
+
+def _cannot_store(secret) -> OSError:
+    return OSError(f"cannot store {secret}")
+
+
+def _cannot_delete(secret) -> OSError:
+    return OSError(f"cannot delete {secret}")
 
 
 class FileOperationDeferredUnloadTests(unittest.TestCase):
@@ -182,14 +220,16 @@ class FileOperationDeferredUnloadTests(unittest.TestCase):
                 file_entries=entries,
                 update_entries=update_entries,
             ),
-            cleanup_deleted_files_use_case=None,
-            file_loading_service=None,
-            working_directory_service=None,
-            unload_file_fn=unload_file,
-            deferred_persistence_manager=deferred,
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(),
-            ui_state_manager=SimpleNamespace(selected_file_path="a.mdb"),
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=None,
+                file_loading_service=None,
+                working_directory_service=None,
+                unload_file_fn=unload_file,
+                deferred_persistence_manager=deferred,
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(),
+                ui_state_manager=SimpleNamespace(selected_file_path="a.mdb"),
+            ),
         )
         handler.unload_file()
         self.assertEqual(deferred.flush_calls, ["a.mdb"])
@@ -215,14 +255,16 @@ class FileOperationDeferredUnloadTests(unittest.TestCase):
                 file_entries=[FileEntry("a.mdb", is_checked=True)],
                 update_entries=updates.append,
             ),
-            cleanup_deleted_files_use_case=None,
-            file_loading_service=None,
-            working_directory_service=None,
-            unload_file_fn=lambda file_path: unload_calls.append(file_path) or True,
-            deferred_persistence_manager=deferred,
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(),
-            ui_state_manager=SimpleNamespace(selected_file_path="a.mdb"),
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=None,
+                file_loading_service=None,
+                working_directory_service=None,
+                unload_file_fn=lambda file_path: unload_calls.append(file_path) or True,
+                deferred_persistence_manager=deferred,
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(),
+                ui_state_manager=SimpleNamespace(selected_file_path="a.mdb"),
+            ),
         )
         with patch(
             "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
@@ -242,21 +284,23 @@ class FileOperationDeferredUnloadTests(unittest.TestCase):
             file_entries: ClassVar[list] = [FileEntry("a.mdb", is_checked=True)]
 
             def update_entries(self, _entries):
-                raise OSError("disk unavailable")
+                raise _disk_unavailable()
 
         handler = WorkspaceFileOperationHandler(
             window=None,
             icon_provider=None,
             event_bus=None,
             file_state_model=_FailingState(),
-            cleanup_deleted_files_use_case=None,
-            file_loading_service=None,
-            working_directory_service=None,
-            unload_file_fn=lambda file_path: unload_calls.append(file_path) or True,
-            deferred_persistence_manager=deferred,
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(),
-            ui_state_manager=SimpleNamespace(selected_file_path="a.mdb"),
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=None,
+                file_loading_service=None,
+                working_directory_service=None,
+                unload_file_fn=lambda file_path: unload_calls.append(file_path) or True,
+                deferred_persistence_manager=deferred,
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(),
+                ui_state_manager=SimpleNamespace(selected_file_path="a.mdb"),
+            ),
         )
         with patch(
             "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
@@ -289,14 +333,16 @@ class FileOperationDeferredUnloadTests(unittest.TestCase):
             icon_provider=None,
             event_bus=None,
             file_state_model=state,
-            cleanup_deleted_files_use_case=None,
-            file_loading_service=None,
-            working_directory_service=None,
-            unload_file_fn=lambda _file_path: False,
-            deferred_persistence_manager=deferred,
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(),
-            ui_state_manager=SimpleNamespace(selected_file_path="a.mdb"),
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=None,
+                file_loading_service=None,
+                working_directory_service=None,
+                unload_file_fn=lambda _file_path: False,
+                deferred_persistence_manager=deferred,
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(),
+                ui_state_manager=SimpleNamespace(selected_file_path="a.mdb"),
+            ),
         )
         with patch(
             "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
@@ -323,21 +369,23 @@ class FileOperationDeferredUnloadTests(unittest.TestCase):
             def update_entries(self, entries):
                 saves.append([entry.is_checked for entry in entries])
                 if len(saves) == _FAILING_SAVE:
-                    raise OSError("disk unavailable")
+                    raise _disk_unavailable()
 
         handler = WorkspaceFileOperationHandler(
             window=None,
             icon_provider=None,
             event_bus=None,
             file_state_model=_State(),
-            cleanup_deleted_files_use_case=None,
-            file_loading_service=None,
-            working_directory_service=None,
-            unload_file_fn=lambda _file_path: False,
-            deferred_persistence_manager=deferred,
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(),
-            ui_state_manager=SimpleNamespace(selected_file_path="a.mdb"),
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=None,
+                file_loading_service=None,
+                working_directory_service=None,
+                unload_file_fn=lambda _file_path: False,
+                deferred_persistence_manager=deferred,
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(),
+                ui_state_manager=SimpleNamespace(selected_file_path="a.mdb"),
+            ),
         )
         with patch(
             "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
@@ -419,27 +467,31 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
             icon_provider=None,
             event_bus=None,
             file_state_model=state,
-            cleanup_deleted_files_use_case=type(
-                "Cleanup", (), {"execute_and_save": lambda self: 0}
-            )(),
-            file_loading_service=SimpleNamespace(is_loaded=lambda _locator: False),
-            working_directory_service=None,
-            unload_file_fn=lambda locator: unloads.append(locator) or False,
-            deferred_persistence_manager=type(
-                "Deferred",
-                (),
-                {
-                    "flush_for_file": lambda self, _locator: True,
-                    "cancel_for_file": lambda self, _locator: None,
-                },
-            )(),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                stop_database_async=lambda database_id, reason, callback=None: (
-                    stops.append((database_id, reason, callback))
-                )
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=type(
+                    "Cleanup", (), {"execute_and_save": lambda self: 0}
+                )(),
+                file_loading_service=SimpleNamespace(is_loaded=lambda _locator: False),
+                working_directory_service=None,
+                unload_file_fn=lambda locator: unloads.append(locator) or False,
+                deferred_persistence_manager=type(
+                    "Deferred",
+                    (),
+                    {
+                        "flush_for_file": lambda self, _locator: True,
+                        "cancel_for_file": lambda self, _locator: None,
+                    },
+                )(),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    stop_database_async=lambda database_id, reason, callback=None: (
+                        stops.append((database_id, reason, callback))
+                    )
+                ),
             ),
-            credential_store=_cleanup_support__CredentialStore(),
+            database_services=FileOperationDatabaseServices(
+                credential_store=_cleanup_support__CredentialStore()
+            ),
         )
         with (
             patch(
@@ -524,27 +576,30 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
             icon_provider=None,
             event_bus=None,
             file_state_model=_State(),
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
-            ),
-            file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
-            working_directory_service=None,
-            unload_file_fn=lambda _locator: True,
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _locator: True,
-                cancel_for_file=lambda _locator: None,
-            ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                drain_database_mutations_async=lambda _database_id, callback: callback(
-                    True, ""
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
                 ),
-                stop_database_async=lambda _database_id, _reason, callback: (
-                    callbacks.append(callback)
+                file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
+                working_directory_service=None,
+                unload_file_fn=lambda _locator: True,
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda _locator: True,
+                    cancel_for_file=lambda _locator: None,
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    drain_database_mutations_async=lambda _database_id, callback: (
+                        callback(True, "")
+                    ),
+                    stop_database_async=lambda _database_id, _reason, callback: (
+                        callbacks.append(callback)
+                    ),
                 ),
             ),
-            credential_store=credentials,
-            database_descriptor_registry=registry,
+            database_services=FileOperationDatabaseServices(
+                credential_store=credentials, database_descriptor_registry=registry
+            ),
         )
         with patch(
             "ost_visualizer.presentation.handlers.file_operation_handler."
@@ -634,28 +689,31 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
             icon_provider=None,
             event_bus=None,
             file_state_model=state,
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
-            ),
-            file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
-            working_directory_service=None,
-            unload_file_fn=lambda _locator: True,
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _locator: True,
-                cancel_for_file=lambda _locator: None,
-            ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                drain_database_mutations_async=lambda _database_id, callback: callback(
-                    True, ""
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
                 ),
-                stop_database_async=lambda _database_id, _reason, callback: (
-                    callbacks.append(callback)
+                file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
+                working_directory_service=None,
+                unload_file_fn=lambda _locator: True,
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda _locator: True,
+                    cancel_for_file=lambda _locator: None,
                 ),
-                start_database=start_database,
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    drain_database_mutations_async=lambda _database_id, callback: (
+                        callback(True, "")
+                    ),
+                    stop_database_async=lambda _database_id, _reason, callback: (
+                        callbacks.append(callback)
+                    ),
+                    start_database=start_database,
+                ),
             ),
-            credential_store=credentials,
-            database_descriptor_registry=registry,
+            database_services=FileOperationDatabaseServices(
+                credential_store=credentials, database_descriptor_registry=registry
+            ),
         )
         with patch(
             "ost_visualizer.presentation.handlers.file_operation_handler."
@@ -787,23 +845,27 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                 publish=lambda event, **kwargs: published.append((event, kwargs))
             ),
             file_state_model=_State(),
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
-            ),
-            file_loading_service=SimpleNamespace(is_loaded=lambda _locator: False),
-            working_directory_service=None,
-            unload_file_fn=lambda _locator: True,
-            deferred_persistence_manager=SimpleNamespace(),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                stop_database_async=lambda database_id, reason, callback: (
-                    stop_callbacks.append((database_id, reason, callback))
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
                 ),
-                start_database=start_database,
+                file_loading_service=SimpleNamespace(is_loaded=lambda _locator: False),
+                working_directory_service=None,
+                unload_file_fn=lambda _locator: True,
+                deferred_persistence_manager=SimpleNamespace(),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    stop_database_async=lambda database_id, reason, callback: (
+                        stop_callbacks.append((database_id, reason, callback))
+                    ),
+                    start_database=start_database,
+                ),
             ),
-            database_capability_service=SimpleNamespace(
-                is_editable=lambda _database_id: False,
-                mark_connected=mark_connected,
+            database_services=FileOperationDatabaseServices(
+                database_capability_service=SimpleNamespace(
+                    is_editable=lambda _database_id: False,
+                    mark_connected=mark_connected,
+                )
             ),
         )
         with patch(
@@ -867,22 +929,26 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                     icon_provider=None,
                     event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
                     file_state_model=_State(),
-                    cleanup_deleted_files_use_case=SimpleNamespace(
-                        execute_and_save=lambda: None
-                    ),
-                    file_loading_service=SimpleNamespace(
-                        is_loaded=lambda _locator: False
-                    ),
-                    working_directory_service=None,
-                    unload_file_fn=lambda _locator: self.fail("no unload expected"),
-                    deferred_persistence_manager=SimpleNamespace(),
-                    ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-                    sql_collaboration_coordinator=SimpleNamespace(
-                        stop_database_async=lambda database_id, reason, callback, *, stops=stops: (
-                            stops.append((database_id, reason)),
-                            callback(True, ""),
+                    services=FileOperationHandlerServices(
+                        cleanup_deleted_files_use_case=SimpleNamespace(
+                            execute_and_save=lambda: None
                         ),
-                        start_database=starts.append,
+                        file_loading_service=SimpleNamespace(
+                            is_loaded=lambda _locator: False
+                        ),
+                        working_directory_service=None,
+                        unload_file_fn=lambda _locator: self.fail("no unload expected"),
+                        deferred_persistence_manager=SimpleNamespace(),
+                        ui_access_manager=SimpleNamespace(
+                            is_allowed=lambda _feature: True
+                        ),
+                        sql_collaboration_coordinator=SimpleNamespace(
+                            stop_database_async=lambda database_id, reason, callback, *, stops=stops: (
+                                stops.append((database_id, reason)),
+                                callback(True, ""),
+                            ),
+                            start_database=starts.append,
+                        ),
                     ),
                 )
                 with patch(
@@ -965,29 +1031,33 @@ class FileOperationHandlerSqlDialogTests(unittest.TestCase):
             icon_provider=self.icon_provider,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=state,
-            cleanup_deleted_files_use_case=None,
-            file_loading_service=SimpleNamespace(
-                is_loaded=lambda _locator: False,
-                load_file=lambda _locator: SimpleNamespace(
-                    success=True, file_path=location.database_guid
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=None,
+                file_loading_service=SimpleNamespace(
+                    is_loaded=lambda _locator: False,
+                    load_file=lambda _locator: SimpleNamespace(
+                        success=True, file_path=location.database_guid
+                    ),
+                ),
+                working_directory_service=None,
+                unload_file_fn=lambda _locator: False,
+                deferred_persistence_manager=None,
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    stop_database_async=lambda _database_id, _reason, callback: (
+                        callback(True, "")
+                    ),
+                    start_database=lambda _database_id, **kwargs: (
+                        kwargs["on_initial_open"](True, "") or True
+                    ),
                 ),
             ),
-            working_directory_service=None,
-            unload_file_fn=lambda _locator: False,
-            deferred_persistence_manager=None,
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                stop_database_async=lambda _database_id, _reason, callback: callback(
-                    True, ""
-                ),
-                start_database=lambda _database_id, **kwargs: (
-                    kwargs["on_initial_open"](True, "") or True
-                ),
+            database_services=FileOperationDatabaseServices(
+                database_catalog=_database_foundation_support__Catalog([]),
+                credential_store=store,
+                database_descriptor_registry=DatabaseDescriptorRegistry(),
+                sql_database_creator=_database_foundation_support__SqlDatabaseCreator(),
             ),
-            database_catalog=_database_foundation_support__Catalog([]),
-            credential_store=store,
-            database_descriptor_registry=DatabaseDescriptorRegistry(),
-            sql_database_creator=_database_foundation_support__SqlDatabaseCreator(),
         )
         with (
             patch(
@@ -1094,7 +1164,7 @@ class FileOperationHandlerCreationDialogIdentityTests(unittest.TestCase):
         )
 
         def failing_create():
-            raise RuntimeError("dialog failed")
+            raise _dialog_failed()
 
         handler._create_sql_database = failing_create
         with self.assertRaises(RuntimeError):
@@ -1543,15 +1613,17 @@ class OpenFilesWorkspaceContractTests(unittest.TestCase):
             icon_provider=_header_support__IconProvider(),
             event_bus=object(),
             file_state_model=file_state,
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
+                ),
+                file_loading_service=object(),
+                working_directory_service=object(),
+                unload_file_fn=lambda _database_id: True,
+                deferred_persistence_manager=object(),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=object(),
             ),
-            file_loading_service=object(),
-            working_directory_service=object(),
-            unload_file_fn=lambda _database_id: True,
-            deferred_persistence_manager=object(),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=object(),
             workspace_state_model=self.model,
         )
         with mock.patch(
@@ -1595,7 +1667,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 return QtWidgets.QDialog.DialogCode.Accepted
 
             def get_file_entries(self):
-                raise AssertionError("a destroyed dialog must not be read")
+                raise _destroyed_dialog_must_not_be_read()
 
             def cleanup(self):
                 cleanups.append(True)
@@ -1605,15 +1677,17 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=state,
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
+                ),
+                file_loading_service=SimpleNamespace(),
+                working_directory_service=None,
+                unload_file_fn=lambda _locator: True,
+                deferred_persistence_manager=SimpleNamespace(),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(),
             ),
-            file_loading_service=SimpleNamespace(),
-            working_directory_service=None,
-            unload_file_fn=lambda _locator: True,
-            deferred_persistence_manager=SimpleNamespace(),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(),
         )
         with patch(
             "ost_visualizer.presentation.handlers.file_operation_handler.OpenFilesDialog",
@@ -1658,28 +1732,32 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=state,
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
-            ),
-            file_loading_service=SimpleNamespace(is_loaded=lambda _locator: False),
-            working_directory_service=None,
-            unload_file_fn=lambda _locator: self.fail(
-                "An unavailable SQL database must not be unloaded from the repository"
-            ),
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _locator: self.fail(
-                    "Offline SQL uncheck must abandon deferred writes without flushing"
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
                 ),
-                cancel_for_file=cancelled.append,
+                file_loading_service=SimpleNamespace(is_loaded=lambda _locator: False),
+                working_directory_service=None,
+                unload_file_fn=lambda _locator: self.fail(
+                    "An unavailable SQL database must not be unloaded from the repository"
+                ),
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda _locator: self.fail(
+                        "Offline SQL uncheck must abandon deferred writes without flushing"
+                    ),
+                    cancel_for_file=cancelled.append,
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    stop_database_async=lambda database_id, reason="closed", callback=None: (
+                        stopped.append((database_id, reason))
+                    )
+                ),
             ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                stop_database_async=lambda database_id, reason="closed", callback=None: (
-                    stopped.append((database_id, reason))
+            database_services=FileOperationDatabaseServices(
+                database_capability_service=SimpleNamespace(
+                    mark_disconnected=disconnected.append
                 )
-            ),
-            database_capability_service=SimpleNamespace(
-                mark_disconnected=disconnected.append
             ),
         )
         with patch(
@@ -1725,23 +1803,25 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=_State(),
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
-            ),
-            file_loading_service=SimpleNamespace(
-                is_loaded=lambda locator: locator == descriptor.database_id
-            ),
-            working_directory_service=None,
-            unload_file_fn=lambda locator: unloads.append(locator) or True,
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda locator: flushed.append(locator) or True,
-                cancel_for_file=cancelled.append,
-            ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                drain_database_mutations_async=lambda database_id, callback: (
-                    drain_callbacks.append((database_id, callback))
-                )
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
+                ),
+                file_loading_service=SimpleNamespace(
+                    is_loaded=lambda locator: locator == descriptor.database_id
+                ),
+                working_directory_service=None,
+                unload_file_fn=lambda locator: unloads.append(locator) or True,
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda locator: flushed.append(locator) or True,
+                    cancel_for_file=cancelled.append,
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    drain_database_mutations_async=lambda database_id, callback: (
+                        drain_callbacks.append((database_id, callback))
+                    )
+                ),
             ),
         )
         with patch(
@@ -1788,10 +1868,10 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             callback(False, "")
 
         def drain_raises(_database_id, _callback):
-            raise RuntimeError("coordinator closed")
+            raise _coordinator_closed()
 
         def drain_must_not_run(_database_id, _callback):
-            raise AssertionError("no drain after a failed flush")
+            raise _no_drain_after_a_failed_flush()
 
         cases = (
             (
@@ -1843,23 +1923,27 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                     icon_provider=None,
                     event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
                     file_state_model=_State(),
-                    cleanup_deleted_files_use_case=SimpleNamespace(
-                        execute_and_save=lambda: None
-                    ),
-                    file_loading_service=SimpleNamespace(
-                        is_loaded=lambda locator: locator == descriptor.database_id
-                    ),
-                    working_directory_service=None,
-                    unload_file_fn=lambda locator, *, unloads=unloads: (
-                        unloads.append(locator) or True
-                    ),
-                    deferred_persistence_manager=SimpleNamespace(
-                        flush_for_file=lambda _locator, result=flush_result: result,
-                        cancel_for_file=cancelled.append,
-                    ),
-                    ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-                    sql_collaboration_coordinator=SimpleNamespace(
-                        drain_database_mutations_async=drain
+                    services=FileOperationHandlerServices(
+                        cleanup_deleted_files_use_case=SimpleNamespace(
+                            execute_and_save=lambda: None
+                        ),
+                        file_loading_service=SimpleNamespace(
+                            is_loaded=lambda locator: locator == descriptor.database_id
+                        ),
+                        working_directory_service=None,
+                        unload_file_fn=lambda locator, *, unloads=unloads: (
+                            unloads.append(locator) or True
+                        ),
+                        deferred_persistence_manager=SimpleNamespace(
+                            flush_for_file=lambda _locator, result=flush_result: result,
+                            cancel_for_file=cancelled.append,
+                        ),
+                        ui_access_manager=SimpleNamespace(
+                            is_allowed=lambda _feature: True
+                        ),
+                        sql_collaboration_coordinator=SimpleNamespace(
+                            drain_database_mutations_async=drain
+                        ),
                     ),
                 )
                 with (
@@ -1903,21 +1987,25 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=_State(),
-            cleanup_deleted_files_use_case=SimpleNamespace(),
-            file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
-            working_directory_service=None,
-            unload_file_fn=lambda locator: unloads.append(locator) or True,
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _locator: True,
-                cancel_for_file=lambda _locator: None,
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(),
+                file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
+                working_directory_service=None,
+                unload_file_fn=lambda locator: unloads.append(locator) or True,
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda _locator: True,
+                    cancel_for_file=lambda _locator: None,
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    drain_database_mutations_async=lambda _database_id, callback: (
+                        drain_callbacks.append(callback)
+                    )
+                ),
+                ui_state_manager=SimpleNamespace(
+                    selected_file_path=descriptor.database_id
+                ),
             ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                drain_database_mutations_async=lambda _database_id, callback: (
-                    drain_callbacks.append(callback)
-                )
-            ),
-            ui_state_manager=SimpleNamespace(selected_file_path=descriptor.database_id),
         )
         with patch(
             "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
@@ -1962,27 +2050,33 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=state,
-            cleanup_deleted_files_use_case=SimpleNamespace(),
-            file_loading_service=SimpleNamespace(is_loaded=lambda _locator: False),
-            working_directory_service=None,
-            unload_file_fn=lambda _locator: self.fail(
-                "Offline SQL detach must not call repository unload"
-            ),
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _locator: self.fail(
-                    "Offline SQL detach must not flush deferred writes"
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(),
+                file_loading_service=SimpleNamespace(is_loaded=lambda _locator: False),
+                working_directory_service=None,
+                unload_file_fn=lambda _locator: self.fail(
+                    "Offline SQL detach must not call repository unload"
                 ),
-                cancel_for_file=cancelled.append,
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda _locator: self.fail(
+                        "Offline SQL detach must not flush deferred writes"
+                    ),
+                    cancel_for_file=cancelled.append,
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    stop_database_async=lambda database_id, reason: stopped.append(
+                        (database_id, reason)
+                    )
+                ),
+                ui_state_manager=SimpleNamespace(
+                    selected_file_path=descriptor.database_id
+                ),
             ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                stop_database_async=lambda database_id, reason: stopped.append(
-                    (database_id, reason)
+            database_services=FileOperationDatabaseServices(
+                database_capability_service=SimpleNamespace(
+                    mark_disconnected=disconnected.append
                 )
-            ),
-            ui_state_manager=SimpleNamespace(selected_file_path=descriptor.database_id),
-            database_capability_service=SimpleNamespace(
-                mark_disconnected=disconnected.append
             ),
         )
         handler.unload_file()
@@ -2007,32 +2101,36 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             file_entries: ClassVar[list] = [original]
 
             def update_entries(self, _entries):
-                raise OSError("disk unavailable")
+                raise _disk_unavailable()
 
         handler = _startup_database_StartupFileOperationHandler(
             window=None,
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=_State(),
-            cleanup_deleted_files_use_case=SimpleNamespace(),
-            file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
-            working_directory_service=None,
-            unload_file_fn=lambda locator: unloaded.append(locator) or True,
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda locator: flushed.append(locator) or True,
-                cancel_for_file=cancelled.append,
-            ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                drain_database_mutations_async=lambda database_id, callback: (
-                    drains.append(database_id),
-                    callback(True, ""),
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(),
+                file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
+                working_directory_service=None,
+                unload_file_fn=lambda locator: unloaded.append(locator) or True,
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda locator: flushed.append(locator) or True,
+                    cancel_for_file=cancelled.append,
                 ),
-                stop_database_async=lambda database_id, reason: stopped.append(
-                    (database_id, reason)
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    drain_database_mutations_async=lambda database_id, callback: (
+                        drains.append(database_id),
+                        callback(True, ""),
+                    ),
+                    stop_database_async=lambda database_id, reason: stopped.append(
+                        (database_id, reason)
+                    ),
+                ),
+                ui_state_manager=SimpleNamespace(
+                    selected_file_path=descriptor.database_id
                 ),
             ),
-            ui_state_manager=SimpleNamespace(selected_file_path=descriptor.database_id),
         )
         with patch(
             "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
@@ -2075,22 +2173,26 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=state,
-            cleanup_deleted_files_use_case=SimpleNamespace(),
-            file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
-            working_directory_service=None,
-            unload_file_fn=lambda _locator: False,
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda locator: flushed.append(locator) or True,
-                cancel_for_file=cancelled.append,
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(),
+                file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
+                working_directory_service=None,
+                unload_file_fn=lambda _locator: False,
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda locator: flushed.append(locator) or True,
+                    cancel_for_file=cancelled.append,
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    drain_database_mutations_async=lambda database_id, callback: (
+                        drains.append(database_id),
+                        callback(True, ""),
+                    )
+                ),
+                ui_state_manager=SimpleNamespace(
+                    selected_file_path=descriptor.database_id
+                ),
             ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                drain_database_mutations_async=lambda database_id, callback: (
-                    drains.append(database_id),
-                    callback(True, ""),
-                )
-            ),
-            ui_state_manager=SimpleNamespace(selected_file_path=descriptor.database_id),
         )
         with patch(
             "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
@@ -2119,7 +2221,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 pass
 
             def update_entries(self, _entries):
-                raise OSError("disk unavailable")
+                raise _disk_unavailable()
 
         class _Dialog(_startup_database__OpenFilesDialogStub):
             def get_file_entries(self):
@@ -2134,18 +2236,20 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=_State(),
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
+                ),
+                file_loading_service=SimpleNamespace(),
+                working_directory_service=None,
+                unload_file_fn=lambda locator: unloads.append(locator) or True,
+                deferred_persistence_manager=SimpleNamespace(
+                    flush_for_file=lambda _locator: True,
+                    cancel_for_file=lambda _locator: None,
+                ),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(),
             ),
-            file_loading_service=SimpleNamespace(),
-            working_directory_service=None,
-            unload_file_fn=lambda locator: unloads.append(locator) or True,
-            deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _locator: True,
-                cancel_for_file=lambda _locator: None,
-            ),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(),
         )
         with (
             patch(
@@ -2187,7 +2291,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 return [unchecked]
 
             def commit_credential_changes(self):
-                raise OSError("credential store unavailable")
+                raise _credential_store_unavailable()
 
         state = _State()
         handler = _startup_database_StartupFileOperationHandler(
@@ -2195,15 +2299,17 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=state,
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
+                ),
+                file_loading_service=SimpleNamespace(),
+                working_directory_service=None,
+                unload_file_fn=lambda locator: unloads.append(locator) or True,
+                deferred_persistence_manager=SimpleNamespace(),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(),
             ),
-            file_loading_service=SimpleNamespace(),
-            working_directory_service=None,
-            unload_file_fn=lambda locator: unloads.append(locator) or True,
-            deferred_persistence_manager=SimpleNamespace(),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(),
         )
         with (
             patch(
@@ -2240,7 +2346,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             def update_entries(self, entries):
                 saves.append([entry.is_checked for entry in entries])
                 if len(saves) == _FAILING_SAVE:
-                    raise OSError("disk unavailable")
+                    raise _disk_unavailable()
                 self.file_entries = list(entries)
 
         class _Dialog(_startup_database__OpenFilesDialogStub):
@@ -2248,22 +2354,24 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 return [unchecked]
 
             def commit_credential_changes(self):
-                raise OSError("credential store unavailable")
+                raise _credential_store_unavailable()
 
         handler = _startup_database_StartupFileOperationHandler(
             window=None,
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=_State(),
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
+                ),
+                file_loading_service=SimpleNamespace(),
+                working_directory_service=None,
+                unload_file_fn=lambda locator: unloads.append(locator) or True,
+                deferred_persistence_manager=SimpleNamespace(),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(),
             ),
-            file_loading_service=SimpleNamespace(),
-            working_directory_service=None,
-            unload_file_fn=lambda locator: unloads.append(locator) or True,
-            deferred_persistence_manager=SimpleNamespace(),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(),
         )
         with (
             patch(
@@ -2303,7 +2411,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             def update_entries(self, entries):
                 self.update_count += 1
                 if self.update_count == _FAILING_SAVE:
-                    raise OSError("disk unavailable")
+                    raise _disk_unavailable()
                 self.file_entries = list(entries)
                 self.saved.append(
                     [(entry.database_id, entry.is_checked) for entry in entries]
@@ -2322,20 +2430,22 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=state,
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
+                ),
+                file_loading_service=SimpleNamespace(
+                    load_file=lambda _locator: SimpleNamespace(
+                        success=False,
+                        error_message="unavailable",
+                    )
+                ),
+                working_directory_service=None,
+                unload_file_fn=lambda _locator: True,
+                deferred_persistence_manager=SimpleNamespace(),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(),
             ),
-            file_loading_service=SimpleNamespace(
-                load_file=lambda _locator: SimpleNamespace(
-                    success=False,
-                    error_message="unavailable",
-                )
-            ),
-            working_directory_service=None,
-            unload_file_fn=lambda _locator: True,
-            deferred_persistence_manager=SimpleNamespace(),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(),
         )
         with (
             patch(
@@ -2401,22 +2511,26 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=state,
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
+                ),
+                file_loading_service=SimpleNamespace(
+                    load_file=lambda _locator: SimpleNamespace(
+                        success=False,
+                        error_message="unavailable",
+                    )
+                ),
+                working_directory_service=None,
+                unload_file_fn=lambda _locator: True,
+                deferred_persistence_manager=SimpleNamespace(),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(),
             ),
-            file_loading_service=SimpleNamespace(
-                load_file=lambda _locator: SimpleNamespace(
-                    success=False,
-                    error_message="unavailable",
+            database_services=FileOperationDatabaseServices(
+                database_capability_service=SimpleNamespace(
+                    mark_disconnected=disconnected.append
                 )
-            ),
-            working_directory_service=None,
-            unload_file_fn=lambda _locator: True,
-            deferred_persistence_manager=SimpleNamespace(),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(),
-            database_capability_service=SimpleNamespace(
-                mark_disconnected=disconnected.append
             ),
         )
         with (
@@ -2514,19 +2628,21 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             icon_provider=None,
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=state,
-            cleanup_deleted_files_use_case=SimpleNamespace(
-                execute_and_save=lambda: None
-            ),
-            file_loading_service=SimpleNamespace(is_loaded=lambda _locator: False),
-            working_directory_service=None,
-            unload_file_fn=lambda _locator: True,
-            deferred_persistence_manager=SimpleNamespace(),
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
-            sql_collaboration_coordinator=SimpleNamespace(
-                stop_database_async=lambda _database_id, _reason, callback: callback(
-                    True, ""
+            services=FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=SimpleNamespace(
+                    execute_and_save=lambda: None
                 ),
-                start_database=starts.append,
+                file_loading_service=SimpleNamespace(is_loaded=lambda _locator: False),
+                working_directory_service=None,
+                unload_file_fn=lambda _locator: True,
+                deferred_persistence_manager=SimpleNamespace(),
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                sql_collaboration_coordinator=SimpleNamespace(
+                    stop_database_async=lambda _database_id, _reason, callback: (
+                        callback(True, "")
+                    ),
+                    start_database=starts.append,
+                ),
             ),
         )
         with patch(
@@ -2780,15 +2896,19 @@ class _CompactFixture:
             _shared_autospec(IWindowIconProvider),
             _shared_autospec(EventBus),
             SimpleNamespace(file_entries=[self.entry]),
-            None,
-            None,
-            None,
-            self.unload,
-            self.deferred,
-            self.access,
-            _shared_autospec(SqlCollaborationCoordinator),
+            FileOperationHandlerServices(
+                None,
+                None,
+                None,
+                self.unload,
+                self.deferred,
+                self.access,
+                _shared_autospec(SqlCollaborationCoordinator),
+            ),
             make_workspace_state_model(),
-            database_maintenance_service=self.maintenance,
+            database_services=FileOperationDatabaseServices(
+                database_maintenance_service=self.maintenance
+            ),
         )
         self.confirm_answer = True
         self.warnings, self.infos, self.confirms = [], [], []
@@ -3444,7 +3564,7 @@ class _FlowState:
     def update_entries(self, entries):
         self.saves.append([(entry.database_id, entry.is_checked) for entry in entries])
         if len(self.saves) in self.fail_saves:
-            raise OSError("disk unavailable")
+            raise _disk_unavailable()
         self.file_entries = list(entries)
 
 
@@ -3587,7 +3707,26 @@ class _FlowFixture(unittest.TestCase):
             "database_capability_service": self.capability,
         }
         options.update(overrides)
-        return FileOperationHandler(**options)
+        return FileOperationHandler(
+            **{
+                name: options.pop(name)
+                for name in (
+                    "window",
+                    "icon_provider",
+                    "event_bus",
+                    "file_state_model",
+                    "workspace_state_model",
+                )
+            },
+            services=FileOperationHandlerServices(
+                **{
+                    field.name: options.pop(field.name)
+                    for field in dataclasses.fields(FileOperationHandlerServices)
+                    if field.name in options
+                }
+            ),
+            database_services=FileOperationDatabaseServices(**options),
+        )
 
     def open_files(self, handler, dialog_class):
         with patch(f"{_FOH}.OpenFilesDialog", dialog_class):
@@ -4501,7 +4640,7 @@ class FileOperationHandlerSqlCreationContractTests(_FlowFixture):
                         return QtWidgets.QDialog.DialogCode.Accepted
 
                     def result_data(inner):
-                        raise AssertionError("a destroyed dialog must not be read")
+                        raise _destroyed_dialog_must_not_be_read()
 
                     def cleanup(inner):
                         pass
@@ -4517,7 +4656,7 @@ class FileOperationHandlerSqlCreationContractTests(_FlowFixture):
         )
         state = _FlowState([existing])
         handler = self.creation_handler(state)
-        dialog = self.creation_dialog(location, password="secret")
+        dialog = self.creation_dialog(location, password=_FIXTURE_CREDENTIAL)
         with patch(f"{_FOH}.SqlDatabasePropertiesDialog", dialog):
             self.assertIs(handler.create_sql_database(), False)
         self.assertEqual(
@@ -4573,7 +4712,7 @@ class FileOperationHandlerSqlCreationContractTests(_FlowFixture):
         )
         state = _FlowState([], fail_saves={1})
         handler = self.creation_handler(state)
-        dialog = self.creation_dialog(location, password="pw")
+        dialog = self.creation_dialog(location, password=_FIXTURE_PW)
         with (
             patch(f"{_FOH}.SqlDatabasePropertiesDialog", dialog),
             patch.object(handler, "_open_created_sql_database") as opened,
@@ -4730,7 +4869,7 @@ class FileOperationHandlerWarningOwnerTests(_FlowFixture):
     def raising_dialog(self, selected):
         class _Dialog(_flow_dialog(selected)):
             def commit_credential_changes(self):
-                raise OSError("credential store unavailable")
+                raise _credential_store_unavailable()
 
         return _Dialog
 
@@ -5021,12 +5160,12 @@ class FileOperationHandlerSqlCreationSecretAndIdentityTests(_FlowFixture):
 
             def write_password(inner, target, username, password):
                 if inner.fail_write:
-                    raise OSError(f"cannot store {inner.secret}")
+                    raise _cannot_store(inner.secret)
                 super().write_password(target, username, password)
 
             def delete_password(inner, target):
                 if inner.fail_delete:
-                    raise OSError(f"cannot delete {inner.secret}")
+                    raise _cannot_delete(inner.secret)
                 super().delete_password(target)
 
         for label, fail_write, fail_saves, fail_delete in (

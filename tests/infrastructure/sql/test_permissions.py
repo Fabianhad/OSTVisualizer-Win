@@ -38,6 +38,14 @@ from tests.helpers.sql.cleanup_support import (
 _DIRECT_WRITE_TABLE_COUNT = len(SQL_CLIENT_DIRECT_WRITE_TABLES)
 
 
+def _must_not_connect_without_a_usable() -> AssertionError:
+    return AssertionError("must not connect without a usable request")
+
+
+def _programming_error_must_not_be_hidden() -> RuntimeError:
+    return RuntimeError("programming error must not be hidden")
+
+
 class PermissionsSqlCleanupTests(unittest.TestCase):
     def test_sql_edit_probe_requires_built_in_roles_and_collaboration_permissions(
         self,
@@ -313,7 +321,7 @@ class PermissionsSqlCleanupTests(unittest.TestCase):
     def test_unknown_descriptor_and_missing_sql_password_are_read_only(self):
         class _NeverConnects:
             def connection(self, _request, *, autocommit=False):
-                raise AssertionError("must not connect without a usable request")
+                raise _must_not_connect_without_a_usable()
 
         registry = DatabaseDescriptorRegistry()
         sql_auth = DatabaseDescriptor.for_sql_server(
@@ -427,7 +435,7 @@ class PermissionsProbeContractTests(unittest.TestCase):
         class _Manager:
             @contextlib.contextmanager
             def connection(self, _request, *, autocommit=False):
-                raise RuntimeError("programming error must not be hidden")
+                raise _programming_error_must_not_be_hidden()
                 yield
 
         registry, descriptor = self._registry()

@@ -7,6 +7,7 @@ from ...shared.texts import (
     LICENSE_THREAD_MANAGER_LOG_ERROR_JOINING_A_LICENSE_WORKER_DURING,
     LICENSE_THREAD_MANAGER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
 )
+from ..errors import license_operations_have_stopped, license_worker_cleanup_failed
 
 
 class LicenseThreadManager:
@@ -57,7 +58,7 @@ class LicenseThreadManager:
         thread = threading.Thread(target=run_operation, daemon=True)
         with self._lock:
             if self._closed:
-                raise RuntimeError("License operations have stopped")
+                raise license_operations_have_stopped()
             self._active_threads.append(thread)
             try:
                 thread.start()
@@ -115,7 +116,7 @@ class LicenseThreadManager:
         if len(errors) == 1:
             raise errors[0]
         if errors:
-            raise ExceptionGroup("License worker cleanup failed", errors)
+            raise license_worker_cleanup_failed(errors)
 
     def _remove_thread(self, thread: threading.Thread) -> None:
         with self._lock:

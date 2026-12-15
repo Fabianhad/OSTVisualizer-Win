@@ -40,6 +40,13 @@ from ...database.master_data_identity import (
     require_existing_unique_master_data_uid,
     require_unique_master_data_uids,
 )
+from ...database.sql_text import bracketed
+from ...errors import (
+    bidareas_uid_cannot_be_updated,
+    boolean_values_are_not_valid_access,
+    page_does_not_exist,
+    unsupported_access_integer_value,
+)
 from ...parsers.position_parser import convert_elevation_in_name
 from ..bid_settings_contract import fetch_optional_bid_settings_row
 from .constants import (
@@ -56,9 +63,91 @@ from .overlay_rect import (
 )
 from .serialization import encode_text_blob
 
+_REQUIRE_UNIQUE_MASTER_DATA_ROW_SQL = "SELECT [UID] FROM {table} WHERE [UID]=?"
+_REQUIRE_UNIQUE_MASTER_DATA_TARGETS_SQL = "SELECT [UID] FROM {table} WHERE {where_sql}"
+_REQUIRE_VALID_COVER_SHEET_FOLDER_UPDATES_SQL = (
+    "SELECT [UID], {parent_column} FROM [BidPageFolders] WHERE [BidUID]=?"
+)
+_NORMALIZE_CONDITIONS_FOR_SYSTEM_SQL = (
+    "SELECT {select_columns_sql} FROM [BidConditions] WHERE [BidUID]=?"
+)
+_DELETE_PAGES_CASCADE_UPDATE_SQL = (
+    "UPDATE [BidPages] SET [MasterPageUID]=NULL WHERE [BidUID]=? AND {where_sql}"
+)
+_DELETE_PAGES_CASCADE_SELECT_SQL = (
+    "SELECT [UID] FROM [BidComments] WHERE [BidUID]=? AND {where_sql}"
+)
+_DELETE_PAGES_CASCADE_UPDATE_2_SQL = (
+    "UPDATE [BidComments] SET [ParentCommentUID]=NULL WHERE [BidUID]=? AND {where_sql}"
+)
+_DELETE_PAGES_CASCADE_SELECT_2_SQL = (
+    "SELECT [UID] FROM [BidTakeoffs] WHERE [BidUID]=? AND {where_sql}"
+)
+_DELETE_PAGES_CASCADE_UPDATE_3_SQL = (
+    "UPDATE [BidTakeoffs] SET {reference_column}=NULL WHERE [BidUID]=? AND {where_sql}"
+)
+_DELETE_PAGES_CASCADE_DELETE_SQL = (
+    "DELETE FROM [AffectDPCTypGroupViews] WHERE [BidTypGroupViewUID] IN "
+    "(SELECT [UID] FROM [BidTypGroupViews] WHERE {where_sql})"
+)
+_DELETE_PAGES_CASCADE_DELETE_2_SQL = (
+    "DELETE FROM [BidHotLinks] WHERE [BidPageViewUID] IN (SELECT [UID] FROM "
+    "[BidNamedViews] WHERE {where_sql})"
+)
+_DELETE_PAGES_CASCADE_UPDATE_4_SQL = (
+    "UPDATE [Bids] SET [CoverSheetSelItemUID]=NULL WHERE "
+    "[CoverSheetSelItemType]=? AND {where_sql}"
+)
+_SAVE_EMPLOYEES_SQL = (
+    "DELETE FROM [BidTimeCards] WHERE [BidEmployeeUID] IN (SELECT [UID] FROM "
+    "[BidEmployees] WHERE {where_sql})"
+)
+_SAVE_CONDITION_TYPES_SQL = "SELECT [CdnTypeUID] FROM [BidConditions] WHERE {where_sql}"
+_REQUIRE_VALID_BID_AREA_CHANGES_SQL = (
+    "SELECT [UID], {parent_column} FROM [BidAreas] WHERE [BidUID]=?"
+)
+_SAVE_BID_AREAS_DELETE_SQL = (
+    "DELETE FROM [BidAreaTranslations] WHERE {translation_columns_sql}"
+)
+_SAVE_BID_AREAS_DELETE_2_SQL = "DELETE FROM {table} WHERE [BidAreaUID]=?"
+
+
+def _bidareas_uid_does_not_belong(uid, bid_uid) -> MissingBidOwnedUidError:
+    return MissingBidOwnedUidError(
+        f"BidAreas.UID={uid} does not belong to Bids.UID={bid_uid}."
+    )
+
+
+def _bidpagefolders_uid_does_not_belong(uid, bid_uid) -> MissingBidOwnedUidError:
+    return MissingBidOwnedUidError(
+        f"BidPageFolders.UID={uid} does not belong to Bids.UID={bid_uid}.",
+    )
+
+
+def _bidareas_uid_references_missing_bidareas_uid(
+    child_uid, parent_uid
+) -> DanglingBidOwnedReferenceError:
+    return DanglingBidOwnedReferenceError(
+        "BidAreas.UID="
+        f"{child_uid}"
+        " references missing BidAreas.UID="
+        f"{parent_uid}"
+        " through ParentUID.",
+    )
+
+
+def _bidareas_uid_has_a_non_authoritative(
+    child_uid, raw_key
+) -> MissingBidOwnedUidError:
+    return MissingBidOwnedUidError(
+        f"BidAreas.UID={child_uid} has a non-authoritative ParentUID {raw_key}.",
+    )
+
 
 def _require_unique_master_data_row(cursor, table: str, uid: int) -> None:
-    cursor.execute(f"SELECT [UID] FROM [{table}] WHERE [UID]=?", uid)
+    cursor.execute(
+        _REQUIRE_UNIQUE_MASTER_DATA_ROW_SQL.format(table=bracketed(table)), uid
+    )
     require_unique_master_data_uids(
         (row[0] for row in cursor.fetchall()),
         table,
@@ -84,7 +173,49 @@ def _require_folder_not_in_chain(folder_uid: str, chain_uids: set) -> None:
 
 def _require_page_row(row, page_uid) -> None:
     if row is None:
-        raise ValueError(f"Page {page_uid} does not exist")
+        raise page_does_not_exist(page_uid)
+
+
+def _require_cover_sheet_existing_uids(cursor, schema, bid_uid, updates: dict) -> None:
+    existing_page_uids = list(updates.get("deleted_page_uids", []))
+    existing_page_uids.extend(
+        page["uid"] for page in updates.get("pages", []) if page.get("uid") is not None
+    )
+    require_existing_bid_scoped_uid_matches(
+        cursor, "BidPages", existing_page_uids, int(bid_uid)
+    )
+    existing_folder_uids = list(updates.get("deleted_folder_uids", []))
+    existing_folder_uids.extend(
+        folder["uid"] for folder in updates.get("folders", []) if folder.get("uid")
+    )
+    if existing_folder_uids and not schema.optional_table_missing("BidPageFolders"):
+        require_unique_bid_owned_uid_matches(
+            cursor, "BidPageFolders", existing_folder_uids
+        )
+
+
+def _order_new_folders_parent_first(pending_new_folders: list) -> list:
+    folders_by_local_uid = dict(pending_new_folders)
+    ordered_new_folders = []
+    appended_folder_uids = set()
+    for local_uid, new_folder in pending_new_folders:
+        chain = []
+        chain_uids = set()
+        current_uid = local_uid
+        current_folder = new_folder
+        while current_uid not in appended_folder_uids:
+            _require_folder_not_in_chain(current_uid, chain_uids)
+            chain.append((current_uid, current_folder))
+            chain_uids.add(current_uid)
+            parent_uid = str(current_folder.get("parent_uid") or "")
+            current_folder = folders_by_local_uid.get(parent_uid)
+            if current_folder is None:
+                break
+            current_uid = parent_uid
+        for pending_folder in reversed(chain):
+            ordered_new_folders.append(pending_folder)
+            appended_folder_uids.add(pending_folder[0])
+    return ordered_new_folders
 
 
 class SettingsOperationsMixin(AccessIdentityAllocationMixin):
@@ -95,7 +226,9 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         for uid_chunk in self._iter_access_chunks(uid_ints):
             where_sql, where_params = self._uid_where_clause("UID", uid_chunk)
             cursor.execute(
-                f"SELECT [UID] FROM [{table}] WHERE {where_sql}",
+                _REQUIRE_UNIQUE_MASTER_DATA_TARGETS_SQL.format(
+                    table=bracketed(table), where_sql=where_sql
+                ),
                 *where_params,
             )
             matching_rows.extend(cursor.fetchall())
@@ -138,27 +271,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 require_existing_unique_bid_owned_uid_matches(
                     cursor, "Bids", (bid_uid,)
                 )
-                existing_page_uids = list(updates.get("deleted_page_uids", []))
-                existing_page_uids.extend(
-                    page["uid"]
-                    for page in updates.get("pages", [])
-                    if page.get("uid") is not None
-                )
-                require_existing_bid_scoped_uid_matches(
-                    cursor, "BidPages", existing_page_uids, int(bid_uid)
-                )
-                existing_folder_uids = list(updates.get("deleted_folder_uids", []))
-                existing_folder_uids.extend(
-                    folder["uid"]
-                    for folder in updates.get("folders", [])
-                    if folder.get("uid")
-                )
-                if existing_folder_uids and not schema.optional_table_missing(
-                    "BidPageFolders"
-                ):
-                    require_unique_bid_owned_uid_matches(
-                        cursor, "BidPageFolders", existing_folder_uids
-                    )
+                _require_cover_sheet_existing_uids(cursor, schema, bid_uid, updates)
                 bid_uid_int = int(bid_uid)
                 self._require_valid_cover_sheet_folder_updates(
                     cursor,
@@ -176,33 +289,9 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     old_mb = int(row[0] or 0) if row else new_mb
                 notes = updates.get("notes", "") or ""
                 notes = encode_text_blob(notes)
-                job_status_uid = self._optional_integer(updates.get("job_status_uid"))
-                estimator_uid = self._optional_integer(updates.get("estimator_uid"))
-                master_reference_values: dict[str, object] = {}
-                if schema.column_exists("Bids", "JobStatusUID"):
-                    if schema.optional_table_missing("JobStatuses"):
-                        _require_no_reference(
-                            job_status_uid,
-                            SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_10,
-                        )
-                    else:
-                        if job_status_uid is not None:
-                            require_existing_unique_master_data_uid(
-                                cursor, "JobStatuses", job_status_uid
-                            )
-                        master_reference_values["JobStatusUID"] = job_status_uid
-                if schema.column_exists("Bids", "EstimatorUID"):
-                    if schema.optional_table_missing("Employees"):
-                        _require_no_reference(
-                            estimator_uid,
-                            SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_11,
-                        )
-                    else:
-                        if estimator_uid is not None:
-                            require_existing_unique_master_data_uid(
-                                cursor, "Employees", estimator_uid
-                            )
-                        master_reference_values["EstimatorUID"] = estimator_uid
+                master_reference_values = self._cover_sheet_master_reference_values(
+                    cursor, schema, updates
+                )
                 bid_no = self._optional_integer(updates.get("bid_no"))
                 bid_date = updates.get("bid_date")
                 if bid_date in (None, ""):
@@ -235,245 +324,15 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     self._normalize_conditions_for_system(
                         cursor, bid_uid_int, metric=(new_mb == 1)
                     )
-                deleted_page_ints = self._normalize_int_uids(
-                    updates.get("deleted_page_uids", []), "BidPages"
+                self._delete_cover_sheet_pages_and_folders(
+                    cursor, schema, bid_uid_int, updates
                 )
-                if deleted_page_ints:
-                    self._delete_pages_cascade(
-                        cursor, schema, bid_uid_int, deleted_page_ints
-                    )
-                deleted_folder_ints = self._normalize_int_uids(
-                    updates.get("deleted_folder_uids", []), "BidPageFolders"
+                local_uid_map = self._save_cover_sheet_folders(
+                    cursor, schema, bid_uid, updates
                 )
-                if deleted_folder_ints and schema.column_exists(
-                    "BidPages", "BidPageFolderUID"
-                ):
-                    self._execute_uid_in_update_chunks(
-                        cursor,
-                        "BidPages",
-                        "BidPageFolderUID",
-                        {"BidPageFolderUID": None},
-                        deleted_folder_ints,
-                    )
-                if deleted_folder_ints and not schema.optional_table_missing(
-                    "BidPageFolders"
-                ):
-                    if schema.column_exists("BidPageFolders", "ParentUID"):
-                        self._execute_uid_in_update_chunks(
-                            cursor,
-                            "BidPageFolders",
-                            "ParentUID",
-                            {"ParentUID": None},
-                            deleted_folder_ints,
-                        )
-                    self._require_write_columns(schema, "BidPageFolders", ("UID",))
-                    self._execute_uid_in_delete_chunks(
-                        cursor, "BidPageFolders", "UID", deleted_folder_ints
-                    )
-                local_uid_map: dict = {}
-                new_folders = list(updates.get("new_folders", []))
-                pending_new_folders = [
-                    (
-                        str(folder.get("local_uid") or f"__new_folder_{index}"),
-                        folder,
-                    )
-                    for index, folder in enumerate(new_folders)
-                ]
-                new_folder_uids = tuple(
-                    self._next_uids_preserving_references(
-                        cursor, schema, "BidPageFolders", len(new_folders)
-                    )
+                self._save_cover_sheet_pages(
+                    cursor, schema, bid_uid, updates, local_uid_map
                 )
-                local_uid_map.update(
-                    {
-                        local_uid: assigned_uid
-                        for (local_uid, _folder), assigned_uid in zip(
-                            pending_new_folders, new_folder_uids, strict=False
-                        )
-                    }
-                )
-                folders_by_local_uid = dict(pending_new_folders)
-                ordered_new_folders = []
-                appended_folder_uids = set()
-                for local_uid, new_folder in pending_new_folders:
-                    chain = []
-                    chain_uids = set()
-                    current_uid = local_uid
-                    current_folder = new_folder
-                    while current_uid not in appended_folder_uids:
-                        _require_folder_not_in_chain(current_uid, chain_uids)
-                        chain.append((current_uid, current_folder))
-                        chain_uids.add(current_uid)
-                        parent_uid = str(current_folder.get("parent_uid") or "")
-                        current_folder = folders_by_local_uid.get(parent_uid)
-                        if current_folder is None:
-                            break
-                        current_uid = parent_uid
-                    for pending_folder in reversed(chain):
-                        ordered_new_folders.append(pending_folder)
-                        appended_folder_uids.add(pending_folder[0])
-                for local_uid, new_folder in ordered_new_folders:
-                    assigned_uid = local_uid_map[local_uid]
-                    name = (
-                        new_folder.get("name") or SETTINGS_OPERATIONS_LABEL_NEW_FOLDER
-                    )
-                    parent_uid_val = self._resolve_folder_uid(
-                        new_folder.get("parent_uid"),
-                        local_uid_map,
-                        invalid_as_none=False,
-                    )
-                    self._execute_insert_values(
-                        cursor,
-                        schema,
-                        "BidPageFolders",
-                        {
-                            "UID": assigned_uid,
-                            "BidUID": int(bid_uid),
-                            "Name": name,
-                            "ParentUID": parent_uid_val,
-                        },
-                        ("UID", "BidUID", "Name"),
-                        "save_cover_sheet_new_folder",
-                    )
-                for folder in updates.get("folders", []):
-                    if not folder.get("uid") or not folder.get("name"):
-                        continue
-                    parent_uid_val = self._resolve_folder_uid(
-                        folder.get("parent_uid"),
-                        local_uid_map,
-                        invalid_as_none=False,
-                    )
-                    self._execute_update_values(
-                        cursor,
-                        schema,
-                        "BidPageFolders",
-                        {"Name": folder["name"], "ParentUID": parent_uid_val},
-                        ("UID", "Name"),
-                        "[UID]=?",
-                        [int(folder["uid"])],
-                        "save_cover_sheet_folder",
-                    )
-                pages = list(updates.get("pages", []))
-                new_pages = [
-                    page
-                    for page in pages
-                    if page.get("width") is not None and page.get("uid") is None
-                ]
-                new_page_uids = iter(
-                    self._next_uids_preserving_references(
-                        cursor, schema, "BidPages", len(new_pages)
-                    )
-                )
-                for page in pages:
-                    if page.get("width") is None:
-                        continue
-                    if page.get("uid") is None:
-                        folder_uid_val = self._resolve_folder_uid(
-                            page.get("folder_uid"),
-                            local_uid_map,
-                            invalid_as_none=True,
-                        )
-                        new_guid = "{" + str(uuid.uuid4()).upper() + "}"
-                        assigned_page_uid = next(new_page_uids)
-                        overlay_values = replacement_overlay_storage_values(
-                            self._windows_path_separators(page.get("overlay_path")),
-                            page["width"],
-                            page["height"],
-                            page["scale_factor1"],
-                            page["scale_factor2"],
-                            original_image_path=page.get("image_path") or "",
-                        )
-                        self._execute_insert_values(
-                            cursor,
-                            schema,
-                            "BidPages",
-                            {
-                                "UID": assigned_page_uid,
-                                "BidUID": int(bid_uid),
-                                "SheetNo": page.get("sheet_no") or "",
-                                "Name": page.get("name") or "",
-                                "Width": page["width"],
-                                "Height": page["height"],
-                                "ScaleFactor1": page["scale_factor1"],
-                                "ScaleFactor2": page["scale_factor2"],
-                                "Show": page["show_mode"],
-                                "RasterDrawMethod": 1,
-                                "ScaleStyle": 1,
-                                "GUID": new_guid,
-                                "Index1": page.get("index") or 1,
-                                "Sequence": page.get("sequence") or 1,
-                                "MultiPageCount": page.get("multi_page_count") or 0,
-                                "ImagePath": self._windows_path_separators(
-                                    page.get("image_path")
-                                ),
-                                **overlay_values,
-                                "BidPageFolderUID": folder_uid_val,
-                            },
-                            ("UID", "BidUID"),
-                            "save_cover_sheet_new_page",
-                        )
-                    else:
-                        page_uid = int(page["uid"])
-                        folder_uid_val = self._resolve_folder_uid(
-                            page.get("folder_uid"),
-                            local_uid_map,
-                            invalid_as_none=False,
-                        )
-                        overlay_path = self._windows_path_separators(
-                            page.get("overlay_path")
-                        )
-                        cursor.execute(
-                            "SELECT [OverlayImagePath] FROM [BidPages] WHERE [UID]=?",
-                            page_uid,
-                        )
-                        overlay_row = cursor.fetchone()
-                        _require_page_row(overlay_row, page_uid)
-                        overlay_replaced = overlay_path_storage_identity(
-                            overlay_row[0]
-                        ) != overlay_path_storage_identity(overlay_path)
-                        overlay_values = {"OverlayImagePath": overlay_path}
-                        if overlay_replaced:
-                            overlay_values = replacement_overlay_storage_values(
-                                overlay_path,
-                                page["width"],
-                                page["height"],
-                                page["scale_factor1"],
-                                page["scale_factor2"],
-                                original_image_path=page.get("image_path") or "",
-                            )
-                        self._rescale_page_content_for_scale_change(
-                            cursor,
-                            schema,
-                            page_uid,
-                            page["scale_factor1"],
-                            page["scale_factor2"],
-                            rescale_overlay=not overlay_replaced,
-                        )
-                        self._execute_update_values(
-                            cursor,
-                            schema,
-                            "BidPages",
-                            {
-                                "Width": page["width"],
-                                "Height": page["height"],
-                                "ScaleFactor1": page["scale_factor1"],
-                                "ScaleFactor2": page["scale_factor2"],
-                                "Show": page["show_mode"],
-                                "SheetNo": page.get("sheet_no") or "",
-                                "Index1": page.get("index") or 1,
-                                "Name": page.get("name") or "",
-                                "ImagePath": self._windows_path_separators(
-                                    page.get("image_path")
-                                ),
-                                **overlay_values,
-                                "BidPageFolderUID": folder_uid_val,
-                                "Sequence": page.get("sequence") or 1,
-                            },
-                            ("UID",),
-                            "[UID]=?",
-                            [page_uid],
-                            "save_cover_sheet_page",
-                        )
                 return True
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
@@ -482,6 +341,270 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 "Failed to save cover sheet for bid %s in %s", bid_uid, db_path
             )
             return False
+
+    def _cover_sheet_master_reference_values(
+        self, cursor, schema, updates: dict
+    ) -> dict[str, object]:
+        job_status_uid = self._optional_integer(updates.get("job_status_uid"))
+        estimator_uid = self._optional_integer(updates.get("estimator_uid"))
+        master_reference_values: dict[str, object] = {}
+        if schema.column_exists("Bids", "JobStatusUID"):
+            if schema.optional_table_missing("JobStatuses"):
+                _require_no_reference(
+                    job_status_uid,
+                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_10,
+                )
+            else:
+                if job_status_uid is not None:
+                    require_existing_unique_master_data_uid(
+                        cursor, "JobStatuses", job_status_uid
+                    )
+                master_reference_values["JobStatusUID"] = job_status_uid
+        if schema.column_exists("Bids", "EstimatorUID"):
+            if schema.optional_table_missing("Employees"):
+                _require_no_reference(
+                    estimator_uid,
+                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_11,
+                )
+            else:
+                if estimator_uid is not None:
+                    require_existing_unique_master_data_uid(
+                        cursor, "Employees", estimator_uid
+                    )
+                master_reference_values["EstimatorUID"] = estimator_uid
+        return master_reference_values
+
+    def _delete_cover_sheet_pages_and_folders(
+        self, cursor, schema, bid_uid_int: int, updates: dict
+    ) -> None:
+        deleted_page_ints = self._normalize_int_uids(
+            updates.get("deleted_page_uids", []), "BidPages"
+        )
+        if deleted_page_ints:
+            self._delete_pages_cascade(cursor, schema, bid_uid_int, deleted_page_ints)
+        deleted_folder_ints = self._normalize_int_uids(
+            updates.get("deleted_folder_uids", []), "BidPageFolders"
+        )
+        if deleted_folder_ints and schema.column_exists("BidPages", "BidPageFolderUID"):
+            self._execute_uid_in_update_chunks(
+                cursor,
+                "BidPages",
+                "BidPageFolderUID",
+                {"BidPageFolderUID": None},
+                deleted_folder_ints,
+            )
+        if deleted_folder_ints and not schema.optional_table_missing("BidPageFolders"):
+            if schema.column_exists("BidPageFolders", "ParentUID"):
+                self._execute_uid_in_update_chunks(
+                    cursor,
+                    "BidPageFolders",
+                    "ParentUID",
+                    {"ParentUID": None},
+                    deleted_folder_ints,
+                )
+            self._require_write_columns(schema, "BidPageFolders", ("UID",))
+            self._execute_uid_in_delete_chunks(
+                cursor, "BidPageFolders", "UID", deleted_folder_ints
+            )
+
+    def _save_cover_sheet_folders(
+        self, cursor, schema, bid_uid: str, updates: dict
+    ) -> dict:
+        local_uid_map: dict = {}
+        new_folders = list(updates.get("new_folders", []))
+        pending_new_folders = [
+            (
+                str(folder.get("local_uid") or f"__new_folder_{index}"),
+                folder,
+            )
+            for index, folder in enumerate(new_folders)
+        ]
+        new_folder_uids = tuple(
+            self._next_uids_preserving_references(
+                cursor, schema, "BidPageFolders", len(new_folders)
+            )
+        )
+        local_uid_map.update(
+            {
+                local_uid: assigned_uid
+                for (local_uid, _folder), assigned_uid in zip(
+                    pending_new_folders, new_folder_uids, strict=False
+                )
+            }
+        )
+        for local_uid, new_folder in _order_new_folders_parent_first(
+            pending_new_folders
+        ):
+            assigned_uid = local_uid_map[local_uid]
+            name = new_folder.get("name") or SETTINGS_OPERATIONS_LABEL_NEW_FOLDER
+            parent_uid_val = self._resolve_folder_uid(
+                new_folder.get("parent_uid"),
+                local_uid_map,
+                invalid_as_none=False,
+            )
+            self._execute_insert_values(
+                cursor,
+                schema,
+                "BidPageFolders",
+                {
+                    "UID": assigned_uid,
+                    "BidUID": int(bid_uid),
+                    "Name": name,
+                    "ParentUID": parent_uid_val,
+                },
+                ("UID", "BidUID", "Name"),
+                "save_cover_sheet_new_folder",
+            )
+        for folder in updates.get("folders", []):
+            if not folder.get("uid") or not folder.get("name"):
+                continue
+            parent_uid_val = self._resolve_folder_uid(
+                folder.get("parent_uid"),
+                local_uid_map,
+                invalid_as_none=False,
+            )
+            self._execute_update_values(
+                cursor,
+                schema,
+                "BidPageFolders",
+                {"Name": folder["name"], "ParentUID": parent_uid_val},
+                ("UID", "Name"),
+                "[UID]=?",
+                [int(folder["uid"])],
+                "save_cover_sheet_folder",
+            )
+        return local_uid_map
+
+    def _save_cover_sheet_pages(
+        self, cursor, schema, bid_uid: str, updates: dict, local_uid_map: dict
+    ) -> None:
+        pages = list(updates.get("pages", []))
+        new_pages = [
+            page
+            for page in pages
+            if page.get("width") is not None and page.get("uid") is None
+        ]
+        new_page_uids = iter(
+            self._next_uids_preserving_references(
+                cursor, schema, "BidPages", len(new_pages)
+            )
+        )
+        for page in pages:
+            if page.get("width") is None:
+                continue
+            if page.get("uid") is None:
+                self._insert_cover_sheet_page(
+                    cursor, schema, bid_uid, page, local_uid_map, new_page_uids
+                )
+            else:
+                self._update_cover_sheet_page(cursor, schema, page, local_uid_map)
+
+    def _insert_cover_sheet_page(
+        self, cursor, schema, bid_uid: str, page: dict, local_uid_map, new_page_uids
+    ) -> None:
+        folder_uid_val = self._resolve_folder_uid(
+            page.get("folder_uid"),
+            local_uid_map,
+            invalid_as_none=True,
+        )
+        new_guid = "{" + str(uuid.uuid4()).upper() + "}"
+        assigned_page_uid = next(new_page_uids)
+        overlay_values = replacement_overlay_storage_values(
+            self._windows_path_separators(page.get("overlay_path")),
+            page["width"],
+            page["height"],
+            page["scale_factor1"],
+            page["scale_factor2"],
+            original_image_path=page.get("image_path") or "",
+        )
+        self._execute_insert_values(
+            cursor,
+            schema,
+            "BidPages",
+            {
+                "UID": assigned_page_uid,
+                "BidUID": int(bid_uid),
+                "SheetNo": page.get("sheet_no") or "",
+                "Name": page.get("name") or "",
+                "Width": page["width"],
+                "Height": page["height"],
+                "ScaleFactor1": page["scale_factor1"],
+                "ScaleFactor2": page["scale_factor2"],
+                "Show": page["show_mode"],
+                "RasterDrawMethod": 1,
+                "ScaleStyle": 1,
+                "GUID": new_guid,
+                "Index1": page.get("index") or 1,
+                "Sequence": page.get("sequence") or 1,
+                "MultiPageCount": page.get("multi_page_count") or 0,
+                "ImagePath": self._windows_path_separators(page.get("image_path")),
+                **overlay_values,
+                "BidPageFolderUID": folder_uid_val,
+            },
+            ("UID", "BidUID"),
+            "save_cover_sheet_new_page",
+        )
+
+    def _update_cover_sheet_page(
+        self, cursor, schema, page: dict, local_uid_map
+    ) -> None:
+        page_uid = int(page["uid"])
+        folder_uid_val = self._resolve_folder_uid(
+            page.get("folder_uid"),
+            local_uid_map,
+            invalid_as_none=False,
+        )
+        overlay_path = self._windows_path_separators(page.get("overlay_path"))
+        cursor.execute(
+            "SELECT [OverlayImagePath] FROM [BidPages] WHERE [UID]=?",
+            page_uid,
+        )
+        overlay_row = cursor.fetchone()
+        _require_page_row(overlay_row, page_uid)
+        overlay_replaced = overlay_path_storage_identity(
+            overlay_row[0]
+        ) != overlay_path_storage_identity(overlay_path)
+        overlay_values = {"OverlayImagePath": overlay_path}
+        if overlay_replaced:
+            overlay_values = replacement_overlay_storage_values(
+                overlay_path,
+                page["width"],
+                page["height"],
+                page["scale_factor1"],
+                page["scale_factor2"],
+                original_image_path=page.get("image_path") or "",
+            )
+        self._rescale_page_content_for_scale_change(
+            cursor,
+            schema,
+            page_uid,
+            page["scale_factor1"],
+            page["scale_factor2"],
+            rescale_overlay=not overlay_replaced,
+        )
+        self._execute_update_values(
+            cursor,
+            schema,
+            "BidPages",
+            {
+                "Width": page["width"],
+                "Height": page["height"],
+                "ScaleFactor1": page["scale_factor1"],
+                "ScaleFactor2": page["scale_factor2"],
+                "Show": page["show_mode"],
+                "SheetNo": page.get("sheet_no") or "",
+                "Index1": page.get("index") or 1,
+                "Name": page.get("name") or "",
+                "ImagePath": self._windows_path_separators(page.get("image_path")),
+                **overlay_values,
+                "BidPageFolderUID": folder_uid_val,
+                "Sequence": page.get("sequence") or 1,
+            },
+            ("UID",),
+            "[UID]=?",
+            [page_uid],
+            "save_cover_sheet_page",
+        )
 
     @staticmethod
     def _require_valid_cover_sheet_folder_updates(
@@ -522,7 +645,9 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         schema.require_column("BidPageFolders", "BidUID")
         parent_column = "[ParentUID]" if has_parent_column else "NULL AS [ParentUID]"
         cursor.execute(
-            f"SELECT [UID], {parent_column} FROM [BidPageFolders] WHERE [BidUID]=?",
+            _REQUIRE_VALID_COVER_SHEET_FOLDER_UPDATES_SQL.format(
+                parent_column=parent_column
+            ),
             bid_uid,
         )
         rows = cursor.fetchall()
@@ -531,9 +656,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         deleted = {str(int(uid)) for uid in deleted_uids}
         for uid in deleted:
             if uid not in parent_by_uid:
-                raise MissingBidOwnedUidError(
-                    f"BidPageFolders.UID={uid} does not belong to Bids.UID={bid_uid}."
-                )
+                raise _bidpagefolders_uid_does_not_belong(uid, bid_uid)
             del parent_by_uid[uid]
         for uid, parent_uid in tuple(parent_by_uid.items()):
             if parent_uid not in (None, "", 0, "0") and str(int(parent_uid)) in deleted:
@@ -565,17 +688,13 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     )
                 ) from exc
             if key not in parent_by_uid:
-                raise MissingBidOwnedUidError(
-                    f"BidPageFolders.UID={key} does not belong to Bids.UID={bid_uid}."
-                )
+                raise _bidpagefolders_uid_does_not_belong(key, bid_uid)
             return key
 
         for folder in folder_updates:
             uid = str(int(folder["uid"]))
             if uid not in parent_by_uid:
-                raise MissingBidOwnedUidError(
-                    f"BidPageFolders.UID={uid} does not belong to Bids.UID={bid_uid}."
-                )
+                raise _bidpagefolders_uid_does_not_belong(uid, bid_uid)
             parent_by_uid[uid] = resolve_parent(folder.get("parent_uid"))
         for index, folder in enumerate(new_folders):
             local_uid = str(folder.get("local_uid") or f"__new_folder_{index}")
@@ -593,13 +712,13 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         if value is None:
             return None
         if isinstance(value, bool):
-            raise TypeError("Boolean values are not valid Access integer identifiers")
+            raise boolean_values_are_not_valid_access()
         if isinstance(value, int):
             return value
         if isinstance(value, str):
             stripped = value.strip()
             return int(stripped) if stripped else None
-        raise TypeError(f"Unsupported Access integer value: {type(value).__name__}")
+        raise unsupported_access_integer_value(type(value).__name__)
 
     def delete_pages(self, db_path: str, page_uids: list[str]) -> bool:
         try:
@@ -682,7 +801,9 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             f"[{column}]" for column in selected_condition_columns
         ]
         cursor.execute(
-            f"SELECT {', '.join(select_columns)} FROM [BidConditions] WHERE [BidUID]=?",
+            _NORMALIZE_CONDITIONS_FOR_SYSTEM_SQL.format(
+                select_columns_sql=", ".join(select_columns)
+            ),
             bid_uid_int,
         )
         rows = cursor.fetchall()
@@ -742,14 +863,28 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
     def _delete_pages_cascade(
         self, cursor, schema, bid_uid: int, page_ints: list[int]
     ) -> None:
+        self._clear_deleted_page_master_and_comment_references(
+            cursor, schema, bid_uid, page_ints
+        )
+        deleted_takeoff_uids = self._clear_deleted_page_takeoff_references(
+            cursor, schema, bid_uid, page_ints
+        )
+        self._delete_deleted_takeoff_dependents(cursor, schema, deleted_takeoff_uids)
+        self._delete_deleted_page_children(cursor, schema, page_ints)
+        self._delete_deleted_page_views_and_selection(cursor, schema, page_ints)
+        self._require_write_columns(schema, "BidPages", ("UID",))
+        self._execute_uid_in_delete_chunks(cursor, "BidPages", "UID", page_ints)
+
+    def _clear_deleted_page_master_and_comment_references(
+        self, cursor, schema, bid_uid: int, page_ints: list[int]
+    ) -> None:
         if schema.column_exists("BidPages", "MasterPageUID"):
             for page_chunk in self._iter_access_chunks(page_ints):
                 where_sql, where_params = self._uid_where_clause(
                     "MasterPageUID", page_chunk
                 )
                 cursor.execute(
-                    "UPDATE [BidPages] SET [MasterPageUID]=NULL "
-                    f"WHERE [BidUID]=? AND {where_sql}",
+                    _DELETE_PAGES_CASCADE_UPDATE_SQL.format(where_sql=where_sql),
                     bid_uid,
                     *where_params,
                 )
@@ -763,7 +898,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     "BidPageUID", page_chunk
                 )
                 cursor.execute(
-                    f"SELECT [UID] FROM [BidComments] WHERE [BidUID]=? AND {where_sql}",
+                    _DELETE_PAGES_CASCADE_SELECT_SQL.format(where_sql=where_sql),
                     bid_uid,
                     *where_params,
                 )
@@ -777,11 +912,14 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     "ParentCommentUID", comment_chunk
                 )
                 cursor.execute(
-                    "UPDATE [BidComments] SET [ParentCommentUID]=NULL "
-                    f"WHERE [BidUID]=? AND {where_sql}",
+                    _DELETE_PAGES_CASCADE_UPDATE_2_SQL.format(where_sql=where_sql),
                     bid_uid,
                     *where_params,
                 )
+
+    def _clear_deleted_page_takeoff_references(
+        self, cursor, schema, bid_uid: int, page_ints: list[int]
+    ) -> list[int]:
         deleted_takeoff_uids: list[int] = []
         if not schema.optional_table_missing("BidTakeoffs") and all(
             schema.column_exists("BidTakeoffs", column)
@@ -793,7 +931,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     "BidPageUID", page_chunk
                 )
                 cursor.execute(
-                    f"SELECT [UID] FROM [BidTakeoffs] WHERE [BidUID]=? AND {where_sql}",
+                    _DELETE_PAGES_CASCADE_SELECT_2_SQL.format(where_sql=where_sql),
                     bid_uid,
                     *where_params,
                 )
@@ -810,11 +948,18 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                         reference_column, uid_chunk
                     )
                     cursor.execute(
-                        f"UPDATE [BidTakeoffs] SET [{reference_column}]=NULL "
-                        f"WHERE [BidUID]=? AND {where_sql}",
+                        _DELETE_PAGES_CASCADE_UPDATE_3_SQL.format(
+                            reference_column=bracketed(reference_column),
+                            where_sql=where_sql,
+                        ),
                         bid_uid,
                         *where_params,
                     )
+        return deleted_takeoff_uids
+
+    def _delete_deleted_takeoff_dependents(
+        self, cursor, schema, deleted_takeoff_uids: list[int]
+    ) -> None:
         if not schema.optional_table_missing("BidPercents") and schema.column_exists(
             "BidPercents", "BidTakeoffUID"
         ):
@@ -836,6 +981,10 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     reference_column,
                     deleted_takeoff_uids,
                 )
+
+    def _delete_deleted_page_children(
+        self, cursor, schema, page_ints: list[int]
+    ) -> None:
         if (
             not schema.optional_table_missing("AffectDPCTypGroupViews")
             and not schema.optional_table_missing("BidTypGroupViews")
@@ -848,9 +997,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     "BidPageUID", page_chunk
                 )
                 cursor.execute(
-                    "DELETE FROM [AffectDPCTypGroupViews] "
-                    "WHERE [BidTypGroupViewUID] IN "
-                    f"(SELECT [UID] FROM [BidTypGroupViews] WHERE {where_sql})",
+                    _DELETE_PAGES_CASCADE_DELETE_SQL.format(where_sql=where_sql),
                     *where_params,
                 )
         for table in PAGE_DELETE_CHILD_TABLES:
@@ -877,6 +1024,10 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             self._execute_uid_in_delete_chunks(
                 cursor, "BidTakeoffs", "BidPageUID", page_ints
             )
+
+    def _delete_deleted_page_views_and_selection(
+        self, cursor, schema, page_ints: list[int]
+    ) -> None:
         if (
             not schema.optional_table_missing("BidHotLinks")
             and not schema.optional_table_missing("BidNamedViews")
@@ -889,8 +1040,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     "BidPageUID", page_chunk
                 )
                 cursor.execute(
-                    "DELETE FROM [BidHotLinks] WHERE [BidPageViewUID] IN "
-                    f"(SELECT [UID] FROM [BidNamedViews] WHERE {where_sql})",
+                    _DELETE_PAGES_CASCADE_DELETE_2_SQL.format(where_sql=where_sql),
                     *where_params,
                 )
         if not schema.optional_table_missing("BidHotLinks") and schema.column_exists(
@@ -924,13 +1074,10 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     "CoverSheetSelItemUID", page_chunk
                 )
                 cursor.execute(
-                    "UPDATE [Bids] SET [CoverSheetSelItemUID]=NULL "
-                    f"WHERE [CoverSheetSelItemType]=? AND {where_sql}",
+                    _DELETE_PAGES_CASCADE_UPDATE_4_SQL.format(where_sql=where_sql),
                     COVER_SHEET_PAGE_SELECTION_TYPE,
                     *where_params,
                 )
-        self._require_write_columns(schema, "BidPages", ("UID",))
-        self._execute_uid_in_delete_chunks(cursor, "BidPages", "UID", page_ints)
 
     def save_job_statuses(
         self, db_path: str, changes: dict[str, Any]
@@ -1064,78 +1211,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     cursor, "Employees", deleted_uid_ints
                 )
                 if deleted_uid_ints:
-                    if not schema.optional_table_missing("Bids"):
-                        for role_column in (
-                            "EstimatorUID",
-                            "PrManagerUID",
-                            "JobSiteManagerUID",
-                        ):
-                            if schema.column_exists("Bids", role_column):
-                                self._execute_uid_in_update_chunks(
-                                    cursor,
-                                    "Bids",
-                                    role_column,
-                                    {role_column: None},
-                                    deleted_uid_ints,
-                                )
-                    if not schema.optional_table_missing(
-                        "BidDPCSubscribers"
-                    ) and schema.column_exists("BidDPCSubscribers", "BidEmployeeUID"):
-                        self._execute_uid_in_delete_chunks(
-                            cursor,
-                            "BidDPCSubscribers",
-                            "BidEmployeeUID",
-                            deleted_uid_ints,
-                        )
-                    if (
-                        not schema.optional_table_missing("BidTimeCards")
-                        and not schema.optional_table_missing("BidEmployees")
-                        and schema.column_exists("BidTimeCards", "BidEmployeeUID")
-                        and schema.column_exists("BidEmployees", "UID")
-                        and schema.column_exists("BidEmployees", "EmployeeUID")
-                    ):
-                        for uid_chunk in self._iter_access_chunks(deleted_uid_ints):
-                            where_sql, where_params = self._uid_where_clause(
-                                "EmployeeUID", uid_chunk
-                            )
-                            cursor.execute(
-                                "DELETE FROM [BidTimeCards] "
-                                "WHERE [BidEmployeeUID] IN "
-                                "(SELECT [UID] FROM [BidEmployees] "
-                                f"WHERE {where_sql})",
-                                *where_params,
-                            )
-                    if not schema.optional_table_missing(
-                        "BidEmployees"
-                    ) and schema.column_exists("BidEmployees", "EmployeeUID"):
-                        self._execute_uid_in_delete_chunks(
-                            cursor,
-                            "BidEmployees",
-                            "EmployeeUID",
-                            deleted_uid_ints,
-                        )
-                    try:
-                        if not schema.optional_table_missing(
-                            "ConditionSets"
-                        ) and schema.column_exists("ConditionSets", "EmployeeUID"):
-                            self._execute_uid_in_update_chunks(
-                                cursor,
-                                "ConditionSets",
-                                "EmployeeUID",
-                                {"EmployeeUID": None},
-                                deleted_uid_ints,
-                            )
-                    except pyodbc.Error as exc:
-                        if self._record_caught_mutation_error(exc):
-                            raise
-                        self.logger.warning(
-                            "Failed to clear ConditionSets.EmployeeUID for %s: %s",
-                            deleted_uid_ints,
-                            exc,
-                        )
-                    self._execute_uid_in_delete_chunks(
-                        cursor, "Employees", "UID", deleted_uid_ints
-                    )
+                    self._delete_employees_cascade(cursor, schema, deleted_uid_ints)
                 for e in changes.get("updated", []):
                     uid = e.uid
                     if uid is None:
@@ -1222,6 +1298,77 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 raise
             self.logger.exception("Failed to save employees in %s", db_path)
             return None
+
+    def _delete_employees_cascade(
+        self, cursor, schema, deleted_uid_ints: list[int]
+    ) -> None:
+        if not schema.optional_table_missing("Bids"):
+            for role_column in (
+                "EstimatorUID",
+                "PrManagerUID",
+                "JobSiteManagerUID",
+            ):
+                if schema.column_exists("Bids", role_column):
+                    self._execute_uid_in_update_chunks(
+                        cursor,
+                        "Bids",
+                        role_column,
+                        {role_column: None},
+                        deleted_uid_ints,
+                    )
+        if not schema.optional_table_missing(
+            "BidDPCSubscribers"
+        ) and schema.column_exists("BidDPCSubscribers", "BidEmployeeUID"):
+            self._execute_uid_in_delete_chunks(
+                cursor,
+                "BidDPCSubscribers",
+                "BidEmployeeUID",
+                deleted_uid_ints,
+            )
+        if (
+            not schema.optional_table_missing("BidTimeCards")
+            and not schema.optional_table_missing("BidEmployees")
+            and schema.column_exists("BidTimeCards", "BidEmployeeUID")
+            and schema.column_exists("BidEmployees", "UID")
+            and schema.column_exists("BidEmployees", "EmployeeUID")
+        ):
+            for uid_chunk in self._iter_access_chunks(deleted_uid_ints):
+                where_sql, where_params = self._uid_where_clause(
+                    "EmployeeUID", uid_chunk
+                )
+                cursor.execute(
+                    _SAVE_EMPLOYEES_SQL.format(where_sql=where_sql),
+                    *where_params,
+                )
+        if not schema.optional_table_missing("BidEmployees") and schema.column_exists(
+            "BidEmployees", "EmployeeUID"
+        ):
+            self._execute_uid_in_delete_chunks(
+                cursor,
+                "BidEmployees",
+                "EmployeeUID",
+                deleted_uid_ints,
+            )
+        try:
+            if not schema.optional_table_missing(
+                "ConditionSets"
+            ) and schema.column_exists("ConditionSets", "EmployeeUID"):
+                self._execute_uid_in_update_chunks(
+                    cursor,
+                    "ConditionSets",
+                    "EmployeeUID",
+                    {"EmployeeUID": None},
+                    deleted_uid_ints,
+                )
+        except pyodbc.Error as exc:
+            if self._record_caught_mutation_error(exc):
+                raise
+            self.logger.warning(
+                "Failed to clear ConditionSets.EmployeeUID for %s: %s",
+                deleted_uid_ints,
+                exc,
+            )
+        self._execute_uid_in_delete_chunks(cursor, "Employees", "UID", deleted_uid_ints)
 
     def save_pay_classes(
         self, db_path: str, changes: dict[str, Any]
@@ -1356,8 +1503,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                                 "CdnTypeUID", uid_chunk
                             )
                             cursor.execute(
-                                "SELECT [CdnTypeUID] FROM [BidConditions] "
-                                f"WHERE {where_sql}",
+                                _SAVE_CONDITION_TYPES_SQL.format(where_sql=where_sql),
                                 *where_params,
                             )
                             row = cursor.fetchone()
@@ -1445,7 +1591,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         has_parent_column = schema.column_exists("BidAreas", "ParentUID")
         parent_column = "[ParentUID]" if has_parent_column else "NULL AS [ParentUID]"
         cursor.execute(
-            f"SELECT [UID], {parent_column} FROM [BidAreas] WHERE [BidUID]=?",
+            _REQUIRE_VALID_BID_AREA_CHANGES_SQL.format(parent_column=parent_column),
             bid_uid,
         )
         rows = cursor.fetchall()
@@ -1465,15 +1611,11 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         overlap = deleted & updated
         if overlap:
             uid = min(overlap, key=int)
-            raise RuntimeError(
-                f"BidAreas.UID={uid} cannot be updated and deleted in one save."
-            )
+            raise bidareas_uid_cannot_be_updated(uid)
         missing_targets = (deleted | updated) - set(existing_parent_by_uid)
         if missing_targets:
             uid = min(missing_targets, key=int)
-            raise MissingBidOwnedUidError(
-                f"BidAreas.UID={uid} does not belong to Bids.UID={bid_uid}."
-            )
+            raise _bidareas_uid_does_not_belong(uid, bid_uid)
         pending_uids: set[str] = set()
         for area in changes.new:
             local_uid = str(area.uid)
@@ -1505,14 +1647,12 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 try:
                     parent_uid = str(int(raw_parent_uid))
                 except (TypeError, ValueError) as exc:
-                    raise MissingBidOwnedUidError(
-                        f"BidAreas.UID={child_uid} has a non-authoritative "
-                        f"ParentUID {raw_key}."
+                    raise _bidareas_uid_has_a_non_authoritative(
+                        child_uid, raw_key
                     ) from exc
             if parent_uid not in final_parent_by_uid:
-                raise DanglingBidOwnedReferenceError(
-                    f"BidAreas.UID={child_uid} references missing "
-                    f"BidAreas.UID={parent_uid} through ParentUID."
+                raise _bidareas_uid_references_missing_bidareas_uid(
+                    child_uid, parent_uid
                 )
             return parent_uid
 
@@ -1591,77 +1731,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 )
                 for uid in changes.deleted_uids:
                     try:
-                        uid_int = int(uid)
-                        if not schema.optional_table_missing(
-                            "BidPageSettings"
-                        ) and schema.column_exists("BidPageSettings", "BidAreaUID"):
-                            cursor.execute(
-                                "UPDATE [BidPageSettings] SET [BidAreaUID]=NULL WHERE [BidAreaUID]=?",
-                                uid_int,
-                            )
-                        if not schema.optional_table_missing(
-                            "BidTakeoffs"
-                        ) and schema.column_exists("BidTakeoffs", "BidAreaUID"):
-                            cursor.execute(
-                                "UPDATE [BidTakeoffs] SET [BidAreaUID]=NULL WHERE [BidAreaUID]=?",
-                                uid_int,
-                            )
-                        if not schema.optional_table_missing("BidAreaTranslations"):
-                            translation_columns = tuple(
-                                column
-                                for column in ("MasterAreaUID", "TranslateAreaUID")
-                                if schema.column_exists("BidAreaTranslations", column)
-                            )
-                        else:
-                            translation_columns = ()
-                        if translation_columns:
-                            cursor.execute(
-                                "DELETE FROM [BidAreaTranslations] "
-                                "WHERE "
-                                + " OR ".join(
-                                    f"[{column}]=?" for column in translation_columns
-                                ),
-                                *(uid_int for _column in translation_columns),
-                            )
-                        for table in (
-                            "BidTakeoffTotals",
-                            "BidLaborCostCodeTotals",
-                            "BidTypicalGroupTotals",
-                        ):
-                            if schema.optional_table_missing(
-                                table
-                            ) or not schema.column_exists(table, "BidAreaUID"):
-                                continue
-                            cursor.execute(
-                                f"DELETE FROM [{table}] WHERE [BidAreaUID]=?",
-                                uid_int,
-                            )
-                        try:
-                            if not schema.optional_table_missing(
-                                "BidTimeCards"
-                            ) and schema.column_exists("BidTimeCards", "BidAreaUID"):
-                                cursor.execute(
-                                    "DELETE FROM [BidTimeCards] WHERE [BidAreaUID]=?",
-                                    uid_int,
-                                )
-                        except pyodbc.Error as exc:
-                            if self._record_caught_mutation_error(exc):
-                                raise
-                        try:
-                            if not schema.optional_table_missing(
-                                "BidTypAreaCounts"
-                            ) and schema.column_exists(
-                                "BidTypAreaCounts", "BidAreaUID"
-                            ):
-                                cursor.execute(
-                                    "DELETE FROM [BidTypAreaCounts] WHERE [BidAreaUID]=?",
-                                    uid_int,
-                                )
-                        except pyodbc.Error as exc:
-                            if self._record_caught_mutation_error(exc):
-                                raise
-                        self._require_write_columns(schema, "BidAreas", ("UID",))
-                        cursor.execute("DELETE FROM [BidAreas] WHERE [UID]=?", uid_int)
+                        self._delete_bid_area(cursor, schema, int(uid))
                     except (pyodbc.Error, ValueError) as exc:
                         if self._record_caught_mutation_error(exc):
                             raise
@@ -1733,6 +1803,76 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             )
             return {}
         return uid_map
+
+    def _delete_bid_area(self, cursor, schema, uid_int: int) -> None:
+        if not schema.optional_table_missing(
+            "BidPageSettings"
+        ) and schema.column_exists("BidPageSettings", "BidAreaUID"):
+            cursor.execute(
+                "UPDATE [BidPageSettings] SET [BidAreaUID]=NULL WHERE [BidAreaUID]=?",
+                uid_int,
+            )
+        if not schema.optional_table_missing("BidTakeoffs") and schema.column_exists(
+            "BidTakeoffs", "BidAreaUID"
+        ):
+            cursor.execute(
+                "UPDATE [BidTakeoffs] SET [BidAreaUID]=NULL WHERE [BidAreaUID]=?",
+                uid_int,
+            )
+        if not schema.optional_table_missing("BidAreaTranslations"):
+            translation_columns = tuple(
+                column
+                for column in ("MasterAreaUID", "TranslateAreaUID")
+                if schema.column_exists("BidAreaTranslations", column)
+            )
+        else:
+            translation_columns = ()
+        if translation_columns:
+            cursor.execute(
+                _SAVE_BID_AREAS_DELETE_SQL.format(
+                    translation_columns_sql=" OR ".join(
+                        f"[{column}]=?" for column in translation_columns
+                    )
+                ),
+                *(uid_int for _column in translation_columns),
+            )
+        for table in (
+            "BidTakeoffTotals",
+            "BidLaborCostCodeTotals",
+            "BidTypicalGroupTotals",
+        ):
+            if schema.optional_table_missing(table) or not schema.column_exists(
+                table, "BidAreaUID"
+            ):
+                continue
+            cursor.execute(
+                _SAVE_BID_AREAS_DELETE_2_SQL.format(table=bracketed(table)),
+                uid_int,
+            )
+        try:
+            if not schema.optional_table_missing(
+                "BidTimeCards"
+            ) and schema.column_exists("BidTimeCards", "BidAreaUID"):
+                cursor.execute(
+                    "DELETE FROM [BidTimeCards] WHERE [BidAreaUID]=?",
+                    uid_int,
+                )
+        except pyodbc.Error as exc:
+            if self._record_caught_mutation_error(exc):
+                raise
+        try:
+            if not schema.optional_table_missing(
+                "BidTypAreaCounts"
+            ) and schema.column_exists("BidTypAreaCounts", "BidAreaUID"):
+                cursor.execute(
+                    "DELETE FROM [BidTypAreaCounts] WHERE [BidAreaUID]=?",
+                    uid_int,
+                )
+        except pyodbc.Error as exc:
+            if self._record_caught_mutation_error(exc):
+                raise
+        self._require_write_columns(schema, "BidAreas", ("UID",))
+        cursor.execute("DELETE FROM [BidAreas] WHERE [UID]=?", uid_int)
 
     def save_bid_selected_page(self, db_path: str, bid_uid: str, page_uid: str) -> bool:
         try:

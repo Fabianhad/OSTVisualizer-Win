@@ -54,6 +54,10 @@ from ost_visualizer.shared.texts import (
 SQUARE = (0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0)
 
 
+def _state_touched_without_the_store_lock() -> AssertionError:
+    return AssertionError("state touched without the store lock")
+
+
 class Clock:
     def __init__(self):
         self.now = 1000.0
@@ -640,39 +644,42 @@ class StateMachineTests(StoreTestCase):
             _changeset(assumptions=(_assumption("a1", SUBJECT_OTHER, IMPACT_NORMAL),))
         )
         uid = added.uid
-        if state == STATUS_PROPOSED:
-            return uid
+        if state in (STATUS_PROPOSED, STATUS_DISCARDED, STATUS_EXPIRED, STATUS_STALE):
+            self._settle_without_apply(uid, state)
+        else:
+            self._settle_after_apply_request(uid, state)
+        return uid
+
+    def _settle_without_apply(self, uid, state):
         if state == STATUS_DISCARDED:
             self.proposals.discard(uid)
-            return uid
-        if state == STATUS_EXPIRED:
+        elif state == STATUS_EXPIRED:
             self.clock.now += 1800.0
             self.assertEqual(self.store.get(uid).status, STATUS_EXPIRED)
-            return uid
-        if state == STATUS_STALE:
+        elif state == STATUS_STALE:
             self.tokens.values["page:page-1"] = "changed"
             with self.assertRaises(ChangesetError):
                 self.proposals.request_apply(uid)
             self.assertEqual(self.store.get(uid).status, STATUS_STALE)
-            return uid
+
+    def _settle_after_apply_request(self, uid, state):
         self.proposals.request_apply(uid)
         if state == STATUS_PENDING_APPROVAL:
-            return uid
+            return
         if state == STATUS_REJECTED:
             self.store.reject(uid)
-            return uid
+            return
         self.store.approve(uid)
         if state == STATUS_APPLYING:
-            return uid
+            return
         if state == STATUS_FAILED:
             self.store.mark_failed(uid)
-            return uid
+            return
         self.store.mark_applied(uid, AppliedChangeset(takeoff_uids=("T1",)))
         if state == STATUS_APPLIED:
-            return uid
+            return
         self.assertEqual(state, STATUS_UNDONE)
         self.store.mark_undone(uid)
-        return uid
 
     CLOSED_MESSAGES: ClassVar[dict] = {
         "proposed": "The changeset is still a proposal and cannot do that.",
@@ -1266,7 +1273,7 @@ class GuardedDict(dict):
 
     def check(self):
         if self.lock.depth <= 0:
-            raise AssertionError("state touched without the store lock")
+            raise _state_touched_without_the_store_lock()
 
     def __setitem__(self, key, value):
         self.check()
@@ -1312,7 +1319,7 @@ class GuardedList(list):
 
     def check(self):
         if self.lock.depth <= 0:
-            raise AssertionError("state touched without the store lock")
+            raise _state_touched_without_the_store_lock()
 
     def append(self, item):
         self.check()

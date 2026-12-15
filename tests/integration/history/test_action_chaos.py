@@ -1,6 +1,5 @@
 import importlib
 import os
-import random
 import traceback
 import unittest
 from dataclasses import dataclass
@@ -24,6 +23,9 @@ from ost_visualizer.application.dtos.collaboration_resource_catalog import (
 )
 from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
+)
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
 )
 from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_HOTLINK,
@@ -57,6 +59,59 @@ from tests.presentation.handlers.test_plan_view_action_handler import (
 
 DEFAULT_CHAOS_SEEDS = (101, 202, 303, 404, 505)
 DEFAULT_CHAOS_STEPS = 35
+
+
+def _paste_created_items_off_the_current(current_page_uid, off_page) -> AssertionError:
+    return AssertionError(
+        f"paste created items off the current page {current_page_uid}: {off_page}",
+    )
+
+
+def _clipboard_captured_non_current_page_items(
+    wrong_takeoffs, wrong_annotations
+) -> AssertionError:
+    return AssertionError(
+        "clipboard captured non-current page items: takeoffs="
+        f"{wrong_takeoffs}"
+        ", annotations="
+        f"{wrong_annotations}",
+    )
+
+
+def _clipboard_captured_named_views(copied_named_views) -> AssertionError:
+    return AssertionError(f"clipboard captured Named Views: {copied_named_views}")
+
+
+def _handler_selection_has_stale_uids(stale_selected) -> AssertionError:
+    return AssertionError(f"handler selection has stale uids: {stale_selected}")
+
+
+def _takeoffs_with_unknown_pages(takeoff_page_errors) -> AssertionError:
+    return AssertionError(f"takeoffs with unknown pages: {takeoff_page_errors}")
+
+
+def _duplicate_annotation_uid_type_keys() -> AssertionError:
+    return AssertionError("duplicate annotation uid/type keys in handler model")
+
+
+def _plan_view_has_off_page_annotations(wrong_plan_annotations) -> AssertionError:
+    return AssertionError(
+        f"plan view has off-page annotations: {wrong_plan_annotations}"
+    )
+
+
+def _orphan_hotlinks_after_handler_action(orphan_hotlinks) -> AssertionError:
+    return AssertionError(f"orphan hotlinks after handler action: {orphan_hotlinks}")
+
+
+def _takeoff_paste_wrote_specs_for_unknown(bad_specs) -> AssertionError:
+    return AssertionError(f"takeoff paste wrote specs for unknown pages: {bad_specs}")
+
+
+def _annotation_paste_wrote_specs_for_unknown(bad_specs) -> AssertionError:
+    return AssertionError(
+        f"annotation paste wrote specs for unknown pages: {bad_specs}"
+    )
 
 
 def _chaos_app():
@@ -163,7 +218,7 @@ class PlanViewActionHandlerChaosHarness:
     def __init__(self, seed: int, test_case: unittest.TestCase):
         self.seed = seed
         self.test_case = test_case
-        self.rng = random.Random(seed)
+        self.rng = NonCryptographicRandom(seed)
         self.history: list[ChaosActionResult] = []
         self.data = FakeProjectData()
         self.ui_state = HandlerChaosUiState()
@@ -420,10 +475,7 @@ class PlanViewActionHandlerChaosHarness:
             and annotation.page_uid != current_page_uid
         ]
         if off_page:
-            raise AssertionError(
-                f"paste created items off the current page {current_page_uid}: "
-                f"{off_page}"
-            )
+            raise _paste_created_items_off_the_current(current_page_uid, off_page)
         return ChaosActionResult(
             "paste_clipboard",
             f"takeoffs={new_takeoffs}; annotations={new_annotations}",
@@ -480,9 +532,8 @@ class PlanViewActionHandlerChaosHarness:
             if annotation.page_uid != current_page_uid
         ]
         if wrong_takeoffs or wrong_annotations:
-            raise AssertionError(
-                "clipboard captured non-current page items: "
-                f"takeoffs={wrong_takeoffs}, annotations={wrong_annotations}"
+            raise _clipboard_captured_non_current_page_items(
+                wrong_takeoffs, wrong_annotations
             )
         copied_named_views = [
             annotation.uid
@@ -490,9 +541,7 @@ class PlanViewActionHandlerChaosHarness:
             if annotation.is_namedview
         ]
         if copied_named_views:
-            raise AssertionError(
-                f"clipboard captured Named Views: {copied_named_views}"
-            )
+            raise _clipboard_captured_named_views(copied_named_views)
 
     def _selection_has_copyable_current_items(self, selected: list[str]) -> bool:
         for uid in selected:
@@ -508,22 +557,20 @@ class PlanViewActionHandlerChaosHarness:
         selected = set(self.plan_view.selected)
         stale_selected = selected - self._current_page_uids()
         if stale_selected:
-            raise AssertionError(
-                f"handler selection has stale uids: {sorted(stale_selected)}"
-            )
+            raise _handler_selection_has_stale_uids(sorted(stale_selected))
         takeoff_page_errors = [
             takeoff.uid
             for takeoff in self.data.takeoffs.values()
             if takeoff.page_uid not in self.pages
         ]
         if takeoff_page_errors:
-            raise AssertionError(f"takeoffs with unknown pages: {takeoff_page_errors}")
+            raise _takeoffs_with_unknown_pages(takeoff_page_errors)
         annotation_keys = [
             (annotation.uid, annotation.annotation_type)
             for annotation in self.data.annotations
         ]
         if len(annotation_keys) != len(set(annotation_keys)):
-            raise AssertionError("duplicate annotation uid/type keys in handler model")
+            raise _duplicate_annotation_uid_type_keys()
         current_annotation_pages = {
             annotation.uid: annotation.page_uid
             for annotation in self.plan_view.annotations.values()
@@ -534,9 +581,7 @@ class PlanViewActionHandlerChaosHarness:
             if page_uid != self.plan_view.current_page_uid
         }
         if wrong_plan_annotations:
-            raise AssertionError(
-                f"plan view has off-page annotations: {wrong_plan_annotations}"
-            )
+            raise _plan_view_has_off_page_annotations(wrong_plan_annotations)
         named_view_uids = {
             annotation.uid
             for annotation in self.data.annotations
@@ -550,27 +595,21 @@ class PlanViewActionHandlerChaosHarness:
             and annotation.hotlink_target_view_uid not in named_view_uids
         ]
         if orphan_hotlinks:
-            raise AssertionError(
-                f"orphan hotlinks after handler action: {orphan_hotlinks}"
-            )
+            raise _orphan_hotlinks_after_handler_action(orphan_hotlinks)
         for call in self.write.calls:
             _db_path, _bid_uid, specs, _publish = call
             bad_specs = [
                 spec.page_uid for spec in specs if spec.page_uid not in self.pages
             ]
             if bad_specs:
-                raise AssertionError(
-                    f"takeoff paste wrote specs for unknown pages: {bad_specs}"
-                )
+                raise _takeoff_paste_wrote_specs_for_unknown(bad_specs)
         for call in self.ann_write.insert_calls:
             _db_path, _bid_uid, specs, _ref_remap, _publish = call
             bad_specs = [
                 spec.page_uid for spec in specs if spec.page_uid not in self.pages
             ]
             if bad_specs:
-                raise AssertionError(
-                    f"annotation paste wrote specs for unknown pages: {bad_specs}"
-                )
+                raise _annotation_paste_wrote_specs_for_unknown(bad_specs)
 
     def _failure_message(self, index: int, action_name: str, exc: BaseException) -> str:
         return (

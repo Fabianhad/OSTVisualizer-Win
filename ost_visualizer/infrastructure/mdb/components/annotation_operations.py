@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from ....application.dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ....application.dtos.paste_ref_remap_dto import PasteRefRemap
 from ....domain.entities.annotation import (
@@ -23,14 +25,40 @@ from ...database.bid_owned_identity import (
     require_existing_unique_bid_owned_uid_matches,
     require_single_bid_scope_for_uids,
 )
+from ...database.sql_text import bracketed
+from ...errors import unsupported_annotation_type
 from .constants import hex_to_color_int
 from .identity_allocation import AccessIdentityAllocationMixin
 from .serialization import encode_annotation_text, serialize_position_for_table
 
+_SAVE_ANNOTATION_POSITIONS_SQL = "UPDATE {table} SET [Position]=? WHERE [UID]=?"
+_SAVE_ANNOTATION_TEXT_PROPERTIES_UPDATE_SQL = (
+    "UPDATE {table} SET [Name]=? WHERE [UID]=?"
+)
+_SAVE_ANNOTATION_TEXT_PROPERTIES_UPDATE_2_SQL = (
+    "\n                            UPDATE {table}\n                            "
+    "   SET [FontName]=?,\n                                   [FontColor]=?,\n "
+    "                                  [FontSize]=?,\n                        "
+    "           [FontBold]=?,\n                                   "
+    "[FontItalic]=?,\n                                   [FontUnderline]=?\n   "
+    "                          WHERE [UID]=?\n                            "
+)
+_SAVE_ANNOTATION_TEXT_PROPERTIES_UPDATE_3_SQL = (
+    "\n                        UPDATE {table}\n                           SET "
+    "[Name]=?,\n                               [FontName]=?,\n                 "
+    "              [FontColor]=?,\n                               "
+    "[FontSize]=?,\n                               [FontBold]=?,\n             "
+    "                  [FontItalic]=?,\n                               "
+    "[FontUnderline]=?,\n                               [TextAlign]=?\n        "
+    "                 WHERE [UID]=?\n                        "
+)
+_SAVE_ANNOTATION_STYLES_SQL = "UPDATE {table} SET {assignments_sql} WHERE [UID]=?"
+_DELETE_ANNOTATIONS_SQL = "SELECT [UID] FROM [BidHotLinks] WHERE {where_sql}"
+
 
 def _require_annotation_table(table: str | None, annotation_type) -> None:
     if not table:
-        raise ValueError(f"Unsupported annotation type: {annotation_type}")
+        raise unsupported_annotation_type(annotation_type)
 
 
 def _require_dependent_hotlinks_requested(dependent_uids, requested_uids) -> None:
@@ -38,6 +66,20 @@ def _require_dependent_hotlinks_requested(dependent_uids, requested_uids) -> Non
         raise ValueError(
             ANNOTATION_OPERATIONS_MESSAGE_NAMED_VIEW_DELETION_MUST_INCLUDE_EVERY
         )
+
+
+@dataclass(frozen=True)
+class _AnnotationInsertRow:
+    table: str
+    annotation_type: str
+    uid: int
+    bid_uid: int
+    page_uid: int
+    layer_int: int | None
+    position_val: object
+    color_int: int
+    width_int: int
+    properties: dict
 
 
 class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
@@ -100,7 +142,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                         else position
                     )
                     cursor.execute(
-                        f"UPDATE [{table}] SET [Position]=? WHERE [UID]=?",
+                        _SAVE_ANNOTATION_POSITIONS_SQL.format(table=bracketed(table)),
                         serialize_position_for_table(table, position_to_save),
                         int(uid),
                     )
@@ -130,7 +172,9 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                             continue
                         self._require_write_columns(schema, table, ("UID", "Name"))
                         cursor.execute(
-                            f"UPDATE [{table}] SET [Name]=? WHERE [UID]=?",
+                            _SAVE_ANNOTATION_TEXT_PROPERTIES_UPDATE_SQL.format(
+                                table=bracketed(table)
+                            ),
                             self._named_view_name_value(properties),
                             int(uid),
                         )
@@ -146,16 +190,9 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                             uid, properties
                         )
                         cursor.execute(
-                            f"""
-                            UPDATE [{table}]
-                               SET [FontName]=?,
-                                   [FontColor]=?,
-                                   [FontSize]=?,
-                                   [FontBold]=?,
-                                   [FontItalic]=?,
-                                   [FontUnderline]=?
-                             WHERE [UID]=?
-                            """,
+                            _SAVE_ANNOTATION_TEXT_PROPERTIES_UPDATE_2_SQL.format(
+                                table=bracketed(table)
+                            ),
                             *values,
                         )
                         continue
@@ -172,18 +209,9 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                     )
                     values = self._text_property_update_values(uid, properties)
                     cursor.execute(
-                        f"""
-                        UPDATE [{table}]
-                           SET [Name]=?,
-                               [FontName]=?,
-                               [FontColor]=?,
-                               [FontSize]=?,
-                               [FontBold]=?,
-                               [FontItalic]=?,
-                               [FontUnderline]=?,
-                               [TextAlign]=?
-                         WHERE [UID]=?
-                        """,
+                        _SAVE_ANNOTATION_TEXT_PROPERTIES_UPDATE_3_SQL.format(
+                            table=bracketed(table)
+                        ),
                         *values,
                     )
                 return True
@@ -228,7 +256,10 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                         continue
                     values.append(int(uid))
                     cursor.execute(
-                        f"UPDATE [{table}] SET {', '.join(assignments)} WHERE [UID]=?",
+                        _SAVE_ANNOTATION_STYLES_SQL.format(
+                            table=bracketed(table),
+                            assignments_sql=", ".join(assignments),
+                        ),
                         *values,
                     )
                 return True
@@ -394,16 +425,18 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                     self._execute_annotation_insert(
                         cursor,
                         schema,
-                        table,
-                        annotation_type,
-                        new_uid,
-                        int(bid_uid),
-                        int(page_uid),
-                        layer_int,
-                        position_val,
-                        color_int,
-                        width_int,
-                        properties,
+                        _AnnotationInsertRow(
+                            table,
+                            annotation_type,
+                            new_uid,
+                            int(bid_uid),
+                            int(page_uid),
+                            layer_int,
+                            position_val,
+                            color_int,
+                            width_int,
+                            properties,
+                        ),
                         ref_remap=ref_remap,
                     )
                     new_uids.append(str(new_uid))
@@ -418,141 +451,132 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
         self,
         cursor,
         schema,
-        table,
-        annotation_type,
-        uid,
-        bid_uid,
-        page_uid,
-        layer_int,
-        position_val,
-        color_int,
-        width_int,
-        properties,
+        row: _AnnotationInsertRow,
         ref_remap: PasteRefRemap | None = None,
     ):
         takeoff_remap = ref_remap.takeoff_uids if ref_remap else {}
         namedview_remap = ref_remap.namedview_uids if ref_remap else {}
-        if annotation_type in (ANNOTATION_TYPE_LINE, ANNOTATION_TYPE_ARROW):
-            from_uid_raw = properties.get("BidTakeoffFromUID")
-            to_uid_raw = properties.get("BidTakeoffToUID")
+        if row.annotation_type in (ANNOTATION_TYPE_LINE, ANNOTATION_TYPE_ARROW):
+            from_uid_raw = row.properties.get("BidTakeoffFromUID")
+            to_uid_raw = row.properties.get("BidTakeoffToUID")
             from_val = self._resolve_takeoff_fk(from_uid_raw, takeoff_remap)
             to_val = self._resolve_takeoff_fk(to_uid_raw, takeoff_remap)
             self._execute_insert_values(
                 cursor,
                 schema,
-                table,
+                row.table,
                 {
-                    "UID": uid,
-                    "BidUID": bid_uid,
-                    "BidPageUID": page_uid,
+                    "UID": row.uid,
+                    "BidUID": row.bid_uid,
+                    "BidPageUID": row.page_uid,
                     "BidTakeoffFromUID": from_val,
                     "BidTakeoffToUID": to_val,
-                    "Position": position_val,
-                    "Color": color_int,
-                    "Width": width_int,
+                    "Position": row.position_val,
+                    "Color": row.color_int,
+                    "Width": row.width_int,
                 },
                 ("UID", "BidUID", "BidPageUID", "Position"),
-                f"insert_{annotation_type}_annotation",
+                f"insert_{row.annotation_type}_annotation",
             )
-        elif annotation_type == ANNOTATION_TYPE_DIMENSION:
-            from_uid_raw = properties.get("BidTakeoffFromUID")
-            to_uid_raw = properties.get("BidTakeoffToUID")
+        elif row.annotation_type == ANNOTATION_TYPE_DIMENSION:
+            from_uid_raw = row.properties.get("BidTakeoffFromUID")
+            to_uid_raw = row.properties.get("BidTakeoffToUID")
             from_val = self._resolve_takeoff_fk(from_uid_raw, takeoff_remap)
             to_val = self._resolve_takeoff_fk(to_uid_raw, takeoff_remap)
-            font_color = properties.get("FontColor", color_int)
+            font_color = row.properties.get("FontColor", row.color_int)
             if isinstance(font_color, str):
                 font_color = hex_to_color_int(font_color)
             self._execute_insert_values(
                 cursor,
                 schema,
-                table,
+                row.table,
                 {
-                    "UID": uid,
-                    "BidUID": bid_uid,
-                    "BidPageUID": page_uid,
+                    "UID": row.uid,
+                    "BidUID": row.bid_uid,
+                    "BidPageUID": row.page_uid,
                     "BidTakeoffFromUID": from_val,
                     "BidTakeoffToUID": to_val,
-                    "Position": position_val,
-                    "FontName": properties.get("FontName", "Arial"),
+                    "Position": row.position_val,
+                    "FontName": row.properties.get("FontName", "Arial"),
                     "FontColor": int(font_color or 0),
-                    "FontSize": properties.get("FontSize", 10),
-                    "FontBold": properties.get("FontBold", False),
-                    "FontItalic": properties.get("FontItalic", False),
-                    "FontUnderline": properties.get("FontUnderline", False),
+                    "FontSize": row.properties.get("FontSize", 10),
+                    "FontBold": row.properties.get("FontBold", False),
+                    "FontItalic": row.properties.get("FontItalic", False),
+                    "FontUnderline": row.properties.get("FontUnderline", False),
                 },
                 ("UID", "BidUID", "BidPageUID", "Position"),
                 "insert_dimension_annotation",
             )
-        elif annotation_type == ANNOTATION_TYPE_TEXT:
-            text_content = properties.get("Text", "")
+        elif row.annotation_type == ANNOTATION_TYPE_TEXT:
+            text_content = row.properties.get("Text", "")
             text_content = encode_annotation_text(text_content)
             self._execute_insert_values(
                 cursor,
                 schema,
-                table,
+                row.table,
                 {
-                    "UID": uid,
-                    "BidUID": bid_uid,
-                    "BidPageUID": page_uid,
-                    "BidLayerUID": layer_int,
+                    "UID": row.uid,
+                    "BidUID": row.bid_uid,
+                    "BidPageUID": row.page_uid,
+                    "BidLayerUID": row.layer_int,
                     "Name": text_content,
-                    "FontName": properties.get("FontName", "Arial"),
-                    "FontColor": properties.get("FontColor", 0),
-                    "FontSize": properties.get("FontSize", 12),
-                    "FontBold": properties.get("FontBold", False),
-                    "FontItalic": properties.get("FontItalic", False),
-                    "FontUnderline": properties.get("FontUnderline", False),
-                    "TextAlign": properties.get("TextAlign", 0),
-                    "Position": position_val,
+                    "FontName": row.properties.get("FontName", "Arial"),
+                    "FontColor": row.properties.get("FontColor", 0),
+                    "FontSize": row.properties.get("FontSize", 12),
+                    "FontBold": row.properties.get("FontBold", False),
+                    "FontItalic": row.properties.get("FontItalic", False),
+                    "FontUnderline": row.properties.get("FontUnderline", False),
+                    "TextAlign": row.properties.get("TextAlign", 0),
+                    "Position": row.position_val,
                 },
                 ("UID", "BidUID", "BidPageUID", "Position"),
                 "insert_text_annotation",
             )
-        elif annotation_type == ANNOTATION_TYPE_CALLOUT:
-            text_content = properties.get("Text", "")
+        elif row.annotation_type == ANNOTATION_TYPE_CALLOUT:
+            text_content = row.properties.get("Text", "")
             text_content = encode_annotation_text(text_content)
             self._execute_insert_values(
                 cursor,
                 schema,
-                table,
+                row.table,
                 {
-                    "UID": uid,
-                    "BidUID": bid_uid,
-                    "BidPageUID": page_uid,
-                    "BidLayerUID": layer_int,
+                    "UID": row.uid,
+                    "BidUID": row.bid_uid,
+                    "BidPageUID": row.page_uid,
+                    "BidLayerUID": row.layer_int,
                     "Name": text_content,
-                    "FontName": properties.get("FontName", "Arial"),
-                    "FontColor": properties.get("FontColor", 0),
-                    "FontSize": properties.get("FontSize", 12),
-                    "FontBold": properties.get("FontBold", False),
-                    "FontItalic": properties.get("FontItalic", False),
-                    "FontUnderline": properties.get("FontUnderline", False),
-                    "TextAlign": properties.get("TextAlign", 0),
-                    "Position": position_val,
-                    "Color": color_int,
-                    "Width": width_int,
+                    "FontName": row.properties.get("FontName", "Arial"),
+                    "FontColor": row.properties.get("FontColor", 0),
+                    "FontSize": row.properties.get("FontSize", 12),
+                    "FontBold": row.properties.get("FontBold", False),
+                    "FontItalic": row.properties.get("FontItalic", False),
+                    "FontUnderline": row.properties.get("FontUnderline", False),
+                    "TextAlign": row.properties.get("TextAlign", 0),
+                    "Position": row.position_val,
+                    "Color": row.color_int,
+                    "Width": row.width_int,
                 },
                 ("UID", "BidUID", "BidPageUID", "Position"),
                 "insert_callout_annotation",
             )
-        elif annotation_type == ANNOTATION_TYPE_HIGHLIGHT:
+        elif row.annotation_type == ANNOTATION_TYPE_HIGHLIGHT:
             self._execute_insert_values(
                 cursor,
                 schema,
-                table,
+                row.table,
                 {
-                    "UID": uid,
-                    "BidUID": bid_uid,
-                    "BidPageUID": page_uid,
-                    "BidLayerUID": layer_int,
-                    "Position": position_val,
-                    "Color": color_int,
+                    "UID": row.uid,
+                    "BidUID": row.bid_uid,
+                    "BidPageUID": row.page_uid,
+                    "BidLayerUID": row.layer_int,
+                    "Position": row.position_val,
+                    "Color": row.color_int,
                 },
                 ("UID", "BidUID", "BidPageUID", "Position"),
                 "insert_highlight_annotation",
             )
-        elif annotation_type == ANNOTATION_TYPE_HOTLINK:
-            page_view_uid = properties.get("BidPageViewUID")
+        elif row.annotation_type == ANNOTATION_TYPE_HOTLINK:
+            page_view_uid = row.properties.get("BidPageViewUID")
             if page_view_uid not in (None, "", "0", 0):
                 remapped = namedview_remap.get(str(page_view_uid))
                 page_view_val = int(remapped if remapped is not None else page_view_uid)
@@ -561,48 +585,48 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
             self._execute_insert_values(
                 cursor,
                 schema,
-                table,
+                row.table,
                 {
-                    "UID": uid,
-                    "BidUID": bid_uid,
-                    "BidPageUID": page_uid,
+                    "UID": row.uid,
+                    "BidUID": row.bid_uid,
+                    "BidPageUID": row.page_uid,
                     "BidPageViewUID": page_view_val,
-                    "BidLayerUID": layer_int,
-                    "Position": position_val,
-                    "Color": color_int,
+                    "BidLayerUID": row.layer_int,
+                    "Position": row.position_val,
+                    "Color": row.color_int,
                 },
                 ("UID", "BidUID", "BidPageUID", "BidPageViewUID", "Position"),
                 "insert_hotlink_annotation",
             )
-        elif annotation_type == ANNOTATION_TYPE_NAMED_VIEW:
+        elif row.annotation_type == ANNOTATION_TYPE_NAMED_VIEW:
             self._execute_insert_values(
                 cursor,
                 schema,
-                table,
+                row.table,
                 {
-                    "UID": uid,
-                    "BidUID": bid_uid,
-                    "BidPageUID": page_uid,
-                    "Name": self._named_view_name_value(properties),
-                    "Position": position_val,
-                    "Color": color_int,
+                    "UID": row.uid,
+                    "BidUID": row.bid_uid,
+                    "BidPageUID": row.page_uid,
+                    "Name": self._named_view_name_value(row.properties),
+                    "Position": row.position_val,
+                    "Color": row.color_int,
                     "Origin": 0,
                 },
                 ("UID", "BidUID", "BidPageUID", "Name", "Position"),
                 "insert_namedview_annotation",
             )
-        elif annotation_type == ANNOTATION_TYPE_INK:
+        elif row.annotation_type == ANNOTATION_TYPE_INK:
             self._execute_insert_values(
                 cursor,
                 schema,
-                table,
+                row.table,
                 {
-                    "UID": uid,
-                    "BidUID": bid_uid,
-                    "BidPageUID": page_uid,
-                    "Position": position_val,
-                    "Color": color_int,
-                    "Width": width_int,
+                    "UID": row.uid,
+                    "BidUID": row.bid_uid,
+                    "BidPageUID": row.page_uid,
+                    "Position": row.position_val,
+                    "Color": row.color_int,
+                    "Width": row.width_int,
                 },
                 ("UID", "BidUID", "BidPageUID", "Position"),
                 "insert_ink_annotation",
@@ -611,18 +635,18 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
             self._execute_insert_values(
                 cursor,
                 schema,
-                table,
+                row.table,
                 {
-                    "UID": uid,
-                    "BidUID": bid_uid,
-                    "BidPageUID": page_uid,
-                    "BidLayerUID": layer_int,
-                    "Position": position_val,
-                    "Color": color_int,
-                    "Width": width_int,
+                    "UID": row.uid,
+                    "BidUID": row.bid_uid,
+                    "BidPageUID": row.page_uid,
+                    "BidLayerUID": row.layer_int,
+                    "Position": row.position_val,
+                    "Color": row.color_int,
+                    "Width": row.width_int,
                 },
                 ("UID", "BidUID", "BidPageUID", "Position"),
-                f"insert_{annotation_type}_annotation",
+                f"insert_{row.annotation_type}_annotation",
             )
 
     @staticmethod
@@ -662,7 +686,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                             "BidPageViewUID", uid_chunk
                         )
                         cursor.execute(
-                            f"SELECT [UID] FROM [BidHotLinks] WHERE {where_sql}",
+                            _DELETE_ANNOTATIONS_SQL.format(where_sql=where_sql),
                             *where_params,
                         )
                         dependent_uids.extend(int(row[0]) for row in cursor.fetchall())

@@ -2,26 +2,17 @@ import math
 from collections.abc import Sequence
 
 from ..application.dtos.mesh_geometry_dto import MeshGeometry
-from ..application.dtos.page_visualization_page_dto import PageVisualizationPageDto
-from ..application.dtos.scene_data_dto import ScenePageImageLayer
 from ..application.interfaces.i_color_service import IColorService
 from ..application.interfaces.i_coordinate_transformer_factory import (
     ICoordinateTransformerFactory,
 )
 from ..application.interfaces.i_exporter import IExportStrategy
-from ..application.interfaces.i_html_renderer import IHtmlRenderer
+from ..application.interfaces.i_html_renderer import HtmlRenderRequest, IHtmlRenderer
 from ..application.interfaces.i_mesh_generator import IMeshGenerator, MeshData
 from ..application.interfaces.i_takeoff_domain_service import ITakeoffDomainService
 from ..application.interfaces.i_visualization_provider import IVisualizationProvider
-from ..domain.entities.area import BidArea
 from ..domain.entities.condition import Condition
 from ..domain.entities.config import Config
-from ..domain.entities.elevation_callout import (
-    DEFAULT_ELEVATION_CALLOUT_SETTINGS,
-    ElevationCalloutSettings,
-)
-from ..domain.entities.layer import BidLayer
-from ..domain.entities.takeoff import Takeoff
 from ..presentation.visualization.exporters.dxf_exporter import DXFExporter
 from ..presentation.visualization.exporters.fbx_exporter import FBXExporter
 from ..presentation.visualization.exporters.obj_exporter import OBJExporter
@@ -30,13 +21,13 @@ from ..presentation.visualization.factories.coordinate_transformer_factory impor
 )
 from ..presentation.visualization.meshing.mesh_builder import process_takeoffs_to_meshes
 from ..presentation.visualization.renderers.threejs.threejs_renderer import (
+    ThreejsSceneOptions,
     visualize_with_threejs,
 )
 from ..presentation.visualization.services.color_service import ColorService
 from ..presentation.visualization.utils.mesh import meshes_to_geometries
 from ..shared.texts import (
     EXPORT_SERVICE_TITLE_3D_VIEW,
-    I_HTML_RENDERER_TITLE_3D_VISUALIZATION,
     VISUALIZATION_PROVIDER_LABEL_EXPORT_PAGES,
     VISUALIZATION_PROVIDER_LABEL_MORE_PAGES_FILE_NAME,
     VISUALIZATION_PROVIDER_LABEL_ONE_PAGE_FILE_NAME,
@@ -193,62 +184,37 @@ class _HtmlRendererAdapter(IHtmlRenderer):
         self._color_service = color_service
         self._takeoff_service = takeoff_service
 
-    def render(
-        self,
-        bid_conditions: dict[str, Condition],
-        bid_takeoffs: list[Takeoff],
-        output_path: str,
-        title: str = I_HTML_RENDERER_TITLE_3D_VISUALIZATION,
-        display_mode_3d: str = Config.DISPLAY_MODE_SOLID,
-        display_mode_2d: str = Config.DISPLAY_MODE_SOLID,
-        display_modes_synced: bool = True,
-        grayscale_enabled: bool = True,
-        page_area_selections: dict[str, str | None] | None = None,
-        auto_open: bool = False,
-        pages: list[PageVisualizationPageDto] | None = None,
-        active_page_uid: str = "",
-        layers: list[BidLayer] | None = None,
-        areas: list[BidArea] | None = None,
-        page_image_layer: ScenePageImageLayer | None = None,
-        *,
-        inactive_object_color: str,
-        include_elevation_callouts: bool,
-        elevation_callout_settings: ElevationCalloutSettings = (
-            DEFAULT_ELEVATION_CALLOUT_SETTINGS
-        ),
-        elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
-        subtitle: str = "",
-        show_edges: bool = False,
-        show_tower_crane: bool = True,
-    ) -> bool:
+    def render(self, request: HtmlRenderRequest) -> bool:
         coord_system = self._coord_factory.create()
         return bool(
             visualize_with_threejs(
-                bid_conditions,
-                bid_takeoffs,
+                request.bid_conditions,
+                request.bid_takeoffs,
                 coord_system,
                 self._color_service,
                 self._takeoff_service,
-                title=title,
-                output_path=output_path,
-                auto_open=auto_open,
-                display_mode_3d=display_mode_3d,
-                display_mode_2d=display_mode_2d,
-                display_modes_synced=display_modes_synced,
-                grayscale_enabled=grayscale_enabled,
-                inactive_object_color=inactive_object_color,
-                page_area_selections=page_area_selections,
-                pages=pages,
-                active_page_uid=active_page_uid,
-                layers=layers,
-                areas=areas,
-                page_image_layer=page_image_layer,
-                include_elevation_callouts=include_elevation_callouts,
-                elevation_callout_settings=elevation_callout_settings,
-                elevation_callout_color=elevation_callout_color,
-                subtitle=subtitle,
-                show_edges=show_edges,
-                show_tower_crane=show_tower_crane,
+                ThreejsSceneOptions(
+                    title=request.title,
+                    output_path=request.output_path,
+                    auto_open=request.auto_open,
+                    display_mode_3d=request.display_mode_3d,
+                    display_mode_2d=request.display_mode_2d,
+                    display_modes_synced=request.display_modes_synced,
+                    grayscale_enabled=request.grayscale_enabled,
+                    inactive_object_color=request.inactive_object_color,
+                    page_area_selections=request.page_area_selections,
+                    pages=request.pages,
+                    active_page_uid=request.active_page_uid,
+                    layers=request.layers,
+                    areas=request.areas,
+                    page_image_layer=request.page_image_layer,
+                    include_elevation_callouts=request.include_elevation_callouts,
+                    elevation_callout_settings=request.elevation_callout_settings,
+                    elevation_callout_color=request.elevation_callout_color,
+                    subtitle=request.subtitle,
+                    show_edges=request.show_edges,
+                    show_tower_crane=request.show_tower_crane,
+                ),
             )
         )
 
@@ -369,28 +335,30 @@ class _HtmlExportStrategyAdapter(IExportStrategy):
         if not exportable_takeoffs:
             return False
         return self._html_renderer.render(
-            bid_conditions,
-            exportable_takeoffs,
-            output_path,
-            title=export_options.get("title", EXPORT_SERVICE_TITLE_3D_VIEW),
-            display_mode_3d=export_options["display_mode_3d"],
-            display_mode_2d=export_options["display_mode_2d"],
-            display_modes_synced=export_options["display_modes_synced"],
-            grayscale_enabled=export_options.get("grayscale_enabled", True),
-            inactive_object_color=export_options["inactive_object_color"],
-            page_area_selections=export_options.get("page_area_selections"),
-            auto_open=False,
-            pages=export_options.get("pages"),
-            active_page_uid=export_options.get("active_page_uid", ""),
-            layers=export_options.get("layers"),
-            areas=export_options.get("areas"),
-            page_image_layer=export_options.get("page_image_layer"),
-            include_elevation_callouts=export_options["include_elevation_callouts"],
-            elevation_callout_settings=export_options["elevation_callout_settings"],
-            elevation_callout_color=export_options["elevation_callout_color"],
-            subtitle=export_options.get("subtitle", ""),
-            show_edges=bool(export_options.get("show_edges", False)),
-            show_tower_crane=bool(export_options.get("show_tower_crane", True)),
+            HtmlRenderRequest(
+                bid_conditions=bid_conditions,
+                bid_takeoffs=exportable_takeoffs,
+                output_path=output_path,
+                title=export_options.get("title", EXPORT_SERVICE_TITLE_3D_VIEW),
+                display_mode_3d=export_options["display_mode_3d"],
+                display_mode_2d=export_options["display_mode_2d"],
+                display_modes_synced=export_options["display_modes_synced"],
+                grayscale_enabled=export_options.get("grayscale_enabled", True),
+                inactive_object_color=export_options["inactive_object_color"],
+                page_area_selections=export_options.get("page_area_selections"),
+                auto_open=False,
+                pages=export_options.get("pages"),
+                active_page_uid=export_options.get("active_page_uid", ""),
+                layers=export_options.get("layers"),
+                areas=export_options.get("areas"),
+                page_image_layer=export_options.get("page_image_layer"),
+                include_elevation_callouts=export_options["include_elevation_callouts"],
+                elevation_callout_settings=export_options["elevation_callout_settings"],
+                elevation_callout_color=export_options["elevation_callout_color"],
+                subtitle=export_options.get("subtitle", ""),
+                show_edges=bool(export_options.get("show_edges", False)),
+                show_tower_crane=bool(export_options.get("show_tower_crane", True)),
+            )
         )
 
 

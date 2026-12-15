@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import dataclass
 from enum import Enum
 
 from PySide6 import QtCore, QtWidgets
@@ -71,6 +72,26 @@ class LayersDialogMode(Enum):
     DEFAULT_LAYERS = "default_layers"
 
 
+@dataclass(frozen=True)
+class LayersDialogCallbacks:
+    reload_fn: Callable[[], list[BidLayer]] | None = None
+    insert_fn: Callable[[str, int], str | None] | None = None
+    delete_many_fn: Callable[[list[str]], object] | None = None
+    update_show_fn: Callable[[str, bool], bool] | None = None
+    update_all_show_fn: Callable[[bool], bool] | None = None
+    update_name_fn: Callable[[str, str], bool] | None = None
+    move_fn: Callable[[str, str], bool] | None = None
+    insert_async_fn: object = None
+    delete_many_async_fn: object = None
+    update_name_async_fn: object = None
+    move_async_fn: object = None
+    update_show_async_fn: object = None
+    update_all_show_async_fn: object = None
+
+
+_NO_CALLBACKS = LayersDialogCallbacks()
+
+
 class LayersDialog(QtWidgets.QDialog):
     _UID_ROLE = QtCore.Qt.ItemDataRole.UserRole
 
@@ -79,25 +100,14 @@ class LayersDialog(QtWidgets.QDialog):
         icon_provider,
         workspace_state_model,
         parent: QtWidgets.QWidget | None = None,
+        *,
         layers: list[BidLayer] | None = None,
         current_name: str = "",
         used_uids: set[str] | None = None,
-        reload_fn: Callable[[], list[BidLayer]] | None = None,
-        insert_fn: Callable[[str, int], str | None] | None = None,
-        delete_many_fn: Callable[[list[str]], object] | None = None,
-        update_show_fn: Callable[[str, bool], bool] | None = None,
-        update_all_show_fn: Callable[[bool], bool] | None = None,
-        update_name_fn: Callable[[str, str], bool] | None = None,
-        move_fn: Callable[[str, str], bool] | None = None,
-        insert_async_fn=None,
-        delete_many_async_fn=None,
-        update_name_async_fn=None,
-        move_async_fn=None,
-        update_show_async_fn=None,
-        update_all_show_async_fn=None,
         has_license: bool = True,
         mode: LayersDialogMode = LayersDialogMode.SELECT,
         used_uids_fn: Callable[[], set[str]] | None = None,
+        callbacks: LayersDialogCallbacks = _NO_CALLBACKS,
     ) -> None:
         super().__init__(parent)
         self.icon_provider = icon_provider
@@ -105,19 +115,19 @@ class LayersDialog(QtWidgets.QDialog):
         self._layers = self._filter_layers_for_mode(list(layers or []))
         self._used_uids = {str(uid) for uid in (used_uids or set())}
         self._used_uids_fn = used_uids_fn
-        self._reload_fn = reload_fn
-        self._insert_fn = insert_fn
-        self._delete_many_fn = delete_many_fn
-        self._update_show_fn = update_show_fn
-        self._update_all_show_fn = update_all_show_fn
-        self._update_name_fn = update_name_fn
-        self._move_fn = move_fn
-        self._insert_async_fn = insert_async_fn
-        self._delete_many_async_fn = delete_many_async_fn
-        self._update_name_async_fn = update_name_async_fn
-        self._move_async_fn = move_async_fn
-        self._update_show_async_fn = update_show_async_fn
-        self._update_all_show_async_fn = update_all_show_async_fn
+        self._reload_fn = callbacks.reload_fn
+        self._insert_fn = callbacks.insert_fn
+        self._delete_many_fn = callbacks.delete_many_fn
+        self._update_show_fn = callbacks.update_show_fn
+        self._update_all_show_fn = callbacks.update_all_show_fn
+        self._update_name_fn = callbacks.update_name_fn
+        self._move_fn = callbacks.move_fn
+        self._insert_async_fn = callbacks.insert_async_fn
+        self._delete_many_async_fn = callbacks.delete_many_async_fn
+        self._update_name_async_fn = callbacks.update_name_async_fn
+        self._move_async_fn = callbacks.move_async_fn
+        self._update_show_async_fn = callbacks.update_show_async_fn
+        self._update_all_show_async_fn = callbacks.update_all_show_async_fn
         self._selected_name: str = ""
         self._has_license = has_license
         self._interactive_requested = has_license
@@ -434,16 +444,24 @@ class LayersDialog(QtWidgets.QDialog):
         if self._building or column != _LAYER_NAME_COLUMN:
             return
         if not self._is_interactive:
-            if item is self._pending_new_item:
-                self._remove_pending_new_item()
-                return
-            layer = self._layer_for_item(item)
-            if layer is not None and item.text(2) != layer.name:
-                self._set_item_text(item, layer.name)
+            self._revert_non_interactive_item_change(item)
             return
         if item is self._pending_new_item:
             self._commit_new_item(item)
             return
+        self._rename_existing_item(item)
+
+    def _revert_non_interactive_item_change(
+        self, item: QtWidgets.QTreeWidgetItem
+    ) -> None:
+        if item is self._pending_new_item:
+            self._remove_pending_new_item()
+            return
+        layer = self._layer_for_item(item)
+        if layer is not None and item.text(2) != layer.name:
+            self._set_item_text(item, layer.name)
+
+    def _rename_existing_item(self, item: QtWidgets.QTreeWidgetItem) -> None:
         layer = self._layer_for_item(item)
         if not self._can_modify(layer):
             return

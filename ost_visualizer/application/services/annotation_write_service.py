@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from ...domain.entities.file_state import normalize_path
 from ..dtos.collaboration_dtos import (
     ChangeOperation,
@@ -6,8 +8,13 @@ from ..dtos.collaboration_dtos import (
 )
 from ..dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ..dtos.paste_ref_remap_dto import PasteRefRemap
-from ..interfaces.i_database_mutation_executor import IDatabaseMutationExecutor
-from ..interfaces.i_database_session_registry import IDatabaseSessionRegistry
+from ..errors import (
+    annotationwriteservice_requires_bid_write_guard,
+    annotationwriteservice_requires_concurrency_tokens,
+    annotationwriteservice_requires_mutation_executor,
+    annotationwriteservice_requires_project_data_service,
+    annotationwriteservice_requires_session_registry,
+)
 from ..use_cases.project.delete_annotations_use_case import DeleteAnnotationsUseCase
 from ..use_cases.project.insert_annotations_use_case import InsertAnnotationsUseCase
 from ..use_cases.project.save_annotation_positions_use_case import (
@@ -19,56 +26,52 @@ from ..use_cases.project.save_annotation_styles_use_case import (
 from ..use_cases.project.save_annotation_text_properties_use_case import (
     SaveAnnotationTextPropertiesUseCase,
 )
-from .active_bid_write_guard import ActiveBidWriteGuard
-from .base_write_service import DatabaseMutationWriteService
-from .database_capability_service import DatabaseCapabilityService
-from .database_concurrency_token_service import DatabaseConcurrencyTokenService
+from .base_write_service import DatabaseMutationWriteService, WriteServiceDependencies
+
+
+@dataclass(frozen=True)
+class AnnotationWriteUseCases:
+    save_annotation_positions: SaveAnnotationPositionsUseCase
+    save_annotation_text_properties: SaveAnnotationTextPropertiesUseCase
+    save_annotation_styles: SaveAnnotationStylesUseCase
+    insert_annotations: InsertAnnotationsUseCase
+    delete_annotations: DeleteAnnotationsUseCase
 
 
 class AnnotationWriteService(DatabaseMutationWriteService):
     def __init__(
         self,
-        save_annotation_positions: SaveAnnotationPositionsUseCase,
-        save_annotation_text_properties: SaveAnnotationTextPropertiesUseCase,
-        save_annotation_styles: SaveAnnotationStylesUseCase,
-        insert_annotations: InsertAnnotationsUseCase,
-        delete_annotations: DeleteAnnotationsUseCase,
-        mutation_executor: IDatabaseMutationExecutor,
-        session_registry: IDatabaseSessionRegistry,
-        concurrency_tokens: DatabaseConcurrencyTokenService,
-        database_capability_service: DatabaseCapabilityService,
-        reload_database=None,
-        event_bus=None,
-        logger=None,
-        bid_write_guard: ActiveBidWriteGuard | None = None,
-        project_data_service=None,
+        use_cases: AnnotationWriteUseCases,
+        dependencies: WriteServiceDependencies,
     ) -> None:
-        if bid_write_guard is None:
-            raise ValueError("AnnotationWriteService requires bid_write_guard")
-        if mutation_executor is None:
-            raise ValueError("AnnotationWriteService requires mutation_executor")
-        if session_registry is None:
-            raise ValueError("AnnotationWriteService requires session_registry")
-        if concurrency_tokens is None:
-            raise ValueError("AnnotationWriteService requires concurrency_tokens")
-        if project_data_service is None:
-            raise ValueError("AnnotationWriteService requires project_data_service")
+        if dependencies.bid_write_guard is None:
+            raise annotationwriteservice_requires_bid_write_guard()
+        if dependencies.mutation_executor is None:
+            raise annotationwriteservice_requires_mutation_executor()
+        if dependencies.session_registry is None:
+            raise annotationwriteservice_requires_session_registry()
+        if dependencies.concurrency_tokens is None:
+            raise annotationwriteservice_requires_concurrency_tokens()
+        if dependencies.project_data_service is None:
+            raise annotationwriteservice_requires_project_data_service()
         super().__init__(
-            reload_database=reload_database,
-            event_bus=event_bus,
-            mutation_executor=mutation_executor,
-            session_registry=session_registry,
-            concurrency_tokens=concurrency_tokens,
-            database_capability_service=database_capability_service,
-            logger=logger,
+            reload_database=dependencies.reload_database,
+            event_bus=dependencies.event_bus,
+            mutation_executor=dependencies.mutation_executor,
+            session_registry=dependencies.session_registry,
+            concurrency_tokens=dependencies.concurrency_tokens,
+            database_capability_service=dependencies.database_capability_service,
+            logger=dependencies.logger,
         )
-        self._bid_write_guard = bid_write_guard
-        self._save_annotation_positions = save_annotation_positions
-        self._save_annotation_text_properties = save_annotation_text_properties
-        self._save_annotation_styles = save_annotation_styles
-        self._insert_annotations = insert_annotations
-        self._delete_annotations = delete_annotations
-        self._project_data = project_data_service
+        self._bid_write_guard = dependencies.bid_write_guard
+        self._save_annotation_positions = use_cases.save_annotation_positions
+        self._save_annotation_text_properties = (
+            use_cases.save_annotation_text_properties
+        )
+        self._save_annotation_styles = use_cases.save_annotation_styles
+        self._insert_annotations = use_cases.insert_annotations
+        self._delete_annotations = use_cases.delete_annotations
+        self._project_data = dependencies.project_data_service
 
     def _bid_uid(self, db_path: str) -> int | None:
         bid_ref = self._project_data.get_current_bid_ref()

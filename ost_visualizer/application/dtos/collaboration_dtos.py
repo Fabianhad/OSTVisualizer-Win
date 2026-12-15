@@ -16,6 +16,62 @@ from ...shared.texts import (
     COLLABORATION_DTOS_MESSAGE_OBSERVED_AND_HYDRATED_SQL_CHANGE_BATCHES,
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
 )
+from ..errors import (
+    database_mutation_operation_ids,
+    database_mutation_result_ids,
+    database_mutation_types_must_be_canonical,
+    durable_operation_ids_must_be_uuids,
+    durable_operation_result_has_a_noncanonical,
+    durable_operation_result_has_an_invalid,
+    durable_operation_result_is_incomplete,
+    existing_parent_binding_requires_a_parent,
+    existing_parent_bindings_must_name_unique,
+    geometry_mutation_identities_cannot_be_empty,
+    geometry_mutation_requires_at_least_one,
+    invalid_rowversion_from_database,
+    mutation_request_hashes_must_be_lowercase,
+    only_a_committed_outcome_may_carry,
+    only_a_conflict_outcome_may_carry,
+    only_a_failed_before_commit_outcome,
+    only_a_rejected_outcome_may_carry,
+    only_mutation_payload_format_version_1,
+    only_mutation_result_format_version_1,
+    page_setting_updates,
+    page_setting_updates_must_be_valid,
+    paste_annotation_source_identities,
+    paste_annotation_sources_and_specifications,
+    paste_annotation_sources_must_use_type,
+    paste_takeoff_source_identities,
+    paste_takeoff_sources_and_specifications,
+    pending_sql_operation_hashes,
+    pending_sql_operation_ids,
+    pending_sql_operation_record_is_incomplete,
+    plan_item_deletion_requires,
+    plan_item_paste_requires,
+    plan_property_updates,
+    plan_property_updates_must_be_valid,
+    project_import_file_metadata,
+    project_import_requires_a_source_path,
+    project_import_source_must_be_ost,
+    project_write_values_must_be_valid,
+    project_write_values_not_an_object,
+    queued_mutation_operation_ids,
+    queued_mutation_requires_a_database_id,
+    queued_mutation_requires_an_owning_surface,
+    queued_mutation_requires_at_least_one,
+    queued_mutation_result_ids,
+    queued_mutation_s_edit_lease,
+    rejection_reason_not_an_enum_member,
+    resource_id_must_contain_1,
+    resource_type_must_contain_1,
+    sql_server_rowversion_tokens_must_contain,
+    successful_reconciliation_cannot_carry_a_failure,
+    unsupported_collaboration_mutation_payload_value,
+    unsupported_mutation_rejection_reason,
+    unsupported_page_setting_mutation,
+    unsupported_plan_property_mutation,
+    unsupported_queued_project_write,
+)
 from .collaboration_resource_catalog import (
     CollaborationResourceType,
     parse_annotation_resource_id,
@@ -95,7 +151,7 @@ class MutationRejectionReason(StrEnum):
 def rejection_reason_message(reason: MutationRejectionReason) -> str:
     if reason == MutationRejectionReason.BID_LOCKED:
         return BID_LOCKED_MESSAGE
-    raise ValueError(f"Unsupported mutation rejection reason: {reason!r}")
+    raise unsupported_mutation_rejection_reason(reason)
 
 
 class PendingMutationState(StrEnum):
@@ -134,7 +190,7 @@ class ReconciliationResult:
 
     def __post_init__(self) -> None:
         if self.applied and self.failure_kind is not None:
-            raise ValueError("A successful reconciliation cannot carry a failure kind")
+            raise successful_reconciliation_cannot_carry_a_failure()
 
 
 class SynchronizationConflictKind(StrEnum):
@@ -172,9 +228,9 @@ class ResourceRef:
             not self.resource_type
             or len(self.resource_type) > _MAX_RESOURCE_TYPE_LENGTH
         ):
-            raise ValueError("Resource type must contain 1 to 64 characters")
+            raise resource_type_must_contain_1()
         if not self.resource_id or len(self.resource_id) > _MAX_RESOURCE_ID_LENGTH:
-            raise ValueError("Resource ID must contain 1 to 128 characters")
+            raise resource_id_must_contain_1()
         resource_definition(self.resource_type)
 
     def __lt__(self, other: object) -> bool:
@@ -217,12 +273,12 @@ class ConcurrencyToken:
 
     def __post_init__(self) -> None:
         if len(self.value) != _ROWVERSION_BYTE_LENGTH:
-            raise ValueError("SQL Server rowversion tokens must contain 8 bytes")
+            raise sql_server_rowversion_tokens_must_contain()
 
     @classmethod
     def from_database(cls, value: object) -> ConcurrencyToken:
         if not isinstance(value, (bytes, bytearray, memoryview)):
-            raise ValueError("SQL Server returned an invalid rowversion token")
+            raise invalid_rowversion_from_database()
         return cls(bytes(value))
 
     def __str__(self) -> str:
@@ -311,9 +367,7 @@ def _ost_text_value(value: Any) -> str:
         return format_ost_datetime(value)
     if isinstance(value, Decimal):
         return format_ost_decimal(value)
-    raise TypeError(
-        f"Unsupported collaboration mutation payload value: {type(value).__name__}"
-    )
+    raise unsupported_collaboration_mutation_payload_value(type(value).__name__)
 
 
 def _canonical_mutation_value(value: Any) -> Any:
@@ -342,9 +396,7 @@ def _canonical_mutation_value(value: Any) -> Any:
                 item, sort_keys=True, separators=(",", ":"), ensure_ascii=True
             ),
         )
-    raise TypeError(
-        f"Unsupported collaboration mutation payload value: {type(value).__name__}"
-    )
+    raise unsupported_collaboration_mutation_payload_value(type(value).__name__)
 
 
 def canonical_mutation_request_hash(payload: object) -> str:
@@ -365,9 +417,9 @@ def _require_rejection_reason_only_when_rejected(
     if reason is None:
         return
     if not isinstance(reason, MutationRejectionReason):
-        raise ValueError("A rejection reason must be a MutationRejectionReason")
+        raise rejection_reason_not_an_enum_member()
     if outcome_status != MutationOutcomeStatus.REJECTED:
-        raise ValueError("Only a rejected outcome may carry a rejection reason")
+        raise only_a_rejected_outcome_may_carry()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -398,7 +450,7 @@ class PlanItemsDeletePayload:
             )
         )
         if not takeoff_uids and not annotations:
-            raise ValueError("A plan-item deletion requires at least one item")
+            raise plan_item_deletion_requires()
         object.__setattr__(self, "takeoff_uids", takeoff_uids)
         object.__setattr__(self, "annotations", annotations)
 
@@ -415,20 +467,18 @@ class PlanItemsPastePayload:
 
     def __post_init__(self) -> None:
         if len(self.takeoff_source_uids) != len(self.takeoff_specs):
-            raise ValueError("Paste takeoff sources and specifications must align")
+            raise paste_takeoff_sources_and_specifications()
         if len(self.annotation_source_uids) != len(self.annotation_specs):
-            raise ValueError("Paste annotation sources and specifications must align")
+            raise paste_annotation_sources_and_specifications()
         if not self.takeoff_specs and not self.annotation_specs:
-            raise ValueError("A plan-item paste requires at least one item")
+            raise plan_item_paste_requires()
         if len(set(self.takeoff_source_uids)) != len(self.takeoff_source_uids):
-            raise ValueError("Paste takeoff source identities must be unique")
+            raise paste_takeoff_source_identities()
         external_sources = set(self.takeoff_external_parent_sources)
         if len(external_sources) != len(
             self.takeoff_external_parent_sources
         ) or not external_sources.issubset(self.takeoff_source_uids):
-            raise ValueError(
-                "Existing-parent bindings must name unique paste Takeoff sources"
-            )
+            raise existing_parent_bindings_must_name_unique()
         for source_uid, spec in zip(
             self.takeoff_source_uids, self.takeoff_specs, strict=False
         ):
@@ -437,9 +487,9 @@ class PlanItemsPastePayload:
                 "0",
                 "None",
             }:
-                raise ValueError("An existing-parent binding requires a parent UID")
+                raise existing_parent_binding_requires_a_parent()
         if len(set(self.annotation_source_uids)) != len(self.annotation_source_uids):
-            raise ValueError("Paste annotation source identities must be unique")
+            raise paste_annotation_source_identities()
         for source_uid, spec in zip(
             self.annotation_source_uids,
             self.annotation_specs,
@@ -447,9 +497,7 @@ class PlanItemsPastePayload:
         ):
             source_type, _source_uid = parse_annotation_resource_id(source_uid)
             if source_type != spec.annotation_type:
-                raise ValueError(
-                    "Paste annotation sources must use type-qualified identities"
-                )
+                raise paste_annotation_sources_must_use_type()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -464,11 +512,11 @@ class PlanGeometryPayload:
             or self.takeoff_rotations
             or self.annotation_positions
         ):
-            raise ValueError("A geometry mutation requires at least one update")
+            raise geometry_mutation_requires_at_least_one()
         identities = [uid for uid, _position in self.takeoff_positions]
         identities.extend(uid for uid, _rotation in self.takeoff_rotations)
         if any(not uid for uid in identities):
-            raise ValueError("Geometry mutation identities cannot be empty")
+            raise geometry_mutation_identities_cannot_be_empty()
 
 
 @dataclass(frozen=True)
@@ -496,13 +544,13 @@ class PlanPropertyPayload:
             "annotation_text",
             "annotation_style",
         }:
-            raise ValueError("Unsupported plan property mutation")
+            raise unsupported_plan_property_mutation()
         try:
             updates = json.loads(self.updates_json)
         except (TypeError, ValueError) as exc:
-            raise ValueError("Plan property updates must be valid JSON") from exc
+            raise plan_property_updates_must_be_valid() from exc
         if not isinstance(updates, list) or not updates:
-            raise ValueError("Plan property updates must be a non-empty list")
+            raise plan_property_updates()
 
     @classmethod
     def from_updates(cls, property_kind: str, updates: list) -> PlanPropertyPayload:
@@ -540,13 +588,13 @@ class PageSettingsPayload:
             "name",
             "layer_show",
         }:
-            raise ValueError("Unsupported page setting mutation")
+            raise unsupported_page_setting_mutation()
         try:
             updates = json.loads(self.updates_json)
         except (TypeError, ValueError) as exc:
-            raise ValueError("Page setting updates must be valid JSON") from exc
+            raise page_setting_updates_must_be_valid() from exc
         if not isinstance(updates, list) or not updates:
-            raise ValueError("Page setting updates must be a non-empty list")
+            raise page_setting_updates()
 
     @classmethod
     def from_updates(cls, setting_kind: str, updates: list) -> PageSettingsPayload:
@@ -605,13 +653,13 @@ class ProjectWritePayload:
             "save_job_statuses",
             "save_pay_classes",
         }:
-            raise ValueError("Unsupported queued project write")
+            raise unsupported_queued_project_write()
         try:
             values = json.loads(self.values_json)
         except (TypeError, ValueError) as exc:
-            raise ValueError("Project write values must be valid JSON") from exc
+            raise project_write_values_must_be_valid() from exc
         if not isinstance(values, dict):
-            raise ValueError("Project write values must be a JSON object")
+            raise project_write_values_not_an_object()
 
     @classmethod
     def from_values(cls, write_kind: str, values: dict) -> ProjectWritePayload:
@@ -637,11 +685,11 @@ class ProjectImportPayload:
 
     def __post_init__(self) -> None:
         if not self.source_path:
-            raise ValueError("A project import requires a source path")
+            raise project_import_requires_a_source_path()
         if self.source_kind not in {"ost", "osp"}:
-            raise ValueError("A project import source must be OST or OSP")
+            raise project_import_source_must_be_ost()
         if self.source_size < 0 or self.source_modified_ns < 0:
-            raise ValueError("Project import file metadata cannot be negative")
+            raise project_import_file_metadata()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -664,13 +712,13 @@ class QueuedMutationRequest:
         try:
             operation_id = str(uuid.UUID(str(self.operation_id)))
         except ValueError as exc:
-            raise ValueError("Queued mutation operation IDs must be UUIDs") from exc
+            raise queued_mutation_operation_ids() from exc
         if not self.database_id:
-            raise ValueError("A queued mutation requires a database ID")
+            raise queued_mutation_requires_a_database_id()
         if not self.owning_surface:
-            raise ValueError("A queued mutation requires an owning surface")
+            raise queued_mutation_requires_an_owning_surface()
         if not self.resources:
-            raise ValueError("A queued mutation requires at least one resource")
+            raise queued_mutation_requires_at_least_one()
         if self.edit_lease_handle is not None:
             handle = self.edit_lease_handle
             if (
@@ -678,11 +726,9 @@ class QueuedMutationRequest:
                 or handle.owning_surface != self.owning_surface
                 or not set(self.resources).issubset(handle.resources)
             ):
-                raise ValueError(
-                    "A queued mutation's edit lease must own its affected resources"
-                )
+                raise queued_mutation_s_edit_lease()
         if self.payload_format_version != 1:
-            raise ValueError("Only mutation payload format version 1 is supported")
+            raise only_mutation_payload_format_version_1()
         request_hash = canonical_mutation_request_hash(
             {
                 "mutation_type": self.mutation_type.value,
@@ -725,15 +771,13 @@ class PendingSqlOperationRecord:
         try:
             operation_id = str(uuid.UUID(str(self.operation_id)))
         except ValueError as exc:
-            raise ValueError("Pending SQL operation IDs must be UUIDs") from exc
+            raise pending_sql_operation_ids() from exc
         if not self.database_id or not self.owning_surface or not self.resources:
-            raise ValueError("A pending SQL operation record is incomplete")
+            raise pending_sql_operation_record_is_incomplete()
         if len(self.request_hash) != _SHA256_HEX_LENGTH or any(
             character not in "0123456789abcdef" for character in self.request_hash
         ):
-            raise ValueError(
-                "Pending SQL operation hashes must be lowercase SHA-256 hex"
-            )
+            raise pending_sql_operation_hashes()
         object.__setattr__(self, "operation_id", operation_id)
         object.__setattr__(self, "resources", tuple(sorted(set(self.resources))))
         object.__setattr__(
@@ -779,7 +823,7 @@ class MutationExecutionResult:
             self.conflict is not None
             and self.outcome_status != MutationOutcomeStatus.CONFLICT
         ):
-            raise ValueError("Only a conflict outcome may carry a conflict")
+            raise only_a_conflict_outcome_may_carry()
         _require_rejection_reason_only_when_rejected(
             self.rejection_reason, self.outcome_status
         )
@@ -807,12 +851,12 @@ class QueuedMutationResult:
         try:
             operation_id = str(uuid.UUID(str(self.operation_id)))
         except ValueError as exc:
-            raise ValueError("Queued mutation result IDs must be UUIDs") from exc
+            raise queued_mutation_result_ids() from exc
         if (
             self.conflict is not None
             and self.outcome_status != MutationOutcomeStatus.CONFLICT
         ):
-            raise ValueError("Only a conflict outcome may carry a conflict")
+            raise only_a_conflict_outcome_may_carry()
         _require_rejection_reason_only_when_rejected(
             self.rejection_reason, self.outcome_status
         )
@@ -940,7 +984,7 @@ class DatabaseMutationRequest:
         try:
             operation_id = str(uuid.UUID(str(self.operation_id)))
         except ValueError as exc:
-            raise ValueError("Database mutation operation IDs must be UUIDs") from exc
+            raise database_mutation_operation_ids() from exc
         requested_type = self.mutation_type
         if isinstance(requested_type, CollaborationMutationType):
             requested_type = requested_type.value
@@ -949,14 +993,14 @@ class DatabaseMutationRequest:
                 _reject_foreign_mutation_type(requested_type)
             mutation_type = CollaborationMutationType(str(requested_type)).value
         except ValueError as exc:
-            raise ValueError("Database mutation types must be canonical") from exc
+            raise database_mutation_types_must_be_canonical() from exc
         request_hash = self.request_hash
         if len(request_hash) != _SHA256_HEX_LENGTH or any(
             character not in "0123456789abcdef" for character in request_hash
         ):
-            raise ValueError("Mutation request hashes must be lowercase SHA-256 hex")
+            raise mutation_request_hashes_must_be_lowercase()
         if self.result_format_version != 1:
-            raise ValueError("Only mutation result format version 1 is supported")
+            raise only_mutation_result_format_version_1()
         object.__setattr__(self, "operation_id", operation_id)
         object.__setattr__(self, "mutation_type", mutation_type)
         object.__setattr__(self, "request_hash", request_hash)
@@ -983,7 +1027,7 @@ class DatabaseMutationResult(Generic[T]):
         try:
             operation_id = str(uuid.UUID(str(self.operation_id)))
         except ValueError as exc:
-            raise ValueError("Database mutation result IDs must be UUIDs") from exc
+            raise database_mutation_result_ids() from exc
         _require_rejection_reason_only_when_rejected(
             self.rejection_reason, self.outcome_status
         )
@@ -991,19 +1035,17 @@ class DatabaseMutationResult(Generic[T]):
             self.conflict is not None
             and self.outcome_status != MutationOutcomeStatus.CONFLICT
         ):
-            raise ValueError("Only a conflict outcome may carry a conflict")
+            raise only_a_conflict_outcome_may_carry()
         if (
             self.failure_reason is not None
             and self.outcome_status != MutationOutcomeStatus.FAILED_BEFORE_COMMIT
         ):
-            raise ValueError(
-                "Only a failed-before-commit outcome may carry a failure reason"
-            )
+            raise only_a_failed_before_commit_outcome()
         if (
             self.value is not None
             and self.outcome_status != MutationOutcomeStatus.COMMITTED
         ):
-            raise ValueError("Only a committed outcome may carry a value")
+            raise only_a_committed_outcome_may_carry()
         if (
             self.outcome_status == MutationOutcomeStatus.COMMITTED
             and not self.commit_attempted
@@ -1026,23 +1068,19 @@ class DurableOperationResult:
         try:
             normalized_operation_id = str(uuid.UUID(str(self.operation_id)))
         except ValueError as exc:
-            raise ValueError("Durable operation IDs must be UUIDs") from exc
+            raise durable_operation_ids_must_be_uuids() from exc
         object.__setattr__(self, "operation_id", normalized_operation_id)
         if self.found:
             try:
                 CollaborationMutationType(self.mutation_type)
             except ValueError as exc:
-                raise ValueError(
-                    "A durable operation result has a noncanonical mutation type"
-                ) from exc
+                raise durable_operation_result_has_a_noncanonical() from exc
             if len(self.request_hash) != _SHA256_HEX_LENGTH or any(
                 character not in "0123456789abcdef" for character in self.request_hash
             ):
-                raise ValueError(
-                    "A durable operation result has an invalid request hash"
-                )
+                raise durable_operation_result_has_an_invalid()
             if self.result_format_version != 1 or not self.result_payload:
-                raise ValueError("A durable operation result is incomplete")
+                raise durable_operation_result_is_incomplete()
 
 
 @dataclass(frozen=True)

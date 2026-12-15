@@ -45,6 +45,14 @@ from tests.helpers.sql.cleanup_support import (
 )
 
 
+def _unexpected_fetchone(sql) -> AssertionError:
+    return AssertionError(f"unexpected fetchone for {sql}")
+
+
+def _unexpected_fetchall(sql) -> AssertionError:
+    return AssertionError(f"unexpected fetchall for {sql}")
+
+
 class SchemaInspectorSqlCleanupTests(unittest.TestCase):
     def test_schema_inspector_index_query_has_canonical_from_clause(self):
         inspector = SqlSchemaInspector(
@@ -158,7 +166,7 @@ class _CatalogCursor:
             return self._snapshot_row
         if "FROM sys.change_tracking_databases" in self._sql:
             return self._tracking_row
-        raise AssertionError(f"unexpected fetchone for {self._sql[:60]}")
+        raise _unexpected_fetchone(self._sql[:60])
 
     def fetchall(self):
         sql = self._sql
@@ -192,18 +200,21 @@ class _CatalogCursor:
                 ("dbo", "Bids", "IX_Bids", 1, 0, "BidUid", 1, "[Name] IS NOT NULL"),
             ]
         if "FROM sys.objects o" in sql:
-            if self._params == ("V",):
-                return [("dbo", "ViewA")]
-            if self._params == ("P",):
-                return [("ostv", "ProcB")]
-            return [("dbo", "FuncC")]
+            return self._object_rows()
         if "FROM sys.triggers tr" in sql:
             return [("dbo", "TrigD")]
         if "FROM sys.check_constraints cc" in sql:
             return [("dbo", "Bids", "CK_Bids", "([Name]<>N'')")]
         if "FROM sys.change_tracking_tables ct" in sql:
             return [("ostv", "ChangeTransactions")]
-        raise AssertionError(f"unexpected fetchall for {sql[:60]}")
+        raise _unexpected_fetchall(sql[:60])
+
+    def _object_rows(self):
+        if self._params == ("V",):
+            return [("dbo", "ViewA")]
+        if self._params == ("P",):
+            return [("ostv", "ProcB")]
+        return [("dbo", "FuncC")]
 
 
 class _CatalogLease:

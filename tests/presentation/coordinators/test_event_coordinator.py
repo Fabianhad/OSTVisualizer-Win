@@ -9,6 +9,18 @@ from tests.presentation.utils.dialog_lifecycle_support import (
 )
 
 
+def _failed(event_type_name) -> RuntimeError:
+    return RuntimeError(f"failed: {event_type_name}")
+
+
+def _unsubscribe_failed() -> RuntimeError:
+    return RuntimeError("unsubscribe failed")
+
+
+def _transient(event_type_name) -> RuntimeError:
+    return RuntimeError(f"transient: {event_type_name}")
+
+
 class DialogLifecycleTests(unittest.TestCase):
     def test_event_coordinator_cleanup_releases_event_bus_reference(self):
         event_bus = _dialog_lifecycle_support_FakeEventBus()
@@ -32,7 +44,7 @@ class DialogLifecycleTests(unittest.TestCase):
             def unsubscribe(self, event_type, callback):
                 super().unsubscribe(event_type, callback)
                 if len(self.unsubscriptions) == 1:
-                    raise RuntimeError("unsubscribe failed")
+                    raise _unsubscribe_failed()
 
         event_bus = FailingEventBus()
         coordinator = EventCoordinator(event_bus)
@@ -64,7 +76,7 @@ class DialogLifecycleTests(unittest.TestCase):
         class FailingEventBus(_dialog_lifecycle_support_FakeEventBus):
             def unsubscribe(self, event_type, callback):
                 super().unsubscribe(event_type, callback)
-                raise RuntimeError(f"failed: {event_type.__name__}")
+                raise _failed(event_type.__name__)
 
         event_bus = FailingEventBus()
         coordinator = EventCoordinator(event_bus)
@@ -111,7 +123,7 @@ class DialogLifecycleTests(unittest.TestCase):
                 key = (event_type, callback)
                 self.attempts[key] = self.attempts.get(key, 0) + 1
                 if self.attempts[key] == 1:
-                    raise RuntimeError(f"transient: {event_type.__name__}")
+                    raise _transient(event_type.__name__)
                 self.subscribers[event_type].remove(callback)
 
             def publish(self, event_type):

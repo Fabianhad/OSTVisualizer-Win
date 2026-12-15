@@ -1,7 +1,9 @@
 import math
-import random
 import unittest
 
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.presentation.components.plan_view.components import snap_index
 from ost_visualizer.presentation.components.plan_view.components.snap_index import (
     ENDPOINT,
@@ -67,7 +69,7 @@ class SnapIndexGridTests(unittest.TestCase):
         self.assertAlmostEqual(hit[1], expected[1], delta=1e-2)
 
     def test_grid_queries_match_a_linear_scan(self):
-        rng = random.Random(20261008)
+        rng = NonCryptographicRandom(20261008)
         segments = _random_segments(rng, 3000)
         segments.append((-500.0, 1000.0, 2500.0, 1003.0))
         segments.append((1000.0, -500.0, 1004.0, 2600.0))
@@ -82,7 +84,7 @@ class SnapIndexGridTests(unittest.TestCase):
                 )
 
     def test_small_radius_queries_only_visit_nearby_segments(self):
-        rng = random.Random(7)
+        rng = NonCryptographicRandom(7)
         segments = _random_segments(rng, 20000, extent=20000.0, longest=40.0)
         index = self.build(segments)
         self.assertGreater(index.grid_columns(), 50)
@@ -106,7 +108,7 @@ class SnapIndexGridTests(unittest.TestCase):
         self.assertLess(worst, 200)
 
     def test_long_segments_spanning_many_cells_are_still_found(self):
-        rng = random.Random(11)
+        rng = NonCryptographicRandom(11)
         segments = _random_segments(rng, 5000, extent=10000.0, longest=10.0)
         segments.append((0.0, 0.0, 10000.0, 10000.0))
         index = self.build(segments)

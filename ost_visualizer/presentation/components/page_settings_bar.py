@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from PySide6 import QtWidgets
 from PySide6.QtCore import Signal
@@ -46,6 +47,27 @@ _DROPDOWN_KEY_SCALE = "main_scale"
 _DROPDOWN_KEY_AREA = "main_area"
 
 
+@dataclass(frozen=True)
+class PageSettingsBarAreaCallbacks:
+    load_areas_fn: Callable | None = None
+    save_areas_fn: Callable | None = None
+    save_areas_async_fn: Callable | None = None
+    uses_async_areas_fn: Callable[[str], bool] | None = None
+    used_area_uids_fn: Callable[[], set[str]] | None = None
+
+
+_NO_AREA_CALLBACKS = PageSettingsBarAreaCallbacks()
+
+
+@dataclass
+class _AreaPickerSession:
+    bid_ref: BidRef
+    area_projection_revision: int
+    refreshed_areas: list | None = None
+    refresh_failed: bool = False
+    areas_projected: bool = False
+
+
 class PageSettingsBar(QtWidgets.QWidget):
     scale_change_requested = Signal(str, str, float, float)
     custom_scale_requested = Signal(str, str)
@@ -60,14 +82,10 @@ class PageSettingsBar(QtWidgets.QWidget):
         refresh_areas_fn: Callable,
         ui_access_manager,
         workspace_state_model,
-        load_areas_fn: Callable | None = None,
-        save_areas_fn: Callable | None = None,
-        save_areas_async_fn: Callable | None = None,
         parent=None,
         *,
         get_page_fn: Callable,
-        uses_async_areas_fn: Callable[[str], bool] | None = None,
-        used_area_uids_fn: Callable[[], set[str]] | None = None,
+        area_callbacks: PageSettingsBarAreaCallbacks = _NO_AREA_CALLBACKS,
     ):
         super().__init__(parent)
         self._icon_provider = icon_provider
@@ -75,11 +93,11 @@ class PageSettingsBar(QtWidgets.QWidget):
         self._access = ui_access_manager
         self._workspace_state_model = workspace_state_model
         self._get_page_fn = get_page_fn
-        self._load_areas_fn = load_areas_fn
-        self._used_area_uids_fn = used_area_uids_fn
-        self._save_areas_fn = save_areas_fn
-        self._save_areas_async_fn = save_areas_async_fn
-        self._uses_async_areas_fn = uses_async_areas_fn
+        self._load_areas_fn = area_callbacks.load_areas_fn
+        self._used_area_uids_fn = area_callbacks.used_area_uids_fn
+        self._save_areas_fn = area_callbacks.save_areas_fn
+        self._save_areas_async_fn = area_callbacks.save_areas_async_fn
+        self._uses_async_areas_fn = area_callbacks.uses_async_areas_fn
         self._refresh_areas_fn = refresh_areas_fn
         self._bid_ref: BidRef | None = None
         self._page_uid: str | None = None
@@ -294,9 +312,6 @@ class PageSettingsBar(QtWidgets.QWidget):
         bid_ref = self._bid_ref
         sync_save_fn = self._save_areas_fn
         async_save_fn = self._save_areas_async_fn
-        refreshed_areas = None
-        refresh_failed = False
-        areas_projected = False
         use_async_save = async_save_fn is not None and (
             self._uses_async_areas_fn is None
             or self._uses_async_areas_fn(bid_ref.file_path)
@@ -307,7 +322,6 @@ class PageSettingsBar(QtWidgets.QWidget):
         page = self._get_page_fn(page_uid)
         if page is None:
             return
-        areas = []
         try:
             areas = self._load_areas_fn(bid_ref.file_path, bid_ref.bid_uid)
         except Exception as exc:
@@ -320,71 +334,107 @@ class PageSettingsBar(QtWidgets.QWidget):
             )
             return
         prev_area_uid = self.area_combo.get_current_area_uid()
-        area_projection_revision = self._area_projection_revision
-        if sync_save_fn is not None:
+        session = _AreaPickerSession(bid_ref, self._area_projection_revision)
+        dlg = BidAreaPickerDialog(
+            icon_provider=self._icon_provider,
+            parent=self,
+            bid_areas=areas,
+            save_fn=self._area_picker_save_fn(session, sync_save_fn),
+            save_async_fn=(
+                self._area_picker_save_async_fn(session, async_save_fn)
+                if use_async_save
+                else None
+            ),
+            used_uids=self._bid_areas_in_use,
+            used_uids_fn=self._used_area_uids_fn,
+            on_saved_fn=self._area_picker_on_saved_fn(
+                session, use_async_save=use_async_save
+            ),
+            bid_ref=bid_ref,
+            workspace_state_model=self._workspace_state_model,
+        )
+        dialog_current, selected_uid = self._exec_area_picker(
+            dlg, bid_ref, page_uid, page
+        )
+        if dialog_current:
+            self._apply_area_picker_selection(
+                session, page_uid, prev_area_uid, selected_uid
+            )
 
-            def _save_fn(changes: dict):
-                nonlocal refreshed_areas, refresh_failed
-                if (
-                    not self._access.is_allowed(Feature.EDIT_PAGE_SETTINGS)
-                    or self._bid_ref != bid_ref
-                ):
-                    return None
-                result = sync_save_fn(
+    def _area_picker_save_fn(
+        self, session: _AreaPickerSession, sync_save_fn: Callable | None
+    ) -> Callable | None:
+        if sync_save_fn is None:
+            return None
+        bid_ref = session.bid_ref
+
+        def _save_fn(changes: dict):
+            if (
+                not self._access.is_allowed(Feature.EDIT_PAGE_SETTINGS)
+                or self._bid_ref != bid_ref
+            ):
+                return None
+            result = sync_save_fn(
+                bid_ref.file_path,
+                bid_ref.bid_uid,
+                changes,
+                publish_database_refreshed_after_write=False,
+            )
+            if save_result_succeeded(result):
+                session.refreshed_areas = self._refresh_areas_fn(
                     bid_ref.file_path,
                     bid_ref.bid_uid,
-                    changes,
-                    publish_database_refreshed_after_write=False,
+                    tuple(str(uid) for uid in changes.deleted_uids),
                 )
-                if save_result_succeeded(result):
-                    refreshed_areas = self._refresh_areas_fn(
-                        bid_ref.file_path,
-                        bid_ref.bid_uid,
-                        tuple(str(uid) for uid in changes.deleted_uids),
+                session.refresh_failed = session.refreshed_areas is None
+                if session.refresh_failed:
+                    show_warning(
+                        self,
+                        PAGE_SETTINGS_BAR_TITLE_BID_AREAS,
+                        PAGE_SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD,
                     )
-                    refresh_failed = refreshed_areas is None
-                    if refresh_failed:
-                        show_warning(
-                            self,
-                            PAGE_SETTINGS_BAR_TITLE_BID_AREAS,
-                            PAGE_SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD,
-                        )
-                        return WriteReloadResult(
-                            save_result_mapping(result),
-                            write_success=True,
-                            reload_success=False,
-                        )
-                return result
+                    return WriteReloadResult(
+                        save_result_mapping(result),
+                        write_success=True,
+                        reload_success=False,
+                    )
+            return result
 
-        else:
-            _save_fn = None
-        if use_async_save:
+        return _save_fn
 
-            def _save_async_fn(changes: dict, completed) -> bool:
-                if (
-                    not self._access.is_allowed(Feature.EDIT_PAGE_SETTINGS)
-                    or self._bid_ref != bid_ref
-                ):
-                    completed(False, None)
-                    return False
-                return bool(async_save_fn(bid_ref, changes, completed))
+    def _area_picker_save_async_fn(
+        self, session: _AreaPickerSession, async_save_fn: Callable
+    ) -> Callable:
+        bid_ref = session.bid_ref
 
-        else:
-            _save_async_fn = None
+        def _save_async_fn(changes: dict, completed) -> bool:
+            if (
+                not self._access.is_allowed(Feature.EDIT_PAGE_SETTINGS)
+                or self._bid_ref != bid_ref
+            ):
+                completed(False, None)
+                return False
+            return bool(async_save_fn(bid_ref, changes, completed))
+
+        return _save_async_fn
+
+    def _area_picker_on_saved_fn(
+        self, session: _AreaPickerSession, *, use_async_save: bool
+    ) -> Callable[[], None]:
+        bid_ref = session.bid_ref
 
         def _on_saved() -> None:
-            nonlocal areas_projected, area_projection_revision
             if self._bid_ref != bid_ref:
                 return
-            areas_projected = True
-            area_projection_revision = self._area_projection_revision + 1
+            session.areas_projected = True
+            session.area_projection_revision = self._area_projection_revision + 1
             self.load_bid_areas(
                 bid_ref,
-                areas=refreshed_areas,
+                areas=session.refreshed_areas,
                 areas_with_takeoff=self._bid_areas_in_use,
                 selected_uid=self.area_combo.get_current_area_uid(),
             )
-            if not use_async_save and refreshed_areas is not None:
+            if not use_async_save and session.refreshed_areas is not None:
                 self._event_bus.publish(
                     AppEvents.REMOTE_AREAS_CHANGED,
                     database_id=bid_ref.file_path,
@@ -393,18 +443,15 @@ class PageSettingsBar(QtWidgets.QWidget):
                     page_controls_projected=True,
                 )
 
-        dlg = BidAreaPickerDialog(
-            icon_provider=self._icon_provider,
-            parent=self,
-            bid_areas=areas,
-            save_fn=_save_fn,
-            save_async_fn=_save_async_fn,
-            used_uids=self._bid_areas_in_use,
-            used_uids_fn=self._used_area_uids_fn,
-            on_saved_fn=_on_saved,
-            bid_ref=bid_ref,
-            workspace_state_model=self._workspace_state_model,
-        )
+        return _on_saved
+
+    def _exec_area_picker(
+        self,
+        dlg: BidAreaPickerDialog,
+        bid_ref: BidRef,
+        page_uid: str | None,
+        page,
+    ) -> tuple[bool, str | None]:
         selected_uid = None
         try:
             result = exec_with_ost_blocking(dlg, self._event_bus)
@@ -417,7 +464,7 @@ class PageSettingsBar(QtWidgets.QWidget):
                 or self._page_uid != page_uid
                 or self._get_page_fn(page_uid) is not page
             ):
-                return
+                return False, None
             if result == QtWidgets.QDialog.DialogCode.Accepted:
                 selected_uid = dlg.get_selected_uid()
         finally:
@@ -425,14 +472,28 @@ class PageSettingsBar(QtWidgets.QWidget):
                 dlg.cleanup()
             finally:
                 delete_later_if_valid(dlg)
-        if refresh_failed or self._bid_ref != bid_ref or self._page_uid != page_uid:
+        return True, selected_uid
+
+    def _apply_area_picker_selection(
+        self,
+        session: _AreaPickerSession,
+        page_uid: str | None,
+        prev_area_uid: str | None,
+        selected_uid: str | None,
+    ) -> None:
+        bid_ref = session.bid_ref
+        if (
+            session.refresh_failed
+            or self._bid_ref != bid_ref
+            or self._page_uid != page_uid
+        ):
             return
         projection_is_current = (
-            self._area_projection_revision == area_projection_revision
+            self._area_projection_revision == session.area_projection_revision
         )
         if not projection_is_current:
             return
-        if not areas_projected:
+        if not session.areas_projected:
             self.load_bid_areas(
                 bid_ref,
                 areas_with_takeoff=self._bid_areas_in_use,

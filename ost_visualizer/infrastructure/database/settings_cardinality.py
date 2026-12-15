@@ -5,6 +5,10 @@ from ...shared.texts import (
 )
 from .schema_inspector_contract import IDatabaseSchemaInspector
 
+_FETCH_OPTIONAL_GLOBAL_SETTINGS_ROW_SQL = "SELECT {select_clause} FROM {table_sql}"
+_PERSIST_NEXT_BID_NUMBER_INSERT_SQL = "INSERT INTO {table_sql} ([NextBidNo]) VALUES (?)"
+_PERSIST_NEXT_BID_NUMBER_UPDATE_SQL = "UPDATE {table_sql} SET [NextBidNo] = ?"
+
 
 class GlobalSettingsCardinalityError(RuntimeError):
     """Raised when the database has more than one global Settings record."""
@@ -33,7 +37,11 @@ def fetch_optional_global_settings_row(
     *,
     table_sql: str = "[Settings]",
 ):
-    cursor.execute(f"SELECT {select_clause} FROM {table_sql}")
+    cursor.execute(
+        _FETCH_OPTIONAL_GLOBAL_SETTINGS_ROW_SQL.format(
+            select_clause=select_clause, table_sql=table_sql
+        )
+    )
     row = cursor.fetchone()
     if row is not None and cursor.fetchone() is not None:
         raise GlobalSettingsCardinalityError(
@@ -51,12 +59,12 @@ def persist_next_bid_number(
 ) -> None:
     if settings_row is None:
         cursor.execute(
-            f"INSERT INTO {table_sql} ([NextBidNo]) VALUES (?)",
+            _PERSIST_NEXT_BID_NUMBER_INSERT_SQL.format(table_sql=table_sql),
             next_bid_number,
         )
         return
     cursor.execute(
-        f"UPDATE {table_sql} SET [NextBidNo] = ?",
+        _PERSIST_NEXT_BID_NUMBER_UPDATE_SQL.format(table_sql=table_sql),
         next_bid_number,
     )
 

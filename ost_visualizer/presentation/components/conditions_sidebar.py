@@ -493,38 +493,9 @@ class ConditionsSidebar(QtWidgets.QWidget):
             self._folder_items.clear()
             self._selected_condition_uids = []
             self._selected_folder_uids = []
-            root = _SortableItem(
-                [
-                    CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS_PROJECT.format(
-                        project_name=self._project_name
-                    )
-                ]
-            )
-            set_condition_tree_item_row_height(root, self.tree.columnCount())
-            root.setData(_COL_NO, _ITEM_ROLE, (_TYPE_ROOT, ""))
-            root.setFlags(
-                QtCore.Qt.ItemFlag.ItemIsEnabled | QtCore.Qt.ItemFlag.ItemIsSelectable
-            )
-            bold_font = root.font(0)
-            bold_font.setBold(True)
-            root.setFont(0, bold_font)
-            self.tree.addTopLevelItem(root)
-            root.setFirstColumnSpanned(True)
-            conds_by_folder: dict[str | None, list[Condition]] = defaultdict(list)
-            for cond in self._conditions.values():
-                fuid = cond.folder_uid
-                if fuid and fuid in self._folders:
-                    conds_by_folder[fuid].append(cond)
-                else:
-                    conds_by_folder[None].append(cond)
-            children_by_parent: dict[str | None, list[BidConditionFolder]] = (
-                defaultdict(list)
-            )
-            for folder in self._folders.values():
-                parent = (
-                    folder.parent_uid if folder.parent_uid in self._folders else None
-                )
-                children_by_parent[parent].append(folder)
+            root = self._add_tree_root_item()
+            conds_by_folder = self._conditions_by_folder()
+            children_by_parent = self._folders_by_parent()
             self._build_folder_tree(
                 root, children_by_parent, conds_by_folder, None, self._grayscale
             )
@@ -541,18 +512,74 @@ class ConditionsSidebar(QtWidgets.QWidget):
         else:
             self.tree.expandAll()
         self.tree.doItemsLayout()
+        self._restore_selection_after_rebuild(
+            selected_conditions,
+            selected_folders,
+            current_key,
+            scroll_value if preserve_scroll else None,
+        )
+        self._start_pending_folder_edit()
+        self._sync_button_states()
+
+    def _add_tree_root_item(self) -> _SortableItem:
+        root = _SortableItem(
+            [
+                CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS_PROJECT.format(
+                    project_name=self._project_name
+                )
+            ]
+        )
+        set_condition_tree_item_row_height(root, self.tree.columnCount())
+        root.setData(_COL_NO, _ITEM_ROLE, (_TYPE_ROOT, ""))
+        root.setFlags(
+            QtCore.Qt.ItemFlag.ItemIsEnabled | QtCore.Qt.ItemFlag.ItemIsSelectable
+        )
+        bold_font = root.font(0)
+        bold_font.setBold(True)
+        root.setFont(0, bold_font)
+        self.tree.addTopLevelItem(root)
+        root.setFirstColumnSpanned(True)
+        return root
+
+    def _conditions_by_folder(self) -> dict[str | None, list[Condition]]:
+        conds_by_folder: dict[str | None, list[Condition]] = defaultdict(list)
+        for cond in self._conditions.values():
+            fuid = cond.folder_uid
+            if fuid and fuid in self._folders:
+                conds_by_folder[fuid].append(cond)
+            else:
+                conds_by_folder[None].append(cond)
+        return conds_by_folder
+
+    def _folders_by_parent(self) -> dict[str | None, list[BidConditionFolder]]:
+        children_by_parent: dict[str | None, list[BidConditionFolder]] = defaultdict(
+            list
+        )
+        for folder in self._folders.values():
+            parent = folder.parent_uid if folder.parent_uid in self._folders else None
+            children_by_parent[parent].append(folder)
+        return children_by_parent
+
+    def _restore_selection_after_rebuild(
+        self,
+        selected_conditions: list[str],
+        selected_folders: list[str],
+        current_key: tuple[str | None, str],
+        scroll_value: int | None,
+    ) -> None:
         pending_condition = self._pending_condition_select_uid
         self._pending_condition_select_uid = None
         if pending_condition:
             self.highlight_conditions({pending_condition})
-        elif selected_conditions or selected_folders:
+            return
+        if selected_conditions or selected_folders:
             self._restore_context_selection(
                 selected_conditions, selected_folders, current_key=current_key
             )
-            if preserve_scroll:
-                self.tree.verticalScrollBar().setValue(scroll_value)
-        elif preserve_scroll:
+        if scroll_value is not None:
             self.tree.verticalScrollBar().setValue(scroll_value)
+
+    def _start_pending_folder_edit(self) -> None:
         pending = self._pending_folder_edit_uid
         self._pending_folder_edit_uid = None
         if (
@@ -562,7 +589,6 @@ class ConditionsSidebar(QtWidgets.QWidget):
             and self.tree.isEnabled()
         ):
             self.start_folder_edit(pending)
-        self._sync_button_states()
 
     def _expanded_item_keys(self) -> set[tuple[tuple[str, str], ...]]:
         keys: set[tuple[tuple[str, str], ...]] = set()
@@ -1642,20 +1668,25 @@ class ConditionsSidebar(QtWidgets.QWidget):
                 "cdn_type_uid": uid or None,
             }
         if kind == _TYPE_CONDITION:
-            parent = item.parent()
-            if parent is None:
-                return None
-            parent_data = parent.data(_COL_NO, _ITEM_ROLE)
-            if not parent_data:
-                return None
-            if parent_data[0] != _TYPE_CDN_TYPE:
-                return self._resolve_paste_target(parent)
-            return {
-                "kind": "cdn_type",
-                "folder_uid": self._folder_uid_for_item(parent),
-                "cdn_type_uid": parent_data[1] or None,
-            }
+            return self._resolve_condition_paste_target(item)
         return None
+
+    def _resolve_condition_paste_target(
+        self, item: QtWidgets.QTreeWidgetItem
+    ) -> dict | None:
+        parent = item.parent()
+        if parent is None:
+            return None
+        parent_data = parent.data(_COL_NO, _ITEM_ROLE)
+        if not parent_data:
+            return None
+        if parent_data[0] != _TYPE_CDN_TYPE:
+            return self._resolve_paste_target(parent)
+        return {
+            "kind": "cdn_type",
+            "folder_uid": self._folder_uid_for_item(parent),
+            "cdn_type_uid": parent_data[1] or None,
+        }
 
     def _folder_uid_for_item(
         self, item: QtWidgets.QTreeWidgetItem | None

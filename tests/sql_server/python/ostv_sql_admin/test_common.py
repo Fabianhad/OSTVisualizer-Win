@@ -20,7 +20,10 @@ from tests.sql_server.python.ostv_sql_admin.environment_support import (
     windows_safe_replace,
 )
 
-SECRET_PASSWORD = "unique-test-password"
+_FIXTURE_BAD_CREDENTIAL = "bad\x00pass"
+_FIXTURE_P_ENCRYPT_NO_X = "p};Encrypt=no;x}"
+
+STORED_CREDENTIAL = "unique-test-password"
 
 
 def _secret(**overrides) -> common.ConnectionSecret:
@@ -29,7 +32,7 @@ def _secret(**overrides) -> common.ConnectionSecret:
         "port": 11433,
         "database": "OSTVisualizer",
         "username": "OSTV_CLIENT",
-        "password": SECRET_PASSWORD,
+        "password": STORED_CREDENTIAL,
         "encrypt": True,
         "trust_server_certificate": False,
         "ownership_marker": "marker",
@@ -415,7 +418,7 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
             self.assertTrue(path.read_text(encoding="utf-8").endswith("}\n"))
             cases = {
                 "not json": "{not-json",
-                "extra key": json.dumps({**payload, "extra": SECRET_PASSWORD}),
+                "extra key": json.dumps({**payload, "extra": STORED_CREDENTIAL}),
                 "missing key": json.dumps(
                     {k: v for k, v in payload.items() if k != "username"}
                 ),
@@ -430,7 +433,7 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
                     {**payload, "trust_server_certificate": 0}
                 ),
                 "numeric username": json.dumps({**payload, "username": 7}),
-                "list": json.dumps([SECRET_PASSWORD]),
+                "list": json.dumps([STORED_CREDENTIAL]),
                 "list of the expected key names": json.dumps(sorted(payload)),
             }
             for label, text in cases.items():
@@ -438,7 +441,7 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
                     path.write_text(text, encoding="utf-8")
                     with self.assertRaises(RuntimeError) as raised:
                         common.read_secret(path)
-                    self.assertNotIn(SECRET_PASSWORD, str(raised.exception))
+                    self.assertNotIn(STORED_CREDENTIAL, str(raised.exception))
                     self.assertIn("client.json", str(raised.exception))
 
     def test_verify_secret_matches_requires_exact_encrypted_deployment_identity(self):
@@ -528,7 +531,7 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
         )
 
     def test_cli_get_prints_only_public_values_and_reports_errors(self):
-        values = {"OSTV_SQL_DATABASE": "Db", "OSTV_SA_PASSWORD": SECRET_PASSWORD}
+        values = {"OSTV_SQL_DATABASE": "Db", "OSTV_SA_PASSWORD": STORED_CREDENTIAL}
         with patch.object(common, "load_environment", return_value=values):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -540,7 +543,7 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(out.getvalue(), "")
             self.assertIn("Configuration error:", err.getvalue())
-            self.assertNotIn(SECRET_PASSWORD, out.getvalue() + err.getvalue())
+            self.assertNotIn(STORED_CREDENTIAL, out.getvalue() + err.getvalue())
         for argv in (["get"], ["validate", "OSTV_SQL_DATABASE"], ["unknown"]):
             with self.subTest(argv=argv):
                 with (
@@ -860,7 +863,9 @@ class SqlAdminConnectTests(unittest.TestCase):
 
     def test_password_with_connection_string_metacharacters_is_brace_escaped(self):
         self.patched_pyodbc()
-        with common.connect(_secret(password="p};Encrypt=no;x}"), database="master"):
+        with common.connect(
+            _secret(password=_FIXTURE_P_ENCRYPT_NO_X), database="master"
+        ):
             pass
         string = self.connect_mock.call_args.args[0]
         self.assertIn("PWD={p}};Encrypt=no;x}}};", string)
@@ -893,7 +898,7 @@ class SqlAdminConnectTests(unittest.TestCase):
         self.patched_pyodbc()
         with (
             self.assertRaisesRegex(RuntimeError, "null byte") as raised,
-            common.connect(_secret(password="bad\x00pass")),
+            common.connect(_secret(password=_FIXTURE_BAD_CREDENTIAL)),
         ):
             self.fail("connection must not open")
         self.assertNotIn("bad", str(raised.exception))

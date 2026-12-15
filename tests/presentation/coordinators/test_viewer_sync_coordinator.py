@@ -26,6 +26,7 @@ from tests.presentation.components.plan_view.overlay_support import (
     FakePlanView,
     FakeProjectData,
     FakeUiState,
+    overlay_refresh_call_options,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -120,37 +121,10 @@ class _ViewerPlan:
         self.blocks_remote_projection = False
         self.last_refresh_payload = None
 
-    def refresh_current_page_overlays(
-        self,
-        page,
-        takeoffs,
-        conditions,
-        color_map,
-        bid_ref=None,
-        annotations=None,
-        page_area_selections=None,
-        hidden_layer_uids=None,
-        changed_takeoff_uids=None,
-        changed_annotation_uids=None,
-        changed_annotation_types=None,
-        force_overlay_refresh=False,
-    ):
+    def refresh_current_page_overlays(self, *args, **call_options):
         self.refresh_threads.append(threading.get_ident())
         self.refreshes += 1
-        self.last_refresh_payload = {
-            "page": page,
-            "takeoffs": takeoffs,
-            "conditions": conditions,
-            "color_map": color_map,
-            "bid_ref": bid_ref,
-            "annotations": annotations,
-            "page_area_selections": page_area_selections,
-            "hidden_layer_uids": hidden_layer_uids,
-            "changed_takeoff_uids": changed_takeoff_uids,
-            "changed_annotation_uids": changed_annotation_uids,
-            "changed_annotation_types": changed_annotation_types,
-            "force_overlay_refresh": force_overlay_refresh,
-        }
+        self.last_refresh_payload = overlay_refresh_call_options(*args, **call_options)
         return True
 
     def set_snap_settings(self, *_settings):

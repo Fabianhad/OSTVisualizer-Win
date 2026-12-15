@@ -51,6 +51,12 @@ from tests.presentation.dialogs.master_data_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
+    EditConditionDialogDependencies,
+)
+from ost_visualizer.presentation.dialogs.job_statuses_dialog import (
+    JobStatusesDialogCallbacks,
+)
 from ost_visualizer.presentation.utils.windows import set_fixed_width_auto_height
 from tests.helpers import skips
 from tests.presentation.utils.dialog_lifecycle_support import (
@@ -58,6 +64,10 @@ from tests.presentation.utils.dialog_lifecycle_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _dialog_has_no_native_window() -> AssertionError:
+    return AssertionError("dialog has no native window; was it shown?")
 
 
 class WindowButtonNativeOwnershipTests(unittest.TestCase):
@@ -333,7 +343,7 @@ _WS_CAPTION = 0x00C00000
 def _native_style(widget: QtWidgets.QWidget) -> int:
     handle = widget.windowHandle()
     if handle is None:
-        raise AssertionError("dialog has no native window; was it shown?")
+        raise _dialog_has_no_native_window()
     return int(ctypes.windll.user32.GetWindowLongW(int(handle.winId()), _GWL_STYLE))
 
 
@@ -485,11 +495,13 @@ class WindowButtonNativeStyleTests(unittest.TestCase):
             Condition(uid="c1", name="Condition", ref_no=1),
             ["c1"],
             {"c1": Condition(uid="c1", name="Condition", ref_no=1)},
-            {},
-            {},
-            lambda _uid: False,
-            lambda _uid, _dto: True,
-            read_service=FakeReadService(),
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, _dto: True,
+                read_service=FakeReadService(),
+            ),
         )
         self.assertIsNone(dialog.windowHandle())
         self._assert_close_only(self._show(dialog))
@@ -531,7 +543,7 @@ class WindowButtonNativeStyleTests(unittest.TestCase):
             job_statuses=[
                 JobStatus(uid="status-1", name="Bidding", locked=False, sequence=1)
             ],
-            save_fn=lambda _changes: {},
+            callbacks=JobStatusesDialogCallbacks(save_fn=lambda _changes: {}),
             menu_mode=True,
         )
         self._assert_maximize_only(self._show(dialog))

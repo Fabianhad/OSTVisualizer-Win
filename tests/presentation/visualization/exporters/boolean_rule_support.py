@@ -9,6 +9,7 @@ from ost_visualizer.domain.services.takeoff_service_impl import TakeoffDomainSer
 from ost_visualizer.presentation.visualization.exporters.dxf_exporter import DXFExporter
 from ost_visualizer.presentation.visualization.exporters.obj_exporter import OBJExporter
 from ost_visualizer.presentation.visualization.renderers.threejs.threejs_renderer import (
+    ThreejsSceneOptions,
     visualize_with_threejs,
 )
 from ost_visualizer.presentation.visualization.services.color_service import (
@@ -112,11 +113,13 @@ def export_html(takeoffs, output_path):
         _IdentityMeshCoordinateSystem(),
         ColorService(),
         TakeoffDomainService(),
-        output_path=str(output_path),
-        auto_open=False,
-        pages=[],
-        inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
-        include_elevation_callouts=False,
+        ThreejsSceneOptions(
+            output_path=str(output_path),
+            auto_open=False,
+            pages=[],
+            inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
+            include_elevation_callouts=False,
+        ),
     )
 
 

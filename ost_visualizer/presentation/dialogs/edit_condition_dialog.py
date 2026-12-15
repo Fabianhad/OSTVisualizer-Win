@@ -1,5 +1,6 @@
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from math import isfinite
 from typing import NoReturn
 
@@ -61,6 +62,7 @@ from ..config import (
     EDIT_CONDITION_WINDOW_WIDTH,
     NO_MARGINS,
 )
+from ..errors import editconditiondialog_requires_read_service
 from ..texts import (
     EDIT_CONDITION_DIALOG_BUTTON_APPLY,
     EDIT_CONDITION_DIALOG_BUTTON_BOTTOM,
@@ -175,8 +177,8 @@ from ..utils.messagebox import (
 from ..utils.qt_lifecycle import delete_later_if_valid
 from ..utils.windows import remove_minimize_maximize
 from ..visualization.assets.tower_crane_models import tower_crane_catalog
-from .condition_types_dialog import ConditionTypesDialog
-from .layers_dialog import LayersDialog
+from .condition_types_dialog import ConditionTypesDialog, ConditionTypesDialogCallbacks
+from .layers_dialog import LayersDialog, LayersDialogCallbacks
 
 _MIN_DISPLAY_SIZE = 10
 _MAX_DISPLAY_SIZE = 500
@@ -310,6 +312,44 @@ class _DimensionLineEdit(QtWidgets.QLineEdit):
         super().focusOutEvent(event)
 
 
+@dataclass(frozen=True)
+class EditConditionDialogDependencies:
+    cdn_types: dict[str, CdnType]
+    layers: dict[str, Layer]
+    has_takeoffs_fn: Callable[[str], bool]
+    save_fn: Callable[[str, UpdateConditionDto], object]
+    save_async_fn: object = None
+    read_service: object = None
+    condition_type_save_fn: object = None
+    condition_type_save_async_fn: object = None
+    condition_type_reload_fn: object = None
+    condition_type_blocked_delete_uids_fn: object = None
+    condition_type_delete_fn: object = None
+    layer_reload_fn: object = None
+    layer_used_uids_fn: object = None
+    layer_insert_fn: object = None
+    layer_delete_many_fn: object = None
+    layer_update_show_fn: object = None
+    layer_update_all_show_fn: object = None
+    layer_update_name_fn: object = None
+    layer_move_fn: object = None
+    layer_insert_async_fn: object = None
+    layer_delete_many_async_fn: object = None
+    layer_update_name_async_fn: object = None
+    layer_move_async_fn: object = None
+
+
+@dataclass(frozen=True)
+class EditConditionDialogFlags:
+    has_license: bool = True
+    read_only: bool = False
+    metric: bool = False
+    new_condition: bool = False
+
+
+_DEFAULT_FLAGS = EditConditionDialogFlags()
+
+
 class EditConditionDialog(QtWidgets.QDialog):
     condition_navigated = QtCore.Signal(str)
 
@@ -320,81 +360,59 @@ class EditConditionDialog(QtWidgets.QDialog):
         condition: Condition,
         condition_uids: list[str],
         conditions_map: dict[str, Condition],
-        cdn_types: dict[str, CdnType],
-        layers: dict[str, Layer],
-        has_takeoffs_fn: Callable[[str], bool],
-        save_fn: Callable[[str, UpdateConditionDto], object],
         workspace_state_model,
-        save_async_fn=None,
-        has_license: bool = True,
-        condition_type_save_fn=None,
-        condition_type_save_async_fn=None,
-        condition_type_reload_fn=None,
-        condition_type_blocked_delete_uids_fn=None,
-        condition_type_delete_fn=None,
-        layer_reload_fn=None,
-        layer_used_uids_fn=None,
-        layer_insert_fn=None,
-        layer_delete_many_fn=None,
-        layer_update_show_fn=None,
-        layer_update_all_show_fn=None,
-        layer_update_name_fn=None,
-        layer_move_fn=None,
-        layer_insert_async_fn=None,
-        layer_delete_many_async_fn=None,
-        layer_update_name_async_fn=None,
-        layer_move_async_fn=None,
-        read_service=None,
-        read_only: bool = False,
-        metric: bool = False,
-        new_condition: bool = False,
+        *,
+        dependencies: EditConditionDialogDependencies,
+        flags: EditConditionDialogFlags = _DEFAULT_FLAGS,
     ) -> None:
         super().__init__(parent)
-        self._new_condition = bool(new_condition)
-        if read_service is None:
-            raise ValueError("EditConditionDialog requires read_service")
-        self._metric = metric
+        self._new_condition = bool(flags.new_condition)
+        if dependencies.read_service is None:
+            raise editconditiondialog_requires_read_service()
+        self._metric = flags.metric
         self._workspace_state_model = workspace_state_model
-        self._display_to_inches = lambda text: read_service.display_to_inches(
-            text, metric
+        self._display_to_inches = lambda text: (
+            dependencies.read_service.display_to_inches(text, flags.metric)
         )
-        self._inches_to_display = lambda value: read_service.inches_to_display(
-            value, metric
+        self._inches_to_display = lambda value: (
+            dependencies.read_service.inches_to_display(value, flags.metric)
         )
-        self._get_qty_options = read_service.get_quantity_options_for_type
+        self._get_qty_options = dependencies.read_service.get_quantity_options_for_type
         self._get_valid_uoms = lambda calc_type: (
-            read_service.get_valid_uoms_for_calc_type(calc_type, metric)
+            dependencies.read_service.get_valid_uoms_for_calc_type(
+                calc_type, flags.metric
+            )
         )
         self._icon_provider = icon_provider
         self._condition_uids = list(condition_uids)
         self._conditions_map = dict(conditions_map)
         self._current_uid = condition.uid
-        self._cdn_types = cdn_types
-        self._layers = layers
-        self._has_takeoffs_fn = has_takeoffs_fn
-        self._save_fn = save_fn
-        self._save_async_fn = save_async_fn
-        self._has_license: bool = has_license
-        self._condition_type_save_fn = condition_type_save_fn
-        self._condition_type_save_async_fn = condition_type_save_async_fn
-        self._condition_type_reload_fn = condition_type_reload_fn
+        self._cdn_types = dependencies.cdn_types
+        self._layers = dependencies.layers
+        self._has_takeoffs_fn = dependencies.has_takeoffs_fn
+        self._save_fn = dependencies.save_fn
+        self._save_async_fn = dependencies.save_async_fn
+        self._has_license: bool = flags.has_license
+        self._condition_type_save_fn = dependencies.condition_type_save_fn
+        self._condition_type_save_async_fn = dependencies.condition_type_save_async_fn
+        self._condition_type_reload_fn = dependencies.condition_type_reload_fn
         self._condition_type_blocked_delete_uids_fn = (
-            condition_type_blocked_delete_uids_fn
+            dependencies.condition_type_blocked_delete_uids_fn
         )
-        self._condition_type_delete_fn = condition_type_delete_fn
-        self._layer_reload_fn = layer_reload_fn
-        self._layer_used_uids_fn = layer_used_uids_fn
-        self._layer_insert_fn = layer_insert_fn
-        self._layer_delete_many_fn = layer_delete_many_fn
-        self._layer_update_show_fn = layer_update_show_fn
-        self._layer_update_all_show_fn = layer_update_all_show_fn
-        self._layer_update_name_fn = layer_update_name_fn
-        self._layer_move_fn = layer_move_fn
-        self._layer_insert_async_fn = layer_insert_async_fn
-        self._layer_delete_many_async_fn = layer_delete_many_async_fn
-        self._layer_update_name_async_fn = layer_update_name_async_fn
-        self._layer_move_async_fn = layer_move_async_fn
-        self._read_only = read_only
+        self._condition_type_delete_fn = dependencies.condition_type_delete_fn
+        self._layer_reload_fn = dependencies.layer_reload_fn
+        self._layer_used_uids_fn = dependencies.layer_used_uids_fn
+        self._layer_insert_fn = dependencies.layer_insert_fn
+        self._layer_delete_many_fn = dependencies.layer_delete_many_fn
+        self._layer_update_show_fn = dependencies.layer_update_show_fn
+        self._layer_update_all_show_fn = dependencies.layer_update_all_show_fn
+        self._layer_update_name_fn = dependencies.layer_update_name_fn
+        self._layer_move_fn = dependencies.layer_move_fn
+        self._layer_insert_async_fn = dependencies.layer_insert_async_fn
+        self._layer_delete_many_async_fn = dependencies.layer_delete_many_async_fn
+        self._layer_update_name_async_fn = dependencies.layer_update_name_async_fn
+        self._layer_move_async_fn = dependencies.layer_move_async_fn
+        self._read_only = flags.read_only
         self._dirty = False
         self._building = False
         self._interactive_requested = True
@@ -407,6 +425,13 @@ class EditConditionDialog(QtWidgets.QDialog):
         self._closed = False
         self._type_edit_identity_uid: str | None = None
         self._general_tab_built = False
+        self._init_form_widget_slots()
+        self._setup_ui()
+        self._ref_no_edit.setReadOnly(self._new_condition)
+        self._load_condition(condition)
+        self.set_interactive(not self._read_only and self._has_license)
+
+    def _init_form_widget_slots(self) -> None:
         self._height_edit: _DimensionLineEdit | None = None
         self._width_edit: _DimensionLineEdit | None = None
         self._depth_edit: _DimensionLineEdit | None = None
@@ -428,10 +453,6 @@ class EditConditionDialog(QtWidgets.QDialog):
         self._display_pattern_check: QtWidgets.QCheckBox | None = None
         self._display_dim_check: QtWidgets.QCheckBox | None = None
         self._display_name_check: QtWidgets.QCheckBox | None = None
-        self._setup_ui()
-        self._ref_no_edit.setReadOnly(self._new_condition)
-        self._load_condition(condition)
-        self.set_interactive(not self._read_only and self._has_license)
 
     def _get_current_index(self) -> int:
         if self._current_uid not in self._condition_uids:
@@ -505,6 +526,20 @@ class EditConditionDialog(QtWidgets.QDialog):
         layer_row.addWidget(self._layer_picker_btn)
         grid.addLayout(layer_row, 1, 3)
         grid.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_ELEVATION), 2, 0)
+        grid.addLayout(self._build_elevation_row(), 2, 1)
+        grid.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_COND_NO), 2, 2)
+        self._ref_no_edit = QtWidgets.QLineEdit()
+        self._ref_no_edit.setMaximumWidth(_right_col_max)
+        grid.addWidget(self._ref_no_edit, 2, 3)
+        parent_layout.addLayout(grid)
+        self._name_edit.textChanged.connect(self._mark_dirty)
+        self._type_edit.textChanged.connect(self._mark_dirty)
+        self._layer_edit.textChanged.connect(self._mark_dirty)
+        self._ref_no_edit.textChanged.connect(self._mark_dirty)
+        self._elev_value_edit.textChanged.connect(self._mark_dirty)
+        self._elev_type_group.idClicked.connect(lambda _id: self._mark_dirty())
+
+    def _build_elevation_row(self) -> QtWidgets.QHBoxLayout:
         elev_row = QtWidgets.QHBoxLayout()
         elev_row.setSpacing(COMPACT_SPACING)
         self._elev_top_btn = QtWidgets.QPushButton(EDIT_CONDITION_DIALOG_BUTTON_TOP)
@@ -527,18 +562,7 @@ class EditConditionDialog(QtWidgets.QDialog):
         elev_row.addWidget(self._elev_top_btn)
         elev_row.addWidget(self._elev_bottom_btn)
         elev_row.addWidget(self._elev_value_edit, 1)
-        grid.addLayout(elev_row, 2, 1)
-        grid.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_COND_NO), 2, 2)
-        self._ref_no_edit = QtWidgets.QLineEdit()
-        self._ref_no_edit.setMaximumWidth(_right_col_max)
-        grid.addWidget(self._ref_no_edit, 2, 3)
-        parent_layout.addLayout(grid)
-        self._name_edit.textChanged.connect(self._mark_dirty)
-        self._type_edit.textChanged.connect(self._mark_dirty)
-        self._layer_edit.textChanged.connect(self._mark_dirty)
-        self._ref_no_edit.textChanged.connect(self._mark_dirty)
-        self._elev_value_edit.textChanged.connect(self._mark_dirty)
-        self._elev_type_group.idClicked.connect(lambda _id: self._mark_dirty())
+        return elev_row
 
     def _build_bottom_buttons(self, parent_layout: QtWidgets.QVBoxLayout) -> None:
         btn_layout = QtWidgets.QHBoxLayout()
@@ -593,6 +617,20 @@ class EditConditionDialog(QtWidgets.QDialog):
         grid.setSpacing(COMPACT_SPACING)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
+        self._build_dimension_first_row(grid)
+        self._build_dimension_second_row(grid)
+        self._height_edit.textChanged.connect(self._mark_dirty)
+        self._width_edit.textChanged.connect(self._mark_dirty)
+        self._thickness_edit.textChanged.connect(self._mark_dirty)
+        self._thickness_edit2.textChanged.connect(self._mark_dirty)
+        self._depth_edit.textChanged.connect(self._mark_dirty)
+        self._display_size_edit.textChanged.connect(self._mark_dirty)
+        self._rise_edit.textChanged.connect(self._mark_dirty)
+        self._run_edit.textChanged.connect(self._mark_dirty)
+        self._apply_dimensions_visibility(condition_type)
+        parent.addWidget(group)
+
+    def _build_dimension_first_row(self, grid: QtWidgets.QGridLayout) -> None:
         self._dim_r0_lbl0 = _flbl(EDIT_CONDITION_DIALOG_LABEL_HEIGHT)
         grid.addWidget(self._dim_r0_lbl0, 0, 0)
         self._height_edit = _DimensionLineEdit(
@@ -621,6 +659,8 @@ class EditConditionDialog(QtWidgets.QDialog):
         _match_stacked_line_edit_height(r0c3, self._width_edit, self._thickness_edit2)
         self._dim_r0c3_stack = r0c3
         grid.addWidget(r0c3, 0, 3)
+
+    def _build_dimension_second_row(self, grid: QtWidgets.QGridLayout) -> None:
         self._dim_row1_label_stack = QtWidgets.QStackedWidget()
         self._depth_label = _flbl(EDIT_CONDITION_DIALOG_LABEL_DEPTH)
         self._slope_label = _flbl(EDIT_CONDITION_DIALOG_LABEL_SLOPE)
@@ -664,16 +704,6 @@ class EditConditionDialog(QtWidgets.QDialog):
         ds_layout.addWidget(self._dim_r1_lbl2)
         ds_layout.addWidget(self._display_size_edit)
         grid.addWidget(ds_container, 1, 2, 1, 2)
-        self._height_edit.textChanged.connect(self._mark_dirty)
-        self._width_edit.textChanged.connect(self._mark_dirty)
-        self._thickness_edit.textChanged.connect(self._mark_dirty)
-        self._thickness_edit2.textChanged.connect(self._mark_dirty)
-        self._depth_edit.textChanged.connect(self._mark_dirty)
-        self._display_size_edit.textChanged.connect(self._mark_dirty)
-        self._rise_edit.textChanged.connect(self._mark_dirty)
-        self._run_edit.textChanged.connect(self._mark_dirty)
-        self._apply_dimensions_visibility(condition_type)
-        parent.addWidget(group)
 
     def _apply_dimensions_visibility(self, condition_type: int) -> None:
         is_count = condition_type in _COUNT_LIKE_TYPES
@@ -802,157 +832,166 @@ class EditConditionDialog(QtWidgets.QDialog):
         layout.setContentsMargins(*COMPACT_MARGINS)
         layout.setSpacing(COMPACT_SPACING)
         if condition_type in _COUNT_LIKE_TYPES:
-            self._round_qty_check = None
-            self._round_to_edit = None
-            self._drop_run_check = None
-            self._add_length_edit = None
-            self._trim_check = None
-            self._curved_check = None
-            self._grid_check = None
-            self._tile1_edit = None
-            self._tile2_edit = None
-            self._gap_edit = None
-            self._display_pattern_check = None
-            self._display_dim_check = None
-            props_group = QtWidgets.QGroupBox(EDIT_CONDITION_DIALOG_GROUP_PROPERTIES)
-            props_layout = QtWidgets.QVBoxLayout(props_group)
-            props_layout.setSpacing(COMPACT_SPACING)
-            self._display_name_check = QtWidgets.QCheckBox(
-                EDIT_CONDITION_DIALOG_OPTION_DISPLAY_NAME
-            )
-            props_layout.addWidget(self._display_name_check)
-            props_layout.addStretch()
-            empty_group = QtWidgets.QGroupBox()
-            empty_group.setStyleSheet("QGroupBox { border: none; }")
-            layout.addWidget(empty_group, 1)
-            layout.addWidget(props_group, 1)
-            self._display_name_check.stateChanged.connect(self._mark_dirty)
+            self._build_count_advanced_tab(layout)
         elif condition_type == Condition.TYPE_LINEAR:
-            left_group = QtWidgets.QGroupBox(EDIT_CONDITION_DIALOG_GROUP_MEASUREMENT)
-            left_layout = QtWidgets.QVBoxLayout(left_group)
-            left_layout.setSpacing(COMPACT_SPACING)
-            row1 = QtWidgets.QHBoxLayout()
-            self._round_qty_check = QtWidgets.QCheckBox(
-                EDIT_CONDITION_DIALOG_OPTION_ROUND_QUANTITY
-            )
-            row1.addWidget(self._round_qty_check)
-            row1.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_ROUND_TO))
-            self._round_to_edit = _DimensionLineEdit(
-                self._display_to_inches, self._inches_to_display
-            )
-            self._round_to_edit.setMaximumWidth(80)
-            row1.addWidget(self._round_to_edit)
-            left_layout.addLayout(row1)
-            row2 = QtWidgets.QHBoxLayout()
-            self._drop_run_check = QtWidgets.QCheckBox(
-                EDIT_CONDITION_DIALOG_OPTION_DROP_RUN
-            )
-            self._drop_run_check.setToolTip(EDIT_CONDITION_DIALOG_TOOLTIP_DROP_RUN)
-            row2.addWidget(self._drop_run_check)
-            row2.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_ADD_LENGTH))
-            self._add_length_edit = _DimensionLineEdit(
-                self._display_to_inches, self._inches_to_display
-            )
-            self._add_length_edit.setMaximumWidth(80)
-            row2.addWidget(self._add_length_edit)
-            left_layout.addLayout(row2)
-            left_layout.addStretch()
-            layout.addWidget(left_group, 1)
-            right_group = QtWidgets.QGroupBox(EDIT_CONDITION_DIALOG_GROUP_PROPERTIES)
-            right_layout = QtWidgets.QVBoxLayout(right_group)
-            right_layout.setSpacing(COMPACT_SPACING)
-            self._trim_check = QtWidgets.QCheckBox(EDIT_CONDITION_DIALOG_OPTION_TRIM)
-            right_layout.addWidget(self._trim_check)
-            self._curved_check = QtWidgets.QCheckBox(
-                EDIT_CONDITION_DIALOG_OPTION_SET_AS_CURVED_SEGMENT
-            )
-            right_layout.addWidget(self._curved_check)
-            right_layout.addStretch()
-            layout.addWidget(right_group, 1)
-            self._grid_check = None
-            self._tile1_edit = None
-            self._tile2_edit = None
-            self._gap_edit = None
-            self._display_pattern_check = None
-            self._display_dim_check = None
-            self._display_name_check = None
-            self._round_qty_check.stateChanged.connect(self._mark_dirty)
-            self._round_to_edit.textChanged.connect(self._mark_dirty)
-            self._drop_run_check.stateChanged.connect(self._mark_dirty)
-            self._add_length_edit.textChanged.connect(self._mark_dirty)
-            self._trim_check.stateChanged.connect(self._on_trim_changed)
-            self._curved_check.stateChanged.connect(self._on_curved_changed)
+            self._build_linear_advanced_tab(layout)
         else:
-            left_group = QtWidgets.QGroupBox(EDIT_CONDITION_DIALOG_GROUP_MEASUREMENT)
-            left_layout = QtWidgets.QVBoxLayout(left_group)
-            left_layout.setSpacing(COMPACT_SPACING)
-            row1 = QtWidgets.QHBoxLayout()
-            self._round_qty_check = QtWidgets.QCheckBox(
-                EDIT_CONDITION_DIALOG_OPTION_ROUND_QUANTITY
-            )
-            row1.addWidget(self._round_qty_check)
-            row1.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_ROUND_TO))
-            self._round_to_edit = _DimensionLineEdit(
-                self._display_to_inches, self._inches_to_display
-            )
-            self._round_to_edit.setMaximumWidth(80)
-            row1.addWidget(self._round_to_edit)
-            left_layout.addLayout(row1)
-            left_layout.addStretch()
-            layout.addWidget(left_group)
-            self._drop_run_check = None
-            self._add_length_edit = None
-            self._trim_check = None
-            self._curved_check = None
-            right_group = QtWidgets.QGroupBox(EDIT_CONDITION_DIALOG_GROUP_PROPERTIES)
-            right_layout = QtWidgets.QVBoxLayout(right_group)
-            right_layout.setSpacing(COMPACT_SPACING)
-            grid_row = QtWidgets.QHBoxLayout()
-            self._grid_check = QtWidgets.QCheckBox(EDIT_CONDITION_DIALOG_OPTION_GRID)
-            grid_row.addWidget(self._grid_check)
-            grid_row.addStretch()
-            grid_row.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_TILE))
-            self._tile1_edit = _DimensionLineEdit(
-                self._display_to_inches, self._inches_to_display
-            )
-            self._tile1_edit.setMaximumWidth(60)
-            grid_row.addWidget(self._tile1_edit)
-            grid_row.addWidget(QtWidgets.QLabel(EDIT_CONDITION_DIALOG_LABEL_X))
-            self._tile2_edit = _DimensionLineEdit(
-                self._display_to_inches, self._inches_to_display
-            )
-            self._tile2_edit.setMaximumWidth(60)
-            grid_row.addWidget(self._tile2_edit)
-            grid_row.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_GAP))
-            self._gap_edit = _DimensionLineEdit(
-                self._display_to_inches, self._inches_to_display
-            )
-            self._gap_edit.setMaximumWidth(60)
-            grid_row.addWidget(self._gap_edit)
-            right_layout.addLayout(grid_row)
-            self._display_pattern_check = QtWidgets.QCheckBox(
-                EDIT_CONDITION_DIALOG_OPTION_DISPLAY_PATTERN_WHILE_DRAWING
-            )
-            right_layout.addWidget(self._display_pattern_check)
-            self._display_dim_check = QtWidgets.QCheckBox(
-                EDIT_CONDITION_DIALOG_OPTION_DISPLAY_DIMENSION
-            )
-            right_layout.addWidget(self._display_dim_check)
-            self._display_name_check = QtWidgets.QCheckBox(
-                EDIT_CONDITION_DIALOG_OPTION_DISPLAY_NAME
-            )
-            right_layout.addWidget(self._display_name_check)
-            right_layout.addStretch()
-            layout.addWidget(right_group)
-            self._round_qty_check.stateChanged.connect(self._mark_dirty)
-            self._round_to_edit.textChanged.connect(self._mark_dirty)
-            self._grid_check.stateChanged.connect(self._mark_dirty)
-            self._tile1_edit.textChanged.connect(self._mark_dirty)
-            self._tile2_edit.textChanged.connect(self._mark_dirty)
-            self._gap_edit.textChanged.connect(self._mark_dirty)
-            self._display_pattern_check.stateChanged.connect(self._mark_dirty)
-            self._display_dim_check.stateChanged.connect(self._mark_dirty)
-            self._display_name_check.stateChanged.connect(self._mark_dirty)
+            self._build_area_advanced_tab(layout)
+
+    def _build_count_advanced_tab(self, layout: QtWidgets.QHBoxLayout) -> None:
+        self._round_qty_check = None
+        self._round_to_edit = None
+        self._drop_run_check = None
+        self._add_length_edit = None
+        self._trim_check = None
+        self._curved_check = None
+        self._grid_check = None
+        self._tile1_edit = None
+        self._tile2_edit = None
+        self._gap_edit = None
+        self._display_pattern_check = None
+        self._display_dim_check = None
+        props_group = QtWidgets.QGroupBox(EDIT_CONDITION_DIALOG_GROUP_PROPERTIES)
+        props_layout = QtWidgets.QVBoxLayout(props_group)
+        props_layout.setSpacing(COMPACT_SPACING)
+        self._display_name_check = QtWidgets.QCheckBox(
+            EDIT_CONDITION_DIALOG_OPTION_DISPLAY_NAME
+        )
+        props_layout.addWidget(self._display_name_check)
+        props_layout.addStretch()
+        empty_group = QtWidgets.QGroupBox()
+        empty_group.setStyleSheet("QGroupBox { border: none; }")
+        layout.addWidget(empty_group, 1)
+        layout.addWidget(props_group, 1)
+        self._display_name_check.stateChanged.connect(self._mark_dirty)
+
+    def _build_linear_advanced_tab(self, layout: QtWidgets.QHBoxLayout) -> None:
+        left_group = QtWidgets.QGroupBox(EDIT_CONDITION_DIALOG_GROUP_MEASUREMENT)
+        left_layout = QtWidgets.QVBoxLayout(left_group)
+        left_layout.setSpacing(COMPACT_SPACING)
+        row1 = QtWidgets.QHBoxLayout()
+        self._round_qty_check = QtWidgets.QCheckBox(
+            EDIT_CONDITION_DIALOG_OPTION_ROUND_QUANTITY
+        )
+        row1.addWidget(self._round_qty_check)
+        row1.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_ROUND_TO))
+        self._round_to_edit = _DimensionLineEdit(
+            self._display_to_inches, self._inches_to_display
+        )
+        self._round_to_edit.setMaximumWidth(80)
+        row1.addWidget(self._round_to_edit)
+        left_layout.addLayout(row1)
+        row2 = QtWidgets.QHBoxLayout()
+        self._drop_run_check = QtWidgets.QCheckBox(
+            EDIT_CONDITION_DIALOG_OPTION_DROP_RUN
+        )
+        self._drop_run_check.setToolTip(EDIT_CONDITION_DIALOG_TOOLTIP_DROP_RUN)
+        row2.addWidget(self._drop_run_check)
+        row2.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_ADD_LENGTH))
+        self._add_length_edit = _DimensionLineEdit(
+            self._display_to_inches, self._inches_to_display
+        )
+        self._add_length_edit.setMaximumWidth(80)
+        row2.addWidget(self._add_length_edit)
+        left_layout.addLayout(row2)
+        left_layout.addStretch()
+        layout.addWidget(left_group, 1)
+        right_group = QtWidgets.QGroupBox(EDIT_CONDITION_DIALOG_GROUP_PROPERTIES)
+        right_layout = QtWidgets.QVBoxLayout(right_group)
+        right_layout.setSpacing(COMPACT_SPACING)
+        self._trim_check = QtWidgets.QCheckBox(EDIT_CONDITION_DIALOG_OPTION_TRIM)
+        right_layout.addWidget(self._trim_check)
+        self._curved_check = QtWidgets.QCheckBox(
+            EDIT_CONDITION_DIALOG_OPTION_SET_AS_CURVED_SEGMENT
+        )
+        right_layout.addWidget(self._curved_check)
+        right_layout.addStretch()
+        layout.addWidget(right_group, 1)
+        self._grid_check = None
+        self._tile1_edit = None
+        self._tile2_edit = None
+        self._gap_edit = None
+        self._display_pattern_check = None
+        self._display_dim_check = None
+        self._display_name_check = None
+        self._round_qty_check.stateChanged.connect(self._mark_dirty)
+        self._round_to_edit.textChanged.connect(self._mark_dirty)
+        self._drop_run_check.stateChanged.connect(self._mark_dirty)
+        self._add_length_edit.textChanged.connect(self._mark_dirty)
+        self._trim_check.stateChanged.connect(self._on_trim_changed)
+        self._curved_check.stateChanged.connect(self._on_curved_changed)
+
+    def _build_area_advanced_tab(self, layout: QtWidgets.QHBoxLayout) -> None:
+        left_group = QtWidgets.QGroupBox(EDIT_CONDITION_DIALOG_GROUP_MEASUREMENT)
+        left_layout = QtWidgets.QVBoxLayout(left_group)
+        left_layout.setSpacing(COMPACT_SPACING)
+        row1 = QtWidgets.QHBoxLayout()
+        self._round_qty_check = QtWidgets.QCheckBox(
+            EDIT_CONDITION_DIALOG_OPTION_ROUND_QUANTITY
+        )
+        row1.addWidget(self._round_qty_check)
+        row1.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_ROUND_TO))
+        self._round_to_edit = _DimensionLineEdit(
+            self._display_to_inches, self._inches_to_display
+        )
+        self._round_to_edit.setMaximumWidth(80)
+        row1.addWidget(self._round_to_edit)
+        left_layout.addLayout(row1)
+        left_layout.addStretch()
+        layout.addWidget(left_group)
+        self._drop_run_check = None
+        self._add_length_edit = None
+        self._trim_check = None
+        self._curved_check = None
+        right_group = QtWidgets.QGroupBox(EDIT_CONDITION_DIALOG_GROUP_PROPERTIES)
+        right_layout = QtWidgets.QVBoxLayout(right_group)
+        right_layout.setSpacing(COMPACT_SPACING)
+        grid_row = QtWidgets.QHBoxLayout()
+        self._grid_check = QtWidgets.QCheckBox(EDIT_CONDITION_DIALOG_OPTION_GRID)
+        grid_row.addWidget(self._grid_check)
+        grid_row.addStretch()
+        grid_row.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_TILE))
+        self._tile1_edit = _DimensionLineEdit(
+            self._display_to_inches, self._inches_to_display
+        )
+        self._tile1_edit.setMaximumWidth(60)
+        grid_row.addWidget(self._tile1_edit)
+        grid_row.addWidget(QtWidgets.QLabel(EDIT_CONDITION_DIALOG_LABEL_X))
+        self._tile2_edit = _DimensionLineEdit(
+            self._display_to_inches, self._inches_to_display
+        )
+        self._tile2_edit.setMaximumWidth(60)
+        grid_row.addWidget(self._tile2_edit)
+        grid_row.addWidget(_flbl(EDIT_CONDITION_DIALOG_LABEL_GAP))
+        self._gap_edit = _DimensionLineEdit(
+            self._display_to_inches, self._inches_to_display
+        )
+        self._gap_edit.setMaximumWidth(60)
+        grid_row.addWidget(self._gap_edit)
+        right_layout.addLayout(grid_row)
+        self._display_pattern_check = QtWidgets.QCheckBox(
+            EDIT_CONDITION_DIALOG_OPTION_DISPLAY_PATTERN_WHILE_DRAWING
+        )
+        right_layout.addWidget(self._display_pattern_check)
+        self._display_dim_check = QtWidgets.QCheckBox(
+            EDIT_CONDITION_DIALOG_OPTION_DISPLAY_DIMENSION
+        )
+        right_layout.addWidget(self._display_dim_check)
+        self._display_name_check = QtWidgets.QCheckBox(
+            EDIT_CONDITION_DIALOG_OPTION_DISPLAY_NAME
+        )
+        right_layout.addWidget(self._display_name_check)
+        right_layout.addStretch()
+        layout.addWidget(right_group)
+        self._round_qty_check.stateChanged.connect(self._mark_dirty)
+        self._round_to_edit.textChanged.connect(self._mark_dirty)
+        self._grid_check.stateChanged.connect(self._mark_dirty)
+        self._tile1_edit.textChanged.connect(self._mark_dirty)
+        self._tile2_edit.textChanged.connect(self._mark_dirty)
+        self._gap_edit.textChanged.connect(self._mark_dirty)
+        self._display_pattern_check.stateChanged.connect(self._mark_dirty)
+        self._display_dim_check.stateChanged.connect(self._mark_dirty)
+        self._display_name_check.stateChanged.connect(self._mark_dirty)
 
     def _clear_tab(self, tab: QtWidgets.QWidget) -> None:
         layout = tab.layout()
@@ -1008,23 +1047,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             self._layer_edit.setText(self._layer_name_for_condition(cond))
             self._ref_no_edit.setText(str(cond.ref_no))
             ct = cond.condition_type
-            if ct in _COUNT_LIKE_TYPES:
-                self._height_edit.setText(self._inches_to_display(cond.height))
-                self._width_edit.setText(self._inches_to_display(cond.width))
-                self._depth_edit.setText(self._inches_to_display(cond.depth))
-                self._display_size_edit.setText(
-                    str(int(cond.display_size)) if cond.display_size else ""
-                )
-                self._update_depth_visibility(cond.shape)
-            elif ct == Condition.TYPE_LINEAR:
-                self._height_edit.setText(self._inches_to_display(cond.height))
-                self._thickness_edit2.setText(self._inches_to_display(cond.thickness))
-                self._rise_edit.setText(str(cond.rise) if cond.rise else "")
-                self._run_edit.setText(str(cond.run) if cond.run else "")
-            else:
-                self._thickness_edit.setText(self._inches_to_display(cond.thickness))
-                self._rise_edit.setText(str(abs(cond.rise)) if cond.rise else "")
-                self._run_edit.setText(str(abs(cond.run)) if cond.run else "")
+            self._load_dimension_fields(cond)
             self._color_fill = cond.color_fill
             self._color_btn.set_color(
                 QtGui.QColor(
@@ -1048,26 +1071,7 @@ class EditConditionDialog(QtWidgets.QDialog):
                 self._show_stored_quantity(i, calc)
                 self._refresh_uom_combo(i, calc, uom)
             self._notes_edit.setPlainText(cond.notes or "")
-            if ct in _COUNT_LIKE_TYPES:
-                self._display_name_check.setChecked(cond.display_name)
-            elif ct == Condition.TYPE_LINEAR:
-                self._round_qty_check.setChecked(cond.round_quantity)
-                self._round_to_edit.setText(self._inches_to_display(cond.round_up))
-                self._drop_run_check.setChecked(cond.drop_run)
-                self._add_length_edit.setText(self._inches_to_display(cond.drop_value))
-                self._trim_check.setChecked(cond.trim)
-                self._curved_check.setChecked(cond.is_curved_segment)
-                self._sync_linear_trim_curved_state()
-            else:
-                self._round_qty_check.setChecked(cond.round_quantity)
-                self._round_to_edit.setText(self._inches_to_display(cond.round_up))
-                self._grid_check.setChecked(cond.grid)
-                self._tile1_edit.setText(self._inches_to_display(cond.grid_size1))
-                self._tile2_edit.setText(self._inches_to_display(cond.grid_size2))
-                self._gap_edit.setText(self._inches_to_display(cond.gap))
-                self._display_pattern_check.setChecked(cond.display_grid_while_drawing)
-                self._display_dim_check.setChecked(cond.display_dimension)
-                self._display_name_check.setChecked(cond.display_name)
+            self._load_advanced_fields(cond)
             self._update_nav_buttons()
             self._dirty = False
             self._saved_form_state = self._current_form_state()
@@ -1075,6 +1079,49 @@ class EditConditionDialog(QtWidgets.QDialog):
             self._update_apply_button()
         finally:
             self._building = False
+
+    def _load_dimension_fields(self, cond: Condition) -> None:
+        ct = cond.condition_type
+        if ct in _COUNT_LIKE_TYPES:
+            self._height_edit.setText(self._inches_to_display(cond.height))
+            self._width_edit.setText(self._inches_to_display(cond.width))
+            self._depth_edit.setText(self._inches_to_display(cond.depth))
+            self._display_size_edit.setText(
+                str(int(cond.display_size)) if cond.display_size else ""
+            )
+            self._update_depth_visibility(cond.shape)
+        elif ct == Condition.TYPE_LINEAR:
+            self._height_edit.setText(self._inches_to_display(cond.height))
+            self._thickness_edit2.setText(self._inches_to_display(cond.thickness))
+            self._rise_edit.setText(str(cond.rise) if cond.rise else "")
+            self._run_edit.setText(str(cond.run) if cond.run else "")
+        else:
+            self._thickness_edit.setText(self._inches_to_display(cond.thickness))
+            self._rise_edit.setText(str(abs(cond.rise)) if cond.rise else "")
+            self._run_edit.setText(str(abs(cond.run)) if cond.run else "")
+
+    def _load_advanced_fields(self, cond: Condition) -> None:
+        ct = cond.condition_type
+        if ct in _COUNT_LIKE_TYPES:
+            self._display_name_check.setChecked(cond.display_name)
+        elif ct == Condition.TYPE_LINEAR:
+            self._round_qty_check.setChecked(cond.round_quantity)
+            self._round_to_edit.setText(self._inches_to_display(cond.round_up))
+            self._drop_run_check.setChecked(cond.drop_run)
+            self._add_length_edit.setText(self._inches_to_display(cond.drop_value))
+            self._trim_check.setChecked(cond.trim)
+            self._curved_check.setChecked(cond.is_curved_segment)
+            self._sync_linear_trim_curved_state()
+        else:
+            self._round_qty_check.setChecked(cond.round_quantity)
+            self._round_to_edit.setText(self._inches_to_display(cond.round_up))
+            self._grid_check.setChecked(cond.grid)
+            self._tile1_edit.setText(self._inches_to_display(cond.grid_size1))
+            self._tile2_edit.setText(self._inches_to_display(cond.grid_size2))
+            self._gap_edit.setText(self._inches_to_display(cond.gap))
+            self._display_pattern_check.setChecked(cond.display_grid_while_drawing)
+            self._display_dim_check.setChecked(cond.display_dimension)
+            self._display_name_check.setChecked(cond.display_name)
 
     def _qty_rows(self) -> tuple:
         return tuple(
@@ -1220,11 +1267,13 @@ class EditConditionDialog(QtWidgets.QDialog):
             condition_types=list(self._cdn_types.values()),
             current_name=current_name,
             current_uid=self._type_edit_identity_uid or "",
-            save_fn=self._condition_type_save_fn,
-            save_async_fn=self._condition_type_save_async_fn,
-            blocked_delete_uids_fn=self._condition_type_blocked_delete_uids_fn,
-            delete_fn=self._condition_type_delete_fn,
-            reload_fn=self._reload_condition_types,
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=self._condition_type_save_fn,
+                save_async_fn=self._condition_type_save_async_fn,
+                blocked_delete_uids_fn=self._condition_type_blocked_delete_uids_fn,
+                delete_fn=self._condition_type_delete_fn,
+                reload_fn=self._reload_condition_types,
+            ),
             has_license=self._has_license,
             workspace_state_model=self._workspace_state_model,
         )
@@ -1341,17 +1390,19 @@ class EditConditionDialog(QtWidgets.QDialog):
             layers=self._reload_layers(),
             current_name=current_name,
             used_uids_fn=self._used_layer_uids,
-            reload_fn=self._reload_layers,
-            insert_fn=self._layer_insert_fn,
-            delete_many_fn=self._layer_delete_many_fn,
-            update_show_fn=self._layer_update_show_fn,
-            update_all_show_fn=self._layer_update_all_show_fn,
-            update_name_fn=self._layer_update_name_fn,
-            move_fn=self._layer_move_fn,
-            insert_async_fn=self._layer_insert_async_fn,
-            delete_many_async_fn=self._layer_delete_many_async_fn,
-            update_name_async_fn=self._layer_update_name_async_fn,
-            move_async_fn=self._layer_move_async_fn,
+            callbacks=LayersDialogCallbacks(
+                reload_fn=self._reload_layers,
+                insert_fn=self._layer_insert_fn,
+                delete_many_fn=self._layer_delete_many_fn,
+                update_show_fn=self._layer_update_show_fn,
+                update_all_show_fn=self._layer_update_all_show_fn,
+                update_name_fn=self._layer_update_name_fn,
+                move_fn=self._layer_move_fn,
+                insert_async_fn=self._layer_insert_async_fn,
+                delete_many_async_fn=self._layer_delete_many_async_fn,
+                update_name_async_fn=self._layer_update_name_async_fn,
+                move_async_fn=self._layer_move_async_fn,
+            ),
             has_license=self._has_license,
             workspace_state_model=self._workspace_state_model,
         )
@@ -1515,28 +1566,31 @@ class EditConditionDialog(QtWidgets.QDialog):
             for i in range(1, 3):
                 self._qty_combos[i].setCurrentIndex(0)
                 self._refresh_uom_combo(i, 0, 0)
-            if condition_type in _COUNT_LIKE_TYPES:
-                self._display_name_check.setChecked(False)
-            elif condition_type == Condition.TYPE_LINEAR:
-                self._round_qty_check.setChecked(False)
-                self._round_to_edit.setText("")
-                self._drop_run_check.setChecked(False)
-                self._add_length_edit.setText("")
-                self._trim_check.setChecked(False)
-                self._curved_check.setChecked(False)
-                self._sync_linear_trim_curved_state()
-            else:
-                self._round_qty_check.setChecked(False)
-                self._round_to_edit.setText("")
-                self._grid_check.setChecked(False)
-                self._tile1_edit.setText("")
-                self._tile2_edit.setText("")
-                self._gap_edit.setText("")
-                self._display_pattern_check.setChecked(default_dgwd)
-                self._display_dim_check.setChecked(False)
-                self._display_name_check.setChecked(False)
+            self._reset_advanced_defaults(condition_type, default_dgwd)
         finally:
             self._building = False
+
+    def _reset_advanced_defaults(self, condition_type: int, default_dgwd: bool) -> None:
+        if condition_type in _COUNT_LIKE_TYPES:
+            self._display_name_check.setChecked(False)
+        elif condition_type == Condition.TYPE_LINEAR:
+            self._round_qty_check.setChecked(False)
+            self._round_to_edit.setText("")
+            self._drop_run_check.setChecked(False)
+            self._add_length_edit.setText("")
+            self._trim_check.setChecked(False)
+            self._curved_check.setChecked(False)
+            self._sync_linear_trim_curved_state()
+        else:
+            self._round_qty_check.setChecked(False)
+            self._round_to_edit.setText("")
+            self._grid_check.setChecked(False)
+            self._tile1_edit.setText("")
+            self._tile2_edit.setText("")
+            self._gap_edit.setText("")
+            self._display_pattern_check.setChecked(default_dgwd)
+            self._display_dim_check.setChecked(False)
+            self._display_name_check.setChecked(False)
 
     def _on_trim_changed(self) -> None:
         self._sync_linear_trim_curved_state()
@@ -2058,48 +2112,55 @@ class EditConditionDialog(QtWidgets.QDialog):
         if not cond:
             return False
         if self._save_async_fn is not None:
-            self._save_pending = True
+            self._start_async_condition_save(cond, dto, after_success)
+            return False
+        return self._save_condition_sync(cond, dto)
+
+    def _start_async_condition_save(
+        self, cond: Condition, dto: UpdateConditionDto, after_success
+    ) -> None:
+        self._save_pending = True
+        self._apply_interactivity()
+
+        def completed(result) -> None:
+            if not isValid(self):
+                return
+            self._save_pending = False
+            if not result.success:
+                self._apply_interactivity()
+                if not result.error_presented:
+                    show_warning(
+                        self,
+                        EDIT_CONDITION_DIALOG_TITLE_SAVE_FAILED,
+                        result.error
+                        or EDIT_CONDITION_DIALOG_MESSAGE_FAILED_TO_SAVE_CONDITION,
+                    )
+                return
+            self._after_successful_save()
+            self._apply_interactivity()
+            self._update_apply_button()
+            if after_success is not None:
+                after_success()
+
+        try:
+            started = self._save_async_fn(cond.uid, dto, completed)
+        except Exception as exc:
+            self._save_pending = False
+            self._apply_interactivity()
+            show_warning(
+                self,
+                EDIT_CONDITION_DIALOG_TITLE_SAVE_FAILED,
+                user_failure_message(
+                    exc, MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE
+                ),
+                exc,
+            )
+            return
+        if not started:
+            self._save_pending = False
             self._apply_interactivity()
 
-            def completed(result) -> None:
-                if not isValid(self):
-                    return
-                self._save_pending = False
-                if not result.success:
-                    self._apply_interactivity()
-                    if not result.error_presented:
-                        show_warning(
-                            self,
-                            EDIT_CONDITION_DIALOG_TITLE_SAVE_FAILED,
-                            result.error
-                            or EDIT_CONDITION_DIALOG_MESSAGE_FAILED_TO_SAVE_CONDITION,
-                        )
-                    return
-                self._after_successful_save()
-                self._apply_interactivity()
-                self._update_apply_button()
-                if after_success is not None:
-                    after_success()
-
-            try:
-                started = self._save_async_fn(cond.uid, dto, completed)
-            except Exception as exc:
-                self._save_pending = False
-                self._apply_interactivity()
-                show_warning(
-                    self,
-                    EDIT_CONDITION_DIALOG_TITLE_SAVE_FAILED,
-                    user_failure_message(
-                        exc, MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE
-                    ),
-                    exc,
-                )
-                return False
-            if not started:
-                self._save_pending = False
-                self._apply_interactivity()
-                return False
-            return False
+    def _save_condition_sync(self, cond: Condition, dto: UpdateConditionDto) -> bool:
         result = self._save_fn(cond.uid, dto)
         if not result.success:
             show_warning(

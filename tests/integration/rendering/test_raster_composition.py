@@ -27,6 +27,10 @@ from tests.presentation.visualization.utils.image_op_spy import (
 )
 
 
+def _raster_composition_was_not_released() -> AssertionError:
+    return AssertionError("Raster composition was not released")
+
+
 class RasterViewportCompositionTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -191,11 +195,13 @@ class RasterViewportCompositionTests(unittest.TestCase):
                 draw = self.first._draw_overlay_raster_frame
                 wait = self.cache._in_flight_condition.wait
 
-                def blocked(*args, draw=draw, entered=entered, release=release):
+                def blocked(
+                    *args, draw=draw, entered=entered, release=release, **options
+                ):
                     entered.set()
                     if not release.wait(2):
-                        raise AssertionError("Raster composition was not released")
-                    return draw(*args)
+                        raise _raster_composition_was_not_released()
+                    return draw(*args, **options)
 
                 def observe_wait(*args, _wait=wait, _waiting=waiting, **kwargs):
                     _waiting.set()
@@ -252,11 +258,11 @@ class RasterViewportCompositionTests(unittest.TestCase):
         results = []
         draw = self.first._draw_overlay_raster_frame
 
-        def blocked(*args):
+        def blocked(*args, **options):
             entered.set()
             if not release.wait(2):
-                raise AssertionError("Raster composition was not released")
-            return draw(*args)
+                raise _raster_composition_was_not_released()
+            return draw(*args, **options)
 
         with patch.object(
             self.first, "_draw_overlay_raster_frame", side_effect=blocked
@@ -390,11 +396,11 @@ class RasterViewportCompositionTests(unittest.TestCase):
         results = []
         draw = self.first._draw_overlay_raster_frame
 
-        def blocked(*args):
+        def blocked(*args, **options):
             entered.set()
             if not release.wait(2):
-                raise AssertionError("Raster composition was not released")
-            return draw(*args)
+                raise _raster_composition_was_not_released()
+            return draw(*args, **options)
 
         with patch.object(
             self.first, "_draw_overlay_raster_frame", side_effect=blocked

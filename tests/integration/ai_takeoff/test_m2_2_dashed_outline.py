@@ -7,6 +7,10 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
 
+from ost_visualizer.application.dtos.ai_takeoff_dtos import (
+    ElementOptions,
+    RegionSearchOptions,
+)
 from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
     PageCachePdfSource,
 )
@@ -63,7 +67,9 @@ class SyntheticMatOutlineTests(unittest.TestCase):
 
     def find(self, box, seed, **kwargs):
         return self.proposal.find_regions(
-            self.snapshot, box, seed_pts=list(seed), **kwargs
+            self.snapshot,
+            box,
+            options=RegionSearchOptions(seed_pts=list(seed), **kwargs),
         )
 
     def test_the_extracted_dashes_close_into_the_rounded_outline(self):
@@ -98,7 +104,11 @@ class SyntheticMatOutlineTests(unittest.TestCase):
             delta=expected * AREA_TOLERANCE,
         )
         data = self.proposal.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=30.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=30.0, top_elev_in=0.0
+            ),
         )["data"]
         (ignored,) = data["assumptions"]
         self.assertEqual(data["blocking_assumption_ids"], [ignored["id"]])
@@ -137,8 +147,7 @@ class TransformedMatOutlineTests(unittest.TestCase):
         data = proposal.find_regions(
             snapshot,
             [0.0, 0.0, snapshot.width_pts, snapshot.height_pts],
-            boundary_kinds=["dashed"],
-            min_area_sf=1.0,
+            options=RegionSearchOptions(boundary_kinds=["dashed"], min_area_sf=1.0),
         )["data"]
         (region,) = data["regions"]
         return region["area_sf"]
@@ -219,13 +228,16 @@ class RealS100Tests(unittest.TestCase):
             (region,) = self.proposal.find_regions(
                 self.snapshot,
                 self.whole,
-                seed_pts=list(seed),
-                boundary_kinds=["dashed"],
+                options=RegionSearchOptions(
+                    seed_pts=list(seed), boundary_kinds=["dashed"]
+                ),
             )["data"]["regions"]
             self.assertAlmostEqual(region["area_sf"], hand, delta=hand * AREA_TOLERANCE)
             self.assertFalse(region["leak_risk"])
             (default,) = self.proposal.find_regions(
-                self.snapshot, self.whole, seed_pts=list(seed)
+                self.snapshot,
+                self.whole,
+                options=RegionSearchOptions(seed_pts=list(seed)),
             )["data"]["regions"]
             self.assertIsNotNone(default["dashed_outline"])
 
@@ -235,7 +247,9 @@ class RealS100Tests(unittest.TestCase):
         arguments = json.loads(os.environ.get("OSTV_S100_LEAK_ARGS", "{}"))
         box = arguments.pop("bbox_pts", self.whole)
         regions = self.proposal.find_regions(
-            self.snapshot, box, seed_pts=list(seed), **arguments
+            self.snapshot,
+            box,
+            options=RegionSearchOptions(seed_pts=list(seed), **arguments),
         )["data"]["regions"]
         for region in regions:
             self.assertTrue(region["leak_risk"])

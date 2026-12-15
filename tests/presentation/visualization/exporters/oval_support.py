@@ -4,6 +4,10 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _expected_valid_oval_geometry() -> AssertionError:
+    return AssertionError("Expected valid oval geometry")
+
+
 class _ColorService:
     @staticmethod
     def hex_to_rgb_int(color):
@@ -40,7 +44,7 @@ def _rotated_oval_position(cx, cy, width, height, rotation_deg):
 def _oval_axis_points(annotation):
     geometry = annotation.get_oval_geometry_ost()
     if geometry is None:
-        raise AssertionError("Expected valid oval geometry")
+        raise _expected_valid_oval_geometry()
     center_x, center_y, radius_x, radius_y, rotation = geometry
     cos_r = math.cos(rotation)
     sin_r = math.sin(rotation)

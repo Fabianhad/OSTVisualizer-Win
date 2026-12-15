@@ -2,7 +2,7 @@ import logging
 import math
 import os
 import tempfile
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from typing import Any, TypedDict
 
 from PySide6.QtCore import QMarginsF, QRectF, QSizeF
@@ -28,6 +28,7 @@ from ....application.interfaces.i_annotation_caption_resolver import (
 )
 from ....application.interfaces.i_color_service import IColorService
 from ....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
+from ....application.interfaces.i_pdf_exporter import PdfElevationCallouts
 from ....application.interfaces.i_takeoff_domain_service import ITakeoffDomainService
 from ....application.interfaces.i_uom_service import IUOMService
 from ....application.render_quality import (
@@ -126,6 +127,39 @@ class _SourcePageUnavailable(ValueError):
         self.user_message = user_message
 
 
+def _base_drawing_could_not_be_read(image_path, format_value) -> _SourcePageUnavailable:
+    return _SourcePageUnavailable(
+        f"Base drawing could not be read: {image_path}", format_value
+    )
+
+
+def _overlay_drawing_could_not_be_read(
+    overlay_path, get_last_error, format_value
+) -> _SourcePageUnavailable:
+    return _SourcePageUnavailable(
+        f"Overlay drawing could not be read: {overlay_path} ({get_last_error})",
+        format_value,
+    )
+
+
+def _native_pdf_page_geometry_is_unavailable(
+    page_idx, format_value
+) -> _SourcePageUnavailable:
+    return _SourcePageUnavailable(
+        f"Native PDF page geometry is unavailable for page {page_idx}",
+        format_value,
+    )
+
+
+def _native_pdf_page_geometry_is_invalid(
+    page_idx, format_value
+) -> _SourcePageUnavailable:
+    return _SourcePageUnavailable(
+        f"Native PDF page geometry is invalid for page {page_idx}",
+        format_value,
+    )
+
+
 _DEFAULT_FILL_OPACITY = 0.5
 _INCHES_TO_FEET = 1.0 / 12.0
 _PDF_POINTS_PER_INCH = 72
@@ -154,6 +188,98 @@ def _log_stopped_export(error: _SourcePageUnavailable) -> None:
     logger.error("PDF export stopped: %s", error)
 
 
+@dataclass
+class _TakeoffCollection:
+    page_info: PageRenderInfo
+    scale_factor1: float
+    scale_factor2: float
+    color_map: dict[str, Any] | None
+    page_area_selections: dict[str, str | None] | None
+    inactive_object_color: str
+    caption_settings: AnnotationCaptionSettingsDto
+    elevation_callouts_enabled: bool
+    elevation_callout_settings: ElevationCalloutSettings
+    elevation_callout_color: str
+    polygons: list[Any] = field(default_factory=list)
+    elevation_callouts: list[Any] = field(default_factory=list)
+
+
+def _visible_condition(
+    takeoff: Takeoff, bid_conditions: dict[str, Condition]
+) -> Condition | None:
+    condition_uid = takeoff.condition_uid
+    if condition_uid not in bid_conditions:
+        return None
+    condition = bid_conditions[condition_uid]
+    if not condition.layer_visible:
+        return None
+    return condition
+
+
+def _linear_takeoff_geometry(
+    takeoff: Takeoff, condition: Condition, position: list[float]
+) -> tuple[Any, float, float] | None:
+    if len(position) < _TWO_POINT_POSITION_LENGTH:
+        return None
+    thickness = condition.thickness or 1.0
+    if thickness <= 0:
+        thickness = 1.0
+    x1, y1, x2, y2 = position[0], position[1], position[2], position[3]
+    if takeoff.curve >= 0 and len(position) >= _CURVED_POSITION_LENGTH:
+        rx = list(position[:6])
+        rx[0], rx[1], rx[2], rx[3], rx[4], rx[5] = proc_curved_pos(
+            position, rx[0], rx[1], rx[2], rx[3], rx[4], rx[5]
+        )
+        verts = compute_curved_linear_vertices(
+            rx[0],
+            rx[1],
+            rx[2],
+            rx[3],
+            rx[4],
+            rx[5],
+            gen_curve_pts,
+            gen_thick_curve_offsets,
+            thickness,
+        )
+    else:
+        verts = compute_straight_linear_vertices(x1, y1, x2, y2, thickness)
+    if not verts:
+        return None
+    dx, dy = x2 - x1, y2 - y1
+    length_inches = math.sqrt(dx * dx + dy * dy)
+    area_sf = (length_inches * thickness) / 144.0
+    depth_inches = max(condition.height or 0, 0)
+    return verts, area_sf, depth_inches
+
+
+def _point_takeoff_geometry(
+    takeoff: Takeoff, condition: Condition, position: list[float]
+) -> tuple[Any, float, float] | None:
+    cx, cy = position[0], position[1]
+    shape_id, width_ost, depth_ost = resolve_point_takeoff_shape(condition)
+    verts = compute_count_vertices(
+        cx, cy, shape_id, width_ost, depth_ost, takeoff.rotation
+    )
+    if not verts:
+        return None
+    area_sf = (width_ost * depth_ost) / 144.0
+    depth_inches = max(condition.height or 0, 0)
+    return verts, area_sf, depth_inches
+
+
+def _shape_takeoff_geometry(
+    takeoff: Takeoff,
+    condition: Condition,
+    cond_type: int,
+    position: list[float],
+) -> tuple[Any, float, float] | None:
+    if cond_type == Condition.TYPE_LINEAR:
+        return _linear_takeoff_geometry(takeoff, condition, position)
+    if cond_type in (Condition.TYPE_COUNT, Condition.TYPE_ATTACHMENT):
+        return _point_takeoff_geometry(takeoff, condition, position)
+    return None
+
+
 class PDFExporter:
     def __init__(
         self,
@@ -179,11 +305,7 @@ class PDFExporter:
         display_mode: str,
         grayscale_enabled: bool,
         caption_settings: AnnotationCaptionSettingsDto,
-        elevation_callouts_enabled: bool,
-        elevation_callout_settings: ElevationCalloutSettings = (
-            DEFAULT_ELEVATION_CALLOUT_SETTINGS
-        ),
-        elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
+        elevation_callouts: PdfElevationCallouts,
         *,
         inactive_object_color: str,
         page_area_selections: dict[str, str | None] | None = None,
@@ -217,9 +339,9 @@ class PDFExporter:
                         page_area_selections=page_area_selections,
                         inactive_object_color=inactive_object_color,
                         caption_settings=caption_settings,
-                        elevation_callouts_enabled=elevation_callouts_enabled,
-                        elevation_callout_settings=elevation_callout_settings,
-                        elevation_callout_color=elevation_callout_color,
+                        elevation_callouts_enabled=elevation_callouts.enabled,
+                        elevation_callout_settings=elevation_callouts.settings,
+                        elevation_callout_color=elevation_callouts.color,
                     )
                     arrow_data = self._collect_arrows(
                         page.uid, bid_annotations or [], page_info
@@ -449,8 +571,8 @@ class PDFExporter:
             page.image_path, page.page_index or 0, page_info, temp_dir, "image"
         )
         if not source_pdf:
-            raise _SourcePageUnavailable(
-                f"Base drawing could not be read: {page.image_path}",
+            raise _base_drawing_could_not_be_read(
+                page.image_path,
                 PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING.format(
                     page_name=self._page_display_name(page)
                 ),
@@ -477,9 +599,9 @@ class PDFExporter:
                     image, size[0], size[1], temp_dir, "overlay"
                 )
         if size is None or not source_pdf or size[0] <= 0.0 or size[1] <= 0.0:
-            raise _SourcePageUnavailable(
-                f"Overlay drawing could not be read: {overlay_path} "
-                f"({self._writer.get_last_error()})",
+            raise _overlay_drawing_could_not_be_read(
+                overlay_path,
+                self._writer.get_last_error(),
                 PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED.format(
                     page_name=self._page_display_name(page)
                 ),
@@ -832,8 +954,8 @@ class PDFExporter:
             geometries = self._writer.get_page_geometries(image_path)
             page_idx = page.page_index or 0
             if page_idx < 0 or page_idx >= len(geometries):
-                raise _SourcePageUnavailable(
-                    f"Native PDF page geometry is unavailable for page {page_idx}",
+                raise _native_pdf_page_geometry_is_unavailable(
+                    page_idx,
                     PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING.format(
                         page_name=page.name or PAGE_LABEL_PAGE.format(uid=page_idx + 1)
                     ),
@@ -844,8 +966,8 @@ class PDFExporter:
             native_width = (max_x - min_x) * user_unit
             native_height = (max_y - min_y) * user_unit
             if native_width <= 0.0 or native_height <= 0.0:
-                raise _SourcePageUnavailable(
-                    f"Native PDF page geometry is invalid for page {page_idx}",
+                raise _native_pdf_page_geometry_is_invalid(
+                    page_idx,
                     PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE.format(
                         page_name=page.name or PAGE_LABEL_PAGE.format(uid=page_idx + 1)
                     ),
@@ -893,202 +1015,192 @@ class PDFExporter:
         ),
         elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
     ) -> tuple[list[Any], list[Any]]:
-        polygons = []
-        elevation_callouts = []
-        scale_factor1 = page_info.get("scale_factor1", 1.0)
-        scale_factor2 = page_info.get("scale_factor2", 1.0)
+        collection = _TakeoffCollection(
+            page_info=page_info,
+            scale_factor1=page_info.get("scale_factor1", 1.0),
+            scale_factor2=page_info.get("scale_factor2", 1.0),
+            color_map=color_map,
+            page_area_selections=page_area_selections,
+            inactive_object_color=inactive_object_color,
+            caption_settings=caption_settings,
+            elevation_callouts_enabled=elevation_callouts_enabled,
+            elevation_callout_settings=elevation_callout_settings,
+            elevation_callout_color=elevation_callout_color,
+        )
         parent_takeoffs, holes_map = (
             self._takeoff_service.group_area_takeoffs_with_holes(
                 bid_takeoffs, bid_conditions
             )
         )
         for takeoff in parent_takeoffs:
-            condition_uid = takeoff.condition_uid
-            if condition_uid not in bid_conditions:
+            condition = _visible_condition(takeoff, bid_conditions)
+            if condition is None or (condition.condition_type or 0) != (
+                Condition.TYPE_AREA
+            ):
                 continue
-            condition = bid_conditions[condition_uid]
-            if not condition.layer_visible:
-                continue
-            condition_type = condition.condition_type or 0
-            if condition_type != Condition.TYPE_AREA:
-                continue
-            position = self._coord_system.parse_position(takeoff.position)
-            if not position or len(position) < _MIN_AREA_POSITION_LENGTH:
-                continue
-            pdf_vertices = self._coord_system.ost_to_pdf_coordinates(
-                position, page_info
+            self._collect_area_takeoff(
+                takeoff, condition, holes_map.get(takeoff.uid, []), collection
             )
-            if not pdf_vertices or len(pdf_vertices) < _MIN_POLYGON_POINTS:
-                continue
-            hole_takeoff_list = holes_map.get(takeoff.uid, [])
-            pdf_holes = []
-            for hole_takeoff in hole_takeoff_list:
-                hole_position = self._coord_system.parse_position(hole_takeoff.position)
-                if not hole_position or len(hole_position) < _MIN_AREA_POSITION_LENGTH:
-                    continue
-                hole_vertices = self._coord_system.ost_to_pdf_coordinates(
-                    hole_position, page_info
-                )
-                if hole_vertices and len(hole_vertices) >= _MIN_POLYGON_POINTS:
-                    pdf_holes.append(hole_vertices)
-            color_entry = self._resolved_takeoff_color(
-                takeoff,
-                condition,
-                color_map,
-                page_area_selections,
-                inactive_object_color,
-            )
-            color_rgb = self._color_service.hex_to_rgb_int(color_entry.hex)
-            fill_opacity = color_entry.opacity
-            condition_name = condition.name or PDF_EXPORTER_LABEL_TAKEOFF
-            ref_no = condition.ref_no or ""
-            label = f"{ref_no} - {condition_name}" if ref_no else condition_name
-            hole_positions = [ht.position for ht in hole_takeoff_list if ht.position]
-            area_sf = self._uom_service.calculate_net_area_sf(
-                takeoff.position, hole_positions
-            )
-            thickness = max(condition.thickness or 0, 0)
-            depth_ft = thickness * _INCHES_TO_FEET if thickness > 0 else 0.0
-            polygon_data = ost_pdf_writer.PolygonAnnotationData()
-            polygon_data.vertices = pdf_vertices
-            polygon_data.holes = pdf_holes
-            polygon_data.color = color_rgb
-            polygon_data.fill_opacity = fill_opacity
-            polygon_data.area_sf = area_sf
-            polygon_data.scale_factor1 = scale_factor1
-            polygon_data.scale_factor2 = scale_factor2
-            polygon_data.depth = depth_ft
-            self._set_resolved_caption(
-                polygon_data,
-                condition,
-                takeoff,
-                hole_positions,
-                caption_settings,
-                label,
-            )
-            polygons.append(polygon_data)
-            if elevation_callouts_enabled:
-                callout = self._build_elevation_callout_text(
-                    condition,
-                    takeoff,
-                    hole_takeoff_list,
-                    pdf_vertices,
-                    elevation_callout_settings,
-                    elevation_callout_color,
-                )
-                if callout is not None:
-                    elevation_callouts.append(callout)
         for takeoff in bid_takeoffs:
-            condition_uid = takeoff.condition_uid
-            if condition_uid not in bid_conditions:
+            condition = _visible_condition(takeoff, bid_conditions)
+            if condition is None or (condition.condition_type or 0) == (
+                Condition.TYPE_AREA
+            ):
                 continue
-            condition = bid_conditions[condition_uid]
-            if not condition.layer_visible:
+            self._collect_shape_takeoff(takeoff, condition, collection)
+        return collection.polygons, collection.elevation_callouts
+
+    def _collect_area_takeoff(
+        self,
+        takeoff: Takeoff,
+        condition: Condition,
+        hole_takeoff_list: list[Takeoff],
+        collection: _TakeoffCollection,
+    ) -> None:
+        page_info = collection.page_info
+        position = self._coord_system.parse_position(takeoff.position)
+        if not position or len(position) < _MIN_AREA_POSITION_LENGTH:
+            return
+        pdf_vertices = self._coord_system.ost_to_pdf_coordinates(position, page_info)
+        if not pdf_vertices or len(pdf_vertices) < _MIN_POLYGON_POINTS:
+            return
+        pdf_holes = self._pdf_hole_vertices(hole_takeoff_list, page_info)
+        color_rgb, fill_opacity, label = self._takeoff_fill_and_label(
+            takeoff, condition, collection
+        )
+        hole_positions = [ht.position for ht in hole_takeoff_list if ht.position]
+        area_sf = self._uom_service.calculate_net_area_sf(
+            takeoff.position, hole_positions
+        )
+        thickness = max(condition.thickness or 0, 0)
+        depth_ft = thickness * _INCHES_TO_FEET if thickness > 0 else 0.0
+        polygon_data = ost_pdf_writer.PolygonAnnotationData()
+        polygon_data.vertices = pdf_vertices
+        polygon_data.holes = pdf_holes
+        polygon_data.color = color_rgb
+        polygon_data.fill_opacity = fill_opacity
+        polygon_data.area_sf = area_sf
+        polygon_data.scale_factor1 = collection.scale_factor1
+        polygon_data.scale_factor2 = collection.scale_factor2
+        polygon_data.depth = depth_ft
+        self._add_takeoff_polygon(
+            polygon_data,
+            takeoff,
+            condition,
+            collection,
+            caption=(hole_positions, label),
+            callout=(hole_takeoff_list, pdf_vertices),
+        )
+
+    def _pdf_hole_vertices(
+        self, hole_takeoff_list: list[Takeoff], page_info: PageRenderInfo
+    ) -> list[Any]:
+        pdf_holes = []
+        for hole_takeoff in hole_takeoff_list:
+            hole_position = self._coord_system.parse_position(hole_takeoff.position)
+            if not hole_position or len(hole_position) < _MIN_AREA_POSITION_LENGTH:
                 continue
-            cond_type = condition.condition_type or 0
-            if cond_type == Condition.TYPE_AREA:
-                continue
-            position = self._coord_system.parse_position(takeoff.position)
-            if not position or len(position) < _POINT_COORDINATE_COUNT:
-                continue
-            verts = None
-            area_sf = 0.0
-            depth_inches = 0.0
-            if cond_type == Condition.TYPE_LINEAR:
-                if len(position) < _TWO_POINT_POSITION_LENGTH:
-                    continue
-                thickness = condition.thickness or 1.0
-                if thickness <= 0:
-                    thickness = 1.0
-                x1, y1, x2, y2 = position[0], position[1], position[2], position[3]
-                if takeoff.curve >= 0 and len(position) >= _CURVED_POSITION_LENGTH:
-                    rx = list(position[:6])
-                    rx[0], rx[1], rx[2], rx[3], rx[4], rx[5] = proc_curved_pos(
-                        position, rx[0], rx[1], rx[2], rx[3], rx[4], rx[5]
-                    )
-                    verts = compute_curved_linear_vertices(
-                        rx[0],
-                        rx[1],
-                        rx[2],
-                        rx[3],
-                        rx[4],
-                        rx[5],
-                        gen_curve_pts,
-                        gen_thick_curve_offsets,
-                        thickness,
-                    )
-                else:
-                    verts = compute_straight_linear_vertices(x1, y1, x2, y2, thickness)
-                if not verts:
-                    continue
-                dx, dy = x2 - x1, y2 - y1
-                length_inches = math.sqrt(dx * dx + dy * dy)
-                area_sf = (length_inches * thickness) / 144.0
-                height = max(condition.height or 0, 0)
-                depth_inches = height
-            elif cond_type in (Condition.TYPE_COUNT, Condition.TYPE_ATTACHMENT):
-                cx, cy = position[0], position[1]
-                shape_id, width_ost, depth_ost = resolve_point_takeoff_shape(condition)
-                rotation = takeoff.rotation
-                verts = compute_count_vertices(
-                    cx, cy, shape_id, width_ost, depth_ost, rotation
-                )
-                if not verts:
-                    continue
-                area_sf = (width_ost * depth_ost) / 144.0
-                depth_inches = max(condition.height or 0, 0)
-            else:
-                continue
-            flat_pos = [c for pt in verts for c in pt]
-            pdf_vertices = self._coord_system.ost_to_pdf_coordinates(
-                flat_pos, page_info
+            hole_vertices = self._coord_system.ost_to_pdf_coordinates(
+                hole_position, page_info
             )
-            if not pdf_vertices or len(pdf_vertices) < _MIN_POLYGON_POINTS:
-                continue
-            color_entry = self._resolved_takeoff_color(
-                takeoff,
-                condition,
-                color_map,
-                page_area_selections,
-                inactive_object_color,
-            )
-            color_rgb = self._color_service.hex_to_rgb_int(color_entry.hex)
-            fill_opacity = color_entry.opacity
-            condition_name = condition.name or PDF_EXPORTER_LABEL_TAKEOFF
-            ref_no = condition.ref_no or ""
-            label = f"{ref_no} - {condition_name}" if ref_no else condition_name
-            polygon_data = ost_pdf_writer.PolygonAnnotationData()
-            polygon_data.vertices = pdf_vertices
-            polygon_data.holes = []
-            polygon_data.color = color_rgb
-            polygon_data.fill_opacity = fill_opacity
-            polygon_data.area_sf = area_sf
-            polygon_data.scale_factor1 = scale_factor1
-            polygon_data.scale_factor2 = scale_factor2
-            polygon_data.depth = (
-                depth_inches * _INCHES_TO_FEET if depth_inches > 0 else 0.0
-            )
-            self._set_resolved_caption(
-                polygon_data,
-                condition,
-                takeoff,
-                [],
-                caption_settings,
-                label,
-            )
-            polygons.append(polygon_data)
-            if elevation_callouts_enabled:
-                callout = self._build_elevation_callout_text(
-                    condition,
-                    takeoff,
-                    [],
-                    pdf_vertices,
-                    elevation_callout_settings,
-                    elevation_callout_color,
-                )
-                if callout is not None:
-                    elevation_callouts.append(callout)
-        return polygons, elevation_callouts
+            if hole_vertices and len(hole_vertices) >= _MIN_POLYGON_POINTS:
+                pdf_holes.append(hole_vertices)
+        return pdf_holes
+
+    def _collect_shape_takeoff(
+        self,
+        takeoff: Takeoff,
+        condition: Condition,
+        collection: _TakeoffCollection,
+    ) -> None:
+        position = self._coord_system.parse_position(takeoff.position)
+        if not position or len(position) < _POINT_COORDINATE_COUNT:
+            return
+        shape = _shape_takeoff_geometry(
+            takeoff, condition, condition.condition_type or 0, position
+        )
+        if shape is None:
+            return
+        verts, area_sf, depth_inches = shape
+        flat_pos = [c for pt in verts for c in pt]
+        pdf_vertices = self._coord_system.ost_to_pdf_coordinates(
+            flat_pos, collection.page_info
+        )
+        if not pdf_vertices or len(pdf_vertices) < _MIN_POLYGON_POINTS:
+            return
+        color_rgb, fill_opacity, label = self._takeoff_fill_and_label(
+            takeoff, condition, collection
+        )
+        polygon_data = ost_pdf_writer.PolygonAnnotationData()
+        polygon_data.vertices = pdf_vertices
+        polygon_data.holes = []
+        polygon_data.color = color_rgb
+        polygon_data.fill_opacity = fill_opacity
+        polygon_data.area_sf = area_sf
+        polygon_data.scale_factor1 = collection.scale_factor1
+        polygon_data.scale_factor2 = collection.scale_factor2
+        polygon_data.depth = depth_inches * _INCHES_TO_FEET if depth_inches > 0 else 0.0
+        self._add_takeoff_polygon(
+            polygon_data,
+            takeoff,
+            condition,
+            collection,
+            caption=([], label),
+            callout=([], pdf_vertices),
+        )
+
+    def _takeoff_fill_and_label(
+        self,
+        takeoff: Takeoff,
+        condition: Condition,
+        collection: _TakeoffCollection,
+    ) -> tuple[int, float, str]:
+        color_entry = self._resolved_takeoff_color(
+            takeoff,
+            condition,
+            collection.color_map,
+            collection.page_area_selections,
+            collection.inactive_object_color,
+        )
+        color_rgb = self._color_service.hex_to_rgb_int(color_entry.hex)
+        condition_name = condition.name or PDF_EXPORTER_LABEL_TAKEOFF
+        ref_no = condition.ref_no or ""
+        label = f"{ref_no} - {condition_name}" if ref_no else condition_name
+        return color_rgb, color_entry.opacity, label
+
+    def _add_takeoff_polygon(
+        self,
+        polygon_data: Any,
+        takeoff: Takeoff,
+        condition: Condition,
+        collection: _TakeoffCollection,
+        *,
+        caption: tuple[list[list[float]], str],
+        callout: tuple[list[Takeoff], list[Any]],
+    ) -> None:
+        hole_positions, label = caption
+        self._set_resolved_caption(
+            polygon_data,
+            condition,
+            takeoff,
+            hole_positions,
+            collection.caption_settings,
+            label,
+        )
+        collection.polygons.append(polygon_data)
+        if not collection.elevation_callouts_enabled:
+            return
+        hole_takeoffs, pdf_vertices = callout
+        elevation_callout = self._build_elevation_callout_text(
+            condition,
+            takeoff,
+            hole_takeoffs,
+            pdf_vertices,
+            collection.elevation_callout_settings,
+            collection.elevation_callout_color,
+        )
+        if elevation_callout is not None:
+            collection.elevation_callouts.append(elevation_callout)
 
     def _resolved_takeoff_color(
         self,

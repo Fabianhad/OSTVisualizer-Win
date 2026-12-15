@@ -21,6 +21,23 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtGui import QImage
 
+from tools.errors import (
+    cannot_decode_the_texture_of_material,
+    does_not_repeat_within_m,
+    drum_needs_a_positive_length,
+    first_glb_chunk_is_not_json,
+    is_not_a_gltf_2_0,
+    kit_is_bytes_over_the_byte,
+    kit_node_table_is_out,
+    long_member_changes_its_cross_section,
+    long_member_from_to_m,
+    model_is_but_the_profile_expects,
+    not_a_proper_rotation_determinant,
+    scale_factor_must_be_positive,
+    second_glb_chunk_is_not_bin,
+    stretch_factor_must_be_positive,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
@@ -70,15 +87,15 @@ def read_glb(path: Path) -> tuple[dict, bytes]:
     data = path.read_bytes()
     magic, version, _length = struct.unpack_from("<4sII", data, 0)
     if magic != b"glTF" or version != _GLTF_VERSION:
-        raise ValueError(f"{path} is not a glTF 2.0 binary")
+        raise is_not_a_gltf_2_0(path)
     json_length, json_type = struct.unpack_from("<I4s", data, 12)
     if json_type != b"JSON":
-        raise ValueError("first GLB chunk is not JSON")
+        raise first_glb_chunk_is_not_json()
     document = json.loads(data[20 : 20 + json_length])
     offset = 20 + json_length
     bin_length, bin_type = struct.unpack_from("<I4s", data, offset)
     if bin_type != b"BIN\x00":
-        raise ValueError("second GLB chunk is not BIN")
+        raise second_glb_chunk_is_not_bin()
     return document, data[offset + 8 : offset + 8 + bin_length]
 
 
@@ -310,7 +327,7 @@ def texture_colours(
             start = view.get("byteOffset", 0)
             image = QImage.fromData(binary[start : start + view["byteLength"]])
             if image.isNull():
-                raise ValueError(f"cannot decode the texture of material {index}")
+                raise cannot_decode_the_texture_of_material(index)
             width, height = image.width(), image.height()
             channels: list[list[tuple[float, float]]] = [[], [], []]
             for u, v, area in part.samples:
@@ -388,9 +405,7 @@ def collect_node_texels(
                 start = view.get("byteOffset", 0)
                 image = QImage.fromData(binary[start : start + view["byteLength"]])
                 if image.isNull():
-                    raise ValueError(
-                        f"cannot decode the texture of material {material}"
-                    )
+                    raise cannot_decode_the_texture_of_material(material)
             images[material] = image
         return images[material]
 
@@ -429,9 +444,7 @@ def check_node_table(nodes: Mapping[str, object], assigned: Sequence[str]) -> No
     unassigned = sorted(set(nodes) - assigned_set)
     missing = sorted(assigned_set - set(nodes))
     if unassigned or missing:
-        raise ValueError(
-            f"kit node table is out of date: unassigned {unassigned}, missing {missing}"
-        )
+        raise kit_node_table_is_out(unassigned, missing)
 
 
 def check_measured(
@@ -443,10 +456,7 @@ def check_measured(
     """Guard against a node table that measures the wrong pieces."""
     for key, value in expected.items():
         if abs(measured[key] - value) > tolerance:
-            raise ValueError(
-                f"model {key} is {measured[key]:.4f} but the {model} profile "
-                f"expects {value}"
-            )
+            raise model_is_but_the_profile_expects(key, measured[key], model, value)
 
 
 # ---------------------------------------------------------------------------
@@ -595,7 +605,7 @@ def rotate(triangles: Sequence[Triangle], rotation: Sequence[Sequence[float]]):
         * (rotation[1][0] * rotation[2][1] - rotation[1][1] * rotation[2][0])
     )
     if abs(det - 1.0) > _ROTATION_DETERMINANT_TOLERANCE:
-        raise ValueError(f"not a proper rotation (determinant {det})")
+        raise not_a_proper_rotation_determinant(det)
 
     def turn(v: Sequence[float]) -> Vec3:
         return tuple(sum(rotation[r][k] * v[k] for k in range(3)) for r in range(3))
@@ -612,7 +622,7 @@ def rotate(triangles: Sequence[Triangle], rotation: Sequence[Sequence[float]]):
 def scale(triangles: Sequence[Triangle], factor: float) -> list[Triangle]:
     """Triangles scaled uniformly about the origin (normals are unchanged)."""
     if factor <= 0.0:
-        raise ValueError("the scale factor must be positive")
+        raise scale_factor_must_be_positive()
     return [
         (
             *tuple(
@@ -630,7 +640,7 @@ def stretch_along(
 ) -> list[Triangle]:
     """Scale triangles along one axis about ``origin`` (normals follow)."""
     if factor <= 0.0:
-        raise ValueError("the stretch factor must be positive")
+        raise stretch_factor_must_be_positive()
 
     def move(position: Vec3) -> Vec3:
         moved = list(position)
@@ -736,7 +746,7 @@ def drum_triangles(
     ``middle`` holds the coordinates of its axis on the other two axes, in
     axis order."""
     if high <= low or radius <= 0.0:
-        raise ValueError("a drum needs a positive length and radius")
+        raise drum_needs_a_positive_length()
     u_axis, v_axis = [k for k in range(3) if k != axis]
 
     def point(along: float, u: float, v: float) -> Vec3:
@@ -848,10 +858,7 @@ def assert_periodic(
     for index in indices:
         reference = canonical[(index - canonical[0]) % cycle]
         if not same_points(points(index), points(reference), tolerance):
-            raise ValueError(
-                f"{label} {index} does not repeat {label} {reference} within "
-                f"{tolerance} m; the model is not periodic there"
-            )
+            raise does_not_repeat_within_m(label, index, reference, tolerance)
 
 
 def short_pieces(
@@ -885,10 +892,7 @@ def assert_prismatic(
         if high - low <= whole_limit or high <= span[0] or low >= span[1]:
             continue
         if low > span[0] + 1e-3 or high < span[1] - 1e-3:
-            raise ValueError(
-                f"{label}: a long member from {low:.3f} to {high:.3f} m does not "
-                f"run the whole repeat from {span[0]:.3f} to {span[1]:.3f} m"
-            )
+            raise long_member_from_to_m(label, low, high, span[0], span[1])
         reference = None
         steps = 8
         for step in range(steps + 1):
@@ -903,9 +907,7 @@ def assert_prismatic(
                 max(abs(a - b) for a, b in zip(section, reference, strict=False))
                 > tolerance
             ):
-                raise ValueError(
-                    f"{label}: a long member changes its cross-section at {plane:.3f} m"
-                )
+                raise long_member_changes_its_cross_section(label, plane)
 
 
 def feature_edges(
@@ -1096,6 +1098,87 @@ def _pad4(data: bytearray) -> None:
 # ---------------------------------------------------------------------------
 # Writing the kit
 # ---------------------------------------------------------------------------
+@dataclass
+class _GltfBuffers:
+    buffer: bytearray = field(default_factory=bytearray)
+    views: list[dict] = field(default_factory=list)
+    accessors: list[dict] = field(default_factory=list)
+
+    def add_positions(self, quantized: list[tuple[int, ...]]) -> int:
+        _pad4(self.buffer)
+        start = len(self.buffer)
+        for q in quantized:
+            self.buffer += struct.pack("<hhhh", q[0], q[1], q[2], 0)
+        self.views.append(
+            {
+                "buffer": 0,
+                "byteOffset": start,
+                "byteLength": len(self.buffer) - start,
+                "byteStride": 8,
+                "target": 34962,
+            }
+        )
+        self.accessors.append(
+            {
+                "bufferView": len(self.views) - 1,
+                "componentType": 5122,
+                "count": len(quantized),
+                "type": "VEC3",
+                "min": [min(q[k] for q in quantized) for k in range(3)],
+                "max": [max(q[k] for q in quantized) for k in range(3)],
+            }
+        )
+        return len(self.accessors) - 1
+
+    def add_normals(self, normals: list[tuple[int, int, int]]) -> int:
+        start = len(self.buffer)
+        for n in normals:
+            self.buffer += struct.pack("<bbbb", n[0], n[1], n[2], 0)
+        self.views.append(
+            {
+                "buffer": 0,
+                "byteOffset": start,
+                "byteLength": len(self.buffer) - start,
+                "byteStride": 4,
+                "target": 34962,
+            }
+        )
+        self.accessors.append(
+            {
+                "bufferView": len(self.views) - 1,
+                "componentType": 5120,
+                "normalized": True,
+                "count": len(normals),
+                "type": "VEC3",
+            }
+        )
+        return len(self.accessors) - 1
+
+    def add_indices(self, values: Sequence[int], *, wide: bool) -> int:
+        _pad4(self.buffer)
+        begin = len(self.buffer)
+        self.buffer.extend(
+            struct.pack(f"<{len(values)}{'I' if wide else 'H'}", *values)
+        )
+        self.views.append(
+            {
+                "buffer": 0,
+                "byteOffset": begin,
+                "byteLength": len(self.buffer) - begin,
+                "target": 34963,
+            }
+        )
+        self.accessors.append(
+            {
+                "bufferView": len(self.views) - 1,
+                "componentType": 5125 if wide else 5123,
+                "count": len(values),
+                "type": "SCALAR",
+            }
+        )
+        return len(self.accessors) - 1
+
+
 def write_kit(build: KitBuild, target: Path, max_bytes: int = MAX_BYTES) -> dict:
     """Quantize the parts into ``target`` with ``build.kit`` as the metadata."""
     parts = build.parts
@@ -1111,9 +1194,7 @@ def write_kit(build: KitBuild, target: Path, max_bytes: int = MAX_BYTES) -> dict
         )
         / 32767.0
     )
-    buffer = bytearray()
-    views: list[dict] = []
-    accessors: list[dict] = []
+    buffers = _GltfBuffers()
     meshes: list[dict] = []
     gltf_nodes: list[dict] = []
     used_materials = sorted({t[3] for part in parts.values() for t in part.triangles})
@@ -1128,127 +1209,10 @@ def write_kit(build: KitBuild, target: Path, max_bytes: int = MAX_BYTES) -> dict
             "max": [round(c, 4) for c in high],
         }
         if not part.edges:
-            # Both viewers draw no edge lines for this part (the rope).
             kit["parts"][name]["edges"] = False
-        primitives = []
-        triangle_count = line_count = vertex_count = 0
-        for material in used_materials:
-            lookup: dict[tuple[int, ...], int] = {}
-            positions: list[Vec3] = []
-            normals: list[tuple[int, int, int]] = []
-            indices: list[int] = []
-            for triangle in part.triangles:
-                if triangle[3] != material:
-                    continue
-                for position, normal in triangle[:3]:
-                    n = tuple(max(-127, min(127, round(c * 127.0))) for c in normal)
-                    q = tuple(round(c / scale) for c in position)
-                    index = lookup.setdefault(q + n, len(positions))
-                    if index == len(positions):
-                        positions.append(tuple(c * scale for c in q))
-                        normals.append(n)
-                    indices.append(index)
-            if not indices:
-                continue
-            quantized = [tuple(round(c / scale) for c in p) for p in positions]
-            _pad4(buffer)
-            start = len(buffer)
-            for q in quantized:
-                buffer += struct.pack("<hhhh", q[0], q[1], q[2], 0)
-            views.append(
-                {
-                    "buffer": 0,
-                    "byteOffset": start,
-                    "byteLength": len(buffer) - start,
-                    "byteStride": 8,
-                    "target": 34962,
-                }
-            )
-            position_accessor = len(accessors)
-            accessors.append(
-                {
-                    "bufferView": len(views) - 1,
-                    "componentType": 5122,
-                    "count": len(quantized),
-                    "type": "VEC3",
-                    "min": [min(q[k] for q in quantized) for k in range(3)],
-                    "max": [max(q[k] for q in quantized) for k in range(3)],
-                }
-            )
-            start = len(buffer)
-            for n in normals:
-                buffer += struct.pack("<bbbb", n[0], n[1], n[2], 0)
-            views.append(
-                {
-                    "buffer": 0,
-                    "byteOffset": start,
-                    "byteLength": len(buffer) - start,
-                    "byteStride": 4,
-                    "target": 34962,
-                }
-            )
-            normal_accessor = len(accessors)
-            accessors.append(
-                {
-                    "bufferView": len(views) - 1,
-                    "componentType": 5120,
-                    "normalized": True,
-                    "count": len(normals),
-                    "type": "VEC3",
-                }
-            )
-
-            def index_accessor(
-                values: Sequence[int], *, buffer=buffer, positions=positions
-            ) -> int:
-                wide = len(positions) > _MAX_UINT16_INDEX
-                _pad4(buffer)
-                begin = len(buffer)
-                buffer.extend(
-                    struct.pack(f"<{len(values)}{'I' if wide else 'H'}", *values)
-                )
-                views.append(
-                    {
-                        "buffer": 0,
-                        "byteOffset": begin,
-                        "byteLength": len(buffer) - begin,
-                        "target": 34963,
-                    }
-                )
-                accessors.append(
-                    {
-                        "bufferView": len(views) - 1,
-                        "componentType": 5125 if wide else 5123,
-                        "count": len(values),
-                        "type": "SCALAR",
-                    }
-                )
-                return len(accessors) - 1
-
-            primitives.append(
-                {
-                    "attributes": {
-                        "POSITION": position_accessor,
-                        "NORMAL": normal_accessor,
-                    },
-                    "indices": index_accessor(indices),
-                    "material": material_slot[material],
-                    "mode": 4,
-                }
-            )
-            lines = feature_edges(positions, indices, part.cuts) if part.edges else []
-            if lines:
-                primitives.append(
-                    {
-                        "attributes": {"POSITION": position_accessor},
-                        "indices": index_accessor(lines),
-                        "material": material_slot[material],
-                        "mode": 1,
-                    }
-                )
-            triangle_count += len(indices) // 3
-            line_count += len(lines) // 2
-            vertex_count += len(positions)
+        primitives, counts = _part_primitives(
+            buffers, part, used_materials, material_slot, scale
+        )
         gltf_nodes.append(
             {
                 "name": name,
@@ -1257,15 +1221,112 @@ def write_kit(build: KitBuild, target: Path, max_bytes: int = MAX_BYTES) -> dict
             }
         )
         meshes.append({"name": f"{name}_mesh", "primitives": primitives})
-        report_parts.append(
+        report_parts.append({"name": name, **counts})
+    _pad4(buffers.buffer)
+    extras = dict(build.source_extras)
+    extras["modified"] = build.modified
+    extras["kit"] = kit
+    out = {
+        "asset": {
+            "version": "2.0",
+            "generator": "OST Visualizer prepare_tower_crane_asset.py",
+            "extras": extras,
+        },
+        "extensionsUsed": ["KHR_mesh_quantization"],
+        "extensionsRequired": ["KHR_mesh_quantization"],
+        "scene": 0,
+        "scenes": [{"name": "TowerCraneKit", "nodes": list(range(len(gltf_nodes)))}],
+        "nodes": gltf_nodes,
+        "meshes": meshes,
+        "materials": _kit_materials(build, used_materials),
+        "accessors": buffers.accessors,
+        "bufferViews": buffers.views,
+        "buffers": [{"byteLength": len(buffers.buffer)}],
+    }
+    glb = _glb_bytes(out, buffers.buffer)
+    if len(glb) > max_bytes:
+        raise kit_is_bytes_over_the_byte(len(glb), max_bytes)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(bytes(glb))
+    return {
+        "bytes": len(glb),
+        "scale_mm": round(scale * 1000.0, 4),
+        "measured": {k: round(v, 4) for k, v in build.measured.items()},
+        "kit": kit,
+        "parts": report_parts,
+    }
+
+
+def _material_vertices(
+    part: KitPart, material: int, scale: float
+) -> tuple[list[Vec3], list[tuple[int, int, int]], list[int]]:
+    lookup: dict[tuple[int, ...], int] = {}
+    positions: list[Vec3] = []
+    normals: list[tuple[int, int, int]] = []
+    indices: list[int] = []
+    for triangle in part.triangles:
+        if triangle[3] != material:
+            continue
+        for position, normal in triangle[:3]:
+            n = tuple(max(-127, min(127, round(c * 127.0))) for c in normal)
+            q = tuple(round(c / scale) for c in position)
+            index = lookup.setdefault(q + n, len(positions))
+            if index == len(positions):
+                positions.append(tuple(c * scale for c in q))
+                normals.append(n)
+            indices.append(index)
+    return positions, normals, indices
+
+
+def _part_primitives(
+    buffers: _GltfBuffers,
+    part: KitPart,
+    used_materials: list[int],
+    material_slot: dict[int, int],
+    scale: float,
+) -> tuple[list[dict], dict[str, int]]:
+    primitives = []
+    triangle_count = line_count = vertex_count = 0
+    for material in used_materials:
+        positions, normals, indices = _material_vertices(part, material, scale)
+        if not indices:
+            continue
+        quantized = [tuple(round(c / scale) for c in p) for p in positions]
+        position_accessor = buffers.add_positions(quantized)
+        normal_accessor = buffers.add_normals(normals)
+        wide = len(positions) > _MAX_UINT16_INDEX
+        primitives.append(
             {
-                "name": name,
-                "vertices": vertex_count,
-                "triangles": triangle_count,
-                "lines": line_count,
+                "attributes": {
+                    "POSITION": position_accessor,
+                    "NORMAL": normal_accessor,
+                },
+                "indices": buffers.add_indices(indices, wide=wide),
+                "material": material_slot[material],
+                "mode": 4,
             }
         )
-    _pad4(buffer)
+        lines = feature_edges(positions, indices, part.cuts) if part.edges else []
+        if lines:
+            primitives.append(
+                {
+                    "attributes": {"POSITION": position_accessor},
+                    "indices": buffers.add_indices(lines, wide=wide),
+                    "material": material_slot[material],
+                    "mode": 1,
+                }
+            )
+        triangle_count += len(indices) // 3
+        line_count += len(lines) // 2
+        vertex_count += len(positions)
+    return primitives, {
+        "vertices": vertex_count,
+        "triangles": triangle_count,
+        "lines": line_count,
+    }
+
+
+def _kit_materials(build: KitBuild, used_materials: list[int]) -> list[dict]:
     materials = []
     for material in used_materials:
         r, g, b = build.colours[material]
@@ -1285,26 +1346,10 @@ def write_kit(build: KitBuild, target: Path, max_bytes: int = MAX_BYTES) -> dict
             entry["pbrMetallicRoughness"]["baseColorFactor"][3] = GLASS_ALPHA
             entry["alphaMode"] = "BLEND"
         materials.append(entry)
-    extras = dict(build.source_extras)
-    extras["modified"] = build.modified
-    extras["kit"] = kit
-    out = {
-        "asset": {
-            "version": "2.0",
-            "generator": "OST Visualizer prepare_tower_crane_asset.py",
-            "extras": extras,
-        },
-        "extensionsUsed": ["KHR_mesh_quantization"],
-        "extensionsRequired": ["KHR_mesh_quantization"],
-        "scene": 0,
-        "scenes": [{"name": "TowerCraneKit", "nodes": list(range(len(gltf_nodes)))}],
-        "nodes": gltf_nodes,
-        "meshes": meshes,
-        "materials": materials,
-        "accessors": accessors,
-        "bufferViews": views,
-        "buffers": [{"byteLength": len(buffer)}],
-    }
+    return materials
+
+
+def _glb_bytes(out: dict, buffer: bytearray) -> bytearray:
     json_bytes = bytearray(json.dumps(out, separators=(",", ":")).encode("utf-8"))
     while len(json_bytes) % 4:
         json_bytes += b" "
@@ -1312,14 +1357,4 @@ def write_kit(build: KitBuild, target: Path, max_bytes: int = MAX_BYTES) -> dict
     glb = bytearray(struct.pack("<4sII", b"glTF", 2, total))
     glb += struct.pack("<I4s", len(json_bytes), b"JSON") + json_bytes
     glb += struct.pack("<I4s", len(buffer), b"BIN\x00") + buffer
-    if len(glb) > max_bytes:
-        raise SystemExit(f"kit is {len(glb)} bytes, over the {max_bytes} byte limit")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(bytes(glb))
-    return {
-        "bytes": len(glb),
-        "scale_mm": round(scale * 1000.0, 4),
-        "measured": {k: round(v, 4) for k, v in build.measured.items()},
-        "kit": kit,
-        "parts": report_parts,
-    }
+    return glb

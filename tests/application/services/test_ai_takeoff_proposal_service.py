@@ -1,7 +1,6 @@
 import dataclasses
 import itertools
 import math
-import random
 import re
 import time
 import types
@@ -14,7 +13,9 @@ from unittest import mock
 from ost_visualizer.application.dtos.ai_changeset_write_dtos import AppliedChangeset
 from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     AiTakeoffRequestError,
+    ElementOptions,
     PageSnapshot,
+    RegionSearchOptions,
 )
 from ost_visualizer.application.dtos.pdf_metadata_dtos import (
     PdfPageInfoDto,
@@ -37,6 +38,9 @@ from ost_visualizer.application.services.ai_takeoff_proposal_service import (
     RasterResult,
     _RegionRecord,
     _sealed_openings,
+)
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
 )
 from ost_visualizer.domain.entities.ai_changeset import (
     ASSUMPTION_ACCEPTED,
@@ -117,6 +121,14 @@ PRESETS = [
 ]
 PAGE_HEIGHT = 792.0
 K = 12.0 / 18.0
+
+
+def _registry_unavailable() -> LookupError:
+    return LookupError("registry unavailable")
+
+
+def _too_many() -> RegionTooComplex:
+    return RegionTooComplex("too many")
 
 
 def _raw(x1, y1, x2, y2):
@@ -809,7 +821,9 @@ class FindRegionTests(ProposalTestCase):
             _raw(100, 370, 100, 104.5),
         ]
         result = self.service_m1b.find_regions(
-            self.snapshot(), [50, 50, 500, 400], gap_close_in=6.0
+            self.snapshot(),
+            [50, 50, 500, 400],
+            options=RegionSearchOptions(gap_close_in=6.0),
         )
         (region,) = result["data"]["regions"]
         self.assertTrue(region["id"].startswith("r"))
@@ -836,7 +850,9 @@ class FindRegionTests(ProposalTestCase):
     ):
         self.pdf.segments = [*_rect(100, 100, 460, 370), _raw(280, 100, 280, 370)]
         result = self.service_m1b.find_regions(
-            self.snapshot(), [50, 50, 500, 400], seed_pts=[150, 200]
+            self.snapshot(),
+            [50, 50, 500, 400],
+            options=RegionSearchOptions(seed_pts=[150, 200]),
         )
         (region,) = result["data"]["regions"]
         self.assertAlmostEqual(region["area_sf"], 180 * 270 * K * K / 144.0, places=2)
@@ -845,7 +861,9 @@ class FindRegionTests(ProposalTestCase):
             ((10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)), False
         )
         fallback = self.service_m1b.find_regions(
-            self.snapshot(), [0, 0, 600, 700], seed_pts=[30, 600]
+            self.snapshot(),
+            [0, 0, 600, 700],
+            options=RegionSearchOptions(seed_pts=[30, 600]),
         )
         (region,) = fallback["data"]["regions"]
         self.assertEqual(region["method"], "raster")
@@ -866,10 +884,12 @@ class ElementProposalTests(ProposalTestCase):
         data = self.service_m1b.propose_element(
             "slab",
             "p1",
-            polygon_ost=self.SQUARE,
-            thickness_in=8.0,
-            top_elev_in=1200.0,
-            summary="F1 slab",
+            options=ElementOptions(
+                polygon_ost=self.SQUARE,
+                thickness_in=8.0,
+                top_elev_in=1200.0,
+                summary="F1 slab",
+            ),
         )["data"]
         self.assertEqual(data["status"], "proposed")
         self.assertEqual(data["assumptions"], [])
@@ -886,9 +906,9 @@ class ElementProposalTests(ProposalTestCase):
         self.assertEqual(data["summary"]["value"], "F1 slab")
 
     def test_missing_thickness_and_elevation_become_high_impact_assumptions(self):
-        data = self.service_m1b.propose_element("slab", "p1", polygon_ost=self.SQUARE)[
-            "data"
-        ]
+        data = self.service_m1b.propose_element(
+            "slab", "p1", options=ElementOptions(polygon_ost=self.SQUARE)
+        )["data"]
         subjects = {
             (a["subject"], a["impact"], a["status"]) for a in data["assumptions"]
         }
@@ -910,10 +930,16 @@ class ElementProposalTests(ProposalTestCase):
             _raw(100, 370, 100, 120),
         ]
         region = self.service_m1b.find_regions(
-            self.snapshot(), [50, 50, 500, 400], gap_close_in=20.0
+            self.snapshot(),
+            [50, 50, 500, 400],
+            options=RegionSearchOptions(gap_close_in=20.0),
         )["data"]["regions"][0]
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]
         (closing,) = data["assumptions"]
         self.assertEqual(closing["subject"], "closing_segment")
@@ -924,30 +950,54 @@ class ElementProposalTests(ProposalTestCase):
         call = self.service_m1b.propose_element
         self.assert_error(
             "invalid_argument",
-            lambda: call("wall", "p1", polygon_ost=self.SQUARE, thickness_in=8),
-        )
-        self.assert_error(
-            "invalid_argument", lambda: call("slab", "p1", thickness_in=8)
-        )
-        self.assert_error(
-            "invalid_argument",
-            lambda: call("slab", "p1", polygon_ost=self.SQUARE, region_id="r1"),
-        )
-        self.assert_error(
-            "not_found", lambda: call("slab", "p1", region_id="r404", thickness_in=8)
-        )
-        self.assert_error(
-            "invalid_geometry",
-            lambda: call("slab", "p1", polygon_ost=[0, 0, 1, 1, 2, 2], thickness_in=8),
+            lambda: call(
+                "wall",
+                "p1",
+                options=ElementOptions(polygon_ost=self.SQUARE, thickness_in=8),
+            ),
         )
         self.assert_error(
             "invalid_argument",
-            lambda: call("slab", "p1", polygon_ost=self.SQUARE, thickness_in=-1),
+            lambda: call("slab", "p1", options=ElementOptions(thickness_in=8)),
         )
         self.assert_error(
             "invalid_argument",
             lambda: call(
-                "slab", "p1", polygon_ost=self.SQUARE, thickness_in=8, level_id="L9"
+                "slab",
+                "p1",
+                options=ElementOptions(polygon_ost=self.SQUARE, region_id="r1"),
+            ),
+        )
+        self.assert_error(
+            "not_found",
+            lambda: call(
+                "slab", "p1", options=ElementOptions(region_id="r404", thickness_in=8)
+            ),
+        )
+        self.assert_error(
+            "invalid_geometry",
+            lambda: call(
+                "slab",
+                "p1",
+                options=ElementOptions(polygon_ost=[0, 0, 1, 1, 2, 2], thickness_in=8),
+            ),
+        )
+        self.assert_error(
+            "invalid_argument",
+            lambda: call(
+                "slab",
+                "p1",
+                options=ElementOptions(polygon_ost=self.SQUARE, thickness_in=-1),
+            ),
+        )
+        self.assert_error(
+            "invalid_argument",
+            lambda: call(
+                "slab",
+                "p1",
+                options=ElementOptions(
+                    polygon_ost=self.SQUARE, thickness_in=8, level_id="L9"
+                ),
             ),
         )
         self.assert_error(
@@ -955,11 +1005,19 @@ class ElementProposalTests(ProposalTestCase):
             lambda: call(
                 "slab",
                 "p1",
-                polygon_ost=[float(v) for v in range(4002)] + [0.0, 0.0],
-                thickness_in=8,
+                options=ElementOptions(
+                    polygon_ost=[float(v) for v in range(4002)] + [0.0, 0.0],
+                    thickness_in=8,
+                ),
             ),
         )
-        call("slab", "p1", polygon_ost=self.SQUARE, thickness_in=8, level_id="L1")
+        call(
+            "slab",
+            "p1",
+            options=ElementOptions(
+                polygon_ost=self.SQUARE, thickness_in=8, level_id="L1"
+            ),
+        )
 
     def test_malformed_argument_types_are_invalid_arguments(self):
         call = self.service_m1b.propose_element
@@ -974,8 +1032,9 @@ class ElementProposalTests(ProposalTestCase):
                     lambda *, arguments=arguments: call(
                         "slab",
                         "p1",
-                        polygon_ost=self.SQUARE,
-                        **{"thickness_in": 8, **arguments},
+                        options=ElementOptions(
+                            polygon_ost=self.SQUARE, **{"thickness_in": 8, **arguments}
+                        ),
                     ),
                 )
 
@@ -985,8 +1044,9 @@ class ElementProposalTests(ProposalTestCase):
             lambda: self.service_m1b.propose_element(
                 "slab",
                 "p1",
-                polygon_ost=[0, 0, 1e200, 0, 1e200, 1e200, 0, 1e200],
-                thickness_in=8,
+                options=ElementOptions(
+                    polygon_ost=[0, 0, 1e200, 0, 1e200, 1e200, 0, 1e200], thickness_in=8
+                ),
             ),
         )
 
@@ -994,10 +1054,12 @@ class ElementProposalTests(ProposalTestCase):
         data = self.service_m1b.propose_element(
             "slab",
             "p1",
-            polygon_ost=self.SQUARE,
-            thickness_in=8,
-            top_elev_in=0,
-            name="Slab\n\u202e<b>x</b> @T 1'" + "y" * 300,
+            options=ElementOptions(
+                polygon_ost=self.SQUARE,
+                thickness_in=8,
+                top_elev_in=0,
+                name="Slab\n\u202e<b>x</b> @T 1'" + "y" * 300,
+            ),
         )["data"]
         name = data["conditions"][0]["name"]["value"]
         self.assertNotIn("\n", name)
@@ -1008,9 +1070,9 @@ class ChangesetLifecycleTests(ProposalTestCase):
     SQUARE: ClassVar[list] = [0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
 
     def test_update_assumption_adds_and_revises_but_never_accepts(self):
-        uid = self.service_m1b.propose_element("slab", "p1", polygon_ost=self.SQUARE)[
-            "data"
-        ]["changeset_id"]
+        uid = self.service_m1b.propose_element(
+            "slab", "p1", options=ElementOptions(polygon_ost=self.SQUARE)
+        )["data"]["changeset_id"]
         added = self.service_m1b.update_assumption(
             uid,
             "add",
@@ -1074,7 +1136,11 @@ class ChangesetLifecycleTests(ProposalTestCase):
 
     def test_apply_only_asks_for_approval_and_discard_closes(self):
         uid = self.service_m1b.propose_element(
-            "slab", "p1", polygon_ost=self.SQUARE, thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                polygon_ost=self.SQUARE, thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]["changeset_id"]
         applied = self.service_m1b.apply_changeset(uid)
         self.assertEqual(applied["status"], STATUS_PENDING_APPROVAL)
@@ -1089,7 +1155,11 @@ class ChangesetLifecycleTests(ProposalTestCase):
 
     def test_impacts_reported_for_normal_assumptions(self):
         uid = self.service_m1b.propose_element(
-            "slab", "p1", polygon_ost=self.SQUARE, thickness_in=8, top_elev_in=0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                polygon_ost=self.SQUARE, thickness_in=8, top_elev_in=0
+            ),
         )["data"]["changeset_id"]
         data = self.service_m1b.update_assumption(
             uid, "add", subject="other", target_key="c1", value="x", reason="y"
@@ -1102,7 +1172,9 @@ class RegionScaleTests(ProposalTestCase):
     def test_a_region_found_at_another_scale_is_refused(self):
         self.pdf.segments = _rect(100, 100, 460, 370)
         result = self.service_m1b.find_regions(
-            self.snapshot(), [50, 50, 500, 400], seed_pts=[150, 200]
+            self.snapshot(),
+            [50, 50, 500, 400],
+            options=RegionSearchOptions(seed_pts=[150, 200]),
         )
         (region,) = result["data"]["regions"]
         page = self.project.pages[1]
@@ -1110,12 +1182,20 @@ class RegionScaleTests(ProposalTestCase):
         self.assert_error(
             "not_found",
             lambda: self.service_m1b.propose_element(
-                "slab", "p1", region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+                "slab",
+                "p1",
+                options=ElementOptions(
+                    region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+                ),
             ),
         )
         self.project.pages[1] = page
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]
         self.assertAlmostEqual(
             data["quantity_delta"][0]["area_sf"], region["area_sf"], places=3
@@ -1143,9 +1223,11 @@ class SqlApplyTests(ProposalTestCase):
         proposed = service.propose_element(
             "slab",
             "p1",
-            polygon_ost=ElementProposalTests.SQUARE,
-            thickness_in=8.0,
-            top_elev_in=0.0,
+            options=ElementOptions(
+                polygon_ost=ElementProposalTests.SQUARE,
+                thickness_in=8.0,
+                top_elev_in=0.0,
+            ),
         )["data"]
         error = self.assert_error(
             "sql_apply_unavailable",
@@ -1162,9 +1244,11 @@ class SqlApplyTests(ProposalTestCase):
         access = service.propose_element(
             "slab",
             "p1",
-            polygon_ost=ElementProposalTests.SQUARE,
-            thickness_in=8.0,
-            top_elev_in=0.0,
+            options=ElementOptions(
+                polygon_ost=ElementProposalTests.SQUARE,
+                thickness_in=8.0,
+                top_elev_in=0.0,
+            ),
         )["data"]
         self.assertEqual(
             service.apply_changeset(access["changeset_id"])["status"],
@@ -1173,7 +1257,7 @@ class SqlApplyTests(ProposalTestCase):
 
     def test_a_database_that_cannot_be_resolved_is_never_applied(self):
         def failing_lookup(_database_id):
-            raise LookupError("registry unavailable")
+            raise _registry_unavailable()
 
         for label, resolve in (
             ("unregistered", {}.get),
@@ -1195,9 +1279,11 @@ class SqlApplyTests(ProposalTestCase):
                 element = service.propose_element(
                     "slab",
                     "p1",
-                    polygon_ost=ElementProposalTests.SQUARE,
-                    thickness_in=8.0,
-                    top_elev_in=0.0,
+                    options=ElementOptions(
+                        polygon_ost=ElementProposalTests.SQUARE,
+                        thickness_in=8.0,
+                        top_elev_in=0.0,
+                    ),
                 )
                 for proposed in (scale["data"], element["data"]):
                     error = self.assert_error(
@@ -1416,7 +1502,9 @@ class ScaleArgumentTests(ProposalTestCase):
 class RegionLimitTests(ProposalTestCase):
     def find(self, **kwargs):
         return self.service_m1b.find_regions(
-            self.snapshot(), kwargs.pop("bbox", [0, 0, 600, 700]), **kwargs
+            self.snapshot(),
+            kwargs.pop("bbox", [0, 0, 600, 700]),
+            options=RegionSearchOptions(**kwargs),
         )
 
     def test_limits_match_the_plan(self):
@@ -1457,7 +1545,11 @@ class RegionLimitTests(ProposalTestCase):
 
         def propose(region_id):
             return self.service_m1b.propose_element(
-                "slab", "p1", region_id=region_id, thickness_in=8.0, top_elev_in=0.0
+                "slab",
+                "p1",
+                options=ElementOptions(
+                    region_id=region_id, thickness_in=8.0, top_elev_in=0.0
+                ),
             )
 
         self.assertTrue(propose("r1")["success"])
@@ -1620,7 +1712,9 @@ def _door_room(door_left=200.0, door_right=254.0):
 class FindRegionFilterTests(ProposalTestCase):
     def find(self, **kwargs):
         return self.service_m1b.find_regions(
-            self.snapshot(), kwargs.pop("bbox", [0, 0, 600, 700]), **kwargs
+            self.snapshot(),
+            kwargs.pop("bbox", [0, 0, 600, 700]),
+            options=RegionSearchOptions(**kwargs),
         )
 
     def three_rooms(self):
@@ -1841,7 +1935,11 @@ class FindRegionFilterTests(ProposalTestCase):
         self.assertTrue(region["leak_risk"])
         self.assertEqual(self.raster_calls[0][2], 40.0 / K)
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]
         (closing,) = data["assumptions"]
         self.assertEqual(
@@ -2056,7 +2154,11 @@ class FindRegionFilterTests(ProposalTestCase):
         (gap,) = region["gaps"]
         self.assertAlmostEqual(gap["length_in"], 10.0)
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]
         (closing,) = data["assumptions"]
         self.assertEqual(closing["impact"], IMPACT_NORMAL)
@@ -2080,7 +2182,11 @@ class FindRegionFilterTests(ProposalTestCase):
             sorted([gap["p1_pts"], gap["p2_pts"]]), [[200.0, 300.0], [254.0, 300.0]]
         )
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]
         self.assertEqual(
             [a["subject"] for a in data["assumptions"]], ["closing_segment"]
@@ -2189,7 +2295,11 @@ class FindRegionFilterTests(ProposalTestCase):
         )
         self.assertTrue(region["leak_risk"])
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]
         (closing,) = data["assumptions"]
         self.assertEqual(closing["value"]["value"], "up to 18.00 in")
@@ -2293,7 +2403,7 @@ class FindRegionFilterTests(ProposalTestCase):
 
     def stipple_page(self, clusters, per_cluster):
 
-        rng = random.Random(7)
+        rng = NonCryptographicRandom(7)
         page = _styled_rect(100, 100, 500, 500)
         page.append(_styled(120, 520, 480, 520, style=DASH_STYLE))
         for _ in range(clusters):
@@ -2356,7 +2466,11 @@ class FindRegionFilterTests(ProposalTestCase):
 class RegionSimplificationTests(ProposalTestCase):
     def propose(self, region_id):
         return self.service_m1b.propose_element(
-            "slab", "p1", region_id=region_id, thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region_id, thickness_in=8.0, top_elev_in=0.0
+            ),
         )
 
     def test_a_dense_traced_outline_is_simplified_before_the_proposal(self):
@@ -2372,7 +2486,9 @@ class RegionSimplificationTests(ProposalTestCase):
             _raw(*a, *b) for a, b in zip(points, points[1:] + points[:1], strict=False)
         ]
         (region,) = self.service_m1b.find_regions(
-            self.snapshot(), [50, 50, 600, 700], seed_pts=[320, 370], min_width=0
+            self.snapshot(),
+            [50, 50, 600, 700],
+            options=RegionSearchOptions(seed_pts=[320, 370], min_width=0),
         )["data"]["regions"]
         self.assertEqual(len(region["polygon_ost"]) // 2, count)
         data = self.propose(region["id"])["data"]
@@ -2395,7 +2511,9 @@ class RegionSimplificationTests(ProposalTestCase):
     def test_the_element_proposal_can_be_split_for_a_worker(self):
         self.pdf.segments = _rect(100, 100, 300, 300)
         (region,) = self.service_m1b.find_regions(
-            self.snapshot(), [50, 50, 600, 700], seed_pts=[200, 200], min_width=0
+            self.snapshot(),
+            [50, 50, 600, 700],
+            options=RegionSearchOptions(seed_pts=[200, 200], min_width=0),
         )["data"]["regions"]
         before = len(
             self.store.open_for_bid(
@@ -2403,7 +2521,11 @@ class RegionSimplificationTests(ProposalTestCase):
             )
         )
         finish = self.service_m1b.plan_element(
-            "slab", "p1", region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            ),
         )
         self.assertEqual(
             len(
@@ -2425,7 +2547,9 @@ class RegionSimplificationTests(ProposalTestCase):
         )
         self.assert_error(
             "not_found",
-            lambda: self.service_m1b.plan_element("slab", "p1", region_id="r-missing"),
+            lambda: self.service_m1b.plan_element(
+                "slab", "p1", options=ElementOptions(region_id="r-missing")
+            ),
         )
 
     def test_a_traced_hole_that_crosses_its_outline_is_left_out_and_recorded(self):
@@ -2452,7 +2576,11 @@ class RegionSimplificationTests(ProposalTestCase):
     def test_given_polygons_are_not_simplified(self):
         noisy = [0.0, 0.0, 240.0, 0.1, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
         data = self.service_m1b.propose_element(
-            "slab", "p1", polygon_ost=noisy, thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                polygon_ost=noisy, thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]
         self.assertEqual(data["takeoffs"][0]["vertex_count"], 5)
         self.assertNotIn("geometry", data)
@@ -2465,8 +2593,7 @@ class RasterRegionTests(ProposalTestCase):
         return self.service_m1b.find_regions(
             self.snapshot(),
             [0, 0, 600, 700],
-            gap_close_in=gap_close_in,
-            seed_pts=[15, 15],
+            options=RegionSearchOptions(gap_close_in=gap_close_in, seed_pts=[15, 15]),
         )
 
     def test_raster_regions_scale_to_ost_inches(self):
@@ -2502,7 +2629,11 @@ class RasterRegionTests(ProposalTestCase):
         self.assert_error(
             "invalid_geometry",
             lambda: self.service_m1b.propose_element(
-                "slab", "p1", region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+                "slab",
+                "p1",
+                options=ElementOptions(
+                    region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+                ),
             ),
         )
 
@@ -2511,7 +2642,9 @@ class ElementArgumentTests(ProposalTestCase):
     def propose(self, **kwargs):
         arguments = {"polygon_ost": SQUARE, "thickness_in": 8.0, "top_elev_in": 0.0}
         arguments.update(kwargs)
-        return self.service_m1b.propose_element("slab", "p1", **arguments)
+        return self.service_m1b.propose_element(
+            "slab", "p1", options=ElementOptions(**arguments)
+        )
 
     def test_thickness_bounds(self):
         for thickness in (0.5, 120, 120.0):
@@ -2582,9 +2715,9 @@ class ElementArgumentTests(ProposalTestCase):
 
 class ChangesetToolArgumentTests(ProposalTestCase):
     def proposed(self):
-        return self.service_m1b.propose_element("slab", "p1", polygon_ost=SQUARE)[
-            "data"
-        ]["changeset_id"]
+        return self.service_m1b.propose_element(
+            "slab", "p1", options=ElementOptions(polygon_ost=SQUARE)
+        )["data"]["changeset_id"]
 
     def test_changeset_ids_are_required_text(self):
         service = self.service_m1b
@@ -2662,7 +2795,11 @@ class ChangesetToolArgumentTests(ProposalTestCase):
 
     def test_reported_statuses_are_returned_without_a_new_request(self):
         uid = self.service_m1b.propose_element(
-            "slab", "p1", polygon_ost=SQUARE, thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                polygon_ost=SQUARE, thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]["changeset_id"]
         self.service_m1b.apply_changeset(uid)
         self.store.approve(uid)
@@ -2686,7 +2823,11 @@ class ChangesetToolArgumentTests(ProposalTestCase):
             {"takeoff_uids": ["T1"], "condition_uids": ["C1"], "folder_uid": "F1"},
         )
         rejected = self.service_m1b.propose_element(
-            "slab", "p1", polygon_ost=SQUARE, thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                polygon_ost=SQUARE, thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]["changeset_id"]
         self.service_m1b.apply_changeset(rejected)
         self.store.reject(rejected)
@@ -2734,12 +2875,18 @@ def _diagonal_edges(polygon):
 class DashedBoundaryTests(ProposalTestCase):
     def find(self, bbox=MAT_BOX, seed=mat.SEED, **kwargs):
         return self.service_m1b.find_regions(
-            self.snapshot(), bbox, seed_pts=list(seed), **kwargs
+            self.snapshot(),
+            bbox,
+            options=RegionSearchOptions(seed_pts=list(seed), **kwargs),
         )
 
     def propose(self, region_id):
         return self.service_m1b.propose_element(
-            "slab", "p1", region_id=region_id, thickness_in=30.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region_id, thickness_in=30.0, top_elev_in=0.0
+            ),
         )["data"]
 
     def test_boundary_kinds_must_be_a_list_of_known_kinds(self):
@@ -2960,7 +3107,7 @@ class DashedBoundaryTests(ProposalTestCase):
 
         def traced(segments, *args, **kwargs):
             if "symbol_max" not in kwargs:
-                raise RegionTooComplex("too many")
+                raise _too_many()
             return real(segments, *args, **kwargs)
 
         with mock.patch.object(module, "find_planar_regions_report", traced):
@@ -2971,7 +3118,9 @@ class DashedBoundaryTests(ProposalTestCase):
 class LeakGuardTests(ProposalTestCase):
     def find(self, seed=(200, 200), **kwargs):
         return self.service_m1b.find_regions(
-            self.snapshot(), ROOM_BOX, seed_pts=list(seed), **kwargs
+            self.snapshot(),
+            ROOM_BOX,
+            options=RegionSearchOptions(seed_pts=list(seed), **kwargs),
         )
 
     def test_two_rooms_joined_by_a_39_in_gap_are_never_silently_merged(self):
@@ -2986,7 +3135,11 @@ class LeakGuardTests(ProposalTestCase):
             )
             self.assertAlmostEqual(opening["length_in"], 39.0, places=6)
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            ),
         )["data"]
         (open_gap,) = data["assumptions"]
         self.assertEqual(
@@ -3024,7 +3177,11 @@ class LeakGuardTests(ProposalTestCase):
         self.pdf.segments = _two_rooms()
         (region,) = self.find(max_gap_in=36.0)["data"]["regions"]
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            ),
         )["data"]
         changeset_id = data["changeset_id"]
         (open_gap,) = data["assumptions"]
@@ -3205,7 +3362,7 @@ class LeakGuardTests(ProposalTestCase):
 
         def traced(segments, *args, **kwargs):
             if kwargs.get("closures"):
-                raise RegionTooComplex("too many")
+                raise _too_many()
             return real(segments, *args, **kwargs)
 
         with mock.patch.object(module, "find_planar_regions_report", traced):
@@ -3228,7 +3385,11 @@ class LeakGuardTests(ProposalTestCase):
         self.assertAlmostEqual(opening["length_in"], 39.0, places=6)
         self.assertTrue(region["leak_risk"])
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            ),
         )["data"]
         self.assertEqual(
             [item["value"]["value"] for item in data["assumptions"]],
@@ -3380,9 +3541,9 @@ class WallWidthSuggestionTests(ProposalTestCase):
         proposal = self.service_m1b.propose_element(
             "slab",
             "p1",
-            region_id=data["regions"][0]["id"],
-            thickness_in=8.0,
-            top_elev_in=0.0,
+            options=ElementOptions(
+                region_id=data["regions"][0]["id"], thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]
         (note,) = proposal["assumptions"]
         self.assertEqual((note["subject"], note["impact"]), ("other", IMPACT_NORMAL))
@@ -3409,9 +3570,9 @@ class WallWidthSuggestionTests(ProposalTestCase):
         proposal = self.service_m1b.propose_element(
             "slab",
             "p1",
-            region_id=data["regions"][0]["id"],
-            thickness_in=8.0,
-            top_elev_in=0.0,
+            options=ElementOptions(
+                region_id=data["regions"][0]["id"], thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]
         self.assertEqual(proposal["assumptions"], [])
 
@@ -3433,9 +3594,11 @@ class WallWidthSuggestionTests(ProposalTestCase):
             proposal = self.service_m1b.propose_element(
                 "slab",
                 "p1",
-                region_id=data["regions"][0]["id"],
-                thickness_in=8.0,
-                top_elev_in=0.0,
+                options=ElementOptions(
+                    region_id=data["regions"][0]["id"],
+                    thickness_in=8.0,
+                    top_elev_in=0.0,
+                ),
             )["data"]
             self.assertEqual(proposal["assumptions"], [])
 
@@ -3735,7 +3898,7 @@ class SeededSegmentCapTests(ProposalTestCase):
         self.pdf.segments = _two_rooms()
         self.fill_to(self.CAP, width=2.0)
         result = self.service_m1b.find_regions(
-            self.snapshot(), self.BOX, seed_pts=[200, 200]
+            self.snapshot(), self.BOX, options=RegionSearchOptions(seed_pts=[200, 200])
         )
         data = result["data"]
         self.assertEqual(data["region_search"], "complete")
@@ -3743,7 +3906,11 @@ class SeededSegmentCapTests(ProposalTestCase):
         self.assertEqual(data["leak_guard"], "skipped_segment_cap")
         self.assertIsNone(region["leak_risk"])
         proposal = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            ),
         )["data"]
         (note,) = proposal["assumptions"]
         self.assertEqual(
@@ -3759,7 +3926,7 @@ class SeededSegmentCapTests(ProposalTestCase):
     def test_the_leak_check_reports_complete_or_not_run(self):
         self.pdf.segments = _two_rooms()
         seeded = self.service_m1b.find_regions(
-            self.snapshot(), ROOM_BOX, seed_pts=[200, 200]
+            self.snapshot(), ROOM_BOX, options=RegionSearchOptions(seed_pts=[200, 200])
         )["data"]
         self.assertEqual(seeded["leak_guard"], "complete")
         self.assertIs(seeded["regions"][0]["leak_risk"], True)
@@ -3767,7 +3934,7 @@ class SeededSegmentCapTests(ProposalTestCase):
         self.assertEqual(listed["leak_guard"], "not_run")
         self.pdf.segments = _rect(100, 100, 200, 200)
         closed = self.service_m1b.find_regions(
-            self.snapshot(), ROOM_BOX, seed_pts=[150, 150]
+            self.snapshot(), ROOM_BOX, options=RegionSearchOptions(seed_pts=[150, 150])
         )["data"]
         self.assertEqual(closed["leak_guard"], "complete")
         self.assertIs(closed["regions"][0]["leak_risk"], False)
@@ -3788,9 +3955,9 @@ class ArgumentNameInErrorTests(ProposalTestCase):
         return self.assert_error(code, call).message
 
     def changeset(self):
-        return self.service_m1b.propose_element("slab", "p1", polygon_ost=self.SQUARE)[
-            "data"
-        ]["changeset_id"]
+        return self.service_m1b.propose_element(
+            "slab", "p1", options=ElementOptions(polygon_ost=self.SQUARE)
+        )["data"]["changeset_id"]
 
     def test_scale_arguments_are_named(self):
         propose = self.service_m1b.propose_scale
@@ -3823,7 +3990,9 @@ class ArgumentNameInErrorTests(ProposalTestCase):
     def test_find_regions_arguments_are_named(self):
         def find(**kwargs):
             return lambda: self.service_m1b.find_regions(
-                self.snapshot(), kwargs.pop("bbox", [0, 0, 600, 700]), **kwargs
+                self.snapshot(),
+                kwargs.pop("bbox", [0, 0, 600, 700]),
+                options=RegionSearchOptions(**kwargs),
             )
 
         cases = {
@@ -3884,7 +4053,9 @@ class ArgumentNameInErrorTests(ProposalTestCase):
         for limit in (1, 50):
             with self.subTest(limit=limit):
                 data = self.service_m1b.find_regions(
-                    self.snapshot(), [0, 0, 600, 700], limit=limit
+                    self.snapshot(),
+                    [0, 0, 600, 700],
+                    options=RegionSearchOptions(limit=limit),
                 )["data"]
                 self.assertEqual(data["total_count"], 1)
 
@@ -3904,7 +4075,9 @@ class ArgumentNameInErrorTests(ProposalTestCase):
         square = self.SQUARE
         cases = {
             "kind": (
-                lambda: propose("wall", "p1", polygon_ost=square),
+                lambda: propose(
+                    "wall", "p1", options=ElementOptions(polygon_ost=square)
+                ),
                 "kind must be slab",
             ),
             "geometry source": (
@@ -3912,43 +4085,77 @@ class ArgumentNameInErrorTests(ProposalTestCase):
                 "Give exactly one of polygon_ost or region_id",
             ),
             "holes list": (
-                lambda: propose("slab", "p1", polygon_ost=square, holes_ost="x"),
+                lambda: propose(
+                    "slab",
+                    "p1",
+                    options=ElementOptions(polygon_ost=square, holes_ost="x"),
+                ),
                 "holes_ost must be a list",
             ),
             "hole numbers": (
-                lambda: propose("slab", "p1", polygon_ost=square, holes_ost=[["x"]]),
+                lambda: propose(
+                    "slab",
+                    "p1",
+                    options=ElementOptions(polygon_ost=square, holes_ost=[["x"]]),
+                ),
                 "holes_ost must be a number",
             ),
             "thickness": (
-                lambda: propose("slab", "p1", polygon_ost=square, thickness_in="x"),
+                lambda: propose(
+                    "slab",
+                    "p1",
+                    options=ElementOptions(polygon_ost=square, thickness_in="x"),
+                ),
                 "thickness_in must be a number",
             ),
             "elevation": (
-                lambda: propose("slab", "p1", polygon_ost=square, top_elev_in="x"),
+                lambda: propose(
+                    "slab",
+                    "p1",
+                    options=ElementOptions(polygon_ost=square, top_elev_in="x"),
+                ),
                 "top_elev_in must be a number",
             ),
             "elevation range": (
-                lambda: propose("slab", "p1", polygon_ost=square, top_elev_in=10**9),
+                lambda: propose(
+                    "slab",
+                    "p1",
+                    options=ElementOptions(polygon_ost=square, top_elev_in=10**9),
+                ),
                 "top_elev_in is out of range",
             ),
             "level": (
-                lambda: propose("slab", "p1", polygon_ost=square, level_id="L9"),
+                lambda: propose(
+                    "slab",
+                    "p1",
+                    options=ElementOptions(polygon_ost=square, level_id="L9"),
+                ),
                 "Unknown level_id",
             ),
             "level type": (
-                lambda: propose("slab", "p1", polygon_ost=square, level_id=5),
+                lambda: propose(
+                    "slab", "p1", options=ElementOptions(polygon_ost=square, level_id=5)
+                ),
                 "level_id must be text",
             ),
             "name": (
-                lambda: propose("slab", "p1", polygon_ost=square, name=5),
+                lambda: propose(
+                    "slab", "p1", options=ElementOptions(polygon_ost=square, name=5)
+                ),
                 "name must be text",
             ),
             "summary": (
-                lambda: propose("slab", "p1", polygon_ost=square, summary=5),
+                lambda: propose(
+                    "slab", "p1", options=ElementOptions(polygon_ost=square, summary=5)
+                ),
                 "summary must be text",
             ),
             "condition": (
-                lambda: propose("slab", "p1", polygon_ost=square, condition_uid=5),
+                lambda: propose(
+                    "slab",
+                    "p1",
+                    options=ElementOptions(polygon_ost=square, condition_uid=5),
+                ),
                 "condition_uid must be text",
             ),
         }
@@ -3959,7 +4166,9 @@ class ArgumentNameInErrorTests(ProposalTestCase):
     def test_an_unknown_region_is_refused_as_not_found(self):
         error = self.assert_error(
             "not_found",
-            lambda: self.service_m1b.propose_element("slab", "p1", region_id="r999"),
+            lambda: self.service_m1b.propose_element(
+                "slab", "p1", options=ElementOptions(region_id="r999")
+            ),
         )
         self.assertEqual(error.message, "Unknown region_id for this page")
 
@@ -3968,7 +4177,7 @@ class ArgumentNameInErrorTests(ProposalTestCase):
         self.assertEqual(
             self.message(
                 lambda: self.service_m1b.propose_element(
-                    "slab", "p1", polygon_ost=self.SQUARE
+                    "slab", "p1", options=ElementOptions(polygon_ost=self.SQUARE)
                 ),
                 "scale_unset",
             ),
@@ -4080,11 +4289,13 @@ class ProposalContractTests(ProposalTestCase):
         data = self.service_m1b.propose_element(
             "slab",
             "p1",
-            polygon_ost=self.SQUARE,
-            thickness_in=8.0,
-            top_elev_in=1.0,
-            name="N",
-            summary="S",
+            options=ElementOptions(
+                polygon_ost=self.SQUARE,
+                thickness_in=8.0,
+                top_elev_in=1.0,
+                name="N",
+                summary="S",
+            ),
         )["data"]
         data.pop("changeset_id")
 
@@ -4203,7 +4414,11 @@ class ProposalWordingTests(ProposalTestCase):
         self,
     ):
         data = self.service_m1b.propose_element(
-            "slab", "p1", polygon_ost=[0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
+            "slab",
+            "p1",
+            options=ElementOptions(
+                polygon_ost=[0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
+            ),
         )["data"]
         rows = [
             (
@@ -4244,7 +4459,7 @@ class ProposalWordingTests(ProposalTestCase):
         error = self.assert_error(
             "not_found",
             lambda: self.service_m1b.propose_element(
-                "slab", "p1", region_id=region["id"]
+                "slab", "p1", options=ElementOptions(region_id=region["id"])
             ),
         )
         self.assertEqual(
@@ -4271,13 +4486,17 @@ class RegionRefusalReasonTests(ProposalTestCase):
     def test_unknown_stale_and_leaking_regions_are_each_refused_with_their_reason(self):
         propose = self.service_m1b.propose_element
         unknown = self.assert_error(
-            "not_found", lambda: propose("slab", "p1", region_id="r999")
+            "not_found",
+            lambda: propose("slab", "p1", options=ElementOptions(region_id="r999")),
         )
         self.assertEqual(unknown.message, "Unknown region_id for this page")
         region = self.found_region()
         self.with_scale_error(1.5e-9)
         stale = self.assert_error(
-            "not_found", lambda: propose("slab", "p1", region_id=region["id"])
+            "not_found",
+            lambda: propose(
+                "slab", "p1", options=ElementOptions(region_id=region["id"])
+            ),
         )
         self.assertEqual(
             stale.message,
@@ -4289,12 +4508,16 @@ class RegionRefusalReasonTests(ProposalTestCase):
             ((10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)), True
         )
         leaking = self.service_m1b.find_regions(
-            self.snapshot(), [0, 0, 600, 700], seed_pts=[30, 600]
+            self.snapshot(),
+            [0, 0, 600, 700],
+            options=RegionSearchOptions(seed_pts=[30, 600]),
         )["data"]["regions"][0]
         self.assertEqual(leaking["method"], "raster")
         refused = self.assert_error(
             "invalid_geometry",
-            lambda: propose("slab", "p1", region_id=leaking["id"]),
+            lambda: propose(
+                "slab", "p1", options=ElementOptions(region_id=leaking["id"])
+            ),
         )
         self.assertEqual(refused.message, "That region leaks outside its outline")
 
@@ -4303,9 +4526,9 @@ class RegionRefusalReasonTests(ProposalTestCase):
     ):
         region = self.found_region()
         self.with_scale_error(7e-10)
-        data = self.service_m1b.propose_element("slab", "p1", region_id=region["id"])[
-            "data"
-        ]
+        data = self.service_m1b.propose_element(
+            "slab", "p1", options=ElementOptions(region_id=region["id"])
+        )["data"]
         self.assertEqual(data["status"], "proposed")
         self.with_scale_error(0.0)
         self.setUp()
@@ -4314,7 +4537,7 @@ class RegionRefusalReasonTests(ProposalTestCase):
         self.assert_error(
             "not_found",
             lambda: self.service_m1b.propose_element(
-                "slab", "p1", region_id=region["id"]
+                "slab", "p1", options=ElementOptions(region_id=region["id"])
             ),
         )
 
@@ -4349,7 +4572,9 @@ class FindResultShapeTests(ProposalTestCase):
             ((10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)), False
         )
         result = self.service_m1b.find_regions(
-            self.snapshot(), [0, 0, 600, 700], seed_pts=[30, 600]
+            self.snapshot(),
+            [0, 0, 600, 700],
+            options=RegionSearchOptions(seed_pts=[30, 600]),
         )
         self.assertEqual(
             result["meta"],
@@ -4414,7 +4639,9 @@ class GapBridgingTests(ProposalTestCase):
     ):
         self.broken_square(0.8)
         result = self.service_m1b.find_regions(
-            self.snapshot(), [0, 0, 600, 700], seed_pts=[150, 150]
+            self.snapshot(),
+            [0, 0, 600, 700],
+            options=RegionSearchOptions(seed_pts=[150, 150]),
         )
         self.assertEqual(result["data"]["regions"], [])
         self.assertEqual(self.raster_calls[0][2], 1.0)
@@ -4425,8 +4652,7 @@ class GapBridgingTests(ProposalTestCase):
         result = self.service_m1b.find_regions(
             self.snapshot(),
             [0, 0, 600, 700],
-            seed_pts=[150, 150],
-            max_gap_in=max_gap_in,
+            options=RegionSearchOptions(seed_pts=[150, 150], max_gap_in=max_gap_in),
         )
         (region,) = result["data"]["regions"]
         self.assertEqual(region["method"], "vector")
@@ -4966,8 +5192,9 @@ class WaveSevenTieBoundaryTests(ProposalTestCase):
         (region,) = self.service_m1b.find_regions(
             self.snapshot(),
             MAT_BOX,
-            seed_pts=list(mat.SEED),
-            boundary_kinds=["wall", "dashed"],
+            options=RegionSearchOptions(
+                seed_pts=list(mat.SEED), boundary_kinds=["wall", "dashed"]
+            ),
         )["data"]["regions"]
         expected = _sf(mat.outline_area())
         self.assertAlmostEqual(
@@ -5321,7 +5548,11 @@ class WaveSevenArgumentAndWordingTests(ProposalTestCase):
         )
         (region,) = self.find(seed_pts=[250, 200], max_gap_in=40.0)["data"]["regions"]
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            ),
         )["data"]
         (closing,) = data["assumptions"]
         # The door is 200 to 254 on the y=300 wall: 54 pt * 2/3 in per pt = 36 in.
@@ -5339,10 +5570,14 @@ class WaveSevenArgumentAndWordingTests(ProposalTestCase):
     def test_an_open_gap_and_an_ignored_outline_are_worded_in_full(self):
         self.pdf.segments = _two_rooms()
         (region,) = self.service_m1b.find_regions(
-            self.snapshot(), ROOM_BOX, seed_pts=[200, 200]
+            self.snapshot(), ROOM_BOX, options=RegionSearchOptions(seed_pts=[200, 200])
         )["data"]["regions"]
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=4.0, top_elev_in=0.0
+            ),
         )["data"]
         (open_gap,) = data["assumptions"]
         self.assertEqual(
@@ -5381,7 +5616,11 @@ class WaveSevenElementTests(ProposalTestCase):
                 error = self.assert_error(
                     "invalid_argument",
                     lambda *, thickness=thickness: self.service_m1b.propose_element(
-                        "slab", "p1", polygon_ost=self.SQUARE, thickness_in=thickness
+                        "slab",
+                        "p1",
+                        options=ElementOptions(
+                            polygon_ost=self.SQUARE, thickness_in=thickness
+                        ),
                     ),
                 )
                 self.assertEqual(
@@ -5402,7 +5641,11 @@ class WaveSevenElementTests(ProposalTestCase):
         )
         region_id = self.service_m1b._store_region(record)
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region_id, thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region_id, thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]
         (other,) = data["assumptions"]
         self.assertEqual(
@@ -5427,7 +5670,11 @@ class WaveSevenElementTests(ProposalTestCase):
         )
         region_id = self.service_m1b._store_region(record)
         data = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region_id, thickness_in=8.0, top_elev_in=0.0
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region_id, thickness_in=8.0, top_elev_in=0.0
+            ),
         )["data"]
         (other,) = data["assumptions"]
         self.assertEqual(
@@ -5450,12 +5697,16 @@ class WaveSevenElementTests(ProposalTestCase):
         error = self.assert_error(
             "not_found",
             lambda: self.service_m1b.propose_element(
-                "slab", "p2", region_id=region["id"], thickness_in=8.0
+                "slab",
+                "p2",
+                options=ElementOptions(region_id=region["id"], thickness_in=8.0),
             ),
         )
         self.assertEqual(error.message, "Unknown region_id for this page")
         proposed = self.service_m1b.propose_element(
-            "slab", "p1", region_id=region["id"], thickness_in=8.0
+            "slab",
+            "p1",
+            options=ElementOptions(region_id=region["id"], thickness_in=8.0),
         )
         self.assertEqual(proposed["data"]["status"], "proposed")
 
@@ -5865,7 +6116,9 @@ class WaveSevenRoundTwoTests(ProposalTestCase):
             with self.subTest(gap=gap):
                 self.pdf.segments = _two_rooms(gap=gap)
                 (region,) = self.service_m1b.find_regions(
-                    self.snapshot(), ROOM_BOX, seed_pts=[200, 200]
+                    self.snapshot(),
+                    ROOM_BOX,
+                    options=RegionSearchOptions(seed_pts=[200, 200]),
                 )["data"]["regions"]
                 self.assertEqual(len(region["open_gaps"]), int(reported))
                 if reported:

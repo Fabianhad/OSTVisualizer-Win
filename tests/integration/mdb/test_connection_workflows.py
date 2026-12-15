@@ -39,6 +39,18 @@ from tests.helpers import skips
 from tests.paths import REPO_ROOT
 
 
+def _cannot_open_any_more_tables() -> pyodbc.OperationalError:
+    return pyodbc.OperationalError("Cannot open any more tables")
+
+
+def _validation_failed() -> ValueError:
+    return ValueError("validation failed")
+
+
+def _serialization_failed() -> ValueError:
+    return ValueError("serialization failed")
+
+
 class _LifecycleCounts:
     def __init__(self) -> None:
         self.connections_opened = 0
@@ -145,7 +157,7 @@ class _FakeConnection:
             self.max_active_cursors is not None
             and self.counts.active_cursors >= self.max_active_cursors
         ):
-            raise pyodbc.OperationalError("Cannot open any more tables")
+            raise _cannot_open_any_more_tables()
         return _FakeCursor(self)
 
     def commit(self) -> None:
@@ -450,7 +462,7 @@ class MdbConnectionWorkflowTests(unittest.TestCase):
     def test_failed_export_preparation_releases_lease(self):
         class FailingReader(_MaterializingRawBidReader):
             def _select_all_single(self, *_args):
-                raise ValueError("serialization failed")
+                raise _serialization_failed()
 
         manager = MdbConnectionManager()
         parser = MdbFileParser(parser=FailingReader(conn_manager=manager))
@@ -542,7 +554,7 @@ class RealAccessConnectionWorkflowTests(unittest.TestCase):
             writer._connection(path) as connection,
         ):
             connection.cursor().execute("INSERT INTO Items VALUES (2, 'pending')")
-            raise ValueError("validation failed")
+            raise _validation_failed()
         # Successful rollback + passing health probe: the handle is reused.
         self.assertIs(manager._write_conns[key], write_handle)
         self.assertEqual(self._item_names(manager, path), ["kept"])

@@ -9,10 +9,15 @@ import unittest
 from ost_visualizer.infrastructure.sql.credential_store import WindowsCredentialStore
 from tests.helpers import skips
 from tests.paths import REPO_ROOT
+from tools.executables import powershell_executable
 from tools.manage_sql_development import (
     CLIENT_CREDENTIAL_TARGET,
     INTEGRATION_CREDENTIAL_TARGET,
 )
+
+
+def _whole_instance_sql_lifecycle_tests_require() -> RuntimeError:
+    return RuntimeError("Whole-instance SQL lifecycle tests require elevation.")
 
 
 def _same_secret(actual: str, expected: str) -> bool:
@@ -28,7 +33,7 @@ class SqlDevelopmentLifecycleIntegrationTests(unittest.TestCase):
     def setUpClass(cls):
 
         if not bool(ctypes.windll.shell32.IsUserAnAdmin()):
-            raise RuntimeError("Whole-instance SQL lifecycle tests require elevation.")
+            raise _whole_instance_sql_lifecycle_tests_require()
         cls.repo_root = REPO_ROOT
         cls.setup_script = cls.repo_root / "scripts" / "setup-sql-development.ps1"
         cls.credential_store = WindowsCredentialStore()
@@ -124,7 +129,7 @@ $firewallCount=@(Get-NetFirewallRule -DisplayName `
 """
         completed = subprocess.run(
             [
-                "powershell.exe",
+                powershell_executable(),
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
@@ -166,7 +171,7 @@ $backupRootExists=Test-Path -LiteralPath `
 """
         completed = subprocess.run(
             [
-                "powershell.exe",
+                powershell_executable(),
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",

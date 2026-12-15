@@ -3,6 +3,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from ..errors import (
+    device_pixel_ratio_must_be_finite,
+    logical_render_surface_dimensions,
+)
+
 
 def _round_physical_extent(value: float) -> int:
     return math.floor(value + 0.5)
@@ -24,9 +29,9 @@ class RenderSurfaceMetrics:
         logical_height = int(logical_height)
         device_pixel_ratio = float(device_pixel_ratio)
         if logical_width < 0 or logical_height < 0:
-            raise ValueError("Logical render-surface dimensions cannot be negative")
+            raise logical_render_surface_dimensions()
         if not math.isfinite(device_pixel_ratio) or device_pixel_ratio <= 0.0:
-            raise ValueError("Device pixel ratio must be finite and positive")
+            raise device_pixel_ratio_must_be_finite()
         return cls(
             logical_width=logical_width,
             logical_height=logical_height,

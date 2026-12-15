@@ -12,6 +12,9 @@ from tests.presentation.dialogs.master_data_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
+    PayrollClassDialogSources,
+)
 from ost_visualizer.presentation.utils.dialog import BaseListDialog
 
 
@@ -27,7 +30,7 @@ class BasePickerSaveRejectionTests(unittest.TestCase):
         return _master_data_support_MasterPayrollClassListDialog(
             _master_data_support_FakeIconProvider(),
             pay_classes=[PayClass(uid="pay-1", name="Regular")],
-            save_fn=save_fn,
+            sources=PayrollClassDialogSources(save_fn=save_fn),
             menu_mode=True,
         )
 
@@ -125,9 +128,11 @@ class BaseListDialogCleanupTests(unittest.TestCase):
         dialog = _master_data_support_MasterPayrollClassListDialog(
             _master_data_support_FakeIconProvider(),
             pay_classes=[PayClass(uid="pay-1", name="Regular")],
-            save_fn=lambda _changes: True,
-            save_async_fn=lambda _changes, _completed: True,
-            used_uids_fn=set,
+            sources=PayrollClassDialogSources(
+                save_fn=lambda _changes: True,
+                save_async_fn=lambda _changes, _completed: True,
+                used_uids_fn=set,
+            ),
             menu_mode=True,
         )
         try:

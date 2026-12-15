@@ -5,6 +5,11 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from ..errors import (
+    page_view_state_requires_finite_numeric,
+    page_view_zoom_must_be_greater,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -18,9 +23,9 @@ class UserPageViewState:
     def __post_init__(self) -> None:
         values = (self.zoom_fac, self.current_x, self.current_y)
         if not all(math.isfinite(value) for value in values):
-            raise ValueError("Page view state requires finite numeric values")
+            raise page_view_state_requires_finite_numeric()
         if self.zoom_fac <= 0.0:
-            raise ValueError("Page view zoom must be greater than zero")
+            raise page_view_zoom_must_be_greater()
 
 
 @dataclass(frozen=True)

@@ -74,6 +74,19 @@ class TowerCraneModelRegistryTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "no credit"):
                 load_tower_crane_kit(no_credit)
+            for credit in ("Chamod", ["author"], None):
+                with self.subTest(credit=credit):
+                    no_credit.write_bytes(
+                        _rewrite_metadata(
+                            data, lambda kit, credit=credit: kit.update(credit=credit)
+                        )
+                    )
+                    with self.assertRaises(ValueError) as raised:
+                        load_tower_crane_kit(no_credit)
+                    self.assertEqual(type(raised.exception), ValueError)
+                    self.assertEqual(
+                        str(raised.exception), "tower_crane_liebherr.glb has no credit"
+                    )
             # Help > About and the export print every credit field, so a credit
             # that lacks one (or holds a non-text value) makes the kit unusable.
             for field, value in (("license_url", None), ("author", 7)):

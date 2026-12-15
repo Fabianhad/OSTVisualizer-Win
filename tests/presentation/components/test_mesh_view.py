@@ -28,6 +28,10 @@ from tests.presentation.components.mesh_support import (
 )
 
 
+def _destroyed_viewer_must_not_touch() -> AssertionError:
+    return AssertionError("destroyed viewer must not touch the renderer")
+
+
 def _app():
     app = QtWidgets.QApplication.instance()
     if app is None:
@@ -680,6 +684,122 @@ class TestMeshViewLifecycle(unittest.TestCase):
         self.assertEqual(len(renderer.plan_texture_calls), 1)
         self.assertEqual(viewer._scene_content_emits, [True])
 
+    def _apply_empty_same_bid_scene(self, viewer, generation=1):
+        updates = []
+        viewer.update = lambda: updates.append(True)
+        OpenGLViewer._do_apply_mesh_data(
+            viewer,
+            [],
+            [],
+            [],
+            [],
+            self._scene_identity(viewer._current_bid_ref, generation),
+            {"page-1": 0.0},
+        )
+        return updates
+
+    def test_empty_same_bid_scene_resets_camera_only_while_loading(self):
+        viewer, renderer = self._make_page_plane_viewer([None])
+        updates = self._apply_empty_same_bid_scene(viewer)
+        self.assertEqual(renderer.camera.reset_calls, 0)
+        self.assertTrue(viewer._camera_initialized_for_scene)
+        self.assertEqual(renderer.suspend_calls, 1)
+        self.assertEqual(renderer.resume_calls, 0)
+        self.assertEqual(updates, [True])
+        loading, loading_renderer = self._make_page_plane_viewer([None])
+        loading._loading_bid_ref = loading._current_bid_ref
+        loading_updates = self._apply_empty_same_bid_scene(loading)
+        self.assertEqual(loading_renderer.camera.reset_calls, 1)
+        self.assertFalse(loading._camera_initialized_for_scene)
+        self.assertEqual(loading_renderer.suspend_calls, 1)
+        self.assertEqual(loading_updates, [True])
+        self.assertIsNone(loading._loading_bid_ref)
+
+    def test_same_bid_scene_on_hidden_surface_stays_suspended(self):
+        viewer, renderer = self._make_page_plane_viewer([self._page_texture("p2")])
+        viewer._surface_hidden = True
+        updates = self._apply_empty_same_bid_scene(viewer)
+        self.assertEqual(renderer.suspend_calls, 1)
+        self.assertEqual(renderer.resume_calls, 0)
+        self.assertTrue(viewer._render_suspended)
+        self.assertEqual(updates, [True])
+        self.assertEqual(renderer.camera.show_object_calls, [])
+
+    def test_same_bid_scene_resumes_suspended_rendering_or_repaints(self):
+        suspended, suspended_renderer = self._make_page_plane_viewer(
+            [self._page_texture("p2")]
+        )
+        suspended._render_suspended = True
+        self._apply_empty_same_bid_scene(suspended)
+        self.assertEqual(suspended_renderer.resume_calls, 1)
+        self.assertFalse(suspended._render_suspended)
+        running, running_renderer = self._make_page_plane_viewer(
+            [self._page_texture("p2")]
+        )
+        updates = self._apply_empty_same_bid_scene(running)
+        self.assertEqual(running_renderer.resume_calls, 0)
+        self.assertEqual(running_renderer.suspend_calls, 0)
+        self.assertEqual(updates, [True])
+
+    def test_new_bid_scene_on_hidden_surface_frames_camera_but_stays_suspended(self):
+        viewer, renderer = self._make_page_plane_viewer([self._page_texture("p2")])
+        new_ref = BidRef("a.mdb", "bid-hidden")
+        OpenGLViewer.begin_scene_load(viewer, new_ref)
+        OpenGLViewer.prepare_scene_refresh(viewer, new_ref, ["page-1"])
+        viewer._surface_hidden = True
+        OpenGLViewer._do_apply_mesh_data(
+            viewer,
+            [],
+            [],
+            [],
+            [],
+            self._scene_identity(new_ref, 3),
+            {"page-1": 0.0},
+        )
+        self.assertEqual(len(renderer.camera.show_object_calls), 1)
+        self.assertTrue(viewer._camera_initialized_for_scene)
+        self.assertEqual(renderer.resume_calls, 0)
+        self.assertTrue(viewer._render_suspended)
+
+    def test_scene_meshes_carry_uids_and_footing_colors_to_tower_cranes(self):
+        viewer, renderer = self._make_page_plane_viewer([self._page_texture("p2")])
+        viewer._color_service = SimpleNamespace(
+            convert_to_rgba=lambda color: {
+                "#111111": (0.1, 0.2, 0.3, 1.0),
+                "#222222": (0.4, 0.5, 0.6, 0.5),
+            }[color]
+        )
+        crane_calls = []
+        viewer._add_tower_cranes = lambda cranes, colors: crane_calls.append(
+            (cranes, dict(colors))
+        )
+        OpenGLViewer._do_apply_mesh_data(
+            viewer,
+            [[0.0, 0.0, 0.0], [], [1.0, 1.0, 1.0]],
+            [[0.0, 0.0, 1.0], [], [0.0, 0.0, 1.0]],
+            [[0], [0], [0]],
+            ["#111111", "#333333", "#222222"],
+            self._scene_identity(viewer._current_bid_ref, 1),
+            {"page-1": 0.0},
+            ["condition-a", "condition-b", "condition-c"],
+            ["takeoff-a", "takeoff-skipped", "takeoff-c"],
+            ("crane",),
+        )
+        self.assertEqual(renderer.scene.takeoff_uids, ["takeoff-a", "takeoff-c"])
+        self.assertEqual(renderer.scene.condition_uids, ["condition-a", "condition-c"])
+        self.assertEqual(
+            crane_calls,
+            [
+                (
+                    ("crane",),
+                    {
+                        "takeoff-a": (0.1, 0.2, 0.3),
+                        "takeoff-c": (0.4, 0.5, 0.6),
+                    },
+                )
+            ],
+        )
+
     def test_page_texture_updates_preserve_camera_and_selected_visibility(self):
         viewer, renderer = self._make_page_plane_viewer(
             [self._page_texture("p2", visible=False), self._page_texture("p1")]
@@ -1197,7 +1317,7 @@ class TestMeshViewLifecycle(unittest.TestCase):
         class UntouchableRenderer:
             @property
             def camera(self):
-                raise AssertionError("destroyed viewer must not touch the renderer")
+                raise _destroyed_viewer_must_not_touch()
 
         timer = _Timer()
         timer.stop = lambda: self.fail("destroyed viewer must not touch the timer")

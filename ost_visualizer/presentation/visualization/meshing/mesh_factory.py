@@ -13,7 +13,7 @@ from ..core.geometry.takeoff_geometry import (
     point_takeoff_vertical_extent,
     resolve_point_takeoff_shape,
 )
-from ..core.mesh_generator import MeshData, MeshGenerator
+from ..core.mesh_generator import LinearMeshProfile, MeshData, MeshGenerator
 
 _CURVED_POSITION_LENGTH = 6
 _MIN_POLYGON_COORDINATES = 6
@@ -90,12 +90,14 @@ class MeshFactory:
                 y1,
                 x2,
                 y2,
-                thickness,
+                LinearMeshProfile(
+                    height,
+                    thickness,
+                    z_offset,
+                    rise=rise if rise and run else None,
+                    run=run if rise and run else None,
+                ),
                 condition.drop_value,
-                z_offset,
-                height,
-                rise=rise if rise and run else None,
-                run=run if rise and run else None,
             )
             if stub:
                 return self._union_with_drop_stub(takeoff, mesh, stub)
@@ -139,6 +141,13 @@ class MeshFactory:
             z_offset = z_offset - height
         rise = condition.rise or 0
         run = condition.run or 0
+        profile = LinearMeshProfile(
+            height,
+            thickness,
+            z_offset,
+            rise=rise if rise and run else None,
+            run=run if rise and run else None,
+        )
         mesh = self.mesh_generator.generate_curved_mesh(
             x1,
             y1,
@@ -146,11 +155,7 @@ class MeshFactory:
             y2,
             cx,
             cy,
-            height,
-            thickness,
-            z_offset,
-            rise=rise if rise and run else None,
-            run=run if rise and run else None,
+            profile,
             position=position,
         )
         if mesh and condition.drop_run and condition.drop_value:
@@ -161,12 +166,8 @@ class MeshFactory:
                 y2,
                 cx,
                 cy,
-                thickness,
+                profile,
                 condition.drop_value,
-                z_offset,
-                height,
-                rise=rise if rise and run else None,
-                run=run if rise and run else None,
                 position=takeoff.position,
             )
             if stub:

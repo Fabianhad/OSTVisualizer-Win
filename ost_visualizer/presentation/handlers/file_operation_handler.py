@@ -1,5 +1,6 @@
 import logging
 import threading
+from dataclasses import dataclass
 
 from PySide6 import QtWidgets
 from shiboken6 import isValid
@@ -84,6 +85,38 @@ def _require_prepared_maintenance(prepared, error: BaseException | None) -> None
         )
 
 
+@dataclass(frozen=True)
+class _MaintenanceResources:
+    target: object
+    prepared: object
+    error_reported: bool
+
+
+@dataclass(frozen=True)
+class FileOperationHandlerServices:
+    cleanup_deleted_files_use_case: object
+    file_loading_service: object
+    working_directory_service: object
+    unload_file_fn: object
+    deferred_persistence_manager: object
+    ui_access_manager: object
+    sql_collaboration_coordinator: object
+    ui_state_manager: object = None
+
+
+@dataclass(frozen=True)
+class FileOperationDatabaseServices:
+    database_catalog: object = None
+    credential_store: object = None
+    database_descriptor_registry: object = None
+    sql_database_creator: object = None
+    database_capability_service: object = None
+    database_maintenance_service: object = None
+
+
+_NO_DATABASE_SERVICES = FileOperationDatabaseServices()
+
+
 class FileOperationHandler:
     def __init__(
         self,
@@ -91,40 +124,32 @@ class FileOperationHandler:
         icon_provider: IWindowIconProvider,
         event_bus,
         file_state_model,
-        cleanup_deleted_files_use_case,
-        file_loading_service,
-        working_directory_service,
-        unload_file_fn,
-        deferred_persistence_manager,
-        ui_access_manager,
-        sql_collaboration_coordinator,
+        services: FileOperationHandlerServices,
         workspace_state_model,
-        ui_state_manager=None,
-        database_catalog=None,
-        credential_store=None,
-        database_descriptor_registry=None,
-        sql_database_creator=None,
-        database_capability_service=None,
-        database_maintenance_service=None,
+        database_services: FileOperationDatabaseServices = _NO_DATABASE_SERVICES,
     ):
-        self._database_maintenance = database_maintenance_service
+        self._database_maintenance = database_services.database_maintenance_service
         self.window = window
         self.icon_provider = icon_provider
         self.event_bus = event_bus
         self._file_state_model = file_state_model
-        self._cleanup_deleted_files_use_case = cleanup_deleted_files_use_case
-        self._file_loading_service = file_loading_service
-        self._working_directory_service = working_directory_service
-        self._unload_file_fn = unload_file_fn
-        self.ui_state_manager = ui_state_manager
-        self._deferred_persistence = deferred_persistence_manager
-        self._ui_access_manager = ui_access_manager
-        self._sql_collaboration = sql_collaboration_coordinator
-        self._database_catalog = database_catalog
-        self._credential_store = credential_store
-        self._database_descriptor_registry = database_descriptor_registry
-        self._sql_database_creator = sql_database_creator
-        self._database_capability_service = database_capability_service
+        self._cleanup_deleted_files_use_case = services.cleanup_deleted_files_use_case
+        self._file_loading_service = services.file_loading_service
+        self._working_directory_service = services.working_directory_service
+        self._unload_file_fn = services.unload_file_fn
+        self.ui_state_manager = services.ui_state_manager
+        self._deferred_persistence = services.deferred_persistence_manager
+        self._ui_access_manager = services.ui_access_manager
+        self._sql_collaboration = services.sql_collaboration_coordinator
+        self._database_catalog = database_services.database_catalog
+        self._credential_store = database_services.credential_store
+        self._database_descriptor_registry = (
+            database_services.database_descriptor_registry
+        )
+        self._sql_database_creator = database_services.sql_database_creator
+        self._database_capability_service = (
+            database_services.database_capability_service
+        )
         self._workspace_state_model = workspace_state_model
         self._file_operation_pending = False
         self._maintenance_active = False
@@ -255,23 +280,7 @@ class FileOperationHandler:
         error_reported = False
         dialog.set_maintenance_busy(True)
         try:
-            reason = self._database_maintenance.unavailable_reason(
-                entry.runtime_locator
-            )
-            if reason:
-                show_warning(
-                    dialog, FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR, reason
-                )
-                return
-            if any(
-                child is not dialog and child.isVisible()
-                for child in self.window.findChildren(QtWidgets.QDialog)
-            ):
-                show_warning(
-                    dialog,
-                    FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR,
-                    FILE_OPERATION_HANDLER_MESSAGE_CLOSE_OTHER_EDITORS_BEFORE_DATABASE_MAINTENANCE,
-                )
+            if self._maintenance_blocked(dialog, entry):
                 return
             if not self._deferred_persistence.flush_for_file(entry.runtime_locator):
                 return
@@ -340,32 +349,65 @@ class FileOperationHandler:
                     exc,
                 )
         finally:
+            self._finish_maintenance(
+                dialog,
+                entry,
+                token,
+                _MaintenanceResources(
+                    target=target, prepared=prepared, error_reported=error_reported
+                ),
+            )
+
+    def _maintenance_blocked(self, dialog: OpenFilesDialog, entry: FileEntry) -> bool:
+        reason = self._database_maintenance.unavailable_reason(entry.runtime_locator)
+        if reason:
+            show_warning(dialog, FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR, reason)
+            return True
+        if any(
+            child is not dialog and child.isVisible()
+            for child in self.window.findChildren(QtWidgets.QDialog)
+        ):
+            show_warning(
+                dialog,
+                FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR,
+                FILE_OPERATION_HANDLER_MESSAGE_CLOSE_OTHER_EDITORS_BEFORE_DATABASE_MAINTENANCE,
+            )
+            return True
+        return False
+
+    def _finish_maintenance(
+        self,
+        dialog: OpenFilesDialog,
+        entry: FileEntry,
+        token,
+        resources: _MaintenanceResources,
+    ) -> None:
+        try:
             try:
-                try:
-                    if prepared is not None:
-                        self._database_maintenance.discard(prepared)
-                finally:
-                    if target is not None:
-                        self._database_maintenance.release_target(target)
-            except Exception as exc:
-                if (
-                    not error_reported
-                    and isValid(dialog)
-                    and dialog.maintenance_target() is entry
-                ):
-                    show_warning(
-                        dialog,
-                        FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR,
-                        FILE_OPERATION_HANDLER_MESSAGE_TEMPORARY_FILE_CLEANUP_FAILED,
-                        exc,
-                    )
-                else:
-                    logger.warning("Maintenance temporary-file cleanup failed: %s", exc)
+                if resources.prepared is not None:
+                    self._database_maintenance.discard(resources.prepared)
             finally:
-                self._maintenance_active = False
-                self._finish_pending_file_operation(token)
-                if isValid(dialog):
-                    dialog.set_maintenance_busy(False)
+                if resources.target is not None:
+                    self._database_maintenance.release_target(resources.target)
+        except Exception as exc:
+            if (
+                not resources.error_reported
+                and isValid(dialog)
+                and dialog.maintenance_target() is entry
+            ):
+                show_warning(
+                    dialog,
+                    FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR,
+                    FILE_OPERATION_HANDLER_MESSAGE_TEMPORARY_FILE_CLEANUP_FAILED,
+                    exc,
+                )
+            else:
+                logger.warning("Maintenance temporary-file cleanup failed: %s", exc)
+        finally:
+            self._maintenance_active = False
+            self._finish_pending_file_operation(token)
+            if isValid(dialog):
+                dialog.set_maintenance_busy(False)
 
     def _prepare_open_files_changes(
         self,
@@ -484,44 +526,13 @@ class FileOperationHandler:
             for database_id in files_to_unload
         )
         for database_id in files_to_unload:
-            original_entry = old_checked_files[database_id]
-            raw = original_entry.runtime_locator
-            is_sql = original_entry.backend == DatabaseBackend.SQL_SERVER
-            if database_id in sql_drain_failures:
-                self._restore_entry(final_entries, original_entry)
+            if self._unload_unchecked_entry(
+                database_id,
+                old_checked_files[database_id],
+                final_entries,
+                sql_drain_failures,
+            ):
                 state_needs_update = True
-                show_warning(
-                    self.window,
-                    FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
-                    sql_drain_failures[database_id],
-                )
-                continue
-            if not is_sql and not self._deferred_persistence.flush_for_file(raw):
-                self._restore_entry(final_entries, original_entry)
-                state_needs_update = True
-                continue
-            if is_sql and not self._file_loading_service.is_loaded(raw):
-                self._deferred_persistence.cancel_for_file(raw)
-                if any(entry.database_id == database_id for entry in final_entries):
-                    self._sql_collaboration.stop_database_async(
-                        database_id,
-                        "unchecked",
-                    )
-                if self._database_capability_service is not None:
-                    self._database_capability_service.mark_disconnected(database_id)
-                continue
-            if not self._unload_file_fn(raw):
-                self._restore_entry(final_entries, original_entry)
-                state_needs_update = True
-                show_warning(
-                    self.window,
-                    FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
-                    FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_UNLOAD.format(raw=raw),
-                )
-            else:
-                self._deferred_persistence.cancel_for_file(raw)
-                if self._database_capability_service is not None:
-                    self._database_capability_service.mark_disconnected(database_id)
         if state_needs_update:
             try:
                 self._file_state_model.update_entries(final_entries)
@@ -565,6 +576,49 @@ class FileOperationHandler:
                 self._restart_sql_connection(database_id)
         retained_ids = {entry.database_id for entry in final_entries}
         self._cleanup_removed_entries(original_entries, retained_ids)
+
+    def _unload_unchecked_entry(
+        self,
+        database_id: str,
+        original_entry: FileEntry,
+        final_entries: list[FileEntry],
+        sql_drain_failures: dict[str, str],
+    ) -> bool:
+        raw = original_entry.runtime_locator
+        is_sql = original_entry.backend == DatabaseBackend.SQL_SERVER
+        if database_id in sql_drain_failures:
+            self._restore_entry(final_entries, original_entry)
+            show_warning(
+                self.window,
+                FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
+                sql_drain_failures[database_id],
+            )
+            return True
+        if not is_sql and not self._deferred_persistence.flush_for_file(raw):
+            self._restore_entry(final_entries, original_entry)
+            return True
+        if is_sql and not self._file_loading_service.is_loaded(raw):
+            self._deferred_persistence.cancel_for_file(raw)
+            if any(entry.database_id == database_id for entry in final_entries):
+                self._sql_collaboration.stop_database_async(
+                    database_id,
+                    "unchecked",
+                )
+            if self._database_capability_service is not None:
+                self._database_capability_service.mark_disconnected(database_id)
+            return False
+        if not self._unload_file_fn(raw):
+            self._restore_entry(final_entries, original_entry)
+            show_warning(
+                self.window,
+                FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
+                FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_UNLOAD.format(raw=raw),
+            )
+            return True
+        self._deferred_persistence.cancel_for_file(raw)
+        if self._database_capability_service is not None:
+            self._database_capability_service.mark_disconnected(database_id)
+        return False
 
     def create_sql_database(self) -> bool:
         if self._file_operation_pending:

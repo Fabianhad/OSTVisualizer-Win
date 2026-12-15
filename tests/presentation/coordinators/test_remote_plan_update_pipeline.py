@@ -18,6 +18,18 @@ _PIPELINE_LOGGER = (
 )
 
 
+def _worker_start_failed() -> RuntimeError:
+    return RuntimeError("worker start failed")
+
+
+def _completion_failed() -> RuntimeError:
+    return RuntimeError("completion failed")
+
+
+def _prepare_failed() -> ValueError:
+    return ValueError("prepare failed")
+
+
 class _QueuedBridge:
     def __init__(self) -> None:
         self.callbacks = []
@@ -59,7 +71,7 @@ class _FailingOnceThreadPool(_ThreadPool):
     def start(self, runnable) -> None:
         if self._fail_next:
             self._fail_next = False
-            raise RuntimeError("worker start failed")
+            raise _worker_start_failed()
         super().start(runnable)
 
 
@@ -75,7 +87,7 @@ class _BlockingFailingOnceThreadPool(_ThreadPool):
         if self.start_count == 1:
             self.entered.set()
             self.release.wait(timeout=2.0)
-            raise RuntimeError("worker start failed")
+            raise _worker_start_failed()
         super().start(runnable)
 
 
@@ -312,7 +324,7 @@ class RemotePlanUpdatePipelineTests(unittest.TestCase):
         )
 
         def broken_completion(_success):
-            raise RuntimeError("completion failed")
+            raise _completion_failed()
 
         pipeline.submit(1, broken_completion)
         pipeline.submit(2, lambda success: completed.append((2, success)))
@@ -341,7 +353,7 @@ class RemotePlanUpdatePipelineTests(unittest.TestCase):
         )
 
         def broken_completion(_success):
-            raise RuntimeError("completion failed")
+            raise _completion_failed()
 
         pipeline.submit(1, lambda success: completed.append((1, success)))
         pipeline.submit(2, broken_completion)
@@ -446,7 +458,7 @@ class RemotePlanUpdatePipelineTests(unittest.TestCase):
         completed = []
 
         def prepare(_request):
-            raise ValueError("prepare failed")
+            raise _prepare_failed()
 
         pipeline = RemotePlanUpdatePipeline(
             callback_bridge=bridge,

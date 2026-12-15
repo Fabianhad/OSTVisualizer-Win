@@ -9,8 +9,15 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.services.active_bid_write_guard import (
     ActiveBidWriteGuard,
 )
+from ost_visualizer.application.services.annotation_write_service import (
+    AnnotationWriteUseCases,
+)
+from ost_visualizer.application.services.base_write_service import (
+    WriteServiceDependencies,
+)
 from ost_visualizer.application.services.project_write_service import (
     ProjectWriteService,
+    ProjectWriteUseCases,
 )
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
@@ -19,6 +26,35 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyProjectInfo,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
+
+
+def build_project_write_service(**arguments) -> ProjectWriteService:
+    use_cases = {
+        name: arguments.pop(name) for name in ProjectWriteUseCases.__dataclass_fields__
+    }
+    annotation_use_cases = {
+        name: arguments.pop(name)
+        for name in AnnotationWriteUseCases.__dataclass_fields__
+    }
+    dependencies = {
+        name: arguments.pop(name)
+        for name in WriteServiceDependencies.__dataclass_fields__
+        if name in arguments
+    }
+    return ProjectWriteService(
+        ProjectWriteUseCases(**use_cases),
+        AnnotationWriteUseCases(**annotation_use_cases),
+        WriteServiceDependencies(**dependencies),
+        **arguments,
+    )
+
+
+def _locked_bid_guard_did_not_block() -> AssertionError:
+    return AssertionError("locked bid guard did not block the write")
+
+
+def _condition_read_failed() -> OSError:
+    return OSError("Condition read failed")
 
 
 class _EventBus:
@@ -174,7 +210,7 @@ class _SequenceUseCase:
 
 class _ForbiddenUseCase:
     def execute(self, *args, **call_options):
-        raise AssertionError("locked bid guard did not block the write")
+        raise _locked_bid_guard_did_not_block()
 
 
 def _write_service(
@@ -195,10 +231,10 @@ def _write_service(
 
     def read_condition_family(_file_path, _bid_uid):
         if not reload_success:
-            raise OSError("Condition read failed")
+            raise _condition_read_failed()
         return project_data.get_bid_conditions(), {}
 
-    service = ProjectWriteService(
+    service = build_project_write_service(
         condition_family_reader=read_condition_family,
         delete_bids=delete_bids,
         delete_projects=forbidden,

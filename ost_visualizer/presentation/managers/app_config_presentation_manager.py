@@ -4,6 +4,7 @@ from ...application.dtos.snap_preferences_dto import SnapPreferencesDto
 from ...domain.aggregates.config_aggregate import ConfigAggregate
 from ..utils.annotation_defaults import apply_config_owned_annotation_defaults
 from ..utils.theme import apply_theme_choice
+from ..windows.components.window import DetachedWindowPreferences
 
 
 class AppConfigPresentationManager:
@@ -93,18 +94,20 @@ class AppConfigPresentationManager:
 
     def apply_detached_window_config(self, detached_window, config_model) -> None:
         detached_window.apply_config_preferences(
-            show_page_index=config_model.display_page_index_with_sheet_name,
-            show_sheet_number=config_model.display_sheet_number_with_sheet_name,
-            roping_selection_method=config_model.roping_selection_method,
-            inactive_object_color=config_model.inactive_object_color,
-            disable_high_resolution_images=config_model.disable_high_resolution_images,
-            intelligent_paste_enabled=config_model.enable_intelligent_paste,
-            advanced_mouse_controls_enabled=config_model.enable_advanced_mouse_controls,
-            default_auto_zoom_level=config_model.default_auto_zoom_level,
-            use_full_window_crosshairs=config_model.use_full_window_crosshairs,
-            crosshair_color=config_model.crosshair_color,
-            crosshair_line_thickness=config_model.crosshair_line_thickness,
-            mouse_unpressed_snap_angle=config_model.mouse_unpressed_snap_angle,
-            mouse_pressed_snap_angle=config_model.mouse_pressed_snap_angle,
-            **self._snap_preferences(config_model).to_options(),
+            preferences=DetachedWindowPreferences(
+                show_page_index=config_model.display_page_index_with_sheet_name,
+                show_sheet_number=config_model.display_sheet_number_with_sheet_name,
+                roping_selection_method=config_model.roping_selection_method,
+                inactive_object_color=config_model.inactive_object_color,
+                disable_high_resolution_images=config_model.disable_high_resolution_images,
+                intelligent_paste_enabled=config_model.enable_intelligent_paste,
+                advanced_mouse_controls_enabled=config_model.enable_advanced_mouse_controls,
+                default_auto_zoom_level=config_model.default_auto_zoom_level,
+                use_full_window_crosshairs=config_model.use_full_window_crosshairs,
+                crosshair_color=config_model.crosshair_color,
+                crosshair_line_thickness=config_model.crosshair_line_thickness,
+                mouse_unpressed_snap_angle=config_model.mouse_unpressed_snap_angle,
+                mouse_pressed_snap_angle=config_model.mouse_pressed_snap_angle,
+                **self._snap_preferences(config_model).to_options(),
+            ),
         )

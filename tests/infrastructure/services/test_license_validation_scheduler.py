@@ -9,6 +9,10 @@ from ost_visualizer.infrastructure.services.license_validation_scheduler import 
 )
 
 
+def _license_server_unreachable() -> RuntimeError:
+    return RuntimeError("license server unreachable")
+
+
 class LicenseValidationSchedulerPersistenceTests(unittest.TestCase):
     def test_license_validation_scheduler_stop_releases_thread_reference(self):
         calls = []
@@ -107,7 +111,7 @@ class LicenseValidationSchedulerPersistenceTests(unittest.TestCase):
         def flaky_task():
             calls.append(len(calls) + 1)
             if len(calls) == 1:
-                raise RuntimeError("license server unreachable")
+                raise _license_server_unreachable()
             second_run.set()
 
         scheduler = LicenseValidationScheduler(interval_seconds=0, task=flaky_task)

@@ -7,6 +7,10 @@ _unless = skips.unless
 _skip_now = skips.skip_now
 
 
+def _must_not_run() -> AssertionError:
+    return AssertionError("must not run")
+
+
 def _outcome(case_class, name):
     result = unittest.TestResult()
     unittest.TestSuite([case_class(name)]).run(result)
@@ -18,7 +22,7 @@ class UnlessTests(unittest.TestCase):
         class Case(unittest.TestCase):
             @_unless(False, skips.WINDOWS)
             def test_a(self):
-                raise AssertionError("must not run")
+                raise _must_not_run()
 
         result = _outcome(Case, "test_a")
         self.assertEqual([reason for _test, reason in result.skipped], [skips.WINDOWS])
@@ -44,7 +48,7 @@ class UnlessTests(unittest.TestCase):
         class Case(unittest.TestCase):
             @_unless(condition, skips.ACCESS)
             def test_a(self):
-                raise AssertionError("must not run")
+                raise _must_not_run()
 
         self.assertEqual(calls, [])
         result = _outcome(Case, "test_a")
@@ -71,10 +75,10 @@ class UnlessTests(unittest.TestCase):
         class Skipped(unittest.TestCase):
             @classmethod
             def setUpClass(cls):
-                raise AssertionError("must not run")
+                raise _must_not_run()
 
             def test_a(self):
-                raise AssertionError("must not run")
+                raise _must_not_run()
 
         result = _outcome(Skipped, "test_a")
         self.assertEqual(result.errors, [])

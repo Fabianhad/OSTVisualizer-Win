@@ -18,6 +18,10 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 
 
+def _unexpected_families(families) -> AssertionError:
+    return AssertionError(f"Unexpected families: {families}")
+
+
 class _EventBus(EventBus):
     def __init__(self):
         super().__init__()
@@ -108,7 +112,7 @@ class _ProjectData:
         if bid_ref != self.bid_ref:
             return False
         if not set(families) <= {"layers", "annotations", "takeoffs", "pages"}:
-            raise AssertionError(f"Unexpected families: {families}")
+            raise _unexpected_families(families)
         if "layers" in families:
             self.layers = list(bid_data.bid_layers)
         if "annotations" in families:

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pyodbc
 
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.components.import_operations import (
     ImportOperationsMixin,
 )
@@ -28,6 +29,29 @@ from ost_visualizer.infrastructure.parsers.ost_serializer import serialize_value
 from tests.helpers import skips
 
 _ACCESS_DRIVER = "Microsoft Access Driver (*.mdb, *.accdb)"
+
+
+_NEXT_UID_SQL = "SELECT MAX([UID]) FROM {table}"
+
+
+def _this_ost_database_is_missing_required(table_name) -> UnsupportedMdbSchemaError:
+    return UnsupportedMdbSchemaError(
+        "This OST database is missing required table "
+        f"{table_name}"
+        " and cannot be loaded.",
+    )
+
+
+def _this_ost_database_is_missing_required_2(
+    table_name, column_name
+) -> UnsupportedMdbSchemaError:
+    return UnsupportedMdbSchemaError(
+        "This OST database is missing required column "
+        f"{table_name}"
+        "."
+        f"{column_name}"
+        " and cannot be loaded.",
+    )
 
 
 def _access_driver_available() -> bool:
@@ -144,10 +168,7 @@ class _SqliteSchema:
 
     def require_table(self, table_name):
         if self.optional_table_missing(table_name):
-            raise UnsupportedMdbSchemaError(
-                f"This OST database is missing required table {table_name} "
-                "and cannot be loaded."
-            )
+            raise _this_ost_database_is_missing_required(table_name)
 
     def column_exists(self, table_name, column_name):
         return any(
@@ -157,10 +178,7 @@ class _SqliteSchema:
 
     def require_column(self, table_name, column_name):
         if not self.column_exists(table_name, column_name):
-            raise UnsupportedMdbSchemaError(
-                "This OST database is missing required column "
-                f"{table_name}.{column_name} and cannot be loaded."
-            )
+            raise _this_ost_database_is_missing_required_2(table_name, column_name)
 
     def get_columns(self, table_name):
         return {
@@ -192,7 +210,7 @@ class _SqliteMdbWriter(ImportOperationsMixin, PageOperationsMixin):
             schema.require_column(table, column)
 
     def _next_uid(self, cursor, table):
-        cursor.execute(f"SELECT MAX([UID]) FROM [{table}]")
+        cursor.execute(_NEXT_UID_SQL.format(table=bracketed(table)))
         row = cursor.fetchone()
         return int(row[0]) + 1 if row and row[0] is not None else 1
 

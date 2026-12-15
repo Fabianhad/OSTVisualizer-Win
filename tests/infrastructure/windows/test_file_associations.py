@@ -15,6 +15,14 @@ from tests.helpers.startup_import import (
 )
 
 
+def _no_more_keys() -> OSError:
+    return OSError("no more keys")
+
+
+def _no_winreg() -> ImportError:
+    return ImportError("no winreg")
+
+
 class FakeWinreg:
     HKEY_CURRENT_USER = "HKCU"
     KEY_WRITE = 2
@@ -55,7 +63,7 @@ class FakeWinreg:
             if path.startswith(key + "\\") and "\\" not in path[len(key) + 1 :]
         ]
         if index >= len(children):
-            raise OSError("no more keys")
+            raise _no_more_keys()
         return children[index].rsplit("\\", 1)[1]
 
     def CloseKey(self, key):
@@ -135,7 +143,7 @@ class FileAssociationRegistryTests(unittest.TestCase):
 
     def test_winreg_registry_reports_non_windows_import_failure(self):
         def missing_winreg(_name):
-            raise ImportError("no winreg")
+            raise _no_winreg()
 
         with self.assertRaisesRegex(FileAssociationRegistryError, "only be registered"):
             WinRegRegistry(import_module=missing_winreg)

@@ -29,7 +29,11 @@ from ost_visualizer.domain.entities.workspace_state import (
     WorkspaceState,
 )
 from ost_visualizer.infrastructure.events.event_bus import EventBus
-from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
+from ost_visualizer.presentation.dialogs.areas_dialog import BidAreasDialog
+from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
+    CoverSheetDialog,
+    CoverSheetDialogSources,
+)
 from ost_visualizer.presentation.dialogs.cover_sheet.pdf_metadata_loader import (
     PdfMetadataSnapshot,
 )
@@ -39,8 +43,10 @@ from ost_visualizer.presentation.texts import (
     COVER_SHEET_DIALOG_LABEL_COPY_OF,
     COVER_SHEET_DIALOG_LABEL_INCHES,
     COVER_SHEET_DIALOG_LABEL_MILLIMETERS,
+    COVER_SHEET_DIALOG_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_NOT,
     COVER_SHEET_DIALOG_TITLE_BID_AREAS_UNAVAILABLE,
     COVER_SHEET_DIALOG_TITLE_COVER_SHEET,
+    COVER_SHEET_DIALOG_TITLE_DELETE_VERIFICATION,
     COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR,
     UTILS_DIALOG_BUTTON_NEW,
 )
@@ -48,6 +54,7 @@ from ost_visualizer.presentation.utils.theme import get_app_error_text_color
 from ost_visualizer.shared.texts import (
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
 )
+from tests.helpers.call_recorder import bound_call_options
 from tests.helpers.raised import Raised
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
@@ -75,6 +82,18 @@ _SRGB_LINEAR_THRESHOLD = 0.03928
 
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _database_unavailable() -> RuntimeError:
+    return RuntimeError("database unavailable")
+
+
+def _pool_is_shutting_down() -> RuntimeError:
+    return RuntimeError("pool is shutting down")
+
+
+def _invalid_pdf() -> ValueError:
+    return ValueError("invalid PDF")
 
 
 class _DialogCoverSheetPathFixture(unittest.TestCase):
@@ -118,7 +137,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 data,
-                pdf_page_sizes_fn=lambda _path: page_sizes,
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: page_sizes
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -150,11 +171,13 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=lambda _path: [
-                    (24.0, 36.0, "Cover"),
-                    (30.0, 42.0, "Floor Plan"),
-                    (35.0, 47.0, "Details"),
-                ],
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [
+                        (24.0, 36.0, "Cover"),
+                        (30.0, 42.0, "Floor Plan"),
+                        (35.0, 47.0, "Details"),
+                    ]
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -184,14 +207,16 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                     page_index=1,
                     multi_page_count=2,
                 ),
-                pdf_page_sizes_fn=lambda path: (
-                    calls.append(path)
-                    or [
-                        (24.0, 36.0, "Cover"),
-                        (30.0, 42.0, "Plan"),
-                    ]
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda path: (
+                        calls.append(path)
+                        or [
+                            (24.0, 36.0, "Cover"),
+                            (30.0, 42.0, "Plan"),
+                        ]
+                    ),
+                    pdf_metadata_pool=pool,
                 ),
-                pdf_metadata_pool=pool,
                 workspace_state_model=workspace,
             )
             try:
@@ -255,8 +280,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=lambda _path: [(42.0, 30.0, "Page 1")],
-                pdf_metadata_pool=pool,
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [(42.0, 30.0, "Page 1")],
+                    pdf_metadata_pool=pool,
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -286,8 +313,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                     None,
                     _path_support__cover_sheet_data(image_path=pdf_path),
                     has_license=has_license,
-                    pdf_page_sizes_fn=lambda _path: [(42.0, 30.0, "Page 1")],
-                    pdf_metadata_pool=pool,
+                    sources=CoverSheetDialogSources(
+                        pdf_page_sizes_fn=lambda _path: [(42.0, 30.0, "Page 1")],
+                        pdf_metadata_pool=pool,
+                    ),
                 )
                 try:
                     if lock_dialog:
@@ -312,7 +341,7 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
         class FailingPool:
             @staticmethod
             def start(_runnable):
-                raise RuntimeError("pool is shutting down")
+                raise _pool_is_shutting_down()
 
         with tempfile.TemporaryDirectory() as tmp:
             pdf_path = str(Path(tmp) / "indexed.pdf")
@@ -322,8 +351,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=lambda path: calls.append(path) or [],
-                pdf_metadata_pool=FailingPool(),
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda path: calls.append(path) or [],
+                    pdf_metadata_pool=FailingPool(),
+                ),
             )
             try:
                 combo = _path_support__index_combo(
@@ -352,8 +383,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=lambda _path: [(42.0, 30.0, "Page 1")],
-                pdf_metadata_pool=pool,
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [(42.0, 30.0, "Page 1")],
+                    pdf_metadata_pool=pool,
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -495,10 +528,12 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 data,
-                pdf_page_sizes_fn=lambda path: (
-                    calls.append(path) or [(42.0, 30.0, "One"), (42.0, 30.0, "Two")]
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda path: (
+                        calls.append(path) or [(42.0, 30.0, "One"), (42.0, 30.0, "Two")]
+                    ),
+                    pdf_metadata_pool=pool,
                 ),
-                pdf_metadata_pool=pool,
             )
             try:
                 delegate = dialog.plan_tree.itemDelegateForColumn(6)
@@ -534,8 +569,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=old_path),
-                pdf_page_sizes_fn=lambda _path: [(24.0, 36.0, "Old")],
-                pdf_metadata_pool=pool,
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [(24.0, 36.0, "Old")],
+                    pdf_metadata_pool=pool,
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -570,8 +607,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=lambda _path: [(24.0, 36.0, "Changed")],
-                pdf_metadata_pool=pool,
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [(24.0, 36.0, "Changed")],
+                    pdf_metadata_pool=pool,
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -621,10 +660,12 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 data,
-                pdf_page_sizes_fn=lambda path: (
-                    calls.append(path) or [(42.0, 30.0, "Current")]
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda path: (
+                        calls.append(path) or [(42.0, 30.0, "Current")]
+                    ),
+                    pdf_metadata_pool=pool,
                 ),
-                pdf_metadata_pool=pool,
             )
             try:
                 delegate = dialog.plan_tree.itemDelegateForColumn(6)
@@ -668,10 +709,12 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=lambda path: (
-                    calls.append(path) or [(42.0, 30.0, "Current")]
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda path: (
+                        calls.append(path) or [(42.0, 30.0, "Current")]
+                    ),
+                    pdf_metadata_pool=pool,
                 ),
-                pdf_metadata_pool=pool,
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -720,8 +763,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=lambda _path: [(42.0, 30.0, "Old")],
-                pdf_metadata_pool=pool,
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [(42.0, 30.0, "Old")],
+                    pdf_metadata_pool=pool,
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -750,14 +795,15 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
             pool = _path_support__ManualRunnablePool()
 
             def fail(_path):
-                raise ValueError("invalid PDF")
+                raise _invalid_pdf()
 
             dialog = _path_support_CoverSheetDialog(
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=fail,
-                pdf_metadata_pool=pool,
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=fail, pdf_metadata_pool=pool
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -800,8 +846,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=lambda _path: [(24.0, 36.0, "Late")],
-                pdf_metadata_pool=pool,
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [(24.0, 36.0, "Late")],
+                    pdf_metadata_pool=pool,
+                ),
             )
             item = dialog.plan_tree.topLevelItem(0)
             delegate = dialog.plan_tree.itemDelegateForColumn(6)
@@ -841,8 +889,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=page_sizes,
-                pdf_metadata_pool=pool,
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=page_sizes, pdf_metadata_pool=pool
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -877,8 +926,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__cover_sheet_data(
                     image_path=pdf_path, multi_page_count=7
                 ),
-                pdf_page_sizes_fn=lambda path: calls.append(path) or [],
-                pdf_metadata_pool=pool,
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda path: calls.append(path) or [],
+                    pdf_metadata_pool=pool,
+                ),
             )
             try:
                 page = _path_support__first_page_update(dialog)
@@ -913,7 +964,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 data,
-                pdf_page_sizes_fn=lambda path: calls.append(path) or page_sizes,
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda path: calls.append(path) or page_sizes
+                ),
             )
             try:
                 first_combo = _path_support__index_combo(
@@ -974,10 +1027,12 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=lambda _path: [
-                    (24.0, 36.0, "Cover"),
-                    (30.0, 42.0, "Floor Plan"),
-                ],
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [
+                        (24.0, 36.0, "Cover"),
+                        (30.0, 42.0, "Floor Plan"),
+                    ]
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -1529,7 +1584,7 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=str(source)),
-                save_cover_sheet_async_fn=fail_save,
+                sources=CoverSheetDialogSources(save_cover_sheet_async_fn=fail_save),
             )
             try:
                 dialog.accept()
@@ -1577,7 +1632,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(),
-                pdf_page_sizes_fn=lambda _path: [(25.0, 37.0, "")],
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [(25.0, 37.0, "")]
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -1602,8 +1659,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             _path_support__cover_sheet_data(image_path=missing_path, page_index=2),
-            pdf_page_sizes_fn=lambda _path: self.fail(
-                "A missing PDF must not invoke the metadata provider"
+            sources=CoverSheetDialogSources(
+                pdf_page_sizes_fn=lambda _path: self.fail(
+                    "A missing PDF must not invoke the metadata provider"
+                )
             ),
         )
         try:
@@ -1631,7 +1690,7 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(),
-                pdf_page_sizes_fn=page_sizes,
+                sources=CoverSheetDialogSources(pdf_page_sizes_fn=page_sizes),
             )
             try:
                 first = dialog._read_pdf_page_sizes(pdf_path)
@@ -1653,7 +1712,7 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(),
-                pdf_page_sizes_fn=lambda _path: [],
+                sources=CoverSheetDialogSources(pdf_page_sizes_fn=lambda _path: []),
             )
             loaded = PdfMetadataSnapshot(
                 signature=(123, 456),
@@ -1687,8 +1746,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(),
-                pdf_page_sizes_fn=lambda _path: self.fail(
-                    "Raster images must not use the PDF page-size provider"
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: self.fail(
+                        "Raster images must not use the PDF page-size provider"
+                    )
                 ),
             )
             try:
@@ -1724,8 +1785,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(),
-                pdf_page_sizes_fn=lambda _path: self.fail(
-                    "Raster imports must not use the PDF page-size provider"
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: self.fail(
+                        "Raster imports must not use the PDF page-size provider"
+                    )
                 ),
             )
             try:
@@ -1749,7 +1812,7 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(),
-                pdf_page_sizes_fn=invalid_provider,
+                sources=CoverSheetDialogSources(pdf_page_sizes_fn=invalid_provider),
             )
             try:
                 with self.assertRaises(TypeError):
@@ -1767,7 +1830,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(),
-                pdf_page_sizes_fn=lambda path: calls.append(path) or [],
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda path: calls.append(path) or []
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -1798,7 +1863,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(),
-                pdf_page_sizes_fn=lambda path: calls.append(path) or [],
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda path: calls.append(path) or []
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -1829,7 +1896,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(),
-                pdf_page_sizes_fn=lambda _path: [(25.0, 37.0, "")],
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [(25.0, 37.0, "")]
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -1878,7 +1947,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(),
-                pdf_page_sizes_fn=lambda _path: [(25.0, 37.0, "")],
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [(25.0, 37.0, "")]
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -1939,7 +2010,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=image_path),
-                pdf_page_sizes_fn=lambda _path: [(25.0, 37.0, "")],
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [(25.0, 37.0, "")]
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -1970,170 +2043,161 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 "delete_unrelated",
             ):
                 with self.subTest(kind=kind, operation=operation):
-                    data = _path_support__cover_sheet_data_with_pages(50)
-                    data.employees = [
-                        Employee(uid=uid, first_name=name)
-                        for uid, name in (("1", "Same"), ("2", "Same"), ("3", "Other"))
-                    ]
-                    data.job_statuses = [
-                        JobStatus(uid=uid, name=name)
-                        for uid, name in (("1", "Same"), ("2", "Same"), ("3", "Other"))
-                    ]
-                    data.estimator_uid = data.job_status_uid = "2"
-                    authoritative = (
-                        data.employees if kind == "employee" else data.job_statuses
-                    )
-                    saves, reloads, errors = [], [], []
+                    self._check_nested_master_change(kind, operation)
 
-                    def save(
-                        changes, *, authoritative=authoritative, kind=kind, saves=saves
-                    ):
-                        saves.append(changes)
-                        authoritative[:] = [
-                            row
-                            for row in authoritative
-                            if row.uid not in changes["deleted_uids"]
-                        ]
-                        for update in changes["updated"]:
-                            uid = update.uid if kind == "employee" else update["uid"]
-                            row = next(row for row in authoritative if row.uid == uid)
-                            if kind == "employee":
-                                row.first_name = update.first_name
-                            else:
-                                row.name = update["name"]
-                        return {}
+    @staticmethod
+    def _nested_master_change_data():
+        data = _path_support__cover_sheet_data_with_pages(50)
+        data.employees = [
+            Employee(uid=uid, first_name=name)
+            for uid, name in (("1", "Same"), ("2", "Same"), ("3", "Other"))
+        ]
+        data.job_statuses = [
+            JobStatus(uid=uid, name=name)
+            for uid, name in (("1", "Same"), ("2", "Same"), ("3", "Other"))
+        ]
+        data.estimator_uid = data.job_status_uid = "2"
+        return data
 
-                    def reload_employees(
-                        *,
-                        authoritative=authoritative,
-                        data=data,
-                        kind=kind,
-                        reloads=reloads,
-                    ):
-                        return reloads.append(kind) or (
-                            list(authoritative),
-                            data.pay_classes,
-                        )
+    @staticmethod
+    def _authoritative_master_save(authoritative, kind, saves):
+        def save(changes):
+            saves.append(changes)
+            authoritative[:] = [
+                row for row in authoritative if row.uid not in changes["deleted_uids"]
+            ]
+            for update in changes["updated"]:
+                uid = update.uid if kind == "employee" else update["uid"]
+                row = next(row for row in authoritative if row.uid == uid)
+                if kind == "employee":
+                    row.first_name = update.first_name
+                else:
+                    row.name = update["name"]
+            return {}
 
-                    dialog = _path_support_CoverSheetDialog(
-                        _path_support__FakeIconProvider(),
-                        None,
-                        data,
-                        save_employees_fn=save,
-                        save_job_statuses_fn=save,
-                        reload_employees_fn=reload_employees,
-                        reload_job_statuses_fn=lambda *, authoritative=authoritative, kind=kind, reloads=reloads: (
-                            reloads.append(kind) or list(authoritative)
-                        ),
-                    )
+        return save
 
-                    def edit_nested(
-                        *, dialog=dialog, errors=errors, kind=kind, operation=operation
-                    ):
-                        child = dialog._active_sub_dialog
-                        try:
-                            if operation == "rename":
-                                if kind == "employee":
-                                    record = next(
-                                        row
-                                        for row in child._employees
-                                        if row.uid == "2"
-                                    )
-                                    record.first_name = "Renamed"
-                                    child._populate(select_uid="2")
-                                else:
-                                    child.tree.currentItem().setText(1, "Renamed")
-                                child.accept()
-                            else:
-                                uid = {
-                                    "delete_current": "2",
-                                    "delete_sibling": "1",
-                                    "delete_unrelated": "3",
-                                }[operation]
-                                column = 0 if kind == "employee" else 1
-                                item = next(
-                                    child.tree.topLevelItem(i)
-                                    for i in range(child.tree.topLevelItemCount())
-                                    if child.tree.topLevelItem(i).data(
-                                        column, child._UID_ROLE
-                                    )
-                                    == uid
-                                )
-                                child.tree.setCurrentItem(item)
-                                module = (
-                                    "employees_dialog" if kind == "employee" else None
-                                )
-                                confirm_path = (
-                                    f"ost_visualizer.presentation.dialogs.{module}.confirm_multi_delete"
-                                    if module
-                                    else "ost_visualizer.presentation.utils.dialog.confirm_multi_delete"
-                                )
-                                with mock.patch(
-                                    confirm_path,
-                                    return_value=[(item.text(column), uid)],
-                                ):
-                                    child._on_delete()
-                                child.reject()
-                        except BaseException as exc:
-                            errors.append(exc)
-                        finally:
-                            if child.isVisible():
-                                child.reject()
+    @staticmethod
+    def _rename_nested_master(child, kind):
+        if kind == "employee":
+            record = next(row for row in child._employees if row.uid == "2")
+            record.first_name = "Renamed"
+            child._populate(select_uid="2")
+        else:
+            child.tree.currentItem().setText(1, "Renamed")
+        child.accept()
 
-                    try:
-                        dialog.show()
-                        self.app.processEvents()
-                        dialog.edit_project_name.setText("Unsaved project")
-                        dialog.edit_notes.setPlainText("Unsaved notes")
-                        dialog.plan_tree.setCurrentItem(
-                            dialog.plan_tree.topLevelItem(20)
-                        )
-                        dialog.plan_tree.topLevelItem(22).setSelected(True)
-                        dialog.plan_tree.verticalScrollBar().setValue(10)
-                        selected = list(dialog.plan_tree.selectedItems())
-                        current = dialog.plan_tree.currentItem()
-                        scroll = dialog.plan_tree.verticalScrollBar().value()
-                        QtCore.QTimer.singleShot(0, edit_nested)
-                        if kind == "employee":
-                            dialog._btn_employees.click()
-                            combo = dialog.combo_estimator
-                        else:
-                            dialog._btn_job_status_picker.click()
-                            combo = dialog.combo_job_status
-                        if errors:
-                            raise errors[0]
-                        expected_uid = "" if operation == "delete_current" else "2"
-                        expected_label = (
-                            "Renamed"
-                            if operation == "rename"
-                            else "Same"
-                            if expected_uid
-                            else ""
-                        )
-                        self.assertEqual(combo.currentData() or "", expected_uid)
-                        self.assertEqual(combo.currentText(), expected_label)
-                        self.assertEqual(
-                            dialog.edit_project_name.text(), "Unsaved project"
-                        )
-                        self.assertEqual(
-                            dialog.edit_notes.toPlainText(), "Unsaved notes"
-                        )
-                        self.assertEqual(dialog.plan_tree.selectedItems(), selected)
-                        self.assertIs(dialog.plan_tree.currentItem(), current)
-                        self.assertEqual(
-                            dialog.plan_tree.verticalScrollBar().value(), scroll
-                        )
-                        self.assertEqual(len(saves), 1)
-                        self.assertEqual(reloads, [kind])
-                    finally:
-                        dialog.close()
-                        dialog.deleteLater()
-                        # processEvents() alone does not deliver DeferredDelete in
-                        # this synchronous test runner. Release this dialog's
-                        # children too, including the nested picker's focus owner.
-                        QtCore.QCoreApplication.sendPostedEvents(
-                            dialog, QtCore.QEvent.Type.DeferredDelete
-                        )
+    @staticmethod
+    def _delete_nested_master(child, kind, operation):
+        uid = {
+            "delete_current": "2",
+            "delete_sibling": "1",
+            "delete_unrelated": "3",
+        }[operation]
+        column = 0 if kind == "employee" else 1
+        item = next(
+            child.tree.topLevelItem(i)
+            for i in range(child.tree.topLevelItemCount())
+            if child.tree.topLevelItem(i).data(column, child._UID_ROLE) == uid
+        )
+        child.tree.setCurrentItem(item)
+        module = "employees_dialog" if kind == "employee" else None
+        confirm_path = (
+            f"ost_visualizer.presentation.dialogs.{module}.confirm_multi_delete"
+            if module
+            else "ost_visualizer.presentation.utils.dialog.confirm_multi_delete"
+        )
+        with mock.patch(
+            confirm_path,
+            return_value=[(item.text(column), uid)],
+        ):
+            child._on_delete()
+        child.reject()
+
+    def _edit_nested_master(self, dialog, errors, kind, operation):
+        child = dialog._active_sub_dialog
+        try:
+            if operation == "rename":
+                self._rename_nested_master(child, kind)
+            else:
+                self._delete_nested_master(child, kind, operation)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            if child.isVisible():
+                child.reject()
+
+    def _check_nested_master_change(self, kind, operation):
+        data = self._nested_master_change_data()
+        authoritative = data.employees if kind == "employee" else data.job_statuses
+        saves, reloads, errors = [], [], []
+        save = self._authoritative_master_save(authoritative, kind, saves)
+
+        def reload_employees():
+            return reloads.append(kind) or (
+                list(authoritative),
+                data.pay_classes,
+            )
+
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            data,
+            sources=CoverSheetDialogSources(
+                save_employees_fn=save,
+                save_job_statuses_fn=save,
+                reload_employees_fn=reload_employees,
+                reload_job_statuses_fn=lambda: (
+                    reloads.append(kind) or list(authoritative)
+                ),
+            ),
+        )
+
+        def edit_nested():
+            self._edit_nested_master(dialog, errors, kind, operation)
+
+        try:
+            dialog.show()
+            self.app.processEvents()
+            dialog.edit_project_name.setText("Unsaved project")
+            dialog.edit_notes.setPlainText("Unsaved notes")
+            dialog.plan_tree.setCurrentItem(dialog.plan_tree.topLevelItem(20))
+            dialog.plan_tree.topLevelItem(22).setSelected(True)
+            dialog.plan_tree.verticalScrollBar().setValue(10)
+            selected = list(dialog.plan_tree.selectedItems())
+            current = dialog.plan_tree.currentItem()
+            scroll = dialog.plan_tree.verticalScrollBar().value()
+            QtCore.QTimer.singleShot(0, edit_nested)
+            if kind == "employee":
+                dialog._btn_employees.click()
+                combo = dialog.combo_estimator
+            else:
+                dialog._btn_job_status_picker.click()
+                combo = dialog.combo_job_status
+            if errors:
+                raise errors[0]
+            expected_uid = "" if operation == "delete_current" else "2"
+            expected_label = (
+                "Renamed" if operation == "rename" else "Same" if expected_uid else ""
+            )
+            self.assertEqual(combo.currentData() or "", expected_uid)
+            self.assertEqual(combo.currentText(), expected_label)
+            self.assertEqual(dialog.edit_project_name.text(), "Unsaved project")
+            self.assertEqual(dialog.edit_notes.toPlainText(), "Unsaved notes")
+            self.assertEqual(dialog.plan_tree.selectedItems(), selected)
+            self.assertIs(dialog.plan_tree.currentItem(), current)
+            self.assertEqual(dialog.plan_tree.verticalScrollBar().value(), scroll)
+            self.assertEqual(len(saves), 1)
+            self.assertEqual(reloads, [kind])
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+            # processEvents() alone does not deliver DeferredDelete in
+            # this synchronous test runner. Release this dialog's
+            # children too, including the nested picker's focus owner.
+            QtCore.QCoreApplication.sendPostedEvents(
+                dialog, QtCore.QEvent.Type.DeferredDelete
+            )
 
     def test_nested_picker_cancel_preserves_cover_sheet_combo_and_page_drafts(self):
         for kind in ("employee", "job_status"):
@@ -2155,12 +2219,14 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                         _path_support__FakeIconProvider(),
                         None,
                         data,
-                        reload_employees_fn=lambda *, data=data, reloads=reloads: (
-                            reloads.append("employee")
-                            or (list(data.employees), data.pay_classes)
-                        ),
-                        reload_job_statuses_fn=lambda *, data=data, reloads=reloads: (
-                            reloads.append("job_status") or list(data.job_statuses)
+                        sources=CoverSheetDialogSources(
+                            reload_employees_fn=lambda *, data=data, reloads=reloads: (
+                                reloads.append("employee")
+                                or (list(data.employees), data.pay_classes)
+                            ),
+                            reload_job_statuses_fn=lambda *, data=data, reloads=reloads: (
+                                reloads.append("job_status") or list(data.job_statuses)
+                            ),
                         ),
                     )
                     errors = []
@@ -2253,7 +2319,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             data,
-            reload_job_statuses_fn=lambda: list(data.job_statuses),
+            sources=CoverSheetDialogSources(
+                reload_job_statuses_fn=lambda: list(data.job_statuses)
+            ),
         )
         try:
             module = importlib.import_module(
@@ -2319,8 +2387,10 @@ class CoverSheetDialogGetUpdatesTests(_DialogCoverSheetPathFixture):
                     _path_support__FakeIconProvider(),
                     None,
                     data,
-                    pdf_page_sizes_fn=lambda _path: self.fail(
-                        "Dialog startup must not read PDF metadata"
+                    sources=CoverSheetDialogSources(
+                        pdf_page_sizes_fn=lambda _path: self.fail(
+                            "Dialog startup must not read PDF metadata"
+                        )
                     ),
                     workspace_state_model=workspace,
                 )
@@ -2351,10 +2421,12 @@ class CoverSheetDialogGetUpdatesTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(),
-                pdf_page_sizes_fn=lambda _path: [
-                    (25.0, 37.0, "Sheet A"),
-                    (31.0, 43.0, "Sheet B"),
-                ],
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [
+                        (25.0, 37.0, "Sheet A"),
+                        (31.0, 43.0, "Sheet B"),
+                    ]
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -2415,10 +2487,12 @@ class CoverSheetDialogGetUpdatesTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(),
-                pdf_page_sizes_fn=lambda _path: [
-                    (25.0, 37.0, "Sheet A"),
-                    (31.0, 43.0, "Sheet B"),
-                ],
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [
+                        (25.0, 37.0, "Sheet A"),
+                        (31.0, 43.0, "Sheet B"),
+                    ]
+                ),
             )
             try:
                 editor = _path_support__path_editor(
@@ -2474,8 +2548,10 @@ class CoverSheetDialogDeleteSelectedTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=lambda _path: [(42.0, 30.0, "Late")],
-                pdf_metadata_pool=pool,
+                sources=CoverSheetDialogSources(
+                    pdf_page_sizes_fn=lambda _path: [(42.0, 30.0, "Late")],
+                    pdf_metadata_pool=pool,
+                ),
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
@@ -2564,7 +2640,7 @@ class CoverSheetDialogDeleteSelectedTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             data,
-            pages_requiring_delete_confirmation={"p2"},
+            sources=CoverSheetDialogSources(pages_requiring_delete_confirmation={"p2"}),
         )
         try:
             for idx in range(3):
@@ -2839,7 +2915,9 @@ class CoverSheetDialogImportedPageNamingTests(_DialogCoverSheetPathFixture):
     def _dialog(self, mode_holder=None):
         options = {}
         if mode_holder is not None:
-            options["pdf_page_naming_fn"] = lambda: mode_holder[0]
+            options["sources"] = CoverSheetDialogSources(
+                pdf_page_naming_fn=lambda: mode_holder[0]
+            )
         dialog = _path_support_CoverSheetDialog(
             _path_support__FakeIconProvider(),
             None,
@@ -3127,32 +3205,16 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
         refresh_calls = []
 
         class CapturingAreasDialog:
-            def __init__(
-                self,
-                icon_provider,
-                workspace_state_model,
-                parent=None,
-                bid_areas=None,
-                save_fn=None,
-                used_uids=None,
-                used_uids_fn=None,
-                on_saved_fn=None,
-                has_license=True,
-                bid_ref=None,
-                *,
-                save_async_fn=None,
-            ):
-                captured.update(
-                    icon_provider=icon_provider,
-                    workspace_state_model=workspace_state_model,
-                    parent=parent,
-                    bid_areas=bid_areas,
-                    save_fn=save_fn,
-                    used_uids=used_uids,
-                    has_license=has_license,
-                    bid_ref=bid_ref,
-                    save_async_fn=save_async_fn,
+            def __init__(self, *args, **call_options):
+                dialog_options = bound_call_options(
+                    BidAreasDialog.__init__, *args, **call_options
                 )
+                save_callbacks = dialog_options.pop("save_callbacks")
+                on_saved_fn = save_callbacks.on_saved_fn
+                del dialog_options["used_uids_fn"]
+                captured.update(dialog_options)
+                captured["save_fn"] = save_callbacks.save_fn
+                captured["save_async_fn"] = save_callbacks.save_async_fn
                 if on_saved_fn is not None:
                     captured["on_saved_fn"] = on_saved_fn
 
@@ -3172,10 +3234,12 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             _path_support__cover_sheet_data(),
-            reload_bid_areas_fn=list,
-            save_bid_areas_fn=lambda _changes: {},
-            get_used_area_uids_fn=set,
-            refresh_fn=lambda: refresh_calls.append("refresh") or True,
+            sources=CoverSheetDialogSources(
+                reload_bid_areas_fn=list,
+                save_bid_areas_fn=lambda _changes: {},
+                get_used_area_uids_fn=set,
+                refresh_fn=lambda: refresh_calls.append("refresh") or True,
+            ),
         )
         try:
             module = importlib.import_module(
@@ -3207,33 +3271,8 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
         refresh_calls = []
 
         class SavedAreasDialog:
-            def __init__(
-                self,
-                icon_provider,
-                workspace_state_model,
-                parent=None,
-                bid_areas=None,
-                save_fn=None,
-                used_uids=None,
-                used_uids_fn=None,
-                on_saved_fn=None,
-                has_license=True,
-                bid_ref=None,
-                *,
-                save_async_fn=None,
-            ):
-                del (
-                    icon_provider,
-                    workspace_state_model,
-                    parent,
-                    bid_areas,
-                    save_fn,
-                    used_uids,
-                    on_saved_fn,
-                    has_license,
-                    bid_ref,
-                    save_async_fn,
-                )
+            def __init__(self, *args, **call_options):
+                bound_call_options(BidAreasDialog.__init__, *args, **call_options)
 
             def exec(self):
                 return QtWidgets.QDialog.DialogCode.Rejected
@@ -3251,10 +3290,12 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             _path_support__cover_sheet_data(),
-            reload_bid_areas_fn=list,
-            save_bid_areas_async_fn=lambda _changes, _completed: True,
-            get_used_area_uids_fn=set,
-            refresh_fn=lambda: refresh_calls.append("refresh") or True,
+            sources=CoverSheetDialogSources(
+                reload_bid_areas_fn=list,
+                save_bid_areas_async_fn=lambda _changes, _completed: True,
+                get_used_area_uids_fn=set,
+                refresh_fn=lambda: refresh_calls.append("refresh") or True,
+            ),
         )
         try:
             module = importlib.import_module(
@@ -3276,14 +3317,15 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
         warnings = []
 
         def fail_reload():
-            raise RuntimeError("database unavailable")
+            raise _database_unavailable()
 
         dialog = _path_support_CoverSheetDialog(
             _path_support__FakeIconProvider(),
             None,
             _path_support__cover_sheet_data(),
-            reload_bid_areas_fn=fail_reload,
-            save_bid_areas_fn=lambda _changes: {},
+            sources=CoverSheetDialogSources(
+                reload_bid_areas_fn=fail_reload, save_bid_areas_fn=lambda _changes: {}
+            ),
         )
         try:
             module = importlib.import_module(
@@ -3332,9 +3374,11 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             _path_support__cover_sheet_data(),
-            reload_bid_areas_fn=list,
-            save_bid_areas_fn=lambda _changes: {},
-            refresh_fn=lambda: refresh_calls.append("refresh") or refresh_result,
+            sources=CoverSheetDialogSources(
+                reload_bid_areas_fn=list,
+                save_bid_areas_fn=lambda _changes: {},
+                refresh_fn=lambda: refresh_calls.append("refresh") or refresh_result,
+            ),
         )
         try:
             with (
@@ -3416,7 +3460,9 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             data,
-            reload_employees_fn=lambda: (list(data.employees), data.pay_classes),
+            sources=CoverSheetDialogSources(
+                reload_employees_fn=lambda: (list(data.employees), data.pay_classes)
+            ),
         )
         try:
             dialog.combo_estimator.blockSignals(True)
@@ -3469,7 +3515,9 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             data,
-            reload_employees_fn=lambda: (list(data.employees), data.pay_classes),
+            sources=CoverSheetDialogSources(
+                reload_employees_fn=lambda: (list(data.employees), data.pay_classes)
+            ),
         )
         try:
             module = importlib.import_module(
@@ -3506,8 +3554,10 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             data,
-            reload_employees_fn=lambda: (
-                reloads.append(True) or (list(data.employees), data.pay_classes)
+            sources=CoverSheetDialogSources(
+                reload_employees_fn=lambda: (
+                    reloads.append(True) or (list(data.employees), data.pay_classes)
+                )
             ),
         )
         module = importlib.import_module(
@@ -3818,7 +3868,9 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             completed(True)
             return True
 
-        dialog = self._dialog(save_cover_sheet_async_fn=save)
+        dialog = self._dialog(
+            sources=CoverSheetDialogSources(save_cover_sheet_async_fn=save),
+        )
         try:
             dialog.accept()
             self.assertEqual(len(submissions), 1)
@@ -3837,7 +3889,9 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             submissions.append(updates)
             return False
 
-        dialog = self._dialog(save_cover_sheet_async_fn=save)
+        dialog = self._dialog(
+            sources=CoverSheetDialogSources(save_cover_sheet_async_fn=save),
+        )
         try:
             dialog.accept()
             self.assertEqual(len(submissions), 1)
@@ -3859,7 +3913,9 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             submissions.append(updates)
             raise failure
 
-        dialog = self._dialog(save_cover_sheet_async_fn=save)
+        dialog = self._dialog(
+            sources=CoverSheetDialogSources(save_cover_sheet_async_fn=save),
+        )
         module = "ost_visualizer.presentation.dialogs.cover_sheet.dialog"
         try:
             dialog.edit_project_name.setText("Typed project")
@@ -3912,7 +3968,9 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             pending.append(completed)
             return True
 
-        dialog = self._dialog(save_cover_sheet_async_fn=save)
+        dialog = self._dialog(
+            sources=CoverSheetDialogSources(save_cover_sheet_async_fn=save),
+        )
         try:
             dialog.accept()
             self.assertEqual(len(pending), 1)
@@ -3964,10 +4022,12 @@ class CoverSheetMasterDataProjectionTests(unittest.TestCase):
             None,
             data,
             make_workspace_state_model(),
-            reload_employees_fn=employee_reload,
-            reload_job_statuses_fn=status_reload,
-            event_bus=bus,
-            database_id="db",
+            sources=CoverSheetDialogSources(
+                reload_employees_fn=employee_reload,
+                reload_job_statuses_fn=status_reload,
+                event_bus=bus,
+                database_id="db",
+            ),
         )
         try:
             dialog.edit_project_name.setText("Unsaved")
@@ -4077,7 +4137,9 @@ class CoverSheetDialogInaccessiblePathTests(_DialogCoverSheetPathFixture):
             _path_support__cover_sheet_data(
                 image_path=image_path, overlay_image_path=overlay_image_path
             ),
-            pdf_page_sizes_fn=lambda _path: self.fail("no PDF read is expected"),
+            sources=CoverSheetDialogSources(
+                pdf_page_sizes_fn=lambda _path: self.fail("no PDF read is expected")
+            ),
         )
 
     def test_dialog_opens_with_the_inaccessible_state_and_reason(self):
@@ -4296,3 +4358,68 @@ class CoverSheetMissingPathColorThemeTests(_DialogCoverSheetPathFixture):
         finally:
             dialog.close()
             dialog.deleteLater()
+
+
+class CoverSheetDialogFolderDeleteTests(_DialogCoverSheetPathFixture):
+    def _dialog(self, data):
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(), None, data
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        return dialog
+
+    def test_deleting_without_a_selection_changes_nothing(self):
+        dialog = self._dialog(_path_support__cover_sheet_data())
+        dialog.plan_tree.clearSelection()
+        dialog._delete_selected()
+        self.assertIn("p1", dialog._page_items)
+        self.assertEqual(dialog._deleted_page_uids, [])
+
+    def test_a_folder_with_pages_is_refused_with_a_warning(self):
+        data = _path_support__cover_sheet_data()
+        page = data.pages_without_folder.pop()
+        data.folders["f1"] = CoverSheetFolder(uid="f1", name="Folder", pages=[page])
+        dialog = self._dialog(data)
+        folder_item = dialog._folder_items["f1"]
+        folder_item.setSelected(True)
+        with patch(
+            "ost_visualizer.presentation.dialogs.cover_sheet.dialog.show_warning"
+        ) as warning:
+            dialog._delete_selected()
+        warning.assert_called_once_with(
+            dialog,
+            COVER_SHEET_DIALOG_TITLE_DELETE_VERIFICATION,
+            COVER_SHEET_DIALOG_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_NOT.format(
+                folder_name="Folder"
+            ),
+        )
+        self.assertIn("f1", dialog._folder_items)
+        self.assertEqual(dialog._deleted_folder_uids, [])
+        self.assertEqual(dialog._deleted_page_uids, [])
+
+    def test_empty_stored_and_new_folders_and_a_nested_page_are_removed(self):
+        data = _path_support__cover_sheet_data()
+        nested = _path_support__cover_sheet_data().pages_without_folder[0]
+        nested.uid = "p2"
+        data.folders["f1"] = CoverSheetFolder(uid="f1", name="Empty")
+        data.folders["f2"] = CoverSheetFolder(uid="f2", name="Holder", pages=[nested])
+        dialog = self._dialog(data)
+        dialog.plan_tree.clearSelection()
+        dialog._add_new_folder()
+        new_uid = next(iter(dialog._new_folder_items))
+        new_item = dialog._new_folder_items[new_uid][0]
+        holder = dialog._folder_items["f2"]
+        dialog.plan_tree.clearSelection()
+        for item in (dialog._folder_items["f1"], new_item, dialog._page_items["p2"]):
+            item.setSelected(True)
+        dialog._delete_selected()
+        self.assertNotIn("f1", dialog._folder_items)
+        self.assertEqual(dialog._deleted_folder_uids, ["f1"])
+        self.assertNotIn(new_uid, dialog._new_folder_items)
+        self.assertNotIn("p2", dialog._page_items)
+        self.assertNotIn("p2", dialog._page_rows)
+        self.assertEqual(dialog._deleted_page_uids, ["p2"])
+        self.assertEqual(holder.childCount(), 0)
+        self.assertIn("f2", dialog._folder_items)
+        self.assertIn("p1", dialog._page_items)

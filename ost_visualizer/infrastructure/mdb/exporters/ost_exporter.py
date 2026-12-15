@@ -3,6 +3,7 @@ import logging
 import os
 import tempfile
 from collections import defaultdict
+from dataclasses import dataclass
 from xml.etree.ElementTree import Element, SubElement
 
 from ....application.dtos.export_dto import (
@@ -16,6 +17,7 @@ from ....domain.entities.area import UNASSIGNED_AREA_UID
 from ....domain.entities.condition import Condition
 from ....domain.services.file_error_reasons import describe_write_failure
 from ....domain.services.uom_service import (
+    ConditionQuantityRequest,
     convert_and_round_quantity,
     is_supported_condition_type,
     normalize_uoms_for_calculations,
@@ -653,6 +655,143 @@ def _log_rejected_export(output_path: str, error: ValueError) -> None:
     logger.error("OST export rejected for %s: %s", output_path, error)
 
 
+@dataclass(frozen=True)
+class _ConditionQuantityInputs:
+    condition_type: int
+    width: float
+    depth: float
+    rise: float
+    run: float
+    grid_size1: float
+    grid_size2: float
+    gap: float
+    round_quantity: bool
+    round_up: float
+    calc_type1: int
+    calc_type2: int
+    calc_type3: int
+    uom1: int
+    uom2: int
+    uom3: int
+    height: float
+    thickness: float
+
+
+def _condition_props(condition_rows: list[dict[str, str]]) -> dict:
+    condition_props = {}
+    for cdn_row in condition_rows:
+        cdn_uid = cdn_row.get("UID", "")
+        condition_props[cdn_uid] = {
+            "type": int(cdn_row.get("Type", "0") or "0"),
+            "width": float(cdn_row.get("Width", "0") or "0"),
+            "depth": float(cdn_row.get("Depth", "0") or "0"),
+            "rise": float(cdn_row.get("Rise", "0") or "0"),
+            "run": float(cdn_row.get("Run", "0") or "0"),
+            "grid_size1": float(cdn_row.get("GridSize1", "0") or "0"),
+            "grid_size2": float(cdn_row.get("GridSize2", "0") or "0"),
+            "gap": float(cdn_row.get("Gap", "0") or "0"),
+            "round_quantity": str(cdn_row.get("RoundQuantity", "0") or "0")
+            in ("1", "True", "true"),
+            "round_up": float(cdn_row.get("RoundUp", "0") or "0"),
+        }
+    return condition_props
+
+
+def _condition_quantity_inputs(
+    cdn_row: dict[str, str], props: dict
+) -> _ConditionQuantityInputs:
+    return _ConditionQuantityInputs(
+        condition_type=props["type"],
+        width=props["width"],
+        depth=props["depth"],
+        rise=props["rise"],
+        run=props["run"],
+        grid_size1=props["grid_size1"],
+        grid_size2=props["grid_size2"],
+        gap=props["gap"],
+        round_quantity=props["round_quantity"],
+        round_up=props["round_up"],
+        calc_type1=int(cdn_row.get("Quantity1", "0") or "0"),
+        calc_type2=int(cdn_row.get("Quantity2", "0") or "0"),
+        calc_type3=int(cdn_row.get("Quantity3", "0") or "0"),
+        uom1=int(cdn_row.get("UOM1", "0") or "0"),
+        uom2=int(cdn_row.get("UOM2", "0") or "0"),
+        uom3=int(cdn_row.get("UOM3", "0") or "0"),
+        height=float(cdn_row.get("Height", "0") or "0"),
+        thickness=float(cdn_row.get("Thickness", "0") or "0"),
+    )
+
+
+def _takeoff_area_key(takeoff: dict[str, str]) -> tuple[str, str]:
+    return (
+        takeoff.get("BidAreaUID", UNASSIGNED_AREA_UID) or UNASSIGNED_AREA_UID,
+        takeoff.get("BidTypAreaUID", UNASSIGNED_AREA_UID) or UNASSIGNED_AREA_UID,
+    )
+
+
+def _takeoff_quantity_sign(takeoff: dict[str, str]) -> float:
+    return (
+        -1.0
+        if str(takeoff.get("IsNegativeQuantity", "0")).lower() in {"1", "-1", "true"}
+        else 1.0
+    )
+
+
+def _append_area_conditions(
+    area_container: Element,
+    area_totals: dict[tuple[str, str], list[float]],
+    cdn_uid: str,
+    inputs: _ConditionQuantityInputs,
+    area_condition_uid: int,
+) -> int:
+    if not area_totals:
+        area_totals[("0", "0")] = [0.0, 0.0, 0.0]
+    ordered_area_totals = sorted(
+        area_totals.items(),
+        key=lambda item: (
+            int(item[0][0] or "0"),
+            int(item[0][1] or "0"),
+        ),
+    )
+    area_condition_rows = []
+    for (area_uid, typ_area_uid), totals in ordered_area_totals:
+        converted_totals = (
+            convert_and_round_quantity(
+                totals[0],
+                inputs.uom1,
+                round_quantity=inputs.round_quantity,
+                round_up=inputs.round_up,
+            ),
+            convert_and_round_quantity(
+                totals[1],
+                inputs.uom2,
+                round_quantity=inputs.round_quantity,
+                round_up=inputs.round_up,
+            ),
+            convert_and_round_quantity(
+                totals[2],
+                inputs.uom3,
+                round_quantity=inputs.round_quantity,
+                round_up=inputs.round_up,
+            ),
+        )
+        area_condition = {
+            "UID": str(area_condition_uid),
+            "BidConditionUID": cdn_uid,
+            "AreaUID": area_uid,
+            "TypAreaUID": typ_area_uid,
+            "Quantity1": serialize_value(converted_totals[0]),
+            "Quantity2": serialize_value(converted_totals[1]),
+            "Quantity3": serialize_value(converted_totals[2]),
+        }
+        sorted_area = _sort_attrs(area_condition, element_type="BidAreaCondition")
+        area_condition_rows.append(sorted_area)
+        area_condition_uid += 1
+    for area_condition in reversed(area_condition_rows):
+        SubElement(area_container, "BidAreaCondition", area_condition)
+    return area_condition_uid
+
+
 class OstExporter:
     def __init__(self, uom_service: IUOMService):
         self._uom_service = uom_service
@@ -804,22 +943,7 @@ class OstExporter:
         for _t in all_takeoffs:
             takeoffs_by_condition[_t.get("BidConditionUID", "")].append(_t)
             takeoffs_by_parent[_t.get("ParentUID", "")].append(_t)
-        condition_props = {}
-        for cdn_row in condition_rows:
-            cdn_uid = cdn_row.get("UID", "")
-            condition_props[cdn_uid] = {
-                "type": int(cdn_row.get("Type", "0") or "0"),
-                "width": float(cdn_row.get("Width", "0") or "0"),
-                "depth": float(cdn_row.get("Depth", "0") or "0"),
-                "rise": float(cdn_row.get("Rise", "0") or "0"),
-                "run": float(cdn_row.get("Run", "0") or "0"),
-                "grid_size1": float(cdn_row.get("GridSize1", "0") or "0"),
-                "grid_size2": float(cdn_row.get("GridSize2", "0") or "0"),
-                "gap": float(cdn_row.get("Gap", "0") or "0"),
-                "round_quantity": str(cdn_row.get("RoundQuantity", "0") or "0")
-                in ("1", "True", "true"),
-                "round_up": float(cdn_row.get("RoundUp", "0") or "0"),
-            }
+        condition_props = _condition_props(condition_rows)
         area_condition_uid = 1
         for cdn_row in condition_rows:
             if "ExternalID" not in cdn_row or not cdn_row["ExternalID"]:
@@ -828,192 +952,146 @@ class OstExporter:
             sorted_cdn = _sort_attrs(filtered_cdn, element_type="BidCondition")
             cdn_elem = SubElement(container, "BidCondition", sorted_cdn)
             cdn_uid = cdn_row.get("UID", "")
-            _props = condition_props[cdn_uid]
-            condition_type = _props["type"]
-            width = _props["width"]
-            depth = _props["depth"]
-            rise = _props["rise"]
-            run = _props["run"]
-            grid_size1 = _props["grid_size1"]
-            grid_size2 = _props["grid_size2"]
-            gap = _props["gap"]
-            round_quantity = _props["round_quantity"]
-            round_up = _props["round_up"]
-            calc_type1 = int(cdn_row.get("Quantity1", "0") or "0")
-            calc_type2 = int(cdn_row.get("Quantity2", "0") or "0")
-            calc_type3 = int(cdn_row.get("Quantity3", "0") or "0")
-            uom1 = int(cdn_row.get("UOM1", "0") or "0")
-            uom2 = int(cdn_row.get("UOM2", "0") or "0")
-            uom3 = int(cdn_row.get("UOM3", "0") or "0")
-            height = float(cdn_row.get("Height", "0") or "0")
-            thickness = float(cdn_row.get("Thickness", "0") or "0")
+            inputs = _condition_quantity_inputs(cdn_row, condition_props[cdn_uid])
             condition_takeoffs = takeoffs_by_condition.get(cdn_uid, [])
-            if condition_takeoffs and not is_supported_condition_type(condition_type):
+            if condition_takeoffs and not is_supported_condition_type(
+                inputs.condition_type
+            ):
                 logger.warning(
                     "Exporting condition %s with zero quantities: unsupported "
                     "condition type %s",
                     cdn_uid,
-                    condition_type,
+                    inputs.condition_type,
                 )
                 condition_takeoffs = []
             area_container = SubElement(cdn_elem, "BidAreaConditions")
             area_totals: dict[tuple[str, str], list[float]] = {}
             if condition_takeoffs:
-                if condition_type == Condition.TYPE_AREA:
-                    main_takeoffs = [
-                        t
-                        for t in condition_takeoffs
-                        if (t.get("ParentUID", "0") or "0") == "0"
-                    ]
-                    for takeoff in main_takeoffs:
-                        area_key = (
-                            takeoff.get("BidAreaUID", UNASSIGNED_AREA_UID)
-                            or UNASSIGNED_AREA_UID,
-                            takeoff.get("BidTypAreaUID", UNASSIGNED_AREA_UID)
-                            or UNASSIGNED_AREA_UID,
-                        )
-                        position = parse_position(takeoff.get("Position", ""))
-                        takeoff_uid = takeoff.get("UID", "")
-                        children = takeoffs_by_parent.get(takeoff_uid, [])
-                        hole_positions = []
-                        att_footprint = 0.0
-                        att_perimeter = 0.0
-                        for child in children:
-                            child_cdn_uid = child.get("BidConditionUID", "")
-                            child_props = condition_props.get(child_cdn_uid, {})
-                            if child_props.get("type") == Condition.TYPE_AREA:
-                                child_pos = parse_position(child.get("Position", ""))
-                                if child_pos:
-                                    hole_positions.append(child_pos)
-                            if child_props.get("type") == Condition.TYPE_ATTACHMENT:
-                                w = child_props.get("width", 0.0)
-                                d = child_props.get("depth", 0.0)
-                                att_footprint += w * d
-                                att_perimeter += 2.0 * (w + d)
-                        q1, q2, q3 = self._uom_service.calculate_condition_quantities(
-                            condition_type=condition_type,
-                            calc_type1=calc_type1,
-                            calc_type2=calc_type2,
-                            calc_type3=calc_type3,
-                            uom1=0,
-                            uom2=0,
-                            uom3=0,
-                            width=width,
-                            height=height,
-                            depth=depth,
-                            thickness=thickness,
-                            position=position,
-                            hole_positions=hole_positions or None,
-                            attachment_footprint=att_footprint,
-                            attachment_perimeter=att_perimeter,
-                            rise=rise,
-                            run=run,
-                            grid_size1=grid_size1,
-                            grid_size2=grid_size2,
-                            gap=gap,
-                            round_quantity=False,
-                            round_up=0.0,
-                        )
-                        sign = (
-                            -1.0
-                            if str(takeoff.get("IsNegativeQuantity", "0")).lower()
-                            in {"1", "-1", "true"}
-                            else 1.0
-                        )
-                        _accumulate_raw_quantities(
-                            area_totals,
-                            area_key,
-                            (q1 * sign, q2 * sign, q3 * sign),
-                        )
-                else:
-                    for takeoff in condition_takeoffs:
-                        area_key = (
-                            takeoff.get("BidAreaUID", UNASSIGNED_AREA_UID)
-                            or UNASSIGNED_AREA_UID,
-                            takeoff.get("BidTypAreaUID", UNASSIGNED_AREA_UID)
-                            or UNASSIGNED_AREA_UID,
-                        )
-                        position = parse_position(takeoff.get("Position", ""))
-                        q1, q2, q3 = self._uom_service.calculate_condition_quantities(
-                            condition_type=condition_type,
-                            calc_type1=calc_type1,
-                            calc_type2=calc_type2,
-                            calc_type3=calc_type3,
-                            uom1=0,
-                            uom2=0,
-                            uom3=0,
-                            width=width,
-                            height=height,
-                            depth=depth,
-                            thickness=thickness,
-                            position=position,
-                            rise=rise,
-                            run=run,
-                            grid_size1=grid_size1,
-                            grid_size2=grid_size2,
-                            gap=gap,
-                            curve=int(takeoff.get("Curve", "-1") or "-1"),
-                            round_quantity=False,
-                            round_up=0.0,
-                        )
-                        sign = (
-                            -1.0
-                            if str(takeoff.get("IsNegativeQuantity", "0")).lower()
-                            in {"1", "-1", "true"}
-                            else 1.0
-                        )
-                        _accumulate_raw_quantities(
-                            area_totals,
-                            area_key,
-                            (q1 * sign, q2 * sign, q3 * sign),
-                        )
-            if not area_totals:
-                area_totals[("0", "0")] = [0.0, 0.0, 0.0]
-            ordered_area_totals = sorted(
-                area_totals.items(),
-                key=lambda item: (
-                    int(item[0][0] or "0"),
-                    int(item[0][1] or "0"),
-                ),
+                self._accumulate_condition_area_totals(
+                    area_totals,
+                    condition_takeoffs,
+                    inputs,
+                    takeoffs_by_parent,
+                    condition_props,
+                )
+            area_condition_uid = _append_area_conditions(
+                area_container, area_totals, cdn_uid, inputs, area_condition_uid
             )
-            area_condition_rows = []
-            for (area_uid, typ_area_uid), totals in ordered_area_totals:
-                converted_totals = (
-                    convert_and_round_quantity(
-                        totals[0],
-                        uom1,
-                        round_quantity=round_quantity,
-                        round_up=round_up,
-                    ),
-                    convert_and_round_quantity(
-                        totals[1],
-                        uom2,
-                        round_quantity=round_quantity,
-                        round_up=round_up,
-                    ),
-                    convert_and_round_quantity(
-                        totals[2],
-                        uom3,
-                        round_quantity=round_quantity,
-                        round_up=round_up,
-                    ),
+
+    def _accumulate_condition_area_totals(
+        self,
+        area_totals: dict[tuple[str, str], list[float]],
+        condition_takeoffs: list[dict[str, str]],
+        inputs: _ConditionQuantityInputs,
+        takeoffs_by_parent: dict[str, list[dict[str, str]]],
+        condition_props: dict,
+    ) -> None:
+        if inputs.condition_type == Condition.TYPE_AREA:
+            main_takeoffs = [
+                t for t in condition_takeoffs if (t.get("ParentUID", "0") or "0") == "0"
+            ]
+            for takeoff in main_takeoffs:
+                area_key = _takeoff_area_key(takeoff)
+                q1, q2, q3 = self._area_takeoff_quantities(
+                    takeoff, inputs, takeoffs_by_parent, condition_props
                 )
-                area_condition = {
-                    "UID": str(area_condition_uid),
-                    "BidConditionUID": cdn_uid,
-                    "AreaUID": area_uid,
-                    "TypAreaUID": typ_area_uid,
-                    "Quantity1": serialize_value(converted_totals[0]),
-                    "Quantity2": serialize_value(converted_totals[1]),
-                    "Quantity3": serialize_value(converted_totals[2]),
-                }
-                sorted_area = _sort_attrs(
-                    area_condition, element_type="BidAreaCondition"
+                sign = _takeoff_quantity_sign(takeoff)
+                _accumulate_raw_quantities(
+                    area_totals,
+                    area_key,
+                    (q1 * sign, q2 * sign, q3 * sign),
                 )
-                area_condition_rows.append(sorted_area)
-                area_condition_uid += 1
-            for area_condition in reversed(area_condition_rows):
-                SubElement(area_container, "BidAreaCondition", area_condition)
+        else:
+            for takeoff in condition_takeoffs:
+                area_key = _takeoff_area_key(takeoff)
+                q1, q2, q3 = self._non_area_takeoff_quantities(takeoff, inputs)
+                sign = _takeoff_quantity_sign(takeoff)
+                _accumulate_raw_quantities(
+                    area_totals,
+                    area_key,
+                    (q1 * sign, q2 * sign, q3 * sign),
+                )
+
+    def _area_takeoff_quantities(
+        self,
+        takeoff: dict[str, str],
+        inputs: _ConditionQuantityInputs,
+        takeoffs_by_parent: dict[str, list[dict[str, str]]],
+        condition_props: dict,
+    ):
+        position = parse_position(takeoff.get("Position", ""))
+        takeoff_uid = takeoff.get("UID", "")
+        children = takeoffs_by_parent.get(takeoff_uid, [])
+        hole_positions = []
+        att_footprint = 0.0
+        att_perimeter = 0.0
+        for child in children:
+            child_cdn_uid = child.get("BidConditionUID", "")
+            child_props = condition_props.get(child_cdn_uid, {})
+            if child_props.get("type") == Condition.TYPE_AREA:
+                child_pos = parse_position(child.get("Position", ""))
+                if child_pos:
+                    hole_positions.append(child_pos)
+            if child_props.get("type") == Condition.TYPE_ATTACHMENT:
+                w = child_props.get("width", 0.0)
+                d = child_props.get("depth", 0.0)
+                att_footprint += w * d
+                att_perimeter += 2.0 * (w + d)
+        return self._uom_service.calculate_condition_quantities(
+            ConditionQuantityRequest(
+                condition_type=inputs.condition_type,
+                calc_type1=inputs.calc_type1,
+                calc_type2=inputs.calc_type2,
+                calc_type3=inputs.calc_type3,
+                uom1=0,
+                uom2=0,
+                uom3=0,
+                width=inputs.width,
+                height=inputs.height,
+                depth=inputs.depth,
+                thickness=inputs.thickness,
+                position=position,
+                hole_positions=hole_positions or None,
+                attachment_footprint=att_footprint,
+                attachment_perimeter=att_perimeter,
+                rise=inputs.rise,
+                run=inputs.run,
+                grid_size1=inputs.grid_size1,
+                grid_size2=inputs.grid_size2,
+                gap=inputs.gap,
+                round_quantity=False,
+                round_up=0.0,
+            )
+        )
+
+    def _non_area_takeoff_quantities(
+        self, takeoff: dict[str, str], inputs: _ConditionQuantityInputs
+    ):
+        position = parse_position(takeoff.get("Position", ""))
+        return self._uom_service.calculate_condition_quantities(
+            ConditionQuantityRequest(
+                condition_type=inputs.condition_type,
+                calc_type1=inputs.calc_type1,
+                calc_type2=inputs.calc_type2,
+                calc_type3=inputs.calc_type3,
+                uom1=0,
+                uom2=0,
+                uom3=0,
+                width=inputs.width,
+                height=inputs.height,
+                depth=inputs.depth,
+                thickness=inputs.thickness,
+                position=position,
+                rise=inputs.rise,
+                run=inputs.run,
+                grid_size1=inputs.grid_size1,
+                grid_size2=inputs.grid_size2,
+                gap=inputs.gap,
+                curve=int(takeoff.get("Curve", "-1") or "-1"),
+                round_quantity=False,
+                round_up=0.0,
+            )
+        )
 
     def _build_pages_section(
         self,

@@ -1,6 +1,5 @@
 import logging
 import os
-import random
 import traceback
 import unittest
 import uuid
@@ -108,6 +107,9 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.dtos.detached_view_navigation import (
     DetachedViewNavigationSource,
 )
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.presentation.texts import (
     DETACHED_PAGE_VIEW_MANAGER_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     DETACHED_PAGE_VIEW_MANAGER_TITLE_SET_SCALE,
@@ -121,6 +123,74 @@ _SECOND_ATTEMPT = 2
 
 DEFAULT_CHAOS_SEEDS = (101, 202, 303, 404, 505)
 DEFAULT_CHAOS_STEPS = 35
+
+
+def _open_detached_window_targets_missing_page(target_page_uid) -> AssertionError:
+    return AssertionError(
+        f"open detached window targets missing page {target_page_uid!r}"
+    )
+
+
+def _detached_view_targets_a_page_after() -> AssertionError:
+    return AssertionError("detached view targets a page after all pages were deleted")
+
+
+def _queue_failed() -> RuntimeError:
+    return RuntimeError("queue failed")
+
+
+def _delete_failed() -> RuntimeError:
+    return RuntimeError("delete failed")
+
+
+def _latest_window_update_targets_deleted_page(latest_update) -> AssertionError:
+    return AssertionError(
+        f"latest window update targets deleted page: {latest_update!r}"
+    )
+
+
+def _unsubscribe_failed() -> RuntimeError:
+    return RuntimeError("unsubscribe failed")
+
+
+def _show_failed() -> RuntimeError:
+    return RuntimeError("show failed")
+
+
+def _access_unsubscribe_failed() -> RuntimeError:
+    return RuntimeError("access unsubscribe failed")
+
+
+def _pipeline_cleanup_failed() -> RuntimeError:
+    return RuntimeError("pipeline cleanup failed")
+
+
+def _signaler_cleanup_failed() -> RuntimeError:
+    return RuntimeError("signaler cleanup failed")
+
+
+def _window_close_failed() -> RuntimeError:
+    return RuntimeError("window close failed")
+
+
+def _first_subscription_failed() -> ValueError:
+    return ValueError("first subscription failed")
+
+
+def _clear_failed() -> RuntimeError:
+    return RuntimeError("clear failed")
+
+
+def _close_failed() -> RuntimeError:
+    return RuntimeError("close failed")
+
+
+def _subscription_failed() -> RuntimeError:
+    return RuntimeError("subscription failed")
+
+
+def _event_unsubscribe_failed() -> RuntimeError:
+    return RuntimeError("event unsubscribe failed")
 
 
 def _chaos_app():
@@ -223,7 +293,7 @@ class DetachedWindowChaosHarness:
     def __init__(self, seed: int, test_case: unittest.TestCase):
         self.seed = seed
         self.test_case = test_case
-        self.rng = random.Random(seed)
+        self.rng = NonCryptographicRandom(seed)
         self.history: list[ChaosActionResult] = []
         self.bid_ref = BidRef("detached.mdb", "bid-1")
         self.pages = [
@@ -381,9 +451,7 @@ class DetachedWindowChaosHarness:
             and self.manager._window is not None
             and self.view.target_page_uid not in page_uids
         ):
-            raise AssertionError(
-                f"open detached window targets missing page {self.view.target_page_uid!r}"
-            )
+            raise _open_detached_window_targets_missing_page(self.view.target_page_uid)
         if self.manager._window is not None:
             latest_update = (
                 self.manager._window.page_updates[-1]
@@ -391,17 +459,13 @@ class DetachedWindowChaosHarness:
                 else None
             )
             if latest_update and latest_update not in page_uids:
-                raise AssertionError(
-                    f"latest window update targets deleted page: {latest_update!r}"
-                )
+                raise _latest_window_update_targets_deleted_page(latest_update)
         if (
             not page_uids
             and self.manager._window is not None
             and self.view.target_page_uid
         ):
-            raise AssertionError(
-                "detached view targets a page after all pages were deleted"
-            )
+            raise _detached_view_targets_a_page_after()
 
     def _failure_message(self, index: int, action_name: str, exc: BaseException) -> str:
         return (
@@ -738,7 +802,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             def subscribe(self, event_type, callback):
                 self.attempts += 1
                 if self.attempts == _FOURTH_ATTEMPT:
-                    raise RuntimeError("subscription failed")
+                    raise _subscription_failed()
                 self.subscriptions.append((event_type, callback))
 
             def unsubscribe(self, event_type, callback):
@@ -774,11 +838,11 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             def subscribe(self, _event_type, _callback):
                 self.attempts += 1
                 if self.attempts == _THIRD_ATTEMPT:
-                    raise RuntimeError("subscription failed")
+                    raise _subscription_failed()
 
             def unsubscribe(self, event_type, _callback):
                 self.unsubscribed.append(event_type)
-                raise RuntimeError("unsubscribe failed")
+                raise _unsubscribe_failed()
 
         event_bus = FailingEventBus()
         with self.assertRaises(ExceptionGroup) as raised:
@@ -1146,7 +1210,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
 
         class PartialWindow(_detached_support_FakeConstructedWindow):
             def show_when_page_ready(self):
-                raise RuntimeError("show failed")
+                raise _show_failed()
 
             def close(self):
                 calls.append("close")
@@ -1819,7 +1883,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         class FailingAccess:
             def unsubscribe_access_state_changed(self, _callback):
                 calls.append("access-unsubscribe")
-                raise RuntimeError("access unsubscribe failed")
+                raise _access_unsubscribe_failed()
 
             def clear_plan_surface_interaction(self, surface_id):
                 calls.append(("access-clear", surface_id))
@@ -1831,17 +1895,17 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             def unsubscribe(self, event_name, _callback):
                 self.calls.append(event_name)
                 if len(self.calls) == 1:
-                    raise RuntimeError("event unsubscribe failed")
+                    raise _event_unsubscribe_failed()
 
         class FailingPipeline:
             def cleanup(self):
                 calls.append("pipeline-cleanup")
-                raise RuntimeError("pipeline cleanup failed")
+                raise _pipeline_cleanup_failed()
 
         class FailingSignaler:
             def cleanup(self):
                 calls.append("signaler-cleanup")
-                raise RuntimeError("signaler cleanup failed")
+                raise _signaler_cleanup_failed()
 
             def deleteLater(self):
                 calls.append("signaler-delete")
@@ -1849,7 +1913,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         class FailingWindow:
             def close(self):
                 calls.append("window-close")
-                raise RuntimeError("window close failed")
+                raise _window_close_failed()
 
         manager = DetachedPageViewManager.__new__(DetachedPageViewManager)
         manager.logger = logging.getLogger("test.detached_manager_shutdown")
@@ -3077,7 +3141,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         logged = []
 
         def fail_to_queue(*_args, **_kwargs):
-            raise RuntimeError("queue failed")
+            raise _queue_failed()
 
         write_service = SimpleNamespace(
             queue_page_setting_if_sql=fail_to_queue,
@@ -4300,7 +4364,7 @@ class _DetachedWorld:
             self.color_service,
             self.infrastructure,
             self.access,
-            factory,
+            window_factory=factory,
             write_service=self.write_service,
             annotation_write_service=self.annotation_write_service,
             parent_window=self.parent_window,
@@ -4418,7 +4482,7 @@ class DetachedWorldLifecycleTests(unittest.TestCase):
             world.color_service,
             world.infrastructure,
             world.access,
-            lambda **_options: None,
+            window_factory=lambda **_options: None,
         )
         self.addCleanup(other.shutdown)
         self.assertNotEqual(other._remote_surface_id, manager._remote_surface_id)
@@ -4456,7 +4520,7 @@ class DetachedWorldLifecycleTests(unittest.TestCase):
                 world.color_service,
                 world.infrastructure,
                 world.access,
-                lambda **_options: None,
+                window_factory=lambda **_options: None,
             )
         self.addCleanup(manager.shutdown)
         (options,) = created
@@ -4481,8 +4545,8 @@ class DetachedWorldLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(options["coalesce"]("previous", "current"), "current")
 
-    def test_open_view_passes_every_option_to_the_window_and_the_window_keeps_it(self):
-        world = _DetachedWorld(self)
+    @staticmethod
+    def _open_view_with_every_option(world):
         world.config.snap_to_grid_enabled = False
         world.config.snap_to_grid_threshold_px = 11
         world.config.snap_to_pdf_lines_enabled = False
@@ -4492,15 +4556,16 @@ class DetachedWorldLifecycleTests(unittest.TestCase):
         world.config.snap_to_right_angle_enabled = True
         world.config.snap_to_right_angle_threshold_px = 14
         geometry = QtCore.QByteArray(b"initial-geometry")
-        window = world.open(
+        return geometry, world.open(
             "p2",
             "named-view-x",
             initial_geometry=geometry,
             initial_is_maximized=True,
             initial_is_fullscreen=True,
         )
-        (options,) = world.factory_calls
-        view = world.repository.get_active_view()
+
+    def _assert_every_window_option(self, world, options, view, geometry):
+        manager = world.manager
         self.assertEqual(
             set(options),
             {
@@ -4551,7 +4616,6 @@ class DetachedWorldLifecycleTests(unittest.TestCase):
                 "parent",
             },
         )
-        manager = world.manager
         self.assertIs(options["icon_provider"], world.icon_provider)
         self.assertIs(options["view"], view)
         self.assertEqual(
@@ -4623,6 +4687,9 @@ class DetachedWorldLifecycleTests(unittest.TestCase):
             (False, 11, False, 12, False, 13, True, 14),
         )
         self.assertIs(options["parent"], world.parent_window)
+
+    def _assert_window_keeps_every_option(self, world, window, view, geometry):
+        manager = world.manager
         self.assertIs(window.parent(), world.parent_window)
         self.assertIs(window.view, view)
         self.assertIs(window.event_bus, world.bus)
@@ -4671,6 +4738,14 @@ class DetachedWorldLifecycleTests(unittest.TestCase):
             window._annotation_style_getter,
             world.parent_window.get_annotation_style_for_tool,
         )
+
+    def test_open_view_passes_every_option_to_the_window_and_the_window_keeps_it(self):
+        world = _DetachedWorld(self)
+        geometry, window = self._open_view_with_every_option(world)
+        (options,) = world.factory_calls
+        view = world.repository.get_active_view()
+        self._assert_every_window_option(world, options, view, geometry)
+        self._assert_window_keeps_every_option(world, window, view, geometry)
         self.assertEqual(world.manager.get_active_view(), view)
         self.assertEqual(
             options["on_scale_changed"].__func__,
@@ -5892,7 +5967,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
 
             def cleanup(self):
                 steps.append("pipeline-cleanup")
-                raise RuntimeError("pipeline cleanup failed")
+                raise _pipeline_cleanup_failed()
 
         class Signaler:
             def __init__(self, *_args):
@@ -5900,7 +5975,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
 
             def cleanup(self):
                 steps.append("signaler-cleanup")
-                raise RuntimeError("signaler cleanup failed")
+                raise _signaler_cleanup_failed()
 
         class Bus:
             def __init__(self):
@@ -5909,14 +5984,14 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
             def subscribe(self, _event, _callback):
                 self.attempts += 1
                 if self.attempts == _SECOND_ATTEMPT:
-                    raise RuntimeError("subscription failed")
+                    raise _subscription_failed()
 
             def unsubscribe(self, _event, _callback):
                 steps.append("unsubscribe")
 
         def failing_delete(signaler):
             steps.append("delete")
-            raise RuntimeError("delete failed")
+            raise _delete_failed()
 
         module = "ost_visualizer.presentation.managers.detached_page_view_manager."
         with (
@@ -5978,7 +6053,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
 
         class Bus:
             def subscribe(self, _event, _callback):
-                raise ValueError("first subscription failed")
+                raise _first_subscription_failed()
 
             def unsubscribe(self, _event, _callback):
                 steps.append("unsubscribe")
@@ -6014,7 +6089,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
                 pass
 
             def deleteLater(self):
-                raise RuntimeError("delete failed")
+                raise _delete_failed()
 
         class Window:
             def close(self):
@@ -6086,10 +6161,10 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
     ):
         class FailingAccess:
             def unsubscribe_access_state_changed(self, _callback):
-                raise RuntimeError("unsubscribe failed")
+                raise _unsubscribe_failed()
 
             def clear_plan_surface_interaction(self, _surface_id):
-                raise RuntimeError("clear failed")
+                raise _clear_failed()
 
         events = []
         window = SimpleNamespace()
@@ -6529,14 +6604,14 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
 
         class FailingAccess(_detached_support_FakePlanSurfaceAccessManager):
             def unsubscribe_access_state_changed(self, _callback):
-                raise RuntimeError("unsubscribe failed")
+                raise _unsubscribe_failed()
 
         class Window(_detached_support_FakeConstructedWindow):
             def show_when_page_ready(self):
-                raise RuntimeError("show failed")
+                raise _show_failed()
 
             def close(self):
-                raise RuntimeError("close failed")
+                raise _close_failed()
 
         view = AnnotationView(
             uid="view-1", bid_uid="bid-1", file_path="db", target_page_uid="p1"
@@ -6744,7 +6819,7 @@ class DetachedSecondPassResidualTests(unittest.TestCase):
     def test_failed_construction_releases_the_pipeline_and_signaler_references(self):
         class Bus:
             def subscribe(self, _event, _callback):
-                raise RuntimeError("subscription failed")
+                raise _subscription_failed()
 
             def unsubscribe(self, _event, _callback):
                 pass
@@ -6891,7 +6966,7 @@ class DetachedSecondPassResidualTests(unittest.TestCase):
                 self.unsubscribed += 1
 
             def clear_plan_surface_interaction(self, _surface_id):
-                raise RuntimeError("clear failed")
+                raise _clear_failed()
 
         manager = self._new_manager(
             logger=logging.getLogger("test.detached_release_clear"),

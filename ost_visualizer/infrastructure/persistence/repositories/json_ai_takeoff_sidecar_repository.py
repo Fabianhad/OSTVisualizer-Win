@@ -12,6 +12,7 @@ from ....domain.entities.ai_takeoff import (
     AiTakeoffSidecar,
     SidecarLoad,
 )
+from ...errors import invalid_sidecar_key, sidecar_is_larger_than_the_5
 
 MAX_SIDECAR_BYTES = 5 * 1024 * 1024
 _BID_KEY_PATTERN = re.compile(rf"[0-9a-f]{{{BID_KEY_LENGTH}}}")
@@ -43,7 +44,7 @@ class JsonAiTakeoffSidecarRepository:
         path = self._path(sidecar.bid_key)
         payload = (json.dumps(sidecar.to_dict(), indent=2) + "\n").encode("ascii")
         if len(payload) > MAX_SIDECAR_BYTES:
-            raise ValueError("The sidecar is larger than the 5 MB limit")
+            raise sidecar_is_larger_than_the_5()
         self._directory.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
         try:
@@ -55,5 +56,5 @@ class JsonAiTakeoffSidecarRepository:
 
     def _path(self, bid_key: str) -> Path:
         if not isinstance(bid_key, str) or not _BID_KEY_PATTERN.fullmatch(bid_key):
-            raise ValueError("Invalid sidecar key")
+            raise invalid_sidecar_key()
         return self._directory / f"{bid_key}.json"

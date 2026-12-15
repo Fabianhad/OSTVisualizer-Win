@@ -3,6 +3,8 @@ from pathlib import Path
 from pywintypes import com_error
 from win32com.shell import shell, shellcon
 
+from .errors import windows_machine_data_directory_is_unavailable
+
 APP_DATA_DIR_NAME = ".ost_visualizer"
 _OST_WORKING_DIR = Path("C:/OCS Documents/OST")
 _FALLBACK_WORKING_DIR = Path.home() / "Documents" / "OST"
@@ -20,9 +22,9 @@ def get_machine_app_data_dir() -> Path:
             None,
         )
     except (OSError, com_error) as exc:
-        raise OSError("Windows machine data directory is unavailable") from exc
+        raise windows_machine_data_directory_is_unavailable() from exc
     if not common_app_data:
-        raise OSError("Windows machine data directory is unavailable")
+        raise windows_machine_data_directory_is_unavailable()
     return Path(common_app_data) / "OST Visualizer"
 
 

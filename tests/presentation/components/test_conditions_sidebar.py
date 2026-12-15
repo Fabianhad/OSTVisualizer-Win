@@ -1455,6 +1455,84 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         sidebar.highlight_conditions({"c1"})
         return sidebar, deleted
 
+    def test_resolve_paste_target_maps_each_tree_item_kind(self):
+        sidebar = ConditionsSidebar(None)
+        self.addCleanup(sidebar.close)
+        sidebar.load_conditions(
+            {
+                "c1": Condition(
+                    uid="c1",
+                    name="Typed",
+                    ref_no=1,
+                    folder_uid="f1",
+                    cdn_type_uid="type-1",
+                    cdn_type_name="Type 1",
+                ),
+            },
+            {"f1": BidConditionFolder(uid="f1", name="Folder")},
+            "Project",
+        )
+        root = sidebar.tree.topLevelItem(0)
+        folder = sidebar._folder_items["f1"]
+        cdn_type = folder.child(0)
+        condition = sidebar._condition_items["c1"]
+        self.assertIsNone(sidebar._resolve_paste_target(None))
+        self.assertIsNone(
+            sidebar._resolve_paste_target(QtWidgets.QTreeWidgetItem(["plain"]))
+        )
+        self.assertEqual(
+            sidebar._resolve_paste_target(root),
+            {"kind": "root", "folder_uid": None, "cdn_type_uid": None},
+        )
+        self.assertEqual(
+            sidebar._resolve_paste_target(folder),
+            {"kind": "folder", "folder_uid": "f1", "cdn_type_uid": None},
+        )
+        self.assertEqual(
+            sidebar._resolve_paste_target(cdn_type),
+            {"kind": "cdn_type", "folder_uid": "f1", "cdn_type_uid": "type-1"},
+        )
+        self.assertEqual(
+            sidebar._resolve_paste_target(condition),
+            {"kind": "cdn_type", "folder_uid": "f1", "cdn_type_uid": "type-1"},
+        )
+        sidebar.set_group_by_type(False)
+        self.assertEqual(
+            sidebar._resolve_paste_target(sidebar._condition_items["c1"]),
+            {"kind": "folder", "folder_uid": "f1", "cdn_type_uid": None},
+        )
+        orphan = QtWidgets.QTreeWidgetItem(["orphan"])
+        orphan.setData(0, QtCore.Qt.ItemDataRole.UserRole, ("condition", "c9"))
+        self.assertIsNone(sidebar._resolve_paste_target(orphan))
+        unlabeled_parent = QtWidgets.QTreeWidgetItem(["parent"])
+        unlabeled_parent.addChild(orphan)
+        self.assertIsNone(sidebar._resolve_paste_target(orphan))
+        unknown = QtWidgets.QTreeWidgetItem(["unknown"])
+        unknown.setData(0, QtCore.Qt.ItemDataRole.UserRole, ("other", "x"))
+        self.assertIsNone(sidebar._resolve_paste_target(unknown))
+
+    def test_pending_condition_selection_is_applied_by_next_rebuild(self):
+        sidebar = ConditionsSidebar(None)
+        self.addCleanup(sidebar.close)
+        sidebar.load_conditions(
+            {"c1": Condition(uid="c1", name="Condition 1", ref_no=1)},
+            {},
+            "Project",
+        )
+        sidebar.highlight_conditions({"c1"})
+        sidebar.set_pending_condition_selection("c2")
+        self.assertEqual(sidebar._pending_condition_select_uid, "c2")
+        sidebar.load_conditions(
+            {
+                "c1": Condition(uid="c1", name="Condition 1", ref_no=1),
+                "c2": Condition(uid="c2", name="Condition 2", ref_no=2),
+            },
+            {},
+            "Project",
+        )
+        self.assertIsNone(sidebar._pending_condition_select_uid)
+        self.assertEqual(sidebar.get_selected_condition_uids(), ["c2"])
+
     def test_delete_key_invokes_condition_delete_for_tree_selection(self):
         sidebar, deleted = self._make_sidebar_with_selected_condition()
         sidebar.show()

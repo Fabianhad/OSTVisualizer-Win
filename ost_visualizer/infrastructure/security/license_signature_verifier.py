@@ -4,6 +4,19 @@ import hmac
 import logging
 
 from ...config.license_config import TRUSTED_LICENSE_PUBLIC_KEY_PEM
+from ..errors import (
+    empty_pem,
+    invalid_integer,
+    invalid_null,
+    invalid_pem_encoding,
+    invalid_public_key_structure,
+    truncated_public_key_data,
+    unexpected_end_of_public_key_data,
+    unexpected_trailing_public_key_data,
+    unsupported_public_key_algorithm,
+    unsupported_public_key_bit_string,
+    unsupported_public_key_length,
+)
 
 _PSS_TRAILER_BYTE = 0xBC
 _DER_SEQUENCE_TAG = 0x30
@@ -137,18 +150,18 @@ class LicenseSignatureVerifier:
             if line and not line.startswith("-----"):
                 lines.append(line)
         if not lines:
-            raise ValueError("empty PEM")
+            raise empty_pem()
         try:
             der = base64.b64decode("".join(lines), validate=True)
         except (ValueError, TypeError) as exc:
-            raise ValueError("invalid PEM encoding") from exc
+            raise invalid_pem_encoding() from exc
         parser = _DerReader(der)
         top = parser.read_sequence()
         if top.peek_tag() == _DER_SEQUENCE_TAG:
             algorithm = top.read_sequence()
             oid = algorithm.read_oid()
             if oid != _RSA_ENCRYPTION_OID:
-                raise ValueError("unsupported public key algorithm")
+                raise unsupported_public_key_algorithm()
             if not algorithm.eof():
                 algorithm.read_null()
             key_bits = top.read_bit_string()
@@ -187,11 +200,11 @@ class _DerReader:
 
     def ensure_eof(self) -> None:
         if not self.eof():
-            raise ValueError("unexpected trailing public key data")
+            raise unexpected_trailing_public_key_data()
 
     def peek_tag(self) -> int:
         if self.eof():
-            raise ValueError("unexpected end of public key data")
+            raise unexpected_end_of_public_key_data()
         return self._data[self._offset]
 
     def read_sequence(self) -> "_DerReader":
@@ -200,7 +213,7 @@ class _DerReader:
     def read_integer(self) -> int:
         value = self._read_tlv(0x02)
         if not value:
-            raise ValueError("invalid integer")
+            raise invalid_integer()
         return int.from_bytes(value, "big")
 
     def read_oid(self) -> bytes:
@@ -209,39 +222,39 @@ class _DerReader:
     def read_null(self) -> None:
         value = self._read_tlv(0x05)
         if value:
-            raise ValueError("invalid null")
+            raise invalid_null()
 
     def read_bit_string(self) -> bytes:
         value = self._read_tlv(0x03)
         if not value or value[0] != 0:
-            raise ValueError("unsupported public key bit string")
+            raise unsupported_public_key_bit_string()
         return value[1:]
 
     def _read_tlv(self, expected_tag: int) -> bytes:
         if self.eof() or self._data[self._offset] != expected_tag:
-            raise ValueError("invalid public key structure")
+            raise invalid_public_key_structure()
         self._offset += 1
         length = self._read_length()
         end = self._offset + length
         if end > len(self._data):
-            raise ValueError("truncated public key data")
+            raise truncated_public_key_data()
         value = self._data[self._offset : end]
         self._offset = end
         return value
 
     def _read_length(self) -> int:
         if self.eof():
-            raise ValueError("truncated public key data")
+            raise truncated_public_key_data()
         first = self._data[self._offset]
         self._offset += 1
         if first < _DER_LONG_LENGTH_FLAG:
             return first
         length_size = first & 0x7F
         if length_size == 0 or length_size > _MAX_DER_LENGTH_BYTES:
-            raise ValueError("unsupported public key length")
+            raise unsupported_public_key_length()
         end = self._offset + length_size
         if end > len(self._data):
-            raise ValueError("truncated public key data")
+            raise truncated_public_key_data()
         length = int.from_bytes(self._data[self._offset : end], "big")
         self._offset = end
         return length

@@ -18,6 +18,7 @@ from ost_visualizer.presentation.visualization.renderers.threejs.adapters.threej
     ThreejsMeshAdapter,
 )
 from ost_visualizer.presentation.visualization.renderers.threejs.threejs_renderer import (
+    ThreejsSceneOptions,
     _generate_html,
     visualize_with_threejs,
 )
@@ -40,6 +41,10 @@ from tests.presentation.visualization.renderers.threejs.export_support import (
     _takeoff_2d_entry as _export_support__takeoff_2d_entry,
     _TakeoffService as _export_support__TakeoffService,
 )
+
+
+def _unterminated_function(name) -> AssertionError:
+    return AssertionError(f"unterminated function {name}")
 
 
 def _embedded_scene(rendered_html):
@@ -297,8 +302,9 @@ class ThreejsHtmlViewerTests(unittest.TestCase):
         self.assertIn("updateCameraClipping(true)", html)
         self.assertNotIn("0.1, 100000", html)
 
-    def test_viewer_uses_layer_panel_visibility_wiring(self):
-        scene_data = {
+    @staticmethod
+    def _layer_panel_scene_data():
+        return {
             "title": "Layer Test",
             "geometries": [],
             "camera": {
@@ -387,7 +393,8 @@ class ThreejsHtmlViewerTests(unittest.TestCase):
                 }
             ],
         }
-        html = _generate_html(scene_data, "Layer Test")
+
+    def _assert_layer_panel_markup_and_registries(self, html):
         self.assertCodeIn('id="view-mode-switch"', html)
         self.assertCodeIn('id="view-mode-plan"', html)
         self.assertCodeIn('id="view-mode-3d"', html)
@@ -417,6 +424,8 @@ class ThreejsHtmlViewerTests(unittest.TestCase):
         self.assertCodeIn("function setAllGroupsVisible(visible)", html)
         self.assertCodeIn("function setRenderedObjectVisible(object, visible)", html)
         self.assertCodeIn("function createVisibilityRow(entry, registry, rows", html)
+
+    def _assert_layer_panel_sections(self, html):
         self.assertCodeIn("function buildPageCombo()", html)
         self.assertCodeIn("function setPage3dVisible(pageUid, visible)", html)
         self.assertCodeIn('checkbox.addEventListener("change"', html)
@@ -442,6 +451,8 @@ class ThreejsHtmlViewerTests(unittest.TestCase):
         self.assertCodeIn(
             "const takeoffs2D = Array.isArray(sceneData.takeoffs_2d)", html
         )
+
+    def _assert_plan_view_wiring(self, html):
         self.assertCodeIn("function fitPlanToViewport(force = false)", html)
         self.assertCodeIn("function renderPlanTakeoffs()", html)
         self.assertCodeIn(
@@ -476,6 +487,13 @@ class ThreejsHtmlViewerTests(unittest.TestCase):
             "section.appendChild(createVisibilityRow(entry, registry, rows))", html
         )
         self.assertCodeIn('swatchClass: "condition-color-swatch"', html)
+
+    def test_viewer_uses_layer_panel_visibility_wiring(self):
+        scene_data = self._layer_panel_scene_data()
+        html = _generate_html(scene_data, "Layer Test")
+        self._assert_layer_panel_markup_and_registries(html)
+        self._assert_layer_panel_sections(html)
+        self._assert_plan_view_wiring(html)
 
     def test_viewer_combines_layer_condition_and_area_visibility(self):
         html = _generate_html(
@@ -836,11 +854,13 @@ class ThreejsExportLayerTests(unittest.TestCase):
                     object(),
                     ColorService(),
                     _export_support__TakeoffService(),
-                    output_path=output_path,
-                    auto_open=True,
-                    pages=[],
-                    inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
-                    include_elevation_callouts=True,
+                    ThreejsSceneOptions(
+                        output_path=output_path,
+                        auto_open=True,
+                        pages=[],
+                        inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
+                        include_elevation_callouts=True,
+                    ),
                 )
             written_html = Path(output_path).read_text(encoding="utf-8")
         self.assertEqual(result, output_path)
@@ -861,10 +881,10 @@ class ThreejsExportLayerTests(unittest.TestCase):
         )
         self.assertNotIn("pdf_documents", captured_scene)
         build_kwargs = build_multi_page_data.call_args.kwargs
-        self.assertTrue(build_kwargs["include_elevation_callouts"])
+        self.assertTrue(build_kwargs["style"].include_elevation_callouts)
         self.assertEqual(build_kwargs["page_floor_elevations"], {"page-1": 0.0})
         self.assertEqual(
-            build_kwargs["elevation_callout_color"],
+            build_kwargs["style"].elevation_callout_color,
             Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
         )
         self.assertEqual(written_html, "<html></html>")
@@ -948,14 +968,16 @@ class ThreejsExportLayerTests(unittest.TestCase):
                 object(),
                 ColorService(),
                 _export_support__TakeoffService(),
-                output_path=str(Path(tmpdir) / "scene.html"),
-                auto_open=False,
-                pages=[],
-                inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
-                include_elevation_callouts=False,
+                ThreejsSceneOptions(
+                    output_path=str(Path(tmpdir) / "scene.html"),
+                    auto_open=False,
+                    pages=[],
+                    inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
+                    include_elevation_callouts=False,
+                ),
             )
         self.assertFalse(
-            build_multi_page_data.call_args.kwargs["include_elevation_callouts"]
+            build_multi_page_data.call_args.kwargs["style"].include_elevation_callouts
         )
         self.assertEqual(
             build_multi_page_data.call_args.kwargs["page_floor_elevations"],
@@ -1057,11 +1079,13 @@ class VisualizeWithThreejsPipelineTests(unittest.TestCase):
                 object(),
                 ColorService(),
                 _export_support__TakeoffService(),
-                output_path=target,
-                auto_open=auto_open,
-                inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
-                include_elevation_callouts=False,
-                **kwargs,
+                ThreejsSceneOptions(
+                    output_path=target,
+                    auto_open=auto_open,
+                    inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
+                    include_elevation_callouts=False,
+                    **kwargs,
+                ),
             )
             written = None
             if result and Path(result).exists():
@@ -1199,7 +1223,7 @@ def _extract_js_function(source, name):
             depth -= 1
             if depth == 0:
                 return source[start : index + 1]
-    raise AssertionError(f"unterminated function {name}")
+    raise _unterminated_function(name)
 
 
 def _run_node(script):

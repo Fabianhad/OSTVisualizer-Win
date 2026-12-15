@@ -9,6 +9,10 @@ from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
 from ost_visualizer.domain.entities.config import Config
 
 
+def _configuration_storage_unavailable() -> OSError:
+    return OSError("configuration storage unavailable")
+
+
 class _Repository:
     config_path = "memory"
 
@@ -22,7 +26,7 @@ class _Repository:
 
     def save(self, config):
         if self.fail:
-            raise OSError("configuration storage unavailable")
+            raise _configuration_storage_unavailable()
         self.persisted = deepcopy(config.to_dict())
         self.saved.append(deepcopy(self.persisted))
 

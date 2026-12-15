@@ -1,6 +1,7 @@
 import logging
 import uuid
 from collections.abc import Callable
+from typing import TypedDict, Unpack
 
 from ...application.dtos.ai_changeset_write_dtos import (
     AiChangesetCommit,
@@ -66,6 +67,7 @@ from ..texts import (
     AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_WAS_ALREADY_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_THE_SCALE_WAS_NOT_SAVED,
 )
+from ..utils.keyword_options import reject_unknown_options
 from .ai_changeset_approval import ApplyOutcome
 from .undo_redo_service import UndoRedoService
 
@@ -94,9 +96,35 @@ _UNDO_REFUSED_BY_STATUS = {
 }
 
 
+def _ignore_audit(_event: str, _details: dict) -> None:
+    return None
+
+
+def _ignore_assumptions(_items: tuple[Assumption, ...]) -> None:
+    return None
+
+
+def _never_blocked(_database_id: str) -> str:
+    return ""
+
+
+def _ignore_undo_refusal(
+    _label: str, _message: str, _discard: Callable[[], bool]
+) -> None:
+    return None
+
+
+class AiChangesetApplierHooks(TypedDict, total=False):
+    audit: Callable[[str, dict], None]
+    record_assumptions: Callable[[tuple[Assumption, ...]], None]
+    apply_blocked: Callable[[str], str]
+    undo_refused: Callable[[str, str, Callable[[], bool]], None]
+
+
 class AiChangesetApplier:
     def __init__(
         self,
+        *,
         write_service,
         project_data,
         undo_service: UndoRedoService,
@@ -106,15 +134,11 @@ class AiChangesetApplier:
         layer_uid: Callable[[], str | None],
         area_uid: Callable[[str], str | None],
         session_folder_name: str,
-        audit: Callable[[str, dict], None] = lambda _event, _details: None,
-        record_assumptions: Callable[[tuple[Assumption, ...]], None] = lambda _items: (
-            None
-        ),
-        apply_blocked: Callable[[str], str] = lambda _database_id: "",
-        undo_refused: Callable[
-            [str, str, Callable[[], bool]], None
-        ] = lambda _label, _message, _discard: None,
+        **hooks: Unpack[AiChangesetApplierHooks],
     ):
+        reject_unknown_options(
+            "AiChangesetApplier.__init__", hooks, AiChangesetApplierHooks
+        )
         self._write = write_service
         self._project = project_data
         self._undo_service = undo_service
@@ -124,10 +148,10 @@ class AiChangesetApplier:
         self._layer_uid = layer_uid
         self._area_uid = area_uid
         self._session_folder_name = session_folder_name
-        self._audit = audit
-        self._record_assumptions = record_assumptions
-        self._apply_blocked = apply_blocked
-        self._undo_refused = undo_refused
+        self._audit = hooks.get("audit", _ignore_audit)
+        self._record_assumptions = hooks.get("record_assumptions", _ignore_assumptions)
+        self._apply_blocked = hooks.get("apply_blocked", _never_blocked)
+        self._undo_refused = hooks.get("undo_refused", _ignore_undo_refusal)
         self._session_folders: dict[tuple[str, str], str] = {}
         self._undo_entries: dict[str, object] = {}
 

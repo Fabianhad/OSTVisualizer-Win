@@ -30,6 +30,14 @@ from tests.helpers.startup_import import (
 )
 
 
+def _cleanup_failed() -> OSError:
+    return OSError("cleanup failed")
+
+
+def _window_construction_failed() -> RuntimeError:
+    return RuntimeError("window construction failed")
+
+
 class ApplicationStartupFailureTests(unittest.TestCase):
     def test_main_window_construction_failure_shuts_down_configured_application(self):
         shutdown_calls = []
@@ -390,7 +398,7 @@ class ApplicationStartupWiringTests(unittest.TestCase):
 
     def test_shutdown_failure_on_exit_is_logged_and_keeps_the_exit_code(self):
         def failing_shutdown():
-            raise OSError("cleanup failed")
+            raise _cleanup_failed()
 
         self.lifecycle.shutdown = failing_shutdown
         self.app.exit_code = 5
@@ -403,10 +411,10 @@ class ApplicationStartupWiringTests(unittest.TestCase):
         self,
     ):
         def failing_shutdown():
-            raise OSError("cleanup failed")
+            raise _cleanup_failed()
 
         def failing_window(*_args, **_kwargs):
-            raise RuntimeError("window construction failed")
+            raise _window_construction_failed()
 
         self.lifecycle.shutdown = failing_shutdown
         with self.assertRaisesRegex(RuntimeError, "window construction failed"):

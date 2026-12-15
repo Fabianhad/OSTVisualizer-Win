@@ -672,57 +672,16 @@ class SelectionManagerMixin:
         raw_pos = cs.parse_position(takeoff.position)
         if not raw_pos:
             return []
+        return self._create_takeoff_handles(takeoff, condition, raw_pos, cs)
+
+    def _create_takeoff_handles(self, takeoff, condition, raw_pos, cs) -> list:
         tx_pos = cs.transform_vertices_to_2d(raw_pos)
         if condition.is_linear:
             if takeoff.curve >= 0 and len(raw_pos) >= _CURVED_POSITION_LENGTH:
-                rx1, ry1, rx2, ry2, rcx, rcy = raw_pos[:6]
-                rx1, ry1, rx2, ry2, rcx, rcy = self._linear_geom.proc_curved_pos(
-                    raw_pos, rx1, ry1, rx2, ry2, rcx, rcy
-                )
-                ctrl_tx = cs.transform_vertices_to_2d([rx1, ry1, rx2, ry2, rcx, rcy])
-                p0 = self._pt_to_scene(ctrl_tx[0], ctrl_tx[1])
-                p1 = self._pt_to_scene(ctrl_tx[2], ctrl_tx[3])
-                pc = self._pt_to_scene(ctrl_tx[4], ctrl_tx[5])
-                ep_cur = cursor_for_direction(p1.x() - p0.x(), p1.y() - p0.y())
-                mid_cur = resize_cursor_for_edge(p1.x() - p0.x(), p1.y() - p0.y())
-                return [
-                    self._make_selection_handle(
-                        p0.x(), p0.y(), self._CORNER_HALF, ep_cur
-                    ),
-                    self._make_selection_handle(
-                        p1.x(), p1.y(), self._CORNER_HALF, ep_cur
-                    ),
-                    self._make_selection_handle(
-                        pc.x(), pc.y(), self._CORNER_HALF, mid_cur
-                    ),
-                ]
+                return self._create_curved_linear_handles(raw_pos, cs)
             return self._make_endpoint_handles(tx_pos)
         if condition.is_area:
-            raw_pts = [(tx_pos[i], tx_pos[i + 1]) for i in range(0, len(tx_pos) - 1, 2)]
-            pts = [self._pt_to_scene(x, y) for x, y in raw_pts]
-            n = len(pts)
-            if n < _MIN_LINE_POINTS:
-                return []
-            handles = []
-            for i in range(n):
-                sp = pts[i]
-                prev_pt = pts[(i - 1) % n]
-                corner_cursor = resize_cursor_for_edge(
-                    sp.x() - prev_pt.x(), sp.y() - prev_pt.y()
-                )
-                handles.append(
-                    self._make_selection_handle(
-                        sp.x(), sp.y(), self._CORNER_HALF, corner_cursor
-                    )
-                )
-            for i in range(n):
-                s1, s2 = pts[i], pts[(i + 1) % n]
-                mx, my = (s1.x() + s2.x()) / 2, (s1.y() + s2.y()) / 2
-                mid_cursor = resize_cursor_for_edge(s2.x() - s1.x(), s2.y() - s1.y())
-                handles.append(
-                    self._make_selection_handle(mx, my, self._MID_HALF, mid_cursor)
-                )
-            return handles
+            return self._make_polygon_handles(tx_pos)
         if len(tx_pos) < _POINT_COORDINATE_COUNT:
             return []
         sp = self._pt_to_scene(tx_pos[0], tx_pos[1])
@@ -731,6 +690,50 @@ class SelectionManagerMixin:
                 sp.x(), sp.y(), self._CORNER_HALF, Qt.CursorShape.SizeAllCursor
             )
         ]
+
+    def _create_curved_linear_handles(self, raw_pos, cs) -> list:
+        rx1, ry1, rx2, ry2, rcx, rcy = raw_pos[:6]
+        rx1, ry1, rx2, ry2, rcx, rcy = self._linear_geom.proc_curved_pos(
+            raw_pos, rx1, ry1, rx2, ry2, rcx, rcy
+        )
+        ctrl_tx = cs.transform_vertices_to_2d([rx1, ry1, rx2, ry2, rcx, rcy])
+        p0 = self._pt_to_scene(ctrl_tx[0], ctrl_tx[1])
+        p1 = self._pt_to_scene(ctrl_tx[2], ctrl_tx[3])
+        pc = self._pt_to_scene(ctrl_tx[4], ctrl_tx[5])
+        ep_cur = cursor_for_direction(p1.x() - p0.x(), p1.y() - p0.y())
+        mid_cur = resize_cursor_for_edge(p1.x() - p0.x(), p1.y() - p0.y())
+        return [
+            self._make_selection_handle(p0.x(), p0.y(), self._CORNER_HALF, ep_cur),
+            self._make_selection_handle(p1.x(), p1.y(), self._CORNER_HALF, ep_cur),
+            self._make_selection_handle(pc.x(), pc.y(), self._CORNER_HALF, mid_cur),
+        ]
+
+    def _make_polygon_handles(self, tx: list) -> list:
+        raw_pts = [(tx[i], tx[i + 1]) for i in range(0, len(tx) - 1, 2)]
+        pts = [self._pt_to_scene(x, y) for x, y in raw_pts]
+        n = len(pts)
+        if n < _MIN_LINE_POINTS:
+            return []
+        handles = []
+        for i in range(n):
+            sp = pts[i]
+            prev_pt = pts[(i - 1) % n]
+            corner_cursor = resize_cursor_for_edge(
+                sp.x() - prev_pt.x(), sp.y() - prev_pt.y()
+            )
+            handles.append(
+                self._make_selection_handle(
+                    sp.x(), sp.y(), self._CORNER_HALF, corner_cursor
+                )
+            )
+        for i in range(n):
+            s1, s2 = pts[i], pts[(i + 1) % n]
+            mx, my = (s1.x() + s2.x()) / 2, (s1.y() + s2.y()) / 2
+            mid_cursor = resize_cursor_for_edge(s2.x() - s1.x(), s2.y() - s1.y())
+            handles.append(
+                self._make_selection_handle(mx, my, self._MID_HALF, mid_cursor)
+            )
+        return handles
 
     def _create_annotation_handles(self, ann, uid, cs) -> list:
         atype = ann.annotation_type
@@ -750,30 +753,7 @@ class SelectionManagerMixin:
                 )
             ]
         if atype == ANNOTATION_TYPE_INK:
-            items = self._uid_to_items.get(uid, [])
-            for item in items:
-                if isinstance(item, QGraphicsPathItem):
-                    path = item.path()
-                    if path.elementCount() >= _MIN_PATH_ELEMENTS:
-                        first = path.elementAt(0)
-                        last = path.elementAt(path.elementCount() - 1)
-                        p0 = item.mapToScene(first.x, first.y)
-                        p1 = item.mapToScene(last.x, last.y)
-                        return [
-                            self._make_selection_handle(
-                                p0.x(),
-                                p0.y(),
-                                self._CORNER_HALF,
-                                Qt.CursorShape.ArrowCursor,
-                            ),
-                            self._make_selection_handle(
-                                p1.x(),
-                                p1.y(),
-                                self._CORNER_HALF,
-                                Qt.CursorShape.ArrowCursor,
-                            ),
-                        ]
-            return []
+            return self._create_ink_annotation_handles(uid)
         if atype == ANNOTATION_TYPE_TEXT:
             return self._make_text_annotation_selection_items(ann, uid, cs)
         corners_ost = self._get_ann_corners_ost(ann)
@@ -790,32 +770,34 @@ class SelectionManagerMixin:
             atype in (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD)
             and len(pos) >= _TWO_POINT_POSITION_LENGTH
         ):
-            tx = cs.transform_vertices_to_2d(pos)
-            raw_pts = [(tx[i], tx[i + 1]) for i in range(0, len(tx) - 1, 2)]
-            pts = [self._pt_to_scene(x, y) for x, y in raw_pts]
-            n = len(pts)
-            if n < _MIN_LINE_POINTS:
-                return []
-            handles = []
-            for i in range(n):
-                sp = pts[i]
-                prev_pt = pts[(i - 1) % n]
-                corner_cursor = resize_cursor_for_edge(
-                    sp.x() - prev_pt.x(), sp.y() - prev_pt.y()
-                )
-                handles.append(
-                    self._make_selection_handle(
-                        sp.x(), sp.y(), self._CORNER_HALF, corner_cursor
-                    )
-                )
-            for i in range(n):
-                s1, s2 = pts[i], pts[(i + 1) % n]
-                mx, my = (s1.x() + s2.x()) / 2, (s1.y() + s2.y()) / 2
-                mid_cursor = resize_cursor_for_edge(s2.x() - s1.x(), s2.y() - s1.y())
-                handles.append(
-                    self._make_selection_handle(mx, my, self._MID_HALF, mid_cursor)
-                )
-            return handles
+            return self._make_polygon_handles(cs.transform_vertices_to_2d(pos))
+        return []
+
+    def _create_ink_annotation_handles(self, uid) -> list:
+        for item in self._uid_to_items.get(uid, []):
+            if not isinstance(item, QGraphicsPathItem):
+                continue
+            path = item.path()
+            if path.elementCount() < _MIN_PATH_ELEMENTS:
+                continue
+            first = path.elementAt(0)
+            last = path.elementAt(path.elementCount() - 1)
+            p0 = item.mapToScene(first.x, first.y)
+            p1 = item.mapToScene(last.x, last.y)
+            return [
+                self._make_selection_handle(
+                    p0.x(),
+                    p0.y(),
+                    self._CORNER_HALF,
+                    Qt.CursorShape.ArrowCursor,
+                ),
+                self._make_selection_handle(
+                    p1.x(),
+                    p1.y(),
+                    self._CORNER_HALF,
+                    Qt.CursorShape.ArrowCursor,
+                ),
+            ]
         return []
 
     def _text_annotation_resize_box_points(self, ann, cs) -> list:

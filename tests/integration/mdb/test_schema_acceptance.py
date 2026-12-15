@@ -9,6 +9,7 @@ from pathlib import Path
 from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
 )
+from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.database.writer_router import DatabaseProjectWriter
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.database_creator import (
@@ -36,6 +37,193 @@ from tests.helpers.mdb.schema_support import (
 )
 from tests.integration.ai_takeoff.access_app_support import in_access_child
 from tests.paths import REPO_ROOT
+
+_OWNED_ROW_SQL = "SELECT {columns_sql} FROM {table} WHERE [BidUID]=?"
+_ASSERT_OWNED_SQL = "SELECT [BidUID] FROM {table} WHERE [UID]=?"
+_ASSERT_ANCILLARY_GRAPH_SELECT_SQL = "SELECT COUNT(*) FROM {table} WHERE [BidUID]=?"
+_ASSERT_ANCILLARY_GRAPH_SELECT_2_SQL = "SELECT [GUID] FROM {table} WHERE {key}=?"
+
+
+_DUPLICATE_GRAPH_SOURCE_STATEMENTS = (
+    (
+        (
+            "INSERT INTO [Bids] "
+            "([UID], [BidNo], [JobName], [GUID], [CreateDateTime]) "
+            "VALUES (100, 1, 'Source', '{SOURCE-BID}', ?)"
+        ),
+        datetime(2000, 1, 1),
+    ),
+    (
+        (
+            "INSERT INTO [BidPages] ([UID], [BidUID], [Name], [GUID]) "
+            "VALUES (200, 100, 'Page', '{SOURCE-PAGE}')"
+        ),
+    ),
+    (
+        (
+            "UPDATE [Bids] SET [CoverSheetSelItemType]=1, "
+            "[CoverSheetSelItemUID]=200 WHERE [UID]=100"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidSettings] "
+            "([UID], [BidUID], [BidPageSelectedUID]) "
+            "VALUES (201, 100, 200)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidConditions] ([UID], [BidUID], [Name], [GUID]) "
+            "VALUES (300, 100, 'Condition', '{SOURCE-CONDITION}')"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidTakeoffs] "
+            "([UID], [BidUID], [BidConditionUID], [BidPageUID], [ParentUID]) "
+            "VALUES (400, 100, 300, 200, NULL)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidTakeoffs] "
+            "([UID], [BidUID], [BidConditionUID], [BidPageUID], [ParentUID]) "
+            "VALUES (401, 100, 300, 200, 400)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidDimensions] "
+            "([UID], [BidUID], [BidPageUID], [BidTakeoffFromUID], "
+            "[BidTakeoffToUID]) VALUES (500, 100, 200, 400, 401)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidComments] "
+            "([UID], [BidUID], [BidPageUID], [ParentCommentUID]) "
+            "VALUES (600, 100, 200, NULL)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidComments] "
+            "([UID], [BidUID], [BidPageUID], [ParentCommentUID]) "
+            "VALUES (601, 100, 200, 600)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidAreas] ([UID], [BidUID], [Name], [GUID]) "
+            "VALUES (700, 100, 'Area', '{SOURCE-AREA}')"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidTypAreas] ([UID], [BidUID], [Name]) "
+            "VALUES (800, 100, 'Typical Area')"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidTypAreaCounts] "
+            "([UID], [BidAreaUID], [BidTypAreaUID], [Count]) "
+            "VALUES (900, 700, 800, 3)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidLaborCostCodes] "
+            "([UID], [BidUID], [GUID]) VALUES (1000, 100, '{SOURCE-COST}')"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidLaborActivity] "
+            "([UID], [BidUID], [BidConditionUID], [BidLaborCostCodeUID]) "
+            "VALUES (1100, 100, 300, 1000)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidTakeoffTotals] "
+            "([UID], [BidUID], [BidPageUID], [BidAreaUID], "
+            "[BidTypAreaUID], [BidConditionUID]) "
+            "VALUES (1200, 100, 200, 700, 800, 300)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidLaborCostCodeTotals] "
+            "([UID], [BidUID], [BidPageUID], [BidAreaUID], "
+            "[BidLaborCostCodeUID]) VALUES (1300, 100, 200, 700, 1000)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidTypGroupViews] "
+            "([UID], [BidUID], [BidConditionUID], [BidPageUID]) "
+            "VALUES (1400, 100, 300, 200)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [AffectDPCTypGroupViews] "
+            "([UID], [BidUID], [BidTypGroupViewUID]) "
+            "VALUES (1500, 100, 1400)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidTypicalGroupTotals] "
+            "([UID], [BidUID], [BidPageUID], [BidAreaUID], "
+            "[BidConditionUID]) VALUES (1600, 100, 200, 700, 300)"
+        ),
+    ),
+    ("INSERT INTO [Boost] ([UID], [BidUID], [BidPageUID]) VALUES (1700, 100, 200)",),
+    (
+        (
+            "INSERT INTO [DPCCalcFilter] ([UID], [BidUID], [BidPageUID]) "
+            "VALUES (1800, 100, 200)"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [Employees] ([UID], [FirstName], [LastName]) "
+            "VALUES (1900, 'Assigned', 'Employee')"
+        ),
+    ),
+    (
+        (
+            "INSERT INTO [BidEmployees] "
+            "([UID], [BidUID], [EmployeeUID], [GUID]) "
+            "VALUES (1910, 100, 1900, '{SOURCE-ASSIGNMENT}')"
+        ),
+    ),
+    ("INSERT INTO [BidTransactionsHistory] ([UID], [BidUID]) VALUES (1950, 100)",),
+    ("INSERT INTO [STSTransactionHistory] ([UID], [BidUID]) VALUES (1960, 100)",),
+)
+
+
+def _seed_duplicate_graph_source(db_path):
+    connection = _schema_support__connect_mdb(db_path)
+    cursor = connection.cursor()
+    try:
+        for statement, *params in _DUPLICATE_GRAPH_SOURCE_STATEMENTS:
+            cursor.execute(statement, *params)
+        connection.commit()
+    finally:
+        cursor.close()
+        connection.close()
+
+
+def _duplicate_bid_with_new_writer(db_path, bid_uid):
+    writer = MdbWriter()
+    try:
+        return writer.duplicate_bid(str(db_path), bid_uid)
+    finally:
+        writer._conn_manager.close()
 
 
 class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
@@ -117,309 +305,14 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             db_path = Path(temp_dir) / "duplicate_graph.mdb"
             self.assertTrue(DatabaseCreator().create_database(db_path, "Duplicate"))
-            connection = _schema_support__connect_mdb(db_path)
-            cursor = connection.cursor()
-            try:
-                cursor.execute(
-                    "INSERT INTO [Bids] "
-                    "([UID], [BidNo], [JobName], [GUID], [CreateDateTime]) "
-                    "VALUES (100, 1, 'Source', '{SOURCE-BID}', ?)",
-                    datetime(2000, 1, 1),
-                )
-                cursor.execute(
-                    "INSERT INTO [BidPages] ([UID], [BidUID], [Name], [GUID]) "
-                    "VALUES (200, 100, 'Page', '{SOURCE-PAGE}')"
-                )
-                cursor.execute(
-                    "UPDATE [Bids] SET [CoverSheetSelItemType]=1, "
-                    "[CoverSheetSelItemUID]=200 WHERE [UID]=100"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidSettings] "
-                    "([UID], [BidUID], [BidPageSelectedUID]) "
-                    "VALUES (201, 100, 200)"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidConditions] ([UID], [BidUID], [Name], [GUID]) "
-                    "VALUES (300, 100, 'Condition', '{SOURCE-CONDITION}')"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidTakeoffs] "
-                    "([UID], [BidUID], [BidConditionUID], [BidPageUID], [ParentUID]) "
-                    "VALUES (400, 100, 300, 200, NULL)"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidTakeoffs] "
-                    "([UID], [BidUID], [BidConditionUID], [BidPageUID], [ParentUID]) "
-                    "VALUES (401, 100, 300, 200, 400)"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidDimensions] "
-                    "([UID], [BidUID], [BidPageUID], [BidTakeoffFromUID], "
-                    "[BidTakeoffToUID]) VALUES (500, 100, 200, 400, 401)"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidComments] "
-                    "([UID], [BidUID], [BidPageUID], [ParentCommentUID]) "
-                    "VALUES (600, 100, 200, NULL)"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidComments] "
-                    "([UID], [BidUID], [BidPageUID], [ParentCommentUID]) "
-                    "VALUES (601, 100, 200, 600)"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidAreas] ([UID], [BidUID], [Name], [GUID]) "
-                    "VALUES (700, 100, 'Area', '{SOURCE-AREA}')"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidTypAreas] ([UID], [BidUID], [Name]) "
-                    "VALUES (800, 100, 'Typical Area')"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidTypAreaCounts] "
-                    "([UID], [BidAreaUID], [BidTypAreaUID], [Count]) "
-                    "VALUES (900, 700, 800, 3)"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidLaborCostCodes] "
-                    "([UID], [BidUID], [GUID]) VALUES (1000, 100, '{SOURCE-COST}')"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidLaborActivity] "
-                    "([UID], [BidUID], [BidConditionUID], [BidLaborCostCodeUID]) "
-                    "VALUES (1100, 100, 300, 1000)"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidTakeoffTotals] "
-                    "([UID], [BidUID], [BidPageUID], [BidAreaUID], "
-                    "[BidTypAreaUID], [BidConditionUID]) "
-                    "VALUES (1200, 100, 200, 700, 800, 300)"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidLaborCostCodeTotals] "
-                    "([UID], [BidUID], [BidPageUID], [BidAreaUID], "
-                    "[BidLaborCostCodeUID]) VALUES (1300, 100, 200, 700, 1000)"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidTypGroupViews] "
-                    "([UID], [BidUID], [BidConditionUID], [BidPageUID]) "
-                    "VALUES (1400, 100, 300, 200)"
-                )
-                cursor.execute(
-                    "INSERT INTO [AffectDPCTypGroupViews] "
-                    "([UID], [BidUID], [BidTypGroupViewUID]) "
-                    "VALUES (1500, 100, 1400)"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidTypicalGroupTotals] "
-                    "([UID], [BidUID], [BidPageUID], [BidAreaUID], "
-                    "[BidConditionUID]) VALUES (1600, 100, 200, 700, 300)"
-                )
-                cursor.execute(
-                    "INSERT INTO [Boost] ([UID], [BidUID], [BidPageUID]) "
-                    "VALUES (1700, 100, 200)"
-                )
-                cursor.execute(
-                    "INSERT INTO [DPCCalcFilter] ([UID], [BidUID], [BidPageUID]) "
-                    "VALUES (1800, 100, 200)"
-                )
-                cursor.execute(
-                    "INSERT INTO [Employees] ([UID], [FirstName], [LastName]) "
-                    "VALUES (1900, 'Assigned', 'Employee')"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidEmployees] "
-                    "([UID], [BidUID], [EmployeeUID], [GUID]) "
-                    "VALUES (1910, 100, 1900, '{SOURCE-ASSIGNMENT}')"
-                )
-                cursor.execute(
-                    "INSERT INTO [BidTransactionsHistory] ([UID], [BidUID]) "
-                    "VALUES (1950, 100)"
-                )
-                cursor.execute(
-                    "INSERT INTO [STSTransactionHistory] ([UID], [BidUID]) "
-                    "VALUES (1960, 100)"
-                )
-                connection.commit()
-            finally:
-                cursor.close()
-                connection.close()
-            writer = MdbWriter()
-            try:
-                duplicate_uid = writer.duplicate_bid(str(db_path), "100")
-            finally:
-                writer._conn_manager.close()
+            _seed_duplicate_graph_source(db_path)
+            duplicate_uid = _duplicate_bid_with_new_writer(db_path, "100")
             self.assertIsNotNone(duplicate_uid)
-
-            def assert_ancillary_graph(cursor, owner_uid, forbidden_guids):
-                owner = int(owner_uid)
-
-                def owned_row(table, columns):
-                    rows = _schema_support__fetch_dicts(
-                        cursor,
-                        f"SELECT {', '.join(f'[{column}]' for column in columns)} "
-                        f"FROM [{table}] WHERE [BidUID]=?",
-                        owner,
-                    )
-                    self.assertEqual(len(rows), 1, table)
-                    return rows[0]
-
-                def assert_owned(table, uid):
-                    cursor.execute(
-                        f"SELECT [BidUID] FROM [{table}] WHERE [UID]=?", int(uid)
-                    )
-                    row = cursor.fetchone()
-                    self.assertIsNotNone(row, table)
-                    self.assertEqual(int(row[0]), owner, table)
-
-                cursor.execute(
-                    "SELECT [CoverSheetSelItemType], [CoverSheetSelItemUID] "
-                    ", [CreateDateTime] FROM [Bids] WHERE [UID]=?",
-                    owner,
-                )
-                cover_selection = cursor.fetchone()
-                self.assertEqual(int(cover_selection[0]), 1)
-                assert_owned("BidPages", cover_selection[1])
-                self.assertNotEqual(cover_selection[2], datetime(2000, 1, 1))
-                settings = owned_row("BidSettings", ("BidPageSelectedUID",))
-                assert_owned("BidPages", settings["BidPageSelectedUID"])
-                labor = owned_row(
-                    "BidLaborActivity",
-                    ("BidConditionUID", "BidLaborCostCodeUID"),
-                )
-                assert_owned("BidConditions", labor["BidConditionUID"])
-                assert_owned("BidLaborCostCodes", labor["BidLaborCostCodeUID"])
-                takeoff_total = owned_row(
-                    "BidTakeoffTotals",
-                    (
-                        "BidPageUID",
-                        "BidAreaUID",
-                        "BidTypAreaUID",
-                        "BidConditionUID",
-                    ),
-                )
-                assert_owned("BidPages", takeoff_total["BidPageUID"])
-                assert_owned("BidAreas", takeoff_total["BidAreaUID"])
-                assert_owned("BidTypAreas", takeoff_total["BidTypAreaUID"])
-                assert_owned("BidConditions", takeoff_total["BidConditionUID"])
-                labor_total = owned_row(
-                    "BidLaborCostCodeTotals",
-                    ("BidPageUID", "BidAreaUID", "BidLaborCostCodeUID"),
-                )
-                assert_owned("BidPages", labor_total["BidPageUID"])
-                assert_owned("BidAreas", labor_total["BidAreaUID"])
-                assert_owned("BidLaborCostCodes", labor_total["BidLaborCostCodeUID"])
-                view = owned_row(
-                    "BidTypGroupViews", ("UID", "BidPageUID", "BidConditionUID")
-                )
-                assert_owned("BidPages", view["BidPageUID"])
-                assert_owned("BidConditions", view["BidConditionUID"])
-                affected = owned_row("AffectDPCTypGroupViews", ("BidTypGroupViewUID",))
-                self.assertEqual(affected["BidTypGroupViewUID"], view["UID"])
-                typical_total = owned_row(
-                    "BidTypicalGroupTotals",
-                    ("BidPageUID", "BidAreaUID", "BidConditionUID"),
-                )
-                assert_owned("BidPages", typical_total["BidPageUID"])
-                assert_owned("BidAreas", typical_total["BidAreaUID"])
-                assert_owned("BidConditions", typical_total["BidConditionUID"])
-                for table in ("Boost", "DPCCalcFilter"):
-                    row = owned_row(table, ("BidPageUID",))
-                    assert_owned("BidPages", row["BidPageUID"])
-                assignment = owned_row("BidEmployees", ("EmployeeUID", "GUID"))
-                self.assertEqual(assignment["EmployeeUID"], 1900)
-                assignment_guid = str(assignment["GUID"] or "")
-                self.assertTrue(assignment_guid)
-                self.assertNotIn(assignment_guid, forbidden_guids)
-                for table in ("BidTransactionsHistory", "STSTransactionHistory"):
-                    cursor.execute(
-                        f"SELECT COUNT(*) FROM [{table}] WHERE [BidUID]=?", owner
-                    )
-                    self.assertEqual(int(cursor.fetchone()[0]), 0, table)
-                guids = {}
-                for table in (
-                    "Bids",
-                    "BidPages",
-                    "BidConditions",
-                    "BidAreas",
-                    "BidLaborCostCodes",
-                ):
-                    key = "UID" if table == "Bids" else "BidUID"
-                    cursor.execute(
-                        f"SELECT [GUID] FROM [{table}] WHERE [{key}]=?", owner
-                    )
-                    row = cursor.fetchone()
-                    self.assertIsNotNone(row, table)
-                    guid = str(row[0] or "")
-                    self.assertTrue(guid, table)
-                    self.assertNotIn(guid, forbidden_guids, table)
-                    guids[table] = guid
-                guids["BidEmployees"] = assignment_guid
-                self.assertEqual(len(set(guids.values())), len(guids))
-                return set(guids.values())
-
             connection = _schema_support__connect_mdb(db_path)
             cursor = connection.cursor()
             try:
-                cursor.execute(
-                    "UPDATE [BidTakeoffs] SET [ParentUID]=NULL WHERE [UID]=401"
-                )
-                cursor.execute("DELETE FROM [BidDimensions] WHERE [UID]=500")
-                cursor.execute("DELETE FROM [BidComments] WHERE [UID]=601")
-                cursor.execute(
-                    "UPDATE [BidTypAreaCounts] SET [Count]=9 WHERE [UID]=900"
-                )
-                takeoffs = _schema_support__fetch_dicts(
-                    cursor,
-                    "SELECT [UID], [ParentUID] FROM [BidTakeoffs] "
-                    "WHERE [BidUID]=? ORDER BY [UID]",
-                    int(duplicate_uid),
-                )
-                self.assertEqual(len(takeoffs), 2)
-                parent_uid = takeoffs[0]["UID"]
-                child_uid = takeoffs[1]["UID"]
-                self.assertEqual(takeoffs[1]["ParentUID"], parent_uid)
-                self.assertNotIn(parent_uid, {400, 401})
-                dimensions = _schema_support__fetch_dicts(
-                    cursor,
-                    "SELECT [BidTakeoffFromUID], [BidTakeoffToUID] "
-                    "FROM [BidDimensions] WHERE [BidUID]=?",
-                    int(duplicate_uid),
-                )
-                self.assertEqual(
-                    dimensions,
-                    [
-                        {
-                            "BidTakeoffFromUID": parent_uid,
-                            "BidTakeoffToUID": child_uid,
-                        }
-                    ],
-                )
-                comments = _schema_support__fetch_dicts(
-                    cursor,
-                    "SELECT [UID], [ParentCommentUID] FROM [BidComments] "
-                    "WHERE [BidUID]=? ORDER BY [UID]",
-                    int(duplicate_uid),
-                )
-                self.assertEqual(len(comments), 2)
-                self.assertEqual(comments[1]["ParentCommentUID"], comments[0]["UID"])
-                self.assertNotEqual(comments[0]["UID"], 600)
-                counts = _schema_support__fetch_dicts(
-                    cursor,
-                    "SELECT c.[BidAreaUID], c.[BidTypAreaUID], c.[Count] "
-                    "FROM ([BidTypAreaCounts] c INNER JOIN [BidAreas] a "
-                    "ON c.[BidAreaUID]=a.[UID]) INNER JOIN [BidTypAreas] t "
-                    "ON c.[BidTypAreaUID]=t.[UID] "
-                    "WHERE a.[BidUID]=? AND t.[BidUID]=?",
-                    int(duplicate_uid),
-                    int(duplicate_uid),
-                )
-                self.assertEqual(len(counts), 1)
-                self.assertEqual(counts[0]["Count"], 3)
-                self.assertNotEqual(counts[0]["BidAreaUID"], 700)
-                self.assertNotEqual(counts[0]["BidTypAreaUID"], 800)
-                duplicate_guids = assert_ancillary_graph(
+                self._assert_duplicate_hierarchy_relinked(cursor, duplicate_uid)
+                duplicate_guids = self._assert_ancillary_graph(
                     cursor,
                     duplicate_uid,
                     {
@@ -445,21 +338,13 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
                 connection.commit()
                 cursor.close()
                 connection.close()
-            reloaded_writer = MdbWriter()
-            try:
-                second_duplicate_uid = reloaded_writer.duplicate_bid(
-                    str(db_path), duplicate_uid
-                )
-            finally:
-                reloaded_writer._conn_manager.close()
+            second_duplicate_uid = _duplicate_bid_with_new_writer(
+                db_path, duplicate_uid
+            )
             self.assertIsNotNone(second_duplicate_uid)
-            connection = _schema_support__connect_mdb(db_path)
-            cursor = connection.cursor()
-            try:
-                assert_ancillary_graph(cursor, second_duplicate_uid, duplicate_guids)
-            finally:
-                cursor.close()
-                connection.close()
+            self._assert_ancillary_graph_in_file(
+                db_path, second_duplicate_uid, duplicate_guids
+            )
             cleanup_writer = MdbWriter()
             try:
                 self.assertTrue(cleanup_writer.delete_pages(str(db_path), ["200"]))
@@ -476,13 +361,9 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
                 )
             finally:
                 cleanup_writer._conn_manager.close()
-            connection = _schema_support__connect_mdb(db_path)
-            cursor = connection.cursor()
-            try:
-                assert_ancillary_graph(cursor, second_duplicate_uid, duplicate_guids)
-            finally:
-                cursor.close()
-                connection.close()
+            self._assert_ancillary_graph_in_file(
+                db_path, second_duplicate_uid, duplicate_guids
+            )
             reader = MdbReader()
             try:
                 conditions = reader.get_bid_data(str(db_path), second_duplicate_uid)[0]
@@ -490,6 +371,192 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
                 reader.close_connection()
             self.assertEqual(len(conditions), 1)
             self.assertIsNone(next(iter(conditions.values())).layer_uid)
+
+    def _assert_ancillary_graph_in_file(self, db_path, owner_uid, forbidden_guids):
+        connection = _schema_support__connect_mdb(db_path)
+        cursor = connection.cursor()
+        try:
+            self._assert_ancillary_graph(cursor, owner_uid, forbidden_guids)
+        finally:
+            cursor.close()
+            connection.close()
+
+    def _assert_duplicate_hierarchy_relinked(self, cursor, duplicate_uid):
+        cursor.execute("UPDATE [BidTakeoffs] SET [ParentUID]=NULL WHERE [UID]=401")
+        cursor.execute("DELETE FROM [BidDimensions] WHERE [UID]=500")
+        cursor.execute("DELETE FROM [BidComments] WHERE [UID]=601")
+        cursor.execute("UPDATE [BidTypAreaCounts] SET [Count]=9 WHERE [UID]=900")
+        takeoffs = _schema_support__fetch_dicts(
+            cursor,
+            "SELECT [UID], [ParentUID] FROM [BidTakeoffs] "
+            "WHERE [BidUID]=? ORDER BY [UID]",
+            int(duplicate_uid),
+        )
+        self.assertEqual(len(takeoffs), 2)
+        parent_uid = takeoffs[0]["UID"]
+        child_uid = takeoffs[1]["UID"]
+        self.assertEqual(takeoffs[1]["ParentUID"], parent_uid)
+        self.assertNotIn(parent_uid, {400, 401})
+        dimensions = _schema_support__fetch_dicts(
+            cursor,
+            "SELECT [BidTakeoffFromUID], [BidTakeoffToUID] "
+            "FROM [BidDimensions] WHERE [BidUID]=?",
+            int(duplicate_uid),
+        )
+        self.assertEqual(
+            dimensions,
+            [
+                {
+                    "BidTakeoffFromUID": parent_uid,
+                    "BidTakeoffToUID": child_uid,
+                }
+            ],
+        )
+        comments = _schema_support__fetch_dicts(
+            cursor,
+            "SELECT [UID], [ParentCommentUID] FROM [BidComments] "
+            "WHERE [BidUID]=? ORDER BY [UID]",
+            int(duplicate_uid),
+        )
+        self.assertEqual(len(comments), 2)
+        self.assertEqual(comments[1]["ParentCommentUID"], comments[0]["UID"])
+        self.assertNotEqual(comments[0]["UID"], 600)
+        counts = _schema_support__fetch_dicts(
+            cursor,
+            "SELECT c.[BidAreaUID], c.[BidTypAreaUID], c.[Count] "
+            "FROM ([BidTypAreaCounts] c INNER JOIN [BidAreas] a "
+            "ON c.[BidAreaUID]=a.[UID]) INNER JOIN [BidTypAreas] t "
+            "ON c.[BidTypAreaUID]=t.[UID] "
+            "WHERE a.[BidUID]=? AND t.[BidUID]=?",
+            int(duplicate_uid),
+            int(duplicate_uid),
+        )
+        self.assertEqual(len(counts), 1)
+        self.assertEqual(counts[0]["Count"], 3)
+        self.assertNotEqual(counts[0]["BidAreaUID"], 700)
+        self.assertNotEqual(counts[0]["BidTypAreaUID"], 800)
+
+    def _owned_row(self, cursor, owner, table, columns):
+        rows = _schema_support__fetch_dicts(
+            cursor,
+            _OWNED_ROW_SQL.format(
+                columns_sql=", ".join(f"[{column}]" for column in columns),
+                table=bracketed(table),
+            ),
+            owner,
+        )
+        self.assertEqual(len(rows), 1, table)
+        return rows[0]
+
+    def _assert_owned(self, cursor, owner, table, uid):
+        cursor.execute(_ASSERT_OWNED_SQL.format(table=bracketed(table)), int(uid))
+        row = cursor.fetchone()
+        self.assertIsNotNone(row, table)
+        self.assertEqual(int(row[0]), owner, table)
+
+    def _assert_ancillary_graph(self, cursor, owner_uid, forbidden_guids):
+        owner = int(owner_uid)
+        self._assert_owned_ancillary_references(cursor, owner)
+        return self._assert_distinct_ancillary_guids(cursor, owner, forbidden_guids)
+
+    def _assert_owned_ancillary_references(self, cursor, owner):
+        def owned_row(table, columns):
+            return self._owned_row(cursor, owner, table, columns)
+
+        def assert_owned(table, uid):
+            self._assert_owned(cursor, owner, table, uid)
+
+        cursor.execute(
+            "SELECT [CoverSheetSelItemType], [CoverSheetSelItemUID] "
+            ", [CreateDateTime] FROM [Bids] WHERE [UID]=?",
+            owner,
+        )
+        cover_selection = cursor.fetchone()
+        self.assertEqual(int(cover_selection[0]), 1)
+        assert_owned("BidPages", cover_selection[1])
+        self.assertNotEqual(cover_selection[2], datetime(2000, 1, 1))
+        settings = owned_row("BidSettings", ("BidPageSelectedUID",))
+        assert_owned("BidPages", settings["BidPageSelectedUID"])
+        labor = owned_row(
+            "BidLaborActivity",
+            ("BidConditionUID", "BidLaborCostCodeUID"),
+        )
+        assert_owned("BidConditions", labor["BidConditionUID"])
+        assert_owned("BidLaborCostCodes", labor["BidLaborCostCodeUID"])
+        takeoff_total = owned_row(
+            "BidTakeoffTotals",
+            (
+                "BidPageUID",
+                "BidAreaUID",
+                "BidTypAreaUID",
+                "BidConditionUID",
+            ),
+        )
+        assert_owned("BidPages", takeoff_total["BidPageUID"])
+        assert_owned("BidAreas", takeoff_total["BidAreaUID"])
+        assert_owned("BidTypAreas", takeoff_total["BidTypAreaUID"])
+        assert_owned("BidConditions", takeoff_total["BidConditionUID"])
+        labor_total = owned_row(
+            "BidLaborCostCodeTotals",
+            ("BidPageUID", "BidAreaUID", "BidLaborCostCodeUID"),
+        )
+        assert_owned("BidPages", labor_total["BidPageUID"])
+        assert_owned("BidAreas", labor_total["BidAreaUID"])
+        assert_owned("BidLaborCostCodes", labor_total["BidLaborCostCodeUID"])
+        view = owned_row("BidTypGroupViews", ("UID", "BidPageUID", "BidConditionUID"))
+        assert_owned("BidPages", view["BidPageUID"])
+        assert_owned("BidConditions", view["BidConditionUID"])
+        affected = owned_row("AffectDPCTypGroupViews", ("BidTypGroupViewUID",))
+        self.assertEqual(affected["BidTypGroupViewUID"], view["UID"])
+        typical_total = owned_row(
+            "BidTypicalGroupTotals",
+            ("BidPageUID", "BidAreaUID", "BidConditionUID"),
+        )
+        assert_owned("BidPages", typical_total["BidPageUID"])
+        assert_owned("BidAreas", typical_total["BidAreaUID"])
+        assert_owned("BidConditions", typical_total["BidConditionUID"])
+        for table in ("Boost", "DPCCalcFilter"):
+            row = owned_row(table, ("BidPageUID",))
+            assert_owned("BidPages", row["BidPageUID"])
+
+    def _assert_distinct_ancillary_guids(self, cursor, owner, forbidden_guids):
+        assignment = self._owned_row(
+            cursor, owner, "BidEmployees", ("EmployeeUID", "GUID")
+        )
+        self.assertEqual(assignment["EmployeeUID"], 1900)
+        assignment_guid = str(assignment["GUID"] or "")
+        self.assertTrue(assignment_guid)
+        self.assertNotIn(assignment_guid, forbidden_guids)
+        for table in ("BidTransactionsHistory", "STSTransactionHistory"):
+            cursor.execute(
+                _ASSERT_ANCILLARY_GRAPH_SELECT_SQL.format(table=bracketed(table)),
+                owner,
+            )
+            self.assertEqual(int(cursor.fetchone()[0]), 0, table)
+        guids = {}
+        for table in (
+            "Bids",
+            "BidPages",
+            "BidConditions",
+            "BidAreas",
+            "BidLaborCostCodes",
+        ):
+            key = "UID" if table == "Bids" else "BidUID"
+            cursor.execute(
+                _ASSERT_ANCILLARY_GRAPH_SELECT_2_SQL.format(
+                    table=bracketed(table), key=bracketed(key)
+                ),
+                owner,
+            )
+            row = cursor.fetchone()
+            self.assertIsNotNone(row, table)
+            guid = str(row[0] or "")
+            self.assertTrue(guid, table)
+            self.assertNotIn(guid, forbidden_guids, table)
+            guids[table] = guid
+        guids["BidEmployees"] = assignment_guid
+        self.assertEqual(len(set(guids.values())), len(guids))
+        return set(guids.values())
 
     @skips.requires_access
     def test_zz_duplicate_bid_round_trip_owns_its_complete_reference_graph(self):

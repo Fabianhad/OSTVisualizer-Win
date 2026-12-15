@@ -1,5 +1,6 @@
 import math
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from PySide6 import QtCore
 from PySide6.QtCore import QRect, Qt
@@ -45,6 +46,7 @@ from ....actions.action_ids import (
     ACTION_SHOW_OVERLAY_IMAGE,
 )
 from ....config import RIGHT_CLICK_CONTEXT_MENU_MAX_MS
+from ....errors import unknown_takeoff_transform
 from ....managers.context_menu_manager import ContextMenuManager
 from ....managers.shortcut_registry import (
     KEY_APPLY_OVERLAY_ALIGNMENT,
@@ -212,6 +214,52 @@ def _rotate_annotation(
     ):
         _update_ann_trailing_rotation(new_pos, snapped_deg)
     return new_pos
+
+
+_UNRESOLVED_CURSOR = object()
+
+
+@dataclass(frozen=True)
+class _DragRelease:
+    new_pos: list[float]
+    condition: object
+    sdx: float
+    sdy: float
+    commit: object
+
+
+@dataclass(frozen=True)
+class _TakeoffContextActions:
+    add_control_point: object
+    subtract_control_point: object
+    curved: object
+    assign: object
+    negative: object
+    reassign_condition_menu: object
+
+
+def _polygon_control_point_edited_position(target, raw_pos) -> list[float] | None:
+    point_count = len(raw_pos) // 2
+    if point_count < _MIN_POLYGON_POINTS or len(raw_pos) % 2 != 0:
+        return None
+    if target.kind == "edge":
+        if target.insert_point is None or not (0 <= target.edge_index < point_count):
+            return None
+        insert_at = (target.edge_index + 1) * 2
+        return [
+            *raw_pos[:insert_at],
+            float(target.insert_point[0]),
+            float(target.insert_point[1]),
+            *raw_pos[insert_at:],
+        ]
+    if target.kind == "vertex":
+        if point_count <= _MIN_POLYGON_POINTS or not (
+            0 <= target.vertex_index < point_count
+        ):
+            return None
+        remove_at = target.vertex_index * 2
+        return raw_pos[:remove_at] + raw_pos[remove_at + 2 :]
+    return None
 
 
 class InputHandlerMixin:
@@ -536,132 +584,163 @@ class InputHandlerMixin:
         advanced_mouse_controls = self._advanced_mouse_controls_active()
         vp_pos = event.position().toPoint()
         self._last_mouse_vp_pos = vp_pos
+        if self._mouse_press_in_overlay_mode(event, vp_pos, advanced_mouse_controls):
+            return
+        if self._mouse_press_in_inline_text_edit(event, vp_pos):
+            return
+        if self._mouse_press_selects_text_label(event, vp_pos):
+            return
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self._mouse_press_middle_button(event, advanced_mouse_controls)
+            return
+        if event.button() == Qt.MouseButton.RightButton:
+            self._mouse_press_right_button(event, vp_pos, advanced_mouse_controls)
+            return
+        if self._mouse_press_in_cursor_mode(event, vp_pos):
+            return
+        self._mouse_press_in_interaction_mode(event, vp_pos, advanced_mouse_controls)
+
+    def _mouse_press_in_overlay_mode(
+        self, event: QMouseEvent, vp_pos, advanced_mouse_controls: bool
+    ) -> bool:
         if self._cursor_mode == CURSOR_MODE_MOVE_OVERLAY:
             event.accept()
-            return
+            return True
         if self._cursor_mode == CURSOR_MODE_MOVE_OVERLAY_HANDLE:
             if (
                 event.button() == Qt.MouseButton.LeftButton
                 and self._is_over_overlay_move_handle(vp_pos)
             ) and self._begin_overlay_move(vp_pos):
                 event.accept()
-                return
+                return True
             if event.button() == Qt.MouseButton.LeftButton:
                 self._commit_overlay_move()
                 event.accept()
-                return
+                return True
             if (
                 event.button() != Qt.MouseButton.RightButton
                 or not advanced_mouse_controls
             ):
                 event.accept()
-                return
+                return True
         if self._cursor_mode == CURSOR_MODE_ALIGN_OVERLAY:
             if event.button() == Qt.MouseButton.LeftButton:
                 self._handle_overlay_align_press(vp_pos)
                 event.accept()
-                return
+                return True
             if (
                 event.button() != Qt.MouseButton.RightButton
                 or not advanced_mouse_controls
             ):
                 event.accept()
-                return
-        if (
+                return True
+        return False
+
+    def _mouse_press_in_inline_text_edit(self, event: QMouseEvent, vp_pos) -> bool:
+        if not (
             event.button() == Qt.MouseButton.LeftButton
             and self.is_text_annotation_inline_edit_active()
         ):
-            scene_pos = self.mapToScene(vp_pos)
-            if self._active_inline_text_editor_contains_scene_point(scene_pos):
-                super().mousePressEvent(event)
-                return
-            self._finish_active_inline_text_edit(commit=True)
-            event.accept()
-            return
+            return False
+        scene_pos = self.mapToScene(vp_pos)
+        if self._active_inline_text_editor_contains_scene_point(scene_pos):
+            super().mousePressEvent(event)
+            return True
+        self._finish_active_inline_text_edit(commit=True)
+        event.accept()
+        return True
+
+    def _mouse_press_selects_text_label(self, event: QMouseEvent, vp_pos) -> bool:
         rotate_handle_press = (
             event.button() == Qt.MouseButton.LeftButton
             and self._editing_enabled
             and self._cursor_mode in (CURSOR_MODE_ROTATE, CURSOR_MODE_SLOPE_ROTATE)
             and self._is_over_rotate_handle(vp_pos)
         )
-        if (
+        if not (
             event.button() == Qt.MouseButton.LeftButton
             and self._cursor_mode
             not in (CURSOR_MODE_PLACE, CURSOR_MODE_ANNOTATION_PLACE)
             and not rotate_handle_press
         ):
-            dimension_label = self._dimension_text_label_at(vp_pos)
-            if dimension_label is not None and self._select_dimension_text_label(
-                dimension_label
-            ):
+            return False
+        dimension_label = self._dimension_text_label_at(vp_pos)
+        if dimension_label is not None and self._select_dimension_text_label(
+            dimension_label
+        ):
+            self._clear_pdf_text_selection()
+            event.accept()
+            return True
+        text_label = self._condition_text_label_at(vp_pos)
+        if text_label is not None:
+            self._clear_pdf_text_selection()
+            self._select_condition_text_label(text_label)
+            event.accept()
+            return True
+        scene_pos = self.mapToScene(vp_pos)
+        text_uid = (
+            self.find_text_annotation_at(scene_pos) if self._selection_enabled else None
+        )
+        if not self._should_defer_text_annotation_press_side_effects(
+            scene_pos, event, text_uid
+        ):
+            self._clear_text_selection()
+            if text_uid is not None:
                 self._clear_pdf_text_selection()
-                event.accept()
-                return
-            text_label = self._condition_text_label_at(vp_pos)
-            if text_label is not None:
-                self._clear_pdf_text_selection()
-                self._select_condition_text_label(text_label)
-                event.accept()
-                return
-            scene_pos = self.mapToScene(vp_pos)
-            text_uid = (
-                self.find_text_annotation_at(scene_pos)
-                if self._selection_enabled
-                else None
-            )
-            if not self._should_defer_text_annotation_press_side_effects(
-                scene_pos, event, text_uid
-            ):
-                self._clear_text_selection()
-                if text_uid is not None:
-                    self._clear_pdf_text_selection()
-                    self._select_text_annotation_label(text_uid)
-        if event.button() == Qt.MouseButton.MiddleButton:
-            if not advanced_mouse_controls:
-                super().mousePressEvent(event)
-                return
-            if self._ctrl_held or self._cursor_mode == CURSOR_MODE_PLACE:
-                event.accept()
-                return
-            if (
-                self._persistent_cursor_mode == CURSOR_MODE_ZOOM
-                and self._pre_zoom_persistent_mode
-            ):
-                self._persistent_cursor_mode = self._pre_zoom_persistent_mode
-                self.cursor_mode_change_requested.emit(self._persistent_cursor_mode)
-                event.accept()
-                return
-            if not self._pre_zoom_persistent_mode:
-                self._pre_zoom_persistent_mode = self._persistent_cursor_mode
-            self._persistent_cursor_mode = CURSOR_MODE_ZOOM
-            self.cursor_mode_change_requested.emit(CURSOR_MODE_ZOOM)
+                self._select_text_annotation_label(text_uid)
+        return False
+
+    def _mouse_press_middle_button(
+        self, event: QMouseEvent, advanced_mouse_controls: bool
+    ) -> None:
+        if not advanced_mouse_controls:
+            super().mousePressEvent(event)
+            return
+        if self._ctrl_held or self._cursor_mode == CURSOR_MODE_PLACE:
             event.accept()
             return
-        if event.button() == Qt.MouseButton.RightButton:
-            self._suppress_next_context_menu = False
-            if not advanced_mouse_controls:
-                super().mousePressEvent(event)
-                return
-            if self._cursor_mode == CURSOR_MODE_PLACE:
-                event.accept()
-                return
-            if self._cursor_mode == CURSOR_MODE_ZOOM or self._ctrl_held:
-                self._mark_user_view_changed_during_load()
-                self._apply_zoom(1.0 / self.ZOOM_FACTOR)
-                self._publish_current_page_view_state()
-            self._right_pan_active = True
-            self._right_pan_press_pos = vp_pos
-            self._right_pan_press_timer.restart()
-            self._right_pan_dragged = False
-            self._pre_pan_persistent_mode = self._persistent_cursor_mode
-            self._panning = True
-            self._pan_view_changed = False
-            self._last_pan_point = vp_pos
-            if not self._ctrl_held:
-                self.cursor_mode_change_requested.emit(CURSOR_MODE_PAN)
-            self._update_cursor()
+        if (
+            self._persistent_cursor_mode == CURSOR_MODE_ZOOM
+            and self._pre_zoom_persistent_mode
+        ):
+            self._persistent_cursor_mode = self._pre_zoom_persistent_mode
+            self.cursor_mode_change_requested.emit(self._persistent_cursor_mode)
             event.accept()
             return
+        if not self._pre_zoom_persistent_mode:
+            self._pre_zoom_persistent_mode = self._persistent_cursor_mode
+        self._persistent_cursor_mode = CURSOR_MODE_ZOOM
+        self.cursor_mode_change_requested.emit(CURSOR_MODE_ZOOM)
+        event.accept()
+
+    def _mouse_press_right_button(
+        self, event: QMouseEvent, vp_pos, advanced_mouse_controls: bool
+    ) -> None:
+        self._suppress_next_context_menu = False
+        if not advanced_mouse_controls:
+            super().mousePressEvent(event)
+            return
+        if self._cursor_mode == CURSOR_MODE_PLACE:
+            event.accept()
+            return
+        if self._cursor_mode == CURSOR_MODE_ZOOM or self._ctrl_held:
+            self._mark_user_view_changed_during_load()
+            self._apply_zoom(1.0 / self.ZOOM_FACTOR)
+            self._publish_current_page_view_state()
+        self._right_pan_active = True
+        self._right_pan_press_pos = vp_pos
+        self._right_pan_press_timer.restart()
+        self._right_pan_dragged = False
+        self._pre_pan_persistent_mode = self._persistent_cursor_mode
+        self._panning = True
+        self._pan_view_changed = False
+        self._last_pan_point = vp_pos
+        if not self._ctrl_held:
+            self.cursor_mode_change_requested.emit(CURSOR_MODE_PAN)
+        self._update_cursor()
+        event.accept()
+
+    def _mouse_press_in_cursor_mode(self, event: QMouseEvent, vp_pos) -> bool:
         if self._cursor_mode == CURSOR_MODE_ZOOM:
             if event.button() == Qt.MouseButton.LeftButton:
                 self._rubber_band_origin = self.mapToScene(vp_pos)
@@ -672,116 +751,133 @@ class InputHandlerMixin:
                 event.accept()
             else:
                 super().mousePressEvent(event)
-        elif (
+            return False
+        if (
             self._cursor_mode == CURSOR_MODE_PLACE
             and event.button() == Qt.MouseButton.LeftButton
         ):
             self.handle_place_press(event)
-        elif (
+            return False
+        if (
             self._cursor_mode == CURSOR_MODE_ANNOTATION_PLACE
             and event.button() == Qt.MouseButton.LeftButton
         ):
-            if self.handle_annotation_place_press(event):
-                return
-        elif (
+            return bool(self.handle_annotation_place_press(event))
+        if (
             self._cursor_mode == CURSOR_MODE_PASTE_BACKOUT
             and event.button() == Qt.MouseButton.LeftButton
         ):
             self.handle_paste_backout_press(event)
-        elif (
+            return False
+        if (
             self._cursor_mode in (CURSOR_MODE_ROTATE, CURSOR_MODE_SLOPE_ROTATE)
             and self._editing_enabled
             and event.button() == Qt.MouseButton.LeftButton
         ):
-            if self._is_over_rotate_handle(vp_pos):
-                rotation_preview_uids = self._selected_rotation_preview_uids()
-                if self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE:
-                    rotation_preview_uids = {self._rotate_handle_uid}
-                if not self.request_geometry_edit_lease(rotation_preview_uids):
-                    event.accept()
-                    return
-                scene_pos = self.mapToScene(vp_pos)
-                dx = scene_pos.x() - self._rotate_center_scene.x()
-                dy = scene_pos.y() - self._rotate_center_scene.y()
-                self._rotation_drag_last_angle = math.degrees(math.atan2(dy, dx))
-                self._rotation_drag_accumulated_deg = 0.0
-                self._rotation_drag_uid = self._rotate_handle_uid
-                self._rotation_drag_active = True
-                self._rotation_drag_snapped_deg = 0.0
-                self._rotation_drag_orig_positions = {}
-                self._rotation_drag_orig_rotations = {}
-                self._rotation_drag_preview_items = []
-                if self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE:
-                    uid = self._rotate_handle_uid
-                    takeoff = self._current_takeoffs.get(uid)
-                    if takeoff is not None:
-                        self._rotation_drag_uid = uid
-                        self._rotation_drag_orig_rotations[uid] = takeoff.rotation
-                    else:
-                        self._rotation_drag_active = False
-                    event.accept()
-                    return
-                for sel_uid in rotation_preview_uids:
-                    t = self._current_takeoffs.get(sel_uid)
-                    if t:
-                        self._rotation_drag_orig_positions[sel_uid] = list(t.position)
-                        self._rotation_drag_orig_rotations[sel_uid] = t.rotation
-                    else:
-                        ann = self._current_annotations.get(sel_uid)
-                        if ann and ann.is_interactive:
-                            self._rotation_drag_orig_positions[sel_uid] = list(
-                                ann.position
-                            )
-                self._rotation_drag_handle_origins = [
-                    (info.item, QtCore.QPointF(info.item.pos()))
-                    for info in self._handle_infos
-                ]
-                seen_preview_items = set()
+            return self._mouse_press_in_rotate_mode(event, vp_pos)
+        return False
 
-                def _bake_rotation(item):
-                    if item.rotation() != 0.0:
-                        origin = item.transformOriginPoint()
-                        rot = item.rotation()
-                        bake = QTransform()
-                        bake.translate(origin.x(), origin.y())
-                        bake.rotate(rot)
-                        bake.translate(-origin.x(), -origin.y())
-                        item.setTransform(bake * item.transform())
-                        item.setRotation(0)
-                        item.setTransformOriginPoint(0, 0)
+    def _mouse_press_in_rotate_mode(self, event: QMouseEvent, vp_pos) -> bool:
+        if self._is_over_rotate_handle(vp_pos):
+            self._begin_rotation_handle_drag(event, vp_pos)
+            return True
+        scene_pos = self.mapToScene(vp_pos)
+        hit_uid = self.find_takeoff_at(scene_pos)
+        if not (hit_uid and hit_uid in self._selected_uids):
+            self._remove_rotate_handle()
+            self._apply_cursor_mode(CURSOR_MODE_SELECT)
+            self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
+        else:
+            self._remove_rotate_handle()
+        return False
 
-                def _register_preview_item(item):
-                    if item.data(2) == "condition_label":
-                        return
-                    key = id(item)
-                    if key in seen_preview_items:
-                        return
-                    seen_preview_items.add(key)
-                    local_center = item.mapFromScene(self._rotate_center_scene)
-                    item.setTransformOriginPoint(local_center)
-                    self._rotation_drag_preview_items.append(item)
-
-                for sel_uid in rotation_preview_uids:
-                    for item in self._uid_to_items.get(sel_uid, []):
-                        _bake_rotation(item)
-                        _register_preview_item(item)
-                for item in self._selection_items:
-                    if (
-                        isinstance(item, QGraphicsPathItem)
-                        and item.data(0) in rotation_preview_uids
-                    ):
-                        _bake_rotation(item)
-                        _register_preview_item(item)
-                event.accept()
-                return
-            scene_pos = self.mapToScene(vp_pos)
-            hit_uid = self.find_takeoff_at(scene_pos)
-            if not (hit_uid and hit_uid in self._selected_uids):
-                self._remove_rotate_handle()
-                self._apply_cursor_mode(CURSOR_MODE_SELECT)
-                self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
+    def _begin_rotation_handle_drag(self, event: QMouseEvent, vp_pos) -> None:
+        rotation_preview_uids = self._selected_rotation_preview_uids()
+        if self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE:
+            rotation_preview_uids = {self._rotate_handle_uid}
+        if not self.request_geometry_edit_lease(rotation_preview_uids):
+            event.accept()
+            return
+        scene_pos = self.mapToScene(vp_pos)
+        dx = scene_pos.x() - self._rotate_center_scene.x()
+        dy = scene_pos.y() - self._rotate_center_scene.y()
+        self._rotation_drag_last_angle = math.degrees(math.atan2(dy, dx))
+        self._rotation_drag_accumulated_deg = 0.0
+        self._rotation_drag_uid = self._rotate_handle_uid
+        self._rotation_drag_active = True
+        self._rotation_drag_snapped_deg = 0.0
+        self._rotation_drag_orig_positions = {}
+        self._rotation_drag_orig_rotations = {}
+        self._rotation_drag_preview_items = []
+        if self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE:
+            uid = self._rotate_handle_uid
+            takeoff = self._current_takeoffs.get(uid)
+            if takeoff is not None:
+                self._rotation_drag_uid = uid
+                self._rotation_drag_orig_rotations[uid] = takeoff.rotation
             else:
-                self._remove_rotate_handle()
+                self._rotation_drag_active = False
+            event.accept()
+            return
+        self._capture_rotation_drag_origins(rotation_preview_uids)
+        self._rotation_drag_handle_origins = [
+            (info.item, QtCore.QPointF(info.item.pos())) for info in self._handle_infos
+        ]
+        self._register_rotation_preview_items(rotation_preview_uids)
+        event.accept()
+
+    def _capture_rotation_drag_origins(self, rotation_preview_uids) -> None:
+        for sel_uid in rotation_preview_uids:
+            t = self._current_takeoffs.get(sel_uid)
+            if t:
+                self._rotation_drag_orig_positions[sel_uid] = list(t.position)
+                self._rotation_drag_orig_rotations[sel_uid] = t.rotation
+            else:
+                ann = self._current_annotations.get(sel_uid)
+                if ann and ann.is_interactive:
+                    self._rotation_drag_orig_positions[sel_uid] = list(ann.position)
+
+    @staticmethod
+    def _bake_item_rotation(item) -> None:
+        if item.rotation() != 0.0:
+            origin = item.transformOriginPoint()
+            rot = item.rotation()
+            bake = QTransform()
+            bake.translate(origin.x(), origin.y())
+            bake.rotate(rot)
+            bake.translate(-origin.x(), -origin.y())
+            item.setTransform(bake * item.transform())
+            item.setRotation(0)
+            item.setTransformOriginPoint(0, 0)
+
+    def _register_rotation_preview_item(self, item, seen_preview_items: set) -> None:
+        if item.data(2) == "condition_label":
+            return
+        key = id(item)
+        if key in seen_preview_items:
+            return
+        seen_preview_items.add(key)
+        local_center = item.mapFromScene(self._rotate_center_scene)
+        item.setTransformOriginPoint(local_center)
+        self._rotation_drag_preview_items.append(item)
+
+    def _register_rotation_preview_items(self, rotation_preview_uids) -> None:
+        seen_preview_items = set()
+        for sel_uid in rotation_preview_uids:
+            for item in self._uid_to_items.get(sel_uid, []):
+                self._bake_item_rotation(item)
+                self._register_rotation_preview_item(item, seen_preview_items)
+        for item in self._selection_items:
+            if (
+                isinstance(item, QGraphicsPathItem)
+                and item.data(0) in rotation_preview_uids
+            ):
+                self._bake_item_rotation(item)
+                self._register_rotation_preview_item(item, seen_preview_items)
+
+    def _mouse_press_in_interaction_mode(
+        self, event: QMouseEvent, vp_pos, advanced_mouse_controls: bool
+    ) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._cursor_mode not in (
             CURSOR_MODE_ZOOM,
             CURSOR_MODE_PLACE,
@@ -791,216 +887,7 @@ class InputHandlerMixin:
                 in (CURSOR_MODE_SELECT, CURSOR_MODE_ROTATE, CURSOR_MODE_SLOPE_ROTATE)
                 and self._selection_enabled
             ):
-                ctrl_zoom_requested = advanced_mouse_controls and (
-                    bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
-                    or self._ctrl_held
-                )
-                self._zoom_press_ctrl = (
-                    ctrl_zoom_requested and self._cursor_mode == CURSOR_MODE_SELECT
-                )
-                self._select_band_origin = self.mapToScene(vp_pos)
-                self._select_band_active = False
-                self._select_band_dragged = False
-                self._press_changed_selection = False
-                self._clear_drag_tracking(restore_preview=True)
-                if self._zoom_press_ctrl:
-                    event.accept()
-                    return
-                scene_pos = self.mapToScene(vp_pos)
-                multi = bool(
-                    event.modifiers()
-                    & (
-                        Qt.KeyboardModifier.ControlModifier
-                        | Qt.KeyboardModifier.ShiftModifier
-                    )
-                )
-                _can_start_drag = False
-                if self._editing_enabled and len(self._selected_uids) == 1:
-                    for info in self._handle_infos:
-                        if self._is_handle_info_at_viewport_pos(info, vp_pos):
-                            _can_start_drag = True
-                            break
-                if not _can_start_drag:
-                    hit_uid = (
-                        self.find_selected_movable_at(scene_pos)
-                        if self._editing_enabled
-                        else None
-                    )
-                    if not hit_uid:
-                        hit_uid = self.find_takeoff_at(scene_pos)
-                    hit_ann = (
-                        self._current_annotations.get(hit_uid) if hit_uid else None
-                    )
-                    if (
-                        hit_ann
-                        and hit_ann.is_hotlink
-                        and hit_uid not in self._selected_uids
-                    ):
-                        hit_uid = None
-                    if hit_uid:
-                        if hit_uid in self._selected_uids:
-                            _can_start_drag = True
-                        elif not multi:
-                            if any(
-                                u in self._selected_uids
-                                for u in self.find_takeoffs_at(scene_pos)
-                            ):
-                                _can_start_drag = True
-                            else:
-                                self._flush_dirty_positions()
-                                self._selected_uids = {hit_uid}
-                                self._on_selection_changed()
-                                self.update_selection_visuals()
-                                self._update_cursor(vp_pos)
-                                self._press_changed_selection = True
-                                _can_start_drag = True
-                if _can_start_drag and not self._editing_enabled:
-                    event.accept()
-                    return
-                if _can_start_drag:
-                    if not self.request_geometry_edit_lease(set(self._selected_uids)):
-                        self._clear_drag_tracking(restore_preview=True)
-                        self._select_band_origin = None
-                        event.accept()
-                        return
-                    if len(self._selected_uids) == 1:
-                        uid = next(iter(self._selected_uids))
-                        takeoff = self._current_takeoffs.get(uid)
-                        ann = (
-                            self._current_annotations.get(uid) if not takeoff else None
-                        )
-                        elem_pos = list(
-                            takeoff.position if takeoff else ann.position if ann else []
-                        )
-                        if elem_pos:
-                            self._drag_plan_item_uid = uid
-                            self._drag_orig_position = elem_pos
-                            self._drag_item_orig_positions = {
-                                id(item): item.pos()
-                                for item in self._uid_to_items.get(uid, [])
-                            }
-                            self._drag_item_orig_paths = {
-                                id(item): QPainterPath(item.path())
-                                for item in self._uid_to_items.get(uid, [])
-                                if isinstance(item, QGraphicsPathItem)
-                            }
-                            self._drag_item_orig_text_states = {
-                                id(item): (
-                                    item.toPlainText(),
-                                    item.textWidth(),
-                                    item.rotation(),
-                                    item.transformOriginPoint(),
-                                    item.font(),
-                                    item.defaultTextColor(),
-                                )
-                                for item in self._uid_to_items.get(uid, [])
-                                if isinstance(item, QGraphicsTextItem)
-                            }
-                            self._drag_uid_orig_items = {
-                                uid: list(self._uid_to_items.get(uid, []))
-                            }
-                            for info in self._handle_infos:
-                                self._drag_item_orig_positions[id(info.item)] = (
-                                    info.item.pos()
-                                )
-                            for item in self._selection_items:
-                                self._drag_item_orig_positions.setdefault(
-                                    id(item), item.pos()
-                                )
-                            self._drag_handle_index = -1
-                            for i, info in enumerate(self._handle_infos):
-                                if self._is_handle_info_at_viewport_pos(info, vp_pos):
-                                    self._drag_handle_index = i
-                                    break
-                            if takeoff:
-                                condition = self._current_conditions.get(
-                                    takeoff.condition_uid
-                                )
-                                if condition and condition.is_area:
-                                    self._drag_handle_corner_count = (
-                                        len(takeoff.position) // 2
-                                    )
-                                    self._drag_last_valid_new_pos = list(
-                                        takeoff.position
-                                    )
-                            elif ann and ann.can_resize:
-                                atype = ann.annotation_type
-                                if atype in (
-                                    ANNOTATION_TYPE_POLYGON,
-                                    ANNOTATION_TYPE_CLOUD,
-                                ):
-                                    self._drag_handle_corner_count = (
-                                        len(ann.position) // 2
-                                    )
-                                    self._drag_last_valid_new_pos = list(ann.position)
-                                elif atype in (
-                                    ANNOTATION_TYPE_RECT,
-                                    ANNOTATION_TYPE_OVAL,
-                                    ANNOTATION_TYPE_HIGHLIGHT,
-                                    ANNOTATION_TYPE_NAMED_VIEW,
-                                    ANNOTATION_TYPE_TEXT,
-                                ):
-                                    if (
-                                        atype != ANNOTATION_TYPE_TEXT
-                                        or len(ann.position)
-                                        >= _TEXT_BOX_POSITION_LENGTH
-                                    ):
-                                        self._drag_handle_corner_count = 4
-                                        if self._drag_handle_index >= 0:
-                                            self._unrotate_annotation_for_resize(
-                                                ann, uid
-                                            )
-                    elif len(self._selected_uids) > 1:
-                        self._drag_item_orig_positions = {}
-                        drag_uids = set(self._selected_uids)
-                        drag_uids.update(
-                            self._area_child_parent_map(self._selected_uids)
-                        )
-                        for uid in drag_uids:
-                            takeoff = self._current_takeoffs.get(uid)
-                            ann = (
-                                self._current_annotations.get(uid)
-                                if not takeoff
-                                else None
-                            )
-                            pos = (
-                                list(takeoff.position)
-                                if takeoff
-                                else list(ann.position)
-                                if ann
-                                else None
-                            )
-                            if pos:
-                                self._drag_multi_orig_positions[uid] = pos
-                                for item in self._uid_to_items.get(uid, []):
-                                    self._drag_item_orig_positions[id(item)] = (
-                                        item.pos()
-                                    )
-                        for item in self._selection_items:
-                            self._drag_item_orig_positions[id(item)] = item.pos()
-                if _can_start_drag:
-                    drag_positions = {}
-                    if self._drag_plan_item_uid and self._drag_orig_position:
-                        drag_positions[self._drag_plan_item_uid] = (
-                            self._drag_orig_position
-                        )
-                    elif self._drag_multi_orig_positions:
-                        drag_positions = self._drag_multi_orig_positions
-                    self.begin_intelligent_paste_drag_if_pending(drag_positions)
-                    self._update_cursor(vp_pos)
-                else:
-                    self.finish_intelligent_paste_placement()
-                    if (
-                        not multi
-                        and not self.find_hotlink_at(scene_pos)
-                        and self._begin_pdf_text_selection(scene_pos)
-                    ):
-                        self._select_band_origin = None
-                        self._select_band_active = False
-                        self._select_band_dragged = False
-                        event.accept()
-                        return
-                event.accept()
+                self._mouse_press_in_select_mode(event, vp_pos, advanced_mouse_controls)
             elif (
                 self._cursor_mode == CURSOR_MODE_PAN
                 and self._ctrl_held
@@ -1028,6 +915,194 @@ class InputHandlerMixin:
         else:
             super().mousePressEvent(event)
 
+    def _mouse_press_in_select_mode(
+        self, event: QMouseEvent, vp_pos, advanced_mouse_controls: bool
+    ) -> None:
+        ctrl_zoom_requested = advanced_mouse_controls and (
+            bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+            or self._ctrl_held
+        )
+        self._zoom_press_ctrl = (
+            ctrl_zoom_requested and self._cursor_mode == CURSOR_MODE_SELECT
+        )
+        self._select_band_origin = self.mapToScene(vp_pos)
+        self._select_band_active = False
+        self._select_band_dragged = False
+        self._press_changed_selection = False
+        self._clear_drag_tracking(restore_preview=True)
+        if self._zoom_press_ctrl:
+            event.accept()
+            return
+        scene_pos = self.mapToScene(vp_pos)
+        multi = bool(
+            event.modifiers()
+            & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        )
+        can_start_drag = self._mouse_press_can_start_drag(vp_pos, scene_pos, multi)
+        if can_start_drag and not self._editing_enabled:
+            event.accept()
+            return
+        if can_start_drag and not self._mouse_press_begin_drag_tracking(event, vp_pos):
+            return
+        if can_start_drag:
+            self._begin_pending_paste_drag(vp_pos)
+        else:
+            self.finish_intelligent_paste_placement()
+            if (
+                not multi
+                and not self.find_hotlink_at(scene_pos)
+                and self._begin_pdf_text_selection(scene_pos)
+            ):
+                self._select_band_origin = None
+                self._select_band_active = False
+                self._select_band_dragged = False
+                event.accept()
+                return
+        event.accept()
+
+    def _mouse_press_can_start_drag(self, vp_pos, scene_pos, multi: bool) -> bool:
+        if self._editing_enabled and len(self._selected_uids) == 1:
+            for info in self._handle_infos:
+                if self._is_handle_info_at_viewport_pos(info, vp_pos):
+                    return True
+        hit_uid = (
+            self.find_selected_movable_at(scene_pos) if self._editing_enabled else None
+        )
+        if not hit_uid:
+            hit_uid = self.find_takeoff_at(scene_pos)
+        hit_ann = self._current_annotations.get(hit_uid) if hit_uid else None
+        if hit_ann and hit_ann.is_hotlink and hit_uid not in self._selected_uids:
+            hit_uid = None
+        if not hit_uid:
+            return False
+        if hit_uid in self._selected_uids:
+            return True
+        if multi:
+            return False
+        if any(u in self._selected_uids for u in self.find_takeoffs_at(scene_pos)):
+            return True
+        self._flush_dirty_positions()
+        self._selected_uids = {hit_uid}
+        self._on_selection_changed()
+        self.update_selection_visuals()
+        self._update_cursor(vp_pos)
+        self._press_changed_selection = True
+        return True
+
+    def _mouse_press_begin_drag_tracking(self, event: QMouseEvent, vp_pos) -> bool:
+        if not self.request_geometry_edit_lease(set(self._selected_uids)):
+            self._clear_drag_tracking(restore_preview=True)
+            self._select_band_origin = None
+            event.accept()
+            return False
+        if len(self._selected_uids) == 1:
+            self._track_single_item_drag(vp_pos)
+        elif len(self._selected_uids) > 1:
+            self._track_multi_item_drag()
+        return True
+
+    def _track_single_item_drag(self, vp_pos) -> None:
+        uid = next(iter(self._selected_uids))
+        takeoff = self._current_takeoffs.get(uid)
+        ann = self._current_annotations.get(uid) if not takeoff else None
+        elem_pos = list(takeoff.position if takeoff else ann.position if ann else [])
+        if not elem_pos:
+            return
+        self._drag_plan_item_uid = uid
+        self._drag_orig_position = elem_pos
+        self._snapshot_drag_item_state(uid)
+        self._drag_handle_index = -1
+        for i, info in enumerate(self._handle_infos):
+            if self._is_handle_info_at_viewport_pos(info, vp_pos):
+                self._drag_handle_index = i
+                break
+        if takeoff:
+            self._init_area_drag_corners(takeoff)
+        elif ann and ann.can_resize:
+            self._init_annotation_resize_corners(ann, uid)
+
+    def _snapshot_drag_item_state(self, uid: str) -> None:
+        self._drag_item_orig_positions = {
+            id(item): item.pos() for item in self._uid_to_items.get(uid, [])
+        }
+        self._drag_item_orig_paths = {
+            id(item): QPainterPath(item.path())
+            for item in self._uid_to_items.get(uid, [])
+            if isinstance(item, QGraphicsPathItem)
+        }
+        self._drag_item_orig_text_states = {
+            id(item): (
+                item.toPlainText(),
+                item.textWidth(),
+                item.rotation(),
+                item.transformOriginPoint(),
+                item.font(),
+                item.defaultTextColor(),
+            )
+            for item in self._uid_to_items.get(uid, [])
+            if isinstance(item, QGraphicsTextItem)
+        }
+        self._drag_uid_orig_items = {uid: list(self._uid_to_items.get(uid, []))}
+        for info in self._handle_infos:
+            self._drag_item_orig_positions[id(info.item)] = info.item.pos()
+        for item in self._selection_items:
+            self._drag_item_orig_positions.setdefault(id(item), item.pos())
+
+    def _init_area_drag_corners(self, takeoff) -> None:
+        condition = self._current_conditions.get(takeoff.condition_uid)
+        if condition and condition.is_area:
+            self._drag_handle_corner_count = len(takeoff.position) // 2
+            self._drag_last_valid_new_pos = list(takeoff.position)
+
+    def _init_annotation_resize_corners(self, ann, uid: str) -> None:
+        atype = ann.annotation_type
+        if atype in (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD):
+            self._drag_handle_corner_count = len(ann.position) // 2
+            self._drag_last_valid_new_pos = list(ann.position)
+        elif atype in (
+            ANNOTATION_TYPE_RECT,
+            ANNOTATION_TYPE_OVAL,
+            ANNOTATION_TYPE_HIGHLIGHT,
+            ANNOTATION_TYPE_NAMED_VIEW,
+            ANNOTATION_TYPE_TEXT,
+        ) and (
+            atype != ANNOTATION_TYPE_TEXT
+            or len(ann.position) >= _TEXT_BOX_POSITION_LENGTH
+        ):
+            self._drag_handle_corner_count = 4
+            if self._drag_handle_index >= 0:
+                self._unrotate_annotation_for_resize(ann, uid)
+
+    def _track_multi_item_drag(self) -> None:
+        self._drag_item_orig_positions = {}
+        drag_uids = set(self._selected_uids)
+        drag_uids.update(self._area_child_parent_map(self._selected_uids))
+        for uid in drag_uids:
+            takeoff = self._current_takeoffs.get(uid)
+            ann = self._current_annotations.get(uid) if not takeoff else None
+            pos = (
+                list(takeoff.position)
+                if takeoff
+                else list(ann.position)
+                if ann
+                else None
+            )
+            if pos:
+                self._drag_multi_orig_positions[uid] = pos
+                for item in self._uid_to_items.get(uid, []):
+                    self._drag_item_orig_positions[id(item)] = item.pos()
+        for item in self._selection_items:
+            self._drag_item_orig_positions[id(item)] = item.pos()
+
+    def _begin_pending_paste_drag(self, vp_pos) -> None:
+        drag_positions = {}
+        if self._drag_plan_item_uid and self._drag_orig_position:
+            drag_positions[self._drag_plan_item_uid] = self._drag_orig_position
+        elif self._drag_multi_orig_positions:
+            drag_positions = self._drag_multi_orig_positions
+        self.begin_intelligent_paste_drag_if_pending(drag_positions)
+        self._update_cursor(vp_pos)
+
     def mouseMoveEvent(self, event: QMouseEvent):
         if (
             self._cursor_mode in EDITING_CURSOR_MODES
@@ -1039,10 +1114,54 @@ class InputHandlerMixin:
         self._last_mouse_vp_pos = cur_vp
         self._request_crosshair_repaint()
         self._clear_stale_drag_tracking_if_mouse_released(event)
+        if self._mouse_move_in_preview_mode(event, cur_vp):
+            return
+        if self._rotation_drag_active:
+            self._mouse_move_rotation_drag(event, cur_vp)
+            return
+        if self._pdf_text_drag_anchor is not None:
+            self._update_pdf_text_selection_drag(self.mapToScene(cur_vp))
+            event.accept()
+            return
+        if self._select_band_origin is not None and self._mouse_move_select_band(
+            event, cur_vp
+        ):
+            return
+        if self._rubber_band is not None and self._rubber_band_origin is not None:
+            vp_origin = self.mapFromScene(self._rubber_band_origin)
+            self._rubber_band.setGeometry(QRect(vp_origin, cur_vp).normalized())
+            event.accept()
+            return
+        if self._panning and self._last_pan_point is not None:
+            self._mouse_move_pan(cur_vp)
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+            self._update_cursor(cur_vp)
+
+    def _mouse_move_in_preview_mode(self, event: QMouseEvent, cur_vp) -> bool:
+        if self._cursor_mode in (
+            CURSOR_MODE_PLACE,
+            CURSOR_MODE_ANNOTATION_PLACE,
+            CURSOR_MODE_PASTE_BACKOUT,
+        ):
+            if not self._apply_pan_update(cur_vp):
+                self._mouse_move_update_mode_preview(cur_vp)
+            event.accept()
+            return True
+        if self._cursor_mode == CURSOR_MODE_MOVE_OVERLAY:
+            self._preview_overlay_move(self.mapToScene(cur_vp))
+            event.accept()
+            return True
+        if self._cursor_mode == CURSOR_MODE_ALIGN_OVERLAY:
+            if not self._apply_pan_update(cur_vp):
+                self._update_overlay_align_magnifier(cur_vp)
+            event.accept()
+            return True
+        return False
+
+    def _mouse_move_update_mode_preview(self, cur_vp) -> None:
         if self._cursor_mode == CURSOR_MODE_PLACE:
-            if self._apply_pan_update(cur_vp):
-                event.accept()
-                return
             if not self._place_flashing:
                 scene_pos = self.mapToScene(cur_vp)
                 condition = self._current_conditions.get(
@@ -1051,272 +1170,236 @@ class InputHandlerMixin:
                 cond_type = condition.condition_type if condition else -1
                 if self._should_update_place_preview(cond_type):
                     self.update_place_preview(scene_pos)
-            event.accept()
-            return
-        if self._cursor_mode == CURSOR_MODE_ANNOTATION_PLACE:
-            if self._apply_pan_update(cur_vp):
-                event.accept()
-                return
+        elif self._cursor_mode == CURSOR_MODE_ANNOTATION_PLACE:
             self.update_annotation_place_preview(self.mapToScene(cur_vp))
-            event.accept()
-            return
-        if self._cursor_mode == CURSOR_MODE_PASTE_BACKOUT:
-            if self._apply_pan_update(cur_vp):
-                event.accept()
-                return
+        else:
             self.update_paste_backout_preview(self.mapToScene(cur_vp))
-            event.accept()
+
+    def _mouse_move_rotation_drag(self, event: QMouseEvent, cur_vp) -> None:
+        scene_pos = self.mapToScene(cur_vp)
+        dx = scene_pos.x() - self._rotate_center_scene.x()
+        dy = scene_pos.y() - self._rotate_center_scene.y()
+        current_angle = math.degrees(math.atan2(dy, dx))
+        angle_step = current_angle - self._rotation_drag_last_angle
+        angle_step = (angle_step + 180) % 360 - 180
+        self._rotation_drag_last_angle = current_angle
+        self._rotation_drag_accumulated_deg += angle_step
+        mods = event.modifiers()
+        if mods & Qt.KeyboardModifier.ShiftModifier:
+            snapped_deg = self._rotation_drag_accumulated_deg
+        elif mods & Qt.KeyboardModifier.ControlModifier:
+            snapped_deg = round(self._rotation_drag_accumulated_deg / 45.0) * 45.0
+        else:
+            snapped_deg = round(self._rotation_drag_accumulated_deg / 15.0) * 15.0
+        if snapped_deg != self._rotation_drag_snapped_deg:
+            self._apply_rotation_drag_snap(snapped_deg)
+        event.accept()
+
+    def _apply_rotation_drag_snap(self, snapped_deg: float) -> None:
+        single = len(self._selected_uids) == 1
+        if self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE:
+            self._rotation_drag_snapped_deg = snapped_deg
+            self._update_rotation_handle_preview(snapped_deg)
             return
-        if self._cursor_mode == CURSOR_MODE_MOVE_OVERLAY:
-            self._preview_overlay_move(self.mapToScene(cur_vp))
-            event.accept()
+        if not self._rotation_drag_candidate_valid(single, snapped_deg):
             return
-        if self._cursor_mode == CURSOR_MODE_ALIGN_OVERLAY:
-            if not self._apply_pan_update(cur_vp):
-                self._update_overlay_align_magnifier(cur_vp)
+        self._rotation_drag_snapped_deg = snapped_deg
+        for item in self._rotation_drag_preview_items:
+            item.setRotation(snapped_deg)
+        self._update_rotation_handle_preview(snapped_deg)
+        rad = math.radians(snapped_deg)
+        cos_a = math.cos(rad)
+        sin_a = math.sin(rad)
+        cx = self._rotate_center_scene.x()
+        cy = self._rotate_center_scene.y()
+        for handle_item, orig_pos in self._rotation_drag_handle_origins:
+            hdx = orig_pos.x() - cx
+            hdy = orig_pos.y() - cy
+            handle_item.setPos(
+                cx + hdx * cos_a - hdy * sin_a,
+                cy + hdx * sin_a + hdy * cos_a,
+            )
+        if single:
+            self._update_rotation_drag_hole_preview(snapped_deg)
+
+    def _rotation_drag_candidate_valid(self, single: bool, snapped_deg: float):
+        if not single:
+            positions, rotations = self._multi_rotation_takeoff_candidates(snapped_deg)
+            return self._takeoff_children_valid_for_geometry_changes(
+                positions, rotations
+            )
+        takeoff = self._current_takeoffs.get(self._rotation_drag_uid)
+        condition = (
+            self._current_conditions.get(takeoff.condition_uid) if takeoff else None
+        )
+        if condition and condition.is_attachment:
+            return self._attachment_position_valid(
+                takeoff,
+                self._rotation_drag_orig_positions[takeoff.uid],
+                rotation=self._rotation_drag_orig_rotations[takeoff.uid]
+                + math.radians(snapped_deg),
+            )
+        if takeoff and takeoff.is_hole and condition and condition.is_area:
+            candidate_pos = rotate_position_coords(
+                self._rotation_drag_orig_positions[self._rotation_drag_uid],
+                snapped_deg,
+                is_area=True,
+            )
+            return self._validate_hole_position(
+                takeoff,
+                candidate_pos,
+            )
+        return True
+
+    def _update_rotation_drag_hole_preview(self, snapped_deg: float) -> None:
+        takeoff = self._current_takeoffs.get(self._rotation_drag_uid)
+        condition = (
+            self._current_conditions.get(takeoff.condition_uid) if takeoff else None
+        )
+        if takeoff and takeoff.is_hole and condition and condition.is_area:
+            rotated_pos = rotate_position_coords(
+                self._rotation_drag_orig_positions[self._rotation_drag_uid],
+                snapped_deg,
+                is_area=True,
+            )
+            cs = self._scene_builder.get_coordinate_system()
+            hole_tx = cs.transform_vertices_to_2d(rotated_pos)
+            hole_path = QPainterPath()
+            hole_path.moveTo(hole_tx[0], hole_tx[1])
+            for hi in range(2, len(hole_tx) - 1, 2):
+                hole_path.lineTo(hole_tx[hi], hole_tx[hi + 1])
+            hole_path.closeSubpath()
+            self._update_parent_hole_path(takeoff.parent_uid, takeoff.uid, hole_path)
+
+    def _mouse_move_select_band(self, event: QMouseEvent, cur_vp) -> bool:
+        vp_origin = self.mapFromScene(self._select_band_origin)
+        delta = cur_vp - vp_origin
+        if (
+            abs(delta.x()) > _SELECT_BAND_DRAG_THRESHOLD_PX
+            or abs(delta.y()) > _SELECT_BAND_DRAG_THRESHOLD_PX
+        ):
+            self._select_band_dragged = True
+        if (
+            self._zoom_press_ctrl
+            and self._select_band_dragged
+            and not self._select_band_active
+        ):
+            self._promote_select_band_to_zoom_band(cur_vp)
             event.accept()
-            return
-        if self._rotation_drag_active:
-            scene_pos = self.mapToScene(cur_vp)
-            dx = scene_pos.x() - self._rotate_center_scene.x()
-            dy = scene_pos.y() - self._rotate_center_scene.y()
-            current_angle = math.degrees(math.atan2(dy, dx))
-            angle_step = current_angle - self._rotation_drag_last_angle
-            angle_step = (angle_step + 180) % 360 - 180
-            self._rotation_drag_last_angle = current_angle
-            self._rotation_drag_accumulated_deg += angle_step
-            mods = event.modifiers()
-            if mods & Qt.KeyboardModifier.ShiftModifier:
-                snapped_deg = self._rotation_drag_accumulated_deg
-            elif mods & Qt.KeyboardModifier.ControlModifier:
-                snapped_deg = round(self._rotation_drag_accumulated_deg / 45.0) * 45.0
-            else:
-                snapped_deg = round(self._rotation_drag_accumulated_deg / 15.0) * 15.0
-            if snapped_deg != self._rotation_drag_snapped_deg:
-                single = len(self._selected_uids) == 1
-                if self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE:
-                    self._rotation_drag_snapped_deg = snapped_deg
-                    self._update_rotation_handle_preview(snapped_deg)
-                    event.accept()
-                    return
-                if single:
-                    takeoff = self._current_takeoffs.get(self._rotation_drag_uid)
-                    condition = (
-                        self._current_conditions.get(takeoff.condition_uid)
-                        if takeoff
-                        else None
-                    )
-                    if condition and condition.is_attachment:
-                        if not self._attachment_position_valid(
-                            takeoff,
-                            self._rotation_drag_orig_positions[takeoff.uid],
-                            rotation=self._rotation_drag_orig_rotations[takeoff.uid]
-                            + math.radians(snapped_deg),
-                        ):
-                            event.accept()
-                            return
-                    elif (
-                        takeoff and takeoff.is_hole and condition and condition.is_area
-                    ):
-                        candidate_pos = rotate_position_coords(
-                            self._rotation_drag_orig_positions[self._rotation_drag_uid],
-                            snapped_deg,
-                            is_area=True,
-                        )
-                        if not self._validate_hole_position(
-                            takeoff,
-                            candidate_pos,
-                        ):
-                            event.accept()
-                            return
-                else:
-                    positions, rotations = self._multi_rotation_takeoff_candidates(
-                        snapped_deg
-                    )
-                    if not self._takeoff_children_valid_for_geometry_changes(
-                        positions, rotations
-                    ):
-                        event.accept()
-                        return
-                self._rotation_drag_snapped_deg = snapped_deg
-                for item in self._rotation_drag_preview_items:
-                    item.setRotation(snapped_deg)
-                self._update_rotation_handle_preview(snapped_deg)
-                rad = math.radians(snapped_deg)
-                cos_a = math.cos(rad)
-                sin_a = math.sin(rad)
-                cx = self._rotate_center_scene.x()
-                cy = self._rotate_center_scene.y()
-                for handle_item, orig_pos in self._rotation_drag_handle_origins:
-                    hdx = orig_pos.x() - cx
-                    hdy = orig_pos.y() - cy
-                    handle_item.setPos(
-                        cx + hdx * cos_a - hdy * sin_a,
-                        cy + hdx * sin_a + hdy * cos_a,
-                    )
-                if single:
-                    takeoff = self._current_takeoffs.get(self._rotation_drag_uid)
-                    condition = (
-                        self._current_conditions.get(takeoff.condition_uid)
-                        if takeoff
-                        else None
-                    )
-                    if takeoff and takeoff.is_hole and condition and condition.is_area:
-                        rotated_pos = rotate_position_coords(
-                            self._rotation_drag_orig_positions[self._rotation_drag_uid],
-                            snapped_deg,
-                            is_area=True,
-                        )
-                        cs = self._scene_builder.get_coordinate_system()
-                        hole_tx = cs.transform_vertices_to_2d(rotated_pos)
-                        hole_path = QPainterPath()
-                        hole_path.moveTo(hole_tx[0], hole_tx[1])
-                        for hi in range(2, len(hole_tx) - 1, 2):
-                            hole_path.lineTo(hole_tx[hi], hole_tx[hi + 1])
-                        hole_path.closeSubpath()
-                        self._update_parent_hole_path(
-                            takeoff.parent_uid, takeoff.uid, hole_path
-                        )
-            event.accept()
-            return
-        if self._pdf_text_drag_anchor is not None:
-            self._update_pdf_text_selection_drag(self.mapToScene(cur_vp))
-            event.accept()
-            return
-        if self._select_band_origin is not None:
-            vp_origin = self.mapFromScene(self._select_band_origin)
-            delta = cur_vp - vp_origin
-            if (
+            return True
+        if (
+            not self._select_band_active
+            and (
                 abs(delta.x()) > _SELECT_BAND_DRAG_THRESHOLD_PX
                 or abs(delta.y()) > _SELECT_BAND_DRAG_THRESHOLD_PX
-            ):
-                self._select_band_dragged = True
-            if (
-                self._zoom_press_ctrl
-                and self._select_band_dragged
-                and not self._select_band_active
-            ):
-                self._rubber_band_origin = self._select_band_origin
-                self._select_band_origin = None
-                self._clear_drag_tracking(restore_preview=True)
-                if self._rubber_band is None:
-                    self._rubber_band = QRubberBand(QRubberBand.Shape.Rectangle, self)
-                vp_rb = self.mapFromScene(self._rubber_band_origin)
-                self._rubber_band.setGeometry(QRect(vp_rb, cur_vp).normalized())
-                self._rubber_band.show()
-                event.accept()
-                return
-            if (
-                not self._select_band_active
-                and (
-                    abs(delta.x()) > _SELECT_BAND_DRAG_THRESHOLD_PX
-                    or abs(delta.y()) > _SELECT_BAND_DRAG_THRESHOLD_PX
-                )
-                and not self._drag_plan_item_uid
-                and not self._drag_multi_orig_positions
-            ):
-                self._select_band_active = True
-                if self._rubber_band is None:
-                    self._rubber_band = QRubberBand(QRubberBand.Shape.Rectangle, self)
-                self._rubber_band.setGeometry(QRect(vp_origin, vp_origin))
-                self._rubber_band.show()
-            if self._select_band_active and self._rubber_band is not None:
-                self._rubber_band.setGeometry(QRect(vp_origin, cur_vp).normalized())
-                event.accept()
-                return
-            if (
-                self._drag_plan_item_uid
-                and self._drag_handle_index >= -1
-                and self._drag_orig_position
-            ):
-                scene_cur = self.mapToScene(cur_vp)
-                sdx = scene_cur.x() - self._select_band_origin.x()
-                sdy = scene_cur.y() - self._select_band_origin.y()
-                ost_dx, ost_dy = self.scene_to_ost_delta(sdx, sdy)
-                ost_dx, ost_dy = self.apply_intelligent_paste_axis_snap(ost_dx, ost_dy)
-                _drag_ann = self._current_annotations.get(self._drag_plan_item_uid)
-                if (
-                    _drag_ann
-                    and _drag_ann.is_interactive
-                    and self._drag_handle_index >= 0
-                ):
-                    new_pos = self._compute_ann_resize(
-                        _drag_ann,
-                        self._drag_orig_position,
-                        ost_dx,
-                        ost_dy,
-                        self._drag_handle_index,
-                        self._drag_handle_corner_count,
-                    )
-                else:
-                    _text_move = (
-                        _drag_ann is not None
-                        and _drag_ann.is_text
-                        and self._drag_handle_index == -1
-                    )
-                    _shift = bool(
-                        event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier
-                    )
-                    if _drag_ann and _drag_ann.is_ink:
-                        new_pos = self._compute_ink_drag_position(
-                            self._drag_orig_position, ost_dx, ost_dy
-                        )
-                    else:
-                        new_pos = self.compute_new_position(
-                            self._drag_orig_position,
-                            ost_dx,
-                            ost_dy,
-                            self._drag_handle_index,
-                            self._drag_handle_corner_count,
-                            move_only_first_pair=_text_move,
-                            free_mode=_shift,
-                        )
-                self.update_drag_handle_positions(
-                    new_pos, self._drag_plan_item_uid, sdx, sdy
-                )
-                if (
-                    self._drag_handle_index == -1
-                    and not delta.isNull()
-                    and self._positions_meaningfully_different(
-                        self._drag_orig_position,
-                        self._drag_last_valid_new_pos or new_pos,
-                    )
-                ):
-                    self._select_band_dragged = True
-                event.accept()
-                return
-            if self._drag_multi_orig_positions and self._drag_item_orig_positions:
-                scene_cur = self.mapToScene(cur_vp)
-                sdx = scene_cur.x() - self._select_band_origin.x()
-                sdy = scene_cur.y() - self._select_band_origin.y()
-                ost_dx, ost_dy = self.scene_to_ost_delta(sdx, sdy)
-                ost_dx, ost_dy = self.apply_intelligent_paste_axis_snap(ost_dx, ost_dy)
-                preview_changed = self._update_snapped_multi_drag_preview(
-                    sdx, sdy, ost_dx, ost_dy
-                )
-                if preview_changed and not delta.isNull():
-                    self._select_band_dragged = True
-                event.accept()
-                return
-        if self._rubber_band is not None and self._rubber_band_origin is not None:
-            vp_origin = self.mapFromScene(self._rubber_band_origin)
+            )
+            and not self._drag_plan_item_uid
+            and not self._drag_multi_orig_positions
+        ):
+            self._select_band_active = True
+            if self._rubber_band is None:
+                self._rubber_band = QRubberBand(QRubberBand.Shape.Rectangle, self)
+            self._rubber_band.setGeometry(QRect(vp_origin, vp_origin))
+            self._rubber_band.show()
+        if self._select_band_active and self._rubber_band is not None:
             self._rubber_band.setGeometry(QRect(vp_origin, cur_vp).normalized())
             event.accept()
-            return
-        if self._panning and self._last_pan_point is not None:
-            if self._right_pan_active:
-                total = cur_vp - self._right_pan_press_pos
-                threshold = QApplication.startDragDistance()
-                if total.manhattanLength() >= threshold:
-                    self._right_pan_dragged = True
-                    self._suppress_next_context_menu = True
-            self._apply_pan_update(cur_vp)
-            if self._uses_dynamic_tile_coverage():
-                self._zoom_debouncer.handle_scale_changed(self.transform().m11())
+            return True
+        if (
+            self._drag_plan_item_uid
+            and self._drag_handle_index >= -1
+            and self._drag_orig_position
+        ):
+            self._mouse_move_single_drag(event, cur_vp, delta)
             event.accept()
-        else:
-            super().mouseMoveEvent(event)
-            self._update_cursor(cur_vp)
+            return True
+        if self._drag_multi_orig_positions and self._drag_item_orig_positions:
+            sdx, sdy, ost_dx, ost_dy = self._scene_drag_delta(
+                self.mapToScene(cur_vp), self._select_band_origin
+            )
+            preview_changed = self._update_snapped_multi_drag_preview(
+                sdx, sdy, ost_dx, ost_dy
+            )
+            if preview_changed and not delta.isNull():
+                self._select_band_dragged = True
+            event.accept()
+            return True
+        return False
+
+    def _promote_select_band_to_zoom_band(self, cur_vp) -> None:
+        self._rubber_band_origin = self._select_band_origin
+        self._select_band_origin = None
+        self._clear_drag_tracking(restore_preview=True)
+        if self._rubber_band is None:
+            self._rubber_band = QRubberBand(QRubberBand.Shape.Rectangle, self)
+        vp_rb = self.mapFromScene(self._rubber_band_origin)
+        self._rubber_band.setGeometry(QRect(vp_rb, cur_vp).normalized())
+        self._rubber_band.show()
+
+    def _scene_drag_delta(self, scene_point, origin):
+        sdx = scene_point.x() - origin.x()
+        sdy = scene_point.y() - origin.y()
+        ost_dx, ost_dy = self.scene_to_ost_delta(sdx, sdy)
+        ost_dx, ost_dy = self.apply_intelligent_paste_axis_snap(ost_dx, ost_dy)
+        return sdx, sdy, ost_dx, ost_dy
+
+    def _tracked_drag_new_position(
+        self, drag_ann, ost_dx: float, ost_dy: float, event: QMouseEvent
+    ) -> list[float]:
+        if drag_ann and drag_ann.is_interactive and self._drag_handle_index >= 0:
+            return self._compute_ann_resize(
+                drag_ann,
+                self._drag_orig_position,
+                ost_dx,
+                ost_dy,
+                self._drag_handle_index,
+                self._drag_handle_corner_count,
+            )
+        text_move = bool(
+            drag_ann is not None and drag_ann.is_text and self._drag_handle_index == -1
+        )
+        if drag_ann and drag_ann.is_ink:
+            return self._compute_ink_drag_position(
+                self._drag_orig_position, ost_dx, ost_dy
+            )
+        free_mode = bool(event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier)
+        return self.compute_new_position(
+            self._drag_orig_position,
+            ost_dx,
+            ost_dy,
+            self._drag_handle_index,
+            self._drag_handle_corner_count,
+            move_only_first_pair=text_move,
+            free_mode=free_mode,
+        )
+
+    def _mouse_move_single_drag(self, event: QMouseEvent, cur_vp, delta) -> None:
+        sdx, sdy, ost_dx, ost_dy = self._scene_drag_delta(
+            self.mapToScene(cur_vp), self._select_band_origin
+        )
+        drag_ann = self._current_annotations.get(self._drag_plan_item_uid)
+        new_pos = self._tracked_drag_new_position(drag_ann, ost_dx, ost_dy, event)
+        self.update_drag_handle_positions(new_pos, self._drag_plan_item_uid, sdx, sdy)
+        if (
+            self._drag_handle_index == -1
+            and not delta.isNull()
+            and self._positions_meaningfully_different(
+                self._drag_orig_position,
+                self._drag_last_valid_new_pos or new_pos,
+            )
+        ):
+            self._select_band_dragged = True
+
+    def _mouse_move_pan(self, cur_vp) -> None:
+        if self._right_pan_active:
+            total = cur_vp - self._right_pan_press_pos
+            threshold = QApplication.startDragDistance()
+            if total.manhattanLength() >= threshold:
+                self._right_pan_dragged = True
+                self._suppress_next_context_menu = True
+        self._apply_pan_update(cur_vp)
+        if self._uses_dynamic_tile_coverage():
+            self._zoom_debouncer.handle_scale_changed(self.transform().m11())
 
     def mouseReleaseEvent(self, event: QMouseEvent):
         if (
@@ -1334,406 +1417,396 @@ class InputHandlerMixin:
             self._finish_pan_interaction()
             event.accept()
             return
-        if (
-            self._cursor_mode == CURSOR_MODE_PLACE
-            and event.button() == Qt.MouseButton.LeftButton
-        ):
-            if self.handle_place_release_area(event):
-                return
-            if self.handle_place_release_linear(event):
-                return
-        if (
-            event.button() == Qt.MouseButton.LeftButton
-            and self.handle_annotation_place_release(event)
-        ):
-            return
-        if (
-            self._cursor_mode == CURSOR_MODE_MOVE_OVERLAY
-            and event.button() == Qt.MouseButton.LeftButton
-        ):
-            self._finish_overlay_move_drag(self.mapToScene(vp_pos))
-            event.accept()
-            return
-        if self._cursor_mode == CURSOR_MODE_MOVE_OVERLAY_HANDLE:
-            event.accept()
-            return
-        if (
-            self._cursor_mode == CURSOR_MODE_ALIGN_OVERLAY
-            and event.button() == Qt.MouseButton.LeftButton
-        ):
-            event.accept()
+        if self._mouse_release_consumed_by_mode(event, vp_pos):
             return
         if self._rotation_drag_active and event.button() == Qt.MouseButton.LeftButton:
-            snapped_deg = self._rotation_drag_snapped_deg
-            single = len(self._selected_uids) == 1
-            slope_mode = self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE
-            rotation_drag_uid = self._rotation_drag_uid
-            self._rotation_drag_active = False
-            self._rotation_drag_uid = None
-            self._rotation_drag_last_angle = 0.0
-            self._rotation_drag_accumulated_deg = 0.0
-            self._rotation_drag_snapped_deg = 0.0
-            self._rotation_drag_preview_items = []
-            self._rotation_drag_handle_origins = []
-            if abs(snapped_deg) > _ROTATION_EPSILON_DEG:
-                if slope_mode:
-                    self._apply_slope_rotation(rotation_drag_uid, snapped_deg)
-                elif single:
-                    uid = next(iter(self._selected_uids))
-                    self._apply_single_rotation(uid, snapped_deg)
-                else:
-                    self._apply_multi_rotation(snapped_deg)
-            self._restore_rotation_handles_if_needed()
-            self._update_cursor()
+            self._finish_rotation_drag()
             event.accept()
             return
         if (
             self._pdf_text_drag_anchor is not None
             and event.button() == Qt.MouseButton.LeftButton
         ):
-            self._update_pdf_text_selection_drag(self.mapToScene(vp_pos))
-            self._finish_pdf_text_selection_drag()
-            self._selected_uids.clear()
-            self._on_selection_changed()
-            self.update_selection_visuals()
-            self._update_cursor()
+            self._finish_pdf_text_drag(vp_pos)
             event.accept()
             return
         if (
             self._select_band_origin is not None
             and event.button() == Qt.MouseButton.LeftButton
         ):
-            origin = self._select_band_origin
-            was_drag = self._select_band_active
-            was_dragged = self._select_band_dragged
-            zoom_click = self._zoom_press_ctrl
-            self._select_band_origin = None
-            self._select_band_active = False
-            self._select_band_dragged = False
-            self._zoom_press_ctrl = False
-            if zoom_click and not was_dragged and self._drag_plan_item_uid is None:
-                self._mark_user_view_changed_during_load()
-                self._apply_zoom(self.ZOOM_FACTOR)
-                event.accept()
-                return
-            if was_drag and self._rubber_band:
-                self._rubber_band.hide()
-                vp_origin = self.mapFromScene(origin)
-                rect = QRect(vp_origin, vp_pos).normalized()
-                if (
-                    rect.width() > _MIN_SELECT_BAND_SIZE_PX
-                    and rect.height() > _MIN_SELECT_BAND_SIZE_PX
-                ):
-                    scene_rect = self.mapToScene(rect).boundingRect()
-                    new_uids = set()
-                    for item in self._scene.items(
-                        scene_rect, self._roping_item_selection_mode()
-                    ):
-                        uid = item.data(0)
-                        if uid and self._is_selectable(uid):
-                            new_uids.add(uid)
-                    multi = bool(
-                        event.modifiers()
-                        & (
-                            Qt.KeyboardModifier.ControlModifier
-                            | Qt.KeyboardModifier.ShiftModifier
-                        )
-                    )
-                    self._flush_dirty_positions()
-                    if multi:
-                        self._selected_uids ^= new_uids
-                    else:
-                        self._selected_uids = new_uids
-                    self._on_selection_changed()
-                    self.update_selection_visuals()
-                    self._update_cursor()
-                event.accept()
-                return
-            tracked_drag = bool(
-                self._drag_plan_item_uid is not None or self._drag_multi_orig_positions
-            )
-            resize_release = bool(
-                self._drag_plan_item_uid is not None
-                and self._drag_orig_position
-                and self._drag_handle_index >= 0
-            )
-            commit_tracked_drag = was_dragged
-            if (
-                self._drag_plan_item_uid
-                and self._drag_orig_position
-                and (was_dragged or resize_release)
-            ):
-                release_scene = self.mapToScene(vp_pos)
-                release_sdx = release_scene.x() - origin.x()
-                release_sdy = release_scene.y() - origin.y()
-                ost_dx, ost_dy = self.scene_to_ost_delta(release_sdx, release_sdy)
-                ost_dx, ost_dy = self.apply_intelligent_paste_axis_snap(ost_dx, ost_dy)
-                release_drag_ann = self._current_annotations.get(
-                    self._drag_plan_item_uid
-                )
-                if (
-                    release_drag_ann
-                    and release_drag_ann.is_interactive
-                    and self._drag_handle_index >= 0
-                ):
-                    release_new_pos = self._compute_ann_resize(
-                        release_drag_ann,
-                        self._drag_orig_position,
-                        ost_dx,
-                        ost_dy,
-                        self._drag_handle_index,
-                        self._drag_handle_corner_count,
-                    )
-                else:
-                    text_move = bool(
-                        release_drag_ann is not None
-                        and release_drag_ann.is_text
-                        and self._drag_handle_index == -1
-                    )
-                    if release_drag_ann and release_drag_ann.is_ink:
-                        release_new_pos = self._compute_ink_drag_position(
-                            self._drag_orig_position, ost_dx, ost_dy
-                        )
-                    else:
-                        free_mode = bool(
-                            event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier
-                        )
-                        release_new_pos = self.compute_new_position(
-                            self._drag_orig_position,
-                            ost_dx,
-                            ost_dy,
-                            self._drag_handle_index,
-                            self._drag_handle_corner_count,
-                            move_only_first_pair=text_move,
-                            free_mode=free_mode,
-                        )
-                release_takeoff = self._current_takeoffs.get(self._drag_plan_item_uid)
-                release_condition = (
-                    self._current_conditions.get(release_takeoff.condition_uid)
-                    if release_takeoff
-                    else None
-                )
-                if (
-                    release_condition
-                    and release_condition.is_area
-                    and self._drag_last_valid_new_pos
-                ):
-                    release_new_pos = self._drag_last_valid_new_pos
-                if (
-                    release_drag_ann
-                    and release_drag_ann.annotation_type
-                    in (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD)
-                    and self._drag_handle_index >= 0
-                    and self._drag_last_valid_new_pos
-                ):
-                    release_new_pos = self._drag_last_valid_new_pos
-                commit_tracked_drag = self._positions_meaningfully_different(
-                    self._drag_orig_position,
-                    release_new_pos,
-                )
-                if release_condition and release_condition.is_attachment:
-                    if not self._attachment_position_valid(
-                        release_takeoff, release_new_pos
-                    ):
-                        release_new_pos = (
-                            self._drag_last_valid_new_pos or self._drag_orig_position
-                        )
-                    commit_tracked_drag = self._attachment_position_valid(
-                        release_takeoff, release_new_pos
-                    ) and self._positions_meaningfully_different(
-                        self._drag_orig_position, release_new_pos
-                    )
-            if not commit_tracked_drag and tracked_drag:
-                self._clear_drag_tracking(restore_preview=True)
-                if was_dragged:
-                    self.finish_intelligent_paste_placement()
-                    self._update_cursor()
-                    event.accept()
-                    return
-            if commit_tracked_drag and tracked_drag:
-                if self._drag_plan_item_uid and self._drag_orig_position:
-                    new_pos = release_new_pos
-                    condition = release_condition
-                    uid = self._drag_plan_item_uid
-                    if uid in self._current_takeoffs:
-                        takeoff = self._current_takeoffs.get(uid)
-                        if takeoff:
-                            takeoff.position = new_pos
-                        if uid not in self._position_before_edit:
-                            self._position_before_edit[uid] = list(
-                                self._drag_orig_position
-                            )
-                        self._dirty_positions[uid] = new_pos
-                        if (
-                            self._drag_handle_index == -1
-                            and condition
-                            and condition.is_area
-                        ):
-                            parent_dx = new_pos[0] - self._drag_orig_position[0]
-                            parent_dy = new_pos[1] - self._drag_orig_position[1]
-                            for child in self._current_takeoffs.values():
-                                if child.uid in self._expanded_takeoff_transform_uids(
-                                    {uid}
-                                ) - {uid}:
-                                    orig_child_pos = list(child.position)
-                                    if child.uid not in self._position_before_edit:
-                                        self._position_before_edit[child.uid] = (
-                                            orig_child_pos
-                                        )
-                                    new_child_pos = self._translate_position(
-                                        orig_child_pos, parent_dx, parent_dy
-                                    )
-                                    child.position = new_child_pos
-                                    self._dirty_positions[child.uid] = new_child_pos
-                    elif uid in self._current_annotations:
-                        ann = self._current_annotations.get(uid)
-                        if ann:
-                            if ann.is_dimension:
-                                self.update_drag_handle_positions(
-                                    new_pos,
-                                    uid,
-                                    release_sdx,
-                                    release_sdy,
-                                )
-                            ann.position = new_pos
-                            if uid not in self._position_before_edit:
-                                self._position_before_edit[uid] = list(
-                                    self._drag_orig_position
-                                )
-                            self._dirty_ann_positions[uid] = (
-                                ann.annotation_type,
-                                new_pos,
-                            )
-                if self._drag_multi_orig_positions:
-                    release_scene = self.mapToScene(vp_pos)
-                    sdx = release_scene.x() - origin.x()
-                    sdy = release_scene.y() - origin.y()
-                    ost_dx, ost_dy = self.scene_to_ost_delta(sdx, sdy)
-                    ost_dx, ost_dy = self.apply_intelligent_paste_axis_snap(
-                        ost_dx, ost_dy
-                    )
-                    new_positions = self._compute_group_translation_positions(
-                        self._drag_multi_orig_positions, ost_dx, ost_dy
-                    )
-                    for uid, new_pos in new_positions.items():
-                        orig_pos = self._drag_multi_orig_positions[uid]
-                        if new_pos == orig_pos:
-                            continue
-                        if uid in self._current_takeoffs:
-                            takeoff = self._current_takeoffs.get(uid)
-                            if takeoff:
-                                takeoff.position = new_pos
-                            if uid not in self._position_before_edit:
-                                self._position_before_edit[uid] = list(orig_pos)
-                            self._dirty_positions[uid] = new_pos
-                        elif uid in self._current_annotations:
-                            ann = self._current_annotations.get(uid)
-                            if ann:
-                                ann.position = new_pos
-                                if uid not in self._position_before_edit:
-                                    self._position_before_edit[uid] = list(orig_pos)
-                                self._dirty_ann_positions[uid] = (
-                                    ann.annotation_type,
-                                    new_pos,
-                                )
-                self._flush_dirty_positions()
-                self._clear_drag_tracking()
-                self.finish_intelligent_paste_placement()
-                self._update_cursor()
-                event.accept()
-                return
-            self._drag_handle_index = -2
-            scene_pos = origin
-            multi = bool(
-                event.modifiers()
-                & (
-                    Qt.KeyboardModifier.ControlModifier
-                    | Qt.KeyboardModifier.ShiftModifier
-                )
-            )
-            cycle_uid = None
-            if (
-                not multi
-                and not self._press_changed_selection
-                and len(self._selected_uids) == 1
-            ):
-                current_uid = next(iter(self._selected_uids))
-                hits = self.find_takeoffs_at(scene_pos)
-                if current_uid in hits and len(hits) > 1:
-                    cycle_uid = current_uid
-            hotlink_info = self.find_hotlink_at(scene_pos)
-            if hotlink_info:
-                self._clear_pdf_text_selection()
-                self.hotlink_clicked.emit(hotlink_info)
-            else:
-                uid = self.find_takeoff_at(scene_pos, cycle_from_uid=cycle_uid)
-                if uid:
-                    self._clear_pdf_text_selection()
-                    if multi:
-                        if uid in self._selected_uids:
-                            self._flush_dirty_positions()
-                            self._selected_uids.discard(uid)
-                        else:
-                            self._selected_uids.add(uid)
-                    else:
-                        if uid not in self._selected_uids:
-                            self._flush_dirty_positions()
-                        self._selected_uids = {uid}
-                    self._on_selection_changed()
-                    self.update_selection_visuals()
-                    ann = self._current_annotations.get(uid)
-                    if not multi and ann is not None and ann.is_text:
-                        self._select_text_annotation_label(uid)
-                else:
-                    selected_pdf_text = self.select_pdf_text_at(scene_pos)
-                    if not multi:
-                        self._flush_dirty_positions()
-                        self._selected_uids.clear()
-                    self._on_selection_changed()
-                    self.update_selection_visuals()
-                    if not selected_pdf_text:
-                        self._clear_pdf_text_selection()
-            if (
-                self._cursor_mode == CURSOR_MODE_ROTATE
-                and len(self._selected_uids) == 1
-            ) and not self._create_rotate_handle(next(iter(self._selected_uids))):
-                self._apply_cursor_mode(CURSOR_MODE_SELECT)
-                self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
-            self._update_cursor()
-            event.accept()
+            self._mouse_release_select_band(event, vp_pos)
             return
         if (
             self._rubber_band is not None
             and self._rubber_band_origin is not None
             and event.button() == Qt.MouseButton.LeftButton
         ):
-            self._rubber_band.hide()
-            vp_origin = self.mapFromScene(self._rubber_band_origin)
-            self._rubber_band_origin = None
-            self._zoom_press_ctrl = False
-            rect = QRect(vp_origin, vp_pos).normalized()
-            if (
-                rect.width() > _MIN_ZOOM_BAND_SIZE_PX
-                and rect.height() > _MIN_ZOOM_BAND_SIZE_PX
-            ):
-                scene_rect = self.mapToScene(rect).boundingRect()
-                if scene_rect.isValid():
-                    self._mark_user_view_changed_during_load()
-                    self.fitInView(scene_rect, Qt.AspectRatioMode.KeepAspectRatio)
-                    new_scale = self.transform().m11()
-                    self._zoom_debouncer.handle_scale_changed(new_scale)
-                    self.zoom_changed.emit(new_scale * self._scene_scale * 0.333)
-                    self._publish_current_page_view_state()
-            elif self._cursor_mode == CURSOR_MODE_ZOOM:
-                self._mark_user_view_changed_during_load()
-                self._apply_zoom(self.ZOOM_FACTOR)
-                self._publish_current_page_view_state()
+            self._mouse_release_zoom_band(vp_pos)
             event.accept()
         elif self._panning and event.button() == Qt.MouseButton.LeftButton:
             self._finish_pan_interaction()
             event.accept()
         else:
             super().mouseReleaseEvent(event)
+
+    def _mouse_release_consumed_by_mode(self, event: QMouseEvent, vp_pos) -> bool:
+        if (
+            self._cursor_mode == CURSOR_MODE_PLACE
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            if self.handle_place_release_area(event):
+                return True
+            if self.handle_place_release_linear(event):
+                return True
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self.handle_annotation_place_release(event)
+        ):
+            return True
+        if (
+            self._cursor_mode == CURSOR_MODE_MOVE_OVERLAY
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            self._finish_overlay_move_drag(self.mapToScene(vp_pos))
+            event.accept()
+            return True
+        if self._cursor_mode == CURSOR_MODE_MOVE_OVERLAY_HANDLE:
+            event.accept()
+            return True
+        if (
+            self._cursor_mode == CURSOR_MODE_ALIGN_OVERLAY
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            event.accept()
+            return True
+        return False
+
+    def _finish_rotation_drag(self) -> None:
+        snapped_deg = self._rotation_drag_snapped_deg
+        single = len(self._selected_uids) == 1
+        slope_mode = self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE
+        rotation_drag_uid = self._rotation_drag_uid
+        self._rotation_drag_active = False
+        self._rotation_drag_uid = None
+        self._rotation_drag_last_angle = 0.0
+        self._rotation_drag_accumulated_deg = 0.0
+        self._rotation_drag_snapped_deg = 0.0
+        self._rotation_drag_preview_items = []
+        self._rotation_drag_handle_origins = []
+        if abs(snapped_deg) > _ROTATION_EPSILON_DEG:
+            if slope_mode:
+                self._apply_slope_rotation(rotation_drag_uid, snapped_deg)
+            elif single:
+                uid = next(iter(self._selected_uids))
+                self._apply_single_rotation(uid, snapped_deg)
+            else:
+                self._apply_multi_rotation(snapped_deg)
+        self._restore_rotation_handles_if_needed()
+        self._update_cursor()
+
+    def _finish_pdf_text_drag(self, vp_pos) -> None:
+        self._update_pdf_text_selection_drag(self.mapToScene(vp_pos))
+        self._finish_pdf_text_selection_drag()
+        self._selected_uids.clear()
+        self._on_selection_changed()
+        self.update_selection_visuals()
+        self._update_cursor()
+
+    def _mouse_release_select_band(self, event: QMouseEvent, vp_pos) -> None:
+        origin = self._select_band_origin
+        was_drag = self._select_band_active
+        was_dragged = self._select_band_dragged
+        zoom_click = self._zoom_press_ctrl
+        self._select_band_origin = None
+        self._select_band_active = False
+        self._select_band_dragged = False
+        self._zoom_press_ctrl = False
+        if zoom_click and not was_dragged and self._drag_plan_item_uid is None:
+            self._mark_user_view_changed_during_load()
+            self._apply_zoom(self.ZOOM_FACTOR)
+            event.accept()
+            return
+        if was_drag and self._rubber_band:
+            self._mouse_release_band_selection(event, vp_pos, origin)
+            event.accept()
+            return
+        if self._mouse_release_tracked_drag(event, vp_pos, origin, was_dragged):
+            return
+        self._mouse_release_click_selection(event, origin)
+
+    def _mouse_release_band_selection(self, event: QMouseEvent, vp_pos, origin) -> None:
+        self._rubber_band.hide()
+        vp_origin = self.mapFromScene(origin)
+        rect = QRect(vp_origin, vp_pos).normalized()
+        if not (
+            rect.width() > _MIN_SELECT_BAND_SIZE_PX
+            and rect.height() > _MIN_SELECT_BAND_SIZE_PX
+        ):
+            return
+        scene_rect = self.mapToScene(rect).boundingRect()
+        new_uids = set()
+        for item in self._scene.items(scene_rect, self._roping_item_selection_mode()):
+            uid = item.data(0)
+            if uid and self._is_selectable(uid):
+                new_uids.add(uid)
+        multi = bool(
+            event.modifiers()
+            & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        )
+        self._flush_dirty_positions()
+        if multi:
+            self._selected_uids ^= new_uids
+        else:
+            self._selected_uids = new_uids
+        self._on_selection_changed()
+        self.update_selection_visuals()
+        self._update_cursor()
+
+    def _mouse_release_tracked_drag(
+        self, event: QMouseEvent, vp_pos, origin, was_dragged: bool
+    ) -> bool:
+        tracked_drag = bool(
+            self._drag_plan_item_uid is not None or self._drag_multi_orig_positions
+        )
+        resize_release = bool(
+            self._drag_plan_item_uid is not None
+            and self._drag_orig_position
+            and self._drag_handle_index >= 0
+        )
+        commit_tracked_drag = was_dragged
+        release = None
+        if (
+            self._drag_plan_item_uid
+            and self._drag_orig_position
+            and (was_dragged or resize_release)
+        ):
+            release = self._compute_drag_release(event, vp_pos, origin)
+            commit_tracked_drag = release.commit
+        if not commit_tracked_drag and tracked_drag:
+            self._clear_drag_tracking(restore_preview=True)
+            if was_dragged:
+                self.finish_intelligent_paste_placement()
+                self._update_cursor()
+                event.accept()
+                return True
+        if commit_tracked_drag and tracked_drag:
+            if self._drag_plan_item_uid and self._drag_orig_position:
+                self._commit_single_item_drag(release)
+            if self._drag_multi_orig_positions:
+                self._commit_multi_item_drag(vp_pos, origin)
+            self._flush_dirty_positions()
+            self._clear_drag_tracking()
+            self.finish_intelligent_paste_placement()
+            self._update_cursor()
+            event.accept()
+            return True
+        return False
+
+    def _compute_drag_release(self, event: QMouseEvent, vp_pos, origin) -> _DragRelease:
+        release_sdx, release_sdy, ost_dx, ost_dy = self._scene_drag_delta(
+            self.mapToScene(vp_pos), origin
+        )
+        release_drag_ann = self._current_annotations.get(self._drag_plan_item_uid)
+        release_new_pos = self._tracked_drag_new_position(
+            release_drag_ann, ost_dx, ost_dy, event
+        )
+        release_takeoff = self._current_takeoffs.get(self._drag_plan_item_uid)
+        release_condition = (
+            self._current_conditions.get(release_takeoff.condition_uid)
+            if release_takeoff
+            else None
+        )
+        if (
+            release_condition
+            and release_condition.is_area
+            and self._drag_last_valid_new_pos
+        ):
+            release_new_pos = self._drag_last_valid_new_pos
+        if (
+            release_drag_ann
+            and release_drag_ann.annotation_type
+            in (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD)
+            and self._drag_handle_index >= 0
+            and self._drag_last_valid_new_pos
+        ):
+            release_new_pos = self._drag_last_valid_new_pos
+        commit_tracked_drag = self._positions_meaningfully_different(
+            self._drag_orig_position,
+            release_new_pos,
+        )
+        if release_condition and release_condition.is_attachment:
+            if not self._attachment_position_valid(release_takeoff, release_new_pos):
+                release_new_pos = (
+                    self._drag_last_valid_new_pos or self._drag_orig_position
+                )
+            commit_tracked_drag = self._attachment_position_valid(
+                release_takeoff, release_new_pos
+            ) and self._positions_meaningfully_different(
+                self._drag_orig_position, release_new_pos
+            )
+        return _DragRelease(
+            new_pos=release_new_pos,
+            condition=release_condition,
+            sdx=release_sdx,
+            sdy=release_sdy,
+            commit=commit_tracked_drag,
+        )
+
+    def _commit_single_item_drag(self, release: _DragRelease) -> None:
+        new_pos = release.new_pos
+        uid = self._drag_plan_item_uid
+        if uid in self._current_takeoffs:
+            takeoff = self._current_takeoffs.get(uid)
+            if takeoff:
+                takeoff.position = new_pos
+            if uid not in self._position_before_edit:
+                self._position_before_edit[uid] = list(self._drag_orig_position)
+            self._dirty_positions[uid] = new_pos
+            condition = release.condition
+            if self._drag_handle_index == -1 and condition and condition.is_area:
+                self._translate_area_children_after_drag(uid, new_pos)
+        elif uid in self._current_annotations:
+            ann = self._current_annotations.get(uid)
+            if ann:
+                if ann.is_dimension:
+                    self.update_drag_handle_positions(
+                        new_pos,
+                        uid,
+                        release.sdx,
+                        release.sdy,
+                    )
+                ann.position = new_pos
+                if uid not in self._position_before_edit:
+                    self._position_before_edit[uid] = list(self._drag_orig_position)
+                self._dirty_ann_positions[uid] = (
+                    ann.annotation_type,
+                    new_pos,
+                )
+
+    def _translate_area_children_after_drag(self, uid: str, new_pos) -> None:
+        parent_dx = new_pos[0] - self._drag_orig_position[0]
+        parent_dy = new_pos[1] - self._drag_orig_position[1]
+        for child in self._current_takeoffs.values():
+            if child.uid in self._expanded_takeoff_transform_uids({uid}) - {uid}:
+                orig_child_pos = list(child.position)
+                if child.uid not in self._position_before_edit:
+                    self._position_before_edit[child.uid] = orig_child_pos
+                new_child_pos = self._translate_position(
+                    orig_child_pos, parent_dx, parent_dy
+                )
+                child.position = new_child_pos
+                self._dirty_positions[child.uid] = new_child_pos
+
+    def _commit_multi_item_drag(self, vp_pos, origin) -> None:
+        _sdx, _sdy, ost_dx, ost_dy = self._scene_drag_delta(
+            self.mapToScene(vp_pos), origin
+        )
+        new_positions = self._compute_group_translation_positions(
+            self._drag_multi_orig_positions, ost_dx, ost_dy
+        )
+        for uid, new_pos in new_positions.items():
+            orig_pos = self._drag_multi_orig_positions[uid]
+            if new_pos == orig_pos:
+                continue
+            if uid in self._current_takeoffs:
+                takeoff = self._current_takeoffs.get(uid)
+                if takeoff:
+                    takeoff.position = new_pos
+                if uid not in self._position_before_edit:
+                    self._position_before_edit[uid] = list(orig_pos)
+                self._dirty_positions[uid] = new_pos
+            elif uid in self._current_annotations:
+                ann = self._current_annotations.get(uid)
+                if ann:
+                    ann.position = new_pos
+                    if uid not in self._position_before_edit:
+                        self._position_before_edit[uid] = list(orig_pos)
+                    self._dirty_ann_positions[uid] = (
+                        ann.annotation_type,
+                        new_pos,
+                    )
+
+    def _mouse_release_click_selection(self, event: QMouseEvent, scene_pos) -> None:
+        self._drag_handle_index = -2
+        multi = bool(
+            event.modifiers()
+            & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        )
+        cycle_uid = None
+        if (
+            not multi
+            and not self._press_changed_selection
+            and len(self._selected_uids) == 1
+        ):
+            current_uid = next(iter(self._selected_uids))
+            hits = self.find_takeoffs_at(scene_pos)
+            if current_uid in hits and len(hits) > 1:
+                cycle_uid = current_uid
+        hotlink_info = self.find_hotlink_at(scene_pos)
+        if hotlink_info:
+            self._clear_pdf_text_selection()
+            self.hotlink_clicked.emit(hotlink_info)
+        else:
+            self._mouse_release_select_at(scene_pos, multi, cycle_uid)
+        if (
+            self._cursor_mode == CURSOR_MODE_ROTATE and len(self._selected_uids) == 1
+        ) and not self._create_rotate_handle(next(iter(self._selected_uids))):
+            self._apply_cursor_mode(CURSOR_MODE_SELECT)
+            self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
+        self._update_cursor()
+        event.accept()
+
+    def _mouse_release_select_at(self, scene_pos, multi: bool, cycle_uid) -> None:
+        uid = self.find_takeoff_at(scene_pos, cycle_from_uid=cycle_uid)
+        if uid:
+            self._clear_pdf_text_selection()
+            if multi:
+                if uid in self._selected_uids:
+                    self._flush_dirty_positions()
+                    self._selected_uids.discard(uid)
+                else:
+                    self._selected_uids.add(uid)
+            else:
+                if uid not in self._selected_uids:
+                    self._flush_dirty_positions()
+                self._selected_uids = {uid}
+            self._on_selection_changed()
+            self.update_selection_visuals()
+            ann = self._current_annotations.get(uid)
+            if not multi and ann is not None and ann.is_text:
+                self._select_text_annotation_label(uid)
+        else:
+            selected_pdf_text = self.select_pdf_text_at(scene_pos)
+            if not multi:
+                self._flush_dirty_positions()
+                self._selected_uids.clear()
+            self._on_selection_changed()
+            self.update_selection_visuals()
+            if not selected_pdf_text:
+                self._clear_pdf_text_selection()
+
+    def _mouse_release_zoom_band(self, vp_pos) -> None:
+        self._rubber_band.hide()
+        vp_origin = self.mapFromScene(self._rubber_band_origin)
+        self._rubber_band_origin = None
+        self._zoom_press_ctrl = False
+        rect = QRect(vp_origin, vp_pos).normalized()
+        if (
+            rect.width() > _MIN_ZOOM_BAND_SIZE_PX
+            and rect.height() > _MIN_ZOOM_BAND_SIZE_PX
+        ):
+            scene_rect = self.mapToScene(rect).boundingRect()
+            if scene_rect.isValid():
+                self._mark_user_view_changed_during_load()
+                self.fitInView(scene_rect, Qt.AspectRatioMode.KeepAspectRatio)
+                new_scale = self.transform().m11()
+                self._zoom_debouncer.handle_scale_changed(new_scale)
+                self.zoom_changed.emit(new_scale * self._scene_scale * 0.333)
+                self._publish_current_page_view_state()
+        elif self._cursor_mode == CURSOR_MODE_ZOOM:
+            self._mark_user_view_changed_during_load()
+            self._apply_zoom(self.ZOOM_FACTOR)
+            self._publish_current_page_view_state()
 
     def _should_defer_text_annotation_press_side_effects(
         self, scene_pos: QtCore.QPointF, event: QMouseEvent, text_uid: str | None
@@ -2453,7 +2526,7 @@ class InputHandlerMixin:
         self, transform_kind: str, degrees: float = 0.0, horizontal: bool = False
     ) -> None:
         if transform_kind not in ("rotate", "flip"):
-            raise ValueError(f"Unknown takeoff transform: {transform_kind}")
+            raise unknown_takeoff_transform(transform_kind)
         selected_uids = self._selected_takeoff_uids_for_transform()
         if not selected_uids:
             return
@@ -2562,67 +2635,70 @@ class InputHandlerMixin:
         ):
             self._ctrl_held = True
             self._update_cursor()
-        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            if event.key() == KEY_UNDO and self._editing_enabled:
-                self.undo_requested.emit()
-                event.accept()
-                return
-            if event.key() == KEY_REDO and self._editing_enabled:
-                self.redo_requested.emit()
-                event.accept()
-                return
-            if event.key() == KEY_COPY and self.copy_selected_pdf_text():
-                event.accept()
-                return
-            if event.key() == KEY_COPY and self._selected_uids:
-                self.copy_requested.emit(list(self._selected_uids))
-                event.accept()
-                return
-            if event.key() == KEY_PASTE and self._paste_allowed():
-                self.paste_requested.emit()
-                event.accept()
-                return
-            if (
-                event.key() == KEY_DUPLICATE
-                and self._editing_enabled
-                and self._selected_uids
-            ):
-                self.duplicate_selected()
-                event.accept()
-                return
-            if (
-                event.key() == KEY_ROTATE
-                and self._selection_enabled
-                and self._editing_enabled
-                and self._selected_uids
-            ):
-                if self._cursor_mode == CURSOR_MODE_PLACE:
-                    self._exit_place_mode()
-                if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-                    if self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE:
-                        self._remove_rotate_handle()
-                        self._apply_cursor_mode(CURSOR_MODE_SELECT)
-                        self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
-                    else:
-                        self.clear_place_preview()
-                        if self._create_slope_rotate_handle():
-                            self._apply_cursor_mode(CURSOR_MODE_SLOPE_ROTATE)
-                            self.cursor_mode_change_requested.emit(
-                                CURSOR_MODE_SLOPE_ROTATE
-                            )
-                    event.accept()
-                    return
-                if self._rotate_handle_uid is not None:
-                    self._remove_rotate_handle()
-                    self._apply_cursor_mode(CURSOR_MODE_SELECT)
-                    self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
-                else:
-                    self.clear_place_preview()
-                    if self._create_rotate_handle(self._selected_uids):
-                        self._apply_cursor_mode(CURSOR_MODE_ROTATE)
-                        self.cursor_mode_change_requested.emit(CURSOR_MODE_ROTATE)
-                event.accept()
-                return
+        if (
+            event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        ) and self._handle_control_key_press(event):
+            return
+        if self._handle_mode_cancel_key(event):
+            return
+        if self._handle_selection_key_press(event):
+            return
+        super().keyPressEvent(event)
+
+    def _handle_control_key_press(self, event) -> bool:
+        if event.key() == KEY_UNDO and self._editing_enabled:
+            self.undo_requested.emit()
+        elif event.key() == KEY_REDO and self._editing_enabled:
+            self.redo_requested.emit()
+        elif event.key() == KEY_COPY and self.copy_selected_pdf_text():
+            pass
+        elif event.key() == KEY_COPY and self._selected_uids:
+            self.copy_requested.emit(list(self._selected_uids))
+        elif event.key() == KEY_PASTE and self._paste_allowed():
+            self.paste_requested.emit()
+        elif (
+            event.key() == KEY_DUPLICATE
+            and self._editing_enabled
+            and self._selected_uids
+        ):
+            self.duplicate_selected()
+        elif (
+            event.key() == KEY_ROTATE
+            and self._selection_enabled
+            and self._editing_enabled
+            and self._selected_uids
+        ):
+            self._toggle_rotate_mode_from_key(event)
+        else:
+            return False
+        event.accept()
+        return True
+
+    def _toggle_rotate_mode_from_key(self, event) -> None:
+        if self._cursor_mode == CURSOR_MODE_PLACE:
+            self._exit_place_mode()
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            if self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE:
+                self._remove_rotate_handle()
+                self._apply_cursor_mode(CURSOR_MODE_SELECT)
+                self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
+            else:
+                self.clear_place_preview()
+                if self._create_slope_rotate_handle():
+                    self._apply_cursor_mode(CURSOR_MODE_SLOPE_ROTATE)
+                    self.cursor_mode_change_requested.emit(CURSOR_MODE_SLOPE_ROTATE)
+            return
+        if self._rotate_handle_uid is not None:
+            self._remove_rotate_handle()
+            self._apply_cursor_mode(CURSOR_MODE_SELECT)
+            self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
+        else:
+            self.clear_place_preview()
+            if self._create_rotate_handle(self._selected_uids):
+                self._apply_cursor_mode(CURSOR_MODE_ROTATE)
+                self.cursor_mode_change_requested.emit(CURSOR_MODE_ROTATE)
+
+    def _handle_mode_cancel_key(self, event) -> bool:
         if (
             self._cursor_mode in (CURSOR_MODE_ROTATE, CURSOR_MODE_SLOPE_ROTATE)
             and event.key() == KEY_CANCEL
@@ -2630,52 +2706,28 @@ class InputHandlerMixin:
             self._remove_rotate_handle()
             self._apply_cursor_mode(CURSOR_MODE_SELECT)
             self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
-            event.accept()
-            return
-        if self._intelligent_paste_active and event.key() == KEY_CANCEL:
+        elif self._intelligent_paste_active and event.key() == KEY_CANCEL:
             self._cancel_active_drag_interaction(restore_preview=True)
             self.finish_intelligent_paste_placement()
             self._update_cursor()
-            event.accept()
-            return
-        if self._cursor_mode == CURSOR_MODE_PASTE_BACKOUT and event.key() == KEY_CANCEL:
+        elif (
+            self._cursor_mode == CURSOR_MODE_PASTE_BACKOUT and event.key() == KEY_CANCEL
+        ):
             self.cancel_paste_backout()
-            event.accept()
-            return
-        if (
+        elif (
             self._cursor_mode
             in (CURSOR_MODE_MOVE_OVERLAY, CURSOR_MODE_MOVE_OVERLAY_HANDLE)
             and event.key() == KEY_CANCEL
         ):
             self.cancel_overlay_move_mode(restore_preview=True)
-            event.accept()
-            return
-        if self._cursor_mode == CURSOR_MODE_ALIGN_OVERLAY and self._handle_align_key(
+        elif self._cursor_mode == CURSOR_MODE_ALIGN_OVERLAY and self._handle_align_key(
             event
         ):
-            return
-        if self._cursor_mode == CURSOR_MODE_PLACE and event.key() == KEY_CANCEL:
+            return True
+        elif self._cursor_mode == CURSOR_MODE_PLACE and event.key() == KEY_CANCEL:
             self.finish_intelligent_paste_placement()
-            if self._place_points:
-                self._place_points.pop()
-                self.clear_place_preview()
-                if self._place_points:
-                    if self._last_mouse_vp_pos is not None:
-                        scene_pos = self.mapToScene(self._last_mouse_vp_pos)
-                        self.update_place_preview(scene_pos)
-                    self.viewport().update()
-                else:
-                    self._place_linear_dragging = False
-                    self._place_area_rect_dragging = False
-                    self._set_area_placement_in_progress(False)
-            else:
-                self._place_linear_dragging = False
-                self._place_area_rect_dragging = False
-                self.clear_place_preview()
-                self._set_area_placement_in_progress(False)
-            event.accept()
-            return
-        if (
+            self._cancel_last_place_point()
+        elif (
             self._cursor_mode == CURSOR_MODE_ANNOTATION_PLACE
             and event.key() == KEY_CANCEL
         ):
@@ -2683,8 +2735,31 @@ class InputHandlerMixin:
             self._exit_annotation_place_mode()
             self._apply_cursor_mode(CURSOR_MODE_SELECT)
             self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
-            event.accept()
-            return
+        else:
+            return False
+        event.accept()
+        return True
+
+    def _cancel_last_place_point(self) -> None:
+        if self._place_points:
+            self._place_points.pop()
+            self.clear_place_preview()
+            if self._place_points:
+                if self._last_mouse_vp_pos is not None:
+                    scene_pos = self.mapToScene(self._last_mouse_vp_pos)
+                    self.update_place_preview(scene_pos)
+                self.viewport().update()
+            else:
+                self._place_linear_dragging = False
+                self._place_area_rect_dragging = False
+                self._set_area_placement_in_progress(False)
+        else:
+            self._place_linear_dragging = False
+            self._place_area_rect_dragging = False
+            self.clear_place_preview()
+            self._set_area_placement_in_progress(False)
+
+    def _handle_selection_key_press(self, event) -> bool:
         if (
             self._editing_enabled
             and self._selected_uids
@@ -2692,7 +2767,7 @@ class InputHandlerMixin:
         ):
             self.delete_selected()
             event.accept()
-            return
+            return True
         if (
             self._selection_enabled
             and self._cursor_mode == CURSOR_MODE_SELECT
@@ -2701,7 +2776,7 @@ class InputHandlerMixin:
         ):
             self.select_all()
             event.accept()
-            return
+            return True
         if (
             self._selection_enabled
             and self._editing_enabled
@@ -2715,33 +2790,35 @@ class InputHandlerMixin:
             and self._selected_uids
             and event.key() in NUDGE_KEYS
         ):
-            if not self.request_geometry_edit_lease(set(self._selected_uids)):
-                event.accept()
-                return
-            step = self._snap_increments if self._snap_increments > 0 else 1.0
-            key = event.key()
-            ost_dx = (
-                -step
-                if key == KEY_NUDGE_LEFT
-                else (step if key == KEY_NUDGE_RIGHT else 0.0)
-            )
-            ost_dy = (
-                -step
-                if key == KEY_NUDGE_UP
-                else (step if key == KEY_NUDGE_DOWN else 0.0)
-            )
-            moved = self._apply_position_keyboard_move(ost_dx, ost_dy)
-            attachment_selected = any(
-                (takeoff := self._current_takeoffs.get(uid)) is not None
-                and (condition := self._current_conditions.get(takeoff.condition_uid))
-                is not None
-                and condition.is_attachment
-                for uid in self._selected_uids
-            )
-            if moved or attachment_selected:
-                event.accept()
-                return
-        super().keyPressEvent(event)
+            return self._nudge_selection_from_key(event)
+        return False
+
+    def _nudge_selection_from_key(self, event) -> bool:
+        if not self.request_geometry_edit_lease(set(self._selected_uids)):
+            event.accept()
+            return True
+        step = self._snap_increments if self._snap_increments > 0 else 1.0
+        key = event.key()
+        ost_dx = (
+            -step
+            if key == KEY_NUDGE_LEFT
+            else (step if key == KEY_NUDGE_RIGHT else 0.0)
+        )
+        ost_dy = (
+            -step if key == KEY_NUDGE_UP else (step if key == KEY_NUDGE_DOWN else 0.0)
+        )
+        moved = self._apply_position_keyboard_move(ost_dx, ost_dy)
+        attachment_selected = any(
+            (takeoff := self._current_takeoffs.get(uid)) is not None
+            and (condition := self._current_conditions.get(takeoff.condition_uid))
+            is not None
+            and condition.is_attachment
+            for uid in self._selected_uids
+        )
+        if moved or attachment_selected:
+            event.accept()
+            return True
+        return False
 
     def keyReleaseEvent(self, event) -> None:
         if event.key() in NUDGE_KEYS:
@@ -2785,6 +2862,29 @@ class InputHandlerMixin:
         return vp_pos
 
     def _resolve_cursor(self, vp_pos) -> Qt.CursorShape:
+        cursor = self._resolve_interaction_cursor(vp_pos)
+        if cursor is not _UNRESOLVED_CURSOR:
+            return cursor
+        active_press = self._has_active_cursor_press()
+        if active_press:
+            if self._drag_handle_index == -1:
+                return Qt.CursorShape.SizeAllCursor
+            if 0 <= self._drag_handle_index < len(self._handle_infos):
+                return self._handle_infos[self._drag_handle_index].cursor
+        if (
+            self._advanced_mouse_controls_active()
+            and self._ctrl_held
+            and self._cursor_mode not in (CURSOR_MODE_ROTATE, CURSOR_MODE_SLOPE_ROTATE)
+            and not active_press
+        ) or self._cursor_mode == CURSOR_MODE_ZOOM:
+            return self._zoom_cursor
+        if self._cursor_mode == CURSOR_MODE_PAN:
+            return Qt.CursorShape.OpenHandCursor
+        if self._inline_edit_cursor_applies(vp_pos):
+            return Qt.CursorShape.IBeamCursor
+        return self._resolve_idle_mode_cursor(vp_pos)
+
+    def _resolve_interaction_cursor(self, vp_pos):
         if self._panning and not (self._right_pan_active and self._ctrl_held):
             return Qt.CursorShape.ClosedHandCursor
         if self._rotation_drag_active:
@@ -2804,39 +2904,27 @@ class InputHandlerMixin:
             return Qt.CursorShape.CrossCursor
         if self._zoom_press_ctrl:
             return self._zoom_cursor
-        active_press = self._has_active_cursor_press()
-        if active_press:
-            if self._drag_handle_index == -1:
-                return Qt.CursorShape.SizeAllCursor
-            if 0 <= self._drag_handle_index < len(self._handle_infos):
-                return self._handle_infos[self._drag_handle_index].cursor
-        if (
-            self._advanced_mouse_controls_active()
-            and self._ctrl_held
-            and self._cursor_mode not in (CURSOR_MODE_ROTATE, CURSOR_MODE_SLOPE_ROTATE)
-            and not active_press
-        ):
-            return self._zoom_cursor
-        if self._cursor_mode == CURSOR_MODE_ZOOM:
-            return self._zoom_cursor
-        if self._cursor_mode == CURSOR_MODE_PAN:
-            return Qt.CursorShape.OpenHandCursor
-        if (
-            self._editing_text_annotation_uid is not None
-            and vp_pos is not None
-            and self._inline_text_annotation_box_contains_scene_point(
-                self.mapToScene(vp_pos)
+        return _UNRESOLVED_CURSOR
+
+    def _inline_edit_cursor_applies(self, vp_pos) -> bool:
+        return bool(
+            (
+                self._editing_text_annotation_uid is not None
+                and vp_pos is not None
+                and self._inline_text_annotation_box_contains_scene_point(
+                    self.mapToScene(vp_pos)
+                )
             )
-        ):
-            return Qt.CursorShape.IBeamCursor
-        if (
-            self._editing_named_view_uid is not None
-            and vp_pos is not None
-            and self._named_view_label_contains_scene_point(
-                self._editing_named_view_uid, self.mapToScene(vp_pos)
+            or (
+                self._editing_named_view_uid is not None
+                and vp_pos is not None
+                and self._named_view_label_contains_scene_point(
+                    self._editing_named_view_uid, self.mapToScene(vp_pos)
+                )
             )
-        ):
-            return Qt.CursorShape.IBeamCursor
+        )
+
+    def _resolve_idle_mode_cursor(self, vp_pos) -> Qt.CursorShape:
         if self._cursor_mode in (CURSOR_MODE_ROTATE, CURSOR_MODE_SLOPE_ROTATE):
             if self._is_over_rotate_handle(vp_pos):
                 return self._rotate_cursor
@@ -2965,50 +3053,32 @@ class InputHandlerMixin:
         annotation = self._current_annotations.get(uid)
         if takeoff is None and annotation is None:
             return None
-        point_count = len(raw_pos) // 2
-        if point_count < _MIN_POLYGON_POINTS or len(raw_pos) % 2 != 0:
+        new_pos = _polygon_control_point_edited_position(target, raw_pos)
+        if new_pos is None or not self._polygon_control_point_geometry_valid(
+            uid, takeoff, new_pos
+        ):
             return None
-        if target.kind == "edge":
-            if target.insert_point is None or not (
-                0 <= target.edge_index < point_count
-            ):
-                return None
-            insert_at = (target.edge_index + 1) * 2
-            new_pos = [
-                *raw_pos[:insert_at],
-                float(target.insert_point[0]),
-                float(target.insert_point[1]),
-                *raw_pos[insert_at:],
-            ]
-        elif target.kind == "vertex":
-            if point_count <= _MIN_POLYGON_POINTS or not (
-                0 <= target.vertex_index < point_count
-            ):
-                return None
-            remove_at = target.vertex_index * 2
-            new_pos = raw_pos[:remove_at] + raw_pos[remove_at + 2 :]
-        else:
-            return None
+        return new_pos
+
+    def _polygon_control_point_geometry_valid(self, uid, takeoff, new_pos) -> bool:
         cs = self._scene_builder.get_coordinate_system()
         tx_pos = cs.transform_vertices_to_2d(new_pos)
         area_pts = [
             (tx_pos[index], tx_pos[index + 1]) for index in range(0, len(tx_pos), 2)
         ]
         if len(area_pts) < _MIN_POLYGON_POINTS or not polygon_is_valid(area_pts):
-            return None
+            return False
         if (
             takeoff is not None
             and takeoff.is_hole
             and not self._validate_hole_position(takeoff, new_pos)
         ):
-            return None
-        if (
+            return False
+        return not (
             takeoff is not None
             and self._has_child_holes(uid)
             and not self._validate_parent_contains_holes(uid, new_pos)
-        ):
-            return None
-        return new_pos
+        )
 
     def _add_polygon_control_point_context_action(self, menu: QMenu, target):
         if target is None or self._polygon_control_point_position(target) is None:
@@ -3259,19 +3329,14 @@ class InputHandlerMixin:
             self._show_background_context_menu(event)
             event.accept()
             return
-        owner = self._context_menu_owner()
-        takeoff_owners = {
-            uid: self._current_takeoffs.get(uid) for uid in selected_state.takeoff_uids
-        }
-        menu = QMenu(self.window())
-        edit_enabled = self._plan_item_edit_actions_enabled()
+        self._show_takeoff_context_menu(event, selected_state, control_point_target)
+
+    def _add_takeoff_context_actions(
+        self, menu: QMenu, selected_state, edit_enabled: bool
+    ):
+        curved_action = None
         assign_action = None
         negative_action = None
-        curved_action = None
-        reassign_condition_menu = None
-        add_control_point_action, subtract_control_point_action = (
-            self._add_polygon_control_point_context_action(menu, control_point_target)
-        )
         if selected_state.show_curved:
             curved_action = ContextMenuManager.add_action(
                 menu,
@@ -3303,6 +3368,23 @@ class InputHandlerMixin:
                     checked=selected_state.all_negative,
                 ),
             )
+        return curved_action, assign_action, negative_action
+
+    def _show_takeoff_context_menu(
+        self, event, selected_state, control_point_target
+    ) -> None:
+        owner = self._context_menu_owner()
+        takeoff_owners = {
+            uid: self._current_takeoffs.get(uid) for uid in selected_state.takeoff_uids
+        }
+        menu = QMenu(self.window())
+        edit_enabled = self._plan_item_edit_actions_enabled()
+        add_control_point_action, subtract_control_point_action = (
+            self._add_polygon_control_point_context_action(menu, control_point_target)
+        )
+        curved_action, assign_action, negative_action = (
+            self._add_takeoff_context_actions(menu, selected_state, edit_enabled)
+        )
         if (
             add_control_point_action
             or subtract_control_point_action
@@ -3314,6 +3396,7 @@ class InputHandlerMixin:
         current_mode, overlay_action, original_action = (
             self._add_common_context_submenus(menu)
         )
+        reassign_condition_menu = None
         if selected_state.reassign_geometry_type is not None:
             reassign_condition_menu = add_reassign_condition_submenu(
                 menu,
@@ -3327,43 +3410,62 @@ class InputHandlerMixin:
         self._add_context_page_actions(menu)
         self.reset_ctrl_held()
         action = exec_transient_menu(menu, event.globalPos())
-        if action is None:
-            event.accept()
-            return
-        if not self._context_menu_owner_is_current(owner) or any(
-            self._current_takeoffs.get(uid) is not takeoff
-            for uid, takeoff in takeoff_owners.items()
+        if (
+            action is None
+            or not self._context_menu_owner_is_current(owner)
+            or any(
+                self._current_takeoffs.get(uid) is not takeoff
+                for uid, takeoff in takeoff_owners.items()
+            )
+            or self._resolve_context_overlay_action(
+                action, current_mode, overlay_action, original_action
+            )
+            or not self._plan_item_edit_actions_enabled()
         ):
             event.accept()
             return
-        if self._resolve_context_overlay_action(
-            action, current_mode, overlay_action, original_action
-        ):
-            event.accept()
-            return
-        if not self._plan_item_edit_actions_enabled():
-            event.accept()
-            return
+        self._dispatch_takeoff_context_action(
+            action,
+            _TakeoffContextActions(
+                add_control_point=add_control_point_action,
+                subtract_control_point=subtract_control_point_action,
+                curved=curved_action,
+                assign=assign_action,
+                negative=negative_action,
+                reassign_condition_menu=reassign_condition_menu,
+            ),
+            selected_state,
+            control_point_target,
+        )
+        event.accept()
+
+    def _dispatch_takeoff_context_action(
+        self,
+        action,
+        actions: _TakeoffContextActions,
+        selected_state,
+        control_point_target,
+    ) -> None:
         selected_takeoff_uids = list(selected_state.takeoff_uids)
-        if (add_control_point_action and action == add_control_point_action) or (
-            subtract_control_point_action and action == subtract_control_point_action
+        reassign_condition_menu = actions.reassign_condition_menu
+        if (actions.add_control_point and action == actions.add_control_point) or (
+            actions.subtract_control_point and action == actions.subtract_control_point
         ):
             self._apply_polygon_control_point_target(control_point_target)
         elif reassign_condition_menu and action in reassign_condition_menu.actions:
             self.reassign_condition_requested.emit(
                 selected_takeoff_uids, reassign_condition_menu.actions[action]
             )
-        elif assign_action and action == assign_action:
+        elif actions.assign and action == actions.assign:
             self.assign_to_area_requested.emit(selected_takeoff_uids)
-        elif negative_action and action == negative_action:
+        elif actions.negative and action == actions.negative:
             self.set_negative_requested.emit(
                 selected_takeoff_uids, not selected_state.all_negative
             )
-        elif curved_action and action == curved_action:
+        elif actions.curved and action == actions.curved:
             self.set_curved_requested.emit(
                 selected_takeoff_uids, not selected_state.all_curved
             )
-        event.accept()
 
     def showEvent(self, event):
         super().showEvent(event)

@@ -154,6 +154,24 @@ class ImportHandler:
             target_db, target_project_uid
         ):
             return
+        self._run_project_import(
+            format_name,
+            extension,
+            import_fn,
+            target_db,
+            target_project_uid,
+            filename,
+        )
+
+    def _run_project_import(
+        self,
+        format_name: str,
+        extension: str,
+        import_fn,
+        target_db: str,
+        target_project_uid: str | None,
+        filename: str,
+    ) -> None:
         if not self._deferred_persistence.flush_for_file(target_db):
             return
         if self._import_service.uses_sql_collaboration_import(target_db):

@@ -55,6 +55,10 @@ from tests.helpers.sql.collaboration import (
 _NEGATIVE_WINDOW = 0.25
 
 
+def _blocked_mutation_was_not_released() -> AssertionError:
+    return AssertionError("blocked mutation was not released")
+
+
 class WriteTokenOrderingCollaborationTests(unittest.TestCase):
     def test_queued_mutation_conflict_is_published_only_after_qt_dispatch(self):
         database_id = "database"
@@ -311,7 +315,7 @@ class WriteTokenOrderingCollaborationTests(unittest.TestCase):
             def execute(self, request, _operation):
                 entered.set()
                 if not release.wait(2):
-                    raise AssertionError("blocked mutation was not released")
+                    raise _blocked_mutation_was_not_released()
                 return DatabaseMutationResult(
                     operation_id=request.operation_id,
                     outcome_status=MutationOutcomeStatus.COMMITTED,
@@ -375,7 +379,7 @@ class WriteTokenOrderingCollaborationTests(unittest.TestCase):
             def execute(self, request, _operation):
                 mutation_entered.set()
                 if not release_mutation.wait(2):
-                    raise AssertionError("blocked mutation was not released")
+                    raise _blocked_mutation_was_not_released()
                 reader.resources[resource] = committed
                 return DatabaseMutationResult(
                     operation_id=request.operation_id,

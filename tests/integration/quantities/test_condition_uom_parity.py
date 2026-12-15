@@ -36,6 +36,8 @@ from ost_visualizer.presentation.components.condition_summary import ConditionSu
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
 from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
     EditConditionDialog,
+    EditConditionDialogDependencies,
+    EditConditionDialogFlags,
 )
 from tests.helpers.workspace_state import make_workspace_state_model
 from tests.integration.quantities.uom_support import (
@@ -73,13 +75,15 @@ class ConditionUomConsistencyTests(unittest.TestCase):
             condition,
             [condition.uid],
             {condition.uid: condition},
-            {},
-            {},
-            lambda _uid: False,
-            lambda _uid, _dto: True,
-            make_workspace_state_model(),
-            read_service=ProjectReadService(Mock()),
-            metric=metric,
+            dependencies=EditConditionDialogDependencies(
+                cdn_types={},
+                layers={},
+                has_takeoffs_fn=lambda _uid: False,
+                save_fn=lambda _uid, _dto: True,
+                read_service=ProjectReadService(Mock()),
+            ),
+            workspace_state_model=make_workspace_state_model(),
+            flags=EditConditionDialogFlags(metric=metric),
         )
         try:
             return tuple(combo.currentText() for combo in dialog._uom_combos)

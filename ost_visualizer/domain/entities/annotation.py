@@ -2,6 +2,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from ..errors import invalid_rgb_color
+
 _TEXT_POSITION_WITH_ROTATION_LENGTH = 5
 _SEGMENT_COORDINATE_COUNT = 4
 _TEXT_BOX_VALUE_COUNT = 4
@@ -254,7 +256,7 @@ def hex_color_to_int(color: str) -> int:
         or color[0] != "#"
         or any(ch not in "0123456789abcdefABCDEF" for ch in color[1:])
     ):
-        raise ValueError(f"Invalid RGB color: {color!r}")
+        raise invalid_rgb_color(color)
     text = color[1:]
     red = int(text[0:2], 16)
     green = int(text[2:4], 16)

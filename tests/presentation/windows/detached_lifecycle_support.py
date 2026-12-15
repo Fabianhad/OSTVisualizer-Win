@@ -3,6 +3,14 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _disconnect_failed() -> RuntimeError:
+    return RuntimeError("disconnect failed")
+
+
+def _lease_ui_cleanup_failed() -> RuntimeError:
+    return RuntimeError("lease UI cleanup failed")
+
+
 class TrackableSignal:
     def __init__(self):
         self.connected = []
@@ -23,7 +31,7 @@ class CleanupSignal:
     def disconnect(self, callback):
         self.disconnected.append(callback)
         if self.fail_disconnect:
-            raise RuntimeError("disconnect failed")
+            raise _disconnect_failed()
 
 
 class CleanupPlanView:
@@ -58,7 +66,7 @@ class CleanupPlanView:
 
     def disable_geometry_edit_leasing(self):
         if self.fail_disable_geometry_edit_leasing:
-            raise RuntimeError("lease UI cleanup failed")
+            raise _lease_ui_cleanup_failed()
 
 
 class CleanupCombo:

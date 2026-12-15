@@ -1402,6 +1402,88 @@ class RotatedShapeAndBoundsTests(_AppCase):
         self.assertTrue(_is_ink(image, 60, 60))
         self.assertEqual(image.pixelColor(60, 40), WHITE)
 
+    def test_geometry_dispatch_picks_the_first_matching_renderer_in_order(self):
+        renderers = (
+            "_render_text",
+            "_render_path",
+            "_render_oval",
+            "_render_highlight",
+            "_render_rotated_shape",
+            "_render_shape",
+            "_render_line",
+            "_render_dimension",
+            "_render_namedview",
+            "_render_hotlink",
+        )
+        every_key = {
+            "text": {},
+            "points": [],
+            "oval": {},
+            "highlight": {"points": []},
+            "shape": {},
+            "bounds": {},
+            "line": {},
+            "dimension": {},
+            "namedview": {},
+            "hotlink": {},
+        }
+        cases = {
+            ("text", "text"): "_render_text",
+            ("cloud", "points"): "_render_path",
+            ("polygon", "points"): "_render_path",
+            ("ink", "points"): "_render_path",
+            ("oval", "oval"): "_render_oval",
+            ("oval", "bounds"): "_render_shape",
+            ("highlight", "highlight"): "_render_highlight",
+            ("rect", "shape"): "_render_rotated_shape",
+            ("rect", "bounds"): "_render_shape",
+            ("line", "line"): "_render_line",
+            ("arrow", "line"): "_render_line",
+            ("dimension", "dimension"): "_render_dimension",
+            ("namedview", "namedview"): "_render_namedview",
+            ("hotlink", "hotlink"): "_render_hotlink",
+            ("text", "points"): None,
+            ("callout", "line"): None,
+        }
+        first_match_with_every_key = {
+            "text": "_render_text",
+            "cloud": "_render_path",
+            "polygon": "_render_path",
+            "ink": "_render_path",
+            "oval": "_render_oval",
+            "highlight": "_render_highlight",
+            "rect": "_render_rotated_shape",
+            "line": "_render_line",
+            "arrow": "_render_line",
+            "dimension": "_render_dimension",
+            "namedview": "_render_namedview",
+            "hotlink": "_render_hotlink",
+            "callout": None,
+        }
+        for (anno_type, key), expected in cases.items():
+            for geometry_keys in ({key: every_key[key]}, every_key):
+                with self.subTest(type=anno_type, keys=sorted(geometry_keys)):
+                    renderer = AnnotationItemRenderer(_identity_cs())
+                    calls = []
+                    for name in renderers:
+                        setattr(
+                            renderer,
+                            name,
+                            lambda *_args, name=name, calls=calls: (
+                                calls.append(name) or [name]
+                            ),
+                        )
+                    geometry = {"type": anno_type, "color": "#ff0000", "width": 1.0}
+                    geometry.update(geometry_keys)
+                    result = renderer._create_items_from_geometry(geometry, "page")
+                    expected_call = (
+                        first_match_with_every_key[anno_type]
+                        if geometry_keys is every_key
+                        else expected
+                    )
+                    self.assertEqual(calls, [expected_call] if expected_call else [])
+                    self.assertEqual(result, [expected_call] if expected_call else [])
+
     def test_oval_and_rect_bounds_share_one_builder_that_picks_the_outline(self):
         renderer = AnnotationItemRenderer(_identity_cs())
         bounds = {"min_x": 10.0, "min_y": 20.0, "max_x": 110.0, "max_y": 70.0}

@@ -2,6 +2,7 @@ from collections.abc import Mapping
 
 from ...domain.aggregates.config_aggregate import ConfigAggregate
 from ...domain.entities.config import Config
+from ..errors import app_config_updates
 from ..events.app_events import AppEvents
 
 
@@ -29,7 +30,7 @@ class ConfigService:
         if isinstance(config, Config):
             return config
         if not isinstance(config, Mapping):
-            raise TypeError("App config updates must be a Config or mapping")
+            raise app_config_updates()
         current = self.config_model.snapshot().to_dict()
         current.update(config)
         return Config.from_dict(current)

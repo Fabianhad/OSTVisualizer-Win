@@ -3,6 +3,7 @@ from __future__ import annotations
 from PySide6 import QtGui
 
 from ...domain.entities.font_definition import FontDefinition
+from ..errors import font_resolution_requires_an_active_qt, no_installed_font_family
 
 _BOLD_FONT_WEIGHT = 700
 
@@ -53,7 +54,7 @@ def _matching_trait_style(
 
 def resolve_font_definition(definition: FontDefinition) -> FontDefinition:
     if QtGui.QGuiApplication.instance() is None:
-        raise RuntimeError("Font resolution requires an active Qt GUI application")
+        raise font_resolution_requires_an_active_qt()
     families = installed_font_families()
     requested_family = _matching_family(definition.family, families)
     if requested_family is not None:
@@ -95,10 +96,7 @@ def resolve_font_definition(definition: FontDefinition) -> FontDefinition:
         if style_name is not None:
             break
     else:
-        raise ValueError(
-            "No installed font family has a lossless style matching "
-            f"weight={definition.weight} and italic={definition.italic}"
-        )
+        raise no_installed_font_family(definition.weight, definition.italic)
     return FontDefinition(
         family=family,
         style_name=style_name,

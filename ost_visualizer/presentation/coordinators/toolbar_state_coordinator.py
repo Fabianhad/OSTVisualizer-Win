@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 
 from PySide6 import QtGui, QtWidgets
 
@@ -17,6 +18,19 @@ _BACKOUT_DISABLED_TOOLTIP = (
     TOOLBAR_STATE_COORDINATOR_TOOLTIP_SELECT_A_VISIBLE_AREA_TAKEOFF_TO
 )
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _ToolbarRefreshContext:
+    plan_access: PlanSurfaceAccessState
+    active_placement_valid: bool
+    on_takeoff_tab: bool
+    on_summary_tab: bool
+    page_context_current: bool
+    has_takeoff_selection: bool
+    selected_bid_refs: list
+    selected_bids_same_file: bool
+    bid_paste_allowed: bool
 
 
 class ToolbarStateCoordinator:
@@ -230,6 +244,17 @@ class ToolbarStateCoordinator:
         if self._normalize_active_tool(plan_access):
             self._refresh_requested = True
             return
+        ctx = self._build_refresh_context(plan_access)
+        self._refresh_clipboard_actions(ctx)
+        self._refresh_delete_action(ctx)
+        self._refresh_edit_actions(ctx)
+        self._refresh_placement_actions(ctx)
+        self._refresh_interaction_access(ctx)
+        self.refresh_backout_action()
+
+    def _build_refresh_context(
+        self, plan_access: PlanSurfaceAccessState
+    ) -> _ToolbarRefreshContext:
         active_placement_feature = self._active_placement_feature()
         active_placement_valid = bool(
             active_placement_feature
@@ -245,6 +270,27 @@ class ToolbarStateCoordinator:
         selected_bid_refs = self._ui_state.get_selected_bid_refs()
         selected_bids_same_file = self._same_file_refs(selected_bid_refs)
         bid_paste_allowed = self._can_paste_bid_clipboard()
+        return _ToolbarRefreshContext(
+            plan_access=plan_access,
+            active_placement_valid=active_placement_valid,
+            on_takeoff_tab=on_takeoff_tab,
+            on_summary_tab=on_summary_tab,
+            page_context_current=page_context_current,
+            has_takeoff_selection=has_takeoff_selection,
+            selected_bid_refs=selected_bid_refs,
+            selected_bids_same_file=selected_bids_same_file,
+            bid_paste_allowed=bid_paste_allowed,
+        )
+
+    def _refresh_clipboard_actions(self, ctx: _ToolbarRefreshContext) -> None:
+        plan_access = ctx.plan_access
+        on_takeoff_tab = ctx.on_takeoff_tab
+        on_summary_tab = ctx.on_summary_tab
+        page_context_current = ctx.page_context_current
+        has_takeoff_selection = ctx.has_takeoff_selection
+        selected_bid_refs = ctx.selected_bid_refs
+        selected_bids_same_file = ctx.selected_bids_same_file
+        bid_paste_allowed = ctx.bid_paste_allowed
         if self._copy_action:
             if on_takeoff_tab:
                 self._copy_action.setEnabled(
@@ -285,6 +331,13 @@ class ToolbarStateCoordinator:
                 self._paste_action.setEnabled(False)
             else:
                 self._paste_action.setEnabled(bid_paste_allowed)
+
+    def _refresh_delete_action(self, ctx: _ToolbarRefreshContext) -> None:
+        plan_access = ctx.plan_access
+        on_takeoff_tab = ctx.on_takeoff_tab
+        on_summary_tab = ctx.on_summary_tab
+        has_takeoff_selection = ctx.has_takeoff_selection
+        selected_bid_refs = ctx.selected_bid_refs
         if self._delete_action:
             if on_takeoff_tab:
                 self._delete_action.setEnabled(
@@ -318,6 +371,13 @@ class ToolbarStateCoordinator:
                 )
             else:
                 self._delete_action.setEnabled(False)
+
+    def _refresh_edit_actions(self, ctx: _ToolbarRefreshContext) -> None:
+        plan_access = ctx.plan_access
+        on_takeoff_tab = ctx.on_takeoff_tab
+        on_summary_tab = ctx.on_summary_tab
+        page_context_current = ctx.page_context_current
+        has_takeoff_selection = ctx.has_takeoff_selection
         undo_redo_allowed = (
             on_takeoff_tab
             and page_context_current
@@ -362,6 +422,11 @@ class ToolbarStateCoordinator:
             self._page_settings_bar.set_interactive(
                 page_context_current and plan_access.can_edit_page_settings
             )
+
+    def _refresh_placement_actions(self, ctx: _ToolbarRefreshContext) -> None:
+        plan_access = ctx.plan_access
+        on_takeoff_tab = ctx.on_takeoff_tab
+        page_context_current = ctx.page_context_current
         active_selected_condition_uid = (
             self.conditions_sidebar.get_active_condition_uid()
             if self.conditions_sidebar
@@ -429,6 +494,11 @@ class ToolbarStateCoordinator:
                     and handler.can_reset_current_page_overlay_image()
                 )
             )
+
+    def _refresh_interaction_access(self, ctx: _ToolbarRefreshContext) -> None:
+        plan_access = ctx.plan_access
+        active_placement_valid = ctx.active_placement_valid
+        page_context_current = ctx.page_context_current
         select_allowed = page_context_current and plan_access.can_select_plan_items
         edit_allowed = page_context_current and plan_access.can_edit_plan_items
         inline_edit_allowed = (
@@ -471,7 +541,6 @@ class ToolbarStateCoordinator:
             self.conditions_sidebar.set_create_folder_enabled(
                 self._access.is_allowed(Feature.EDIT_CONDITION_STRUCTURE)
             )
-        self.refresh_backout_action()
 
     def _active_placement_feature(self) -> Feature | None:
         if self._place_action and self._place_action.isChecked():

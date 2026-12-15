@@ -267,6 +267,185 @@ def calculate_dimension_geometry(
     }
 
 
+def _pairs(coords) -> list[Point]:
+    return [(coords[i], coords[i + 1]) for i in range(0, len(coords) - 1, 2)]
+
+
+def _point_list_geometry(annotation, position, tx_position, transform_func) -> dict:
+    if annotation.annotation_type == ANNOTATION_TYPE_INK:
+        start = 1 if len(position) % 2 == 1 else 0
+        coords = position[start:]
+        tx_ink = transform_func(coords)
+        points = _pairs(tx_ink)
+    else:
+        points = _pairs(tx_position)
+    return {"points": points}
+
+
+def _highlight_geometry(annotation, position, tx_position, transform_func) -> dict:
+    del annotation, tx_position
+    coordinates = highlight_position_coordinates(position)
+    if not coordinates:
+        return {}
+    tx_coords = transform_func(coordinates)
+    return {"highlight": {"points": _pairs(tx_coords)}}
+
+
+def _oval_geometry(points: list[Point], position, has_rotation: bool) -> dict:
+    if len(points) < _BOUNDING_BOX_POINT_COUNT:
+        return {}
+    cx = (points[0][0] + points[1][0]) / 2
+    cy = (points[0][1] + points[1][1]) / 2
+    stored_rad = position[-1] if has_rotation else 0.0
+    cos_r, sin_r = math.cos(stored_rad), math.sin(stored_rad)
+    unrot = []
+    for p in points[:2]:
+        dx, dy = p[0] - cx, p[1] - cy
+        unrot.append((cx + dx * cos_r + dy * sin_r, cy - dx * sin_r + dy * cos_r))
+    w = abs(unrot[1][0] - unrot[0][0])
+    h = abs(unrot[1][1] - unrot[0][1])
+    return {
+        "oval": {
+            "cx": cx,
+            "cy": cy,
+            "w": w,
+            "h": h,
+            "rotation_deg": math.degrees(stored_rad),
+        }
+    }
+
+
+def _rect_geometry(points: list[Point], position, has_rotation: bool) -> dict:
+    if len(points) >= _RECT_CORNER_COUNT:
+        rotation_deg = math.degrees(position[-1]) if has_rotation else 0.0
+        return {"shape": {"corners": points[:4], "rotation": rotation_deg}}
+    if len(points) >= _BOUNDING_BOX_POINT_COUNT:
+        return {
+            "bounds": {
+                "min_x": min(p[0] for p in points),
+                "max_x": max(p[0] for p in points),
+                "min_y": min(p[1] for p in points),
+                "max_y": max(p[1] for p in points),
+            }
+        }
+    return {}
+
+
+def _box_geometry(annotation, position, tx_position, transform_func) -> dict:
+    del tx_position
+    if len(position) < _TWO_POINT_POSITION_LENGTH:
+        return {}
+    has_rotation = len(position) % 2 == 1
+    n_coords = len(position) - 1 if has_rotation else len(position)
+    tx_coords = transform_func(position[:n_coords])
+    points = _pairs(tx_coords)
+    if annotation.annotation_type == ANNOTATION_TYPE_OVAL:
+        return _oval_geometry(points, position, has_rotation)
+    return _rect_geometry(points, position, has_rotation)
+
+
+def _line_geometry(annotation, position, tx_position, transform_func) -> dict:
+    del annotation, position, transform_func
+    if len(tx_position) < _TWO_POINT_POSITION_LENGTH:
+        return {}
+    return {
+        "line": {
+            "x1": tx_position[0],
+            "y1": tx_position[1],
+            "x2": tx_position[2],
+            "y2": tx_position[3],
+        }
+    }
+
+
+def _dimension_entry(annotation, position, tx_position, transform_func) -> dict:
+    del tx_position
+    dimension = calculate_dimension_geometry(annotation, position, transform_func)
+    return {"dimension": dimension} if dimension else {}
+
+
+def _text_geometry(annotation, position, tx_position, transform_func) -> dict:
+    del tx_position, transform_func
+    if len(position) < _TWO_POINT_POSITION_LENGTH:
+        return {}
+    return {
+        "text": {
+            "content": annotation.properties.get("Text", ""),
+            "center_x": position[0],
+            "center_y": position[1],
+            "box_width": position[2],
+            "box_height": position[3],
+            "rotation": math.degrees(position[4])
+            if len(position) >= _TEXT_POSITION_WITH_ROTATION_LENGTH
+            else 0,
+            "font_name": annotation.properties.get("FontName", "Arial"),
+            "font_size": annotation.properties.get("FontSize", 12),
+            "font_bold": annotation.properties.get("FontBold", False),
+            "font_italic": annotation.properties.get("FontItalic", False),
+            "font_underline": annotation.properties.get("FontUnderline", False),
+            "text_align": annotation.properties.get("TextAlign", 0),
+        }
+    }
+
+
+def _named_view_geometry(annotation, position, tx_position, transform_func) -> dict:
+    del position, transform_func
+    if len(tx_position) < _QUAD_POSITION_LENGTH:
+        return {}
+    points = [(tx_position[i], tx_position[i + 1]) for i in range(0, 8, 2)]
+    min_x = min(p[0] for p in points)
+    max_x = max(p[0] for p in points)
+    min_y = min(p[1] for p in points)
+    max_y = max(p[1] for p in points)
+    return {
+        "namedview": {
+            "content": annotation.properties.get("Text", ""),
+            "min_x": min_x,
+            "min_y": min_y,
+            "max_x": max_x,
+            "max_y": max_y,
+            "width": max_x - min_x,
+            "height": max_y - min_y,
+        }
+    }
+
+
+def _hotlink_geometry(annotation, position, tx_position, transform_func) -> dict:
+    del position, transform_func
+    if len(tx_position) < _POINT_COORDINATE_COUNT:
+        return {}
+    hotlink = build_hotlink_from_annotation(annotation)
+    if not hotlink:
+        return {}
+    return {
+        "hotlink": {
+            "uid": hotlink.uid,
+            "bid_page_uid": hotlink.bid_page_uid,
+            "center_x": tx_position[0],
+            "center_y": tx_position[1],
+            "target_view_uid": hotlink.target_view_uid,
+            "color": hotlink.color,
+            "width": hotlink.width,
+        }
+    }
+
+
+_GEOMETRY_BUILDERS = {
+    ANNOTATION_TYPE_CLOUD: _point_list_geometry,
+    ANNOTATION_TYPE_POLYGON: _point_list_geometry,
+    ANNOTATION_TYPE_INK: _point_list_geometry,
+    ANNOTATION_TYPE_HIGHLIGHT: _highlight_geometry,
+    ANNOTATION_TYPE_OVAL: _box_geometry,
+    ANNOTATION_TYPE_RECT: _box_geometry,
+    ANNOTATION_TYPE_LINE: _line_geometry,
+    ANNOTATION_TYPE_ARROW: _line_geometry,
+    ANNOTATION_TYPE_DIMENSION: _dimension_entry,
+    ANNOTATION_TYPE_TEXT: _text_geometry,
+    ANNOTATION_TYPE_NAMED_VIEW: _named_view_geometry,
+    ANNOTATION_TYPE_HOTLINK: _hotlink_geometry,
+}
+
+
 def calculate_annotation_geometry(
     annotation: BidAnnotation,
     transform_func,
@@ -282,134 +461,9 @@ def calculate_annotation_geometry(
         "width": annotation.width,
         "transformed_position": tx_position,
     }
-    if anno_type in (
-        ANNOTATION_TYPE_CLOUD,
-        ANNOTATION_TYPE_POLYGON,
-        ANNOTATION_TYPE_INK,
-    ):
-        if anno_type == ANNOTATION_TYPE_INK:
-            start = 1 if len(position) % 2 == 1 else 0
-            coords = position[start:]
-            tx_ink = transform_func(coords)
-            points = [(tx_ink[i], tx_ink[i + 1]) for i in range(0, len(tx_ink) - 1, 2)]
-        else:
-            points = [
-                (tx_position[i], tx_position[i + 1])
-                for i in range(0, len(tx_position) - 1, 2)
-            ]
-        result["points"] = points
-    elif anno_type == ANNOTATION_TYPE_HIGHLIGHT:
-        coordinates = highlight_position_coordinates(position)
-        if coordinates:
-            tx_coords = transform_func(coordinates)
-            result["highlight"] = {
-                "points": [
-                    (tx_coords[i], tx_coords[i + 1])
-                    for i in range(0, len(tx_coords) - 1, 2)
-                ]
-            }
-    elif anno_type in (ANNOTATION_TYPE_OVAL, ANNOTATION_TYPE_RECT):
-        if len(position) >= _TWO_POINT_POSITION_LENGTH:
-            has_rotation = len(position) % 2 == 1
-            n_coords = len(position) - 1 if has_rotation else len(position)
-            tx_coords = transform_func(position[:n_coords])
-            points = [
-                (tx_coords[i], tx_coords[i + 1])
-                for i in range(0, len(tx_coords) - 1, 2)
-            ]
-            if anno_type == ANNOTATION_TYPE_OVAL:
-                if len(points) >= _BOUNDING_BOX_POINT_COUNT:
-                    cx = (points[0][0] + points[1][0]) / 2
-                    cy = (points[0][1] + points[1][1]) / 2
-                    stored_rad = position[-1] if has_rotation else 0.0
-                    cos_r, sin_r = math.cos(stored_rad), math.sin(stored_rad)
-                    unrot = []
-                    for p in points[:2]:
-                        dx, dy = p[0] - cx, p[1] - cy
-                        unrot.append(
-                            (cx + dx * cos_r + dy * sin_r, cy - dx * sin_r + dy * cos_r)
-                        )
-                    w = abs(unrot[1][0] - unrot[0][0])
-                    h = abs(unrot[1][1] - unrot[0][1])
-                    result["oval"] = {
-                        "cx": cx,
-                        "cy": cy,
-                        "w": w,
-                        "h": h,
-                        "rotation_deg": math.degrees(stored_rad),
-                    }
-            elif len(points) >= _RECT_CORNER_COUNT:
-                rotation_deg = math.degrees(position[-1]) if has_rotation else 0.0
-                result["shape"] = {
-                    "corners": points[:4],
-                    "rotation": rotation_deg,
-                }
-            elif len(points) >= _BOUNDING_BOX_POINT_COUNT:
-                result["bounds"] = {
-                    "min_x": min(p[0] for p in points),
-                    "max_x": max(p[0] for p in points),
-                    "min_y": min(p[1] for p in points),
-                    "max_y": max(p[1] for p in points),
-                }
-    elif anno_type in (ANNOTATION_TYPE_LINE, ANNOTATION_TYPE_ARROW):
-        if len(tx_position) >= _TWO_POINT_POSITION_LENGTH:
-            result["line"] = {
-                "x1": tx_position[0],
-                "y1": tx_position[1],
-                "x2": tx_position[2],
-                "y2": tx_position[3],
-            }
-    elif anno_type == ANNOTATION_TYPE_DIMENSION:
-        dimension = calculate_dimension_geometry(annotation, position, transform_func)
-        if dimension:
-            result["dimension"] = dimension
-    elif anno_type == ANNOTATION_TYPE_TEXT:
-        if len(position) >= _TWO_POINT_POSITION_LENGTH:
-            result["text"] = {
-                "content": annotation.properties.get("Text", ""),
-                "center_x": position[0],
-                "center_y": position[1],
-                "box_width": position[2],
-                "box_height": position[3],
-                "rotation": math.degrees(position[4])
-                if len(position) >= _TEXT_POSITION_WITH_ROTATION_LENGTH
-                else 0,
-                "font_name": annotation.properties.get("FontName", "Arial"),
-                "font_size": annotation.properties.get("FontSize", 12),
-                "font_bold": annotation.properties.get("FontBold", False),
-                "font_italic": annotation.properties.get("FontItalic", False),
-                "font_underline": annotation.properties.get("FontUnderline", False),
-                "text_align": annotation.properties.get("TextAlign", 0),
-            }
-    elif anno_type == ANNOTATION_TYPE_NAMED_VIEW:
-        if len(tx_position) >= _QUAD_POSITION_LENGTH:
-            points = [(tx_position[i], tx_position[i + 1]) for i in range(0, 8, 2)]
-            min_x = min(p[0] for p in points)
-            max_x = max(p[0] for p in points)
-            min_y = min(p[1] for p in points)
-            max_y = max(p[1] for p in points)
-            result["namedview"] = {
-                "content": annotation.properties.get("Text", ""),
-                "min_x": min_x,
-                "min_y": min_y,
-                "max_x": max_x,
-                "max_y": max_y,
-                "width": max_x - min_x,
-                "height": max_y - min_y,
-            }
-    elif anno_type == ANNOTATION_TYPE_HOTLINK:
-        if len(tx_position) >= _POINT_COORDINATE_COUNT:
-            hotlink = build_hotlink_from_annotation(annotation)
-            if hotlink:
-                result["hotlink"] = {
-                    "uid": hotlink.uid,
-                    "bid_page_uid": hotlink.bid_page_uid,
-                    "center_x": tx_position[0],
-                    "center_y": tx_position[1],
-                    "target_view_uid": hotlink.target_view_uid,
-                    "color": hotlink.color,
-                    "width": hotlink.width,
-                }
+    builder = _GEOMETRY_BUILDERS.get(anno_type)
+    if builder is not None:
+        result.update(builder(annotation, position, tx_position, transform_func))
     return result
 
 

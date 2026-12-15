@@ -111,7 +111,9 @@ from ..dtos.ai_takeoff_dtos import (
     STATUS_OK,
     STATUS_TRUNCATED,
     AiTakeoffRequestError,
+    ElementOptions,
     PageSnapshot,
+    RegionSearchOptions,
     ResultMeta,
     UntrustedText,
     decode_cursor,
@@ -157,9 +159,9 @@ DASHED_ANALYSIS_SKIPPED = "skipped_time_budget"
 REGION_SEARCH_BUDGET_S = 20.0
 REGION_SEARCH_COMPLETE = "complete"
 REGION_SEARCH_SKIPPED = "skipped_time_budget"
-PASS_NOT_RUN = "not_run"
-PASS_COMPLETE = "complete"
-PASS_SKIPPED_SEGMENT_CAP = "skipped_segment_cap"
+ANALYSIS_NOT_RUN = "not_run"
+ANALYSIS_COMPLETE = "complete"
+ANALYSIS_SKIPPED_SEGMENT_CAP = "skipped_segment_cap"
 LEAK_CHECK_SKIPPED_VALUE = AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_LEAK_CHECK_SKIPPED
 LEAK_CHECK_SKIPPED_REASON = (
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_THIS_REGION_WAS_NOT_CHECKED_FOR
@@ -197,6 +199,10 @@ class RasterResult:
     ring: tuple[tuple[float, float], ...]
     leak: bool
     px_per_pt: float = 0.0
+
+
+_DEFAULT_REGION_SEARCH_OPTIONS = RegionSearchOptions()
+_DEFAULT_ELEMENT_OPTIONS = ElementOptions()
 
 
 @dataclass(frozen=True)
@@ -244,7 +250,7 @@ class _SeedChoice:
     closures: tuple[tuple[float, float, float, float], ...] = ()
     gap_pts: float = 0.0
     sealed_in: float | None = None
-    closures_status: str = PASS_NOT_RUN
+    closures_status: str = ANALYSIS_NOT_RUN
 
 
 @dataclass(frozen=True)
@@ -273,6 +279,44 @@ class _RegionFilters:
                 None if self.boundary_kinds is None else list(self.boundary_kinds)
             ),
         }
+
+
+@dataclass(frozen=True)
+class _DashedSearch:
+    boundary: DashedBoundary
+    analysis: str
+    outline: PlanarRegion | None = None
+    closed: PlanarRegion | None = None
+
+
+@dataclass(frozen=True)
+class _RegionSearchOutcome:
+    items: list
+    total: int
+    next_cursor: str | None
+    meta: ResultMeta
+    status: str
+    report: PlanarRegionReport
+    region_search: str = REGION_SEARCH_COMPLETE
+    closures_status: str = ANALYSIS_NOT_RUN
+    leak_guard: str = ANALYSIS_NOT_RUN
+
+
+@dataclass(frozen=True)
+class _ElementProposal:
+    page_uid: str
+    base: str
+    thickness: float | None
+    top: float | None
+    existing: str
+    condition_key: str
+    conditions: tuple
+    gaps: tuple[_GapRecord, ...]
+    summary: str
+    database_id: str
+    bid_uid: str
+    warnings: tuple[tuple[str, str], ...] = ()
+    notes: tuple[tuple[str, str], ...] = ()
 
 
 def _number(value: Any, label: str) -> float:
@@ -489,18 +533,8 @@ class AiTakeoffProposalService:
         self,
         snapshot: PageSnapshot,
         bbox_pts: Any,
-        gap_close_in: Any = None,
-        seed_pts: Any = None,
-        max_gap_in: Any = None,
-        min_width: Any = None,
-        exclude_dashed: Any = None,
-        colors: Any = None,
-        min_area_sf: Any = None,
-        symbol_max_pts: Any = None,
-        cursor: Any = None,
-        limit: Any = None,
-        exclude_thin_curves: Any = None,
-        boundary_kinds: Any = None,
+        *,
+        options: RegionSearchOptions = _DEFAULT_REGION_SEARCH_OPTIONS,
     ) -> dict:
         k = snapshot.ost_per_page_point
         if k is None or k <= 0.0:
@@ -512,18 +546,22 @@ class AiTakeoffProposalService:
             )
         box = (left, top, right, bottom)
         filters = _region_filters(
-            gap_close_in,
-            max_gap_in,
-            min_width,
-            exclude_dashed,
-            exclude_thin_curves,
-            colors,
-            min_area_sf,
-            symbol_max_pts,
-            boundary_kinds,
+            options.gap_close_in,
+            options.max_gap_in,
+            options.min_width,
+            options.exclude_dashed,
+            options.exclude_thin_curves,
+            options.colors,
+            options.min_area_sf,
+            options.symbol_max_pts,
+            options.boundary_kinds,
         )
-        seed = None if seed_pts is None else _numbers(seed_pts, "seed_pts", 2)
-        offset, size = _region_page(cursor, limit)
+        seed = (
+            None
+            if options.seed_pts is None
+            else _numbers(options.seed_pts, "seed_pts", 2)
+        )
+        page = _region_page(options.cursor, options.limit)
         (
             status,
             linework,
@@ -540,155 +578,52 @@ class AiTakeoffProposalService:
                 status,
             )
         lines = [line for _segment_id, line in linework]
-        width_report = None
-        width_note = None
-        if filters.min_width is None and filters.boundary_kinds is None:
-            suggestion = width_suggestion(lines)
-            width_report = {"min_width": suggestion.width, "reason": suggestion.reason}
-            if suggestion.width is not None:
-                filters = replace(
-                    filters,
-                    min_width=suggestion.width,
-                    min_width_source=MIN_WIDTH_SUGGESTED,
-                )
-            elif suggestion.reason in WIDTH_NOTE_REASONS:
-                width_note = suggestion.reason
-        page_kinds = classify_linework(lines, filters.symbol_max_pts)
-        symbols = symbol_groups(lines, filters.symbol_max_pts)
-        inside = [
-            position
-            for position, line in enumerate(lines)
-            if _finite_line(line) and _touches_box(line, box)
-        ]
-        lines = [lines[position] for position in inside]
-        kinds = [page_kinds[position] for position in inside]
+        filters, width_report, width_note = _suggested_width_filters(lines, filters)
+        lines, kinds, symbols = _linework_in_box(lines, box, filters.symbol_max_pts)
         dashed_edges = (
             filters.boundary_kinds is not None and KIND_DASHED in filters.boundary_kinds
         )
-        if filters.boundary_kinds is None:
-            segments, excluded, symbol_boxes = _filter_linework(
-                lines, kinds, symbols, filters, {}
-            )
-            try:
-                _check_segment_cap(segments)
-            except AiTakeoffRequestError as exc:
-                hint = _segment_cap_hint(lines, kinds, symbols, filters)
-                raise AiTakeoffRequestError(
-                    exc.code, f"{exc.message} {hint}" if hint else exc.message
-                ) from exc
-        deadline = time.monotonic() + DASHED_ANALYSIS_BUDGET_S
-        boundary, dashed_analysis = _bounded_dashed_boundary(
-            lines, kinds, seed is not None or dashed_edges, deadline
+        filtered = (
+            _filter_linework_within_cap(lines, kinds, symbols, filters)
+            if filters.boundary_kinds is None
+            else None
         )
-        outline = None
-        closed = None
-        if seed is not None and dashed_analysis == DASHED_ANALYSIS_COMPLETE:
-            try:
-                outline = _dashed_outline(lines, boundary, seed, deadline)
-                if filters.boundary_kinds == (KIND_DASHED,):
-                    closed = _dashed_outline(
-                        lines,
-                        _colored(lines, boundary, filters.colors),
-                        seed,
-                        deadline,
-                    )
-            except DashedAnalysisTimeout:
-                boundary = DashedBoundary({}, ())
-                dashed_analysis = DASHED_ANALYSIS_SKIPPED
-                outline = None
-                closed = None
-        if filters.boundary_kinds is not None:
-            segments, excluded, symbol_boxes = _filter_linework(
+        dashed = _dashed_search(lines, kinds, filters, seed, dashed_edges=dashed_edges)
+        if filtered is None:
+            filtered = _filter_linework(
                 lines,
                 kinds,
                 symbols,
                 filters,
-                boundary.pieces,
-                dashed_analysis == DASHED_ANALYSIS_SKIPPED,
+                dashed.boundary.pieces,
+                dashed.analysis == DASHED_ANALYSIS_SKIPPED,
             )
-        bridges = list(boundary.bridges) if dashed_edges else []
-        next_cursor = None
-        region_search = REGION_SEARCH_COMPLETE
-        closures_status = PASS_NOT_RUN
-        leak_guard = PASS_NOT_RUN
-        search_deadline = time.monotonic() + REGION_SEARCH_BUDGET_S
-        try:
-            if seed is not None:
-                item, report, closures_status, leak_guard = self._seed_item(
-                    snapshot,
-                    segments + bridges,
-                    box,
-                    seed,
-                    filters,
-                    outline,
-                    closed,
-                    width_note,
-                    search_deadline,
-                )
-                items = [] if item is None else [item]
-                total = len(items)
-                meta = ResultMeta(limit=1, returned_count=total, total_count=total)
-                result_status = STATUS_OK if items else STATUS_EMPTY
-            else:
-                report = _planar(
-                    segments + bridges,
-                    filters.max_gap_in / k,
-                    filters.symbol_max_pts,
-                    deadline=search_deadline,
-                )
-                min_area_pts = filters.min_area_sf * 144.0 / (k * k)
-                regions = [
-                    region for region in report.regions if region.area >= min_area_pts
-                ]
-                page = regions[offset : offset + size]
-                items = [
-                    self._vector_item(snapshot, region, k, width_note=width_note)
-                    for region in page
-                ]
-                total = len(regions)
-                end = offset + len(page)
-                next_cursor = encode_cursor(end) if end < total else None
-                meta = ResultMeta(
-                    limit=size,
-                    returned_count=len(items),
-                    total_count=total,
-                    next_cursor=next_cursor,
-                )
-                result_status = (
-                    STATUS_TRUNCATED
-                    if next_cursor is not None
-                    else STATUS_OK
-                    if items
-                    else STATUS_EMPTY
-                )
-        except RegionSearchTimeout:
-            region_search = REGION_SEARCH_SKIPPED
-            closures_status = PASS_NOT_RUN
-            leak_guard = PASS_NOT_RUN
-            report = PlanarRegionReport((), ())
-            items = []
-            total = 0
-            next_cursor = None
-            meta = ResultMeta(
-                limit=1 if seed is not None else size,
-                returned_count=0,
-                total_count=0,
-            )
-            result_status = STATUS_EMPTY
-        suppressed = list(symbol_boxes) + list(report.suppressed)
+        segments, excluded, symbol_boxes = filtered
+        bridges = list(dashed.boundary.bridges) if dashed_edges else []
+        search = self._search_regions(
+            snapshot,
+            segments + bridges,
+            box,
+            seed,
+            filters,
+            dashed=dashed,
+            width_note=width_note,
+            page=page,
+        )
+        suppressed = list(symbol_boxes) + list(search.report.suppressed)
         return ok_result(
             {
                 "page_uid": snapshot.uid,
-                "regions": items,
-                "truncated": next_cursor is not None,
-                "total_count": total,
+                "regions": search.items,
+                "truncated": search.next_cursor is not None,
+                "total_count": search.total,
                 "filters": filters.to_dict(),
                 "segment_count": len(segments),
                 "dash_bridge_count": len(bridges),
-                "dashed_analysis": dashed_analysis,
-                "region_search": region_search,
-                "closures": closures_status,
-                "leak_guard": leak_guard,
+                "dashed_analysis": dashed.analysis,
+                "region_search": search.region_search,
+                "closures": search.closures_status,
+                "leak_guard": search.leak_guard,
                 "width_suggestion": width_report,
                 "excluded": excluded,
                 "suppressed_symbol_count": len(suppressed),
@@ -699,9 +634,101 @@ class AiTakeoffProposalService:
                 "extraction_scope": extraction_scope,
                 COORDINATE_SPACE_KEY: find_regions_coordinate_space(),
             },
-            result_status,
-            meta,
+            search.status,
+            search.meta,
         )
+
+    def _search_regions(
+        self,
+        snapshot: PageSnapshot,
+        segments: list,
+        box: tuple[float, float, float, float],
+        seed: tuple[float, ...] | None,
+        filters: _RegionFilters,
+        *,
+        dashed: _DashedSearch,
+        width_note: str | None,
+        page: tuple[int, int],
+    ) -> _RegionSearchOutcome:
+        k = snapshot.ost_per_page_point
+        offset, size = page
+        search_deadline = time.monotonic() + REGION_SEARCH_BUDGET_S
+        try:
+            if seed is not None:
+                item, report, closures_status, leak_guard = self._seed_item(
+                    snapshot,
+                    segments,
+                    box,
+                    seed,
+                    filters,
+                    dashed.outline,
+                    dashed.closed,
+                    width_note,
+                    search_deadline,
+                )
+                items = [] if item is None else [item]
+                total = len(items)
+                return _RegionSearchOutcome(
+                    items=items,
+                    total=total,
+                    next_cursor=None,
+                    meta=ResultMeta(limit=1, returned_count=total, total_count=total),
+                    status=STATUS_OK if items else STATUS_EMPTY,
+                    report=report,
+                    closures_status=closures_status,
+                    leak_guard=leak_guard,
+                )
+            report = _planar(
+                segments,
+                filters.max_gap_in / k,
+                filters.symbol_max_pts,
+                deadline=search_deadline,
+            )
+            min_area_pts = filters.min_area_sf * 144.0 / (k * k)
+            regions = [
+                region for region in report.regions if region.area >= min_area_pts
+            ]
+            shown = regions[offset : offset + size]
+            items = [
+                self._vector_item(snapshot, region, k, width_note=width_note)
+                for region in shown
+            ]
+            total = len(regions)
+            end = offset + len(shown)
+            next_cursor = encode_cursor(end) if end < total else None
+            return _RegionSearchOutcome(
+                items=items,
+                total=total,
+                next_cursor=next_cursor,
+                meta=ResultMeta(
+                    limit=size,
+                    returned_count=len(items),
+                    total_count=total,
+                    next_cursor=next_cursor,
+                ),
+                status=(
+                    STATUS_TRUNCATED
+                    if next_cursor is not None
+                    else STATUS_OK
+                    if items
+                    else STATUS_EMPTY
+                ),
+                report=report,
+            )
+        except RegionSearchTimeout:
+            return _RegionSearchOutcome(
+                items=[],
+                total=0,
+                next_cursor=None,
+                meta=ResultMeta(
+                    limit=1 if seed is not None else size,
+                    returned_count=0,
+                    total_count=0,
+                ),
+                status=STATUS_EMPTY,
+                report=PlanarRegionReport((), ()),
+                region_search=REGION_SEARCH_SKIPPED,
+            )
 
     def _seed_item(
         self,
@@ -717,7 +744,7 @@ class AiTakeoffProposalService:
     ) -> tuple[dict | None, PlanarRegionReport, str, str]:
         k = snapshot.ost_per_page_point
         open_gaps: tuple[RegionGap, ...] = ()
-        leak_guard = PASS_NOT_RUN
+        leak_guard = ANALYSIS_NOT_RUN
         if closed is not None:
             choice = _SeedChoice(PlanarRegionReport((closed,), ()), region=closed)
             ring = closed.outer
@@ -733,7 +760,7 @@ class AiTakeoffProposalService:
                 segments, choice, seed, ring, k, filters.symbol_max_pts, deadline
             )
         outline_sf = _ignored_outline_sf(outline, ring, k)
-        leak_skipped = leak_guard == PASS_SKIPPED_SEGMENT_CAP
+        leak_skipped = leak_guard == ANALYSIS_SKIPPED_SEGMENT_CAP
         if choice.region is not None:
             item = self._vector_item(
                 snapshot,
@@ -786,13 +813,13 @@ class AiTakeoffProposalService:
             if raster is None
             else _sealed_openings(raster, segments, pen, seed, deadline)
         )
-        closures_status = PASS_NOT_RUN
+        closures_status = ANALYSIS_NOT_RUN
         if closures:
             closed = _planar_within_cap(segments, 0.0, symbol_max, closures, deadline)
             if closed is None:
-                closures_status = PASS_SKIPPED_SEGMENT_CAP
+                closures_status = ANALYSIS_SKIPPED_SEGMENT_CAP
             else:
-                closures_status = PASS_COMPLETE
+                closures_status = ANALYSIS_COMPLETE
                 best = _smallest_containing(closed.regions, seed)
                 raster_area = abs(ring_area(raster.ring))
                 if (
@@ -831,44 +858,27 @@ class AiTakeoffProposalService:
         self,
         kind: Any,
         page_uid: Any,
-        polygon_ost: Any = None,
-        region_id: Any = None,
-        holes_ost: Any = None,
-        thickness_in: Any = None,
-        top_elev_in: Any = None,
-        level_id: Any = None,
-        name: Any = None,
-        summary: Any = None,
-        condition_uid: Any = None,
+        *,
+        options: ElementOptions = _DEFAULT_ELEMENT_OPTIONS,
     ) -> dict:
-        return self.plan_element(
-            kind,
-            page_uid,
-            polygon_ost=polygon_ost,
-            region_id=region_id,
-            holes_ost=holes_ost,
-            thickness_in=thickness_in,
-            top_elev_in=top_elev_in,
-            level_id=level_id,
-            name=name,
-            summary=summary,
-            condition_uid=condition_uid,
-        )()
+        return self.plan_element(kind, page_uid, options=options)()
 
     def plan_element(
         self,
         kind: Any,
         page_uid: Any,
-        polygon_ost: Any = None,
-        region_id: Any = None,
-        holes_ost: Any = None,
-        thickness_in: Any = None,
-        top_elev_in: Any = None,
-        level_id: Any = None,
-        name: Any = None,
-        summary: Any = None,
-        condition_uid: Any = None,
+        *,
+        options: ElementOptions = _DEFAULT_ELEMENT_OPTIONS,
     ) -> Callable[[], dict]:
+        polygon_ost = options.polygon_ost
+        region_id = options.region_id
+        holes_ost = options.holes_ost
+        thickness_in = options.thickness_in
+        top_elev_in = options.top_elev_in
+        level_id = options.level_id
+        name = options.name
+        summary = options.summary
+        condition_uid = options.condition_uid
         if kind not in ELEMENT_KINDS:
             raise AiTakeoffRequestError(ERROR_INVALID_ARGUMENT, "kind must be slab")
         snapshot = self._read_service.page_snapshot(page_uid)
@@ -943,6 +953,21 @@ class AiTakeoffProposalService:
         stated_summary = _text(summary, "summary")
         database_id = self._open_database_id()
         bid_uid = self._open_bid_uid()
+        proposal = _ElementProposal(
+            page_uid=snapshot.uid,
+            base=base,
+            thickness=thickness,
+            top=top,
+            existing=existing,
+            condition_key=condition_key,
+            conditions=conditions,
+            gaps=gaps,
+            summary=stated_summary,
+            database_id=database_id,
+            bid_uid=bid_uid,
+            warnings=warnings,
+            notes=notes,
+        )
 
         def finish() -> dict:
             slab = None
@@ -950,46 +975,30 @@ class AiTakeoffProposalService:
             if record is not None:
                 slab = simplify_slab(record.polygon_ost, record.holes_ost)
                 outline, inner = slab.outline, slab.holes
-            return self._element_result(
-                snapshot.uid,
-                base,
-                thickness,
-                top,
-                existing,
-                condition_key,
-                conditions,
-                gaps,
-                slab,
-                outline,
-                inner,
-                stated_summary,
-                database_id,
-                bid_uid,
-                warnings,
-                notes,
-            )
+            return self._element_result(proposal, slab, outline, inner)
 
         return finish
 
     def _element_result(
         self,
-        page_uid: str,
-        base: str,
-        thickness: float | None,
-        top: float | None,
-        existing: str,
-        condition_key: str,
-        conditions: tuple,
-        gaps: tuple[_GapRecord, ...],
+        proposal: _ElementProposal,
         slab: SimplifiedSlab | None,
         polygon: tuple[float, ...],
         holes: tuple[tuple[float, ...], ...],
-        summary: str,
-        database_id: str,
-        bid_uid: str,
-        warnings: tuple[tuple[str, str], ...] = (),
-        notes: tuple[tuple[str, str], ...] = (),
     ) -> dict:
+        page_uid = proposal.page_uid
+        base = proposal.base
+        thickness = proposal.thickness
+        top = proposal.top
+        existing = proposal.existing
+        condition_key = proposal.condition_key
+        conditions = proposal.conditions
+        gaps = proposal.gaps
+        summary = proposal.summary
+        database_id = proposal.database_id
+        bid_uid = proposal.bid_uid
+        warnings = proposal.warnings
+        notes = proposal.notes
         assumptions = []
         if not existing:
             if thickness is None:
@@ -1415,6 +1424,81 @@ def _gap_assumption_text(gap: _GapRecord) -> tuple[str, str]:
     )
 
 
+def _suggested_width_filters(
+    lines, filters: _RegionFilters
+) -> tuple[_RegionFilters, dict | None, str | None]:
+    if filters.min_width is not None or filters.boundary_kinds is not None:
+        return filters, None, None
+    suggestion = width_suggestion(lines)
+    width_report = {"min_width": suggestion.width, "reason": suggestion.reason}
+    width_note = None
+    if suggestion.width is not None:
+        filters = replace(
+            filters,
+            min_width=suggestion.width,
+            min_width_source=MIN_WIDTH_SUGGESTED,
+        )
+    elif suggestion.reason in WIDTH_NOTE_REASONS:
+        width_note = suggestion.reason
+    return filters, width_report, width_note
+
+
+def _linework_in_box(lines, box, symbol_max_pts: float):
+    page_kinds = classify_linework(lines, symbol_max_pts)
+    symbols = symbol_groups(lines, symbol_max_pts)
+    inside = [
+        position
+        for position, line in enumerate(lines)
+        if _finite_line(line) and _touches_box(line, box)
+    ]
+    return (
+        [lines[position] for position in inside],
+        [page_kinds[position] for position in inside],
+        symbols,
+    )
+
+
+def _filter_linework_within_cap(lines, kinds, symbols, filters: _RegionFilters):
+    filtered = _filter_linework(lines, kinds, symbols, filters, {})
+    try:
+        _check_segment_cap(filtered[0])
+    except AiTakeoffRequestError as exc:
+        hint = _segment_cap_hint(lines, kinds, symbols, filters)
+        raise AiTakeoffRequestError(
+            exc.code, f"{exc.message} {hint}" if hint else exc.message
+        ) from exc
+    return filtered
+
+
+def _dashed_search(
+    lines,
+    kinds,
+    filters: _RegionFilters,
+    seed: tuple[float, ...] | None,
+    *,
+    dashed_edges: bool,
+) -> _DashedSearch:
+    deadline = time.monotonic() + DASHED_ANALYSIS_BUDGET_S
+    boundary, dashed_analysis = _bounded_dashed_boundary(
+        lines, kinds, seed is not None or dashed_edges, deadline
+    )
+    if seed is None or dashed_analysis != DASHED_ANALYSIS_COMPLETE:
+        return _DashedSearch(boundary, dashed_analysis)
+    try:
+        outline = _dashed_outline(lines, boundary, seed, deadline)
+        closed = None
+        if filters.boundary_kinds == (KIND_DASHED,):
+            closed = _dashed_outline(
+                lines,
+                _colored(lines, boundary, filters.colors),
+                seed,
+                deadline,
+            )
+    except DashedAnalysisTimeout:
+        return _DashedSearch(DashedBoundary({}, ()), DASHED_ANALYSIS_SKIPPED)
+    return _DashedSearch(boundary, dashed_analysis, outline, closed)
+
+
 def _bounded_dashed_boundary(
     lines, kinds, wanted: bool, deadline: float
 ) -> tuple[DashedBoundary, str]:
@@ -1809,7 +1893,7 @@ def _open_gaps(
         if not any(_same_gap(gap, candidate, reach) for gap in closed)
     ]
     if not candidates:
-        return (), PASS_COMPLETE
+        return (), ANALYSIS_COMPLETE
     split = _planar_within_cap(
         segments,
         choice.gap_pts,
@@ -1818,11 +1902,11 @@ def _open_gaps(
         deadline,
     )
     if split is None:
-        return (), PASS_SKIPPED_SEGMENT_CAP
+        return (), ANALYSIS_SKIPPED_SEGMENT_CAP
     face = _smallest_containing(split.regions, seed)
     total = abs(ring_area(ring))
     if face is None or abs(ring_area(face.outer)) > (1.0 - LEAK_SPLIT_SHARE) * total:
-        return (), PASS_COMPLETE
+        return (), ANALYSIS_COMPLETE
     beyond = _areas_beyond(split.regions, face)
     found = tuple(
         gap
@@ -1830,7 +1914,7 @@ def _open_gaps(
         if beyond.get(_gap_key(gap), math.inf) >= LEAK_SPLIT_SHARE * total
         and any(_same_gap(gap, candidate, reach) for candidate in candidates)
     )
-    return found[:MAX_OPEN_GAPS], PASS_COMPLETE
+    return found[:MAX_OPEN_GAPS], ANALYSIS_COMPLETE
 
 
 def _gap_key(gap: RegionGap) -> tuple:

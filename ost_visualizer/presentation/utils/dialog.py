@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import Any, TypedDict
+from typing import Any, TypedDict, Unpack
 
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
@@ -17,6 +17,7 @@ from ..texts import (
     UTILS_DIALOG_TITLE_DELETE_ITEM,
 )
 from .condition_tree_style import apply_tree_indentation
+from .keyword_options import reject_unknown_options
 from .messagebox import confirm_multi_delete, show_warning
 
 
@@ -118,6 +119,13 @@ class BaseListDialog(QtWidgets.QDialog):
         pass
 
 
+class BasePickerDialogOptions(TypedDict, total=False):
+    accept_button_text: str
+    show_cancel_button: bool
+    accept_requires_selection: bool
+    used_uids_fn: Callable | None
+
+
 class BasePickerDialog(BaseListDialog):
     _window_title: str = ""
     _button_width: int = 90
@@ -136,21 +144,23 @@ class BasePickerDialog(BaseListDialog):
         initial_name: str | None = None,
         save_fn: Callable | None = None,
         save_async_fn: Callable | None = None,
-        accept_button_text: str = UTILS_DIALOG_BUTTON_SELECT,
-        show_cancel_button: bool = True,
-        accept_requires_selection: bool = True,
-        used_uids_fn=None,
+        **options: Unpack[BasePickerDialogOptions],
     ) -> None:
+        reject_unknown_options(
+            "BasePickerDialog.__init__", options, BasePickerDialogOptions
+        )
         super().__init__(icon_provider, parent, save_fn, save_async_fn)
         self._items: list[ItemRecord] = list(items or [])
         self._selected_uid: str | None = selected_uid or None
         self._interactive: bool = True
         self._used_uids: set[str] = {str(u) for u in (used_uids or set())}
-        self._used_uids_fn = used_uids_fn
+        self._used_uids_fn = options.get("used_uids_fn")
         self._persisted_deleted_uids: set[str] = set()
-        self._accept_button_text = accept_button_text
-        self._show_cancel_button = show_cancel_button
-        self._accept_requires_selection = accept_requires_selection
+        self._accept_button_text = options.get(
+            "accept_button_text", UTILS_DIALOG_BUTTON_SELECT
+        )
+        self._show_cancel_button = options.get("show_cancel_button", True)
+        self._accept_requires_selection = options.get("accept_requires_selection", True)
         self._setup_ui()
         self._populate()
         if initial_name:

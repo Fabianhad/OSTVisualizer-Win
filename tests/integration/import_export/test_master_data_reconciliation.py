@@ -34,6 +34,10 @@ _OST_XML = """
 """
 
 
+def _unexpected_sql_in_master_data_reconciliation(sql) -> AssertionError:
+    return AssertionError(f"unexpected SQL in master-data reconciliation: {sql}")
+
+
 class MasterDataReconciliationRelationshipTests(unittest.TestCase):
     def _import(self, connection, existing_job_statuses):
         _import_export_support__create_import_schema(connection)
@@ -106,7 +110,7 @@ class _SqlMasterDataCursor:
     def execute(self, sql, *_params):
         match = self._LOOKUP.match(sql)
         if match is None:
-            raise AssertionError(f"unexpected SQL in master-data reconciliation: {sql}")
+            raise _unexpected_sql_in_master_data_reconciliation(sql)
         self._rows = list(self._existing.get(match.group(2), ()))
 
     def fetchall(self):

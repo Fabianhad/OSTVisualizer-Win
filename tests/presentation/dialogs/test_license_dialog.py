@@ -20,6 +20,10 @@ from tests.presentation.utils.dialog_lifecycle_support import (
 )
 
 
+def _view_model_unavailable() -> RuntimeError:
+    return RuntimeError("view model unavailable")
+
+
 class _CountingLicenseOrchestrator(_dialog_lifecycle_support_FakeLicenseOrchestrator):
     def __init__(self, view_model=None):
         super().__init__(view_model)
@@ -141,7 +145,7 @@ class DialogLifecycleTests(unittest.TestCase):
             _dialog_lifecycle_support_FakeLicenseOrchestrator
         ):
             def get_view_model(self):
-                raise RuntimeError("view model unavailable")
+                raise _view_model_unavailable()
 
         with self.assertRaisesRegex(RuntimeError, "view model unavailable"):
             LicenseDialog(

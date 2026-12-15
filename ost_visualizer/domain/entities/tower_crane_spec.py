@@ -14,6 +14,13 @@ from ...shared.texts import (
     TOWER_CRANE_SPEC_MESSAGE_TROLLEY_DISTANCE_OUTSIDE_ITS_TRAVEL,
     TOWER_CRANE_SPEC_MESSAGE_TROLLEY_POSITION_OUTSIDE_ITS_TRAVEL,
 )
+from ..errors import (
+    tower_crane_kit_metadata_is_incomplete,
+    tower_crane_model_default_is_outside,
+    tower_crane_model_has_a_non,
+    tower_crane_model_id,
+    tower_crane_model_ids_repeat,
+)
 from ..services.notes_tags import (
     FEET_PER_METRE,
     Choice,
@@ -94,25 +101,20 @@ class TowerCraneModel:
                 counterjib_range=(int(counterjib["min"]), int(counterjib["max"])),
             )
         except (KeyError, IndexError, TypeError, ValueError) as error:
-            raise ValueError(
-                f"tower crane kit metadata is incomplete: {error}"
-            ) from error
+            raise tower_crane_kit_metadata_is_incomplete(error) from error
         if not MODEL_ID_PATTERN.match(result.id):
-            raise ValueError(f"tower crane model id {result.id!r} is not valid")
+            raise tower_crane_model_id(result.id)
         for name, (low, high), default in (
             ("mast", result.mast_range, result.default_mast),
             ("jib", result.jib_range, result.default_jib),
             ("counterjib", result.counterjib_range, result.default_counterjib),
         ):
             if not 1 <= low <= default <= high:
-                raise ValueError(
-                    f"tower crane model {result.id!r}: {name} default {default} is "
-                    f"outside {low} to {high}"
+                raise tower_crane_model_default_is_outside(
+                    result.id, name, default, low, high
                 )
         if min(result.mast_pitch_m, result.jib_pitch_m, result.counterjib_pitch_m) <= 0:
-            raise ValueError(
-                f"tower crane model {result.id!r} has a non-positive pitch"
-            )
+            raise tower_crane_model_has_a_non(result.id)
         return result
 
     @property
@@ -164,7 +166,7 @@ class TowerCraneCatalog:
     def __post_init__(self) -> None:
         ids = [model.id for model in self.models]
         if len(set(ids)) != len(ids):
-            raise ValueError(f"tower crane model ids repeat: {', '.join(ids)}")
+            raise tower_crane_model_ids_repeat(", ".join(ids))
 
     @property
     def ids(self) -> tuple[str, ...]:

@@ -10,6 +10,12 @@ from ...application.dtos.user_workspace_state_dtos import (
 from ...application.interfaces.i_sql_workspace_state_repository import (
     ISqlWorkspaceStateRepository,
 )
+from ..errors import (
+    authenticated_sql_user,
+    sql_workspace_uid,
+    sql_workspace_uid_must_be_positive,
+    workspace_page_does_not_belong,
+)
 from .connection_manager import SqlConnectionManager
 from .database_metadata_contract import DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
 from .descriptor_connection import SqlDescriptorConnectionFactory
@@ -188,9 +194,7 @@ class SqlWorkspaceStateRepository(ISqlWorkspaceStateRepository):
         )
         row = cursor.fetchone()
         if row is None or row[1] is None or not str(row[2]).strip():
-            raise RuntimeError(
-                "The authenticated SQL user does not have a stable workspace identity"
-            )
+            raise authenticated_sql_user()
         return str(row[0]), bytes(row[1]), str(row[2])
 
     @staticmethod
@@ -201,14 +205,14 @@ class SqlWorkspaceStateRepository(ISqlWorkspaceStateRepository):
             bid_uid,
         )
         if cursor.fetchone() is None:
-            raise ValueError("The workspace page does not belong to the requested bid")
+            raise workspace_page_does_not_belong()
 
 
 def _positive_uid(value: str, kind: str) -> int:
     try:
         parsed = int(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"SQL workspace {kind} UID must be an integer") from exc
+        raise sql_workspace_uid(kind) from exc
     if parsed <= 0:
-        raise ValueError(f"SQL workspace {kind} UID must be positive")
+        raise sql_workspace_uid_must_be_positive(kind)
     return parsed

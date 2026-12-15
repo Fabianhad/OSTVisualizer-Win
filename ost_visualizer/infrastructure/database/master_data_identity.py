@@ -7,11 +7,19 @@ from ...shared.texts import (
     MASTER_DATA_IDENTITY_MESSAGE_HAS_NO_ROW_FOR_UID_THE,
     MASTER_DATA_IDENTITY_MESSAGE_IMPORTED_MASTER_DATA_IDENTITY_IS_AMBIGUOUS,
 )
+from ..errors import (
+    boolean_values_are_not_valid_master,
+    unsupported_master_data_identifier,
+)
+from .sql_text import bracketed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
 MasterDataCandidateIndex: TypeAlias = dict[str, list[str]]
+
+
+_REQUIRE_EXISTING_UNIQUE_MASTER_DATA_UID_SQL = "SELECT [UID] FROM {table} WHERE [UID]=?"
 
 
 class AmbiguousMasterDataIdentityError(RuntimeError):
@@ -40,7 +48,9 @@ def require_unique_master_data_uids(uid_values: Iterable[object], table: str) ->
 
 
 def require_existing_unique_master_data_uid(cursor, table: str, uid: int) -> None:
-    cursor.execute(f"SELECT [UID] FROM [{table}] WHERE [UID]=?", uid)
+    cursor.execute(
+        _REQUIRE_EXISTING_UNIQUE_MASTER_DATA_UID_SQL.format(table=bracketed(table)), uid
+    )
     rows = cursor.fetchall()
     require_unique_master_data_uids((row[0] for row in rows), table)
     if not rows:
@@ -59,7 +69,7 @@ def require_optional_existing_unique_master_data_uid(
     if value is None:
         return None
     if isinstance(value, bool):
-        raise TypeError("Boolean values are not valid master-data identifiers")
+        raise boolean_values_are_not_valid_master()
     if isinstance(value, int):
         uid = value
     elif isinstance(value, str):
@@ -68,7 +78,7 @@ def require_optional_existing_unique_master_data_uid(
             return None
         uid = int(stripped)
     else:
-        raise TypeError(f"Unsupported master-data identifier: {type(value).__name__}")
+        raise unsupported_master_data_identifier(type(value).__name__)
     require_existing_unique_master_data_uid(cursor, table, uid)
     return uid
 

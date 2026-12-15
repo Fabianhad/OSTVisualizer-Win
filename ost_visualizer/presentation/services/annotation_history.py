@@ -7,12 +7,28 @@ from ...domain.entities.annotation import (
 from ...domain.services.page_scale_transform import (
     rescale_annotation_position_between_page_scales,
 )
+from ..errors import (
+    annotation_restore_returned_an_incomplete_identity,
+    history_annotation_is_no_longer_authoritative,
+)
 from ..texts import ANNOTATION_HISTORY_MESSAGE_A_HOTLINK_CANNOT_BE_RESTORED_BECAUSE
 from .undo_redo_service import AnnotationHistoryTarget, HistoryTargetUnavailableError
 
 HOTLINK_VIEW_UNAVAILABLE_MESSAGE = (
     ANNOTATION_HISTORY_MESSAGE_A_HOTLINK_CANNOT_BE_RESTORED_BECAUSE
 )
+
+
+def _history_annotation_page_no_longer_exists() -> HistoryTargetUnavailableError:
+    return HistoryTargetUnavailableError(
+        "The history Annotation Page no longer exists."
+    )
+
+
+def _history_annotation_no_longer_owns() -> HistoryTargetUnavailableError:
+    return HistoryTargetUnavailableError(
+        "The history Annotation no longer owns its Page."
+    )
 
 
 class AnnotationHistoryDependencyError(ValueError):
@@ -22,9 +38,7 @@ class AnnotationHistoryDependencyError(ValueError):
 def _annotation_page_scale(data, page_uid):
     page = data.get_page(page_uid)
     if page is None:
-        raise HistoryTargetUnavailableError(
-            "The history Annotation Page no longer exists."
-        )
+        raise _history_annotation_page_no_longer_exists()
     return (float(page.scale_factor1 or 1.0), float(page.scale_factor2 or 1.0))
 
 
@@ -42,7 +56,7 @@ def capture_annotation_targets(data, bid_ref, updates):
         key = (str(uid), str(kind))
         annotation = annotations.get(key)
         if annotation is None:
-            raise ValueError("The history Annotation is no longer authoritative.")
+            raise history_annotation_is_no_longer_authoritative()
         targets[key] = AnnotationHistoryTarget(
             bid_ref, str(annotation.page_uid), str(kind), str(uid)
         )
@@ -64,9 +78,7 @@ def resolve_annotation_updates(data, updates, targets):
             or str(annotation.page_uid) != target.page_uid
             or data.get_current_bid_ref() != target.bid_ref
         ):
-            raise HistoryTargetUnavailableError(
-                "The history Annotation no longer owns its Page."
-            )
+            raise _history_annotation_no_longer_owns()
     return [
         (targets[(str(uid), str(kind))].uid, kind, *values)
         for uid, kind, *values in updates
@@ -234,7 +246,7 @@ class AnnotationHistoryBinding:
 
     def rebind(self, uids):
         if len(uids) != len(self.targets):
-            raise ValueError("Annotation restore returned an incomplete identity map.")
+            raise annotation_restore_returned_an_incomplete_identity()
         self._undo.rebind_restored_annotations(
             self.bid_ref,
             {

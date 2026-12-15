@@ -3,6 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import ClassVar
 
+from ..errors import (
+    hidden_takeoff_toolbar_items_2,
+    must_be_a_boolean,
+    pdf_annotation_caption_ids_2,
+)
 from .annotation_caption import DEFAULT_ANNOTATION_CAPTION_IDS
 from .elevation_callout import ElevationCalloutSettings
 from .font_definition import FontDefinition
@@ -11,7 +16,7 @@ from .font_definition import FontDefinition
 def _config_bool(data: dict, key: str) -> bool:
     value = data[key]
     if not isinstance(value, bool):
-        raise TypeError(f"{key} must be a boolean")
+        raise must_be_a_boolean(key)
     return value
 
 
@@ -42,7 +47,7 @@ def _read_hidden_toolbar_items(owner: type, data: dict, key: str) -> object:
 def _read_caption_ids(_owner: type, data: dict, key: str) -> tuple[str, ...]:
     caption_ids = data[key]
     if not isinstance(caption_ids, (list, tuple)):
-        raise TypeError("pdf_annotation_caption_ids must be a list")
+        raise pdf_annotation_caption_ids_2()
     return tuple(str(value) for value in caption_ids)
 
 
@@ -216,7 +221,7 @@ class Config:
         if not isinstance(values, (list, tuple)) or any(
             not isinstance(value, str) for value in values
         ):
-            raise TypeError("hidden_takeoff_toolbar_items must be a list of strings")
+            raise hidden_takeoff_toolbar_items_2()
         return tuple(sorted({value.strip() for value in values if value.strip()}))
 
     def to_dict(self) -> dict:

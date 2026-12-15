@@ -45,6 +45,7 @@ _MIN_QUOTED_LENGTH = 2
 
 FEET_PER_METRE = 1.0 / 0.3048
 _UNIT_FEET = {"ft": 1.0, "m": FEET_PER_METRE}
+_PERCENT_UNIT = "%"
 _NUMBER = r"\d+(?:\.\d+)?|\.\d+"
 _LENGTH_RE = re.compile(rf"^({_NUMBER})(ft|m)?$")
 _WHOLE_NUMBER_RE = re.compile(r"^\d+$")
@@ -316,7 +317,7 @@ def _tokens(arguments: str) -> Sequence[str]:
     for token in _TOKEN_RE.findall(_ASSIGN_SPACING_RE.sub("=", arguments)):
         if (
             tokens
-            and (token.lower() in _UNIT_FEET or token == "%")
+            and (token.lower() in _UNIT_FEET or token == _PERCENT_UNIT)
             and _VALUE_ENDS_IN_NUMBER_RE.search(tokens[-1])
         ):
             tokens[-1] += token

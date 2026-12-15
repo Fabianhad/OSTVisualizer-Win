@@ -20,12 +20,17 @@ from ost_visualizer.domain.services.uom_service import (
     UOM_LINEAR_FEET,
     UOM_M,
     UOM_SQUARE_INCHES,
+    ConditionQuantityRequest,
 )
 from ost_visualizer.domain.services.uom_service_impl import UOMDomainService
 from ost_visualizer.infrastructure.mdb.exporters import (
     ost_exporter as ost_exporter_module,
 )
 from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
+from ost_visualizer.infrastructure.mdb.xml_documents import (
+    parse_xml_file,
+    parse_xml_text,
+)
 from ost_visualizer.shared.texts import (
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
     OST_EXPORTER_MESSAGE_CANNOT_EXPORT_OST_BECAUSE_SOME_DATA_HAS_INVALID,
@@ -40,6 +45,14 @@ from tests.integration.quantities.uom_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _disk_full() -> OSError:
+    return OSError("disk full")
+
+
+def _replace_failed() -> OSError:
+    return OSError("replace failed")
 
 
 class OstExporterRelationshipTests(unittest.TestCase):
@@ -93,7 +106,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
             result = OstExporter(uom_service).export(raw_data, str(output_path))
             self.assertTrue(result.success, result.error_message)
             takeoffs = (
-                ET.parse(output_path)
+                parse_xml_file(output_path)
                 .getroot()
                 .findall("./Bid/BidPages/BidPage/BidTakeoffs/BidTakeoff")
             )
@@ -142,7 +155,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
             output_path = Path(temp_dir) / "bid.ost"
             result = OstExporter(SimpleNamespace()).export(raw_data, str(output_path))
             self.assertTrue(result.success, result.error_message)
-            root = ET.parse(output_path).getroot()
+            root = parse_xml_file(output_path).getroot()
         employee_uids = [
             elem.get("UID") for elem in root.findall("./Employees/Employee")
         ]
@@ -191,7 +204,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
             output_path = Path(temp_dir) / "roles.ost"
             result = OstExporter(SimpleNamespace()).export(raw_data, str(output_path))
             self.assertTrue(result.success, result.error_message)
-            root = ET.parse(output_path).getroot()
+            root = parse_xml_file(output_path).getroot()
         self.assertEqual(
             [e.get("UID") for e in root.findall("./Employees/Employee")],
             ["7", "8", "9", "10"],
@@ -222,7 +235,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
             output_path = Path(temp_dir) / "bid.ost"
             result = OstExporter(SimpleNamespace()).export(raw_data, str(output_path))
             self.assertTrue(result.success, result.error_message)
-            root = ET.parse(output_path).getroot()
+            root = parse_xml_file(output_path).getroot()
         layers = root.findall("./Bid/BidLayers/BidLayer")
         self.assertEqual([layer.get("UID") for layer in layers], ["12", "11", "10"])
 
@@ -234,7 +247,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
 
         def fail_after_partial_write(file_obj, _root):
             file_obj.write("<partial>")
-            raise OSError("disk full")
+            raise _disk_full()
 
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / "existing.ost"
@@ -275,7 +288,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
             result = OstExporter(SimpleNamespace()).export(raw_data, str(output_path))
             self.assertTrue(result.success, result.error_message)
             self.assertEqual(list(Path(temp_dir).iterdir()), [output_path])
-            root = ET.parse(output_path).getroot()
+            root = parse_xml_file(output_path).getroot()
         self.assertEqual(root.find("./Bid").get("JobName"), "Fresh")
 
     def test_ost_export_uses_native_area_page_setting_and_text_order(self):
@@ -341,7 +354,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
             output_path = Path(temp_dir) / "native_order.ost"
             result = OstExporter(SimpleNamespace()).export(raw_data, str(output_path))
             self.assertTrue(result.success, result.error_message)
-            root = ET.parse(output_path).getroot()
+            root = parse_xml_file(output_path).getroot()
         areas = root.findall("./Bid/BidAreas/BidArea")
         self.assertEqual([row.get("UID") for row in areas], ["12", "11", "10"])
         page_settings = root.findall(
@@ -380,7 +393,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
                 str(output_path),
             )
             self.assertTrue(result.success, result.error_message)
-            root = ET.parse(output_path).getroot()
+            root = parse_xml_file(output_path).getroot()
         named_view_names = [
             elem.get("Name")
             for elem in root.findall("./Bid/BidNamedViews/BidNamedView")
@@ -409,7 +422,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
             self.assertTrue(result.success, result.error_message)
             raw_bytes = output_path.read_bytes()
             text = raw_bytes.decode("utf-8")
-            root = ET.fromstring(text)
+            root = parse_xml_text(text)
         self.assertFalse(raw_bytes.startswith(b"\xef\xbb\xbf"))
         self.assertFalse(text.startswith("<?xml"))
         self.assertTrue(raw_bytes.endswith(b"\r\n"))
@@ -507,7 +520,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
             output_path = Path(temp_dir) / "overlay.ost"
             result = OstExporter(SimpleNamespace()).export(raw_data, str(output_path))
             self.assertTrue(result.success, result.error_message)
-            root = ET.parse(output_path).getroot()
+            root = parse_xml_file(output_path).getroot()
         exported_bid = root.find("./Bid")
         exported_page = root.find("./Bid/BidPages/BidPage")
         self.assertIsNotNone(exported_bid)
@@ -561,7 +574,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
             text = output_path.read_text(encoding="utf-8")
         self.assertIn("<BidEmployees>", text)
         self.assertIn('<BidEmployee UID="5" BidUID="1" EmployeeUID="2"', text)
-        root = ET.fromstring(text)
+        root = parse_xml_text(text)
         self.assertEqual(
             [
                 dict(row.attrib)
@@ -629,32 +642,32 @@ class OstExporterRelationshipTests(unittest.TestCase):
             text,
         )
         uom_service.calculate_condition_quantities.assert_called_once()
-        call_kwargs = uom_service.calculate_condition_quantities.call_args.kwargs
-        self.assertEqual(call_kwargs["condition_type"], 1)
-        self.assertEqual(call_kwargs["position"], [1.0, 2.0, 3.0, 4.0])
+        call_request = uom_service.calculate_condition_quantities.call_args.args[0]
+        self.assertEqual(call_request.condition_type, 1)
+        self.assertEqual(call_request.position, [1.0, 2.0, 3.0, 4.0])
         self.assertEqual(
             (
-                call_kwargs["calc_type1"],
-                call_kwargs["calc_type2"],
-                call_kwargs["calc_type3"],
+                call_request.calc_type1,
+                call_request.calc_type2,
+                call_request.calc_type3,
             ),
             (0, 0, 0),
         )
         self.assertEqual(
-            (call_kwargs["uom1"], call_kwargs["uom2"], call_kwargs["uom3"]), (0, 0, 0)
+            (call_request.uom1, call_request.uom2, call_request.uom3), (0, 0, 0)
         )
-        self.assertFalse(call_kwargs["round_quantity"])
-        self.assertIsNone(call_kwargs["hole_positions"])
-        self.assertEqual(call_kwargs["attachment_footprint"], 0.0)
+        self.assertFalse(call_request.round_quantity)
+        self.assertIsNone(call_request.hole_positions)
+        self.assertEqual(call_request.attachment_footprint, 0.0)
 
     def test_ost_export_converts_aggregated_area_condition_quantities_once(self):
         calculation_order = []
 
-        def calculate_condition_quantities(**kwargs):
-            x = kwargs["position"][0]
+        def calculate_condition_quantities(request):
+            x = request.position[0]
             calculation_order.append(int(x))
             self.assertEqual(
-                (kwargs["uom1"], kwargs["uom2"], kwargs["uom3"]),
+                (request.uom1, request.uom2, request.uom3),
                 (0, 0, 0),
             )
             return x, 0.0, 0.0
@@ -717,7 +730,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
             result = OstExporter(uom_service).export(raw_data, str(output_path))
             self.assertTrue(result.success, result.error_message)
             rows = (
-                ET.parse(output_path)
+                parse_xml_file(output_path)
                 .getroot()
                 .findall("./Bid/BidConditions/BidCondition/BidAreaConditions/*")
             )
@@ -734,8 +747,8 @@ class OstExporterRelationshipTests(unittest.TestCase):
         )
 
     def test_ost_export_rounds_area_condition_totals_after_aggregating_takeoffs(self):
-        def calculate_condition_quantities(**kwargs):
-            return kwargs["position"][0], 0.0, 0.0
+        def calculate_condition_quantities(request):
+            return request.position[0], 0.0, 0.0
 
         def takeoff(uid, area_uid, x):
             return {
@@ -786,7 +799,7 @@ class OstExporterRelationshipTests(unittest.TestCase):
             result = OstExporter(uom_service).export(raw_data, str(output_path))
             self.assertTrue(result.success, result.error_message)
             rows = (
-                ET.parse(output_path)
+                parse_xml_file(output_path)
                 .getroot()
                 .findall("./Bid/BidConditions/BidCondition/BidAreaConditions/*")
             )
@@ -1031,7 +1044,7 @@ class ConditionUomConsistencyTests(unittest.TestCase):
                         raw_data, str(output_path)
                     )
                     condition_element = (
-                        ET.parse(output_path)
+                        parse_xml_file(output_path)
                         .getroot()
                         .find("./Bid/BidConditions/BidCondition")
                     )
@@ -1460,7 +1473,7 @@ class OstExporterSectionLayoutTests(unittest.TestCase):
                 raw_data, str(output_path)
             )
             self.assertTrue(result.success, result.error_message)
-            return ET.parse(output_path).getroot()
+            return parse_xml_file(output_path).getroot()
 
     def test_empty_bid_writes_every_native_section_in_native_order(self):
         root = self._export_root(
@@ -1754,33 +1767,33 @@ class ConditionQuantityContractTests(unittest.TestCase):
         calls = service.calculate_condition_quantities.call_args_list
         self.assertEqual(len(calls), 3)
         self.assertEqual(
-            calls[0].kwargs,
-            {
-                "condition_type": 0,
-                "calc_type1": 3,
-                "calc_type2": 4,
-                "calc_type3": 5,
-                "uom1": 0,
-                "uom2": 0,
-                "uom3": 0,
-                "width": 1.5,
-                "height": 2.5,
-                "depth": 3.5,
-                "thickness": 9.5,
-                "position": [1.0, 2.0, 3.0, 4.0],
-                "rise": 4.5,
-                "run": 5.5,
-                "grid_size1": 6.5,
-                "grid_size2": 7.5,
-                "gap": 8.5,
-                "curve": 7,
-                "round_quantity": False,
-                "round_up": 0.0,
-            },
+            calls[0].args[0],
+            ConditionQuantityRequest(
+                condition_type=0,
+                calc_type1=3,
+                calc_type2=4,
+                calc_type3=5,
+                uom1=0,
+                uom2=0,
+                uom3=0,
+                width=1.5,
+                height=2.5,
+                depth=3.5,
+                thickness=9.5,
+                position=[1.0, 2.0, 3.0, 4.0],
+                rise=4.5,
+                run=5.5,
+                grid_size1=6.5,
+                grid_size2=7.5,
+                gap=8.5,
+                curve=7,
+                round_quantity=False,
+                round_up=0.0,
+            ),
         )
-        self.assertEqual([call.kwargs["curve"] for call in calls], [7, -1, -1])
+        self.assertEqual([call.args[0].curve for call in calls], [7, -1, -1])
         self.assertEqual(
-            [call.kwargs["position"] for call in calls],
+            [call.args[0].position for call in calls],
             [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0], [7.0, 8.0]],
         )
 
@@ -1837,39 +1850,39 @@ class ConditionQuantityContractTests(unittest.TestCase):
             ],
         )
         area_calls = [
-            call.kwargs
+            call.args[0]
             for call in service.calculate_condition_quantities.call_args_list
-            if call.kwargs["condition_type"] == 1
+            if call.args[0].condition_type == 1
         ]
         # Only the main takeoff (ParentUID 0) of condition 10 is calculated; the
         # two children of condition 11 are not main takeoffs.
         self.assertEqual(len(area_calls), 1)
         self.assertEqual(
             area_calls[0],
-            {
-                "condition_type": 1,
-                "calc_type1": 12,
-                "calc_type2": 0,
-                "calc_type3": 0,
-                "uom1": 0,
-                "uom2": 0,
-                "uom3": 0,
-                "width": 1.5,
-                "height": 0.0,
-                "depth": 0.0,
-                "thickness": 0.0,
-                "position": [0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0],
-                "hole_positions": [[2.0, 2.0, 4.0, 2.0, 4.0, 4.0, 2.0, 4.0]],
-                "attachment_footprint": 7.0,
-                "attachment_perimeter": 14.0,
-                "rise": 0.0,
-                "run": 0.0,
-                "grid_size1": 0.0,
-                "grid_size2": 0.0,
-                "gap": 0.0,
-                "round_quantity": False,
-                "round_up": 0.0,
-            },
+            ConditionQuantityRequest(
+                condition_type=1,
+                calc_type1=12,
+                calc_type2=0,
+                calc_type3=0,
+                uom1=0,
+                uom2=0,
+                uom3=0,
+                width=1.5,
+                height=0.0,
+                depth=0.0,
+                thickness=0.0,
+                position=[0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0],
+                hole_positions=[[2.0, 2.0, 4.0, 2.0, 4.0, 4.0, 2.0, 4.0]],
+                attachment_footprint=7.0,
+                attachment_perimeter=14.0,
+                rise=0.0,
+                run=0.0,
+                grid_size1=0.0,
+                grid_size2=0.0,
+                gap=0.0,
+                round_quantity=False,
+                round_up=0.0,
+            ),
         )
 
     def test_area_takeoff_without_children_passes_no_hole_positions(self):
@@ -1890,9 +1903,9 @@ class ConditionQuantityContractTests(unittest.TestCase):
         calls = service.calculate_condition_quantities.call_args_list
         self.assertEqual(len(calls), 2)
         for call in calls:
-            self.assertIsNone(call.kwargs["hole_positions"])
-            self.assertEqual(call.kwargs["attachment_footprint"], 0.0)
-            self.assertEqual(call.kwargs["attachment_perimeter"], 0.0)
+            self.assertIsNone(call.args[0].hole_positions)
+            self.assertEqual(call.args[0].attachment_footprint, 0.0)
+            self.assertEqual(call.args[0].attachment_perimeter, 0.0)
 
     def test_negative_quantity_flag_values_flip_the_sign_of_all_three_quantities(self):
         for flag, sign in (
@@ -1933,8 +1946,8 @@ class ConditionQuantityContractTests(unittest.TestCase):
     def test_area_conditions_are_grouped_per_area_pair_numbered_then_emitted_reversed(
         self,
     ):
-        def stub(**kwargs):
-            return kwargs["position"][0], 0.0, 0.0
+        def stub(request):
+            return request.position[0], 0.0, 0.0
 
         service = create_autospec(IUOMService, instance=True)
         service.calculate_condition_quantities.side_effect = stub
@@ -2067,7 +2080,7 @@ class OstExporterNormalizationTests(unittest.TestCase):
             output_path = Path(temp_dir) / "normalized.ost"
             result = OstExporter(SimpleNamespace()).export(raw_data, str(output_path))
             self.assertTrue(result.success, result.error_message)
-            return ET.parse(output_path).getroot()
+            return parse_xml_file(output_path).getroot()
 
     def test_condition_uoms_follow_the_bid_measurement_system_in_place(self):
         def rows():
@@ -2440,7 +2453,7 @@ class OstExporterFileWriteTests(unittest.TestCase):
     def test_replace_error_is_not_masked_when_the_temp_file_already_vanished(self):
         def vanishing_replace(source, _destination):
             os.remove(source)
-            raise OSError("replace failed")
+            raise _replace_failed()
 
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / "target.ost"
@@ -2550,7 +2563,7 @@ class OstExporterGoldenTableTests(unittest.TestCase):
                 str(output_path),
             )
             self.assertTrue(result.success, result.error_message)
-            bid = ET.parse(output_path).getroot().find("./Bid")
+            bid = parse_xml_file(output_path).getroot().find("./Bid")
         self.assertEqual(
             list(bid.attrib),
             ["UID", "BidProjectUID", "ExternalID", "JobName", "GUID", "Alpha"],
@@ -2619,29 +2632,29 @@ class ConditionRowDefaultsTests(unittest.TestCase):
                 )
                 (call,) = service.calculate_condition_quantities.call_args_list
                 self.assertEqual(
-                    call.kwargs,
-                    {
-                        "condition_type": 0,
-                        "calc_type1": 0,
-                        "calc_type2": 0,
-                        "calc_type3": 0,
-                        "uom1": 0,
-                        "uom2": 0,
-                        "uom3": 0,
-                        "width": 0.0,
-                        "height": 0.0,
-                        "depth": 0.0,
-                        "thickness": 0.0,
-                        "position": [1.0, 2.0],
-                        "rise": 0.0,
-                        "run": 0.0,
-                        "grid_size1": 0.0,
-                        "grid_size2": 0.0,
-                        "gap": 0.0,
-                        "curve": -1,
-                        "round_quantity": False,
-                        "round_up": 0.0,
-                    },
+                    call.args[0],
+                    ConditionQuantityRequest(
+                        condition_type=0,
+                        calc_type1=0,
+                        calc_type2=0,
+                        calc_type3=0,
+                        uom1=0,
+                        uom2=0,
+                        uom3=0,
+                        width=0.0,
+                        height=0.0,
+                        depth=0.0,
+                        thickness=0.0,
+                        position=[1.0, 2.0],
+                        rise=0.0,
+                        run=0.0,
+                        grid_size1=0.0,
+                        grid_size2=0.0,
+                        gap=0.0,
+                        curve=-1,
+                        round_quantity=False,
+                        round_up=0.0,
+                    ),
                 )
                 self.assertEqual(self._rows(root), [("1", "0", "0", "3", "4", "5")])
 
@@ -2653,8 +2666,8 @@ class ConditionRowDefaultsTests(unittest.TestCase):
             [{"UID": "1", "BidConditionUID": "10"}],
         )
         (call,) = service.calculate_condition_quantities.call_args_list
-        self.assertEqual(call.kwargs["condition_type"], 1)
-        self.assertEqual(call.kwargs["position"], [])
+        self.assertEqual(call.args[0].condition_type, 1)
+        self.assertEqual(call.args[0].position, [])
         self.assertEqual(self._rows(root), [("1", "0", "0", "3", "4", "5")])
 
     def test_each_quantity_is_converted_with_its_own_unit(self):
@@ -2668,8 +2681,8 @@ class ConditionRowDefaultsTests(unittest.TestCase):
         self.assertEqual(self._rows(root), [("1", "0", "0", "1", "2", "2")])
 
     def test_area_branch_groups_by_area_and_typical_area_and_sorts_numerically(self):
-        def stub(**kwargs):
-            position = kwargs["position"]
+        def stub(request):
+            position = request.position
             return (position[0] if position else 99.0), 0.0, 0.0
 
         service = create_autospec(IUOMService, instance=True)
@@ -2707,8 +2720,8 @@ class ConditionRowDefaultsTests(unittest.TestCase):
     def test_typical_areas_of_one_area_are_ordered_numerically_not_by_input_order(
         self,
     ):
-        def stub(**kwargs):
-            return kwargs["position"][0], 0.0, 0.0
+        def stub(request):
+            return request.position[0], 0.0, 0.0
 
         service = create_autospec(IUOMService, instance=True)
         service.calculate_condition_quantities.side_effect = stub
@@ -2901,7 +2914,7 @@ class OstExporterGlobalSelectionTests(unittest.TestCase):
                 str(output_path),
             )
             self.assertTrue(result.success, result.error_message)
-            return ET.parse(output_path).getroot()
+            return parse_xml_file(output_path).getroot()
 
     def test_unreferenced_rows_are_not_selected_by_missing_bid_references(self):
         root = self._root(

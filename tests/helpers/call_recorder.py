@@ -1,3 +1,17 @@
+import inspect
+
+
+def bound_call_options(function, *args, **call_options):
+    signature = inspect.signature(function)
+    leading = (None,) if next(iter(signature.parameters), None) == "self" else ()
+    bound = signature.bind(*leading, *args, **call_options)
+    bound.apply_defaults()
+    options = dict(bound.arguments)
+    if leading:
+        del options["self"]
+    return options
+
+
 class SingleCallRecorder:
     def __init__(self, wrapped=None):
         self.wrapped = wrapped
