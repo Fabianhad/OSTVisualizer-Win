@@ -35,6 +35,8 @@ from ost_visualizer.presentation.visualization.exporters import (
 from ost_visualizer.shared.texts import (
     EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
+    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
+    FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED,
 )
 
 
@@ -779,7 +781,7 @@ class OspExporterProgressTests(unittest.TestCase):
                 self.assertEqual(result.error_code, ExportErrorCode.WRITE_FAILED)
                 self.assertEqual(result.error_message, expected)
 
-    def test_an_unexpected_error_is_reported_and_leaves_no_files_behind(self):
+    def test_a_failed_archive_write_is_reported_and_leaves_no_files_behind(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "existing.osp"
             output.write_bytes(b"existing archive")
@@ -802,6 +804,57 @@ class OspExporterProgressTests(unittest.TestCase):
         self.assertEqual(
             result.error_message,
             EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
+        )
+
+    def test_a_denied_archive_write_names_the_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out.osp"
+            with (
+                patch.object(
+                    osp_exporter.ost_cab,
+                    "create_cab_with_names",
+                    side_effect=PermissionError(13, "denied"),
+                ),
+                self.assertLogs(osp_exporter.logger.name, "ERROR"),
+            ):
+                result = self._make_osp_exporter(
+                    lambda _uom_service: self._OkOstExporter()
+                ).export(RawBidData(), str(output))
+            self.assertEqual(os.listdir(tmp), [])
+        self.assertFalse(result.success)
+        self.assertEqual(result.error_code, ExportErrorCode.WRITE_FAILED)
+        self.assertEqual(
+            result.error_message,
+            EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON.format(
+                reason=FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED
+            ),
+        )
+
+    def test_a_non_file_error_is_reported_as_unexpected_without_its_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out.osp"
+            with (
+                patch.object(
+                    osp_exporter.ost_cab,
+                    "create_cab_with_names",
+                    side_effect=ValueError("cab exploded"),
+                ),
+                self.assertLogs(osp_exporter.logger.name, "ERROR") as logs,
+            ):
+                result = self._make_osp_exporter(
+                    lambda _uom_service: self._OkOstExporter()
+                ).export(RawBidData(), str(output))
+            self.assertEqual(os.listdir(tmp), [])
+        self.assertFalse(result.success)
+        self.assertEqual(result.format_name, "OSP")
+        self.assertEqual(result.error_code, ExportErrorCode.UNEXPECTED)
+        self.assertEqual(
+            result.error_message,
+            EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
+        )
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            ["OSP export failed: cab exploded"],
         )
 
     def test_a_failed_export_cleans_up_when_the_temp_archive_is_already_gone(self):

@@ -412,6 +412,22 @@ class McpServerToolWiringTests(unittest.TestCase):
         self.assertEqual(logged.records[0].getMessage(), "MCP read failed")
         self.assertEqual(logged.records[0].name, "test_mcp_server_wiring")
 
+    def test_a_server_built_without_a_logger_logs_failures_to_the_module_logger(self):
+        with patch.object(
+            server_module, "create_read_service", return_value=self.read_service
+        ) as create:
+            self.server = build_mcp_server(self.registry)
+        self.assertIs(create.call_args.args[1], server_module.LOGGER)
+        self.read_service.get_bid_summary.side_effect = RuntimeError("disk exploded")
+        with self.assertLogs(server_module.LOGGER, level="ERROR") as logged:
+            result = self.call(
+                "get_bid_summary", {"database_id": "db", "bid_uid": "bid"}
+            )
+        self.assertEqual(result["structuredContent"]["status"], "unexpected_error")
+        self.assertEqual(
+            [record.getMessage() for record in logged.records], ["MCP read failed"]
+        )
+
     def test_list_databases_reloads_checked_files_on_every_call(self):
         self.read_service.list_databases.return_value = McpLimitedList(
             [], McpResultMetaDto(limit=500)
@@ -1270,8 +1286,8 @@ class McpServerOutputRegressionTests(unittest.TestCase):
             },
         )
         text = json.dumps(prompt)
-        self.assertNotIn("visible takeoffs.", text)
-        self.assertNotIn("visible conditions.", text)
+        self.assertNotIn("visible takeoffs", text)
+        self.assertNotIn("visible conditions", text)
         self.assertIn("hidden", text)
         templates = {
             item["uriTemplate"]: item["description"]

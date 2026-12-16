@@ -166,6 +166,28 @@ class PageComboExpansionTests(_ComboFixture):
         self.assertEqual(self.expanded(), {"B"})
         self.assertTrue(self.visible_in_viewport("b1"))
 
+    def test_leaving_and_returning_to_a_page_while_closed_reopens_its_path(self):
+        self.select("b1")
+        self.open()
+        self.user_toggle("B", False)
+        self.close()
+        self.select("a1")
+        self.select("b1")
+        self.open()
+        self.assertEqual(self.expanded(), {"B"})
+
+    def test_paging_away_and_back_while_closed_reopens_the_path(self):
+        self.select("b1")
+        self.open()
+        self.user_toggle("B", False)
+        self.close()
+        self.combo.go_next()
+        self.assertEqual(self.current_selection(), "c1")
+        self.combo.go_prev()
+        self.assertEqual(self.current_selection(), "b1")
+        self.open()
+        self.assertEqual(self.expanded(), {"B"})
+
     def test_a_new_selection_adds_its_path_to_the_remembered_state(self):
         self.select("b1")
         self.open()
@@ -344,6 +366,25 @@ class SinglePageComboExpansionTests(_ComboFixture):
         self.select("b1")
         self.open()
         self.assertEqual(self.expanded(), {"B"})
+
+    def test_detached_combo_leaving_and_returning_while_closed_reopens_the_path(self):
+        self.select("b1")
+        self.open()
+        self.user_toggle("B", False)
+        self.close()
+        self.select("a1")
+        self.select("b1")
+        self.open()
+        self.assertEqual(self.expanded(), {"B"})
+
+    def test_detached_combo_reselecting_the_selected_page_keeps_its_collapse(self):
+        self.select("b1")
+        self.open()
+        self.user_toggle("B", False)
+        self.close()
+        self.select("b1")
+        self.open()
+        self.assertEqual(self.expanded(), set())
 
     def test_detached_combo_opened_by_mouse_follows_the_rules(self):
         self.select("a111")

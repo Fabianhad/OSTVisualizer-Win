@@ -245,8 +245,3 @@ class TowerCraneConditionUidsTests(unittest.TestCase):
             with self.subTest(notes=different):
                 self.assertNotEqual(spec(different), plain)
         self.assertIsNone(spec("(CRANE)"))
-
-    def test_notes_stay_a_non_mesh_field_so_only_a_tag_change_rebuilds(self):
-        # The coordinator compares tower_crane_specs before and after a
-        # notes edit; the field gate alone never rebuilds for notes.
-        self.assertFalse(condition_changes_require_mesh_refresh(["notes"]))

@@ -4195,6 +4195,37 @@ class FileOperationHandlerOpenFilesFlowTests(_FlowFixture):
         self.assertEqual(self.stops, [])
         self.assertEqual(self.warnings, [])
 
+    def test_a_drain_that_cannot_start_during_open_files_is_logged_and_kept(self):
+        entry = _sql_entry("STUCK")
+        self.loaded.add(entry.runtime_locator)
+        failure = RuntimeError("coordinator closed")
+        self.collab.drain_database_mutations_async.side_effect = failure
+        state = _FlowState([entry])
+        handler = self.handler(state)
+        with self.assertLogs(_FOH, level="ERROR") as logs:
+            self.open_files(handler, _flow_dialog([entry.with_checked(False)]))
+        (record,) = logs.records
+        self.assertEqual(
+            record.getMessage(),
+            f"Mutation drain for {entry.database_id} could not be started",
+        )
+        self.assertIs(record.exc_info[1], failure)
+        self.assertEqual(
+            self.warnings,
+            [
+                (
+                    FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
+                    (
+                        "An unexpected error stopped the unload. The database is still open; "
+                        "please try again, and if the problem continues, contact support."
+                    ),
+                )
+            ],
+        )
+        self.assertEqual(state.saves[-1], [(entry.database_id, True)])
+        self.assertTrue(state.file_entries[0].is_checked)
+        self.assertEqual(self.unloads, [])
+
 
 class FileOperationHandlerSqlRestartRemovalAndUnloadTests(_FlowFixture):
     def test_restart_stops_the_session_directly_when_the_database_is_not_loaded(self):

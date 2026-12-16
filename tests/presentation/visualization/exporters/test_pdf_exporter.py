@@ -53,6 +53,9 @@ from ost_visualizer.domain.services.coordinate_transformation_service import (
 )
 from ost_visualizer.domain.services.takeoff_service_impl import TakeoffDomainService
 from ost_visualizer.domain.services.uom_service_impl import UOMDomainService
+from ost_visualizer.presentation.texts import (
+    PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
+)
 from ost_visualizer.presentation.utils.image_show_mode import (
     SHOW_BOTH,
     SHOW_ORIGINAL,
@@ -618,6 +621,69 @@ class PDFOverlayExportTests(unittest.TestCase):
         ):
             self.assertAlmostEqual(got, expected)
         self.assertFalse(exported_page.is_blank)
+
+    def test_a_picture_base_drawing_becomes_its_own_pdf_under_the_overlay(self):
+        writer = _overlay_export_support__FakeWriter()
+        exporter = _overlay_export_support__make_exporter(writer)
+        calls = []
+
+        def make_pdf(image_path, page_index, _page_info, temp_dir, prefix):
+            calls.append((image_path, page_index, prefix))
+            return os.path.join(temp_dir, "base-image.pdf")
+
+        exporter._create_image_source_background_pdf = make_pdf
+        result = _overlay_export_support__export_single_page(
+            exporter,
+            _overlay_export_support__page(
+                image_path="main.png",
+                overlay_image_path="overlay.pdf",
+                image_show_mode=SHOW_BOTH,
+                overlay_rect=(0.0, 0.0, 544.0, 704.0),
+            ),
+        )
+        self.assertTrue(result.success)
+        exported_page = writer.pages[0]
+        self.assertEqual(calls, [("main.png", 2, "image")])
+        self.assertEqual(Path(exported_page.source_pdf).name, "base-image.pdf")
+        self.assertEqual(exported_page.page_index, 0)
+        self.assertTrue(exported_page.tint_layers)
+        self.assertEqual(
+            (exported_page.overlay_pdf, exported_page.overlay_page_index),
+            ("overlay.pdf", 0),
+        )
+
+    def test_an_unreadable_picture_base_drawing_stops_the_export_with_a_plain_message(
+        self,
+    ):
+        writer = _overlay_export_support__FakeWriter()
+        exporter = _overlay_export_support__make_exporter(writer)
+        exporter._create_image_source_background_pdf = lambda *_args: ""
+        with self.assertLogs(
+            "ost_visualizer.presentation.visualization.exporters.pdf_exporter",
+            level="ERROR",
+        ) as logs:
+            result = _overlay_export_support__export_single_page(
+                exporter,
+                _overlay_export_support__page(
+                    image_path="main.png",
+                    overlay_image_path="overlay.pdf",
+                    image_show_mode=SHOW_BOTH,
+                    overlay_rect=(0.0, 0.0, 544.0, 704.0),
+                ),
+            )
+        self.assertFalse(result.success)
+        self.assertEqual(result.error_code, ExportErrorCode.UNEXPECTED)
+        self.assertEqual(
+            result.error_message,
+            PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING.format(
+                page_name="Page 1"
+            ),
+        )
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            ["PDF export stopped: Base drawing could not be read: main.png"],
+        )
+        self.assertEqual(writer.pages, [])
 
     def test_main_and_overlay_falls_back_to_main_when_composite_render_fails(self):
         writer = _overlay_export_support__FakeWriter()

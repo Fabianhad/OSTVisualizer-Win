@@ -105,6 +105,7 @@ from ost_visualizer.infrastructure.sql.writer import (
 )
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
+    PROJECT_WRITE_SERVICE_LOG_PAGE_WAS_RENAMED_IN_BUT_THE,
     PROJECT_WRITE_SERVICE_MESSAGE_A_CONDITION_TYPE_IS_STILL_REFERENCED,
     PROJECT_WRITE_SERVICE_MESSAGE_A_PROPERTY_MUTATION_TAKEOFF_IS_NO,
     PROJECT_WRITE_SERVICE_MESSAGE_DATABASE_RELOAD_FAILED_AFTER_SAVING_CONDITION,
@@ -1779,6 +1780,33 @@ class BidLockPermissionTests(unittest.TestCase):
             (False, PAGE_DELETE_WOULD_LEAVE_NO_PAGE, []),
         )
 
+    def test_a_page_delete_that_leaves_a_page_or_targets_another_database_is_written(
+        self,
+    ):
+        for label, path_of, uids in (
+            ("one of two loaded pages", lambda pd: pd.bid_ref.file_path, ["page-1"]),
+            (
+                "every page uid in another database",
+                lambda _pd: "C:/jobs/other.mdb",
+                ["page-1", "page-2"],
+            ),
+        ):
+            with self.subTest(label):
+                project_data = _permissions__ProjectData()
+                project_data.get_all_pages = lambda: [
+                    Page(uid="page-1", name="A"),
+                    Page(uid="page-2", name="B"),
+                ]
+                service, *_ = _permissions__write_service(project_data)
+                delete_use_case = _permissions__UseCase(True)
+                service._delete_pages = delete_use_case
+                result = service.delete_pages_result(path_of(project_data), uids)
+                self.assertIsNone(result.failure_reason)
+                self.assertEqual(
+                    (result.value, result.write_success, len(delete_use_case.calls)),
+                    (uids, True, 1),
+                )
+
     def test_batch_layer_delete_is_all_or_nothing_and_does_not_reload(self):
         # Replaces test_batch_layer_delete_reports_partial_success_and_reloads_once:
         # a refused member now rolls the whole batch back (one transaction).
@@ -2007,6 +2035,46 @@ class LayerWriteResultKeepsTheCommittedWriteTests(unittest.TestCase):
                 result = getattr(service, method)(project_data.bid_ref.file_path, *args)
                 self.assertFalse(result.write_success)
                 self.assertFalse(result.refresh_failed)
+
+    def test_a_locked_bid_refuses_every_layer_and_page_result_write_with_a_result(
+        self,
+    ):
+        for use_case, method, args in (
+            ("_update_layer_name", "update_layer_name_result", ("layer-1", "Walls 2")),
+            (
+                "_swap_layer_sequence",
+                "swap_layer_sequence_result",
+                ("layer-1", "layer-2"),
+            ),
+            ("_delete_layer", "delete_layer_result", ("layer-1",)),
+            ("_delete_pages", "delete_pages_result", (["page-1"],)),
+        ):
+            with self.subTest(method=method):
+                project_data = _permissions__ProjectData()
+                project_data.locked = True
+                project_data.get_bid_layer_snapshot = list
+                service, *_ = _permissions__write_service(project_data)
+                refused_use_case = _permissions__UseCase(True)
+                setattr(service, use_case, refused_use_case)
+                result = getattr(service, method)(project_data.bid_ref.file_path, *args)
+                self.assertIsInstance(result, WriteReloadResult)
+                self.assertEqual(
+                    (
+                        result.write_success,
+                        result.refresh_failed,
+                        refused_use_case.calls,
+                    ),
+                    (False, False, []),
+                )
+
+    def test_a_page_delete_without_a_usable_uid_is_a_result_without_a_write(self):
+        project_data = _permissions__ProjectData()
+        service, *_ = _permissions__write_service(project_data)
+        delete_use_case = _permissions__UseCase(True)
+        service._delete_pages = delete_use_case
+        result = service.delete_pages_result(project_data.bid_ref.file_path, ["", None])
+        self.assertIsInstance(result, WriteReloadResult)
+        self.assertEqual((result.write_success, delete_use_case.calls), (False, []))
 
 
 class TakeoffLifecycleRequestTests(unittest.TestCase):
@@ -18913,6 +18981,26 @@ class ProjectWritePageProjectionSweepTests(unittest.TestCase):
                         self.assertIs(payload["mesh_scene_unchanged"], True)
                     self.assertEqual(len(harness.apply_calls), 1 if known else 0)
 
+    def test_a_rename_whose_fallback_reload_fails_is_kept_and_logged(self):
+        harness = self._harness(False, reload_result=False)
+        with self.assertLogs("test.project_write_harness", level="WARNING") as logs:
+            self.assertIs(
+                harness.service.save_page_name(self.DATABASE, "20", "New"), True
+            )
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            [
+                PROJECT_WRITE_SERVICE_LOG_PAGE_WAS_RENAMED_IN_BUT_THE.format(
+                    page_uid="20", db_path=self.DATABASE
+                )
+            ],
+        )
+        harness = self._harness(False, reload_result=True)
+        with self.assertNoLogs("test.project_write_harness", level="WARNING"):
+            self.assertIs(
+                harness.service.save_page_name(self.DATABASE, "20", "New"), True
+            )
+
     def test_a_scale_batch_is_complete_only_when_every_page_saved(self):
         harness = _Harness({"save_page_scale": _Seq(False, True)})
         harness.data.pages = {
@@ -19925,6 +20013,27 @@ class ProjectWriteRenumberResultTests(unittest.TestCase):
         result = harness.service.renumber_conditions_result(self.DATABASE, "7", [])
         self.assertTrue(result.success)
         self.assertEqual(harness.calls, [])
+
+    def test_a_locked_or_refused_renumber_is_neither_written_nor_a_refresh_failure(
+        self,
+    ):
+        locked = self._harness({"renumber_conditions": True})
+        locked.data.locked = True
+        refused = self._harness({"renumber_conditions": False})
+        for label, harness, use_case_calls in (
+            ("locked bid", locked, 0),
+            ("refused", refused, 1),
+        ):
+            with self.subTest(label):
+                result = harness.service.renumber_conditions_result(
+                    self.DATABASE, "7", ["11", "10"]
+                )
+                self.assertEqual(
+                    (result.write_success, result.refresh_failed, result.success),
+                    (False, False, False),
+                )
+                self.assertEqual(len(harness.calls), use_case_calls)
+                self.assertEqual(harness.reloads, [])
 
 
 class ProjectWriteCreateConditionRefusalTests(unittest.TestCase):
@@ -21442,6 +21551,27 @@ class ConditionFolderDeleteStoredUseTests(unittest.TestCase):
             )
         self.assertEqual(validation.blocked_uids, ["F1"])
 
+    def test_a_subfolder_only_another_client_stored_blocks_deleting_its_loaded_parent(
+        self,
+    ):
+        harness = _Harness(sql=False)
+        loaded = {"F1": BidConditionFolder(uid="F1", name="Top")}
+        stored = {
+            **loaded,
+            "F2": BidConditionFolder(uid="F2", name="New", parent_uid="F1"),
+        }
+        harness.data.get_bid_condition_folders = lambda: loaded
+        harness.data.conditions = {}
+        harness.service._condition_family_reader = lambda _db, _bid: (
+            {"11": Condition(uid="11", folder_uid="F2")},
+            stored,
+        )
+        validation = harness.service.validate_condition_folder_delete(
+            _Harness.DATABASE, "7", ["F1"]
+        )
+        self.assertEqual(validation.blocked_uids, ["F1"])
+        self.assertEqual(validation.failure_reason, "condition_folder_in_use")
+
 
 class ConditionFolderRenameResultTests(unittest.TestCase):
     def test_a_committed_rename_whose_reload_fails_is_reported_as_written(self):
@@ -21475,6 +21605,28 @@ class ConditionFolderRenameResultTests(unittest.TestCase):
             ).success,
             True,
         )
+
+    def test_a_rename_on_a_locked_or_missing_bid_is_neither_written_nor_a_refresh_failure(
+        self,
+    ):
+        def lock(harness):
+            harness.data.locked = True
+
+        def drop_bid(harness):
+            harness.data.bid_ref = None
+
+        for label, arrange in (("locked bid", lock), ("no active bid", drop_bid)):
+            with self.subTest(label):
+                harness = _Harness(sql=False, results={"rename_condition_folder": True})
+                arrange(harness)
+                result = harness.service.rename_condition_folder_result(
+                    _Harness.DATABASE, "f1", "N"
+                )
+                self.assertEqual(
+                    (result.write_success, result.refresh_failed, result.success),
+                    (False, False, False),
+                )
+                self.assertEqual((harness.calls, harness.reloads), ([], []))
 
 
 class ProjectWriteWorkErrorMessageContractTests(unittest.TestCase):

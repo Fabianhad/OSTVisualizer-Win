@@ -4,6 +4,15 @@ The audit is **not finished**. This file says where it stands and where the next
 
 Source of truth: `tests/quality_review.json` -> `audit_2026-11-05_checkpoint` (per-module status in `modules`, `module_counts`, `owner_decisions_needed`, `production_changes`, and the sections `resolution_2026-11-06`, `wave3_2026-11-07` to `wave6_2026-11-07` and `wave8_2026-11-08`). `tests/quality_inventory.json` is regenerated with `tools/inventory_test_quality.py --discover` and matches the files on disk (600 modules, 18,923 defined tests, every sha256 current; `reconciliation_wave8_2026-11-08` lists what moved).
 
+## Wave 13 (2026-12-15): read this first
+
+The ledger section `audit_2026-11-05_checkpoint.wave13_2026-12-15` supersedes the counts in the wave-12 section and below.
+
+- **Stale modules cleared.** V13a-V13d re-verified the 50 `Verified, stale` modules against everything that changed since `a2dd7c94` (ruff and feature commits): diff review, per-test notes for the tests added since, scoped sweeps of the changed production code, and a run of each module. 39 passed as they were; 11 had real gaps (refusal and success paths of `project_write_service`, two `test_server` checks a commit had made unable to fail, the condition-folder cycle guard, the OSP and PDF exporter error and picture-base branches, the status-bar Reload and tower-crane state in `ui_event_coordinator`, the page-combo folder expansion, three `**options` keys, a drain log in Open Files) and a duplicate test. A13a and A13b closed them; V13e and V13f verified the fixes.
+- **Counts now:** Verified 127, Awaiting Verification 5, In Progress 12, Blocked 18, Partial 2, merged 3.
+- **First-pass notes.** 4,520 defined tests still have no first-pass note in `modules.<path>.reviewed_tests` (tests added by feature commits without a ledger note); this predates waves 12-13.
+- **Next.** The 12 In Progress modules (the integration modules, the corpus tools, `plan_view/test_view.py`, the MDB operations), then the Awaiting Verification and Partial ones, then the list under "Where the next round starts".
+
 ## Wave 12 (2026-12-15): read this first
 
 The ledger section `audit_2026-11-05_checkpoint.wave12_2026-12-15` and `drift_2026-12-15` supersede the counts below.

@@ -1572,6 +1572,8 @@ class BridgeCleanupReleaseTests(BridgeTestCase):
             server_name=self.server_name + "-parented",
             parent=parent,
         )
+        self.assertIs(bridge.parent(), parent)
+        self.assertEqual(parent.findChildren(TakeoffCommandBridge), [bridge])
         self.assertTrue(bridge.start())
         bridge.cleanup()
         self.delete_later_now()

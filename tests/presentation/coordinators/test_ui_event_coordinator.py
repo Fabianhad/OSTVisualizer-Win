@@ -55,6 +55,7 @@ from ost_visualizer.application.dtos.mesh_geometry_dto import (
 )
 from ost_visualizer.application.dtos.page_write_errors import (
     PAGE_DELETE_WOULD_LEAVE_NO_PAGE,
+    PageScaleRangeError,
 )
 from ost_visualizer.application.dtos.remote_projection_dtos import (
     RemoteProjectionBarrier,
@@ -18086,6 +18087,32 @@ class Sp3a5bWiringTests(unittest.TestCase):
         self.assertIs(coordinator._status_panel, panel)
         self.assertEqual(connected, [coordinator._on_status_reload_requested])
 
+    def test_the_status_bar_reload_cancels_pending_writes_then_reloads(self):
+        coordinator = _sp3a5b_bare()
+        log = []
+        connected = []
+        coordinator.ui_state_manager = SimpleNamespace(selected_file_path="db.sql")
+        coordinator._deferred_persistence = SimpleNamespace(
+            cancel_for_file=lambda database_id: log.append(("cancel", database_id))
+        )
+        coordinator._sql_collaboration = SimpleNamespace(
+            request_reload=lambda database_id: (
+                log.append(("reload", database_id)) or True
+            )
+        )
+        coordinator.set_status_panel(
+            SimpleNamespace(reload_requested=SimpleNamespace(connect=connected.append))
+        )
+        (reload,) = connected
+        reload()
+        self.assertEqual(log, [("cancel", "db.sql"), ("reload", "db.sql")])
+        log.clear()
+        for no_database in (None, ""):
+            with self.subTest(selected_file_path=no_database):
+                coordinator.ui_state_manager.selected_file_path = no_database
+                reload()
+                self.assertEqual(log, [])
+
     def test_set_tab_widget_registers_connects_and_syncs_renderer_exposure(self):
         log = []
         coordinator = _sp3a5b_bare()
@@ -26326,6 +26353,44 @@ class Sp3a5eRemotePlanProjectionTests(unittest.TestCase):
         self.completions[0](True)
         self.assertEqual(self.outcomes, [True])
 
+    def _remote_crane_notes_edit(self, coordinator, bid_uid="bid-1"):
+        self._request(
+            coordinator,
+            self._barrier(),
+            bid_uid=bid_uid,
+            condition_uids=("crane",),
+            condition_changed_fields=("notes",),
+            condition_change_operations=("update",),
+        )
+
+    def test_a_remote_notes_edit_that_flips_the_crane_tag_refreshes_the_mesh_once(
+        self,
+    ):
+        log = []
+        coordinator = self._coordinator(log)
+        conditions = {"crane": _crane_count("crane", "[crane]")}
+        coordinator.project_data.get_bid_conditions = lambda: conditions
+        coordinator._tower_crane_tagged = (self.BID, {})
+        self._remote_crane_notes_edit(coordinator)
+        self.assertEqual(
+            _sp3a5e_calls(log, "_request_or_defer_mesh_refresh"),
+            [((["page-1", "page-2"],), {})],
+        )
+        log.clear()
+        self._remote_crane_notes_edit(coordinator)
+        self.assertNotIn("_request_or_defer_mesh_refresh", _sp3a5e_names(log))
+
+    def test_a_remote_notes_edit_in_another_bid_leaves_the_crane_state_alone(self):
+        log = []
+        coordinator = self._coordinator(log)
+        conditions = {"crane": _crane_count("crane", "[crane]")}
+        coordinator.project_data.get_bid_conditions = lambda: conditions
+        before = (self.BID, {})
+        coordinator._tower_crane_tagged = before
+        self._remote_crane_notes_edit(coordinator, bid_uid="bid-2")
+        self.assertNotIn("_request_or_defer_mesh_refresh", _sp3a5e_names(log))
+        self.assertIs(coordinator._tower_crane_tagged, before)
+
     def test_successful_plan_completion_focuses_named_view_then_refreshes_shell(self):
         log = []
         coordinator = self._coordinator(log)
@@ -31325,6 +31390,18 @@ class Sp3a5gPageDialogOpenTests(unittest.TestCase):
                 self.assertIsInstance(logs.records[0].exc_info[1], RuntimeError)
                 self.assertEqual(len(saves), 1)
 
+    def test_a_scale_out_of_range_reaches_the_dialog_unlogged(self):
+        _ctx, save_fn, saves, outcome = self._opened_save_fn(self.K.SCALE)
+        error = PageScaleRangeError("out of range")
+        outcome["value"] = error
+        with (
+            self.assertNoLogs(_UEC, level="WARNING"),
+            self.assertRaises(PageScaleRangeError) as raised,
+        ):
+            save_fn(self.K.SCALE.settings)
+        self.assertIs(raised.exception, error)
+        self.assertEqual(len(saves), 1)
+
     def test_save_fn_logs_failure_context_and_reports_false(self):
         expected = {
             "adjust": (
@@ -35034,13 +35111,17 @@ class Sp3a5iLayersBatchDeleteTests(unittest.TestCase):
         self.assertNotIn("delete_layers", _sp3a5i_names(coordinator))
 
     def test_layer_deletion_pushes_no_undo_entry(self):
-        # Single layer deletion has no undo, so the batch has none either.
-        coordinator = self._stubbed()
+        coordinator = self._stubbed(neighbor_uid="l4")
+        coordinator._undo_service = Mock()
         coordinator._project_write_service.results["delete_layers"] = True
         coordinator._on_layers_deleted(self.UIDS)
-        self.assertFalse(
-            any("undo" in name.lower() for name in _sp3a5i_names(coordinator))
+        self.assertEqual(
+            _sp3a5i_writes(coordinator), [("delete_layers", ("a.mdb", self.UIDS), {})]
         )
+        self.assertEqual(
+            coordinator.log[-1], ("sidebar.set_pending_selection", ("l4",), {})
+        )
+        self.assertEqual(coordinator._undo_service.mock_calls, [])
 
 
 class Sp3a5iLayerMoveTests(unittest.TestCase):
@@ -37402,6 +37483,23 @@ class TowerCraneTagChangeTests(unittest.TestCase):
         coordinator = self._coordinator(conditions, tagged_before=("crane",))
         self.assertFalse(coordinator._tower_crane_tag_changed(["notes"], ["crane"]))
         self.assertTrue(coordinator._tower_crane_tag_changed(["notes"], ["pad"]))
+
+    def test_a_whole_set_check_becomes_the_new_before_state(self):
+        conditions = {"crane": _crane_count("crane", "[crane]")}
+        coordinator = self._coordinator(conditions, tagged_before=())
+        self.assertTrue(coordinator._tower_crane_tag_changed(["notes"], None))
+        self.assertFalse(coordinator._tower_crane_tag_changed(["notes"], None))
+
+    def test_editing_one_condition_keeps_the_other_conditions_recorded_tags(self):
+        conditions = {
+            "crane": _crane_count("crane", "[crane]"),
+            "pad": _crane_count("pad", "[crane]"),
+        }
+        coordinator = self._coordinator(conditions, tagged_before=("crane", "pad"))
+        self.assertFalse(coordinator._tower_crane_tag_changed(["notes"], ["crane"]))
+        conditions["pad"] = _crane_count("pad", "footing")
+        self.assertTrue(coordinator._tower_crane_tag_changed(["notes"], ["pad"]))
+        self.assertFalse(coordinator._tower_crane_tag_changed(["notes"], ["pad"]))
 
     def test_an_argument_change_rebuilds_but_an_equivalent_rewrite_does_not(self):
         def changed(before, after):

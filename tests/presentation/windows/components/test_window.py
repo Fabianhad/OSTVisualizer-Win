@@ -4829,7 +4829,7 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
             snap_to_pdf_lines_enabled=0,
             snap_to_pdf_lines_threshold_px="7",
             snap_to_takeoffs_enabled=0,
-            snap_to_takeoffs_threshold_px="8",
+            snap_to_takeoffs_threshold_px="10",
             snap_to_right_angle_enabled=5,
             snap_to_right_angle_threshold_px="9",
             annotation_style_getter=sentinel_getter,
@@ -4844,6 +4844,7 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
         )
         self.assertIs(window._show_page_index, True)
         self.assertIs(window._show_sheet_number, True)
+        self.assertEqual(window._roping_selection_method, "Inside")
         self.assertIs(window._disable_high_resolution_images, True)
         self.assertIs(window._intelligent_paste_enabled, False)
         self.assertIs(window._advanced_mouse_controls_enabled, False)
@@ -4859,7 +4860,7 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
         self.assertIs(window._snap_to_pdf_lines_enabled, False)
         self.assertEqual(window._snap_to_pdf_lines_threshold_px, 7)
         self.assertIs(window._snap_to_takeoffs_enabled, False)
-        self.assertEqual(window._snap_to_takeoffs_threshold_px, 8)
+        self.assertEqual(window._snap_to_takeoffs_threshold_px, 10)
         self.assertIs(window._snap_to_right_angle_enabled, True)
         self.assertEqual(window._snap_to_right_angle_threshold_px, 9)
         self.assertIs(window._annotation_style_getter, sentinel_getter)
@@ -4872,6 +4873,9 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
         self.assertIs(window._initial_show_maximized, True)
         self.assertIs(window._initial_show_fullscreen, False)
         plan_view = window.plan_view
+        self.assertEqual(
+            plan_view.calls_named("set_roping_selection_method"), [(("Inside",), {})]
+        )
         self.assertEqual(
             plan_view.calls_named("set_disable_high_resolution_images"), [((True,), {})]
         )
@@ -4891,7 +4895,7 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
                 "snap_to_pdf_lines_enabled": False,
                 "snap_to_pdf_lines_threshold_px": 7,
                 "snap_to_takeoffs_enabled": False,
-                "snap_to_takeoffs_threshold_px": 8,
+                "snap_to_takeoffs_threshold_px": 10,
                 "snap_to_right_angle_enabled": True,
                 "snap_to_right_angle_threshold_px": 9,
             },

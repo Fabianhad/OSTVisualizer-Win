@@ -29,6 +29,7 @@ from tests.helpers.mdb.real_write_contract import (
 from tests.paths import REPO_ROOT
 
 _FIRST_BULK_FOLDER_UID = 5000
+_FOLDER_DELETE_LINE_BUDGET = 200_000
 
 
 def _injected_failure_after_the_re_parenting() -> RuntimeError:
@@ -41,6 +42,10 @@ def _assertion_error_message(label, actual, expected) -> AssertionError:
 
 def _database_creation_failed() -> AssertionError:
     return AssertionError("database creation failed")
+
+
+def _folder_delete_line_budget_exceeded() -> AssertionError:
+    return AssertionError("the folder delete did not finish within its line budget")
 
 
 def _folder_creation_failed(ids) -> AssertionError:
@@ -843,6 +848,46 @@ class ConditionFolderDescendantUseTests(unittest.TestCase):
             RealContractOps(conn).delete_condition_folders("x.mdb", ["2"]), True
         )
         self.assertEqual([row[0] for row in self._tree(conn)], [1, 7])
+
+    def test_a_parent_cycle_is_walked_once_and_still_finds_a_used_folder(self):
+        conn = _folder_db()
+        conn.executemany(
+            "INSERT INTO BidConditionFolders VALUES (?, ?, ?, ?, -1)",
+            ((1, 1, 2, "A"), (2, 1, 1, "B"), (3, 1, 2, "C")),
+        )
+        conn.execute("INSERT INTO BidConditions VALUES (10, 3)")
+        before = self._tree(conn)
+        self.assertEqual(
+            _delete_folders_within_line_budget(RealContractOps(conn), ["1"]),
+            (False, True),
+        )
+        self.assertEqual(self._tree(conn), before)
+        conn.execute("DELETE FROM BidConditions")
+        self.assertEqual(
+            _delete_folders_within_line_budget(RealContractOps(conn), ["1"]),
+            (True, True),
+        )
+        self.assertEqual(self._tree(conn), [(2, None, "B"), (3, 2, "C")])
+
+
+def _delete_folders_within_line_budget(ops, folder_uids):
+    executed = 0
+
+    def trace(_frame, event, _arg):
+        nonlocal executed
+        if event == "line":
+            executed += 1
+            if executed > _FOLDER_DELETE_LINE_BUDGET:
+                raise _folder_delete_line_budget_exceeded()
+        return trace
+
+    previous = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        deleted = ops.delete_condition_folders("x.mdb", folder_uids)
+    finally:
+        sys.settrace(previous)
+    return deleted, executed <= _FOLDER_DELETE_LINE_BUDGET
 
 
 class _RealAccessFailingDeleteWriter(MdbWriter):
