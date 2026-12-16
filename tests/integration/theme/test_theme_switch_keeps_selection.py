@@ -25,11 +25,14 @@ from ost_visualizer.presentation.utils import theme
 from ost_visualizer.presentation.windows.view_window import ViewWindow
 
 _DISABLED = {"dark": "#445566", "light": "#998877", "system": "#336699"}
+# Folder rows use the text color, the same as pages.
+_TEXT = {"dark": "#eeeeee", "light": "#111111", "system": "#eeeeee"}
 
 
 def _palette(base, name):
     palette = QtGui.QPalette(base)
-    window, text = ("#f0f0f0", "#111111") if name == "light" else ("#202124", "#eeeeee")
+    window = "#f0f0f0" if name == "light" else "#202124"
+    text = _TEXT[name]
     palette.setColor(QtGui.QPalette.ColorRole.Window, QtGui.QColor(window))
     palette.setColor(QtGui.QPalette.ColorRole.WindowText, QtGui.QColor(text))
     palette.setColor(
@@ -112,7 +115,7 @@ class ThemeSwitchKeepsSelectionTests(unittest.TestCase):
             ),
         )
         index = combo.currentIndex()
-        for name, disabled in self._switches():
+        for name, _disabled in self._switches():
             with self.subTest(theme=name):
                 self.assertEqual(combo._selected_uids, ["p1"])
                 self.assertEqual(combo._active_uid, "p1")
@@ -120,7 +123,7 @@ class ThemeSwitchKeepsSelectionTests(unittest.TestCase):
                 self.assertEqual(combo.currentIndex(), index)
                 self.assertEqual(recorder.calls, [])
                 self.assertEqual(handler.mock_calls, [])
-                self.assertEqual(self._folder_color(combo), disabled)
+                self.assertEqual(self._folder_color(combo), _TEXT[name])
 
     def test_a_fully_selected_folder_and_a_loose_page_survive_every_switch(self):
         combo = PageComboBox()
@@ -130,12 +133,12 @@ class ThemeSwitchKeepsSelectionTests(unittest.TestCase):
         handler = Mock()
         combo.page_selection_changed.connect(handler.handle_page_selection)
         combo.active_page_changed.connect(handler.handle_active_page_changed)
-        for name, disabled in self._switches():
+        for name, _disabled in self._switches():
             with self.subTest(theme=name):
                 self.assertEqual(combo._selected_uids, ["p1", "p2", "p3"])
                 self.assertEqual(combo.currentText(), "Loose (+2)")
                 self.assertEqual(handler.mock_calls, [])
-                self.assertEqual(self._folder_color(combo), disabled)
+                self.assertEqual(self._folder_color(combo), _TEXT[name])
 
     def test_the_single_page_combo_keeps_its_page(self):
         combo = SinglePageComboBox()
@@ -152,12 +155,12 @@ class ThemeSwitchKeepsSelectionTests(unittest.TestCase):
                 "activated",
             ),
         )
-        for name, disabled in self._switches():
+        for name, _disabled in self._switches():
             with self.subTest(theme=name):
                 self.assertEqual(combo._selected_uid, "p2")
                 self.assertEqual(combo.currentText(), "Second")
                 self.assertEqual(recorder.calls, [])
-                self.assertEqual(self._folder_color(combo), disabled)
+                self.assertEqual(self._folder_color(combo), _TEXT[name])
 
     def test_a_detached_window_keeps_its_page(self):
         _DetachedPageViewManagerLifecycleFixture = importlib.import_module(
@@ -173,12 +176,12 @@ class ThemeSwitchKeepsSelectionTests(unittest.TestCase):
         recorder = _Recorder(
             combo, ("page_activated", "currentTextChanged", "editTextChanged")
         )
-        for name, disabled in self._switches():
+        for name, _disabled in self._switches():
             with self.subTest(theme=name):
                 self.assertEqual(combo._selected_uid, "p1")
                 self.assertEqual(combo.currentText(), "First")
                 self.assertEqual(recorder.calls, [])
-                self.assertEqual(self._folder_color(combo), disabled)
+                self.assertEqual(self._folder_color(combo), _TEXT[name])
                 self.assertEqual(
                     window.palette().color(QtGui.QPalette.ColorRole.Window).name(),
                     "#f0f0f0" if name == "light" else "#202124",

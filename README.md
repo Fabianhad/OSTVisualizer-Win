@@ -35,7 +35,10 @@ Built for estimators and construction teams who work with OST project files dail
 
 OST Visualizer follows the Windows application color scheme by default; choose
 **View > Theme > Dark** or **Light** to keep one theme, or **System** to follow
-Windows again. Windows 10 uses
+Windows again. **View > Theme > Dark Themes** and **Light Themes** offer named
+color themes (Nord, Dracula, Catppuccin, GitHub and more, from the MIT-licensed
+[qt-themes](https://github.com/beatreichenbach/qt-themes) project); each one
+also sets the dark or light Windows color scheme. Windows 10 uses
 Qt's Fusion widget style so backgrounds, menus, and application dialogs can
 follow dark and light mode; Windows 11 retains its default Qt Windows 11 style.
 Existing Main and detached windows update when the theme changes.

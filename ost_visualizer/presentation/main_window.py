@@ -503,6 +503,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.handlers.ui_event.set_overlay_alignment_actions(
             components.align_overlay_action, components.reset_overlay_image_action
         )
+        self.handlers.ui_event.set_overlay_image_file_actions(
+            components.add_overlay_image_action,
+            components.remove_overlay_image_action,
+        )
+        components.add_overlay_image_action.triggered.connect(
+            lambda _checked=False: self.handlers.ui_event.select_overlay_image()
+        )
+        components.remove_overlay_image_action.triggered.connect(
+            lambda _checked=False: self.handlers.ui_event.remove_overlay_image()
+        )
         components.reset_overlay_image_action.triggered.connect(
             lambda _checked=False: (
                 self._plan_view_handler.reset_current_page_overlay_image()

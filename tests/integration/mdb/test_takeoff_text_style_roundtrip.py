@@ -34,6 +34,7 @@ from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
 )
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.integration.mdb.text_style_support import (
     _ACCESS_DRIVER as _text_style_support__ACCESS_DRIVER,
     _IdentityCoordinateSystem as _text_style_support__IdentityCoordinateSystem,
@@ -171,8 +172,7 @@ class TakeoffTextStylePersistenceTests(unittest.TestCase):
                 connections.close_database(str(path))
 
     def _run_in_isolated_child(self):
-        environment = os.environ.copy()
-        environment["OSTV_LIVE_MDB_STYLE_CHILD"] = "1"
+        environment = isolated_child_environment(self, OSTV_LIVE_MDB_STYLE_CHILD="1")
         result = subprocess.run(
             [
                 sys.executable,

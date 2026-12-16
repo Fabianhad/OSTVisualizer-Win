@@ -127,6 +127,36 @@ class Config:
     THEME_SYSTEM: ClassVar[str] = "system"
     THEME_DARK: ClassVar[str] = "dark"
     THEME_LIGHT: ClassVar[str] = "light"
+    THEME_ATOM_ONE: ClassVar[str] = "atom_one"
+    THEME_BLENDER: ClassVar[str] = "blender"
+    THEME_CATPPUCCIN_FRAPPE: ClassVar[str] = "catppuccin_frappe"
+    THEME_CATPPUCCIN_LATTE: ClassVar[str] = "catppuccin_latte"
+    THEME_CATPPUCCIN_MACCHIATO: ClassVar[str] = "catppuccin_macchiato"
+    THEME_CATPPUCCIN_MOCHA: ClassVar[str] = "catppuccin_mocha"
+    THEME_DRACULA: ClassVar[str] = "dracula"
+    THEME_GITHUB_DARK: ClassVar[str] = "github_dark"
+    THEME_GITHUB_LIGHT: ClassVar[str] = "github_light"
+    THEME_MODERN_DARK: ClassVar[str] = "modern_dark"
+    THEME_MODERN_LIGHT: ClassVar[str] = "modern_light"
+    THEME_MONOKAI: ClassVar[str] = "monokai"
+    THEME_NORD: ClassVar[str] = "nord"
+    THEME_ONE_DARK_TWO: ClassVar[str] = "one_dark_two"
+    PALETTE_THEMES: ClassVar[tuple[str, ...]] = (
+        THEME_ATOM_ONE,
+        THEME_BLENDER,
+        THEME_CATPPUCCIN_FRAPPE,
+        THEME_CATPPUCCIN_LATTE,
+        THEME_CATPPUCCIN_MACCHIATO,
+        THEME_CATPPUCCIN_MOCHA,
+        THEME_DRACULA,
+        THEME_GITHUB_DARK,
+        THEME_GITHUB_LIGHT,
+        THEME_MODERN_DARK,
+        THEME_MODERN_LIGHT,
+        THEME_MONOKAI,
+        THEME_NORD,
+        THEME_ONE_DARK_TWO,
+    )
     DEFAULT_THEME: ClassVar[str] = THEME_SYSTEM
     DEFAULT_DISPLAY_MODE: ClassVar[str] = DISPLAY_MODE_ORIGINAL
     DEFAULT_ROPING_SELECTION_METHOD: ClassVar[str] = ROPING_SELECTION_TOUCHING

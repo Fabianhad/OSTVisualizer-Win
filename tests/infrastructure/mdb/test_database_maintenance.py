@@ -42,6 +42,7 @@ from ost_visualizer.shared.texts import (
     DATABASE_MAINTENANCE_MESSAGE_THIS_MAINTENANCE_RESULT_IS_NO_LONGER,
 )
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 _INTERRUPTED_READING = 2
@@ -1490,6 +1491,7 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
             text=True,
             timeout=180,
             check=False,
+            env=isolated_child_environment(self),
         )
 
     def test_compact_on_the_main_thread_keeps_an_open_dao_engine_usable(self):
@@ -1511,6 +1513,7 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
             text=True,
             timeout=180,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

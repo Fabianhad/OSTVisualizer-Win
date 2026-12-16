@@ -16,6 +16,7 @@ from ost_visualizer.domain.services.overlay_alignment import (
 from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
 from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 
 _RECT = (12.5, -7.25, 3010.0, 2155.5)
 _ROTATION = math.radians(1.75)
@@ -42,7 +43,9 @@ class OverlayPlacementMdbRoundTripTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 timeout=120,
-                env=dict(os.environ, OSTV_OVERLAY_PLACEMENT_ACCESS_CHILD="1"),
+                env=isolated_child_environment(
+                    self, OSTV_OVERLAY_PLACEMENT_ACCESS_CHILD="1"
+                ),
                 check=False,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

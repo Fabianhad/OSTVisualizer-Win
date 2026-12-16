@@ -8,6 +8,7 @@ from pathlib import Path
 
 import tests.integration.mdb.text_style_support as access_fixtures
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 
 
 @skips.requires_access
@@ -17,7 +18,9 @@ class TextAnnotationAccessRoundtripTests(unittest.TestCase):
         # live-MDB style test's isolated-process contract.
 
         if os.environ.get("OSTV_ANNOTATION_ACCESS_CHILD") != "1":
-            environment = dict(os.environ, OSTV_ANNOTATION_ACCESS_CHILD="1")
+            environment = isolated_child_environment(
+                self, OSTV_ANNOTATION_ACCESS_CHILD="1"
+            )
             result = subprocess.run(
                 [
                     sys.executable,

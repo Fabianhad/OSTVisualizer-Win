@@ -43,6 +43,9 @@ if (-not (Test-Path $SecretsPublicKeyPath)) {
     exit 1
 }
 
+Import-Module (Join-Path $PSScriptRoot 'native-module-build.psm1') -Force
+Invoke-NativeModuleBuild -ProjectRoot $ProjectRoot
+
 $nuitkaArgs = @(
     '--standalone'
     '--windows-console-mode=disable'

@@ -49,6 +49,7 @@ from ost_visualizer.presentation.utils.theme import get_app_disabled_text_color
 from ost_visualizer.shared.texts import (
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
 )
+from tests.helpers.child_environment import isolated_child_environment
 from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -2285,8 +2286,8 @@ class ConditionsSidebarRevealGeometryTests(unittest.TestCase):
                     capture_output=True,
                     text=True,
                     timeout=300,
-                    env=dict(
-                        os.environ,
+                    env=isolated_child_environment(
+                        self,
                         QT_QPA_PLATFORM="offscreen",
                         QT_SCALE_FACTOR=scale,
                         PYTHONDONTWRITEBYTECODE="1",

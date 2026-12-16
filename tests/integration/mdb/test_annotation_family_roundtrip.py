@@ -2,6 +2,7 @@ import importlib
 import unittest
 
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.integration.annotations.family_support import (
     AnnotationFamilyGeometry as _family_support_AnnotationFamilyGeometry,
 )
@@ -17,7 +18,9 @@ class AnnotationFamilyAccessTests(unittest.TestCase):
         sys = importlib.import_module("sys")
 
         if os.environ.get("OSTV_ANNOTATION_ACCESS_CHILD") != "1":
-            environment = dict(os.environ, OSTV_ANNOTATION_ACCESS_CHILD="1")
+            environment = isolated_child_environment(
+                self, OSTV_ANNOTATION_ACCESS_CHILD="1"
+            )
             result = subprocess.run(
                 [
                     sys.executable,

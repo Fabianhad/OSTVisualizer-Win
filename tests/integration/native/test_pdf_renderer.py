@@ -8,6 +8,7 @@ from pathlib import Path
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 
@@ -83,6 +84,7 @@ with tempfile.TemporaryDirectory() as temp_dir:
             text=True,
             timeout=30,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 

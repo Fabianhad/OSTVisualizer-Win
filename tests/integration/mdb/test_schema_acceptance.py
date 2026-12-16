@@ -22,6 +22,7 @@ from ost_visualizer.infrastructure.persistence.repositories.file_project_reposit
     MdbFileParser,
 )
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.helpers.mdb.schema_support import (
     _KEY_TABLES as _schema_support__KEY_TABLES,
     _column_names as _schema_support__column_names,
@@ -572,6 +573,7 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
             text=True,
             timeout=90,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -866,5 +868,6 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
             text=True,
             timeout=90,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

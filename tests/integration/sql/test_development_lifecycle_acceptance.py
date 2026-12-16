@@ -8,6 +8,7 @@ import unittest
 
 from ost_visualizer.infrastructure.sql.credential_store import WindowsCredentialStore
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 from tools.executables import powershell_executable
 from tools.manage_sql_development import (
@@ -96,6 +97,7 @@ class SqlDevelopmentLifecycleIntegrationTests(unittest.TestCase):
             text=True,
             timeout=7_200,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(
             completed.returncode,
@@ -138,6 +140,7 @@ $firewallCount=@(Get-NetFirewallRule -DisplayName `
             check=True,
             capture_output=True,
             text=True,
+            env=isolated_child_environment(self),
         )
         return json.loads(completed.stdout)
 
@@ -180,6 +183,7 @@ $backupRootExists=Test-Path -LiteralPath `
             check=True,
             capture_output=True,
             text=True,
+            env=isolated_child_environment(self),
         )
         result = json.loads(completed.stdout)
         self.assertEqual(result["service_count"], 0)

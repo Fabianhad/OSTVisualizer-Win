@@ -26,6 +26,7 @@ from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
 )
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.presentation.visualization.exporters.boolean_rule_support import (
     POSITIVE_SPAN,
     SAME_TYPE_CUT_SPAN,
@@ -1227,14 +1228,16 @@ def _extract_js_function(source, name):
 
 
 def _run_node(script):
-    completed = subprocess.run(
-        [shutil.which("node"), "-"],
-        input=script,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
+        completed = subprocess.run(
+            [shutil.which("node"), "-"],
+            input=script,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+            env=isolated_child_environment(root),
+        )
     if completed.returncode != 0:
         raise AssertionError(completed.stderr)
     return completed.stdout
@@ -1274,6 +1277,7 @@ class ThreejsViewerScriptTests(unittest.TestCase):
                     text=True,
                     timeout=60,
                     check=False,
+                    env=isolated_child_environment(self),
                 )
                 self.assertEqual(completed.returncode, 0, completed.stderr)
                 parsed.append((suffix, None))

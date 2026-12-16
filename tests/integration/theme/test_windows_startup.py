@@ -1,12 +1,13 @@
 import contextlib
 import ctypes
 import json
-import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from collections import Counter
 from ctypes import wintypes
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -14,11 +15,13 @@ from shiboken6 import delete
 
 from ost_visualizer import main as bootstrap
 from ost_visualizer.presentation.main_window import MainWindow
+from ost_visualizer.presentation.utils.palette_themes import build_palette
 from ost_visualizer.presentation.windows.annotation_view_window import (
     AnnotationViewWindow,
 )
 from ost_visualizer.presentation.windows.view_window import ViewWindow
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 from tools.console import echo
 
@@ -99,6 +102,21 @@ def _startup_probe(style, platform):
         checkbox.setChecked(True)
         dialog.winId()
         windows.append(dialog)
+        main_window = windows[0]
+        startup = {
+            "scheme": app.styleHints().colorScheme().name,
+            "palette_set": app.testAttribute(
+                QtCore.Qt.ApplicationAttribute.AA_SetPalette
+            ),
+            "palette_window": app.palette()
+            .color(QtGui.QPalette.ColorRole.Window)
+            .name(),
+            "palette_text": app.palette()
+            .color(QtGui.QPalette.ColorRole.WindowText)
+            .name(),
+            "window": main_window.palette().window().color().lightness(),
+            "text": main_window.palette().windowText().color().lightness(),
+        }
         accents = []
         if app.platformName() == "windows":
             get_attribute = ctypes.windll.dwmapi.DwmGetWindowAttribute
@@ -174,6 +192,7 @@ def _startup_probe(style, platform):
             json.dumps(
                 {
                     "style": app.style().objectName(),
+                    "startup": startup,
                     "snapshots": snapshots,
                     "accents": accents,
                 }
@@ -198,9 +217,18 @@ def _startup_probe(style, platform):
 
 @skips.requires_windows
 class WindowsThemeTests(unittest.TestCase):
-    def probe(self, style, platform="windows"):
-        env = os.environ.copy()
-        env.pop("QT_STYLE_OVERRIDE", None)
+    def probe(self, style, platform="windows", saved_theme=None):
+        # The child runs the real startup, which reads config.json under the
+        # user profile: it gets a profile of its own, never the real one.
+        env = isolated_child_environment(self, remove=("QT_STYLE_OVERRIDE",))
+        if saved_theme is not None:
+            profile = Path(env["USERPROFILE"])
+            self.assertTrue(profile.is_relative_to(tempfile.gettempdir()), profile)
+            settings = profile / ".ost_visualizer"
+            settings.mkdir(parents=True, exist_ok=True)
+            (settings / "config.json").write_text(
+                json.dumps({"theme": saved_theme}), encoding="utf-8"
+            )
         result = subprocess.run(
             [
                 sys.executable,
@@ -260,6 +288,39 @@ class WindowsThemeTests(unittest.TestCase):
                 self.assert_checkbox_accent_holds_when_inactive(
                     self.probe(style, platform), platform == "windows"
                 )
+
+    def test_the_saved_theme_sets_the_startup_scheme_and_palette(self):
+        monokai = build_palette("monokai")
+        active = QtGui.QPalette.ColorGroup.Active
+        for saved, scheme in (
+            (None, None),
+            ("dark", "Dark"),
+            ("light", "Light"),
+            ("monokai", "Dark"),
+        ):
+            with self.subTest(saved=saved or "system"):
+                startup = self.probe("windows11", saved_theme=saved)["startup"]
+                dark = startup["window"] < startup["text"]
+                self.assertEqual(startup["palette_set"], saved == "monokai")
+                if scheme is None:
+                    # System follows the host's app mode, which the test does
+                    # not set: Qt's scheme and the palette must agree.
+                    self.assertIn(startup["scheme"], ("Dark", "Light"))
+                    self.assertEqual(dark, startup["scheme"] == "Dark")
+                    continue
+                self.assertEqual(startup["scheme"], scheme)
+                self.assertEqual(dark, scheme == "Dark")
+                if saved == "monokai":
+                    self.assertEqual(
+                        startup["palette_window"],
+                        monokai.color(active, QtGui.QPalette.ColorRole.Window).name(),
+                    )
+                    self.assertEqual(
+                        startup["palette_text"],
+                        monokai.color(
+                            active, QtGui.QPalette.ColorRole.WindowText
+                        ).name(),
+                    )
 
     def test_windows_10_default_style_follows_dark_light_dark_on_all_windows(self):
         result = self.probe("windowsvista")

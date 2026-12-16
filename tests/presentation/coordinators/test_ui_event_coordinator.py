@@ -16053,6 +16053,15 @@ class Sp3a5aToolbarDelegationTests(unittest.TestCase):
             [("set_overlay_alignment_actions", (align, reset)), ("refresh", ())],
         )
 
+    def test_overlay_image_file_actions_are_forwarded_before_the_refresh(self):
+        coordinator = _bare()
+        add, remove = object(), object()
+        coordinator.set_overlay_image_file_actions(add, remove)
+        self.assertEqual(
+            _calls(coordinator._toolbar),
+            [("set_overlay_image_file_actions", (add, remove)), ("refresh", ())],
+        )
+
     def test_annotation_tool_actions_are_forwarded_before_the_refresh(self):
         coordinator = _bare()
         actions = [object(), object()]

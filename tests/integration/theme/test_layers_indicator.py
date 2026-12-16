@@ -1,4 +1,3 @@
-import os
 import subprocess
 import sys
 import unittest
@@ -10,6 +9,7 @@ from shiboken6 import delete
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 
@@ -194,8 +194,7 @@ def _check_native_layers(style, dark):
 @skips.requires_windows
 class LayersSidebarThemeTests(unittest.TestCase):
     def run_native_check(self, style, dark):
-        env = os.environ.copy()
-        env.pop("QT_STYLE_OVERRIDE", None)
+        env = isolated_child_environment(self, remove=("QT_STYLE_OVERRIDE",))
         result = subprocess.run(
             [
                 sys.executable,

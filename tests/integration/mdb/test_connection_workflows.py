@@ -36,6 +36,7 @@ from ost_visualizer.infrastructure.persistence.repositories.file_project_reposit
 )
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 
@@ -717,6 +718,7 @@ class RealAccessConnectionWorkflowTests(unittest.TestCase):
             text=True,
             timeout=120,
             check=False,
+            env=isolated_child_environment(self),
         )
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)

@@ -1,4 +1,3 @@
-import os
 import re
 import shutil
 import subprocess
@@ -7,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 PROJECT_ROOT = REPO_ROOT
@@ -18,7 +18,7 @@ class SetupReproducibilityTests(unittest.TestCase):
         self, command: str, **environment: str
     ) -> subprocess.CompletedProcess[str]:
         powershell = shutil.which("powershell.exe")
-        process_environment = os.environ.copy()
+        process_environment = isolated_child_environment(self)
         process_environment["OSTV_NATIVE_DEPENDENCY_MODULE"] = str(
             PROJECT_ROOT / "scripts" / "native-dependency-install.psm1"
         )

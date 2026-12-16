@@ -6,6 +6,7 @@
 cpp_extensions/vendor/** linguist-vendored
 cpp_extensions/src/cgltf/** linguist-vendored
 cpp_extensions/src/earcut/earcut.hpp linguist-vendored
+ost_visualizer/presentation/utils/vendor/** linguist-vendored
 ost_visualizer/presentation/visualization/pdf/pdfium.dll linguist-vendored
 ost_visualizer/presentation/visualization/exporters/qpdf30.dll linguist-vendored
 *.min.js linguist-vendored

@@ -1,7 +1,6 @@
 """Corpus worker on synthetic PDFs only (no client drawings)."""
 
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,7 @@ from ost_visualizer.domain.services.ai_linework import LineSegment
 from ost_visualizer.presentation.services import ai_takeoff_pdf_source
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.integration.ai_takeoff import s101_fixture as fx
 from tests.paths import REPO_ROOT
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
@@ -625,7 +625,7 @@ class WorkerProcessTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=300,
-            env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+            env=isolated_child_environment(cls, QT_QPA_PLATFORM="offscreen"),
             check=False,
         )
         if completed.returncode != 0:
@@ -645,7 +645,7 @@ class WorkerProcessTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=300,
-            env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+            env=isolated_child_environment(self, QT_QPA_PLATFORM="offscreen"),
             check=False,
         )
         self.assertEqual(completed.returncode, 0, completed.stderr[-2000:])
@@ -1327,7 +1327,7 @@ class WorkerSupportTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 timeout=120,
-                env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+                env=isolated_child_environment(self, QT_QPA_PLATFORM="offscreen"),
                 check=False,
             )
             last = [line for line in done.stderr.splitlines() if line.strip()][-1]
@@ -1379,11 +1379,7 @@ class WorkerSupportTests(unittest.TestCase):
         self,
     ):
         def platform(choice):
-            environment = {
-                key: value
-                for key, value in os.environ.items()
-                if key != "QT_QPA_PLATFORM"
-            }
+            environment = isolated_child_environment(self, remove=("QT_QPA_PLATFORM",))
             if choice:
                 environment["QT_QPA_PLATFORM"] = choice
             done = subprocess.run(
@@ -1469,7 +1465,7 @@ class MeasurementBoundaryTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=300,
-            env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+            env=isolated_child_environment(cls, QT_QPA_PLATFORM="offscreen"),
             check=False,
         )
         if completed.returncode != 0:

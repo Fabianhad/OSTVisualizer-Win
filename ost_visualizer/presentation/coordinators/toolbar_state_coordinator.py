@@ -52,6 +52,8 @@ class ToolbarStateCoordinator:
         self._move_overlay_action: QtGui.QAction | None = None
         self._align_overlay_action: QtGui.QAction | None = None
         self._reset_overlay_image_action: QtGui.QAction | None = None
+        self._add_overlay_image_action: QtGui.QAction | None = None
+        self._remove_overlay_image_action: QtGui.QAction | None = None
         self._cover_sheet_button: QtWidgets.QToolButton | None = None
         self._page_settings_bar = None
         self._bid_layers_sidebar = None
@@ -111,6 +113,12 @@ class ToolbarStateCoordinator:
     ) -> None:
         self._align_overlay_action = align_action
         self._reset_overlay_image_action = reset_action
+
+    def set_overlay_image_file_actions(
+        self, add_action: QtGui.QAction, remove_action: QtGui.QAction
+    ) -> None:
+        self._add_overlay_image_action = add_action
+        self._remove_overlay_image_action = remove_action
 
     def set_cover_sheet_button(self, btn: QtWidgets.QToolButton) -> None:
         self._cover_sheet_button = btn
@@ -494,6 +502,24 @@ class ToolbarStateCoordinator:
                     and handler.can_reset_current_page_overlay_image()
                 )
             )
+        can_change_overlay_file = (
+            self.is_takeoff_2d_view_active()
+            and page_context_current
+            and plan_access.can_edit_page_settings
+            and bool(self.plan_view)
+        )
+        if self._add_overlay_image_action:
+            self._add_overlay_image_action.setEnabled(can_change_overlay_file)
+        if self._remove_overlay_image_action:
+            self._remove_overlay_image_action.setEnabled(
+                can_change_overlay_file and self._active_page_has_overlay_image()
+            )
+
+    def _active_page_has_overlay_image(self) -> bool:
+        if self._project_data is None:
+            return False
+        page = self._project_data.get_page(self._ui_state.active_page_uid)
+        return bool(page and page.overlay_image_path)
 
     def _refresh_interaction_access(self, ctx: _ToolbarRefreshContext) -> None:
         plan_access = ctx.plan_access
@@ -610,6 +636,8 @@ class ToolbarStateCoordinator:
         self._move_overlay_action = None
         self._align_overlay_action = None
         self._reset_overlay_image_action = None
+        self._add_overlay_image_action = None
+        self._remove_overlay_image_action = None
         self._cover_sheet_button = None
         self._page_settings_bar = None
         self._bid_layers_sidebar = None

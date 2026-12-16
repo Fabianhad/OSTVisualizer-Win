@@ -20,6 +20,7 @@ from ost_visualizer.domain.services.uom_service import CALC_AREA, UOM_SQUARE_FEE
 from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 
 CHILD_ENV = "OSTV_AI_TAKEOFF_ACCESS_CHILD"
 DUMP_TABLES = (
@@ -47,7 +48,9 @@ def run_in_access_child(testcase) -> bool:
         capture_output=True,
         text=True,
         timeout=600,
-        env=dict(os.environ, **{CHILD_ENV: "1", "QT_QPA_PLATFORM": "offscreen"}),
+        env=isolated_child_environment(
+            testcase, **{CHILD_ENV: "1", "QT_QPA_PLATFORM": "offscreen"}
+        ),
         check=False,
     )
     testcase.assertEqual(result.returncode, 0, result.stdout + result.stderr)

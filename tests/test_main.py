@@ -87,6 +87,10 @@ class ApplicationStartupFailureTests(unittest.TestCase):
                 "__new__",
                 side_effect=RuntimeError("window construction failed"),
             ),
+            patch.object(
+                application_main, "read_startup_theme_choice", return_value="system"
+            ),
+            patch.object(application_main, "apply_theme_choice"),
             self.assertRaisesRegex(RuntimeError, "window construction failed"),
         ):
             application_main.main()
@@ -143,6 +147,10 @@ class ApplicationStartupFailureTests(unittest.TestCase):
             ),
             patch.object(application_main, "MainWindow", return_value=object()),
             patch.object(application_main, "_install_single_instance_handler"),
+            patch.object(
+                application_main, "read_startup_theme_choice", return_value="system"
+            ),
+            patch.object(application_main, "apply_theme_choice"),
             self.assertRaises(SystemExit) as raised,
         ):
             application_main.main()
@@ -285,6 +293,7 @@ class ApplicationStartupWiringTests(unittest.TestCase):
         self.socket = FakeClientSocket(connects)
         args = file_args or ProjectFileArgs()
         self.style_calls = []
+        self.theme_calls = []
 
         def build_window(controller, **kwargs):
             window = SimpleNamespace(controller=controller, kwargs=kwargs)
@@ -327,6 +336,15 @@ class ApplicationStartupWiringTests(unittest.TestCase):
                 handler or (lambda *_args: None),
             ),
             patch.object(sys, "argv", ["Visualizer.py", "plan.ost"]),
+            # The saved theme comes from a fake, never from the real settings.
+            patch.object(
+                application_main, "read_startup_theme_choice", return_value="monokai"
+            ),
+            patch.object(
+                application_main,
+                "apply_theme_choice",
+                side_effect=self.theme_calls.append,
+            ),
         )
         with contextlib.ExitStack() as stack:
             for item in patches:
@@ -375,6 +393,7 @@ class ApplicationStartupWiringTests(unittest.TestCase):
         )
         self.assertEqual(code, 3)
         self.assertEqual(self.style_calls, [self.app])
+        self.assertEqual(self.theme_calls, ["monokai"])
         self.assertEqual(
             self.server_events,
             [("remove", "OSTVisualizer"), ("listen", "OSTVisualizer")],

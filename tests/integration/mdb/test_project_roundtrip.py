@@ -31,6 +31,7 @@ from ost_visualizer.infrastructure.mdb.xml_documents import (
     parse_xml_file,
 )
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 
 
 class CrossSystemMdbWorkflowTests(unittest.TestCase):
@@ -50,7 +51,9 @@ class CrossSystemMdbWorkflowTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 timeout=120,
-                env=dict(os.environ, OSTV_CROSS_SYSTEM_ACCESS_CHILD="1"),
+                env=isolated_child_environment(
+                    self, OSTV_CROSS_SYSTEM_ACCESS_CHILD="1"
+                ),
                 check=False,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

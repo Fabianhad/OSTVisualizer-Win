@@ -21,6 +21,7 @@ from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer impor
     PageRenderer,
 )
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 
@@ -140,6 +141,7 @@ print(end[0] - start[0], end[1] - start[1])
             text=True,
             timeout=30,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
         entries, unlocked = (int(value) for value in result.stdout.split())

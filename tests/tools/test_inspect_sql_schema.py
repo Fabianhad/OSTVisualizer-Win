@@ -19,6 +19,7 @@ from ost_visualizer.infrastructure.sql.schema_inspector import (
     SqlModuleInventory,
     SqlSchemaInventory,
 )
+from tests.helpers.child_environment import isolated_child_environment
 from tests.infrastructure.sql.test_schema_validator import _canonical_inventory
 from tests.paths import REPO_ROOT
 from tools import inspect_sql_schema as tool
@@ -39,9 +40,7 @@ class InspectSqlSchemaDatabaseDescriptorTests(unittest.TestCase):
 class InspectSqlSchemaScriptTests(unittest.TestCase):
     def test_the_script_finds_the_application_when_run_from_another_directory(self):
         # Runs only --help: argument parsing, no SQL driver call and no network.
-        environment = {
-            key: value for key, value in os.environ.items() if key != "PYTHONPATH"
-        }
+        environment = isolated_child_environment(self, remove=("PYTHONPATH",))
         with tempfile.TemporaryDirectory() as elsewhere:
             completed = subprocess.run(
                 [

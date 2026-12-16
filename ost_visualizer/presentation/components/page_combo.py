@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..config import VIEWER_PAGE_COMBO_MIN_WIDTH
 from ..managers.icon_manager import IconId, IconManager
 from ..texts import PAGE_COMBO_LABEL_PAGES
-from ..utils.theme import get_app_disabled_text_color
+from ..utils.theme import get_app_window_text_color
 from .page_tree_expansion import PageTreeExpansionMixin
 from .tree_popup_combo import TreePopupComboBoxBase
 
@@ -23,8 +23,32 @@ _ITEM_ROLE_KIND = QtCore.Qt.ItemDataRole.UserRole
 _ITEM_ROLE_UID = QtCore.Qt.ItemDataRole.UserRole + 1
 _ITEM_ROLE_PRECHECK_ICON = QtCore.Qt.ItemDataRole.UserRole + 2
 _ITEM_ROLE_PAGE = QtCore.Qt.ItemDataRole.UserRole + 3
-_TAKEOFF_INDICATOR_DEFAULT_COLOR = "#808080"
 _TAKEOFF_INDICATOR_ACTIVE_COLOR = "#00BCD4"
+
+
+class _TakeoffIndicatorMixin:
+    _page_items: dict[str, QtGui.QStandardItem] | None = None
+
+    def _build_takeoff_indicators(self) -> None:
+        self._draft_icon_default = IconManager.icon(IconId.PAGE_TAKEOFF_INDICATOR)
+        self._draft_icon_active = IconManager.colored_icon(
+            IconId.PAGE_TAKEOFF_INDICATOR,
+            _TAKEOFF_INDICATOR_ACTIVE_COLOR,
+        )
+
+    def changeEvent(self, event: QtCore.QEvent) -> None:
+        super().changeEvent(event)
+        if (
+            event.type() == QtCore.QEvent.Type.PaletteChange
+            and self._page_items is not None
+        ):
+            self._build_takeoff_indicators()
+            blocked = self._block_signals
+            self._block_signals = True
+            try:
+                self.set_pages_with_takeoffs(self._pages_with_takeoffs)
+            finally:
+                self._block_signals = blocked
 
 
 def _format_page_label(
@@ -136,11 +160,13 @@ def _sync_folder_check_states(parent: QtGui.QStandardItem) -> tuple[int, int]:
 class _FolderItem(QtGui.QStandardItem):
     def data(self, role=QtCore.Qt.ItemDataRole.UserRole + 1):
         if role == QtCore.Qt.ItemDataRole.ForegroundRole:
-            return QtGui.QBrush(get_app_disabled_text_color())
+            return QtGui.QBrush(get_app_window_text_color())
         return super().data(role)
 
 
-class PageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
+class PageComboBox(
+    _TakeoffIndicatorMixin, PageTreeExpansionMixin, TreePopupComboBoxBase
+):
     page_selection_changed = QtCore.Signal(list)
     active_page_changed = QtCore.Signal(object)
     navigation_state_changed = QtCore.Signal()
@@ -152,14 +178,7 @@ class PageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
         self.setSizeAdjustPolicy(
             QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
-        self._draft_icon_default = IconManager.colored_icon(
-            IconId.PAGE_TAKEOFF_INDICATOR,
-            _TAKEOFF_INDICATOR_DEFAULT_COLOR,
-        )
-        self._draft_icon_active = IconManager.colored_icon(
-            IconId.PAGE_TAKEOFF_INDICATOR,
-            _TAKEOFF_INDICATOR_ACTIVE_COLOR,
-        )
+        self._build_takeoff_indicators()
         self._page_items: dict[str, QtGui.QStandardItem] = {}
         self._pages_with_takeoffs: set[str] = set()
         self._selected_uids: list[str] = []
@@ -552,20 +571,15 @@ class PageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
         self._page_delegate = None
 
 
-class SinglePageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
+class SinglePageComboBox(
+    _TakeoffIndicatorMixin, PageTreeExpansionMixin, TreePopupComboBoxBase
+):
     page_activated = QtCore.Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._open_popup_on_line_edit_press()
-        self._draft_icon_default = IconManager.colored_icon(
-            IconId.PAGE_TAKEOFF_INDICATOR,
-            _TAKEOFF_INDICATOR_DEFAULT_COLOR,
-        )
-        self._draft_icon_active = IconManager.colored_icon(
-            IconId.PAGE_TAKEOFF_INDICATOR,
-            _TAKEOFF_INDICATOR_ACTIVE_COLOR,
-        )
+        self._build_takeoff_indicators()
         self._page_items: dict[str, QtGui.QStandardItem] = {}
         self._pages_with_takeoffs: set[str] = set()
         self._selected_uid: str = ""

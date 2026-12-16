@@ -9,6 +9,7 @@ from ..config import (
     SPLASH_MESSAGE_FONT_SIZE,
     SPLASH_TITLE_FONT_SIZE,
 )
+from .palette_themes import build_palette, palette_theme
 
 _DARK_BACKGROUND_LIGHTNESS = 0.5
 
@@ -27,6 +28,7 @@ _COLOR_SCHEMES = {
 
 class _ThemeState:
     choice = Config.THEME_SYSTEM
+    palette_set = False
 
 
 class ActiveIndicatorStyle(QtWidgets.QProxyStyle):
@@ -65,17 +67,52 @@ def _style_hints() -> QtGui.QStyleHints:
 
 
 def apply_theme_choice(choice: str) -> None:
+    theme = palette_theme(choice)
+    if theme is None:
+        _apply_color_scheme(choice)
+    else:
+        _apply_palette_theme(choice, theme.dark)
+    _refresh_style_sheet_palettes()
+
+
+def _apply_color_scheme(choice: str) -> None:
     scheme = _COLOR_SCHEMES.get(choice)
     if scheme is None:
         _style_hints().unsetColorScheme()
-        _ThemeState.choice = Config.THEME_SYSTEM
-        return
-    _style_hints().setColorScheme(scheme)
+        choice = Config.THEME_SYSTEM
+    else:
+        _style_hints().setColorScheme(scheme)
+    if _ThemeState.palette_set:
+        QtWidgets.QApplication.setPalette(QtGui.QPalette())
+        _ThemeState.palette_set = False
     _ThemeState.choice = choice
+
+
+def _apply_palette_theme(choice: str, dark: bool) -> None:
+    _style_hints().setColorScheme(Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Light)
+    palette = build_palette(choice)
+    if not (_ThemeState.palette_set and QtWidgets.QApplication.palette() == palette):
+        QtWidgets.QApplication.setPalette(palette)
+    _ThemeState.palette_set = True
+    _ThemeState.choice = choice
+
+
+def _refresh_style_sheet_palettes() -> None:
+    for widget in QtWidgets.QApplication.allWidgets():
+        style_sheet = widget.styleSheet()
+        if style_sheet:
+            widget.setStyleSheet(style_sheet)
 
 
 def current_theme_choice() -> str:
     return _ThemeState.choice
+
+
+def current_theme_scheme() -> str:
+    theme = palette_theme(_ThemeState.choice)
+    if theme is None:
+        return _ThemeState.choice
+    return Config.THEME_DARK if theme.dark else Config.THEME_LIGHT
 
 
 def _get_window_color_from_palette(widget: QtWidgets.QWidget) -> QtGui.QColor:

@@ -25,6 +25,7 @@ from ost_visualizer.presentation.windows.annotation_view_window import (
     AnnotationViewWindow,
 )
 from ost_visualizer.presentation.windows.view_window import ViewWindow
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 
@@ -413,7 +414,7 @@ class DetachedWindowRestoreLifecycleTests(unittest.TestCase):
                     Path(directory, "screens.json").write_text(
                         json.dumps(config), encoding="utf-8"
                     )
-                    environment = dict(os.environ, PYTHONPATH=root)
+                    environment = isolated_child_environment(self, PYTHONPATH=root)
                     result = subprocess.run(
                         [
                             sys.executable,

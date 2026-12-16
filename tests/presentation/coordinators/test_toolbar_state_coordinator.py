@@ -245,6 +245,14 @@ class _SummaryTab:
         return self._can_delete
 
 
+class _PagesProjectData(_ProjectData):
+    def __init__(self, pages):
+        self.pages = pages
+
+    def get_page(self, page_uid):
+        return self.pages.get(page_uid)
+
+
 class _OverlayPlanView(_PlanView):
     can_align = True
 
@@ -988,6 +996,58 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
                 )
                 self.assertFalse(align.isEnabled())
                 self.assertFalse(reset.isEnabled())
+
+    def _overlay_file_actions(self, overlay_path, access=None, page="p1", view=1):
+        add_action = QtGui.QAction()
+        remove_action = QtGui.QAction()
+        pages = {
+            uid: SimpleNamespace(uid=uid, overlay_image_path=overlay_path)
+            for uid in ("p1", "p2")
+        }
+        coordinator = ToolbarStateCoordinator(
+            _UiState(active_page_uid=page),
+            access or _Access(),
+            _PagesProjectData(pages),
+        )
+        coordinator.set_overlay_image_file_actions(add_action, remove_action)
+        coordinator.set_tab_widget(_IndexWidget(TAB_INDEX_TAKEOFF))
+        coordinator.set_view_stack(_IndexWidget(view))
+        coordinator.set_plan_view(_PlanView())
+        coordinator.refresh()
+        return add_action, remove_action
+
+    def test_an_overlay_image_can_be_selected_on_a_page_without_one(self):
+        _app()
+        add, remove = self._overlay_file_actions("")
+        self.assertTrue(add.isEnabled())
+        self.assertFalse(remove.isEnabled())
+
+    def test_only_a_page_with_an_overlay_image_can_remove_it(self):
+        _app()
+        add, remove = self._overlay_file_actions("C:/plans/overlay.png")
+        self.assertTrue(add.isEnabled())
+        self.assertTrue(remove.isEnabled())
+
+    def test_overlay_file_actions_need_page_settings_access_2d_and_the_active_page(
+        self,
+    ):
+        _app()
+        cases = {
+            "no page settings access": (
+                _SelectiveAccess({Feature.SELECT_PLAN_ITEMS}),
+                1,
+                "p1",
+            ),
+            "3d view": (_Access(), 0, "p1"),
+            "plan view on another page": (_Access(), 1, "p2"),
+        }
+        for label, (access, view, page) in cases.items():
+            with self.subTest(label):
+                add, remove = self._overlay_file_actions(
+                    "C:/plans/overlay.png", access=access, page=page, view=view
+                )
+                self.assertFalse(add.isEnabled())
+                self.assertFalse(remove.isEnabled())
 
     def test_place_action_enabled_for_active_2d_page_without_3d_page_selection(self):
         class PlanView(_PlanView):

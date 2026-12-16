@@ -136,7 +136,7 @@ class SharedTextsWordingTests(unittest.TestCase):
                 "Failed to create CAB archive"
             ],
             "VIEW_TITLE_SET_SCALE": ["Set scale"],
-            "VIEW_TOOLTIP_ZOOM_IN": ["Zoom In On The Drawing"],
+            "VIEW_TOOLTIP_ZOOM_IN": ["Zoom in on the Drawing area"],
             "VIEW_LABEL_SHOWN": ["Shown"],
         }
         self.assertEqual(
@@ -150,8 +150,8 @@ class SharedTextsWordingTests(unittest.TestCase):
                 ("VIEW_TITLE_SET_SCALE", "Set scale", "title is not Title Case"),
                 (
                     "VIEW_TOOLTIP_ZOOM_IN",
-                    "Zoom In On The Drawing",
-                    "tooltip is not sentence case",
+                    "Zoom in on the Drawing area",
+                    "tooltip is neither sentence case nor Title Case",
                 ),
             ],
         )
@@ -430,7 +430,8 @@ class CapitalizationRuleTests(unittest.TestCase):
                 self.assertEqual(wording.case_problems(kind, "{width} px"), [])
 
     def test_sentence_kinds_require_sentence_case(self):
-        for kind in sorted(wording.SENTENCE_KINDS):
+        # Tooltips also accept Title Case: test_a_tooltip_may_be_sentence_case_or_title_case.
+        for kind in sorted(wording.SENTENCE_KINDS - {"tooltip"}):
             with self.subTest(kind):
                 self.assertEqual(
                     wording.case_problems(kind, "Detach 3D View"),
@@ -633,11 +634,37 @@ class UsageKindTests(unittest.TestCase):
         self.assertNotIn("INSIDE_TEXTS", kinds)
 
     def test_a_constant_shown_as_two_kinds_is_not_checked_for_capitalization(self):
-        texts = {"SHARED": ("Annotation Window",), "TIP": ("Annotation Window",)}
+        mixed = "Zoom in on the Drawing area"
+        texts = {"SHARED": (mixed,), "TIP": (mixed,)}
         kinds = {"SHARED": {"tooltip", "title"}, "TIP": {"tooltip"}}
         self.assertEqual(
             wording.check(texts, kinds),
-            [("TIP", "Annotation Window", "tooltip is not sentence case")],
+            [("TIP", mixed, "tooltip is neither sentence case nor Title Case")],
+        )
+
+    def test_a_tooltip_may_be_sentence_case_or_title_case(self):
+        texts = {
+            "SENTENCE": ("Remove the overlay image from the page",),
+            "TITLE": ("Remove Overlay",),
+            "TITLE_WITH_A_DOMAIN_NOUN": ("Select the Page Overlay",),
+            "MIXED": ("Zoom in on the Drawing area",),
+            "LOWERCASE": ("show the crane",),
+        }
+        kinds = {name: {"tooltip"} for name in texts}
+        self.assertEqual(
+            wording.check(texts, kinds),
+            [
+                (
+                    "MIXED",
+                    "Zoom in on the Drawing area",
+                    "tooltip is neither sentence case nor Title Case",
+                ),
+                (
+                    "LOWERCASE",
+                    "show the crane",
+                    "tooltip is neither sentence case nor Title Case",
+                ),
+            ],
         )
 
     def test_the_command_line_check_fails_and_names_the_text(self):

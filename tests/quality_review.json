@@ -2813,6 +2813,48 @@
       "proof": "test_a_selection_cleared_by_the_3d_view_removes_the_rotate_handle and test_a_selection_replaced_by_another_view_removes_the_rotate_handle failed, pass now",
       "fix": "clear_selection and set_selected_uids leave rotate and slope-rotate mode (handle removed, select mode requested) before a real selection change, except during a rotation drag",
       "round": "2026-12-15 stale rotation handle"
+    },
+    {
+      "file": "ost_visualizer/presentation/visualization/renderers/threejs/threejs_renderer.py",
+      "defect": "with a palette theme chosen, the HTML 3D export would write the theme id (for example appTheme 'nord') instead of dark or light, so the exported page would not start in the matching scheme",
+      "proof": "HtmlExportThemeTests.test_the_export_starts_in_the_chosen_theme_and_system_leaves_the_browser failed for nord, one_dark_two, github_light and catppuccin_latte with the new theme code and the old renderer; passes now",
+      "fix": "_export_theme uses current_theme_scheme (dark or light side of the theme; empty for System)",
+      "round": "2026-12-16 qt-themes palette themes"
+    },
+    {
+      "file": "tools/check_text_wording.py",
+      "defect": "the wording check refused Title Case tooltips",
+      "proof": "test_a_tooltip_may_be_sentence_case_or_title_case failed first",
+      "fix": "case_problems accepts a tooltip in sentence case or Title Case; 'tooltip is neither sentence case nor Title Case' otherwise",
+      "round": "2026-12-16 Title Case tooltips allowed"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/popup_frame.py",
+      "defect": "the Area, Page and Scale popups kept the palette of the theme they were built in: _sync_theme copied the application palette with setPalette, and an explicit palette no longer follows the application palette",
+      "proof": "test_popup_frame failed first",
+      "fix": "the frame only inherits the application palette (_sync_theme and its changeEvent removed)",
+      "round": "2026-12-16 theme consistency"
+    },
+    {
+      "file": "ost_visualizer/presentation/utils/theme.py",
+      "defect": "widgets with a style sheet (annotation style dropdowns and their menus, including the font combo) kept the palette Qt gave them when the sheet was polished, so the dropdown arrow stayed black in dark themes",
+      "proof": "StyleSheetThemeTests and AnnotationStyleDropdownThemeTests failed first",
+      "fix": "apply_theme_choice ends with _refresh_style_sheet_palettes, which applies each widget's own style sheet again",
+      "round": "2026-12-16 theme consistency"
+    },
+    {
+      "file": "ost_visualizer/presentation/utils/palette_themes.py",
+      "defect": "palette themes drew text and the icons tinted from it in the theme's tinted text color; the request is pure white on dark and pure black on light",
+      "proof": "test_text_is_pure_white_on_dark_themes_and_pure_black_on_light_ones failed first",
+      "fix": "FOREGROUND override for active and inactive WindowText, Text, ButtonText, ToolTipText and inactive HighlightedText; the GitHub Light, Modern Light and Blender text overrides use it too",
+      "round": "2026-12-16 theme consistency"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/page_combo.py",
+      "defect": "folder rows were drawn in the disabled gray and the no-takeoff page icon in a fixed #808080",
+      "proof": "the folder test and test_the_no_takeoff_page_icon_follows_the_theme_text_color failed first",
+      "fix": "folder rows use the window text color; _TakeoffIndicatorMixin builds the no-takeoff icon from the theme text color and rebuilds it on PaletteChange (the cover sheet dialog builds the same themed icon)",
+      "round": "2026-12-16 theme consistency"
     }
   ],
   "removed_tests": [
@@ -3123,6 +3165,14 @@
     {
       "test": "tests/presentation/visualization/exporters/test_osp_exporter.py::OspExporterProgressTests.test_an_unexpected_error_is_reported_and_leaves_no_files_behind",
       "reason": "2026-12-15 wave 13: renamed test_a_failed_archive_write_is_reported_and_leaves_no_files_behind"
+    },
+    {
+      "test": "tests/domain/aggregates/test_config_aggregate.py::ThemeChoiceConfigTests.test_the_theme_choices_are_system_dark_and_light_with_system_by_default",
+      "reason": "2026-12-16 qt-themes palette themes: renamed test_the_theme_choices_are_system_dark_light_and_the_palette_themes"
+    },
+    {
+      "test": "tests/integration/theme/test_theme_choice.py::ThemeMenuTests.test_view_has_a_theme_submenu_with_three_exclusive_entries",
+      "reason": "2026-12-16 qt-themes palette themes: renamed test_view_theme_lists_system_dark_light_then_dark_and_light_themes"
     }
   ],
   "evidence": [
@@ -17415,14 +17465,14 @@
         "ConditionElevationExportOptionAggregateTests.test_both_options_survive_validation_and_report_their_own_changes": "Added: both options survive validation and report their own changes. ConfigAggregate copies both new fields (a missing copy would silently reset a saved option) and reports their own changed keys.",
         "ConditionElevationExportOptionAggregateTests.test_saved_options_are_not_reset_by_loading_other_fields": "Added: saved options are not reset by loading other fields. ConfigAggregate copies both new fields (a missing copy would silently reset a saved option) and reports their own changed keys.",
         "AiTakeoffOptionAggregateTests.test_ai_takeoff_option_survives_validation_and_reload": "Added: ai takeoff option survives validation and reload. ai_takeoff_enabled survives aggregate validation, save and reload.",
-        "ThemeChoiceConfigTests.test_the_theme_choices_are_system_dark_and_light_with_system_by_default": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no theme field): the three choices, system by default, round-trip through the file and the aggregate without a correction save.",
         "ThemeChoiceConfigTests.test_a_config_saved_before_the_theme_setting_follows_the_system": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: a config written before the theme setting existed loads as system.",
         "ThemeChoiceConfigTests.test_an_unknown_or_corrupt_theme_falls_back_to_system_with_one_warning": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: purple, Dark, 5, None and a list each fall back to system with exactly one warning and a corrected save.",
         "PdfPageNamingConfigTests.test_the_choices_are_extracted_and_file_name_with_extracted_by_default": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning.",
         "PdfPageNamingConfigTests.test_a_config_saved_before_the_setting_keeps_extracted_names": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning.",
         "PdfPageNamingConfigTests.test_an_unknown_value_falls_back_to_extracted_with_one_warning": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning.",
         "Native3dViewSettingPersistenceTests.test_edges_and_tower_crane_settings_are_saved_and_reload": "ADDED 2026-12-15 (wave 13 drift review by V13d): Defaults (edges off, crane on), update_options returns exactly ['show_edges','show_tower_crane'], exactly one save with both values in to_dict, and a fresh aggregate reloads them. Would catch a missing property, missing bool() copy in _apply_config, or a missing persistence key.",
-        "Native3dViewSettingPersistenceTests.test_a_config_saved_before_the_tower_crane_setting_keeps_cranes_on": "ADDED 2026-12-15 (wave 13 drift review by V13d): Legacy dict without show_tower_crane -> Config.from_dict gives True. Sound, but it exercises Config.from_dict (entities/config.py), not ConfigAggregate: misplaced by the layout rule (belongs in tests/domain/entities/test_config.py). Not a correctness gap."
+        "Native3dViewSettingPersistenceTests.test_a_config_saved_before_the_tower_crane_setting_keeps_cranes_on": "ADDED 2026-12-15 (wave 13 drift review by V13d): Legacy dict without show_tower_crane -> Config.from_dict gives True. Sound, but it exercises Config.from_dict (entities/config.py), not ConfigAggregate: misplaced by the layout rule (belongs in tests/domain/entities/test_config.py). Not a correctness gap.",
+        "ThemeChoiceConfigTests.test_the_theme_choices_are_system_dark_light_and_the_palette_themes": "CHANGED (author note): the valid set is system, dark, light and the 14 palette theme ids (Config.PALETTE_THEMES pinned to PALETTE_THEME_IDS); each value survives validation; system stays the default. Failed first (Config had no PALETTE_THEMES). Previous note: ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no theme field): the three choices, system by default, round-trip through the file and the aggregate without a correction save."
       },
       "changes_2026-11-28": [
         "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
@@ -17444,7 +17494,10 @@
           "PdfPageNamingConfigTests.test_a_config_saved_before_the_setting_keeps_extracted_names": "2026-12-15 wave 13 drift review by V13d: Legacy dict without pdf_page_naming -> 'extracted'. Sound; tests Config.from_dict (layout note).",
           "PdfPageNamingConfigTests.test_an_unknown_value_falls_back_to_extracted_with_one_warning": "2026-12-15 wave 13 drift review by V13d: Unknown 'sheet_title' -> 'extracted', exact single warning text, corrected config saved. Strong."
         }
-      }
+      },
+      "changes_2026-12-16": [
+        "2026-12-16 qt-themes palette themes: the theme-choice test was renamed and pins the 14 palette ids; the unknown-theme test gained 'Nord', 'nord ' and 'solarized' (case, whitespace and an unbundled name fall back to system with one warning)."
+      ]
     },
     "tests/domain/aggregates/test_file_state_aggregate.py": {
       "fixture_review": "Removed unused QApplication. Small repository boundaries have explicit load/save contracts; successful-save fake records a serialized detached snapshot.",
@@ -21761,7 +21814,10 @@
         "reviewed_tests": {
           "ElevationRecoveryTests.test_a_feet_run_beyond_the_float_range_is_an_unreadable_elevation": "2026-12-15 wave 13 drift review by V13c: Pins the reader side of the elevation_text out-of-range change (b9902e67/0a242942): a condition named with a 400-digit foot value is loaded with z=(0.0, False), exactly one WARNING 'Ignoring unreadable elevation in condition 43' is logged, and a neighbouring condition still reads 114.0. Would catch an OverflowError escaping the load, a missing warning or the neighbour being affected. Sound."
         }
-      }
+      },
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
+      ]
     },
     "tests/infrastructure/mdb/components/test_bid_operations.py": {
       "status": "reviewed; targeted second pass 2026-10-16 (round 2)",
@@ -21860,6 +21916,9 @@
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined.",
         "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/infrastructure/mdb/components/test_bulk_write_helpers.py": {
@@ -21883,7 +21942,10 @@
       ],
       "second_pass": {
         "reviewed_tests": {}
-      }
+      },
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
+      ]
     },
     "tests/infrastructure/mdb/components/test_condition_folder_operations.py": {
       "status": "reviewed; final fresh pass pending",
@@ -21926,7 +21988,10 @@
           "ConditionFolderDescendantUseTests.test_another_bids_folders_do_not_make_a_folder_in_use": "2026-12-15 wave 13 drift review by V13c: A folder of bid 2 whose ParentUID points at bid 1's folder 2 and holds a condition does not block deleting folder 2; remaining UIDs [1, 7]. Pins the BidUID scoping of the subtree query. Sound.",
           "ConditionFolderDescendantUseTests.test_a_parent_cycle_is_walked_once_and_still_finds_a_used_folder": "2026-12-15 wave 13 fix by A13a, verified by V13e: folders 1<->2 form a ParentUID cycle, 3 under 2 holds a condition: delete [1] refused with the tree unchanged; after clearing conditions delete [1] succeeds leaving [(2, None, 'B'), (3, 2, 'C')]. Each call runs under a module-level helper _delete_folders_within_line_budget that counts executed Python lines with sys.settrace and raises an AssertionError past 200,000 lines (a real call takes ~715), returning (result, finished_within_budget). Mutant #44 (cycle guard `if child not in seen` -> True) therefore FAILS in 0.7 s instead of hanging: the walk is stopped by the trace budget and the (False, True) expectation fails."
         }
-      }
+      },
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
+      ]
     },
     "tests/infrastructure/mdb/components/test_condition_operations.py": {
       "status": "reviewed; final fresh pass pending",
@@ -21977,6 +22042,9 @@
       "changes_2026-12-15": [
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/infrastructure/mdb/components/test_constants.py": {
@@ -22138,7 +22206,10 @@
           "LayerWriteSharedTemplateGuardTests.test_swap_still_exchanges_the_bids_own_rows": "2026-12-15 wave 13 drift review by V13b: two allowed swaps exchange exactly the expected Sequence values; would catch a guard that over-refuses.",
           "LayerWriteGuardOldSchemaTests.test_show_and_swap_write_when_a_guard_column_is_missing": "2026-12-15 wave 13 drift review by V13b: old schemas missing IsTemplate or IsLocked: show and swap still write (guard returns False), exact resulting rows."
         }
-      }
+      },
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
+      ]
     },
     "tests/infrastructure/mdb/components/test_overlay_rect.py": {
       "status": "reviewed; final fresh pass pending",
@@ -22281,7 +22352,10 @@
       ],
       "second_pass": {
         "reviewed_tests": {}
-      }
+      },
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
+      ]
     },
     "tests/infrastructure/mdb/components/test_serialization.py": {
       "status": "reviewed; final fresh pass pending",
@@ -23013,6 +23087,9 @@
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined.",
         "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/infrastructure/mdb/test_database_maintenance.py": {
@@ -23064,6 +23141,9 @@
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/infrastructure/mdb/test_mdb_reader.py": {
@@ -25800,6 +25880,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/presentation/components/test_layers_sidebar.py": {
@@ -26012,6 +26095,9 @@
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 overlay toolbar Select and Remove buttons: three tests added (Select enabled on a page without an overlay, Remove only with one, both need page-settings access, the 2D view and the active page); failed first with no set_overlay_image_file_actions."
       ]
     },
     "tests/infrastructure/sql/test_connection_manager.py": {
@@ -27742,6 +27828,9 @@
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
         "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 qt-themes palette themes: MenuControllerRealMenuWiringTests.test_create_menu_publishes_the_built_menus_and_initial_check_state expects the 'dark themes' and 'light themes' menu keys; no assertion removed."
       ]
     },
     "tests/presentation/coordinators/test_event_coordinator.py": {
@@ -28872,7 +28961,10 @@
         "reviewed_tests": {
           "SinglePageComboInteractionTests.test_pressing_the_line_edit_opens_the_popup_and_cleanup_removes_the_filter": "2026-12-15 wave 13 drift review by V13d: Real mouse click on the line edit opens the popup; after cleanup the popup reference is gone and a click no longer creates one; delegate and selection are cleared. Sound; asserts through observable state."
         }
-      }
+      },
+      "changes_2026-12-16": [
+        "2026-12-16 theme consistency: the folder test now expects the window text color (was disabled gray); test_the_no_takeoff_page_icon_follows_the_theme_text_color added for both combos (no-takeoff icon pure white on Dracula and pure black on Modern Light, takeoff icon stays #00bcd4). Both failed first; in-memory mutants (no PaletteChange rebuild, disabled color back) killed. test_a_released_combo_ignores_a_theme_switch added: two combos released by cleanup() go through two theme switches without a slot error; it crashed the process first (the first refresh raised AttributeError on the None page items inside changeEvent), and the mutant without the guard is killed."
+      ]
     },
     "tests/presentation/components/test_page_settings_bar.py": {
       "status": "reviewed; final fresh pass pending",
@@ -31950,6 +32042,9 @@
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
         "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 overlay toolbar Select and Remove buttons: test_overlay_image_file_actions_are_forwarded_before_the_refresh added; failed first."
       ]
     },
     "tests/presentation/dialogs/cover_sheet/test_dialog.py": {
@@ -37054,6 +37149,9 @@
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 overlay toolbar Select and Remove buttons: test_the_overlay_tools_start_with_select_and_remove_overlay_image added (order Select, Remove, Move, Align, Reset; labels, tooltips, icons; triggers call select_overlay_image and remove_overlay_image); failed first."
       ]
     },
     "tests/presentation/utils/test_annotation_defaults.py": {
@@ -37133,6 +37231,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 theme consistency: AnnotationStyleDropdownThemeTests added: the dropdown is built under GitHub Light, then rendered under Dracula and Modern Light; the median pixel (background) must be dark or light with the theme and the pixel that differs most (the arrow) lighter on dark and darker on light, by more than 0.3 lightness. Failed first (black arrow on Dracula); the mutant without the style sheet refresh is killed by this test alone."
       ]
     },
     "tests/presentation/utils/test_color_swatch.py": {
@@ -38592,6 +38693,9 @@
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/presentation/visualization/renderers/threejs/test_two_d_takeoff_processor.py": {
@@ -39595,6 +39699,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/database/test_maintenance_ui.py": {
@@ -40047,6 +40154,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/mcp_server/test_output_artifacts.py": {
@@ -40572,6 +40682,9 @@
       },
       "changes_2026-12-15": [
         "2026-12-15 S105/S106: credential-like literals renamed to generated or clearly named constants; values unchanged."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/tools/test_manage_sql_development.py": {
@@ -40964,6 +41077,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: the three tests that run main() in process now patch read_startup_theme_choice and apply_theme_choice; before, main() read the profile's .ost_visualizer/config.json (found by an audit hook on open() with a scratch profile) and applied the saved theme to the test process. run_main reads 'monokai' from the fake and test_first_instance_owns_the_server_and_hands_file_args_to_the_window asserts it is applied; the audit rerun finds no read."
       ]
     },
     "tests/integration/native/test_boolean_geometry.py": {
@@ -41070,6 +41186,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/native/test_pdf_writer.py": {
@@ -41479,6 +41598,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/build/test_file_associations.py": {
@@ -42605,6 +42727,9 @@
       "changes_2026-12-14": [
         "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed.",
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/mdb/test_compaction_acceptance.py": {
@@ -42657,6 +42782,9 @@
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/mdb/test_import_acceptance.py": {
@@ -42741,6 +42869,9 @@
       "changes_2026-12-15": [
         "2026-12-15 S314: XML parsed through infrastructure/mdb/xml_documents.py (DOCTYPE refused); hostile documents from tests/helpers/hostile_xml.py.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/mdb/test_relationship_catalog.py": {
@@ -42774,6 +42905,9 @@
       "changes_2026-12-15": [
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/mdb/test_takeoff_text_style_roundtrip.py": {
@@ -42787,6 +42921,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/mdb/test_text_annotation_roundtrip.py": {
@@ -42798,6 +42935,9 @@
       "changes_2026-12-14": [
         "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed.",
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/sql/test_client_development_acceptance.py": {
@@ -42829,6 +42969,9 @@
       "changes_2026-12-15": [
         "2026-12-15 S607: executables resolved to absolute paths through tools/executables.py; no assertion weakened.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/sql/test_collaboration_acceptance.py": {
@@ -42969,6 +43112,9 @@
       "changes_2026-12-15": [
         "2026-12-15 S607: executables resolved to absolute paths through tools/executables.py; no assertion weakened.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/sql/test_dialog_layout_contract.py": {
@@ -43178,6 +43324,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/theme/test_tree_indentation.py": {
@@ -43200,6 +43349,9 @@
       "changes_2026-12-14": [
         "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed.",
         "2026-12-14 lint rule enforcement: T201 console output through tools/console.py echo instead of print; PLR2004 magic values replaced by named module constants (values unchanged, AST-verified); PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: the probe child gets isolated_child_environment (QT_STYLE_OVERRIDE removed) and asserts its profile is inside the temp folder, so read_startup_theme_choice no longer loads the real config.json; failing first: with a saved monokai theme in the parent profile 10 subtests failed. The probe now also reports the startup scheme and palette, and test_the_saved_theme_sets_the_startup_scheme_and_palette asserts no saved theme (System, either scheme), dark, light and monokai explicitly (11 failures when the helper is mutated to inherit os.environ). Correction to fixture_review: before this change the child read the real config.json (read only), so 'no app data touched' was not true."
       ]
     },
     "tests/integration/visibility/test_deferred_layers.py": {
@@ -43277,6 +43429,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 second ruff round: PLW1514: explicit utf-8 encoding for the probe JSON files."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/workspace/test_header_persistence.py": {
@@ -44560,6 +44715,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: both entry-point children keep their own temporary home through profile=home; the encoding variables are dropped with remove=. children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/application/dtos/test_ai_takeoff_dtos.py": {
@@ -44915,6 +45073,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/presentation/visualization/pdf/test_pdf_visible_origin.py": {
@@ -46080,6 +46241,9 @@
       "changes_2026-12-15": [
         "2026-12-15 S607: executables resolved to absolute paths through tools/executables.py; no assertion weakened.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files. test_the_default_root_is_under_local_app_data_or_the_home_folder now compares the LOCALAPPDATA-less default with the child's own home (it compared with the parent's Path.home())."
       ]
     },
     "tests/tools/test_ai_takeoff_corpus_worker.py": {
@@ -46179,6 +46343,9 @@
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
         "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/placement/test_page_switch_tools.py": {
@@ -46352,6 +46519,9 @@
       ],
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLR2004 magic values replaced by named module constants (values unchanged, AST-verified); PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 theme consistency: StyleSheetThemeTests added: a tool button with a style sheet, its menu and a QFontComboBox inside follow four theme switches; the sheet text is kept. Failed first; the in-memory mutant without _refresh_style_sheet_palettes is killed."
       ]
     },
     "tests/integration/ai_takeoff/test_ai_takeoff_corpus_adversarial.py": {
@@ -46366,6 +46536,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 S607: executables resolved to absolute paths through tools/executables.py; no assertion weakened."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/native/test_pdf_page_reuse.py": {
@@ -46430,6 +46603,9 @@
         "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed.",
         "2026-12-14 uniform ruff configuration: the worker thread gets the cache through args instead of a closure over a name deleted later (F821); the cache is still collected after del because Thread.run drops its args.",
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/architecture/test_production_package_layout.py": {
@@ -46864,6 +47040,9 @@
       ],
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: RUF001 ambiguous characters in literals written as \\u escapes (same strings)."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 Title Case tooltips allowed: test_a_tooltip_may_be_sentence_case_or_title_case added; the kind-from-name and two-kinds tests now use a tooltip that is neither ('Zoom in on the Drawing area'), and test_sentence_kinds_require_sentence_case leaves tooltips to the new test. Failed first (6 failures, including the repository checks on the Title Case overlay tooltips). In-memory mutations: 2 of 2 killed."
       ]
     },
     "tests/architecture/test_shared_texts_rules.py": {
@@ -46991,7 +47170,6 @@
       "reviewed_tests": {
         "ThemeSourceTests.test_each_choice_drives_the_qt_colour_scheme_and_is_remembered": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no apply_theme_choice): dark and light call setColorScheme with the matching scheme, system calls unsetColorScheme, and current_theme_choice reports the choice.",
         "ThemeSourceTests.test_an_unknown_choice_follows_the_system": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: an unknown choice unsets the scheme and reports system.",
-        "ThemeMenuTests.test_view_has_a_theme_submenu_with_three_exclusive_entries": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no submenu): View holds Theme with System, Dark, Light, checkable in one exclusive group, the saved choice checked, and a trigger passes its value and moves the check.",
         "ThemeMenuTests.test_the_controller_saves_the_choice_and_reports_the_saved_one": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: set_theme routes to _set_theme, which writes {'theme': value} through update_app_options, and the theme getter reads the config snapshot.",
         "ThemeApplyTests.test_applying_the_options_applies_the_saved_theme": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: AppConfigPresentationManager.apply drives the theme source with the saved choice (startup of the main window and every options change).",
         "StartupThemeTests.test_the_saved_choice_is_read_before_the_first_window": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no reader): read_startup_theme_choice returns the saved choice, and system for a missing, unknown or unreadable value, without logging (the aggregate logs the one warning).",
@@ -47001,7 +47179,14 @@
         "LiveThemeSwitchTests.test_a_non_placeable_condition_follows_a_switch_and_new_sidebars_too": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (fixed grey 120): a non-placeable condition uses the palette's disabled text colour, is re-coloured on a switch, and a sidebar built after the switch uses it too.",
         "LiveThemeSwitchTests.test_page_folders_follow_a_switch_and_new_combos_too": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (fixed grey 120): folder items of both page combos use the palette's disabled text colour, live and in combos built after the switch.",
         "HtmlExportThemeTests.test_the_export_starts_in_the_chosen_theme_and_system_leaves_the_browser": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no placeholder): the HTML export's start script gets the forced theme, or an empty value for system.",
-        "NativeColorSchemeTests.test_dark_and_light_ignore_an_os_change_and_system_follows_it": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Native Windows platform in a child process (no window shown), with the WM_SETTINGCHANGE ImmersiveColorSet notification sent to its own window: Dark and Light stay after it, System keeps the OS scheme."
+        "NativeColorSchemeTests.test_dark_and_light_ignore_an_os_change_and_system_follows_it": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Native Windows platform in a child process (no window shown), with the WM_SETTINGCHANGE ImmersiveColorSet notification sent to its own window: Dark and Light stay after it, System keeps the OS scheme.",
+        "ThemeSourceTests.test_a_palette_theme_sets_its_palette_and_its_dark_or_light_scheme": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Failed first (no palette themes): each of the 14 ids sets the application palette to build_palette(id) and the Dark or Light color scheme of its classification.",
+        "ThemeSourceTests.test_system_dark_and_light_give_back_the_qt_palette_they_had_before": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: After a palette theme, System, Dark and Light reset to the palette Qt had before (setPalette(QPalette())).",
+        "ThemeSourceTests.test_system_dark_and_light_never_set_a_palette_of_their_own": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: From a fresh state System, Dark and Light never call setPalette, so their look is unchanged.",
+        "ThemeSourceTests.test_applying_the_current_palette_theme_again_does_not_repalette": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Applying the current palette theme again posts no ApplicationPaletteChange (counter installed after processEvents, removed in cleanup).",
+        "ThemeSourceTests.test_the_scheme_choice_names_the_dark_or_light_side_of_each_theme": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: current_theme_scheme maps System, Dark and Light to themselves and each palette theme to dark or light by classification.",
+        "ThemeMenuTests.test_every_theme_entry_is_one_exclusive_choice_with_the_saved_one_checked": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: All 17 entries share one exclusive group; for each saved choice exactly that entry is checked; triggering another entry dispatches its id and leaves only it checked.",
+        "ThemeMenuTests.test_view_theme_lists_system_dark_light_then_dark_and_light_themes": "CHANGED (author note): View > Theme lists System, Dark, Light, a separator, then Dark Themes and Light Themes submenus with the theme names from texts in name order. Failed first (no submenus). Previous note: ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no submenu): View holds Theme with System, Dark, Light, checkable in one exclusive group, the saved choice checked, and a trigger passes its value and moves the check."
       },
       "changes_2026-11-28": [
         "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
@@ -47009,6 +47194,11 @@
       "changes_2026-12-14": [
         "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed.",
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 qt-themes palette themes: five ThemeSourceTests and the exclusive-choice menu test added; the menu structure test renamed and rewritten; ThemeApplyTests gained monokai and modern_light, StartupThemeTests gained nord and github_light, HtmlExportThemeTests gained nord, one_dark_two, github_light and catppuccin_latte (HTML export maps a palette theme to its dark or light side; failed first with appTheme 'nord').",
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files.",
+        "2026-12-16 theme consistency: test_page_folders_follow_a_switch_and_new_combos_too expects the folder rows in the switched palette's text color (#eeeeee) instead of its disabled color; the hidden-condition check stays on the disabled color."
       ]
     },
     "tests/integration/pages/test_page_switch_takeoff_stability.py": {
@@ -47065,6 +47255,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 theme consistency: the four page-combo tests expect folder rows in the palette text color (_TEXT, the same as pages) instead of the disabled color; the conditions sidebar check still expects the disabled color."
       ]
     },
     "tests/presentation/managers/test_shortcut_registry.py": {
@@ -47252,7 +47445,10 @@
       "status": "added 2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)); author notes, not independently reviewed",
       "reviewed_tests": {
         "FreshImportTests.test_each_module_imports_in_a_fresh_interpreter": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: the tower crane modules and main_window import in a fresh interpreter (HEAD had a module-level import cycle)."
-      }
+      },
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
+      ]
     },
     "tests/helpers/sql/test_two_session_model.py": {
       "status": "added 2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)); author notes, not independently reviewed",
@@ -47581,6 +47777,9 @@
       ],
       "changes_2026-12-14": [
         "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/integration/sql/test_overlay_placement_collaboration.py": {
@@ -47746,6 +47945,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 uniform ruff configuration: the suppression scan covers every Python file (was production only) and rejects any type: comment; a tomllib check rejects per-file-ignores; two tests renamed (see removed_tests)."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
       ]
     },
     "tests/tools/test_console.py": {
@@ -47988,6 +48190,100 @@
       "changes_2026-12-15": [
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
       ]
+    },
+    "tests/presentation/utils/test_palette_themes.py": {
+      "status": "added 2026-12-16 (2026-12-16 qt-themes palette themes); author notes, not independently reviewed",
+      "fixture_review": "Pure data and QPalette tests; a QApplication only for QColor/QPalette. upstream_palette is an independent line-by-line transcription of qt-themes 0.4.1 update_palette used as the oracle. Contrast uses WCAG 2.x relative luminance.",
+      "reviewed_tests": {
+        "PaletteThemeDataTests.test_every_bundled_theme_is_offered_once_with_a_unique_id_and_name": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: The 14 vendored files are offered exactly once each, ids unique, names are the texts constants.",
+        "PaletteThemeDataTests.test_each_group_is_listed_by_name": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Dark and light groups are sorted by display name.",
+        "PaletteThemeDataTests.test_dark_or_light_follows_the_window_and_base_luminance": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Classification is computed from Window and Base luminance (dark when both are below 0.18), not trusted from a flag.",
+        "PaletteThemeDataTests.test_every_role_of_every_group_has_an_opaque_valid_color": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Every one of the 21 roles in Active, Inactive and Disabled is set, valid and opaque.",
+        "PaletteThemeDataTests.test_building_a_palette_reads_only_its_own_theme": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Lazy data: building nord parses only THEME_FILES['nord'] (json.loads called once with it).",
+        "PaletteThemeDataTests.test_the_palette_does_not_depend_on_the_palette_before_it": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Building nord again after the application palette was set to github_light gives the same palette.",
+        "PaletteThemeDataTests.test_only_the_documented_overrides_differ_from_the_qt_themes_mapping": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Every role differs from the upstream mapping only where palette_overrides documents it. CHANGED 2026-12-16 (2026-12-16 palette contrast overrides): every cell of every theme is compared with the test's own OVERRIDE_CELLS table (theme color key or exact color) and otherwise with the upstream port, so an extra changed cell, a dropped override or a different lightness fails; failed first for atom_one, blender and catppuccin_latte.",
+        "PaletteThemeContrastTests.test_no_theme_has_primary_text_below_three_to_one": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Every primary pair (normal text, 4.5:1 target) is at least 3:1 in every theme after the overrides.",
+        "PaletteThemeContrastTests.test_the_pairs_below_their_threshold_are_the_reported_ones": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Pairs below 4.5:1 (primary) or 3:1 (disabled and secondary) equal REPORTED_BELOW_THRESHOLD (46 pairs), so a new shortfall or a fixed one fails until the report is updated. CHANGED 2026-12-16 (2026-12-16 palette contrast overrides): the pinned list dropped Atom One and Catppuccin Latte placeholder and Blender selected text (46 to 43 pairs); failed first while the three were still below their threshold.",
+        "PaletteThemeContrastTests.test_each_lifted_pair_meets_its_threshold": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 palette contrast overrides: Failed first (2.32, 2.83 and 3.04): Atom One and Catppuccin Latte placeholders reach 3:1 and stay within 3.3-3.8:1 (about 3.5, still lighter than text), Blender selected text reaches 4.5:1.",
+        "PaletteThemeContrastTests.test_each_lifted_color_keeps_the_hue_of_the_theme_color_it_came_from": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 palette contrast overrides: Failed first (colors equal upstream): each lifted color differs from its source theme color in lightness, keeps its hue within 2 degrees and saturation within 0.03, and an achromatic source stays achromatic (Blender)."
+      },
+      "changes_2026-12-16": [
+        "2026-12-16 palette contrast overrides: added OVERRIDE_CELLS, LIFTED_PAIRS and two contrast tests; the override test became independent of palette_overrides; in-memory mutations (13: each override dropped, lightness shifted, groups narrowed or widened, lightness ignored, HSV instead of HSL, hue rotated) all killed.",
+        "2026-12-16 theme consistency: test_text_is_pure_white_on_dark_themes_and_pure_black_on_light_ones added (active and inactive WindowText, Text, ButtonText, ToolTipText and inactive HighlightedText); failed first (112 subtests). OVERRIDE_CELLS now name FOREGROUND_CELL; an override equal to upstream (Blender and Modern Light text) is not counted as a difference; REPORTED_BELOW_THRESHOLD loses Atom One and Catppuccin Latte inactive selected text and the Catppuccin Latte and Modern Dark tooltips (now above threshold), none added."
+      ]
+    },
+    "tests/presentation/utils/vendor/qt_themes/test_theme_colors.py": {
+      "status": "added 2026-12-16 (2026-12-16 qt-themes palette themes); author notes, not independently reviewed",
+      "fixture_review": "No fixtures; reads the vendored THEME_FILES.",
+      "reviewed_tests": {
+        "ThemeColorsTests.test_the_colors_are_the_upstream_files_unchanged": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: SHA-256 of the parsed data pins the qt-themes 0.4.1 colors (eb87dc4c...).",
+        "ThemeColorsTests.test_every_theme_defines_every_color_as_six_digit_hex": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: 14 themes, each with exactly the 21 upstream keys as #rrggbb."
+      }
+    },
+    "tests/integration/theme/test_palette_themes_real_window.py": {
+      "status": "added 2026-12-16 (2026-12-16 qt-themes palette themes); author notes, not independently reviewed",
+      "fixture_review": "Real MainWindow offscreen through test_main_window_startup's startup patches, scratch settings and generated data; style hints and font resolution patched; guard_top_level_widgets; theme actions read from menu_controller._variable_actions (a recursive QMenu walk produced stale wrappers).",
+      "reviewed_tests": {
+        "PaletteThemeRealWindowTests.test_each_theme_from_the_view_menu_repaints_the_window_icons_and_views": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Each of the 17 entries triggered from the menu: palette, scheme call, saved config.json, checked action, window icons recolored, plan view and 3D background follow Window.",
+        "PaletteThemeRealWindowTests.test_open_dialogs_follow_a_theme_switch": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: About, Keyboard Shortcuts and Options open during a switch take the new palette.",
+        "PaletteThemeRealWindowTests.test_switching_back_and_forth_ends_on_the_palette_qt_gave_first": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Palette theme to System/Dark/Light and back leaves the original Qt palette.",
+        "SavedPaletteThemeStartupTests.test_a_saved_palette_theme_is_checked_and_applied_after_startup": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: A saved monokai is applied before the window and checked in the menu.",
+        "SavedPaletteThemeStartupTests.test_an_unknown_saved_theme_starts_on_system_with_one_warning": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: A saved 'solarized' gives exactly one warning, System checked and saved."
+      }
+    },
+    "tests/architecture/test_native_binding_contract.py": {
+      "status": "added 2026-12-16 (2026-12-16 test isolation and native contract); author notes, not independently reviewed",
+      "fixture_review": "Reads each NB_MODULE source in cpp_extensions/src, imports the module from its PYD_ALLOWED_DIRS folder and compares bound names (def, def_rw/ro, def_prop_*, def_static, enum values, m.attr, class_ and enum_ names) with dir() of the module and its types; checks AGENTS.md lists every target and that build.ps1 and build-visualizer.ps1 run Invoke-NativeModuleBuild before Nuitka. Never skips.",
+      "reviewed_tests": {
+        "test_every_native_module_has_one_binding_source": "ADDED 2026-12-16 (author note; not independently reviewed): Failing first: failed for ost_pdf_writer (11 missing members, binary older than module_pdf_writer.cpp) and for the documentation and build scripts before their fixes. In-memory mutations: 7 of 7 killed.",
+        "test_the_bound_names_are_read_from_the_source": "ADDED 2026-12-16 (author note; not independently reviewed): Failing first: failed for ost_pdf_writer (11 missing members, binary older than module_pdf_writer.cpp) and for the documentation and build scripts before their fixes. In-memory mutations: 7 of 7 killed.",
+        "test_a_missing_member_is_named": "ADDED 2026-12-16 (author note; not independently reviewed): Failing first: failed for ost_pdf_writer (11 missing members, binary older than module_pdf_writer.cpp) and for the documentation and build scripts before their fixes. In-memory mutations: 7 of 7 killed.",
+        "test_every_native_module_exposes_what_its_source_binds": "ADDED 2026-12-16 (author note; not independently reviewed): Failing first: failed for ost_pdf_writer (11 missing members, binary older than module_pdf_writer.cpp) and for the documentation and build scripts before their fixes. In-memory mutations: 7 of 7 killed.",
+        "test_the_documented_rebuild_command_lists_every_native_target": "ADDED 2026-12-16 (author note; not independently reviewed): Failing first: failed for ost_pdf_writer (11 missing members, binary older than module_pdf_writer.cpp) and for the documentation and build scripts before their fixes. In-memory mutations: 7 of 7 killed.",
+        "test_the_native_build_step_builds_every_target_then_checks_this_contract": "ADDED 2026-12-16 (author note; not independently reviewed): Failing first: failed for ost_pdf_writer (11 missing members, binary older than module_pdf_writer.cpp) and for the documentation and build scripts before their fixes. In-memory mutations: 7 of 7 killed.",
+        "test_each_release_build_runs_the_native_build_step_before_nuitka": "ADDED 2026-12-16 (author note; not independently reviewed): Failing first: failed for ost_pdf_writer (11 missing members, binary older than module_pdf_writer.cpp) and for the documentation and build scripts before their fixes. In-memory mutations: 7 of 7 killed."
+      }
+    },
+    "tests/architecture/test_child_process_isolation.py": {
+      "status": "added 2026-12-16 (2026-12-16 test isolation and native contract); author notes, not independently reviewed",
+      "fixture_review": "AST scan of every test module that names a spawn API: each subprocess call passes env=isolated_child_environment(...) or a name assigned from it in the same scope; os.system, os.popen, os.exec*, os.spawn*, asyncio subprocesses and QProcess are refused; worker pools only in WORKER_POOL_FILES with the reason.",
+      "reviewed_tests": {
+        "test_the_check_tells_isolated_children_from_inheriting_ones": "ADDED 2026-12-16 (author note; not independently reviewed): Failing first: listed 58 inheriting subprocess calls in 38 files. In-memory mutations: 6 of 6 killed (any env accepted, any name accepted, any helper assignment accepted, os.system allowed, QProcess allowed, prefilter missing subprocess).",
+        "test_every_child_process_of_the_tests_gets_the_isolated_environment": "ADDED 2026-12-16 (author note; not independently reviewed): Failing first: listed 58 inheriting subprocess calls in 38 files. In-memory mutations: 6 of 6 killed (any env accepted, any name accepted, any helper assignment accepted, os.system allowed, QProcess allowed, prefilter missing subprocess).",
+        "test_the_scan_reads_every_module_that_names_subprocess": "ADDED 2026-12-16 (author note; not independently reviewed): Failing first: listed 58 inheriting subprocess calls in 38 files. In-memory mutations: 6 of 6 killed (any env accepted, any name accepted, any helper assignment accepted, os.system allowed, QProcess allowed, prefilter missing subprocess).",
+        "test_worker_pools_are_only_in_the_assessed_files": "ADDED 2026-12-16 (author note; not independently reviewed): Failing first: listed 58 inheriting subprocess calls in 38 files. In-memory mutations: 6 of 6 killed (any env accepted, any name accepted, any helper assignment accepted, os.system allowed, QProcess allowed, prefilter missing subprocess)."
+      }
+    },
+    "tests/helpers/test_child_environment.py": {
+      "status": "added 2026-12-16 (2026-12-16 test isolation and native contract); author notes, not independently reviewed",
+      "fixture_review": "Fake real profile through a patched real_profile; one real child prints Path.home() and get_app_data_dir().",
+      "reviewed_tests": {
+        "test_every_profile_variable_points_into_the_childs_own_root": "ADDED 2026-12-16 (author note; not independently reviewed): The class-owner test failed first (TypeError) before the helper accepted a TestCase class. In-memory mutations: 10 of 10 killed.",
+        "test_the_real_users_variables_are_removed": "ADDED 2026-12-16 (author note; not independently reviewed): The class-owner test failed first (TypeError) before the helper accepted a TestCase class. In-memory mutations: 10 of 10 killed.",
+        "test_the_helper_never_exposes_a_path_under_the_real_profile": "ADDED 2026-12-16 (author note; not independently reviewed): The class-owner test failed first (TypeError) before the helper accepted a TestCase class. In-memory mutations: 10 of 10 killed.",
+        "test_an_override_into_the_real_profile_is_refused": "ADDED 2026-12-16 (author note; not independently reviewed): The class-owner test failed first (TypeError) before the helper accepted a TestCase class. In-memory mutations: 10 of 10 killed.",
+        "test_overrides_and_removals_apply_last": "ADDED 2026-12-16 (author note; not independently reviewed): The class-owner test failed first (TypeError) before the helper accepted a TestCase class. In-memory mutations: 10 of 10 killed.",
+        "test_a_given_profile_folder_is_used_as_the_home": "ADDED 2026-12-16 (author note; not independently reviewed): The class-owner test failed first (TypeError) before the helper accepted a TestCase class. In-memory mutations: 10 of 10 killed.",
+        "test_a_directory_owner_must_be_a_temporary_folder": "ADDED 2026-12-16 (author note; not independently reviewed): The class-owner test failed first (TypeError) before the helper accepted a TestCase class. In-memory mutations: 10 of 10 killed.",
+        "test_the_root_is_removed_after_the_test": "ADDED 2026-12-16 (author note; not independently reviewed): The class-owner test failed first (TypeError) before the helper accepted a TestCase class. In-memory mutations: 10 of 10 killed.",
+        "test_a_test_class_owner_removes_the_root_with_the_class": "ADDED 2026-12-16 (author note; not independently reviewed): The class-owner test failed first (TypeError) before the helper accepted a TestCase class. In-memory mutations: 10 of 10 killed.",
+        "test_a_child_finds_its_home_and_app_data_in_the_isolated_profile": "ADDED 2026-12-16 (author note; not independently reviewed): The class-owner test failed first (TypeError) before the helper accepted a TestCase class. In-memory mutations: 10 of 10 killed."
+      }
+    },
+    "tests/integration/pages/test_overlay_image_buttons.py": {
+      "status": "added 2026-12-16 (2026-12-16 overlay toolbar Select and Remove buttons); author notes, not independently reviewed",
+      "fixture_review": "RealWindow in an Access child: generated bid, scratch home, plan view switched to 2D; the file dialog is patched; the overlay is a PDF made with QPdfWriter (the overlay filter offers PDF and TIFF only).",
+      "reviewed_tests": {
+        "OverlayImageButtonTests.test_select_lays_the_chosen_image_over_the_page_and_remove_takes_it_off": "ADDED 2026-12-16 (author note; not independently reviewed): the dialog opens with the main window, the overlay title, the current path and IMAGE_FILE_FILTER; the page gets the overlay and Remove turns on; Remove clears it and turns itself off.",
+        "OverlayImageButtonTests.test_cancelling_the_file_dialog_changes_nothing": "ADDED 2026-12-16 (author note; not independently reviewed): a cancelled dialog leaves the page without an overlay."
+      }
+    },
+    "tests/presentation/components/test_popup_frame.py": {
+      "status": "added 2026-12-16 (2026-12-16 theme consistency); author notes, not independently reviewed",
+      "fixture_review": "Offscreen; the frame is built while Monokai is applied (as at startup), then four palette themes alternate dark and light; theme restored in cleanup.",
+      "reviewed_tests": {
+        "PopupFrameThemeTests.test_the_popup_and_its_view_follow_every_theme_switch": "ADDED 2026-12-16 (author note; not independently reviewed): the frame, tree view, viewport, header, scroll bar and size grip match the application palette in Window, WindowText, Base, Text and Highlight after each switch. Failed first; the old _sync_theme restored in memory is killed."
+      }
     }
   },
   "subsystems": {
@@ -48036,13 +48332,14 @@
     "tests/helpers/dialog_log.py": "2026-11-26: records_for_shown_box(logs, box) returns the log records whose message is the box's 'title: text' (or carries it after [shown: ...]).",
     "tests/presentation/dialogs/sql_dialog_support.py": "2026-11-26: the no-modal warning stand-in accepts the helper's exc and context arguments.",
     "tests/integration/selection/real_window_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): RealWindow closes through MainWindow.close() and waits for the shutdown to finish, refuses to start outside an Access child process and fails a test that leaves pooled connections, lock files, render workers or top-level widgets behind.",
-    "tests/integration/ai_takeoff/access_app_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): in_access_child decorator added next to run_in_access_child.",
+    "tests/integration/ai_takeoff/access_app_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): in_access_child decorator added next to run_in_access_child. 2026-12-16 (2026-12-16 test isolation and native contract): run_in_access_child passes isolated_child_environment(testcase, ...) to its child.",
     "tests/helpers/qt_leaks.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): new; guard_top_level_widgets fails a test that leaves an ownerless top-level widget alive after deferred deletes are flushed (covered by tests/helpers/test_qt_leaks.py).",
     "tests/helpers/sql/two_session_model.py": "2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)): new; two real SqlCollaborationCoordinators over one shared fake database (sessions, locks, Change Tracking style feed, markers, current-row hydration), a Turnstile per worker, manual clocks, seeded interleavings and invariant checks (covered by tests/helpers/sql/test_two_session_model.py).",
     "tests/presentation/dialogs/cover_sheet/path_support.py": "2026-12-02 (2026-12-02: Area combo click on the text; option to name imported PDF pages after the file): the fake Cover Sheet dialog accepts and records pdf_page_naming_fn.",
     "tests/presentation/managers/deferred_persistence_support.py": "2026-12-12 overlay 3-point alignment: FakeProjectWriteService gains save_page_overlay_placement_result with a fail switch. 2026-12-12 overlay zoom painting and Reset Overlay Image: the fake placement write carries the deskew.",
     "tests/presentation/visualization/utils/image_op_spy.py": "2026-12-13 scanned align start and exact overlay frame size: also records ost_image.tint_grayscale calls with their pixel count.",
-    "tests/helpers/hostile_xml.py": "Added 2026-12-15: builds the two XML attack shapes (external entity and entity expansion) used to prove every XML entry point refuses a DOCTYPE."
+    "tests/helpers/hostile_xml.py": "Added 2026-12-15: builds the two XML attack shapes (external entity and entity expansion) used to prove every XML entry point refuses a DOCTYPE.",
+    "tests/helpers/child_environment.py": "2026-12-16 (2026-12-16 test isolation and native contract): added isolated_child_environment(owner, remove=, profile=, **overrides), the one way a test builds a child's environment; the real profile comes from SHGetKnownFolderPath, not USERPROFILE."
   },
   "pending_findings": [
     {
@@ -48073,7 +48370,7 @@
     },
     {
       "scope": "Reference data dependency",
-      "status": "schema_acceptance \"new\" cases use machine-local C:\\OCS Documents\\OST\\OST Projects.mdb (not a committed fixture)."
+      "status": "schema_acceptance \"new\" cases use machine-local C:\\OCS Documents\\OST\\OST Projects.mdb (not a committed fixture). 2026-12-16: out of date; the reference case is opt-in (OSTV_REFERENCE_MDB) and works on a temporary copy."
     },
     {
       "scope": "Static analysis",
@@ -48094,6 +48391,14 @@
     {
       "scope": "2026-12-15 ignored-rule enforcement (found while refactoring, left unchanged)",
       "status": "Open: in tests/integration/surfaces/test_presentation.py, test_late_original_overlay_results_preserve_newer_four_surface_composition has an inner branch for context 'workspace-replace-bid-page' inside a block that only runs for 'replace-page' and 'workspace-replace-page', so that case never replaces the bid; kept unreachable in _replace_late_overlay_page."
+    },
+    {
+      "scope": "2026-12-16 palette contrast follow-up (found while diagnosing, left unchanged by request)",
+      "status": "Fixed 2026-12-16 (test isolation round): tests/integration/theme/test_windows_startup.py runs bootstrap.main() in a subprocess with os.environ copied, so read_startup_theme_choice loads the real %USERPROFILE%\\.ost_visualizer\\config.json (read only). With a palette theme saved there the startup sets an application palette and the probe's setColorScheme(Light/Dark) no longer re-palettes, so 10 subtests fail (18 with a light theme). Fix: give the probe a temporary USERPROFILE (or patch read_startup_theme_choice to system) in the subprocess."
+    },
+    {
+      "scope": "2026-12-16 palette contrast follow-up (environment)",
+      "status": "Fixed 2026-12-16: ost_pdf_writer rebuilt with cmake --build (VS 2026); tests/architecture/test_native_binding_contract.py now fails on any stale native module. Was: ost_pdf_writer.cp311-win_amd64.pyd (2026-12-15 11:46, no CMake build directory in this checkout) predates the overlay fields of PageExportData added in f6ee3e8e (overlay_pdf ... overlay_layer_name, 11 fields), so 39 PDF export tests fail with AttributeError 'tint_layers'; rebuild ost_pdf_writer. The AGENTS.md rebuild command names ost_pdf and ost_snap only."
     }
   ],
   "next_review": {
@@ -49118,6 +49423,60 @@
       "real_data_hashes": "unchanged",
       "production_changes": "none",
       "coordinator_change": "test_condition_folder_operations: after V13e's verification, V13e's recommended fix (restore the previous trace function) was applied by the coordinator; module re-run OK and the cycle-guard mutant re-run killed"
+    },
+    "round_2026-12-16_qt_themes_palette_themes": {
+      "date": "2026-12-16",
+      "scope": "14 qt-themes palette themes (vendored data, MIT) under View > Theme > Dark Themes / Light Themes",
+      "focused": "test_palette_themes, test_theme_colors, test_theme_choice, test_palette_themes_real_window, test_config_aggregate, test_menu_controller: 212 tests OK",
+      "affected": "134 affected modules: 8,462 tests, 49 failures, all reproduced on a clean HEAD export: 39 in test_pdf_overlay_vector_export, test_pdf_exporter and test_overlay_alignment_agreement (pre-existing), and 10 in test_windows_startup (Light scheme not taking effect on the real windows platform in this desktop session; passed in an earlier run the same day and fails identically on HEAD)",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, ruff check, ruff format --check, git diff --check (cr-at-eol), compileall to scratch, stray-folder compare: all pass",
+      "architecture_tests": "137 OK (2 skipped)",
+      "full_suite": "not run, by rule",
+      "real_data_hashes": "changed between the 09:18 baseline and 09:58 (OST Projects.mdb, config.json, license_cache.json, app.log) by the user's own application session (app.log: startup 09:47:38, exit 09:48:21; confirmed by the user); the round's own runs used generated data, scratch settings and an isolated USERPROFILE and changed none of them",
+      "production_changes": "Config theme ids, ConfigAggregate valid themes, palette_themes and vendored theme data, theme.apply_theme_choice palette path and current_theme_scheme, menu_builder submenus, texts, threejs_renderer export theme",
+      "correction": "2026-12-16 palette contrast overrides: the 10 test_windows_startup failures did NOT reproduce on a clean HEAD; the export used then (scratch headtree) carried the theme work. On a verified clean export they pass with any saved theme; on the working tree they fail when the user's real config.json holds a palette theme, because the probe runs bootstrap.main() with the real USERPROFILE (see pending_findings)."
+    },
+    "round_2026-12-16_palette_contrast_overrides": {
+      "date": "2026-12-16",
+      "scope": "palette_themes overrides: Atom One and Catppuccin Latte placeholder lightness, Blender selected text",
+      "focused": "test_palette_themes, test_theme_colors, test_theme_choice, test_palette_themes_real_window, test_config_aggregate, test_menu_controller: 214 tests OK (run again after the user's comment removal in palette_themes.py: OK)",
+      "affected": "134 affected modules with a scratch USERPROFILE: 8,464 tests, 39 failures, all in test_pdf_overlay_vector_export (29), test_pdf_exporter (9) and test_overlay_alignment_agreement (1): stale ost_pdf_writer binary on this computer (pending_findings); test_windows_startup passes with scratch settings",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, ruff check, ruff format --check, git diff --check (cr-at-eol), compileall to scratch, stray-folder compare: all pass",
+      "architecture_tests": "137 OK (2 skipped)",
+      "full_suite": "not run, by rule",
+      "real_data_hashes": "OST Projects.mdb, license_cache.json and app.log changed at 10:25:35-10:25:41, after the user's own Visualizer.py session started at 10:25:32 (app.log startup 10:25:35); config.json unchanged; every run of this round used a scratch USERPROFILE",
+      "production_changes": "ost_visualizer/presentation/utils/palette_themes.py (PaletteOverride.lightness, three overrides)"
+    },
+    "round_2026-12-16_test_isolation_native_contract": {
+      "date": "2026-12-16",
+      "scope": "stale ost_pdf_writer rebuilt and guarded; every test child process gets isolated_child_environment; test_windows_startup independent of the saved theme and host mode",
+      "native": "ost_pdf_writer rebuilt (cmake --build cpp_extensions/build --config Release --parallel --target ost_pdf_writer; VS Community 2026 18.13, MSVC 19.52.37032); the other 12 modules matched their sources and were not rebuilt",
+      "focused": "44 changed modules with an empty scratch parent profile: all OK; the 39 previous PDF failures and 31 PDF modules (1,141 tests) OK",
+      "affected": "168 modules (the 134 affected plus those changed in this round) with a scratch profile holding a saved monokai theme: 9,738 tests, 14 skipped, no failures. An audit hook on open() found one in-process read of the profile config.json (tests.test_main), fixed in this round; the rerun finds none.",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, ruff check, ruff format --check, git diff --check (cr-at-eol), compileall to scratch: all pass",
+      "mutations": "in memory: native contract 7/7, child environment helper 10/10, isolation check 6/6 killed",
+      "full_suite": "not run, by rule",
+      "production_changes": "none (tests, scripts, AGENTS.md and the rebuilt binary)"
+    },
+    "round_2026-12-16_overlay_buttons_and_tooltip_case": {
+      "date": "2026-12-16",
+      "scope": "Overlay toolbar gains Select Overlay Image and Remove Overlay Image (new icons; the Align icon loses its plus); the wording check allows Title Case tooltips",
+      "focused": "5 new unit tests and the 2-test real-window module failed first and pass; test_check_text_wording 36 OK",
+      "affected": "107 modules from the coverage map with a scratch profile: 7,853 tests, no failures (tests.presentation.test_texts listed by the map does not exist); audit hook: no file opened under the profile",
+      "guards": "all pass, including check_text_wording after the rule change",
+      "full_suite": "not run, by rule",
+      "production_changes": "icon_manager, texts, component_builder, toolbar_state_coordinator, ui_event_coordinator, main_window, three SVG icons, tools/check_text_wording.py"
+    },
+    "round_2026-12-16_theme_consistency": {
+      "date": "2026-12-16",
+      "scope": "every theme reaches every widget: popups and style-sheet widgets follow theme switches, text and themed icons pure white on dark and pure black on light palette themes, the annotation dropdown arrow follows the theme",
+      "real_window_probe": "RealWindow on the 2D view (Access child, scratch profile), all 14 palette themes alternating dark and light: before the fix 41 widget groups per theme kept an earlier palette; after it none, the text roles are pure, and all 72 themed icons redraw in the pure color. Native Dark and Light were checked on the windows platform without showing a window: the palette changes synchronously, text #ffffff and #000000.",
+      "affected": "122 modules that import the changed code, plus the theme integration tests, with a scratch profile: 7,936 tests, 18 skipped; the only failures were 4 subtests of test_theme_choice expecting the old gray folder rows, updated (module rerun: 19 OK). Earlier runs crashed (exit 139) before the released-combo guard.",
+      "found_during_the_round": "the first page-icon refresh crashed the process (affected run and a page-combo plus popup run, exit 139) when a combo released by cleanup() received PaletteChange; fixed before the final runs",
+      "guards": "check_architecture (after replacing a hasattr), check_ui_texts, check_text_wording, check_dependencies, ruff check, ruff format --check, git diff --check (cr-at-eol), py_compile to scratch: all pass",
+      "mutations": "in memory: style sheet refresh 1/1, old popup palette copy 1/1, page icon rebuild 1/1, released-combo guard 1/1, folder color 1/1 killed",
+      "full_suite": "ordered by the user: 20,615 tests in 1,482 s, 53 skipped, 2 failures, both from code edited while it ran (test_windows_startup compared a child on the new palette with the parent's old one; the adversarial corpus test saw git status change when test_popup_frame.py was created); both pass on the final code (8 tests). Audit hook: no file opened under the scratch profile; the real database, settings, cache and log files hash the same before and after; no stray folder",
+      "production_changes": "popup_frame, theme, palette_themes, page_combo, cover_sheet/dialog"
     }
   },
   "skip_observations": [

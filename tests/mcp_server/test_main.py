@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from ost_visualizer.mcp_server import main as mcp_main
 from ost_visualizer.mcp_server.main import _configure_logging, _parse_args, main
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 
@@ -199,6 +200,7 @@ class McpLoggingContractTests(unittest.TestCase):
             text=True,
             timeout=60,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(completed.returncode, 0)
         self.assertIn("--log-level", completed.stdout)

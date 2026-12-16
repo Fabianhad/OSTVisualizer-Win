@@ -17,6 +17,7 @@ from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb import database_creator
 from ost_visualizer.infrastructure.mdb.schema_contract import DEFAULT_LAYER_ROWS
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 _SYSTEM_ROOT_VARIABLE = "SystemRoot"
@@ -1742,6 +1743,7 @@ class DatabaseCreatorRealAccessInterruptTests(unittest.TestCase):
             text=True,
             timeout=120,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -1958,6 +1960,7 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
                         text=True,
+                        env=isolated_child_environment(cls),
                     )
                     for r in readies
                 ]
@@ -1999,6 +2002,7 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
             text=True,
             timeout=timeout,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -2174,6 +2178,7 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
             text=True,
             timeout=180,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -2836,6 +2841,7 @@ class DatabaseCreatorRealAccessClientTaskTests(unittest.TestCase):
             text=True,
             timeout=600,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(
             result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:]

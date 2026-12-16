@@ -39,7 +39,6 @@ class PopupFrame(QtWidgets.QFrame):
         self.setMinimumWidth(min_width)
         self.setMinimumHeight(min_height)
         self.resize(initial_width, initial_height)
-        self._sync_theme()
 
     def resizeEvent(self, event: QtCore.QEvent) -> None:
         super().resizeEvent(event)
@@ -51,24 +50,3 @@ class PopupFrame(QtWidgets.QFrame):
             event.accept()
             return
         super().keyPressEvent(event)
-
-    def _sync_theme(self) -> None:
-        app = QtWidgets.QApplication.instance()
-        if app is None:
-            return
-        palette = app.palette()
-        self.setPalette(palette)
-        self._view.setPalette(palette)
-        self._grip_bar.setPalette(palette)
-        self._view.viewport().update()
-        self._grip_bar.update()
-        self.update()
-
-    def changeEvent(self, event: QtCore.QEvent) -> None:
-        super().changeEvent(event)
-        if event.type() in (
-            QtCore.QEvent.Type.PaletteChange,
-            QtCore.QEvent.Type.ApplicationPaletteChange,
-            QtCore.QEvent.Type.StyleChange,
-        ):
-            self._sync_theme()

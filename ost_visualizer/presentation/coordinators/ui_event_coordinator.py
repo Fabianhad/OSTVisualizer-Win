@@ -501,6 +501,12 @@ class UIEventCoordinator:
         self._toolbar.set_overlay_alignment_actions(align_action, reset_action)
         self._toolbar.refresh()
 
+    def set_overlay_image_file_actions(
+        self, add_action: QtGui.QAction, remove_action: QtGui.QAction
+    ) -> None:
+        self._toolbar.set_overlay_image_file_actions(add_action, remove_action)
+        self._toolbar.refresh()
+
     def refresh_backout_action(self) -> None:
         self._toolbar.refresh_backout_action()
 

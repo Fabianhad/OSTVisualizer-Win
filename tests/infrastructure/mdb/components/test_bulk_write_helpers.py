@@ -15,6 +15,7 @@ from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
     AccessBulkWriteMixin,
 )
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.helpers.mdb.operations import (
     _RecordingConnection,
     _RecordingTakeoffOps,
@@ -386,6 +387,7 @@ class BulkWriteRealAccessTests(unittest.TestCase):
             text=True,
             timeout=120,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

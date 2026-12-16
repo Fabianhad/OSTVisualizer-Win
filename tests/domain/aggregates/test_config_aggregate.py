@@ -1059,11 +1059,33 @@ class Native3dViewSettingPersistenceTests(unittest.TestCase):
         self.assertTrue(Config.from_dict(legacy).show_tower_crane)
 
 
+PALETTE_THEME_IDS = (
+    "atom_one",
+    "blender",
+    "catppuccin_frappe",
+    "catppuccin_latte",
+    "catppuccin_macchiato",
+    "catppuccin_mocha",
+    "dracula",
+    "github_dark",
+    "github_light",
+    "modern_dark",
+    "modern_light",
+    "monokai",
+    "nord",
+    "one_dark_two",
+)
+
+
 class ThemeChoiceConfigTests(unittest.TestCase):
-    def test_the_theme_choices_are_system_dark_and_light_with_system_by_default(self):
-        self.assertEqual(ConfigAggregate.VALID_THEMES, {"system", "dark", "light"})
+    def test_the_theme_choices_are_system_dark_light_and_the_palette_themes(self):
+        self.assertEqual(Config.PALETTE_THEMES, PALETTE_THEME_IDS)
+        self.assertEqual(
+            ConfigAggregate.VALID_THEMES,
+            {"system", "dark", "light", *PALETTE_THEME_IDS},
+        )
         self.assertEqual(Config().theme, "system")
-        for value in ("system", "dark", "light"):
+        for value in ("system", "dark", "light", *PALETTE_THEME_IDS):
             with self.subTest(value=value):
                 config = replace(Config(), theme=value)
                 self.assertEqual(Config.from_dict(config.to_dict()).theme, value)
@@ -1077,7 +1099,16 @@ class ThemeChoiceConfigTests(unittest.TestCase):
         self.assertEqual(Config.from_dict(legacy).theme, "system")
 
     def test_an_unknown_or_corrupt_theme_falls_back_to_system_with_one_warning(self):
-        for value in ("purple", "Dark", 5, None, ["dark"]):
+        for value in (
+            "purple",
+            "Dark",
+            "Nord",
+            "nord ",
+            "solarized",
+            5,
+            None,
+            ["dark"],
+        ):
             with self.subTest(value=value):
                 data = Config().to_dict()
                 data["theme"] = value

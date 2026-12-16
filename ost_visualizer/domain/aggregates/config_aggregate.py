@@ -38,7 +38,12 @@ class ConfigAggregate:
         {Config.PDF_PAGE_NAMING_EXTRACTED, Config.PDF_PAGE_NAMING_FILE_NAME}
     )
     VALID_THEMES = frozenset(
-        {Config.THEME_SYSTEM, Config.THEME_DARK, Config.THEME_LIGHT}
+        {
+            Config.THEME_SYSTEM,
+            Config.THEME_DARK,
+            Config.THEME_LIGHT,
+            *Config.PALETTE_THEMES,
+        }
     )
     MIN_AUTO_ZOOM_LEVEL = 0
     MAX_AUTO_ZOOM_LEVEL = 1600

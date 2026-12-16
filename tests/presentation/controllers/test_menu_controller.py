@@ -3105,6 +3105,8 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
                 "2d display mode",
                 "tabs",
                 "theme",
+                "dark themes",
+                "light themes",
                 "tools",
                 "image",
                 "rotate/flip",

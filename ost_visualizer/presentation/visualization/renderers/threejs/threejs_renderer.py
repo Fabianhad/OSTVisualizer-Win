@@ -28,7 +28,7 @@ from .....domain.services.page_image_plane_transform import (
     threejs_page_plane_transform,
 )
 from ....texts import THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION
-from ....utils.theme import current_theme_choice
+from ....utils.theme import current_theme_scheme
 from ...exporters import ost_pdf_writer
 from .adapters.threejs_mesh_adapter import ThreejsMeshAdapter
 from .mesh_processor import process_meshes_for_threejs
@@ -293,8 +293,8 @@ def _extract_pdf_page_base64(pdf_path: str, page_index: int) -> str:
 
 
 def _export_theme() -> str:
-    choice = current_theme_choice()
-    return "" if choice == Config.THEME_SYSTEM else choice
+    scheme = current_theme_scheme()
+    return "" if scheme == Config.THEME_SYSTEM else scheme
 
 
 def _generate_html(scene_data: SceneData, title: str, subtitle: str = "") -> str:

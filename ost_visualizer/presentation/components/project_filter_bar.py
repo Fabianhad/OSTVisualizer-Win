@@ -168,9 +168,6 @@ class ProjectFilterBar(QtWidgets.QWidget):
         )
 
     def set_choices(self, estimators: Iterable[str], statuses: Iterable[str]) -> None:
-        # The values present in the loaded projects; a chosen value that is no
-        # longer present falls back to "(All ...)". Reports nothing: the caller
-        # applies the filter after a refresh.
         blocked = self.blockSignals(True)
         try:
             self._fill(self.estimator_combo, distinct_choices(estimators))

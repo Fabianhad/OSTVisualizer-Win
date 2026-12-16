@@ -304,9 +304,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             thread_pool=sources.pdf_metadata_pool,
         )
         self._metadata_loader.result_ready.connect(self._on_pdf_metadata_result)
-        self._draft_icon_default = IconManager.colored_icon(
-            IconId.PAGE_TAKEOFF_INDICATOR, "#808080"
-        )
+        self._draft_icon_default = IconManager.icon(IconId.PAGE_TAKEOFF_INDICATOR)
         self._draft_icon_active = IconManager.colored_icon(
             IconId.PAGE_TAKEOFF_INDICATOR, "#00BCD4"
         )

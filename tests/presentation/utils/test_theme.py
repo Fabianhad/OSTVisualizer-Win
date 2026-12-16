@@ -6,7 +6,9 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ost_visualizer.presentation.utils.theme import (
     ActiveIndicatorStyle,
+    apply_theme_choice,
     configure_application_style,
+    current_theme_choice,
     get_app_error_text_color,
 )
 
@@ -15,6 +17,7 @@ _SRGB_LINEAR_THRESHOLD = 0.03928
 
 Element = QtWidgets.QStyle.PrimitiveElement
 Group = QtGui.QPalette.ColorGroup
+Role = QtGui.QPalette.ColorRole
 
 
 class _Recorder(QtWidgets.QProxyStyle):
@@ -197,3 +200,44 @@ class ErrorTextColorTests(unittest.TestCase):
                 self.assertGreaterEqual(
                     _contrast_ratio(color, QtGui.QColor(background)), 4.5
                 )
+
+
+class StyleSheetThemeTests(unittest.TestCase):
+    """A widget with a style sheet keeps the palette Qt gave it when the sheet
+    was applied, so every theme switch has to hand it the new one."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.addCleanup(apply_theme_choice, current_theme_choice())
+
+    def test_widgets_with_a_style_sheet_follow_every_theme_switch(self):
+        parent = QtWidgets.QWidget()
+        self.addCleanup(parent.deleteLater)
+        button = QtWidgets.QToolButton(parent)
+        button.setStyleSheet("QToolButton { padding: 0px; }")
+        menu = QtWidgets.QMenu(button)
+        combo = QtWidgets.QFontComboBox(menu)
+        parent.show()
+        widgets = (button, menu, combo, combo.view())
+        for theme in ("dracula", "github_light", "nord", "modern_light"):
+            apply_theme_choice(theme)
+            self.app.processEvents()
+            expected = self.app.palette()
+            for widget in widgets:
+                for role in (Role.Window, Role.Base, Role.Text, Role.ButtonText):
+                    with self.subTest(theme=theme, widget=type(widget), role=role):
+                        self.assertEqual(
+                            widget.palette().color(role).name(),
+                            expected.color(role).name(),
+                        )
+
+    def test_the_style_sheet_itself_is_kept(self):
+        widget = QtWidgets.QLabel()
+        self.addCleanup(widget.deleteLater)
+        sheet = "font-weight: 600;"
+        widget.setStyleSheet(sheet)
+        apply_theme_choice("nord")
+        self.assertEqual(widget.styleSheet(), sheet)

@@ -7,8 +7,8 @@ no space before punctuation, a space before px and pt, separate singular and
 plural strings instead of "(s)", and well-formed named placeholders.
 Capitalization is checked per kind of text, taken from the call that shows the
 constant: Title Case for window and dialog titles, buttons, menu items, menus,
-tabs, group boxes and column headers; sentence case for tooltips, check boxes
-and radio buttons. Messages start with a capital letter and end with terminal
+tabs, group boxes and column headers; sentence case for check boxes and radio
+buttons; sentence case or Title Case for tooltips. Messages start with a capital letter and end with terminal
 punctuation or a placeholder. A constant used as more than one kind is not
 checked for capitalization.
 Usage: python tools/check_text_wording.py
@@ -589,9 +589,13 @@ def case_problems(kind, text):
         return problems + label_problems(text)
     if kind in TITLE_KINDS:
         return [] if is_title_case(text) else [f"{kind} is not Title Case"]
+    if kind == "tooltip" and is_title_case(text):
+        return []
     problems = domain_noun_problems(text) if kind in RUNNING_TEXT_KINDS else []
     if problems:
         return problems
+    if kind == "tooltip" and not is_sentence_case(text):
+        return ["tooltip is neither sentence case nor Title Case"]
     if kind in SENTENCE_KINDS and not is_sentence_case(text):
         return [f"{kind} is not sentence case"]
     if kind == "message":

@@ -1,7 +1,5 @@
 # Changelog
 
-Release-facing changes to OST Visualizer, newest first.
-
 ## Unreleased
 
 ### Added
@@ -20,6 +18,20 @@ Release-facing changes to OST Visualizer, newest first.
   added: on the page, at the page size, not turned and not deskewed. It also
   ends a move or alignment in progress. Undo brings the previous placement
   back, and nothing happens when the overlay is already there.
+- **Add and remove an overlay from the Overlay toolbar.** Two new buttons
+  start the Overlay toolbar: Select Overlay Image opens the same file dialog as
+  the overlay column of the Cover Sheet and lays the chosen PDF or TIFF over the
+  page, and Remove Overlay Image takes it off. Remove is available only when
+  the page has an overlay. The Align Overlay Image icon no longer shows a plus
+  sign.
+- **More color themes.** View > Theme now also offers eleven dark themes (Atom
+  One, Blender, Catppuccin Frappe, Macchiato and Mocha, Dracula, GitHub Dark,
+  Modern Dark, Monokai, Nord, One Dark Two) and three light themes (Catppuccin
+  Latte, GitHub Light, Modern Light) under Dark Themes and Light Themes, with
+  colors from the qt-themes project. A theme applies at once to every open
+  window and dialog, sets the title bars and message boxes to dark or light to
+  match, and is remembered. Drawings, takeoffs and markups keep their own
+  colors. System, Dark and Light look as before.
 
 ### Changed
 
@@ -43,6 +55,13 @@ Release-facing changes to OST Visualizer, newest first.
 
 ### Fixed
 
+- **Themes change the whole window.** After switching themes, the Page,
+  Area and Scale lists and the menus of the annotation tools no longer keep the
+  colors of an earlier theme, and the arrow that opens an annotation tool's
+  menu is no longer black in dark themes. In the color themes, text and icons
+  are now white in a dark theme and black in a light one. Folder names in the
+  page list use the same color as the pages, and so does the page icon of a
+  page without takeoffs. Dimmed text, such as disabled items, is still dimmed.
 - **Rotation handle follows the selection.** After pressing Ctrl+R to
   rotate a selected object, clicking the 3D view (or anything else that
   changes the selection from outside the drawing, such as undo or delete)

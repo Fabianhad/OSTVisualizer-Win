@@ -97,6 +97,8 @@ class IconId(Enum):
     MOVE_OVERLAY_IMAGE = "move_overlay_image"
     ALIGN_OVERLAY_IMAGE = "align_overlay_image"
     RESET_OVERLAY_IMAGE = "reset_overlay_image"
+    ADD_OVERLAY_IMAGE = "add_overlay_image"
+    REMOVE_OVERLAY_IMAGE = "remove_overlay_image"
     FORMAT_BOLD = "format_bold"
     FORMAT_ITALIC = "format_italic"
     FORMAT_UNDERLINE = "format_underline"
@@ -221,6 +223,12 @@ ICON_SPECS: dict[IconId, IconSpec] = {
     ),
     IconId.RESET_OVERLAY_IMAGE: IconSpec(
         "replay_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"
+    ),
+    IconId.ADD_OVERLAY_IMAGE: IconSpec(
+        "add_overlay_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"
+    ),
+    IconId.REMOVE_OVERLAY_IMAGE: IconSpec(
+        "remove_overlay_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"
     ),
     IconId.FORMAT_BOLD: IconSpec(
         "format_bold_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"

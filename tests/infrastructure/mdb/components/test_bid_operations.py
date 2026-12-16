@@ -41,6 +41,7 @@ from ost_visualizer.shared.texts import (
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
 )
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.helpers.mdb.operations import (
     _SqliteConnectionWrapper,
     _SqliteCursorWrapper,
@@ -6190,5 +6191,6 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
             text=True,
             timeout=120,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

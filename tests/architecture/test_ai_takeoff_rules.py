@@ -21,6 +21,7 @@ from ost_visualizer.application.services.ai_changeset_store import (
 )
 from ost_visualizer.mcp_server.registry import DatabaseRegistry
 from ost_visualizer.mcp_server.server import build_mcp_server
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 PACKAGE = REPO_ROOT / "ost_visualizer"
@@ -172,6 +173,7 @@ class AiTakeoffProxyIsolationTests(unittest.TestCase):
             text=True,
             timeout=60,
             check=True,
+            env=isolated_child_environment(self),
         )
         modules = json.loads(completed.stdout)
         project = {name for name in modules if name.split(".")[0] == "ost_visualizer"}

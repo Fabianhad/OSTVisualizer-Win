@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 from shiboken6 import delete
 
@@ -30,10 +30,53 @@ from ost_visualizer.presentation.managers.app_config_presentation_manager import
     AppConfigPresentationManager,
 )
 from ost_visualizer.presentation.utils import theme
+from ost_visualizer.presentation.utils.palette_themes import build_palette
 from ost_visualizer.presentation.visualization.renderers.threejs import threejs_renderer
 from ost_visualizer.presentation.windows.view_window import ViewWindow
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
+
+DARK_PALETTE_THEME_IDS = (
+    "atom_one",
+    "blender",
+    "catppuccin_frappe",
+    "catppuccin_macchiato",
+    "catppuccin_mocha",
+    "dracula",
+    "github_dark",
+    "modern_dark",
+    "monokai",
+    "nord",
+    "one_dark_two",
+)
+LIGHT_PALETTE_THEME_IDS = ("catppuccin_latte", "github_light", "modern_light")
+DARK_THEME_NAMES = [
+    "Atom One",
+    "Blender",
+    "Catppuccin Frappe",
+    "Catppuccin Macchiato",
+    "Catppuccin Mocha",
+    "Dracula",
+    "GitHub Dark",
+    "Modern Dark",
+    "Monokai",
+    "Nord",
+    "One Dark Two",
+]
+LIGHT_THEME_NAMES = ["Catppuccin Latte", "GitHub Light", "Modern Light"]
+
+
+class _PaletteChangeCounter(QtCore.QObject):
+    def __init__(self, app):
+        super().__init__()
+        self.count = 0
+        app.installEventFilter(self)
+
+    def eventFilter(self, _watched, event):
+        if event.type() == QtCore.QEvent.Type.ApplicationPaletteChange:
+            self.count += 1
+        return False
 
 
 class _StyleHints:
@@ -80,6 +123,67 @@ class ThemeSourceTests(_Fixture):
         self.assertEqual(self.hints.calls, [("unset",)])
         self.assertEqual(theme.current_theme_choice(), "system")
 
+    def test_a_palette_theme_sets_its_palette_and_its_dark_or_light_scheme(self):
+        for choice in (*DARK_PALETTE_THEME_IDS, *LIGHT_PALETTE_THEME_IDS):
+            with self.subTest(choice=choice):
+                self.hints.calls.clear()
+                theme.apply_theme_choice(choice)
+                expected = (
+                    Qt.ColorScheme.Dark
+                    if choice in DARK_PALETTE_THEME_IDS
+                    else Qt.ColorScheme.Light
+                )
+                self.assertEqual(self.hints.calls, [("set", expected)])
+                self.assertEqual(theme.current_theme_choice(), choice)
+                self.assertEqual(self.app.palette(), build_palette(choice))
+                self.assertTrue(
+                    self.app.testAttribute(Qt.ApplicationAttribute.AA_SetPalette)
+                )
+
+    def test_system_dark_and_light_give_back_the_qt_palette_they_had_before(self):
+        untouched = QtGui.QPalette(self.app.palette())
+        for choice in ("system", "dark", "light"):
+            with self.subTest(choice=choice):
+                theme.apply_theme_choice("nord")
+                self.hints.calls.clear()
+                theme.apply_theme_choice(choice)
+                self.assertEqual(len(self.hints.calls), 1)
+                self.assertEqual(self.app.palette(), untouched)
+                self.assertFalse(
+                    self.app.testAttribute(Qt.ApplicationAttribute.AA_SetPalette)
+                )
+
+    def test_system_dark_and_light_never_set_a_palette_of_their_own(self):
+        with patch.object(QtWidgets.QApplication, "setPalette") as set_palette:
+            for choice in ("system", "dark", "light", "dark", "system"):
+                theme.apply_theme_choice(choice)
+        set_palette.assert_not_called()
+
+    def test_applying_the_current_palette_theme_again_does_not_repalette(self):
+        theme.apply_theme_choice("dracula")
+        self.app.processEvents()
+        changes = _PaletteChangeCounter(self.app)
+        self.addCleanup(self.app.removeEventFilter, changes)
+        theme.apply_theme_choice("dracula")
+        self.app.processEvents()
+        self.assertEqual(changes.count, 0)
+        theme.apply_theme_choice("nord")
+        self.app.processEvents()
+        self.assertGreater(changes.count, 0)
+
+    def test_the_scheme_choice_names_the_dark_or_light_side_of_each_theme(self):
+        for choice, expected in (
+            ("system", "system"),
+            ("dark", "dark"),
+            ("light", "light"),
+            ("neon", "system"),
+            *((choice, "dark") for choice in DARK_PALETTE_THEME_IDS),
+            *((choice, "light") for choice in LIGHT_PALETTE_THEME_IDS),
+        ):
+            with self.subTest(choice=choice):
+                theme.apply_theme_choice(choice)
+                self.assertEqual(theme.current_theme_scheme(), expected)
+
 
 class ThemeMenuTests(_Fixture):
     def _menu(self, saved):
@@ -101,18 +205,57 @@ class ThemeMenuTests(_Fixture):
         self.addCleanup(result.menu_bar.deleteLater)
         return result, chosen
 
-    def test_view_has_a_theme_submenu_with_three_exclusive_entries(self):
-        for saved in ("system", "dark", "light"):
+    def _theme_actions(self, result):
+        theme_menu = result.menus["theme"]
+        dark_menu = result.menus["dark themes"]
+        light_menu = result.menus["light themes"]
+        return theme_menu.actions()[:3] + dark_menu.actions() + light_menu.actions()
+
+    def test_view_theme_lists_system_dark_light_then_dark_and_light_themes(self):
+        result, _chosen = self._menu("system")
+        view = result.menus["view"]
+        theme_menu = result.menus["theme"]
+        self.assertIn(theme_menu.menuAction(), view.actions())
+        self.assertEqual(theme_menu.title(), "Theme")
+        top = theme_menu.actions()
+        self.assertEqual(
+            ["<sep>" if action.isSeparator() else action.text() for action in top],
+            ["System", "Dark", "Light", "<sep>", "Dark Themes", "Light Themes"],
+        )
+        self.assertIs(top[4].menu(), result.menus["dark themes"])
+        self.assertIs(top[5].menu(), result.menus["light themes"])
+        self.assertEqual(
+            [action.text() for action in result.menus["dark themes"].actions()],
+            DARK_THEME_NAMES,
+        )
+        self.assertEqual(
+            [action.data() for action in result.menus["dark themes"].actions()],
+            list(DARK_PALETTE_THEME_IDS),
+        )
+        self.assertEqual(
+            [action.text() for action in result.menus["light themes"].actions()],
+            LIGHT_THEME_NAMES,
+        )
+        self.assertEqual(
+            [action.data() for action in result.menus["light themes"].actions()],
+            list(LIGHT_PALETTE_THEME_IDS),
+        )
+
+    def test_every_theme_entry_is_one_exclusive_choice_with_the_saved_one_checked(
+        self,
+    ):
+        every_id = (
+            "system",
+            "dark",
+            "light",
+            *DARK_PALETTE_THEME_IDS,
+            *LIGHT_PALETTE_THEME_IDS,
+        )
+        for saved in every_id:
             with self.subTest(saved=saved):
                 result, chosen = self._menu(saved)
-                view = result.menus["view"]
-                theme_menu = result.menus["theme"]
-                self.assertIn(theme_menu.menuAction(), view.actions())
-                self.assertEqual(theme_menu.title(), "Theme")
-                actions = theme_menu.actions()
-                self.assertEqual(
-                    [action.text() for action in actions], ["System", "Dark", "Light"]
-                )
+                actions = self._theme_actions(result)
+                self.assertEqual([action.data() for action in actions], list(every_id))
                 self.assertTrue(all(action.isCheckable() for action in actions))
                 group = actions[0].actionGroup()
                 self.assertTrue(group.isExclusive())
@@ -121,11 +264,11 @@ class ThemeMenuTests(_Fixture):
                     [action.data() for action in actions if action.isChecked()],
                     [saved],
                 )
-                actions[2].trigger()
-                self.assertEqual(chosen, ["light"])
+                target = actions[2] if saved != "light" else actions[-1]
+                target.trigger()
+                self.assertEqual(chosen, [target.data()])
                 self.assertEqual(
-                    [action.text() for action in actions if action.isChecked()],
-                    ["Light"],
+                    [action for action in actions if action.isChecked()], [target]
                 )
 
     def test_the_controller_saves_the_choice_and_reports_the_saved_one(self):
@@ -166,6 +309,8 @@ class ThemeApplyTests(_Fixture):
             ("dark", ("set", Qt.ColorScheme.Dark)),
             ("light", ("set", Qt.ColorScheme.Light)),
             ("system", ("unset",)),
+            ("monokai", ("set", Qt.ColorScheme.Dark)),
+            ("modern_light", ("set", Qt.ColorScheme.Light)),
         ):
             with self.subTest(choice=choice):
                 self.hints.calls.clear()
@@ -201,6 +346,8 @@ class StartupThemeTests(unittest.TestCase):
         for outcome, expected in (
             (replace(Config(), theme="dark"), "dark"),
             (replace(Config(), theme="light"), "light"),
+            (replace(Config(), theme="nord"), "nord"),
+            (replace(Config(), theme="github_light"), "github_light"),
             (Config(), "system"),
             (replace(Config(), theme="purple"), "system"),
             (FileNotFoundError("config.json"), "system"),
@@ -321,7 +468,7 @@ class LiveThemeSwitchTests(unittest.TestCase):
             with self.subTest(combo=type(combo).__name__):
                 folder = combo._model.invisibleRootItem().child(0)
                 self.assertEqual(folder.text(), "Plans")
-                self.assertEqual(folder.foreground().color().name(), "#445566")
+                self.assertEqual(folder.foreground().color().name(), "#eeeeee")
 
 
 class HtmlExportThemeTests(_Fixture):
@@ -338,6 +485,10 @@ class HtmlExportThemeTests(_Fixture):
             ("dark", 'var appTheme = "dark"'),
             ("light", 'var appTheme = "light"'),
             ("system", 'var appTheme = ""'),
+            ("nord", 'var appTheme = "dark"'),
+            ("one_dark_two", 'var appTheme = "dark"'),
+            ("github_light", 'var appTheme = "light"'),
+            ("catppuccin_latte", 'var appTheme = "light"'),
         ):
             with self.subTest(choice=choice):
                 theme.apply_theme_choice(choice)
@@ -377,7 +528,7 @@ class NativeColorSchemeTests(unittest.TestCase):
     )
 
     def test_dark_and_light_ignore_an_os_change_and_system_follows_it(self):
-        env = dict(os.environ, QT_QPA_PLATFORM="windows")
+        env = isolated_child_environment(self, QT_QPA_PLATFORM="windows")
         result = subprocess.run(
             [sys.executable, "-B", "-c", self.SCRIPT],
             cwd=str(REPO_ROOT),

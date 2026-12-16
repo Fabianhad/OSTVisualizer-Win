@@ -81,6 +81,7 @@ from ost_visualizer.infrastructure.parsers.position_parser import (
     extract_z_value_from_name,
 )
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.helpers.mdb.import_export_support import (
     _create_import_schema as _import_export_support__create_import_schema,
     _SqliteConnection as _import_export_support__SqliteConnection,
@@ -6456,6 +6457,7 @@ class RealAccessReaderTests(unittest.TestCase):
             text=True,
             timeout=120,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

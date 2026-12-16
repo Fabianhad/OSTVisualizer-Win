@@ -23,6 +23,7 @@ from ost_visualizer.presentation.modes.cursor import (
 )
 from ost_visualizer.presentation.utils import windows
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.integration.cursor.cursor_trace_support import NativeCursor
 
 
@@ -275,7 +276,7 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=60,
-            env={**os.environ, "QT_QPA_PLATFORM": "windows"},
+            env=isolated_child_environment(self, QT_QPA_PLATFORM="windows"),
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

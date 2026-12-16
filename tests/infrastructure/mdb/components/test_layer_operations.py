@@ -31,6 +31,7 @@ from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionMa
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from ost_visualizer.infrastructure.mdb.schema_contract import DEFAULT_LAYER_ROWS
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.helpers.mdb.operations import (
     _ParameterLimitedSqliteOps,
     _SqliteConnectionWrapper,
@@ -2851,6 +2852,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
             text=True,
             timeout=180,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

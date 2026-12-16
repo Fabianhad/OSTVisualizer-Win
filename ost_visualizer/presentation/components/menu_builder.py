@@ -96,12 +96,14 @@ from ..texts import (
     MENU_BUILDER_ACTION_TRANSPARENT,
     MENU_BUILDER_MENU_2D_DISPLAY_MODE,
     MENU_BUILDER_MENU_3D_DISPLAY_MODE,
+    MENU_BUILDER_MENU_DARK_THEMES,
     MENU_BUILDER_MENU_EDIT,
     MENU_BUILDER_MENU_EXPORT,
     MENU_BUILDER_MENU_FILE,
     MENU_BUILDER_MENU_HELP,
     MENU_BUILDER_MENU_IMAGE,
     MENU_BUILDER_MENU_IMPORT,
+    MENU_BUILDER_MENU_LIGHT_THEMES,
     MENU_BUILDER_MENU_MASTER,
     MENU_BUILDER_MENU_NEW,
     MENU_BUILDER_MENU_PROJECT,
@@ -115,7 +117,19 @@ from ..texts import (
     PLAN_TOOLS_TOOLBAR_LABEL,
     VIEW_TOOLBAR_LABEL,
 )
+from ..utils.palette_themes import (
+    DARK_PALETTE_THEMES,
+    LIGHT_PALETTE_THEMES,
+    PaletteTheme,
+)
 from ..utils.plan_tool_registry import PLAN_TOOL_MENU_ITEMS
+
+
+def _palette_theme_items(themes: tuple[PaletteTheme, ...]) -> list[tuple]:
+    return [
+        ("radio", theme.name, "theme", theme.theme_id, ACTION_SET_THEME)
+        for theme in themes
+    ]
 
 
 @dataclass
@@ -365,6 +379,17 @@ class MenuBuilder:
                             "theme",
                             Config.THEME_LIGHT,
                             ACTION_SET_THEME,
+                        ),
+                        ("sep",),
+                        (
+                            "cascade",
+                            MENU_BUILDER_MENU_DARK_THEMES,
+                            _palette_theme_items(DARK_PALETTE_THEMES),
+                        ),
+                        (
+                            "cascade",
+                            MENU_BUILDER_MENU_LIGHT_THEMES,
+                            _palette_theme_items(LIGHT_PALETTE_THEMES),
                         ),
                     ],
                 ),

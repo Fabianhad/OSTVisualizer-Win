@@ -8,6 +8,7 @@ import tomllib
 import unittest
 
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 ENTRY_SCRIPTS = ("Visualizer.py", "McpServer.py", "McpTakeoffServer.py")
@@ -81,6 +82,7 @@ class RuffGuardTests(unittest.TestCase):
             text=True,
             check=False,
             timeout=300,
+            env=isolated_child_environment(self),
         )
 
     def test_the_enforced_lint_rules_find_nothing(self):

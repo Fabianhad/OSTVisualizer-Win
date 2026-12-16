@@ -3,12 +3,12 @@ Inside one test run another module is usually imported first and hides a
 cycle, so each module here is imported in a fresh interpreter.
 """
 
-import os
 import subprocess
 import sys
 import tempfile
 import unittest
 
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 FRESH_IMPORT_MODULES = (
@@ -21,10 +21,9 @@ FRESH_IMPORT_MODULES = (
 class FreshImportTests(unittest.TestCase):
     def test_each_module_imports_in_a_fresh_interpreter(self):
         with tempfile.TemporaryDirectory() as home:
-            environment = dict(
-                os.environ,
-                HOME=home,
-                USERPROFILE=home,
+            environment = isolated_child_environment(
+                self,
+                profile=home,
                 PYTHONDONTWRITEBYTECODE="1",
                 QT_QPA_PLATFORM="offscreen",
             )

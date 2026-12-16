@@ -26,6 +26,7 @@ from ost_visualizer.infrastructure.sql.remote_change_reader import SqlRemoteChan
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.schema_inspector import SqlSchemaInspector
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 from tools.executables import powershell_executable
 from tools.manage_sql_development import DATABASE_MARKER_PROPERTY, read_secrets
@@ -126,6 +127,7 @@ class SqlClientDevelopmentIntegrationTests(unittest.TestCase):
             check=True,
             capture_output=True,
             text=True,
+            env=isolated_child_environment(self),
         )
         result = json.loads(completed.stdout)
         self.assertTrue(result["Protected"])

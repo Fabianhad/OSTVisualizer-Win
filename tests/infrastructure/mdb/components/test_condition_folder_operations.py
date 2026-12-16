@@ -16,6 +16,7 @@ from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.helpers.mdb.operations import (
     _SqliteDuplicateOps,
     _SqliteMdbOps,
@@ -1193,5 +1194,6 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
             text=True,
             timeout=120,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

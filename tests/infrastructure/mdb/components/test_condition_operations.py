@@ -41,6 +41,7 @@ from ost_visualizer.shared.texts import (
     CONDITION_OPERATIONS_MESSAGE_CANNOT_RENUMBER_THE_CONDITIONS_NO_TEMPORARY,
 )
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.helpers.mdb.operations import _SqliteCursorWrapper, _SqliteRow
 from tests.helpers.mdb.real_write_contract import (
     ListParamConnection,
@@ -2721,5 +2722,6 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
             text=True,
             timeout=180,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

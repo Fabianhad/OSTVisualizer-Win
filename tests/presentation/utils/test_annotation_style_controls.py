@@ -1,6 +1,7 @@
 import os
 import unittest
 from pathlib import Path
+from statistics import median
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -31,6 +32,10 @@ from ost_visualizer.presentation.utils.plan_tool_registry import (
     PLAN_ANNOTATION_TOOL_SPECS,
     PLAN_TOOL_SPECS,
 )
+from ost_visualizer.presentation.utils.theme import (
+    apply_theme_choice,
+    current_theme_choice,
+)
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
     _submenu_by_title as _preferences_support__submenu_by_title,
@@ -38,6 +43,8 @@ from tests.presentation.dialogs.options.preference_support import (
 
 _INITIAL_LINE_WIDTH = 4
 _SELECTED_LINE_WIDTH = 8
+_ARROW_LIGHTNESS_GAP = 0.3
+_HALF_LIGHTNESS = 0.5
 
 
 class AnnotationStyleControlsPreferenceTests(unittest.TestCase):
@@ -732,3 +739,43 @@ class AnnotationStyleControlsPreferenceTests(unittest.TestCase):
                         factory(parent, call_AnnotationStyle, None)
         finally:
             parent.deleteLater()
+
+
+class AnnotationStyleDropdownThemeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _preferences_support__app()
+
+    def setUp(self):
+        self.addCleanup(apply_theme_choice, current_theme_choice())
+
+    def test_the_dropdown_arrow_follows_the_theme_text_color(self):
+        apply_theme_choice("github_light")
+        parent = QtWidgets.QWidget()
+        self.addCleanup(parent.deleteLater)
+        button = create_annotation_style_button(
+            parent,
+            AnnotationStyle,
+            lambda **_kwargs: None,
+            icon_size=QtCore.QSize(24, 24),
+            annotation_type="rect",
+        )
+        button.resize(18, 24)
+        parent.show()
+        # The arrow is the pixel that stands out most from the button background:
+        # lighter than it on a dark theme and darker on a light one.
+        for theme, dark in (("dracula", True), ("modern_light", False)):
+            apply_theme_choice(theme)
+            self.app.processEvents()
+            image = button.grab().toImage()
+            lightness = [
+                image.pixelColor(x, y).lightnessF()
+                for x in range(image.width())
+                for y in range(image.height())
+            ]
+            background = median(lightness)
+            arrow = max(lightness, key=lambda value: abs(value - background))
+            with self.subTest(theme=theme):
+                self.assertEqual(background < _HALF_LIGHTNESS, dark)
+                self.assertEqual(arrow > background, dark)
+                self.assertGreater(abs(arrow - background), _ARROW_LIGHTNESS_GAP)

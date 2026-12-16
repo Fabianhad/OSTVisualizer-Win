@@ -35,6 +35,9 @@ if (-not (Test-Path $SecretsPublicKeyPath)) {
 
 . $ActivateScript
 
+Import-Module (Join-Path $PSScriptRoot 'native-module-build.psm1') -Force
+Invoke-NativeModuleBuild -ProjectRoot $ProjectRoot
+
 $CpuCores = $env:NUMBER_OF_PROCESSORS
 $NuitkaArgs = @(
     '--standalone'

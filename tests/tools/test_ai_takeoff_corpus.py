@@ -20,6 +20,7 @@ from typing import ClassVar
 from unittest import mock
 
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.integration.ai_takeoff import s101_fixture as fx
 from tests.paths import REPO_ROOT
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
@@ -633,6 +634,7 @@ class OutputFolderTests(unittest.TestCase):
             capture_output=True,
             text=True,
             check=False,
+            env=isolated_child_environment(self),
         )
         self.assertEqual(sorted(checked.stdout.split()), sorted(names))
 
@@ -2157,8 +2159,9 @@ class HarnessConstantTests(unittest.TestCase):
     def test_the_default_root_is_under_local_app_data_or_the_home_folder(self):
 
         def root_with(local_app_data):
-            environment = dict(os.environ, PYTHONUTF8="1")
-            environment.pop("LOCALAPPDATA", None)
+            environment = isolated_child_environment(
+                self, remove=("LOCALAPPDATA",), PYTHONUTF8="1"
+            )
             if local_app_data is not None:
                 environment["LOCALAPPDATA"] = local_app_data
             completed = subprocess.run(
@@ -2175,11 +2178,13 @@ class HarnessConstantTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
-            return Path(completed.stdout.strip())
+            return Path(completed.stdout.strip()), Path(environment["USERPROFILE"])
 
         with tempfile.TemporaryDirectory() as folder:
-            self.assertEqual(root_with(folder), Path(folder) / "ostv_corpus")
-        self.assertEqual(root_with(None), Path.home() / "ostv_corpus")
+            root, _ = root_with(folder)
+            self.assertEqual(root, Path(folder) / "ostv_corpus")
+        root, home = root_with(None)
+        self.assertEqual(root, home / "ostv_corpus")
 
     def test_values_are_immutable(self):
 
@@ -2969,6 +2974,7 @@ class ModuleEntryPointTests(unittest.TestCase):
                 text=True,
                 timeout=120,
                 check=False,
+                env=isolated_child_environment(self),
             )
 
         with tempfile.TemporaryDirectory() as directory:

@@ -1,7 +1,6 @@
 """Adversarial synthetic PDFs through the corpus harness (no corpus files)."""
 
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -9,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 from tools import ai_takeoff_corpus as corpus
@@ -99,6 +99,7 @@ class AdversarialPdfTests(unittest.TestCase):
             capture_output=True,
             text=True,
             check=False,
+            env=isolated_child_environment(self),
         ).stdout
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory) / "out"
@@ -138,6 +139,7 @@ class AdversarialPdfTests(unittest.TestCase):
             capture_output=True,
             text=True,
             check=False,
+            env=isolated_child_environment(self),
         ).stdout
         self.assertEqual(after, before)
         self.assertEqual(len(rows), 11)
@@ -185,7 +187,7 @@ class AdversarialPdfTests(unittest.TestCase):
                 check=True,
                 capture_output=True,
                 timeout=180,
-                env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+                env=isolated_child_environment(self, QT_QPA_PLATFORM="offscreen"),
             )
             checked = subprocess.run(
                 [sys.executable, "-c", _UNTRUSTED_CHECK, str(prepared)],
@@ -193,7 +195,7 @@ class AdversarialPdfTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 timeout=180,
-                env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+                env=isolated_child_environment(self, QT_QPA_PLATFORM="offscreen"),
                 check=False,
             )
         self.assertEqual(checked.returncode, 0, checked.stderr[-2000:])

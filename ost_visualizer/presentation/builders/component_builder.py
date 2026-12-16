@@ -98,10 +98,13 @@ from ..texts import (
     ACTION_NEXT_PAGE_TOOLTIP,
     ACTION_PREVIOUS_PAGE_LABEL,
     ACTION_PREVIOUS_PAGE_TOOLTIP,
+    ACTION_REMOVE_OVERLAY_IMAGE_TOOLTIP,
     ACTION_RESET_OVERLAY_IMAGE_LABEL,
     ACTION_RESET_OVERLAY_IMAGE_TOOLTIP,
     ACTION_RESET_VIEW_LABEL,
     ACTION_RESET_VIEW_TOOLTIP,
+    ACTION_SELECT_OVERLAY_IMAGE_LABEL,
+    ACTION_SELECT_OVERLAY_IMAGE_TOOLTIP,
     ACTION_ZOOM_IN_LABEL,
     ACTION_ZOOM_IN_TOOLTIP,
     ACTION_ZOOM_OUT_LABEL,
@@ -149,6 +152,7 @@ from ..texts import (
     COMPONENT_BUILDER_TOOLTIP_UNDO,
     DETACH_3D_VIEW_TOOLTIP,
     MAIN_TOOLBAR_LABEL,
+    MENU_BUILDER_ACTION_REMOVE_OVERLAY_IMAGE,
     OVERLAY_TOOLS_TOOLBAR_LABEL,
     PLAN_TOOLS_TOOLBAR_LABEL,
     VIEW_LABEL,
@@ -314,6 +318,8 @@ class ComponentBundle:
     pan_action: QtGui.QAction
     zoom_mode_action: QtGui.QAction
     backout_action: QtGui.QAction
+    add_overlay_image_action: QtGui.QAction
+    remove_overlay_image_action: QtGui.QAction
     move_overlay_action: QtGui.QAction
     align_overlay_action: QtGui.QAction
     reset_overlay_image_action: QtGui.QAction
@@ -440,6 +446,8 @@ class ComponentBuilder:
             pan_action=parts.pan_action,
             zoom_mode_action=parts.zoom_mode_action,
             backout_action=parts.backout_action,
+            add_overlay_image_action=parts.add_overlay_image_action,
+            remove_overlay_image_action=parts.remove_overlay_image_action,
             move_overlay_action=parts.move_overlay_action,
             align_overlay_action=parts.align_overlay_action,
             reset_overlay_image_action=parts.reset_overlay_image_action,
@@ -1281,6 +1289,24 @@ class ComponentBuilder:
         parts.backout_action.setCheckable(True)
         parts.backout_action.setEnabled(False)
         parts.plan_tools_toolbar.addAction(parts.backout_action)
+        parts.add_overlay_image_action = QtGui.QAction(
+            ACTION_SELECT_OVERLAY_IMAGE_LABEL, parts.viewer_container
+        )
+        IconManager.apply(parts.add_overlay_image_action, IconId.ADD_OVERLAY_IMAGE)
+        parts.add_overlay_image_action.setToolTip(ACTION_SELECT_OVERLAY_IMAGE_TOOLTIP)
+        parts.add_overlay_image_action.setEnabled(False)
+        parts.overlay_tools_toolbar.addAction(parts.add_overlay_image_action)
+        parts.remove_overlay_image_action = QtGui.QAction(
+            MENU_BUILDER_ACTION_REMOVE_OVERLAY_IMAGE, parts.viewer_container
+        )
+        IconManager.apply(
+            parts.remove_overlay_image_action, IconId.REMOVE_OVERLAY_IMAGE
+        )
+        parts.remove_overlay_image_action.setToolTip(
+            ACTION_REMOVE_OVERLAY_IMAGE_TOOLTIP
+        )
+        parts.remove_overlay_image_action.setEnabled(False)
+        parts.overlay_tools_toolbar.addAction(parts.remove_overlay_image_action)
         parts.move_overlay_action = QtGui.QAction(
             ACTION_MOVE_OVERLAY_IMAGE_LABEL, parts.viewer_container
         )

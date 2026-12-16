@@ -23,7 +23,11 @@ from ost_visualizer.presentation.components.page_combo import (
     _PageComboItemDelegate,
 )
 from ost_visualizer.presentation.config import VIEWER_PAGE_COMBO_MIN_WIDTH
-from ost_visualizer.presentation.utils.theme import get_app_disabled_text_color
+from ost_visualizer.presentation.utils.theme import (
+    apply_theme_choice,
+    current_theme_choice,
+    get_app_window_text_color,
+)
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )
@@ -38,6 +42,7 @@ from ost_visualizer.domain.entities.hierarchy_data import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+_OPAQUE = 255
 
 
 class PageComboPreferenceTests(unittest.TestCase):
@@ -807,6 +812,17 @@ def _two_page_bid(uid="bid-1"):
     )
 
 
+def _icon_colors(combo, page_uid):
+    icon = combo._page_items[page_uid].data(_ITEM_ROLE_PRECHECK_ICON)
+    image = icon.pixmap(24, 24).toImage()
+    return {
+        image.pixelColor(x, y).name()
+        for x in range(image.width())
+        for y in range(image.height())
+        if image.pixelColor(x, y).alpha() == _OPAQUE
+    }
+
+
 class _ComboTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -945,6 +961,31 @@ class PageComboConstructionAndModelTests(_ComboTestCase):
             combo._draft_icon_default.cacheKey(), combo._draft_icon_active.cacheKey()
         )
 
+    def test_the_no_takeoff_page_icon_follows_the_theme_text_color(self):
+        self.addCleanup(apply_theme_choice, current_theme_choice())
+        for combo_type in (PageComboBox, SinglePageComboBox):
+            combo = self.make(combo_type)
+            combo.load_bid(_two_page_bid())
+            combo.set_pages_with_takeoffs({"p2"})
+            for theme, text in (("dracula", "#ffffff"), ("modern_light", "#000000")):
+                apply_theme_choice(theme)
+                self.app.processEvents()
+                with self.subTest(combo=combo_type, theme=theme):
+                    self.assertEqual(_icon_colors(combo, "p1"), {text})
+                    self.assertEqual(_icon_colors(combo, "p2"), {"#00bcd4"})
+
+    def test_a_released_combo_ignores_a_theme_switch(self):
+        self.addCleanup(apply_theme_choice, current_theme_choice())
+        errors = self.capture_slot_errors()
+        for combo_type in (PageComboBox, SinglePageComboBox):
+            combo = self.make(combo_type)
+            combo.load_bid(_two_page_bid())
+            combo.cleanup()
+        for theme in ("dracula", "modern_light"):
+            apply_theme_choice(theme)
+            self.app.processEvents()
+        self.assertEqual(errors, [])
+
     def test_folder_and_page_items_carry_their_roles_and_flags(self):
         for combo_type in (PageComboBox, SinglePageComboBox):
             with self.subTest(combo=combo_type):
@@ -955,7 +996,7 @@ class PageComboConstructionAndModelTests(_ComboTestCase):
                 self.assertFalse(folder.isSelectable())
                 self.assertTrue(folder.font().bold())
                 self.assertEqual(
-                    folder.foreground().color(), get_app_disabled_text_color()
+                    folder.foreground().color(), get_app_window_text_color()
                 )
                 page = combo._page_items["p1"]
                 self.assertEqual(page.data(_ITEM_ROLE_KIND), "page")

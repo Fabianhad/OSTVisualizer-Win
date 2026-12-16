@@ -20,6 +20,7 @@ from ost_visualizer.mcp_takeoff import main as main_module
 from ost_visualizer.mcp_takeoff.protocol import JsonRpcError
 from ost_visualizer.mcp_takeoff.proxy import TakeoffProxy, _safe
 from ost_visualizer.mcp_takeoff.tool_catalog import tool_items
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
@@ -454,14 +455,12 @@ class MainTests(unittest.TestCase):
             '{"jsonrpc": "2.0", "id": 3, "method": "\u0141 \xd8 grid"}'.encode("utf-8"),
             json.dumps({"jsonrpc": "2.0", "id": 4, "method": "ping"}).encode(),
         ]
-        environment = {
-            key: value
-            for key, value in os.environ.items()
-            if key not in ("PYTHONIOENCODING", "PYTHONUTF8", "PYTHONLEGACYWINDOWSSTDIO")
-        }
         with tempfile.TemporaryDirectory() as home:
-            environment["USERPROFILE"] = home
-            environment["HOME"] = home
+            environment = isolated_child_environment(
+                self,
+                remove=("PYTHONIOENCODING", "PYTHONUTF8", "PYTHONLEGACYWINDOWSSTDIO"),
+                profile=home,
+            )
             completed = subprocess.run(
                 [sys.executable, "-m", "ost_visualizer.mcp_takeoff.main"],
                 input=b"\n".join(lines) + b"\n",
@@ -702,10 +701,8 @@ class TakeoffMainLoggingContractTests(unittest.TestCase):
 
 class EntryScriptTests(unittest.TestCase):
     def test_running_the_entry_script_serves_stdio_and_exits_cleanly(self):
-        environment = dict(os.environ)
         with tempfile.TemporaryDirectory() as home:
-            environment["USERPROFILE"] = home
-            environment["HOME"] = home
+            environment = isolated_child_environment(self, profile=home)
             completed = subprocess.run(
                 [sys.executable, str(REPO_ROOT / "McpTakeoffServer.py")],
                 input=json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"}).encode()

@@ -8453,6 +8453,43 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
             reset.trigger()
         self.assertEqual(calls, ["align", "reset"])
 
+    def test_the_overlay_tools_start_with_select_and_remove_overlay_image(self):
+        window = self.window
+        toolbar = self._toolbar()
+        select = toolbar._add_overlay_image_action
+        remove = toolbar._remove_overlay_image_action
+        self.assertEqual(
+            window._overlay_tools_toolbar.actions()[-5:],
+            [
+                select,
+                remove,
+                toolbar._move_overlay_action,
+                toolbar._align_overlay_action,
+                toolbar._reset_overlay_image_action,
+            ],
+        )
+        self.assertEqual(select.text(), texts.ACTION_SELECT_OVERLAY_IMAGE_LABEL)
+        self.assertEqual(select.toolTip(), texts.ACTION_SELECT_OVERLAY_IMAGE_TOOLTIP)
+        self.assertEqual(remove.text(), texts.MENU_BUILDER_ACTION_REMOVE_OVERLAY_IMAGE)
+        self.assertEqual(remove.toolTip(), texts.ACTION_REMOVE_OVERLAY_IMAGE_TOOLTIP)
+        self.assertFalse(select.icon().isNull())
+        self.assertFalse(remove.icon().isNull())
+        calls = []
+        ui_event = window.handlers.ui_event
+        with (
+            patch.object(
+                ui_event, "select_overlay_image", lambda: calls.append("select")
+            ),
+            patch.object(
+                ui_event, "remove_overlay_image", lambda: calls.append("remove")
+            ),
+        ):
+            select.setEnabled(True)
+            remove.setEnabled(True)
+            select.trigger()
+            remove.trigger()
+        self.assertEqual(calls, ["select", "remove"])
+
     def test_toolbar_state_receives_the_composed_buttons_and_actions(self):
         window = self.window
         toolbar = self._toolbar()
