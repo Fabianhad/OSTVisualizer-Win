@@ -2,12 +2,14 @@ import math
 import os
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from PySide6 import QtCore
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
+    QHelpEvent,
     QPainterPath,
     QTransform,
 )
@@ -28,6 +30,9 @@ from ost_visualizer.domain.entities.annotation import (
 )
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.presentation.components.plan_view.components import (
+    selection_manager as selection_manager_module,
+)
 from ost_visualizer.presentation.components.plan_view.components.geometry_utils import (
     cursor_for_direction,
     resize_cursor_for_edge,
@@ -42,6 +47,10 @@ from ost_visualizer.presentation.components.plan_view.components.selection_manag
     SelectionManagerMixin,
 )
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
+from ost_visualizer.presentation.modes.cursor import (
+    CURSOR_MODE_PLACE,
+    CURSOR_MODE_SELECT,
+)
 from ost_visualizer.presentation.scene.plan_view_z_order import (
     PAPER_HIGHLIGHT_Z,
     TAKEOFF_BODY_Z,
@@ -1331,6 +1340,91 @@ class PlanViewInteractionTests(unittest.TestCase):
         view._current_annotations = {uid: annotation}
         view._selection_enabled = True
         return annotation, item
+
+    def _held_item_view(self, provider):
+        view = self._make_plan_view()
+        view.resize(300, 300)
+        item = QGraphicsRectItem(0.0, 0.0, 40.0, 40.0)
+        item.setData(0, "t1")
+        view._scene.addItem(item)
+        view._current_conditions = {
+            "c": Condition(
+                uid="c", condition_type=Condition.TYPE_LINEAR, layer_visible=True
+            )
+        }
+        view._current_takeoffs = {"t1": Takeoff(uid="t1", condition_uid="c")}
+        view.set_plan_item_lock_message_provider(provider)
+        over = view.mapFromScene(QPointF(20.0, 20.0))
+        away = view.mapFromScene(QPointF(-400.0, -400.0))
+        self.addCleanup(view.cleanup)
+        return view, over, away
+
+    def _hover(self, view, viewport_pos):
+        shown = []
+        tooltip = SimpleNamespace(
+            showText=lambda *args: shown.append(("show", args[1])),
+            hideText=lambda: shown.append(("hide",)),
+        )
+        event = QHelpEvent(
+            QtCore.QEvent.Type.ToolTip,
+            viewport_pos,
+            view.viewport().mapToGlobal(viewport_pos),
+        )
+        with patch.object(selection_manager_module, "QToolTip", tooltip):
+            handled = view.viewportEvent(event)
+        return handled, shown
+
+    def test_hovering_an_item_another_session_holds_names_the_holder(self):
+        asked = []
+        message = "This item is being edited by Alice on PC-7."
+
+        def provider(uid):
+            asked.append(uid)
+            return message
+
+        view, over, _away = self._held_item_view(provider)
+        handled, shown = self._hover(view, over)
+        self.assertTrue(handled)
+        self.assertEqual(shown, [("show", message)])
+        self.assertEqual(asked, ["t1"])
+
+    def test_hovering_a_free_item_or_empty_space_shows_no_holder(self):
+        asked = []
+
+        def provider(uid):
+            asked.append(uid)
+            return ""
+
+        view, over, away = self._held_item_view(provider)
+        for position in (over, away):
+            with self.subTest(position=position):
+                _handled, shown = self._hover(view, position)
+                self.assertNotIn("show", [entry[0] for entry in shown])
+        self.assertEqual(asked, ["t1"])
+
+    def test_without_a_provider_or_outside_select_mode_nothing_is_asked(self):
+        asked = []
+
+        def provider(uid):
+            asked.append(uid)
+            return "held"
+
+        view, over, _away = self._held_item_view(provider)
+        view._cursor_mode = CURSOR_MODE_PLACE
+        _handled, shown = self._hover(view, over)
+        self.assertNotIn("show", [entry[0] for entry in shown])
+        view._cursor_mode = CURSOR_MODE_SELECT
+        view.set_plan_item_lock_message_provider(None)
+        _handled, shown = self._hover(view, over)
+        self.assertNotIn("show", [entry[0] for entry in shown])
+        self.assertEqual(asked, [])
+
+    def test_mouse_moves_never_ask_for_the_holder(self):
+        asked = []
+        view, over, _away = self._held_item_view(lambda uid: asked.append(uid) or "")
+        view._update_cursor(over)
+        view._update_cursor(over + QtCore.QPoint(3, 3))
+        self.assertEqual(asked, [])
 
     def _make_plan_view(self, *, load_coordinator=None, annotation_renderer=None):
         view = TakeoffPlanView(

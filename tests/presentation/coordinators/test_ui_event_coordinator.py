@@ -227,6 +227,7 @@ from ost_visualizer.presentation.visualization.assets.tower_crane_models import 
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+    WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from tests.helpers.raised import Raised
 from tests.helpers.workspace_state import make_workspace_state_model
@@ -4679,6 +4680,58 @@ class UIEventCoordinatorOnRemoteHierarchyChangedTests(
             condition_family_projected=True,
         )
         self.assertEqual(condition_refreshes, [])
+
+
+class UIEventCoordinatorRemotelyDeletedActiveBidTests(
+    _UIEventCoordinatorTakeoffsChangedFixture
+):
+    """The open bid deleted in another session closes to the database root with a
+    plain status notice; the person's own deletion closes it without one."""
+
+    def _coordinator(self, bid_ref, status, selected):
+        project_view = FakeProjectView()
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator.main_window = SimpleNamespace(project_view=project_view)
+        coordinator.project_data = SimpleNamespace(
+            get_current_bid_ref=lambda: bid_ref,
+            get_current_file_path=lambda: bid_ref.file_path,
+            get_bid=lambda _requested: None,
+        )
+        coordinator.ui_state_manager = SimpleNamespace(
+            selected_file_path=bid_ref.file_path,
+            get_selected_bid_ref=lambda: bid_ref,
+        )
+        coordinator._sidebar = SimpleNamespace(
+            refresh_conditions_from_memory=lambda: None
+        )
+        coordinator._do_file_refresh = lambda: None
+        coordinator._status_panel = status
+
+        def file_selected(file_path, **options):
+            selected.append((file_path, options))
+            status.set_page_info("")
+
+        coordinator._on_file_selected = file_selected
+        return coordinator, project_view
+
+    def test_a_remote_deletion_closes_the_bid_with_a_plain_notice(self):
+        bid_ref = BidRef("sql-database", "7")
+        for local_completion, notice in (
+            (False, WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER),
+            (True, ""),
+        ):
+            with self.subTest(local_completion=local_completion):
+                status = _CollaborationStatusPanel()
+                selected = []
+                coordinator, project_view = self._coordinator(bid_ref, status, selected)
+                coordinator._on_remote_hierarchy_changed(
+                    bid_ref.file_path, local_completion=local_completion
+                )
+                self.assertEqual(
+                    selected, [(bid_ref.file_path, {"is_database_root": True})]
+                )
+                self.assertEqual(project_view.restored_file, bid_ref.file_path)
+                self.assertEqual(status.page_info, notice)
 
 
 class UIEventCoordinatorOnRemoteBidContentChangedTests(
@@ -26036,6 +26089,7 @@ class Sp3a5eRemoteHierarchyTests(unittest.TestCase):
         bid_exists=True,
     ):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator._status_panel = None
         nodes = [node_before, node_after]
         coordinator.project_data = _sp3a5e_fake(
             log,
@@ -36142,6 +36196,7 @@ class Sp3a5jOrderingTests(unittest.TestCase):
 
     def _hierarchy_coordinator(self, log, *, active_bid, selected_file_path):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator._status_panel = None
         coordinator.project_data = SimpleNamespace(
             get_current_bid_ref=lambda: active_bid,
             get_current_file_path=lambda: "db",

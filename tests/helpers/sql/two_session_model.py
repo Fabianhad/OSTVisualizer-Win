@@ -55,6 +55,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ReconciliationResult,
     ResourceLock,
     ResourceRef,
+    SynchronizationConflict,
     SynchronizationState,
 )
 from ost_visualizer.application.events.app_events import AppEvents
@@ -92,6 +93,7 @@ from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.shared.texts import (
     COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON,
     LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
+    WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from tests.helpers.sql.collaboration import (
     _DeniedPermissionProbe,
@@ -175,9 +177,15 @@ def _unknown_operation(name) -> AssertionError:
 
 
 class ModelRefusal(Exception):
-    def __init__(self, status: MutationOutcomeStatus, message: str) -> None:
+    def __init__(
+        self,
+        status: MutationOutcomeStatus,
+        message: str,
+        conflict: SynchronizationConflict | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.conflict = conflict
 
 
 class ManualClock:
@@ -377,6 +385,7 @@ class ModelDatabase:
             )
         if not self.server._session_is_active(session_id):
             raise _sql_collaboration_session_expired()
+        self._check_bids_exist(request)
         live = self.server._live_locks()
         for resource in request.resources:
             held = live.get(resource.lease_identity)
@@ -384,6 +393,44 @@ class ModelDatabase:
                 raise ModelRefusal(
                     MutationOutcomeStatus.CONFLICT,
                     "Another session is editing the item.",
+                )
+        self._check_bid_children_free(session_id, request, live)
+
+    @staticmethod
+    def _check_bid_children_free(
+        session_id: str, request: QueuedMutationRequest, live: dict
+    ) -> None:
+        """The writer's child_owner rule: a bid write is refused while another
+        session holds a lock on anything inside that bid."""
+        bids = {
+            int(resource.resource_id)
+            for resource in request.resources
+            if resource.resource_type == "bid"
+        }
+        for lock in live.values():
+            if lock["owner"] != session_id and lock["resource"].bid_uid in bids:
+                raise ModelRefusal(
+                    MutationOutcomeStatus.CONFLICT,
+                    "Another session is editing the item.",
+                )
+
+    def _check_bids_exist(self, request: QueuedMutationRequest) -> None:
+        """The writer's bid_missing rule: content of a deleted bid is refused
+        as stale, before anything runs."""
+        for resource in request.resources:
+            if (
+                resource.bid_uid is not None
+                and resource.resource_type != "bid"
+                and ("bid", str(resource.bid_uid)) in self.deleted
+            ):
+                raise ModelRefusal(
+                    MutationOutcomeStatus.CONFLICT,
+                    WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
+                    SynchronizationConflict(
+                        request.database_id,
+                        resource,
+                        WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
+                    ),
                 )
 
     def _check_required_tokens(self, session_id: str, required) -> None:
@@ -1115,7 +1162,9 @@ class Client:
                 )
             except ModelRefusal as refusal:
                 return MutationExecutionResult(
-                    outcome_status=refusal.status, message=str(refusal)
+                    outcome_status=refusal.status,
+                    message=str(refusal),
+                    conflict=refusal.conflict,
                 )
             if fault == "lost_reply":
                 return MutationExecutionResult(

@@ -388,6 +388,26 @@ class MechanicalRuleTests(unittest.TestCase):
                 "Move {n} bids?",
                 "placeholder {n} has no meaningful name",
             ),
+            "sentences joined without a space": (
+                "SQL writes must run through a mutation transaction.The bid is locked.",
+                "no space after punctuation",
+            ),
+            "question joined to the next sentence": (
+                "Delete it?It cannot be undone.",
+                "no space after punctuation",
+            ),
+            "comma without a space": (
+                "The page,the layer and the bid were saved.",
+                "no space after punctuation",
+            ),
+            "semicolon without a space": (
+                "The bid is locked;try again later.",
+                "no space after punctuation",
+            ),
+            "colon without a space": (
+                "Reason:the database is read-only.",
+                "no space after punctuation",
+            ),
         }
         for label, (text, problem) in cases.items():
             with self.subTest(label):
@@ -410,6 +430,14 @@ class MechanicalRuleTests(unittest.TestCase):
             "{action_label} could not be undone.\n\n{reason}",
             "To .csv File",
             "Set the page scale to {sf1:g} : {sf2:g}.",
+            "PDF Files (*.pdf);;All Files (*.*)",
+            "Slab {thickness:g} in",
+            "This database cannot create bids because Settings.NextBidNo is missing.",
+            "The scale is 1.5 at 10:30 on C:\\Data.",
+            "Open http://localhost:8080 to view it.",
+            "Values such as 1,000 or 2,5 are read as numbers.",
+            "{hour}:{minute:02d} PM",
+            "{bid_count},{page_count}",
         ):
             with self.subTest(text):
                 self.assertEqual(wording.mechanical_problems(text), [])

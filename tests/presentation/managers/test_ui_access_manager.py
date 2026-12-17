@@ -3,6 +3,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    LockHolder,
     ResourceRef,
 )
 from ost_visualizer.application.events.app_events import AppEvents
@@ -1135,6 +1136,49 @@ class ExplicitTargetAccessTests(unittest.TestCase):
         self.license.valid = False
         self.assertTrue(self.manager.can_close_database("project.mdb"))
         self.assertFalse(self.manager.can_edit_project("project.mdb", "3"))
+
+
+class LockHolderLookupTests(unittest.TestCase):
+    def _manager(self, bid_ref, holders):
+        capabilities = _surface_access_support__Capabilities()
+        asked = []
+
+        def lock_holder(locator, resource):
+            asked.append((locator, resource))
+            return holders.get(resource)
+
+        capabilities.lock_holder = lock_holder
+        ui_state = _surface_access_support__UiState(bid_ref)
+        manager = UIAccessManager(
+            _surface_access_support__EventBus(),
+            _surface_access_support__License(),
+            _surface_access_support__TransactionMonitor(),
+            _surface_access_support__ProjectData(bid_ref),
+            ui_state,
+            capabilities,
+        )
+        self.addCleanup(manager.cleanup)
+        return manager, ui_state, asked
+
+    def test_the_holder_comes_from_the_selected_databases_lock_state(self):
+        held = ResourceRef("takeoff", "30", 7)
+        free = ResourceRef("takeoff", "31", 7)
+        holder = LockHolder("Alice", "PC-7")
+        manager, _ui_state, asked = self._manager(
+            BidRef("server/db", "7"), {held: holder}
+        )
+        self.assertIs(manager.lock_holder(held), holder)
+        self.assertIsNone(manager.lock_holder(free))
+        self.assertEqual(asked, [("server/db", held), ("server/db", free)])
+
+    def test_without_a_selected_database_nothing_is_held(self):
+        held = ResourceRef("takeoff", "30", 7)
+        manager, ui_state, asked = self._manager(
+            BidRef("server/db", "7"), {held: LockHolder("Alice", "PC-7")}
+        )
+        ui_state.selected_file_path = None
+        self.assertIsNone(manager.lock_holder(held))
+        self.assertEqual(asked, [])
 
 
 class PlanSurfaceContextPathIdentityTests(unittest.TestCase):

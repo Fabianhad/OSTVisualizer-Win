@@ -110,6 +110,11 @@ PROGRESS_PROBLEM = (
     "progress step starts with a lowercase letter "
     "(use a sentence-case phrase such as 'Creating database')"
 )
+NO_SPACE_AFTER = re.compile(
+    r"(?<![A-Za-z.])[a-z]{2,}[.!?][A-Z][a-z]|[A-Za-z][,;:][A-Za-z]"
+)
+PLACEHOLDER = re.compile(r"\{[^{}]*\}")
+INPUT_SYNTAX_TOKENS = frozenset({"host,port"})
 SINGLE_QUOTED = re.compile(r"(?<![A-Za-z])'[A-Za-z][^'\n]*'(?![A-Za-z])")
 GENERATED_PLACEHOLDER = re.compile(r"^(value|text|arg)(_\d+)?$|_\d+$|^[a-z]$")
 NUMBER_WITHOUT_PERIOD = re.compile(r"(?<=\w )No(?![.\w])")
@@ -546,7 +551,20 @@ def _character_problems(text):
         problems.append("no space before unit")
     if "(s)" in text:
         problems.append("(s) instead of separate singular and plural strings")
+    if _missing_space_after_punctuation(text):
+        problems.append("no space after punctuation")
     return problems
+
+
+def _missing_space_after_punctuation(text):
+    plain = PLACEHOLDER.sub("0", text)
+    for match in NO_SPACE_AFTER.finditer(plain):
+        start = plain.rfind(" ", 0, match.start()) + 1
+        end = plain.find(" ", match.end())
+        token = plain[start : end if end >= 0 else len(plain)].strip(".,;:!?")
+        if token not in INPUT_SYNTAX_TOKENS:
+            return True
+    return False
 
 
 def _placeholder_problems(text):

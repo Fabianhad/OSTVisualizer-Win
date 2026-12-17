@@ -55,6 +55,22 @@
 
 ### Fixed
 
+- **A deleted bid no longer leaves stale edits behind.** When another user
+  permanently deletes the bid you have open, it closes, the database is
+  selected and the status bar says "This bid was deleted by another user."
+  A change still waiting for that bid is refused with the same sentence
+  instead of being applied, and the shared database no longer keeps version
+  records for bids that are gone. A bid someone is still editing cannot be
+  deleted until they let go. Other bids are not affected.
+- **Refused edits no longer reload the database.** When a change is refused
+  because another user is editing the item, the status bar names them and
+  your view, selection and pending changes stay as they were. The database
+  reloads only when your copy is out of date.
+- **See who is editing an item.** Hovering an item another user is editing
+  shows a tooltip such as "This item is being edited by Alice on PC-7."
+- **Spacing in messages.** A check now catches a missing space after a period,
+  comma, semicolon or colon in the program's messages.
+
 - **Delete Bid works on SQL Server.** Deleting a bid on a shared SQL database
   failed with "The current SQL schema does not support
   dbo.BidPageSettings.BidUID." and kept the bid. Delete Bid, Duplicate Bid and

@@ -1404,7 +1404,21 @@ infrastructure ----------|
   `tests/helpers/sql/sqlite_v1_database.py` runs the real `SqlProjectWriter` and
   `SqlProjectReader` with that helper on a sqlite copy of the v1 tables
   (`tests/integration/sql/test_v1_bid_paths.py`: Delete Bid, Duplicate Bid
-  checked against the Access path, bid reads). Bid-wide Page-area selection hydration uses that same set-based
+  checked against the Access path, bid reads). Permanent Delete Bid records
+  only the `bid` DELETE and the `projects_collection` UPDATE: clients drop the
+  whole bid when it leaves the hierarchy, so the bid-level marker is enough and
+  no child markers are written. In the same transaction, before the feed rows,
+  the writer deletes every `ostv.EntityVersions` row whose `BidUID` names a bid
+  that no longer exists, except the `bid` rows, which stay as tombstones
+  (`_DELETE_ORPHANED_ENTITY_VERSIONS_SQL`); that also removes rows earlier
+  deletes left behind. The writer's lock validation refuses a write for content
+  of a deleted bid (`bid_missing`, an OPTIMISTIC CONFLICT with
+  `WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER`, so that session
+  reloads), a lock of another session inside the bid still refuses the delete
+  (`child_owner`), and a session whose open bid is deleted remotely closes it,
+  selects the database root and shows that sentence in the status bar
+  (`RemoteHierarchyChangedEvent.local_completion` keeps the deleting session
+  silent; `test_lock_lifecycle.py` `DeleteBidAcrossSessionsTests`). Bid-wide Page-area selection hydration uses that same set-based
   ownership boundary and applies the canonical selected-row precedence in one
   query rather than once per Page.
   Duplicate Bid remaps relationships from the actual copied rows rather than
@@ -1610,9 +1624,16 @@ infrastructure ----------|
   checks each with `is_allowed(EDIT_PLAN_ITEMS, resource)` on the access
   refresh; the detached window applies the same rule through
   `set_resource_edit_check`, which `DetachedPageViewManager` wires to the same
-  `is_allowed` call, and keeps the notice when it has no check). There is no
-  per-item lock indicator on the drawing; the cursor and the notice are the
-  cue. Holder in refusals: a write refused because another session holds the
+  `is_allowed` call, and keeps the notice when it has no check). Hovering an
+  item another session holds shows a tooltip naming the holder with the same
+  sentence (`lock_holder_message`); the drawing itself never changes. The plan
+  view asks its provider (`set_plan_item_lock_message_provider`, wired to
+  `PlanViewActionHandler.plan_item_lock_message`) only on Qt's ToolTip event,
+  never on a mouse move, with one hit test; the handler maps the item to its
+  resources and reads the holder from the poll's lock state
+  (`UIAccessManager.lock_holder`, then `DatabaseCapabilityService.lock_holder`),
+  with no query. Detached windows have no provider and show no tooltip; the
+  not-allowed cursor is unchanged. Holder in refusals: a write refused because another session holds the
   item names the holder. The store's failed acquire carries `LockHolder(user,
   computer, item_count)` (only those three fields, never a session id or token)
   on the `LOCKED` error (`SqlErrorDetails.lock_holder`,
@@ -1644,7 +1665,14 @@ infrastructure ----------|
   and otherwise log the raw text once at WARNING and show
   `SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE`
   (`tests/integration/sql/test_lock_lifecycle.py` `PlainRefusalTextTests`). A
-  writer LEASE conflict still moves the coordinator to CONFLICTED and reloads.
+  lock refusal never reloads: `publish_synchronization_conflict` drops the
+  LEASE kind (with or without a holder), so the refused session keeps its
+  view, selection, edit lease and queue, and the gesture paths name the holder
+  in the status bar (`_show_geometry_write_refusal` in the handler and the
+  detached window). Only a stale state reloads: OPTIMISTIC_CONCURRENCY (a
+  rowversion mismatch, or `bid_missing`) and SESSION (reconnect). A
+  `bid_locked` refusal stays a silent REJECTED
+  (`test_lock_lifecycle.py` `LockRefusalWithoutReloadTests`).
   A local overlap shows `LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR`.
   Each lock event logs one line (`_log_lock_event`: "SQL edit lock <event>:
   <kind:key, at most five then (+N more)>; surface; session; client; database;
@@ -1836,6 +1864,7 @@ infrastructure ----------|
   - Domain nouns (condition, takeoff, bid, project, layer, folder, page, area, annotation, scale) are lowercase in running text (168:34; most capitals were in menu-style texts); named places keep their names: Open Files, Deleted Bids, Options, Summary CSV, Takeoff tab, Named View.
   - Punctuation: messages end with a period, question mark or exclamation mark, or with an appended placeholder sentence; this includes a complete sentence passed on as an error result or refusal reason ("The active bid is locked.", "Failed to load file."), while status values, fragments inserted into other texts and log texts are not messages. Buttons, menu items, headers, group boxes and fragment tooltips have no final period. The wording guard reports a sentence (capital first letter, four or more words, a finite verb such as is, could or failed) kept as a label without its final period. Field labels in front of a control end with a colon (23:12). Commands that open a dialog to ask for more input end with three periods `...` (15:1 against the ellipsis character, counting the menu builder and status text). Hyphens only, never en or em dashes (2 en dashes in texts); straight quotes only; double quotes around a quoted name or value (11:3); no space before punctuation; slash pairs have no spaces (Hide/Show, OST/OSP, 2D/3D). Field labels that end with a colon are sentence case, and a label passed to `addRow` must end with one. A command keeps one form: never the same text both with and without `...`. Single-quoted phrases are not used; a named place needs no quotes. Lists use no serial comma (5:2); the two texts that use one are kept on purpose. A run of three or more capitalized words is reserved for SQL and license status texts; warnings say "This cannot be undone."
   - Spelling and terms: US English (meters, color, gray, predefined); hotlink, one word (57:7 across the code); errors start with "Failed to" (46:4 against "Unable to" and "Error creating"); Delete removes data, Remove takes an entry out of a list; New creates; OK, Cancel, Apply, Close. Keep "cancelled" (the codebase uses it throughout; both forms are US English). "Please" is optional and kept where it is. Reload is the command and the database reload ("Reload the database", "SQL: RELOAD REQUIRED"); Refresh is only for a list or view that updates in place without reloading ("the conditions list could not be refreshed"); Reopen means closing and opening the database or bid. The wording guard reports a sentence that uses refresh and names the database or bid but no list, tree, view or projection ("Failed to reload database file: {exc}", "a controlled database reload"). Named View keeps its capitals in running text. The narrow Conditions sidebar headers say "Qty 1" to "Qty 3" to fit the column; the Condition Summary headers have room and say "Quantity 1" to "Quantity 3".
+  - Spacing: a space follows a sentence end, comma, semicolon or colon inside a text ("transaction. The", never "transaction.The"); `check_text_wording` reports a missing one, ignoring placeholders, file names and dotted names, decimals, times, drive paths, URLs and the input syntax in `INPUT_SYNTAX_TOKENS` (`host,port`).
   - Units and numbers: a space before a unit (`{point_size} pt`, `3.2 m`, `{width} px`, `Slab {thickness:g} in`; 4:2; the guard checks px, pt, in, ft, mm and cm), none before `%`; "a SQL", never "an SQL" (3:0); AI takeoff assumption values are lowercase phrases ("leak check skipped", "1 hole left out"; 8:0); feet and inches as `10' 6"`.
   - Placeholders: `{name}` for an item's name (6:5); separate singular and plural strings chosen by count, never `(s)`; full sentences only, never a verb or noun fragment inserted into a sentence. A word that changes with the case (an operation, a status, a unit or range kind, a field label that is not a control's name) gets one full string per case: the license success texts, the path-probe reasons with and without a location, the notes-tag warnings per value kind and range, the changeset status refusals and the plan view missing-file texts each have a string per case. A control's own name ("Height", "Add Length") may still fill `{label}` like `{name}`. Placeholder names say what they hold (`{bid_count}`, `{entered_value}`, `{reason}`), never `{value}`, `{text}`, a single letter or a numbered suffix. Abbreviated numbers keep their period ("No.", "Job No.").
   - Progress steps (the text a progress dialog shows in bold after its label) start with a capital letter (17:11 measured on 2026-11-27; the 11 were the Access database creation steps and the duplicate and paste steps): an action starts with an -ing verb ("Creating database", "Writing OST"), an object being processed is named ("Bid 2 of 5", "Element {uid}"). Every progress frame names its operation and shows the step or name as a value after a colon, one frame per operation family (`PROGRESS_DIALOG_LABEL_*`: "Exporting: <b>{name}</b>..." for every export, "Importing: <b>{name}</b>..." for every import, "Database setup: <b>{name}</b>..." for Access and SQL Server, "Duplicating: <b>{name}</b>...", "Pasting: <b>{name}</b>..."), so no step is spliced into a sentence. Duplicate and paste steps are verb phrases ("Writing bid data", "Reloading project data", "Assigning the project"), and a name shown before the first step starts with a capital ("New database", "Selected bid"). `check_text_wording` reports a constant passed to a progress position or as a progress dialog's first argument that starts with a lowercase letter, and a `PROGRESS_DIALOG_LABEL_*` frame of any other shape.

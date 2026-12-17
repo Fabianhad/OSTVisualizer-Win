@@ -2613,6 +2613,21 @@ class RemoteReconciliationBoundaryTests(unittest.TestCase):
             self.assertIs(payload["defer_plan_projection"], deferred)
             self.assertIs(payload["condition_family_projected"], False)
 
+    def test_hierarchy_event_says_whether_it_completes_this_sessions_write(self):
+        service, _data, events, _tokens, _drafts = self._fixture()
+        hydrated = self._hydrated(
+            [self._chg("database", "database", bid=None)],
+            hierarchy_file=HierarchyFileEntry(file_path="database", display_name="SQL"),
+            settings_defaults={"next_bid_no": 1},
+        )
+        for local_completion in (False, True):
+            events.published.clear()
+            self.assertTrue(
+                service.apply(hydrated, None, local_completion=local_completion).applied
+            )
+            payload = self._payload(events, AppEvents.REMOTE_HIERARCHY_CHANGED)
+            self.assertIs(payload["local_completion"], local_completion)
+
     def test_condition_family_projection_requires_both_conditions_and_folders(self):
         areas = (BidArea(uid="6", bid_uid="8", parent_uid="0", name="A", sequence=1),)
         takeoff = Takeoff(uid="30", page_uid="20", condition_uid="10")

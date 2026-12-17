@@ -27,6 +27,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ResourceRef,
     SynchronizationConflict,
     SynchronizationConflictKind,
+    SynchronizationState,
 )
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_catalog import (
@@ -37,6 +38,7 @@ from ost_visualizer.shared.texts import (
     COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON,
     LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+    WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from tests.helpers.sql.sqlite_v1_database import (
     V1_MODEL,
@@ -52,6 +54,7 @@ from tests.helpers.sql.two_session_model import (
     convergence_violations,
     entity,
     residue_violations,
+    row_bid,
 )
 
 _ROUNDS = 40
@@ -798,11 +801,94 @@ class PlainRefusalTextTests(_LockLifecycleBase):
                 self.assertEqual(result.message, shown)
                 self.assertEqual(result.lock_holder, refusal_holder)
                 self.assertEqual(len(self.raw_lines(logs)), logged, logs.output)
-            # A writer's lease conflict reloads the database before the next write.
             self.assertTrue(self.model.settle(), self.state())
         self.assertEqual(self.model.database.snapshot(), before)
         self.rounds(lambda: not self.model.database.lock_rows())
         self.assertEqual(self.model.database.lock_rows(), {}, self.state())
+
+
+class LockRefusalWithoutReloadTests(_LockLifecycleBase):
+    """A writer's lock refusal is not stale data: the refused session keeps its
+    view, its selection lock and an empty queue, and does not reload. A stale
+    revision still reloads."""
+
+    def conflicts(self, client) -> list[dict]:
+        seen: list[dict] = []
+
+        def record(**payload):
+            seen.append(payload)
+
+        client.events.subscribe(AppEvents.SYNCHRONIZATION_CONFLICT, record)
+        return seen
+
+    def refused_move(self, client, kind, holder=None):
+        identity = self.resource.lease_identity
+        conflict = SynchronizationConflict(
+            client.database_id,
+            self.resource,
+            "held",
+            kind=kind,
+            lock_holder=holder,
+        )
+        operation = client.submit(
+            "move takeoff",
+            (self.resource,),
+            [("update", identity, {"x": 75}, None)],
+            mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
+            use_lease=client.leases[identity],
+            writer_refusal=MutationExecutionResult(
+                outcome_status=MutationOutcomeStatus.CONFLICT,
+                message="held",
+                conflict=conflict,
+            ),
+        )
+        self.rounds(lambda: bool(operation.results))
+        self.assertTrue(operation.results, self.state())
+        return operation.results[-1]
+
+    def test_a_lock_refusal_keeps_the_view_the_lock_and_the_queue(self):
+        a, _b = self.clients
+        identity = self.resource.lease_identity
+        self.assertTrue(self.select(a), self.state())
+        seen = self.conflicts(a)
+        local = dict(a.reconciliation.local)
+        before = self.model.database.snapshot()
+        holder = LockHolder("bob", "PC-2")
+
+        result = self.refused_move(a, SynchronizationConflictKind.LEASE, holder)
+        self.rounds(count=10)
+
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(
+            (result.message, result.lock_holder),
+            ("This item is being edited by bob on PC-2.", holder),
+        )
+        self.assertEqual(seen, [], "a lock refusal publishes no reload conflict")
+        status = a.capabilities.collaboration_status(a.database_id)
+        self.assertNotEqual(status.state, SynchronizationState.CONFLICTED)
+        self.assertNotIn(self.resource, status.conflicted_resources)
+        self.assertIn(identity, a.leases, self.state())
+        self.assertEqual(self.model.database.lock_rows()[identity][0], "alice@PC-1")
+        self.assertEqual(a.reconciliation.local, local)
+        self.assertEqual(a.pending.for_database(a.database_id), ())
+        self.assertEqual(self.model.database.snapshot(), before)
+        self.assertEqual(
+            self.move(a, 80).outcome_status, MutationOutcomeStatus.COMMITTED
+        )
+
+    def test_a_stale_revision_still_reloads(self):
+        a, _b = self.clients
+        self.assertTrue(self.select(a), self.state())
+        seen = self.conflicts(a)
+
+        result = self.refused_move(
+            a, SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY
+        )
+
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(len(seen), 1, seen)
+        self.assertFalse(seen[0]["blocks_database"])
+        self.assertTrue(self.model.settle(), self.state())
 
 
 class StalePollHolderTests(_LockLifecycleBase):
@@ -963,6 +1049,121 @@ class DeleteBidAcrossSessionsTests(unittest.TestCase):
         self.assertEqual(residue_violations(self.model), [])
         self.assertEqual(self.model.database.lock_rows(), {})
         self.assertNotEqual(self.DELETED, BID)
+
+    def test_a_session_editing_the_bid_blocks_the_delete_until_it_lets_go(self):
+        held = self.takeoff_of(self.DELETED)
+        self.b.select(held)
+        for _ in range(10):
+            self.model.round()
+        self.assertIn(held.lease_identity, self.b.leases)
+        before_rows = self.data.rows("Bids")
+        before_local = dict(self.b.reconciliation.local)
+        conflicts = []
+        self.b.events.subscribe(
+            AppEvents.SYNCHRONIZATION_CONFLICT,
+            lambda **payload: conflicts.append(payload),
+        )
+
+        refused, writes = self.delete_bid()
+
+        self.assertEqual(refused.outcome_status, MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(writes, [], "nothing runs while another session edits")
+        self.assertEqual(self.data.rows("Bids"), before_rows)
+        self.assertEqual(self.b.reconciliation.local, before_local)
+        self.assertIn(held.lease_identity, self.b.leases)
+        self.assertEqual(conflicts, [])
+
+        self.b.deselect_all()
+        self.assertTrue(self.model.settle())
+        result, writes = self.delete_bid()
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(len(writes), 1)
+        self.assertTrue(self.model.settle())
+        deleted_keys = set(before_local) & self.model.database.deleted
+        self.assertIn(("bid", str(self.DELETED)), deleted_keys)
+        self.assertEqual(
+            {
+                key
+                for key, row in self.b.reconciliation.local.items()
+                if row_bid(row) == self.DELETED
+            },
+            set(),
+        )
+        self.assertEqual(self.b.leases, {})
+        self.assertEqual(self.model.database.lock_rows(), {})
+        self.assertEqual(residue_violations(self.model), [])
+        self.assertEqual(convergence_violations(self.model), [])
+
+    def bid_keys(self, client) -> set:
+        return {key for key in client.reconciliation.local if key[0] == "bid"}
+
+    def test_the_bid_list_follows_in_every_session(self):
+        for client in (self.a, self.b):
+            self.assertEqual(
+                self.bid_keys(client),
+                {("bid", str(self.DELETED)), ("bid", str(self.KEPT))},
+            )
+        result, _writes = self.delete_bid()
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertTrue(self.model.settle(), self.model.database.lock_rows())
+        for client in (self.a, self.b):
+            with self.subTest(client.name):
+                self.assertEqual(self.bid_keys(client), {("bid", str(self.KEPT))})
+                self.assertEqual(
+                    {
+                        key
+                        for key, row in client.reconciliation.local.items()
+                        if row_bid(row) == self.DELETED
+                    },
+                    set(),
+                )
+        self.assertEqual(convergence_violations(self.model), [])
+
+    def test_a_queued_edit_for_the_deleted_bid_is_refused_and_nothing_returns(self):
+        takeoff = self.takeoff_of(self.DELETED)
+        result, _writes = self.delete_bid()
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        feed = len(self.model.database.changes)
+        operation = self.b.submit(
+            "move takeoff",
+            (takeoff,),
+            [("update", takeoff.lease_identity, {"x": 5}, None)],
+            mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
+        )
+        for _ in range(40):
+            self.model.round()
+            if operation.results:
+                break
+        self.assertTrue(operation.results, self.model.database.lock_rows())
+        refused = operation.results[-1]
+
+        self.assertEqual(refused.outcome_status, MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(
+            refused.message, WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER
+        )
+        self.assertEqual(
+            refused.conflict.kind, SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY
+        )
+        self.assertTrue(self.model.settle(), self.model.database.lock_rows())
+        self.assertEqual(len(self.model.database.changes), feed, "nothing applied")
+        self.assertEqual(self.model.database.bid_rows(self.DELETED), {})
+        self.assertNotIn(takeoff.lease_identity, self.b.reconciliation.local)
+        self.assertEqual(self.bid_keys(self.b), {("bid", str(self.KEPT))})
+        for table in bid_owned_tables():
+            with self.subTest(table=table):
+                self.assertEqual(
+                    self.data.count(table, "UID=?", self.trees[self.DELETED][table]),
+                    0,
+                )
+        self.assertEqual(self.model.database.lock_rows(), {})
+        self.assertEqual(_drafts(self.b), [])
+        self.assertEqual(self.b.pending.for_database(self.b.database_id), ())
+        self.assertNotEqual(
+            self.b.capabilities.collaboration_status(self.b.database_id).state,
+            SynchronizationState.CONFLICTED,
+        )
+        self.assertEqual(convergence_violations(self.model), [])
+        self.assertEqual(residue_violations(self.model), [])
 
 
 class LockLoggingTests(_LockLifecycleBase):

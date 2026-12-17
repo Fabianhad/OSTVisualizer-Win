@@ -223,25 +223,12 @@ class LocalLockRefusalTests(_BoundaryFixture):
         self.assertEqual(self.capability.holder_requests, [("database", self.RESOURCE)])
         self.assertEqual(self.events.published, [])
 
-    def test_the_local_refusal_is_published_like_the_writers_when_asked(self):
+    def test_the_local_refusal_like_the_writers_publishes_no_reload_conflict(self):
         result = self.refuse(LockHolder("Ana", ""))
-        self.assertEqual(
-            self.events.published,
-            [
-                (
-                    AppEvents.SYNCHRONIZATION_CONFLICT,
-                    {
-                        "database_id": "database",
-                        "resource_type": "takeoff",
-                        "resource_id": "10",
-                        "bid_uid": "8",
-                        "message": "This item is being edited by Ana.",
-                        "blocks_database": False,
-                    },
-                )
-            ],
-        )
+        self.assertEqual(self.events.published, [])
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
         self.assertEqual(result.conflict.lock_holder, LockHolder("Ana", ""))
+        self.assertEqual(result.conflict.reason, "This item is being edited by Ana.")
 
     def test_without_a_known_holder_the_local_refusal_stays_a_plain_rejection(self):
         result = self.refuse(None)

@@ -23,6 +23,7 @@ from ...application.dtos.collaboration_dtos import (
     QueuedMutationResult,
     ResourceRef,
     is_queued_takeoff_preview_uid,
+    lock_holder_message,
     queued_takeoff_preview_uid,
 )
 from ...application.dtos.collaboration_resource_catalog import (
@@ -473,6 +474,7 @@ class PlanViewActionHandler:
         pv.named_view_created.connect(self.on_named_view_created)
         pv.hotlink_placement_requested.connect(self.on_hotlink_placement_requested)
         pv.set_named_view_name_validator(self._validate_named_view_name)
+        pv.set_plan_item_lock_message_provider(self.plan_item_lock_message)
         pv.hole_created.connect(self.on_hole_created)
         pv.elements_deleted.connect(self.on_elements_deleted)
         pv.undo_requested.connect(self._undo_svc.undo)
@@ -548,6 +550,16 @@ class PlanViewActionHandler:
         self._geometry_edit_refused_resources = resources
         self._plan_view.set_geometry_edit_refused(True)
         self._event_bus.publish(AppEvents.PLAN_EDIT_REFUSAL_CHANGED, message=message)
+
+    def _show_geometry_write_refusal(
+        self,
+        result: QueuedMutationResult,
+        resources: tuple[ResourceRef, ...],
+    ) -> None:
+        selection = set(self._plan_view.get_selected_uids())
+        if result.lock_holder is None or not result.message or not selection:
+            return
+        self._show_geometry_edit_refusal(selection, resources, result.message)
 
     def _clear_geometry_edit_refusal(self) -> None:
         if self._geometry_edit_refusal is None:
@@ -625,6 +637,19 @@ class PlanViewActionHandler:
             ),
         }
         return tuple(sorted(resources)), tuple(sorted(dependencies))
+
+    def plan_item_lock_message(self, uid: str) -> str:
+        bid_ref = self._ui_state.get_selected_bid_ref()
+        if bid_ref is None or not str(bid_ref.bid_uid).isdecimal():
+            return ""
+        resources, _dependencies = self._geometry_resources_for_selection(
+            bid_ref, {str(uid)}
+        )
+        for resource in resources:
+            holder = self._ui_access_manager.lock_holder(resource)
+            if holder is not None:
+                return lock_holder_message(holder)
+        return ""
 
     def on_geometry_edit_lease_requested(self, selected_uids: list) -> None:
         selection = {str(uid) for uid in selected_uids if uid}
@@ -1474,6 +1499,7 @@ class PlanViewActionHandler:
                     selection_revision=selection_revision,
                 )
                 handler._undo_svc.finish_forward_mutation(history_token)
+                handler._show_geometry_write_refusal(result, resources)
                 return
             handler._restore_plan_selection_if_current(
                 bid_ref,

@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import threading
 import unittest
 import uuid
@@ -107,6 +108,7 @@ from ost_visualizer.shared.texts import (
     WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_CHANGED_BEFORE,
     WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_BEFORE,
     WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
+    WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
     WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
     WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE,
 )
@@ -566,6 +568,100 @@ class WriterSqlCleanupTests(unittest.TestCase):
         self.assertEqual(batch_sql[0].count("INSERTED.[Token] INTO @Versions"), 2)
         self.assertNotIn("INSERTED.[Version]", batch_sql[0])
         self.assertEqual(versions, {resource: ConcurrencyToken((1).to_bytes(8, "big"))})
+
+    def _finished_statements(self, *records):
+        writer, descriptor, manager = _recording_writer()
+        state = _SqlMutationState(
+            descriptor.database_id,
+            manager.lease,
+            _cleanup_support_DatabaseMutationRequest(
+                database_id=descriptor.database_id,
+                session_id="session-1",
+                resources=tuple(record.resource for record in records),
+            ),
+            records=list(records),
+        )
+        writer._finish_mutation(state, True)
+        return [sql for sql, _params in manager.lease.statements]
+
+    def test_deleting_a_bid_removes_its_content_versions_before_the_feed(self):
+        statements = self._finished_statements(
+            _RecordedMutation(ResourceRef("bid", "7", 7), ChangeOperation.DELETE),
+            _RecordedMutation(
+                ResourceRef("projects_collection", "database"), ChangeOperation.UPDATE
+            ),
+        )
+        cleanup = [
+            index
+            for index, sql in enumerate(statements)
+            if "DELETE FROM [ostv].[EntityVersions]" in sql
+        ]
+        batch = [index for index, sql in enumerate(statements) if "@Changes" in sql]
+        self.assertEqual(len(cleanup), 1, statements)
+        self.assertEqual(len(batch), 1, statements)
+        self.assertLess(cleanup[0], batch[0])
+
+    def test_other_writes_send_no_entity_version_cleanup(self):
+        cases = (
+            ("bid update", ResourceRef("bid", "7", 7), ChangeOperation.UPDATE),
+            ("bid create", ResourceRef("bid", "7", 7), ChangeOperation.CREATE),
+            ("takeoff delete", ResourceRef("takeoff", "10", 7), ChangeOperation.DELETE),
+            ("project delete", ResourceRef("project", "3"), ChangeOperation.DELETE),
+        )
+        for label, resource, operation in cases:
+            with self.subTest(label):
+                statements = self._finished_statements(
+                    _RecordedMutation(resource, operation)
+                )
+                self.assertFalse(
+                    any(
+                        "DELETE FROM [ostv].[EntityVersions]" in sql
+                        for sql in statements
+                    )
+                )
+
+    def test_the_cleanup_keeps_the_bid_tombstone_and_every_live_bid(self):
+        statements = self._finished_statements(
+            _RecordedMutation(ResourceRef("bid", "7", 7), ChangeOperation.DELETE)
+        )
+        sql = next(s for s in statements if "DELETE FROM [ostv].[EntityVersions]" in s)
+        sqlite_sql = (
+            sql.replace("SET NOCOUNT ON; ", "")
+            .replace("[ostv].", "")
+            .replace("[dbo].", "")
+            .replace("N'", "'")
+        )
+        database = sqlite3.connect(":memory:")
+        self.addCleanup(database.close)
+        database.execute(
+            "CREATE TABLE EntityVersions (ResourceType TEXT, ResourceId TEXT, BidUID INT)"
+        )
+        database.execute("CREATE TABLE Bids (UID INT)")
+        database.execute("INSERT INTO Bids VALUES (9)")
+        kept = {
+            ("bid", "7", 7),
+            ("bid", "9", 9),
+            ("takeoff", "90", 9),
+            ("conditions_collection", "9", 9),
+            ("projects_collection", "database", None),
+            ("project_bids", "orphan", None),
+            ("condition_type", "4", None),
+        }
+        removed = {
+            ("takeoff", "70", 7),
+            ("takeoffs_collection", "7", 7),
+            ("annotation", "rect/71", 7),
+            ("page", "72", 7),
+            ("takeoff", "50", 5),
+        }
+        database.executemany(
+            "INSERT INTO EntityVersions VALUES (?, ?, ?)",
+            sorted(kept | removed, key=str),
+        )
+        database.execute(sqlite_sql)
+        self.assertEqual(
+            set(database.execute("SELECT * FROM EntityVersions").fetchall()), kept
+        )
 
     def test_sql_writer_permission_guard_does_not_reclassify_transport_failure(self):
         original = pyodbc.Error("08S01", "connection lost during permission probe")
@@ -4288,6 +4384,41 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
             result = writer.execute(request, operation)
         return result, request, server, executed
 
+    def test_an_edit_for_a_bid_that_no_longer_exists_is_refused_as_stale(self):
+        database = LockDatabase().add_session(self.ME, "Me")
+        takeoff = ResourceRef("takeoff", "10", 7)
+        result, _request, server, executed = self._run(database, [takeoff])
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(
+            result.conflict.kind, SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY
+        )
+        self.assertEqual(
+            result.conflict.reason, WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER
+        )
+        self.assertEqual(result.conflict.resource, takeoff)
+        self.assertIsNone(result.conflict.lock_holder)
+        self.assertEqual(executed, [])
+        raw = server.connections[0]
+        self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
+        self.assertNotIn("DECLARE @Changes TABLE", " ".join(server.statements(1)))
+        server.assert_everything_closed()
+
+    def test_an_existing_bid_or_the_bid_row_itself_is_not_refused_as_deleted(self):
+        cases = (
+            ("existing bid", ResourceRef("takeoff", "10", 8)),
+            ("the bid itself", ResourceRef("bid", "7", 7)),
+            ("no bid scope", ResourceRef("project_bids", "orphan")),
+        )
+        for label, resource in cases:
+            with self.subTest(label):
+                result, _request, _server, executed = self._run(
+                    self._database(), [resource]
+                )
+                self.assertEqual(
+                    result.outcome_status, MutationOutcomeStatus.COMMITTED, result
+                )
+                self.assertEqual(executed, [1])
+
     def _assert_lock_conflict(self, result, request, server, executed, message):
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
         self.assertEqual(result.conflict.kind, SynchronizationConflictKind.LEASE)
@@ -4421,6 +4552,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
             "This item is being edited by Ana.",
         )
         # a child of another bid is not affected
+        database.set_bid(9, 2)
         result, _request, server, executed = self._run(
             database, [ResourceRef("takeoff", "10", 9)]
         )
@@ -7196,6 +7328,7 @@ class WriterValidationPriorityTextTests(unittest.TestCase):
                 "token_resource": "100001",
                 "owned_omitted": "100010+resources.[Ordinal]",
                 "rowversion": "200000+expected.[Ordinal]",
+                "bid_missing": "-2",
                 "bid_locked": "-1",
             },
         )

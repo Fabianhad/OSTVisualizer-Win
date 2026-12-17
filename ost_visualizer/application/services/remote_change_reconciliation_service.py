@@ -565,6 +565,7 @@ class RemoteChangeReconciliationService:
                 database_id=database_id,
                 defer_plan_projection=projection_barrier is not None,
                 condition_family_projected=projection.condition_family_projected,
+                local_completion=local_completion,
             )
 
     def _publish_conditions_changed(

@@ -71,6 +71,7 @@ from ...shared.texts import (
     PROJECT_OPERATIONS_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
     PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_BID_COULD_NOT_BE_OPENED,
     PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN,
+    WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from ..config import TAB_INDEX_PROJECTS, TAB_INDEX_SUMMARY, TAB_INDEX_TAKEOFF
 from ..dialogs.adjust_images_dialog import AdjustImagesDialog, ImageAdjustmentSettings
@@ -4192,6 +4193,7 @@ class UIEventCoordinator:
         database_id: str = "",
         defer_plan_projection: bool = False,
         condition_family_projected: bool = False,
+        local_completion: bool = False,
     ) -> None:
         del defer_plan_projection
         active_bid = self.project_data.get_current_bid_ref()
@@ -4254,6 +4256,10 @@ class UIEventCoordinator:
             return
         self._on_file_selected(database_id, is_database_root=True)
         self.main_window.project_view.restore_file_selection(database_id)
+        if not local_completion and self._status_panel:
+            self._status_panel.set_page_info(
+                WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER
+            )
 
     def _on_remote_plan_projection_requested(
         self,

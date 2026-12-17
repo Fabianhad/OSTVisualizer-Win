@@ -13,12 +13,17 @@ from ost_visualizer.application.services.synchronization_conflict_publisher impo
 )
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 
+RELOADING_KINDS = (
+    SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY,
+    SynchronizationConflictKind.SESSION,
+)
+
 
 class PublishSynchronizationConflictTests(unittest.TestCase):
     def test_payload_keeps_resource_scope_and_only_session_conflicts_block_database(
         self,
     ):
-        for kind in SynchronizationConflictKind:
+        for kind in RELOADING_KINDS:
             with self.subTest(kind=kind):
                 bus = Mock(spec=IEventBus)
                 conflict = SynchronizationConflict(
@@ -34,6 +39,23 @@ class PublishSynchronizationConflictTests(unittest.TestCase):
                     message="changed",
                     blocks_database=(kind == SynchronizationConflictKind.SESSION),
                 )
+
+    def test_a_lock_refusal_is_not_published_because_nothing_is_stale(self):
+        self.assertEqual(
+            set(RELOADING_KINDS) | {SynchronizationConflictKind.LEASE},
+            set(SynchronizationConflictKind),
+        )
+        bus = Mock(spec=IEventBus)
+        publish_synchronization_conflict(
+            bus,
+            SynchronizationConflict(
+                "database",
+                ResourceRef("takeoff", "10", 7),
+                "This item is being edited by bob on PC-2.",
+                kind=SynchronizationConflictKind.LEASE,
+            ),
+        )
+        bus.publish.assert_not_called()
 
     def test_global_resource_has_an_empty_bid_not_none(self):
         bus = Mock(spec=IEventBus)
@@ -67,15 +89,14 @@ class PublishSynchronizationConflictThroughTheRealBusTests(unittest.TestCase):
         publish_synchronization_conflict(bus, conflict)
         return received
 
-    def test_each_conflict_kind_reaches_subscribers_with_its_literal_blocking_flag(
+    def test_each_reloading_kind_reaches_subscribers_with_its_literal_blocking_flag(
         self,
     ):
         blocking = {
             SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY: False,
-            SynchronizationConflictKind.LEASE: False,
             SynchronizationConflictKind.SESSION: True,
         }
-        self.assertEqual(set(blocking), set(SynchronizationConflictKind))
+        self.assertEqual(set(blocking), set(RELOADING_KINDS))
         for kind, expected in blocking.items():
             with self.subTest(kind=kind):
                 received = self._published(

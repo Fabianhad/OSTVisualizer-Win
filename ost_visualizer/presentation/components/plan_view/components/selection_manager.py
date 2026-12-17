@@ -1,6 +1,6 @@
 import logging
 import math
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 from PySide6 import QtCore
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QGraphicsPolygonItem,
     QGraphicsRectItem,
     QGraphicsTextItem,
+    QToolTip,
 )
 
 from .....application.dtos.hotlink_dto import HotlinkDto
@@ -30,7 +31,11 @@ from .....domain.entities.annotation import (
     ANNOTATION_TYPE_TEXT,
 )
 from .....domain.entities.named_view import named_view_edit_position
-from ....modes.cursor import CURSOR_MODE_SELECT
+from ....modes.cursor import (
+    CURSOR_MODE_ROTATE,
+    CURSOR_MODE_SELECT,
+    CURSOR_MODE_SLOPE_ROTATE,
+)
 from ....visualization.pdf.renderers.annotation_renderer import (
     calculate_dimension_segments,
     canonical_highlight_quads,
@@ -55,6 +60,11 @@ _MIN_LINE_POINTS = 2
 _POINT_COORDINATE_COUNT = 2
 _MIN_PATH_ELEMENTS = 2
 _QUAD_POSITION_LENGTH = 8
+_HOVER_TOOLTIP_MODES = frozenset(
+    {CURSOR_MODE_SELECT, CURSOR_MODE_ROTATE, CURSOR_MODE_SLOPE_ROTATE}
+)
+_TOOLTIP_SLACK = QtCore.QPoint(8, 8)
+_TOOLTIP_AREA = QtCore.QSize(16, 16)
 
 
 _PENDING_MUTATION_ORIGINAL_OPACITY_ROLE = 20
@@ -79,10 +89,37 @@ class SelectionManagerMixin:
     _POLYGON_CONTROL_POINT_HIT_TOLERANCE_PX = 8.0
     _hidden_layer_uids: Collection[str] = ()
     _geometry_edit_refused = False
+    _plan_item_lock_message: Callable[[str], str] | None = None
 
     def set_geometry_edit_refused(self, refused: bool) -> None:
         self._geometry_edit_refused = bool(refused)
         self._update_cursor()
+
+    def set_plan_item_lock_message_provider(
+        self, provider: Callable[[str], str] | None
+    ) -> None:
+        self._plan_item_lock_message = provider
+
+    def _lock_holder_tooltip_at(self, vp_pos: QtCore.QPoint) -> str:
+        provider = self._plan_item_lock_message
+        if provider is None or self._cursor_mode not in _HOVER_TOOLTIP_MODES:
+            return ""
+        hits = self.find_takeoffs_at(self.mapToScene(vp_pos))
+        return provider(hits[0]) if hits else ""
+
+    def viewportEvent(self, event) -> bool:
+        if event.type() == QtCore.QEvent.Type.ToolTip:
+            message = self._lock_holder_tooltip_at(event.pos())
+            if message:
+                QToolTip.showText(
+                    event.globalPos(),
+                    message,
+                    self.viewport(),
+                    QtCore.QRect(event.pos() - _TOOLTIP_SLACK, _TOOLTIP_AREA),
+                )
+                return True
+            QToolTip.hideText()
+        return super().viewportEvent(event)
 
     def _on_selection_changed(self) -> None:
         pass

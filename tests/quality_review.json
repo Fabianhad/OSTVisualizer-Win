@@ -2967,6 +2967,41 @@
       "proof": "LocalLockRefusalTests, StalePollHolderTests and the capability holder tests failed first.",
       "fix": "list_locks reads each holder, the poll passes them to DatabaseCapabilityService (lock_holders), and the pre-check answers a held resource with a known holder with a LEASE CONFLICT naming it, the same shape as the writer's.",
       "round": "2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child"
+    },
+    {
+      "file": "ost_visualizer/infrastructure/sql/writer.py",
+      "defect": "Item 1: permanent Delete Bid left ostv.EntityVersions rows for the deleted bid's content, and a queued edit for a deleted bid was not refused as stale.",
+      "proof": "test_deleting_a_bid_removes_its_content_versions_before_the_feed, test_the_cleanup_keeps_the_bid_tombstone_and_every_live_bid, test_an_edit_for_a_bid_that_no_longer_exists_is_refused_as_stale and the two-session queued-edit test failed first.",
+      "fix": "_DELETE_ORPHANED_ENTITY_VERSIONS_SQL runs in the same transaction before the feed rows (bid rows kept as tombstones); Violations gains bid_missing, raised as an OPTIMISTIC conflict with WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER.",
+      "round": "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue"
+    },
+    {
+      "file": "ost_visualizer/presentation/coordinators/ui_event_coordinator.py",
+      "defect": "Item 1: a session whose open bid was deleted remotely fell back to the database root without telling the user.",
+      "proof": "UIEventCoordinatorRemotelyDeletedActiveBidTests failed first.",
+      "fix": "RemoteHierarchyChangedEvent.local_completion; a remote deletion shows 'This bid was deleted by another user.' in the status bar.",
+      "round": "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue"
+    },
+    {
+      "file": "ost_visualizer/application/services/synchronization_conflict_publisher.py",
+      "defect": "Item 2: a lock refusal (LEASE) moved the coordinator to CONFLICTED and reloaded the database.",
+      "proof": "test_a_lock_refusal_is_not_published_because_nothing_is_stale and LockRefusalWithoutReloadTests failed first.",
+      "fix": "LEASE conflicts are not published; OPTIMISTIC_CONCURRENCY and SESSION still reload. The handler and the detached window name the holder in the status bar for a refused gesture.",
+      "round": "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue"
+    },
+    {
+      "file": "tools/check_text_wording.py",
+      "defect": "Item 3: the wording guard did not catch a missing space after punctuation inside a text.",
+      "proof": "5 new violation cases failed first. The named constant WRITER_MESSAGE_SQL_WRITES_MUST_RUN_THROUGH_A was already correct (no 'transaction.The' in the file or its history); the scan found no other defect.",
+      "fix": "NO_SPACE_AFTER rule with placeholder substitution and the INPUT_SYNTAX_TOKENS allow list.",
+      "round": "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/plan_view/components/selection_manager.py",
+      "defect": "Item 4: no cue on the drawing for an item another session holds.",
+      "proof": "The hover tooltip tests in test_selection_manager, test_plan_view_action_handler and test_ui_access_manager failed first.",
+      "fix": "On Qt's ToolTip event (not on mouse moves) one hit test asks the handler's provider, which reads the holder from the poll's lock state; the drawing and the not-allowed cursor are unchanged.",
+      "round": "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue"
     }
   ],
   "removed_tests": [
@@ -19402,6 +19437,9 @@
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-16": [
+        "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: test_the_local_refusal_like_the_writers_publishes_no_reload_conflict (renamed): the local holder refusal is a CONFLICT naming the holder and publishes no reload conflict (item 2)."
       ]
     },
     "tests/application/services/test_database_capability_service.py": {
@@ -19639,7 +19677,8 @@
         "PublishSynchronizationConflictTests.test_payload_keeps_resource_scope_and_only_session_conflicts_block_database": "Retained: every conflict kind, exact complete payload and single event, only SESSION blocks database.",
         "PublishSynchronizationConflictTests.test_global_resource_has_an_empty_bid_not_none": "Strengthened: full sole publication rather than reading only last call's Bid field; emitted kwargs construct declared event dataclass.",
         "PublishSynchronizationConflictThroughTheRealBusTests.test_each_conflict_kind_reaches_subscribers_with_its_literal_blocking_flag": "Added (second pass): through the real EventBus and real event dataclass, the complete delivered payload including defaults (draft_id '', allowed_actions []) for each kind with a literal blocking table (only SESSION blocks); the table is asserted to cover exactly the enum members.",
-        "PublishSynchronizationConflictThroughTheRealBusTests.test_default_conflict_kind_is_optimistic_concurrency_and_not_blocking": "Added (second pass): default kind and non-blocking default, bid '' for a database resource."
+        "PublishSynchronizationConflictThroughTheRealBusTests.test_default_conflict_kind_is_optimistic_concurrency_and_not_blocking": "Added (second pass): default kind and non-blocking default, bid '' for a database resource.",
+        "test_a_lock_refusal_is_not_published_because_nothing_is_stale": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 2): a LEASE conflict publishes nothing."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -19650,7 +19689,10 @@
           "PublishSynchronizationConflictThroughTheRealBusTests.test_each_conflict_kind_reaches_subscribers_with_its_literal_blocking_flag": "Added (second pass): through the real EventBus and real event dataclass, the complete delivered payload including defaults (draft_id '', allowed_actions []) for each kind with a literal blocking table (only SESSION blocks); the table is asserted to cover exactly the enum members.",
           "PublishSynchronizationConflictThroughTheRealBusTests.test_default_conflict_kind_is_optimistic_concurrency_and_not_blocking": "Added (second pass): default kind and non-blocking default, bid '' for a database resource."
         }
-      }
+      },
+      "changes_2026-12-16": [
+        "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: the payload and real-bus tests iterate RELOADING_KINDS (OPTIMISTIC_CONCURRENCY, SESSION); LEASE left them because it no longer reloads."
+      ]
     },
     "tests/application/services/test_sql_workspace_state_service.py": {
       "status": "reviewed",
@@ -20359,7 +20401,8 @@
         "RemoteReconciliationBoundaryTests.test_hole_takeoff_is_accepted_when_its_parent_is_authoritative": "Added (second pass): positive control for the hole/parent graph check (valid hole accepted).",
         "RemoteReconciliationBoundaryTests.test_changes_for_other_bids_never_claim_mesh_or_texture_stability": "Added (second pass): with no active-Bid change but areas hydrated, the projection claims neither mesh nor texture stability.",
         "RemoteReconciliationBoundaryTests.test_changes_without_bid_scope_never_demand_per_bid_snapshots": "Added (second pass): cover_sheet/page changes without a Bid scope do not require per-Bid snapshots.",
-        "RemoteReconciliationBoundaryTests.test_this_sessions_own_commit_applies_without_conflicting_its_draft": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 SQL lock hunt: New behaviour; failed with the old conflict rule loaded in memory."
+        "RemoteReconciliationBoundaryTests.test_this_sessions_own_commit_applies_without_conflicting_its_draft": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 SQL lock hunt: New behaviour; failed with the old conflict rule loaded in memory.",
+        "test_hierarchy_event_says_whether_it_completes_this_sessions_write": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Item 1: REMOTE_HIERARCHY_CHANGED carries local_completion as given."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -24864,7 +24907,11 @@
         "TakeoffSelectionHandleTests.test_missing_or_unplaced_takeoff_has_no_handles": "ADDED 2026-12-15 (author note): characterization test written before the refactor; passed against the original source loaded in memory.",
         "TakeoffSelectionHandleTests.test_point_takeoff_has_one_move_handle": "ADDED 2026-12-15 (author note): characterization test written before the refactor; passed against the original source loaded in memory.",
         "TakeoffSelectionHandleTests.test_straight_linear_takeoff_uses_endpoint_handles": "ADDED 2026-12-15 (author note): characterization test written before the refactor; passed against the original source loaded in memory.",
-        "CtrlDragTests.test_a_selection_another_session_holds_shows_the_not_allowed_cursor": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (c): the move and resize cursors over a refused selection become ForbiddenCursor until it clears."
+        "CtrlDragTests.test_a_selection_another_session_holds_shows_the_not_allowed_cursor": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (c): the move and resize cursors over a refused selection become ForbiddenCursor until it clears.",
+        "PlanViewInteractionTests.test_hovering_an_item_another_session_holds_names_the_holder": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 4): a ToolTip event over a held item shows the provider's sentence, asking once.",
+        "PlanViewInteractionTests.test_hovering_a_free_item_or_empty_space_shows_no_holder": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 4).",
+        "PlanViewInteractionTests.test_without_a_provider_or_outside_select_mode_nothing_is_asked": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 4).",
+        "PlanViewInteractionTests.test_mouse_moves_never_ask_for_the_holder": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 4): cursor updates on mouse moves never call the provider."
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLW0108 lambdas replaced by the callable itself or a local def with the same parameters."
@@ -27405,7 +27452,12 @@
         "test_a_held_item_or_dependency_names_the_holders_user_and_computer": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: Failed first (item 2): the writer's lock validation now names the holder for a held item, dependency, parent bid, child of a bid and active editor ('... by Ana on PC-A.') and carries LockHolder on the CONFLICT; evaluated on the sqlite oracle and on scripted rows.",
         "test_a_holder_without_a_computer_name_is_named_by_user_alone": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: Failed first (item 2): a Sessions row without MachineName names the user alone.",
         "test_other_writer_conflicts_carry_no_holder": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: Rowversion and token conflicts keep lock_holder None.",
-        "test_an_owner_conflict_without_a_display_name_reports_a_plain_lock": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: Renamed and changed (item 2): an owner without a name now gives 'This item is being edited by another user.' and no holder."
+        "test_an_owner_conflict_without_a_display_name_reports_a_plain_lock": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: Renamed and changed (item 2): an owner without a name now gives 'This item is being edited by another user.' and no holder.",
+        "test_an_edit_for_a_bid_that_no_longer_exists_is_refused_as_stale": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 1): the writer's lock validation refuses content of a deleted bid (bid_missing, priority -2) as an OPTIMISTIC conflict with 'This bid was deleted by another user.', also without expected tokens; evaluated on the sqlite oracle.",
+        "test_an_existing_bid_or_the_bid_row_itself_is_not_refused_as_deleted": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Item 1: an existing bid's content and the bid row itself are never refused as deleted.",
+        "test_deleting_a_bid_removes_its_content_versions_before_the_feed": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 1): a permanent bid delete runs _DELETE_ORPHANED_ENTITY_VERSIONS_SQL on the same cursor before _FINISH_MUTATION_SQL.",
+        "test_other_writes_send_no_entity_version_cleanup": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Item 1: no other write sends the cleanup.",
+        "test_the_cleanup_keeps_the_bid_tombstone_and_every_live_bid": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Errored first (item 1): the recorded cleanup SQL, evaluated on sqlite, removes the deleted bid's content versions and an earlier leftover and keeps bid tombstones, live bids and global rows."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -27655,7 +27707,8 @@
       "changes_2026-12-16": [
         "2026-12-16 SQL lock hunt: retained lease tokens are validated with the required ones but not deleted by the commit (_consumed_lock_tokens); the result keeps the request's own token casing.",
         "2026-12-16 union lock, lock holder and schema helper: test_a_value_for_an_unknown_column_is_refused_by_the_schema now expects the writer's own refusal ('The current SQL schema is missing BidLayers.Nope.'): column_exists answers False, so SqlWriter._filter_existing_write_values raises instead of the helper; still refused before any statement runs.",
-        "2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: the seeded oracle and scripted owner rows carry the [Computer] column; the final SELECT pin includes it."
+        "2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: the seeded oracle and scripted owner rows carry the [Computer] column; the final SELECT pin includes it.",
+        "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: the Violations priority pin includes bid_missing -2; the parent-bid owner test seeds bid 9 before its other-bid case (bid_missing would otherwise answer first)."
       ]
     },
     "tests/presentation/components/test_project_tree_view.py": {
@@ -30856,7 +30909,8 @@
         "UIEventCoordinatorBidLockedRejectionDialogTests.test_areas_dialog_keeps_its_draft_and_its_lease_after_a_rejection": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 SQL lock hunt: Rewritten expectation under the borrow rule (renamed from the consume/reacquire version); passes on the fixed code.",
         "UIEventCoordinatorTakeoffsChangedTests.test_sql_rename_page_navigation_borrows_the_all_page_lease": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 SQL lock hunt: Rewritten expectation under the borrow rule (renamed from the consume/reacquire version); passes on the fixed code.",
         "PlanEditRefusalStatusTests.test_the_refusal_and_its_clearing_reach_the_status_panel": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (c): PLAN_EDIT_REFUSAL_CHANGED reaches the status panel.",
-        "PlanEditRefusalStatusTests.test_without_a_status_panel_the_refusal_is_dropped": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (c): no status panel, no error."
+        "PlanEditRefusalStatusTests.test_without_a_status_panel_the_refusal_is_dropped": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (c): no status panel, no error.",
+        "UIEventCoordinatorRemotelyDeletedActiveBidTests": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 1): a remote deletion of the open bid selects the database root and shows 'This bid was deleted by another user.'; the deleting session's own completion shows nothing."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -32370,7 +32424,8 @@
       "changes_2026-12-16": [
         "2026-12-16 overlay toolbar Select and Remove buttons: test_overlay_image_file_actions_are_forwarded_before_the_refresh added; failed first.",
         "2026-12-16 SQL lock hunt: modal and dialog saves follow the borrow rule: a write made under a selection or dialog lease borrows it; nothing is consumed, released or reacquired, and the lease ends once at deselect or close; transfer/reacquire expectations were rewritten (one lease request per dialog, the same handle on every save, ended once at close; a lease lost during a save rejects the dialog when the save finishes).",
-        "2026-12-16 access marker and lock findings: the subscription order list includes PLAN_EDIT_REFUSAL_CHANGED (finding c)."
+        "2026-12-16 access marker and lock findings: the subscription order list includes PLAN_EDIT_REFUSAL_CHANGED (finding c).",
+        "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: two __new__ fixtures (Sp3a5eRemoteHierarchyTests._coordinator, Sp3a5jOrderingTests._hierarchy_coordinator) set _status_panel = None, which __init__ always sets."
       ]
     },
     "tests/presentation/dialogs/cover_sheet/test_dialog.py": {
@@ -35121,7 +35176,12 @@
         "PlanViewActionHandlerLateCompletionTests.test_a_refused_property_edit_keeps_the_selection_lease": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (b): REJECTED, CONFLICT and FAILED_BEFORE_COMMIT keep the lease.",
         "PlanViewActionHandlerLockHolderRefusalTests.test_a_write_refused_by_another_session_names_the_holder_in_a_dialog": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Failed first against the unfixed code; A2: delete, bulk delete, property edit and paste refused by another session's lock show 'Editing Unavailable' with the holder text.",
         "PlanViewActionHandlerLockHolderRefusalTests.test_other_failures_and_a_locked_bid_show_no_holder_dialog": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: A2 guard: a failure without a holder, a locked bid and an empty message show no holder dialog.",
-        "PlanViewActionHandlerQueueExceptionCleanupTests.test_a_property_queue_error_keeps_the_selection_lease_and_frees_the_rest": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (b): a queue error keeps the lease with no hold left (renamed from ..._ends_a_held_geometry_lease_before_raising)."
+        "PlanViewActionHandlerQueueExceptionCleanupTests.test_a_property_queue_error_keeps_the_selection_lease_and_frees_the_rest": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (b): a queue error keeps the lease with no hold left (renamed from ..._ends_a_held_geometry_lease_before_raising).",
+        "PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests.test_a_gesture_the_writer_refuses_names_the_holder_in_the_status_bar": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 2): a writer refusal with a holder posts the holder notice, keeps the selection and lease.",
+        "PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests.test_a_gesture_refused_without_a_holder_posts_no_notice": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Item 2: no holder, no notice.",
+        "PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests.test_hovering_a_held_item_names_its_holder_from_the_known_locks": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 4): plan_item_lock_message names the holder from the access manager's lock state; free and unknown items give ''.",
+        "PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests.test_a_child_takeoff_held_elsewhere_is_named_on_its_parent": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Item 4: a held child takeoff is named on its parent.",
+        "PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests.test_without_a_selected_bid_no_holder_is_named": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 4)."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -35733,7 +35793,8 @@
       ],
       "changes_2026-12-16": [
         "2026-12-16 SQL lock hunt: plan geometry follows the borrow rule: a write made under a selection or dialog lease borrows it; nothing is consumed, released or reacquired, and the lease ends once at deselect or close (bug 1): the selection lease is held through the write (_geometry_edit_lease_holds) and settled once (_settling_geometry_completion); kept while the selection is unchanged and editable, released after a selection change, at deselect exactly once; window builders without __init__ set the hold counter.",
-        "2026-12-16 access marker and lock findings: FakePlanView gained set_geometry_edit_refused; FakeAccess.is_allowed takes an optional resource (finding c)."
+        "2026-12-16 access marker and lock findings: FakePlanView gained set_geometry_edit_refused; FakeAccess.is_allowed takes an optional resource (finding c).",
+        "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: FakeAccess.lock_holder(resource) reads an optional holders map; the signal wiring test also pins set_plan_item_lock_message_provider(plan_item_lock_message)."
       ]
     },
     "tests/presentation/handlers/test_project_write_handler.py": {
@@ -36578,7 +36639,8 @@
         "PlanSurfaceContextPathIdentityTests.test_a_context_whose_database_path_is_another_spelling_of_the_bids_is_valid": "Added (S2): a PlanSurfaceAccessContext whose database_id differs from its Bid's file_path only by case, separators, doubled separator, '.'/'..' segment or trailing separator (either side) is a consistent context: page settings and annotation placement are granted and the capability service is asked about the page resource once with the context's database_id (12 subtests failed before the fix: fail-closed state). Killed: exact comparison, one side only, lower-case only, inverted.",
         "PlanSurfaceContextPathIdentityTests.test_a_context_for_another_database_still_fails_closed": "Added (S2 control): a different file name, folder, longer file name, other drive or empty database_id yields the all-denied state and no capability request. Passes before and after; kills the inverted comparison and over-loose normalisation.",
         "PlanSurfaceContextPathIdentityTests.test_an_aliased_database_path_still_needs_the_current_bid": "Added (S2 control): a consistent aliased context for a Bid that is not the project's current Bid still fails closed (exact BidRef check against the current Bid remains).",
-        "BidLockPermissionTests.test_ai_takeoff_needs_a_license_and_an_open_bid_but_no_write_access": "Added: ai takeoff needs a license and an open bid but no write access. Feature.AI_TAKEOFF needs a license and an open bid but is not write- or lock-gated while the slice is read-only."
+        "BidLockPermissionTests.test_ai_takeoff_needs_a_license_and_an_open_bid_but_no_write_access": "Added: ai takeoff needs a license and an open bid but no write access. Feature.AI_TAKEOFF needs a license and an open bid but is not write- or lock-gated while the slice is read-only.",
+        "LockHolderLookupTests": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 4): lock_holder reads the selected database's holder from the capability service and asks nothing without a database."
       },
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
@@ -39561,7 +39623,9 @@
         "DetachedWindowScaleAndTakeoffProjectionTests.test_a_refused_property_edit_keeps_the_held_gesture_lease": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (b), detached window.",
         "DetachedWindowScaleAndTakeoffProjectionTests.test_an_access_refresh_clears_the_refusal_only_once_the_item_is_released": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Failed first against the unfixed code; A3: an access refresh while the item is still held keeps the refusal; it clears once the item is editable. Killed by the clear-on-any-refresh mutant.",
         "DetachedWindowScaleAndTakeoffProjectionTests.test_an_access_refresh_without_an_item_check_keeps_the_refusal": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Failed first against the unfixed code; A3: without an item check a refresh never clears the refusal.",
-        "DetachedWindowScaleAndTakeoffProjectionTests.test_the_refusal_clears_on_another_selection": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: A3: another selection clears the refusal (split from ..._or_an_access_refresh)."
+        "DetachedWindowScaleAndTakeoffProjectionTests.test_the_refusal_clears_on_another_selection": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: A3: another selection clears the refusal (split from ..._or_an_access_refresh).",
+        "DetachedWindowScaleAndTakeoffProjectionTests.test_a_gesture_the_writer_refuses_names_the_holder_in_the_status_bar": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 2): the detached window names the holder in its status bar on a writer refusal.",
+        "DetachedWindowScaleAndTakeoffProjectionTests.test_a_gesture_refused_without_a_holder_posts_no_notice": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Added after the mutation sweep (window_refusal_without_holder survived); now kills it. It reads geometry_edit_refused with a False default because the fake sets it only when called."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -47417,7 +47481,8 @@
         "ProgressStepTests.test_the_name_a_progress_dialog_starts_with_is_a_progress_step": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first: a constant passed as a ProgressDialog's first argument is a progress step; a variable is not.",
         "ProgressStepTests.test_a_progress_frame_must_show_the_step_after_its_operation": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first (no function): a PROGRESS_DIALOG_LABEL_* frame without 'Operation: <b>{name}</b>...' is reported; other constants are not.",
         "ProgressStepTests.test_the_repository_progress_frames_follow_the_frame_rule": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first (no function): every repository progress frame follows the frame rule.",
-        "RepositoryWordingTests.test_a_table_of_text_rows_is_read_as_its_texts": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Failed first: load_texts flattens a tuple of text rows (the About library table) instead of crashing."
+        "RepositoryWordingTests.test_a_table_of_text_rows_is_read_as_its_texts": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Failed first: load_texts flattens a tuple of text rows (the About library table) instead of crashing.",
+        "no space after punctuation cases": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 3, 5 failures): a missing space after . ? , ; : is reported; placeholders, file filters, format specs, dotted names, decimals, times, drive paths, URLs, numbers and host,port are not."
       },
       "changes_2026-11-26": [
         "2026-11-26: UI text centralization completed: hard-coded texts that moved to texts.py (or changed by the recorded wording decisions) now use the constants; progress doubles take label_text instead of action_text. No assertion removed.",
@@ -48713,8 +48778,15 @@
         "UnionLockTests.test_writes_of_none_part_or_all_of_the_selection_keep_its_lock": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Written before the fix; A1: writes of none, part or all of the selection keep its lock. Class result: 4 of the 6 UnionLockTests fail under the no-union and release-overlap mutants, 7 under the registry-ignores-share mutant.",
         "PlainRefusalTextTests": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: Failed first (item 1): a raw database text on a select or a queued write reaches the user as the plain sentence and is logged once; a raw text with a holder gives the holder sentence; a shared plain refusal passes unchanged without a warning; the writer's held, raw-with-holder and raw refusals each give the plain or holder text with the holder on the result.",
         "StalePollHolderTests": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: Failed first (item 2): the poll's holder (bob on PC-2) reaches the capability service and the local refusal, and is cleared on deselect.",
-        "DeleteBidAcrossSessionsTests": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: New (item 3): two sessions on the model; the real SqlProjectWriter.delete_bids runs once on a V1 sqlite database for bid 7; bid 9 and global tables are untouched; the feed carries only the bid DELETE and the projects_collection UPDATE, as production records; B drops bid 7 and applies the remote change; locks and entity versions of bid 7 are gone and only B's bid-9 lock remains. Passed before any production change: no defect found here."
-      }
+        "DeleteBidAcrossSessionsTests": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: New (item 3): two sessions on the model; the real SqlProjectWriter.delete_bids runs once on a V1 sqlite database for bid 7; bid 9 and global tables are untouched; the feed carries only the bid DELETE and the projects_collection UPDATE, as production records; B drops bid 7 and applies the remote change; locks and entity versions of bid 7 are gone and only B's bid-9 lock remains. Passed before any production change: no defect found here.",
+        "LockRefusalWithoutReloadTests": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 2): a lock refusal publishes no SYNCHRONIZATION_CONFLICT, keeps the view, lease, lock row, queue and database, and the next move commits; a stale revision still reloads once.",
+        "DeleteBidAcrossSessionsTests.test_the_bid_list_follows_in_every_session": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Item 1: both sessions end with only the kept bid in their bid list.",
+        "DeleteBidAcrossSessionsTests.test_a_queued_edit_for_the_deleted_bid_is_refused_and_nothing_returns": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 1, REJECTED instead of CONFLICT): an edit queued for the deleted bid is refused as stale with the plain sentence, nothing is applied or resurrected.",
+        "DeleteBidAcrossSessionsTests.test_a_session_editing_the_bid_blocks_the_delete_until_it_lets_go": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first against the model (item 1, the delete committed): a lock of another session inside the bid refuses the delete with no reload and nothing written; after the release the delete commits, the other session drops the bid, and no lease, lock or residue remains."
+      },
+      "changes_2026-12-16": [
+        "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: removed the stale comment that a writer lease conflict reloads the database."
+      ]
     },
     "tests/integration/ai_takeoff/test_access_child_marker.py": {
       "status": "added 2026-12-16 (2026-12-16 access marker and lock findings); author notes, not independently reviewed",
@@ -48783,7 +48855,7 @@
     "tests/integration/selection/real_window_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): RealWindow closes through MainWindow.close() and waits for the shutdown to finish, refuses to start outside an Access child process and fails a test that leaves pooled connections, lock files, render workers or top-level widgets behind. 2026-12-16: RealWindow checks in_access_child_process(testcase) instead of any marker value.",
     "tests/integration/ai_takeoff/access_app_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): in_access_child decorator added next to run_in_access_child. 2026-12-16 (2026-12-16 test isolation and native contract): run_in_access_child passes isolated_child_environment(testcase, ...) to its child. 2026-12-16: the child marker names its test (in_access_child_process); a marker set to anything else fails at once naming OSTV_AI_TAKEOFF_ACCESS_CHILD (_access_child_marker_leaked).",
     "tests/helpers/qt_leaks.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): new; guard_top_level_widgets fails a test that leaves an ownerless top-level widget alive after deferred deletes are flushed (covered by tests/helpers/test_qt_leaks.py).",
-    "tests/helpers/sql/two_session_model.py": "2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)): new; two real SqlCollaborationCoordinators over one shared fake database (sessions, locks, Change Tracking style feed, markers, current-row hydration), a Turnstile per worker, manual clocks, seeded interleavings and invariant checks (covered by tests/helpers/sql/test_two_session_model.py). 2026-12-16 SQL lock hunt: SessionIdentity per client (user, computer), lock_rows(), owner text refusals, retained versus consumed tokens like the writer, read-only clients (denied permission probe, settled READ_ONLY), select_many, dialogs, justified-refusal tracking, and a non-blocking pump (step() has already dispatched). 2026-12-16: the model's held-lock refusal carries a LockHolder built from the holding session's identity (A2). 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: ModelDatabase.seed(bid=), a delete_bid step that records only the bid DELETE and the projects_collection UPDATE, a data_writer hook called after planning, writer_refusal results, list_locks with holders and acquire_locks faults; model reconciliation drops local rows of a deleted bid.",
+    "tests/helpers/sql/two_session_model.py": "2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)): new; two real SqlCollaborationCoordinators over one shared fake database (sessions, locks, Change Tracking style feed, markers, current-row hydration), a Turnstile per worker, manual clocks, seeded interleavings and invariant checks (covered by tests/helpers/sql/test_two_session_model.py). 2026-12-16 SQL lock hunt: SessionIdentity per client (user, computer), lock_rows(), owner text refusals, retained versus consumed tokens like the writer, read-only clients (denied permission probe, settled READ_ONLY), select_many, dialogs, justified-refusal tracking, and a non-blocking pump (step() has already dispatched). 2026-12-16: the model's held-lock refusal carries a LockHolder built from the holding session's identity (A2). 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: ModelDatabase.seed(bid=), a delete_bid step that records only the bid DELETE and the projects_collection UPDATE, a data_writer hook called after planning, writer_refusal results, list_locks with holders and acquire_locks faults; model reconciliation drops local rows of a deleted bid. 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: ModelRefusal carries an optional SynchronizationConflict; _check_bids_exist refuses content of a deleted bid as the writer's bid_missing does; _check_bid_children_free refuses a bid write while another session holds a lock inside the bid (the writer's child_owner).",
     "tests/presentation/dialogs/cover_sheet/path_support.py": "2026-12-02 (2026-12-02: Area combo click on the text; option to name imported PDF pages after the file): the fake Cover Sheet dialog accepts and records pdf_page_naming_fn.",
     "tests/presentation/managers/deferred_persistence_support.py": "2026-12-12 overlay 3-point alignment: FakeProjectWriteService gains save_page_overlay_placement_result with a fail switch. 2026-12-12 overlay zoom painting and Reset Overlay Image: the fake placement write carries the deskew.",
     "tests/presentation/visualization/utils/image_op_spy.py": "2026-12-13 scanned align start and exact overlay frame size: also records ost_image.tint_grayscale calls with their pixel count.",
@@ -48860,7 +48932,7 @@
     {
       "date": "2026-12-16",
       "scope": "SQL lock follow-up rounds: findings a-d, the 10 combined-run failures, the union lock, the lock holder in refusals, the detached refusal and the SQL schema helper",
-      "status": "Fixed: (a) the conflict rule, (b) property edits under the kept lock, (c) refusal feedback for move/resize/rotate/nudge, (d) the live Edit Condition state, A1 the union lock, A2 the holder in delete and property refusals, A3 the detached refusal clearing, B column_exists. Correction to round_2026-12-16_sql_lock_hunt: its 10 failures were not present at HEAD; they were caused by OSTV_AI_TAKEOFF_ACCESS_CHILD=1 set by a test command of that round. Still open: a writer-side refusal of a held dependency (SqlWriter lock validation, CONFLICT) and the local pre-check on a stale poll (BaseWriteService) still give no holder; a raw DatabaseCatalogError text can reach the refusal message; no two-session Delete Bid test (the two-session model is single-bid and does not run the writer); no per-item lock indicator on the drawing. Update (2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child): closed: the writer's held-dependency refusal and the local stale-poll check now name the holder; raw database text no longer reaches a refusal; a two-session Delete Bid test now runs the real writer (DeleteBidAcrossSessionsTests). Still open: no per-item lock indicator on the drawing."
+      "status": "Fixed: (a) the conflict rule, (b) property edits under the kept lock, (c) refusal feedback for move/resize/rotate/nudge, (d) the live Edit Condition state, A1 the union lock, A2 the holder in delete and property refusals, A3 the detached refusal clearing, B column_exists. Correction to round_2026-12-16_sql_lock_hunt: its 10 failures were not present at HEAD; they were caused by OSTV_AI_TAKEOFF_ACCESS_CHILD=1 set by a test command of that round. Still open: a writer-side refusal of a held dependency (SqlWriter lock validation, CONFLICT) and the local pre-check on a stale poll (BaseWriteService) still give no holder; a raw DatabaseCatalogError text can reach the refusal message; no two-session Delete Bid test (the two-session model is single-bid and does not run the writer); no per-item lock indicator on the drawing. Update (2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child): closed: the writer's held-dependency refusal and the local stale-poll check now name the holder; raw database text no longer reaches a refusal; a two-session Delete Bid test now runs the real writer (DeleteBidAcrossSessionsTests). Still open: no per-item lock indicator on the drawing. Update (2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue): closed: hovering a held item names the holder (main plan view; detached windows have no provider)."
     }
   ],
   "next_review": {
@@ -49972,6 +50044,16 @@
       "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, ruff check, ruff format --check, compileall (bytecode in scratch), git -c core.whitespace=cr-at-eol diff --check, stray folders: all clean. Architecture tests 148 OK after the ruff skip reason was reworded to the 'Requires ...: ...' form (test_skip_rules).",
       "full_suite": "not run, by rule",
       "real_files": "The 7 real database and settings files (OST Projects.mdb, config.json, file_state.json, license_cache.json, pending_sql_operations.json, workspace_state.json, app.log) hash the same before and after; none was written during the work."
+    },
+    "round_2026-12-16_delete_bid_no_reload_wording_hover": {
+      "date": "2026-12-16",
+      "scope": "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue",
+      "tests_first": "Every defect had a failing test first (see production_fixes for this round). The text constant named in item 3 was already correct.",
+      "mutations": "In memory only (scratch working folder, TEMP/TMP in scratch, PYTHONDONTWRITEBYTECODE=1), 30 of 30 killed: 2 publisher (LEASE reloads, OPTIMISTIC silenced), 4 gesture refusal notice (handler and detached window: silent, without holder), 8 writer (bid_missing kind ignored, inverted, includes the bid row; cleanup never, always, on any bid operation; cleanup SQL dropping tombstones or live bids), 3 wording rule (off, no placeholder substitution, no allow list), 2 UI notice (missing, on the local completion), 1 reconciliation flag, 4 hover tooltip (any mode, empty message shown, never shown, asked on empty space), 3 provider (any resource, not wired, no bid guard), 1 access manager guard, 2 two-session model rules. window_refusal_without_holder survived the first sweep; the detached-window no-holder test was added and kills it.",
+      "affected": "Every test module importing a touched module plus every changed test: 198 modules, 12,111 tests, forward and reversed: 1 error each, in the new detached-window no-holder test (the fake plan view has geometry_edit_refused only once set); the test reads it with a False default; the module then passed (OK).",
+      "guards": "check_architecture, architecture tests (148 OK), check_ui_texts, check_text_wording, check_dependencies, compileall (bytecode in scratch), git -c core.whitespace=cr-at-eol diff --check, ruff check and ruff format --check (--no-cache), stray-folder compare (no stray folders), no .pyc/.ruff_cache/control characters: all clean.",
+      "full_suite": "Round 1 of at most 4: python -X faulthandler -m unittest discover -s tests -t . -v: 20,738 tests OK in 1,151 s, 51 skipped (20 live SQL, 6 client SQL environment, 6 native Qt platform, 6 slow scenarios, 5 POSIX root, 3 reference MDB, 2 S-100 sheet, 1 S101 sheet, 1 SQL lifecycle, 1 presentation corpus).",
+      "real_files": "SHA-256 and timestamps of OST Projects.mdb, config.json, file_state.json, license_cache.json, pending_sql_operations.json, workspace_state.json and app.log identical before and after every run."
     }
   },
   "skip_observations": [

@@ -1562,6 +1562,9 @@ WRITER_MESSAGE_THE_MUTATION_DID_NOT_PRESENT_ITS = (
     "The mutation did not present its owned SQL edit lock."
 )
 WRITER_MESSAGE_SQL_EDIT_LOCK_VALIDATION_FAILED = "SQL edit-lock validation failed."
+WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER = (
+    "This bid was deleted by another user."
+)
 WRITER_MESSAGE_SQL_WRITES_MUST_RUN_THROUGH_A = (
     "SQL writes must run through a collaboration mutation transaction."
 )

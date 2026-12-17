@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, auto
 
-from ...application.dtos.collaboration_dtos import ResourceRef
+from ...application.dtos.collaboration_dtos import LockHolder, ResourceRef
 from ...application.events.app_events import AppEvents
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.identity_refs import BidRef
@@ -690,6 +690,16 @@ class UIAccessManager:
         if resource is None:
             return self._database_capability_service.is_editable(locator)
         return self._database_capability_service.is_editable(locator, resource)
+
+    def lock_holder(self, resource: ResourceRef) -> LockHolder | None:
+        locator = (
+            self._ui_state_manager.selected_file_path
+            if self._ui_state_manager is not None
+            else None
+        )
+        if not locator or self._database_capability_service is None:
+            return None
+        return self._database_capability_service.lock_holder(locator, resource)
 
     def is_project_bid_clipboard_allowed(
         self,

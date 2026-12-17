@@ -1530,6 +1530,16 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self.plan_view.set_geometry_edit_refused(True)
         self.statusBar().showMessage(message)
 
+    def _show_geometry_write_refusal(
+        self,
+        result: QueuedMutationResult,
+        resources: tuple[ResourceRef, ...],
+    ) -> None:
+        selection = set(self.plan_view.get_selected_uids())
+        if result.lock_holder is None or not result.message or not selection:
+            return
+        self._show_geometry_edit_refusal(selection, resources, result.message)
+
     def _clear_geometry_edit_refusal(self) -> None:
         if self._geometry_edit_refusal is None:
             return
@@ -1921,6 +1931,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                         window.plan_view.set_selected_uids(current_keys)
                 if window._undo_svc is not None:
                     window._undo_svc.finish_forward_mutation(history_token)
+                window._show_geometry_write_refusal(result, resources)
                 return
             if (
                 window._annotation_context_is_current(

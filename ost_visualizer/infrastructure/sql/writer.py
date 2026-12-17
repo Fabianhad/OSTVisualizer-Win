@@ -76,6 +76,7 @@ from ...shared.texts import (
     WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY,
     WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY_ANOTHER_USER,
     WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY_ON,
+    WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
     WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
     WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE,
 )
@@ -206,6 +207,12 @@ _RUN_DELETE_TAKEOFFS_SET_SQL = (
     "int=@@ROWCOUNT; SET @Affected+=@Deleted; IF @Deleted<>@Expected THROW "
     "51000, 'The takeoff deletion was incomplete.', 1; SELECT @Affected"
 )
+_DELETE_ORPHANED_ENTITY_VERSIONS_SQL = (
+    "SET NOCOUNT ON; DELETE FROM [ostv].[EntityVersions] WHERE "
+    "[BidUID] IS NOT NULL AND [ResourceType]<>N'bid' AND NOT EXISTS "
+    "(SELECT 1 FROM [dbo].[Bids] bids WHERE "
+    "bids.[UID]=[EntityVersions].[BidUID])"
+)
 _FINISH_MUTATION_SQL = (
     "SET NOCOUNT ON; DECLARE @Changes TABLE ([Ordinal] int NOT NULL PRIMARY "
     "KEY, [ResourceType] nvarchar(64) NOT NULL, [ResourceId] nvarchar(128) "
@@ -320,6 +327,14 @@ def _write_schema_refusal(detail: str) -> SqlInfrastructureError:
     error = sql_schema_mismatch(WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE)
     error.add_note(detail)
     return error
+
+
+def _deletes_a_bid(records) -> bool:
+    return any(
+        record.resource.resource_type == CollaborationResourceType.BID.value
+        and record.operation == ChangeOperation.DELETE
+        for record in records
+    )
 
 
 class _OptimisticConflict(SqlInfrastructureError):
@@ -981,6 +996,11 @@ class SqlProjectWriter(MdbWriter):
             "ON versions.[ResourceType]=expected.[ResourceType] AND "
             "versions.[ResourceId]=expected.[ResourceId] WHERE "
             "versions.[Token] IS NULL OR versions.[Token]<>expected.[ExpectedToken] "
+            "UNION ALL SELECT -2, N'bid_missing', NULL, resources.[Ordinal], "
+            "NULL, NULL FROM @MutationResources resources WHERE "
+            "resources.[BidUID] IS NOT NULL AND resources.[ResourceType]<>N'bid' "
+            "AND NOT EXISTS (SELECT 1 FROM [dbo].[Bids] bids WHERE "
+            "bids.[UID]=resources.[BidUID]) "
             "UNION ALL SELECT -1, N'bid_locked', NULL, NULL, NULL, NULL FROM "
             "@MutationResources resources JOIN [dbo].[Bids] bids ON "
             "bids.[UID]=resources.[BidUID] JOIN [dbo].[JobStatuses] statuses ON "
@@ -1009,6 +1029,13 @@ class SqlProjectWriter(MdbWriter):
         if violation is None:
             return
         kind = str(violation[0])
+        if kind == "bid_missing":
+            raise _OptimisticConflict(
+                sorted(resources)[int(violation[2])],
+                None,
+                None,
+                message=WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
+            )
         if kind == "bid_locked":
             raise _BidLockedRefusal
         if kind == "rowversion":
@@ -1077,6 +1104,8 @@ class SqlProjectWriter(MdbWriter):
         result_payload = self._serialize_operation_result(value)
         cursor = state.lease.cursor()
         try:
+            if _deletes_a_bid(entity_records):
+                cursor.execute(_DELETE_ORPHANED_ENTITY_VERSIONS_SQL)
             cursor.execute(
                 _FINISH_MUTATION_SQL.format(
                     database_metadata_current_database_predicate=DATABASE_METADATA_CURRENT_DATABASE_PREDICATE

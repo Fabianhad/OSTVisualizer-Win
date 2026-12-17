@@ -9273,6 +9273,49 @@ class DetachedWindowScaleAndTakeoffProjectionTests(
         self.assertEqual(bar.currentMessage(), "")
         self.assertFalse(plan_view.geometry_edit_refused)
 
+    def test_a_gesture_the_writer_refuses_names_the_holder_in_the_status_bar(self):
+        held = "This item is being edited by Alice on PC-7."
+        window, plan_view, queued, bar, posted = self._refusing_window()
+        changes = [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
+        window._on_positions_flushed([], changes)
+        complete = queued.geometry_calls[-1][0][2]
+        with patch(f"{_WINDOW_MODULE}.show_warning") as warning:
+            complete(
+                QueuedMutationResult(
+                    database_id="bid.mdb",
+                    runtime_generation=2,
+                    operation_id=str(uuid.uuid4()),
+                    outcome_status=MutationOutcomeStatus.CONFLICT,
+                    message=held,
+                    lock_holder=LockHolder("Alice", "PC-7"),
+                )
+            )
+        warning.assert_not_called()
+        self.assertEqual(posted, [held])
+        self.assertTrue(plan_view.geometry_edit_refused)
+        self.assertEqual(plan_view.selected_uids, {"a1"})
+        window._on_plan_item_selection_changed([])
+        self.assertEqual(bar.currentMessage(), "")
+
+    def test_a_gesture_refused_without_a_holder_posts_no_notice(self):
+        window, plan_view, queued, _bar, posted = self._refusing_window()
+        changes = [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
+        window._on_positions_flushed([], changes)
+        complete = queued.geometry_calls[-1][0][2]
+        with patch(f"{_WINDOW_MODULE}.show_warning") as warning:
+            complete(
+                QueuedMutationResult(
+                    database_id="bid.mdb",
+                    runtime_generation=2,
+                    operation_id=str(uuid.uuid4()),
+                    outcome_status=MutationOutcomeStatus.CONFLICT,
+                    message="This item is being edited by another user.",
+                )
+            )
+        warning.assert_not_called()
+        self.assertEqual(posted, [])
+        self.assertFalse(getattr(plan_view, "geometry_edit_refused", False))
+
     def test_a_refused_property_edit_keeps_the_held_gesture_lease(self):
         window, _plan_view, queued, handle = self._property_lease_window()
         complete = queued.property_calls[0][0][4]

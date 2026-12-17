@@ -1588,6 +1588,9 @@ class FakeAccess:
             self, "held_elsewhere", set()
         )
 
+    def lock_holder(self, resource):
+        return getattr(self, "holders", {}).get(resource)
+
 
 class _PlanViewActionHandlerFixture(unittest.TestCase):
     @classmethod
@@ -12783,6 +12786,8 @@ class PlanViewActionHandlerSignalWiringTests(_PlanViewActionHandlerFixture):
         placement_handlers = []
         plan_view.set_overlay_placement_save_handler = placement_handlers.append
         plan_view.set_named_view_name_validator = validators.append
+        lock_messages = []
+        plan_view.set_plan_item_lock_message_provider = lock_messages.append
         undo = FakeUndoService()
         undo.undo = lambda: None
         undo.redo = lambda: None
@@ -12799,6 +12804,7 @@ class PlanViewActionHandlerSignalWiringTests(_PlanViewActionHandlerFixture):
             placement_handlers, [handler.save_current_page_overlay_placement]
         )
         self.assertEqual(validators, [handler._validate_named_view_name])
+        self.assertEqual(lock_messages, [handler.plan_item_lock_message])
 
     def test_the_plan_view_declares_every_signal_the_handler_connects(self):
 
@@ -14763,6 +14769,75 @@ class PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests(
         handler.reconcile_geometry_edit_access(True)
         self.assertEqual(self._notices(handler), [self.HELD, "", self.HELD, ""])
         self.assertFalse(plan_view.geometry_edit_refused)
+
+    def test_hovering_a_held_item_names_its_holder_from_the_known_locks(self):
+        handler, _plan_view, _write = self._handler()
+        handler._ui_access_manager.holders = {
+            ResourceRef("takeoff", "t1", 7): LockHolder("Alice", "PC-7")
+        }
+        self.assertEqual(handler.plan_item_lock_message("t1"), self.HELD)
+        self.assertEqual(handler.plan_item_lock_message("t2"), "")
+        self.assertEqual(handler.plan_item_lock_message("missing"), "")
+
+    def test_a_child_takeoff_held_elsewhere_is_named_on_its_parent(self):
+        handler, _plan_view, _write = self._handler()
+        handler._data_svc.takeoffs["t3"] = Takeoff(
+            uid="t3", condition_uid="c1", page_uid="p1", parent_uid="t1"
+        )
+        handler._ui_access_manager.holders = {
+            ResourceRef("takeoff", "t3", 7): LockHolder("Alice", "PC-7")
+        }
+        self.assertEqual(handler.plan_item_lock_message("t1"), self.HELD)
+
+    def test_without_a_selected_bid_no_holder_is_named(self):
+        handler, _plan_view, _write = self._handler()
+        handler._ui_access_manager.holders = {
+            ResourceRef("takeoff", "t1", 7): LockHolder("Alice", "PC-7")
+        }
+        handler._ui_state.get_selected_bid_ref = lambda: None
+        self.assertEqual(handler.plan_item_lock_message("t1"), "")
+
+    def _refused_flush(self, handler, write, result):
+        self._attempt(handler, write, True)
+        handle = handler._geometry_edit_lease_handle
+        handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
+        with patch.object(handler_module, "show_warning") as warning:
+            write.queued_geometry[-1][-1](result)
+        warning.assert_not_called()
+        return handle
+
+    def test_a_gesture_the_writer_refuses_names_the_holder_in_the_status_bar(self):
+        handler, plan_view, write = self._handler()
+        result = QueuedMutationResult(
+            database_id="bid.mdb",
+            runtime_generation=1,
+            operation_id=str(uuid.uuid4()),
+            outcome_status=MutationOutcomeStatus.CONFLICT,
+            message=self.HELD,
+            lock_holder=LockHolder("Alice", "PC-7"),
+        )
+        handle = self._refused_flush(handler, write, result)
+        self.assertEqual(self._notices(handler), [self.HELD])
+        self.assertTrue(plan_view.geometry_edit_refused)
+        self.assertEqual(plan_view.selected, {"t1"})
+        self.assertIs(handler._geometry_edit_lease_handle, handle)
+        self.assertEqual(write.ended_edit_leases, [])
+        plan_view.selected = {"t2"}
+        handler.on_plan_item_selection_changed(["t2"])
+        self.assertEqual(self._notices(handler), [self.HELD, ""])
+
+    def test_a_gesture_refused_without_a_holder_posts_no_notice(self):
+        handler, plan_view, write = self._handler()
+        result = QueuedMutationResult(
+            database_id="bid.mdb",
+            runtime_generation=1,
+            operation_id=str(uuid.uuid4()),
+            outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+            message="The change could not be saved.",
+        )
+        self._refused_flush(handler, write, result)
+        self.assertEqual(self._notices(handler), [])
+        self.assertFalse(getattr(plan_view, "geometry_edit_refused", False))
 
     def test_a_refusal_without_a_reason_or_a_stale_reply_posts_nothing(self):
         handler, plan_view, write = self._handler()
