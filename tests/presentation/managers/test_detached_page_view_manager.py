@@ -1172,6 +1172,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         self.assertIs(manager._window, windows[0])
         self.assertIsNotNone(manager._window_undo_service)
         self.assertEqual(windows[0].resource_edit_check, manager._resource_edit_allowed)
+        self.assertEqual(windows[0].lock_holder_lookup, manager._resource_lock_holder)
         self.assertEqual(
             manager._ui_access_manager.listeners, [manager._refresh_access_state]
         )
@@ -6251,6 +6252,22 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
         self.assertEqual(asked, [(Feature.EDIT_PLAN_ITEMS, resource)] * 2)
         manager._ui_access_manager = None
         self.assertFalse(manager._resource_edit_allowed(resource))
+
+    def test_the_window_reads_the_holder_from_the_polled_lock_state(self):
+        resource = ResourceRef("annotation", "text/a1", 7)
+        holder = object()
+        asked = []
+
+        class Access:
+            def lock_holder(self, item):
+                asked.append(item)
+                return holder
+
+        manager = self._new_manager(_ui_access_manager=Access())
+        self.assertIs(manager._resource_lock_holder(resource), holder)
+        self.assertEqual(asked, [resource])
+        manager._ui_access_manager = None
+        self.assertIsNone(manager._resource_lock_holder(resource))
 
     def test_access_listener_registration_is_idempotent_and_needs_an_access_manager(
         self,

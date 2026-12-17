@@ -66,8 +66,9 @@
   because another user is editing the item, the status bar names them and
   your view, selection and pending changes stay as they were. The database
   reloads only when your copy is out of date.
-- **See who is editing an item.** Hovering an item another user is editing
-  shows a tooltip such as "This item is being edited by Alice on PC-7."
+- **See who is editing an item.** Hovering an item another user is editing,
+  in the main window or in an annotation or view window, shows a tooltip such
+  as "This item is being edited by Alice on PC-7."
 - **Spacing in messages.** A check now catches a missing space after a period,
   comma, semicolon or colon in the program's messages.
 

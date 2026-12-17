@@ -16,10 +16,12 @@ from ....application.dtos.active_bid_locked_error import (
 from ....application.dtos.collaboration_dtos import (
     EditLeaseHandle,
     EditLeaseLoss,
+    LockHolder,
     MutationOutcomeStatus,
     PlanItemsPastePayload,
     QueuedMutationResult,
     ResourceRef,
+    lock_holder_message,
 )
 from ....application.dtos.collaboration_resource_catalog import annotation_resource_id
 from ....application.dtos.detached_view_navigation import (
@@ -363,6 +365,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._geometry_edit_refusal: tuple[frozenset[str], str] | None = None
         self._geometry_edit_refused_resources: tuple[ResourceRef, ...] = ()
         self._resource_edit_check: Callable[[ResourceRef], bool] | None = None
+        self._lock_holder_lookup: Callable[[ResourceRef], LockHolder | None] | None = (
+            None
+        )
         self._annotation_clipboard_svc: SelectionClipboardService | None = (
             SelectionClipboardService() if config.allow_annotation_editing else None
         )
@@ -615,6 +620,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         )
         self.plan_view.set_paste_allowed_fn(self._can_paste_annotations)
         self.plan_view.set_named_view_name_validator(self._validate_named_view_name)
+        self.plan_view.set_plan_item_lock_message_provider(self._plan_item_lock_message)
         self.plan_view.set_roping_selection_method(self._roping_selection_method)
         self.plan_view.set_disable_high_resolution_images(
             self._disable_high_resolution_images
@@ -1515,6 +1521,49 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self, check: Callable[[ResourceRef], bool] | None
     ) -> None:
         self._resource_edit_check = check
+
+    def set_lock_holder_lookup(
+        self, lookup: Callable[[ResourceRef], LockHolder | None] | None
+    ) -> None:
+        self._lock_holder_lookup = lookup
+
+    def _plan_item_lock_message(self, uid: str) -> str:
+        lookup = self._lock_holder_lookup
+        bid_ref = self.view.bid_ref if self.view else None
+        if lookup is None or bid_ref is None or not str(bid_ref.bid_uid).isdecimal():
+            return ""
+        for resource in self._plan_item_lock_resources(bid_ref, str(uid)):
+            holder = lookup(resource)
+            if holder is not None:
+                return lock_holder_message(holder)
+        return ""
+
+    def _plan_item_lock_resources(self, bid_ref, uid: str) -> tuple[ResourceRef, ...]:
+        annotation_resources, _dependencies = self._annotation_edit_resources(
+            bid_ref, {uid}
+        )
+        takeoff_uids: set[str] = set()
+        if self.plan_view.get_takeoff(uid) is not None:
+            takeoff_uids = {
+                uid,
+                *(
+                    str(takeoff.uid)
+                    for takeoff in self.page_data.takeoffs
+                    if takeoff is not None and str(takeoff.parent_uid or "") == uid
+                ),
+            }
+        bid_value = int(bid_ref.bid_uid)
+        return tuple(
+            sorted(
+                {
+                    *annotation_resources,
+                    *(
+                        ResourceRef("takeoff", takeoff_uid, bid_value)
+                        for takeoff_uid in takeoff_uids
+                    ),
+                }
+            )
+        )
 
     def _show_geometry_edit_refusal(
         self,

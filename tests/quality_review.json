@@ -3002,6 +3002,20 @@
       "proof": "The hover tooltip tests in test_selection_manager, test_plan_view_action_handler and test_ui_access_manager failed first.",
       "fix": "On Qt's ToolTip event (not on mouse moves) one hit test asks the handler's provider, which reads the holder from the poll's lock state; the drawing and the not-allowed cursor are unchanged.",
       "round": "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue"
+    },
+    {
+      "file": "ost_visualizer/presentation/windows/components/window.py, presentation/managers/detached_page_view_manager.py",
+      "defect": "detached windows showed no hover tooltip for items another session holds: nothing gave their plan view a lock-message provider",
+      "proof": "DetachedWindowLockHolderTooltipTests and the manager wiring tests failed first",
+      "fix": "the window installs _plan_item_lock_message as its plan view's provider (asked only on Qt's ToolTip event), maps the hovered annotation, or takeoff with its child takeoffs, to resources from its own page, and reads the holder through set_lock_holder_lookup, which the manager wires to UIAccessManager.lock_holder (the poll's lock state, no query); same sentence as the main view (lock_holder_message)",
+      "round": "2026-12-17 detached holder tooltip and stray-folder baseline"
+    },
+    {
+      "file": "tools/check_stray_folders.py",
+      "defect": "process gap: snapshot silently overwrote an existing baseline, so a late snapshot shortened the window the compare covered, and compare did not say which window it checked",
+      "proof": "the new MainTests failed first",
+      "fix": "snapshot refuses an existing state file unless --replace; the state records taken_at and compare names it in its result line; states without taken_at still compare",
+      "round": "2026-12-17 detached holder tooltip and stray-folder baseline"
     }
   ],
   "removed_tests": [
@@ -36850,7 +36864,8 @@
         "DetachedEventPathIdentityTests.test_the_event_bus_delivers_aliased_database_events_to_the_open_window": "Added (S2): through the real EventBus, real manager, UIAccessManager and window, LAYER_VISIBILITY_CHANGED 'SQL-DB' and CONDITIONS_CHANGED '.\\\\sql-db' each request one refresh for the open 'sql-db' window; 'other-db' and an aliased path with another bid request none. Failed before the fix.",
         "DetachedWorldLifecycleTests.test_an_open_view_without_a_source_is_refused_before_anything_opens": "ADDED 2026-11-26 (author note; not independently reviewed): Failed first: open_view without navigation_source raises TypeError and no window is built.",
         "DetachedWorldLifecycleTests.test_open_view_hands_its_own_source_to_a_new_and_an_open_window": "ADDED 2026-11-26 (author note; not independently reviewed): Failed first: for every source, the new window gets it and reopening an open window passes it to load_view.",
-        "DetachedLifecycleBranchTests.test_the_window_asks_the_main_window_rule_whether_an_item_is_editable": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Failed first against the unfixed code; A3: the detached window's item check is UIAccessManager.is_allowed(EDIT_PLAN_ITEMS, resource); killed by the not-wired mutant."
+        "DetachedLifecycleBranchTests.test_the_window_asks_the_main_window_rule_whether_an_item_is_editable": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Failed first against the unfixed code; A3: the detached window's item check is UIAccessManager.is_allowed(EDIT_PLAN_ITEMS, resource); killed by the not-wired mutant.",
+        "DetachedLifecycleBranchTests.test_the_window_reads_the_holder_from_the_polled_lock_state": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; the manager's _resource_lock_holder reads UIAccessManager.lock_holder (the poll's lock state) and answers None without an access manager."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -37075,6 +37090,9 @@
       ],
       "changes_2026-12-16": [
         "2026-12-16 union lock, lock holder and schema helper: the creation test asserts the window's item check is the manager's _resource_edit_allowed (A3)."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 detached holder tooltip and stray-folder baseline: the creation test also asserts the window's lock lookup is the manager's _resource_lock_holder."
       ]
     },
     "tests/presentation/modes/test_cursor.py": {
@@ -39625,7 +39643,14 @@
         "DetachedWindowScaleAndTakeoffProjectionTests.test_an_access_refresh_without_an_item_check_keeps_the_refusal": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Failed first against the unfixed code; A3: without an item check a refresh never clears the refusal.",
         "DetachedWindowScaleAndTakeoffProjectionTests.test_the_refusal_clears_on_another_selection": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: A3: another selection clears the refusal (split from ..._or_an_access_refresh).",
         "DetachedWindowScaleAndTakeoffProjectionTests.test_a_gesture_the_writer_refuses_names_the_holder_in_the_status_bar": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 2): the detached window names the holder in its status bar on a writer refusal.",
-        "DetachedWindowScaleAndTakeoffProjectionTests.test_a_gesture_refused_without_a_holder_posts_no_notice": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Added after the mutation sweep (window_refusal_without_holder survived); now kills it. It reads geometry_edit_refused with a False default because the fake sets it only when called."
+        "DetachedWindowScaleAndTakeoffProjectionTests.test_a_gesture_refused_without_a_holder_posts_no_notice": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Added after the mutation sweep (window_refusal_without_holder survived); now kills it. It reads geometry_edit_refused with a False default because the fake sets it only when called.",
+        "DetachedWindowLockHolderTooltipTests.test_a_held_child_takeoff_or_annotation_is_named_like_the_main_view": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; a held child takeoff is named on its parent and a held annotation on itself, as in the main plan view; an unknown item names nobody. Killed by the children-ignored and annotation-ignored mutants.",
+        "DetachedWindowLockHolderTooltipTests.test_an_item_released_while_hovering_shows_no_holder_on_the_next_tooltip": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; real TakeoffPlanView and QHelpEvent: the tooltip shows the holder, and after the lock is released the next ToolTip event shows nothing and hides the tooltip.",
+        "DetachedWindowLockHolderTooltipTests.test_hovering_an_item_another_session_holds_names_the_holder": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; real TakeoffPlanView and QHelpEvent: hovering a held takeoff shows 'This item is being edited by Alice on PC-7.'.",
+        "DetachedWindowLockHolderTooltipTests.test_hovering_an_item_nobody_holds_shows_no_holder": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; a free item shows no tooltip; the window asks for exactly the item and its child takeoff. Killed by the any-resource-named mutant.",
+        "DetachedWindowLockHolderTooltipTests.test_mouse_moves_never_ask_for_the_holder": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; cursor updates on mouse moves never call the lock lookup (failed first only because the window had no lookup setter).",
+        "DetachedWindowLockHolderTooltipTests.test_the_window_gives_its_plan_view_the_holder_message": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; a real DetachedPageViewWindow around the recording plan view installs _plan_item_lock_message as the provider. Killed by the window-not-wired mutant.",
+        "DetachedWindowLockHolderTooltipTests.test_without_a_lookup_or_a_saved_bid_no_holder_is_named": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; no lookup, no view, no bid ref or a non-numeric bid names nobody."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -40018,6 +40043,9 @@
       "changes_2026-12-16": [
         "2026-12-16 SQL lock hunt: plan geometry follows the borrow rule: a write made under a selection or dialog lease borrows it; nothing is consumed, released or reacquired, and the lease ends once at deselect or close (bug 1): the selection lease is held through the write (_geometry_edit_lease_holds) and settled once (_settling_geometry_completion); kept while the selection is unchanged and editable, released after a selection change, at deselect exactly once; window builders without __init__ set the hold counter.",
         "2026-12-16 access marker and lock findings: test_a_property_queue_error_restores_the_edit_frees_marks_and_token expects the selection lease kept with no hold (finding b); the __new__ window builder sets _geometry_edit_refusal. 2026-12-16 union lock, lock holder and schema helper: the builder also sets _geometry_edit_refused_resources and _resource_edit_check; the refusal test split into the A3 clearing tests."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 detached holder tooltip and stray-folder baseline: _RECORDING_PLAN_VIEW_METHODS gains set_plan_item_lock_message_provider (checked against the real TakeoffPlanView)."
       ]
     },
     "tests/presentation/windows/test_mesh_view_window.py": {
@@ -48325,10 +48353,19 @@
         "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined.",
         "2026-12-15 second ruff round: PLW1514: explicit utf-8 encoding when the fixture file is written."
       ],
-      "reviewed_tests": {},
+      "reviewed_tests": {
+        "MainTests.test_a_baseline_time_that_is_not_text_is_refused": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; a state whose taken_at is not text is an invalid snapshot (exit 2). Killed by the time-type-unchecked mutant.",
+        "MainTests.test_a_baseline_without_a_time_still_compares": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; an older state without taken_at compares with the plain result lines.",
+        "MainTests.test_a_second_snapshot_keeps_the_baseline_unless_replace_is_given": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; a second snapshot is refused (exit 2) and leaves the baseline byte for byte, so the compare still finds what appeared after it; --replace starts a new baseline. Killed by the overwrite mutant.",
+        "MainTests.test_replace_is_offered_only_by_snapshot": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; compare rejects --replace (argparse exit 2).",
+        "MainTests.test_the_snapshot_records_when_it_was_taken": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; the state stores taken_at from _now(). Killed by the time-not-recorded mutant."
+      },
       "second_pass": {
         "reviewed_tests": {}
-      }
+      },
+      "changes_2026-12-17": [
+        "2026-12-17 detached holder tooltip and stray-folder baseline: _Case pins stray._now; the exact result lines name their baseline (_CLEAN, 'N stray finding(s) since ...'); the three tests that re-baseline the same state pass --replace; _run_with_fingerprint_limit forwards extra arguments."
+      ]
     },
     "tests/tools/test_prepare_tower_crane_asset.py": {
       "changes_2026-12-14": [
@@ -48864,11 +48901,12 @@
     "tests/helpers/sql/lock_hunt.py": "Added 2026-12-16 (SQL lock hunt): seeded lock sequences over two to four TwoSessionModel clients with per-step lock invariants; 5,000 seeds clean; kills the retained-token, dependency-overlap and consume-on-commit mutants.",
     "tests/presentation/managers/permission_support.py": "2026-12-16: the sidebar fake's set_edit_enabled takes condition_edit_allowed (finding d).",
     "tests/presentation/windows/detached_annotation_support.py": "2026-12-16: FakeDetachedPlanView gained set_geometry_edit_refused (finding c).",
-    "tests/presentation/windows/detached_lifecycle_support.py": "2026-12-16: FakeConstructedWindow.set_resource_edit_check records the item check (A3).",
+    "tests/presentation/windows/detached_lifecycle_support.py": "2026-12-16: FakeConstructedWindow.set_resource_edit_check records the item check (A3). 2026-12-17: FakeConstructedWindow.set_lock_holder_lookup records the manager's lookup.",
     "tests/helpers/sql/collaboration.py": "2026-12-16: _BlockingDraftRegistry blocks in add (where a draft is registered) instead of begin. 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: the fake acquire refusal says lock_holder_message(None), as the real store does for an owner without a name, instead of its own '<type> <id> is being edited by another session.'",
     "tests/helpers/sql/sqlite_v1_database.py": "2026-12-16: new. Generates the v1 SQL model (every table and column of the reference schema, the six tables without BidUID) as SQLite, translates the writer's T-SQL (dbo., lock hints, ISNULL, OUTPUT INSERTED, TOP), seeds two bids and global rows, and runs the real SqlWriter and SqlReader on it. Generated data only.",
     "tests/helpers/sql/sqlite_lock_validation.py": "2026-12-16 (2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child): ostv.Sessions gains MachineName and add_session(computer=) so the writer's validation SQL can return the [Computer] column on sqlite. Author notes, not independently reviewed.",
-    "tests/helpers/skips.py": "2026-12-16 (2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child): ruff_command() returns the ruff executable on PATH, else (sys.executable, '-m', 'ruff') when the module is installed, else None; requires_ruff skips only when ruff is not installed at all. Pinned by RuffCommandTests. Author notes, not independently reviewed."
+    "tests/helpers/skips.py": "2026-12-16 (2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child): ruff_command() returns the ruff executable on PATH, else (sys.executable, '-m', 'ruff') when the module is installed, else None; requires_ruff skips only when ruff is not installed at all. Pinned by RuffCommandTests. Author notes, not independently reviewed.",
+    "tests/presentation/windows/detached_controls_support.py": "2026-12-17: FakeToolbarPlanView accepts set_plan_item_lock_message_provider (the window installs its holder message)."
   },
   "pending_findings": [
     {
@@ -50054,6 +50092,16 @@
       "guards": "check_architecture, architecture tests (148 OK), check_ui_texts, check_text_wording, check_dependencies, compileall (bytecode in scratch), git -c core.whitespace=cr-at-eol diff --check, ruff check and ruff format --check (--no-cache), stray-folder compare (no stray folders), no .pyc/.ruff_cache/control characters: all clean.",
       "full_suite": "Round 1 of at most 4: python -X faulthandler -m unittest discover -s tests -t . -v: 20,738 tests OK in 1,151 s, 51 skipped (20 live SQL, 6 client SQL environment, 6 native Qt platform, 6 slow scenarios, 5 POSIX root, 3 reference MDB, 2 S-100 sheet, 1 S101 sheet, 1 SQL lifecycle, 1 presentation corpus).",
       "real_files": "SHA-256 and timestamps of OST Projects.mdb, config.json, file_state.json, license_cache.json, pending_sql_operations.json, workspace_state.json and app.log identical before and after every run."
+    },
+    "round_2026-12-17_detached_tooltip_stray_baseline": {
+      "date": "2026-12-17",
+      "scope": "Detached holder tooltip (window, manager, fakes) and the stray-folder baseline routine (tool, tests, AGENTS.md); read-only live T-SQL validation of the Delete Bid cleanup and the bid_missing validation branch; the LF warning diagnosis (no repository change).",
+      "tests_first": "The 10 new window and manager tests errored against the unchanged code (no set_lock_holder_lookup, _plan_item_lock_message or _resource_lock_holder); the stray tests failed against the unchanged tool (no _now, no --replace, no taken_at).",
+      "mutations": "In memory only, 9 of 9 killed: t2_window_not_wired 1/7, t2_manager_not_wired 1/203, t2_children_ignored 2/7, t2_any_resource_named 3/7, t2_annotation_ignored 1/7, t4_overwrites_baseline 1/123, t4_time_not_recorded 18/123, t4_compare_hides_baseline 16/123, t4_time_type_unchecked 1/123.",
+      "affected": "19 modules (primary, import and integration references of window.py, detached_page_view_manager.py and check_stray_folders.py, the changed test modules and every test importing detached_controls_support or detached_lifecycle_support): forward 1,306 tests OK, reversed 1,306 tests OK.",
+      "live": "Read-only on the configured SQL Server; write counters identical before and after every run. The login has no SHOWPLAN permission, so the statements were checked with PARSEONLY, NOEXEC (compiles and binds names, runs nothing), sys.dm_exec_describe_first_result_set and INFORMATION_SCHEMA: both statements compile; the validation batch returns Kind nvarchar(14) NOT NULL, Owner nvarchar(256), ExpectedOrdinal int, ActualToken timestamp, Computer nvarchar(256); every referenced table and column exists.",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, ruff check, ruff format --check, compileall (bytecode in scratch), git -c core.whitespace=cr-at-eol diff --check: all clean. Architecture tests: 148 OK, 2 skipped.",
+      "full_suite": "not run, by rule"
     }
   },
   "skip_observations": [

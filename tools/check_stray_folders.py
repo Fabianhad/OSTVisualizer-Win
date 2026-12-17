@@ -1,9 +1,15 @@
 """Detect stray folders that a test or mutation run leaves outside its temp dir.
-Run it as a script, outside the unit tests, before and after a full test or
-mutation run:
+Run it as a script, outside the unit tests: one snapshot as the very first
+step of a round, before any test or mutation run, and one compare as the very
+last step, against that same baseline:
     python tools/check_stray_folders.py snapshot --state <file>
-    ... run the suite or the mutation sweep ...
+    ... every test run and mutation sweep of the round ...
     python tools/check_stray_folders.py compare --state <file>
+``snapshot`` refuses to overwrite an existing state file, so a later snapshot
+cannot silently shorten the window the compare covers; ``--replace`` starts a
+new baseline on purpose. The state records when it was taken, and ``compare``
+names that time in its result line ("no stray folders since the snapshot
+taken at ..."), so a report shows exactly which window was checked.
 ``snapshot`` records the top level of the system drive root (name, kind,
 mtime, and size for files), a recursive fingerprint of the three known stray
 folders (``T``, ``outside``, ``OSTVTemp``) when they exist, and the number of
@@ -42,6 +48,7 @@ import os
 import stat
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
@@ -206,6 +213,11 @@ def _is_junction(info):
     return getattr(info, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
 
 
+def _now():
+    """Return the local time of a snapshot, to the second, with its offset."""
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
 def take_snapshot(root, temp):
     entries = scan_root(root)
     return {
@@ -360,6 +372,7 @@ def _load_state(path):
         and all(_valid_entry(entry) for entry in data["entries"].values())
         and isinstance(data.get("suspects"), dict)
         and all(_valid_fingerprint(entry) for entry in data["suspects"].values())
+        and isinstance(data.get("taken_at", ""), str)
     )
     if not valid:
         raise unexpected_structure()
@@ -381,10 +394,16 @@ def _snapshot_command(args, root, temp, repo_root):
     problem = state_path_problem(args.state, root, repo_root, args.allow_repo)
     if problem:
         return _error(problem)
+    if os.path.isfile(args.state) and not args.replace:
+        return _error(
+            f"the state file already holds a baseline: {args.state}; compare "
+            "against it, or pass --replace to start a new one"
+        )
     try:
         snap = take_snapshot(root, temp)
     except OSError as exc:
         return _error(f"cannot scan {root}: {exc}")
+    snap["taken_at"] = _now()
     text = json.dumps(snap, indent=1, sort_keys=True)  # before the file is created
     try:
         with open(args.state, "w", encoding="utf-8") as handle:
@@ -446,12 +465,14 @@ def _compare_command(args, root, temp, ignored):
         echo(f"check_stray_folders: {warning}", file=sys.stderr)
     explicit = frozenset(name.casefold() for name in args.ignore)
     findings = compare_snapshots(before, after, ignored, explicit)
+    taken_at = before.get("taken_at")
+    since = f" since the snapshot taken at {taken_at}" if taken_at else ""
     if not findings:
-        echo("no stray folders")
+        echo(f"no stray folders{since}")
         return 0
     for finding in findings:
         echo(finding)
-    echo(f"{len(findings)} stray finding(s)")
+    echo(f"{len(findings)} stray finding(s){since}")
     return 1
 
 
@@ -478,6 +499,12 @@ def _parser():
             action="store_true",
             help="allow the state file inside the repository",
         )
+        if name == "snapshot":
+            command.add_argument(
+                "--replace",
+                action="store_true",
+                help="overwrite an existing state file (starts a new baseline)",
+            )
     return parser
 
 

@@ -25,6 +25,9 @@ _DEEP_PATH_LENGTH = 320
 
 
 _NS = 1_000_000_000
+_TAKEN_AT = "2026-01-02T03:04:05-05:00"
+_SINCE = f" since the snapshot taken at {_TAKEN_AT}"
+_CLEAN = f"no stray folders{_SINCE}\n"
 
 
 def _expected_an_oserror() -> AssertionError:
@@ -42,6 +45,9 @@ class _Case(unittest.TestCase):
         for folder in (self.root, self.temp, self.repo, self.states):
             os.makedirs(folder)
         self.state = os.path.join(self.states, "state.json")
+        clock = patch.object(stray, "_now", return_value=_TAKEN_AT)
+        clock.start()
+        self.addCleanup(clock.stop)
 
     def _sandboxed(self, path):
         real = os.path.realpath(path)
@@ -1059,7 +1065,7 @@ class MainTests(_Case):
         self._folder("Folder")
         self.assertEqual(self._run("snapshot")[0], 0)
         code, out, err = self._run("compare")
-        self.assertEqual((code, out, err), (0, "no stray folders\n", ""))
+        self.assertEqual((code, out, err), (0, _CLEAN, ""))
 
     def test_compare_fails_on_a_new_top_level_entry_and_prints_each_finding(self):
         self.assertEqual(self._run("snapshot")[0], 0)
@@ -1072,7 +1078,7 @@ class MainTests(_Case):
             [
                 "NEW top-level folder: Surprise",
                 "NEW top-level file: new.txt",
-                "2 stray finding(s)",
+                f"2 stray finding(s){_SINCE}",
             ],
         )
         self.assertNotIn("no stray folders", out)
@@ -1111,7 +1117,7 @@ class MainTests(_Case):
         self._folder("$Recycle.Bin", mtime=1_800_000_000)
         self.assertEqual(
             self._run("compare", windows=True),
-            (0, "no stray folders\n", ""),
+            (0, _CLEAN, ""),
         )
         code, out, _err = self._run("compare", windows=False)
         self.assertEqual(code, 1)
@@ -1129,7 +1135,7 @@ class MainTests(_Case):
             [
                 "NEW top-level folder: Recovery",
                 "NEW top-level file: pagefile.sys",
-                "2 stray finding(s)",
+                f"2 stray finding(s){_SINCE}",
             ],
         )
 
@@ -1138,7 +1144,7 @@ class MainTests(_Case):
         self._folder("Recovery")
         self.assertEqual(
             self._run("compare", "--ignore", "RECOVERY", windows=True),
-            (0, "no stray folders\n", ""),
+            (0, _CLEAN, ""),
         )
 
     def test_ignore_option_adds_names_case_insensitively_and_repeats(self):
@@ -1149,7 +1155,8 @@ class MainTests(_Case):
         code, out, _err = self._run("compare", "--ignore", "ALPHA", "--ignore", "beta")
         self.assertEqual(code, 1)
         self.assertEqual(
-            out.splitlines(), ["NEW top-level folder: Gamma", "1 stray finding(s)"]
+            out.splitlines(),
+            ["NEW top-level folder: Gamma", f"1 stray finding(s){_SINCE}"],
         )
 
     def _fill_known_strays(self):
@@ -1166,13 +1173,13 @@ class MainTests(_Case):
     def test_known_stray_folders_that_existed_and_did_not_change_are_not_strays(self):
         self._fill_known_strays()
         self.assertEqual(self._run("snapshot")[0], 0)
-        self.assertEqual(self._run("compare"), (0, "no stray folders\n", ""))
+        self.assertEqual(self._run("compare"), (0, _CLEAN, ""))
 
     def test_an_empty_known_stray_folder_that_existed_before_is_not_a_stray(self):
         for name in ("T", "outside", "OSTVTemp"):
             self._folder(name)
         self.assertEqual(self._run("snapshot")[0], 0)
-        self.assertEqual(self._run("compare"), (0, "no stray folders\n", ""))
+        self.assertEqual(self._run("compare"), (0, _CLEAN, ""))
 
     def test_known_stray_folders_that_appear_after_the_snapshot_fail(self):
         self.assertEqual(self._run("snapshot")[0], 0)
@@ -1192,7 +1199,7 @@ class MainTests(_Case):
         for line in lines[:3]:
             self.assertTrue(line.endswith(", new since the snapshot)"))
         self.assertIn("osp_importer.py", out)
-        self.assertEqual(lines[3], "3 stray finding(s)")
+        self.assertEqual(lines[3], f"3 stray finding(s){_SINCE}")
 
     def test_a_known_stray_folder_that_changed_after_the_snapshot_fails(self):
         self._fill_known_strays()
@@ -1210,7 +1217,7 @@ class MainTests(_Case):
                     f"STRAY top-level entry: outside ({cause}, content changed since "
                     "the snapshot (entries counted: 4 -> 4))"
                 ),
-                "1 stray finding(s)",
+                f"1 stray finding(s){_SINCE}",
             ],
         )
 
@@ -1218,7 +1225,8 @@ class MainTests(_Case):
         for name in ("T", "outside", "OSTVTemp"):
             with self.subTest(name=name):
                 folder = self._folder(name)
-                self.assertEqual(self._run("snapshot")[0], 0)
+                # each name starts its own baseline in the same state file
+                self.assertEqual(self._run("snapshot", "--replace")[0], 0)
                 with open(os.path.join(folder, "late.txt"), "wb") as handle:
                     handle.write(b"x")
                 code, out, _err = self._run("compare")
@@ -1232,7 +1240,7 @@ class MainTests(_Case):
         self.assertEqual(self._run("snapshot")[0], 0)
         for name in ("T", "outside", "OSTVTemp"):
             shutil.rmtree(os.path.join(self.root, name))
-        self.assertEqual(self._run("compare"), (0, "no stray folders\n", ""))
+        self.assertEqual(self._run("compare"), (0, _CLEAN, ""))
 
     def test_ignoring_a_known_stray_name_does_not_hide_a_change(self):
         self._folder("T")
@@ -1301,6 +1309,68 @@ class MainTests(_Case):
         code, _out, err = self._run("snapshot", "--allow-repo", state=inside)
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(os.path.isfile(inside))
+
+    def test_a_second_snapshot_keeps_the_baseline_unless_replace_is_given(self):
+        self.assertEqual(self._run("snapshot")[0], 0)
+        with open(self.state, "rb") as handle:
+            baseline = handle.read()
+        self._folder("Surprise")
+        code, out, err = self._run("snapshot")
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(
+            err,
+            "check_stray_folders: the state file already holds a baseline: "
+            f"{self.state}; compare against it, or pass --replace to start a "
+            "new one\n",
+        )
+        with open(self.state, "rb") as handle:
+            self.assertEqual(handle.read(), baseline)
+        code, out, _err = self._run("compare")
+        self.assertEqual(
+            (code, out.splitlines()),
+            (1, ["NEW top-level folder: Surprise", f"1 stray finding(s){_SINCE}"]),
+        )
+        self.assertEqual(self._run("snapshot", "--replace")[0], 0)
+        self.assertEqual(self._run("compare"), (0, _CLEAN, ""))
+
+    def test_the_snapshot_records_when_it_was_taken(self):
+        self.assertEqual(self._run("snapshot")[0], 0)
+        with open(self.state, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["taken_at"], _TAKEN_AT)
+
+    def test_a_baseline_without_a_time_still_compares(self):
+        self.assertEqual(self._run("snapshot")[0], 0)
+        with open(self.state, encoding="utf-8") as handle:
+            data = json.load(handle)
+        del data["taken_at"]
+        with open(self.state, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        self.assertEqual(self._run("compare"), (0, "no stray folders\n", ""))
+        self._folder("Late")
+        code, out, _err = self._run("compare")
+        self.assertEqual(
+            (code, out.splitlines()),
+            (1, ["NEW top-level folder: Late", "1 stray finding(s)"]),
+        )
+
+    def test_a_baseline_time_that_is_not_text_is_refused(self):
+        self.assertEqual(self._run("snapshot")[0], 0)
+        with open(self.state, encoding="utf-8") as handle:
+            data = json.load(handle)
+        data["taken_at"] = 5
+        with open(self.state, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        code, out, err = self._run("compare")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("is not a valid snapshot", err)
+
+    def test_replace_is_offered_only_by_snapshot(self):
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as caught,
+        ):
+            self._run("compare", "--replace")
+        self.assertEqual(caught.exception.code, 2)
 
     def test_snapshot_never_creates_the_state_folder(self):
         missing = os.path.join(self.states, "new_top", "state.json")
@@ -1432,7 +1502,7 @@ class MainTests(_Case):
         with open(self.state, "w", encoding="utf-8") as handle:
             json.dump(data, handle)
         code, out, _err = self._run("compare")
-        self.assertEqual((code, out), (0, "no stray folders\n"))
+        self.assertEqual((code, out), (0, _CLEAN))
 
     def test_compare_with_a_state_for_another_root_or_temp_is_an_error(self):
         self.assertEqual(self._run("snapshot")[0], 0)
@@ -1508,14 +1578,14 @@ class MainTests(_Case):
             return str(exc)
         raise _expected_an_oserror()
 
-    def _run_with_fingerprint_limit(self, command, limit):
+    def _run_with_fingerprint_limit(self, command, limit, *extra):
         real = stray.fingerprint_tree
 
         def limited(path):
             return real(path, limit=limit)
 
         with patch.object(stray, "fingerprint_tree", limited):
-            return self._run(command)
+            return self._run(command, *extra)
 
     def _stray_folder_with_files(self, count):
         folder = self._folder("T")
@@ -1539,24 +1609,26 @@ class MainTests(_Case):
         self.assertEqual(self._run_with_fingerprint_limit("snapshot", 3)[0], 0)
         # unchanged: same exit code as without the warning
         code, out, err = self._run_with_fingerprint_limit("compare", 3)
-        self.assertEqual((code, out, err), (0, "no stray folders\n", warning))
+        self.assertEqual((code, out, err), (0, _CLEAN, warning))
         # truncated only in the snapshot
         code, out, err = self._run("compare")
         self.assertEqual((code, err), (1, warning))
         self.assertIn("STRAY top-level entry: T (", out)
         # truncated only at compare time
-        self.assertEqual(self._run("snapshot")[0], 0)
+        self.assertEqual(self._run("snapshot", "--replace")[0], 0)
         code, out, err = self._run_with_fingerprint_limit("compare", 3)
         self.assertEqual((code, err), (1, warning))
 
     def test_compare_does_not_warn_without_a_truncated_fingerprint(self):
         self._stray_folder_with_files(2)
         self.assertEqual(self._run("snapshot")[0], 0)
-        self.assertEqual(self._run("compare"), (0, "no stray folders\n", ""))
-        self.assertEqual(self._run_with_fingerprint_limit("snapshot", 3)[0], 0)
+        self.assertEqual(self._run("compare"), (0, _CLEAN, ""))
+        self.assertEqual(
+            self._run_with_fingerprint_limit("snapshot", 3, "--replace")[0], 0
+        )
         self.assertEqual(
             self._run_with_fingerprint_limit("compare", 3),
-            (0, "no stray folders\n", ""),
+            (0, _CLEAN, ""),
         )
 
     def test_the_truncation_warning_names_the_largest_bound_and_prints_once(self):
@@ -1600,7 +1672,7 @@ class MainTests(_Case):
             f"snapshot written to {self.state}: 0 top-level entries, "
             "ostv_osp_* folders unreadable\n",
         )
-        self.assertEqual(self._run("compare"), (0, "no stray folders\n", ""))
+        self.assertEqual(self._run("compare"), (0, _CLEAN, ""))
 
     def test_compare_reports_a_root_that_can_no_longer_be_scanned(self):
         self.assertEqual(self._run("snapshot")[0], 0)

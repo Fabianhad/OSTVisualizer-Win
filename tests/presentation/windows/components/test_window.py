@@ -43,9 +43,11 @@ from ost_visualizer.domain.entities.annotation import (
 )
 from ost_visualizer.domain.entities.annotation_view import AnnotationView
 from ost_visualizer.domain.entities.bid import Bid
+from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.entities.workspace_state import (
     DetachedWindowState,
 )
@@ -53,6 +55,10 @@ from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.actions.action_ids import ACTION_COPY, ACTION_PASTE
 from ost_visualizer.presentation.components.page_combo import _ITEM_ROLE_PRECHECK_ICON
+from ost_visualizer.presentation.components.plan_view.components import (
+    selection_manager as selection_manager_module,
+)
+from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.config import (
     COMPACT_MARGINS,
     COMPACT_SPACING,
@@ -132,6 +138,14 @@ from ost_visualizer.presentation.windows.view_window import (
     ViewWindow,
 )
 from tests.helpers.raised import Raised
+from tests.presentation.components.plan_view.overlay_support import (
+    FakeAnnotationRenderer,
+    FakeColorService,
+    FakeLinearGeometry,
+    FakeLoadCoordinator,
+    FakeRenderingService,
+    FakeTakeoffRenderer,
+)
 from tests.presentation.coordinators.hotlink_navigation_support import (
     _hotlink_annotation,
     _named_view_annotation,
@@ -4529,6 +4543,7 @@ _RECORDING_PLAN_VIEW_METHODS = (
     "set_annotation_placement_allowed_fn",
     "set_paste_allowed_fn",
     "set_named_view_name_validator",
+    "set_plan_item_lock_message_provider",
     "set_roping_selection_method",
     "set_inactive_object_color",
     "set_disable_high_resolution_images",
@@ -12212,3 +12227,164 @@ class DetachedWindowA3GapTests(_DetachedPageViewManagerLifecycleFixture):
             ("p1",),
         )
         self.assertEqual(queued.geometry_calls, [])
+
+
+class DetachedWindowLockHolderTooltipTests(unittest.TestCase):
+    """A detached window names who holds the hovered item, like the main plan
+    view: the window resolves the item from its own page and asks the poll's
+    lock state, only on Qt's ToolTip event."""
+
+    HELD = "This item is being edited by Alice on PC-7."
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _plan_view(self):
+        view = TakeoffPlanView(
+            color_service=FakeColorService(),
+            rendering_service=FakeRenderingService(),
+            load_coordinator=FakeLoadCoordinator(),
+            takeoff_renderer=FakeTakeoffRenderer(),
+            annotation_renderer=FakeAnnotationRenderer(),
+            linear_geometry=FakeLinearGeometry(),
+        )
+        self.addCleanup(lambda: delete(view) if isValid(view) else None)
+        self.addCleanup(view.cleanup)
+        view.resize(300, 300)
+        item = QtWidgets.QGraphicsRectItem(0.0, 0.0, 40.0, 40.0)
+        item.setData(0, "t1")
+        view._scene.addItem(item)
+        view._current_conditions = {
+            "c": Condition(
+                uid="c", condition_type=Condition.TYPE_LINEAR, layer_visible=True
+            )
+        }
+        view._current_takeoffs = {"t1": Takeoff(uid="t1", condition_uid="c")}
+        return view
+
+    def _window(self, plan_view, holders, asked):
+        window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
+        window.plan_view = plan_view
+        window.view = SimpleNamespace(bid_ref=BidRef("bid.mdb", "7"))
+        window.page_data = SimpleNamespace(
+            takeoffs=[
+                Takeoff(uid="t1", condition_uid="c", page_uid="p1"),
+                Takeoff(uid="t3", condition_uid="c", page_uid="p1", parent_uid="t1"),
+            ]
+        )
+
+        def lookup(resource):
+            asked.append(resource)
+            return holders.get(resource)
+
+        window.set_lock_holder_lookup(lookup)
+        return window
+
+    def _hovered_window(self, holders):
+        asked = []
+        plan_view = self._plan_view()
+        window = self._window(plan_view, holders, asked)
+        plan_view.set_plan_item_lock_message_provider(window._plan_item_lock_message)
+        return window, plan_view, asked
+
+    def _hover(self, plan_view, viewport_pos):
+        shown = []
+        tooltip = SimpleNamespace(
+            showText=lambda *args: shown.append(("show", args[1])),
+            hideText=lambda: shown.append(("hide",)),
+        )
+        event = QtGui.QHelpEvent(
+            QtCore.QEvent.Type.ToolTip,
+            viewport_pos,
+            plan_view.viewport().mapToGlobal(viewport_pos),
+        )
+        with patch.object(selection_manager_module, "QToolTip", tooltip):
+            plan_view.viewportEvent(event)
+        return shown
+
+    def _over(self, plan_view):
+        return plan_view.mapFromScene(QtCore.QPointF(20.0, 20.0))
+
+    def test_hovering_an_item_another_session_holds_names_the_holder(self):
+        holders = {ResourceRef("takeoff", "t1", 7): LockHolder("Alice", "PC-7")}
+        _window, plan_view, asked = self._hovered_window(holders)
+        self.assertEqual(
+            self._hover(plan_view, self._over(plan_view)), [("show", self.HELD)]
+        )
+        self.assertIn(ResourceRef("takeoff", "t1", 7), asked)
+
+    def test_an_item_released_while_hovering_shows_no_holder_on_the_next_tooltip(self):
+        holders = {ResourceRef("takeoff", "t1", 7): LockHolder("Alice", "PC-7")}
+        _window, plan_view, _asked = self._hovered_window(holders)
+        over = self._over(plan_view)
+        self.assertEqual(self._hover(plan_view, over), [("show", self.HELD)])
+        holders.clear()
+        shown = self._hover(plan_view, over)
+        self.assertNotIn("show", [entry[0] for entry in shown])
+        self.assertIn(("hide",), shown)
+
+    def test_hovering_an_item_nobody_holds_shows_no_holder(self):
+        _window, plan_view, asked = self._hovered_window({})
+        shown = self._hover(plan_view, self._over(plan_view))
+        self.assertNotIn("show", [entry[0] for entry in shown])
+        self.assertEqual(
+            asked,
+            [ResourceRef("takeoff", "t1", 7), ResourceRef("takeoff", "t3", 7)],
+        )
+
+    def test_mouse_moves_never_ask_for_the_holder(self):
+        holders = {ResourceRef("takeoff", "t1", 7): LockHolder("Alice", "PC-7")}
+        _window, plan_view, asked = self._hovered_window(holders)
+        over = self._over(plan_view)
+        plan_view._update_cursor(over)
+        plan_view._update_cursor(over + QtCore.QPoint(3, 3))
+        self.assertEqual(asked, [])
+
+    def test_a_held_child_takeoff_or_annotation_is_named_like_the_main_view(self):
+        annotation = BidAnnotation(
+            uid="a1", annotation_type="line", page_uid="p1", layer_uid="l1"
+        )
+        plan_view = SimpleNamespace(
+            get_takeoff=lambda uid: (
+                Takeoff(uid="t1", condition_uid="c") if uid == "t1" else None
+            ),
+            get_annotation=lambda uid: annotation if uid == "a1" else None,
+        )
+        cases = (
+            ("t1", ResourceRef("takeoff", "t3", 7)),
+            ("a1", ResourceRef("annotation", "line/a1", 7)),
+        )
+        for uid, held in cases:
+            with self.subTest(uid=uid):
+                window = self._window(
+                    plan_view, {held: LockHolder("Alice", "PC-7")}, []
+                )
+                self.assertEqual(window._plan_item_lock_message(uid), self.HELD)
+                self.assertEqual(window._plan_item_lock_message("missing"), "")
+
+    def test_without_a_lookup_or_a_saved_bid_no_holder_is_named(self):
+        holders = {ResourceRef("takeoff", "t1", 7): LockHolder("Alice", "PC-7")}
+        plan_view = SimpleNamespace(
+            get_takeoff=lambda uid: Takeoff(uid="t1", condition_uid="c"),
+            get_annotation=lambda uid: None,
+        )
+        window = self._window(plan_view, holders, [])
+        window.set_lock_holder_lookup(None)
+        self.assertEqual(window._plan_item_lock_message("t1"), "")
+        window = self._window(plan_view, holders, [])
+        for view in (
+            None,
+            SimpleNamespace(bid_ref=None),
+            SimpleNamespace(bid_ref=BidRef("bid.mdb", "new")),
+        ):
+            with self.subTest(view=view):
+                window.view = view
+                self.assertEqual(window._plan_item_lock_message("t1"), "")
+
+    def test_the_window_gives_its_plan_view_the_holder_message(self):
+        window = _recording_window(self)
+        self.assertEqual(
+            window.plan_view.calls_named("set_plan_item_lock_message_provider"),
+            [((window._plan_item_lock_message,), {})],
+        )

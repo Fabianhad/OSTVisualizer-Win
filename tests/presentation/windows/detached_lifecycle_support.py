@@ -113,9 +113,13 @@ class FakeConstructedWindow:
         self.annotation_tools_enabled = False
         self.closed = False
         self.resource_edit_check = None
+        self.lock_holder_lookup = None
 
     def set_resource_edit_check(self, check):
         self.resource_edit_check = check
+
+    def set_lock_holder_lookup(self, lookup):
+        self.lock_holder_lookup = lookup
 
     def set_access_state(self, access_state):
         self.annotation_tools_enabled = access_state.can_place_annotations

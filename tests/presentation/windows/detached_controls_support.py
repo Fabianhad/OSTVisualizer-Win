@@ -151,6 +151,9 @@ class FakeToolbarPlanView(QtWidgets.QWidget):
     def set_paste_allowed_fn(self, _callback):
         pass
 
+    def set_plan_item_lock_message_provider(self, _provider):
+        pass
+
     def set_named_view_name_validator(self, _callback):
         pass
 

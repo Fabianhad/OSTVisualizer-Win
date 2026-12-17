@@ -792,6 +792,10 @@ class DetachedPageViewManager(IShutdownAware):
             Feature.EDIT_PLAN_ITEMS, resource
         )
 
+    def _resource_lock_holder(self, resource):
+        manager = self._ui_access_manager
+        return manager.lock_holder(resource) if manager is not None else None
+
     def _refresh_access_state(self) -> None:
         if not self.is_view_open():
             return
@@ -1259,6 +1263,7 @@ class DetachedPageViewManager(IShutdownAware):
             return False
         try:
             window.set_resource_edit_check(self._resource_edit_allowed)
+            window.set_lock_holder_lookup(self._resource_lock_holder)
             window.set_access_state(self._get_access_state(view, page_data))
             window.area_placement_state_changed.connect(
                 self._on_window_area_placement_changed
