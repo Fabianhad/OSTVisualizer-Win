@@ -3072,6 +3072,13 @@
       "proof": "test_the_lock_of_a_still_selected_item_is_claimed_again failed first",
       "fix": "on_edit_lease_lost remembers a still-selected lease; reclaim_geometry_edit_lease asks for it again when the selected database is HEALTHY; any other selection forgets it",
       "round": "2026-12-17 own completion projection"
+    },
+    {
+      "file": "ost_visualizer/presentation/handlers/plan_view_action_handler.py, ost_visualizer/presentation/components/plan_view/view.py",
+      "defect": "two quick moves of the same item: the first save's completion refreshed the plan from the database row (the first move's geometry) over the second move's pending preview, and its callback cleared the item's pending mark although the second save was still pending, so the item flicked back until its own save returned",
+      "proof": "OwnCompletionOverANewerPreviewTests (real view, offscreen) and the two handler tests failed first against HEAD; the seeded hunt finds 108 of 1,000 seeds with the plan rule off",
+      "fix": "the handler counts each item's unanswered saves (saves complete in order), clears the pending mark only at zero, publishes only the takeoffs it released, and passes items with two or more unanswered saves to TakeoffPlanView.set_newer_local_edit_uids; refresh_current_page_overlays and shows_overlay_state keep those items' current local model; the empty default is declared on the class so views built without __init__ keep working",
+      "round": "2026-12-17 newer local preview"
     }
   ],
   "removed_tests": [
@@ -3566,6 +3573,18 @@
     {
       "test": "tests/presentation/coordinators/test_viewer_sync_coordinator.py::ViewerRemotePlanUpdateTests.test_page_switch_rejects_stale_worker_result",
       "reason": "2026-12-17 own completion projection: renamed test_page_switch_confirms_worker_result_without_applying_it; a result made obsolete by a page switch now completes as shown"
+    },
+    {
+      "test": "tests/domain/aggregates/test_config_aggregate.py::Native3dViewSettingPersistenceTests.test_a_config_saved_before_the_tower_crane_setting_keeps_cranes_on",
+      "reason": "2026-12-17 newer local preview: moved to tests/domain/entities/test_config.py::LegacyConfigDictTests.test_a_config_saved_before_the_tower_crane_setting_keeps_cranes_on (it exercises Config.from_dict; owner question answered)"
+    },
+    {
+      "test": "tests/domain/aggregates/test_config_aggregate.py::PdfPageNamingConfigTests.test_a_config_saved_before_the_setting_keeps_extracted_names",
+      "reason": "2026-12-17 newer local preview: moved to tests/domain/entities/test_config.py::LegacyConfigDictTests.test_a_config_saved_before_the_setting_keeps_extracted_names (it exercises Config.from_dict; owner question answered)"
+    },
+    {
+      "test": "tests/domain/aggregates/test_config_aggregate.py::ThemeChoiceConfigTests.test_a_config_saved_before_the_theme_setting_follows_the_system",
+      "reason": "2026-12-17 newer local preview: moved to tests/domain/entities/test_config.py::LegacyConfigDictTests.test_a_config_saved_before_the_theme_setting_follows_the_system (it exercises Config.from_dict; owner question answered)"
     }
   ],
   "evidence": [
@@ -17871,13 +17890,10 @@
         "ConditionElevationExportOptionAggregateTests.test_both_options_survive_validation_and_report_their_own_changes": "Added: both options survive validation and report their own changes. ConfigAggregate copies both new fields (a missing copy would silently reset a saved option) and reports their own changed keys.",
         "ConditionElevationExportOptionAggregateTests.test_saved_options_are_not_reset_by_loading_other_fields": "Added: saved options are not reset by loading other fields. ConfigAggregate copies both new fields (a missing copy would silently reset a saved option) and reports their own changed keys.",
         "AiTakeoffOptionAggregateTests.test_ai_takeoff_option_survives_validation_and_reload": "Added: ai takeoff option survives validation and reload. ai_takeoff_enabled survives aggregate validation, save and reload.",
-        "ThemeChoiceConfigTests.test_a_config_saved_before_the_theme_setting_follows_the_system": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: a config written before the theme setting existed loads as system.",
         "ThemeChoiceConfigTests.test_an_unknown_or_corrupt_theme_falls_back_to_system_with_one_warning": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: purple, Dark, 5, None and a list each fall back to system with exactly one warning and a corrected save.",
         "PdfPageNamingConfigTests.test_the_choices_are_extracted_and_file_name_with_extracted_by_default": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning.",
-        "PdfPageNamingConfigTests.test_a_config_saved_before_the_setting_keeps_extracted_names": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning.",
         "PdfPageNamingConfigTests.test_an_unknown_value_falls_back_to_extracted_with_one_warning": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning.",
         "Native3dViewSettingPersistenceTests.test_edges_and_tower_crane_settings_are_saved_and_reload": "ADDED 2026-12-15 (wave 13 drift review by V13d): Defaults (edges off, crane on), update_options returns exactly ['show_edges','show_tower_crane'], exactly one save with both values in to_dict, and a fresh aggregate reloads them. Would catch a missing property, missing bool() copy in _apply_config, or a missing persistence key.",
-        "Native3dViewSettingPersistenceTests.test_a_config_saved_before_the_tower_crane_setting_keeps_cranes_on": "ADDED 2026-12-15 (wave 13 drift review by V13d): Legacy dict without show_tower_crane -> Config.from_dict gives True. Sound, but it exercises Config.from_dict (entities/config.py), not ConfigAggregate: misplaced by the layout rule (belongs in tests/domain/entities/test_config.py). Not a correctness gap.",
         "ThemeChoiceConfigTests.test_the_theme_choices_are_system_dark_light_and_the_palette_themes": "CHANGED (author note): the valid set is system, dark, light and the 14 palette theme ids (Config.PALETTE_THEMES pinned to PALETTE_THEME_IDS); each value survives validation; system stays the default. Failed first (Config had no PALETTE_THEMES). Previous note: ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no theme field): the three choices, system by default, round-trip through the file and the aggregate without a correction save."
       },
       "changes_2026-11-28": [
@@ -17903,6 +17919,9 @@
       },
       "changes_2026-12-16": [
         "2026-12-16 qt-themes palette themes: the theme-choice test was renamed and pins the 14 palette ids; the unknown-theme test gained 'Nord', 'nord ' and 'solarized' (case, whitespace and an unbundled name fall back to system with one warning)."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 newer local preview: three legacy-dict tests moved to tests/domain/entities/test_config.py (LegacyConfigDictTests); 51 -> 48 tests."
       ]
     },
     "tests/domain/aggregates/test_file_state_aggregate.py": {
@@ -18403,7 +18422,10 @@
         "ConditionElevationExportOptionTests.test_each_option_round_trips_independently": "Added: each option round trips independently. Config fields ost_osp_export_drop_condition_elevation and csv_export_drop_condition_elevation: defaults, independent round trip, strict boolean parsing.",
         "ConditionElevationExportOptionTests.test_non_boolean_values_are_rejected_with_the_key_name": "Added: non boolean values are rejected with the key name. Config fields ost_osp_export_drop_condition_elevation and csv_export_drop_condition_elevation: defaults, independent round trip, strict boolean parsing.",
         "AiTakeoffOptionTests.test_ai_takeoff_defaults_off_and_legacy_payloads_keep_it_off": "Added: ai takeoff defaults off and legacy payloads keep it off. Config.ai_takeoff_enabled defaults off, round-trips and rejects non-boolean values.",
-        "AiTakeoffOptionTests.test_ai_takeoff_round_trips_and_rejects_non_boolean_values": "Added: ai takeoff round trips and rejects non boolean values. Config.ai_takeoff_enabled defaults off, round-trips and rejects non-boolean values."
+        "AiTakeoffOptionTests.test_ai_takeoff_round_trips_and_rejects_non_boolean_values": "Added: ai takeoff round trips and rejects non boolean values. Config.ai_takeoff_enabled defaults off, round-trips and rejects non-boolean values.",
+        "LegacyConfigDictTests.test_a_config_saved_before_the_setting_keeps_extracted_names": "MOVED 2026-12-17 from tests/domain/aggregates/test_config_aggregate.py::PdfPageNamingConfigTests.test_a_config_saved_before_the_setting_keeps_extracted_names, body unchanged. Earlier note: ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning.",
+        "LegacyConfigDictTests.test_a_config_saved_before_the_theme_setting_follows_the_system": "MOVED 2026-12-17 from tests/domain/aggregates/test_config_aggregate.py::ThemeChoiceConfigTests.test_a_config_saved_before_the_theme_setting_follows_the_system, body unchanged. Earlier note: ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: a config written before the theme setting existed loads as system.",
+        "LegacyConfigDictTests.test_a_config_saved_before_the_tower_crane_setting_keeps_cranes_on": "MOVED 2026-12-17 from tests/domain/aggregates/test_config_aggregate.py::Native3dViewSettingPersistenceTests.test_a_config_saved_before_the_tower_crane_setting_keeps_cranes_on, body unchanged. Earlier note: ADDED 2026-12-15 (wave 13 drift review by V13d): Legacy dict without show_tower_crane -> Config.from_dict gives True. Sound, but it exercises Config.from_dict (entities/config.py), not ConfigAggregate: misplaced by the layout rule (belongs in tests/domain/entities/test_config.py). Not a correctness gap."
       },
       "changes_2026-11-28": [
         "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
@@ -18416,7 +18438,10 @@
       ],
       "second_pass": {
         "reviewed_tests": {}
-      }
+      },
+      "changes_2026-12-17": [
+        "2026-12-17 newer local preview: LegacyConfigDictTests holds the three legacy-dict tests moved from test_config_aggregate.py; 28 -> 31 tests."
+      ]
     },
     "tests/domain/entities/test_database_descriptor.py": {
       "fixture_review": "Removed unused Qt/schema infrastructure and random password which was never passed to the subject. Real SQL descriptor/value serialization; no live SQL or credential-store claims.",
@@ -27830,6 +27855,9 @@
         "2026-12-16 union lock, lock holder and schema helper: test_a_value_for_an_unknown_column_is_refused_by_the_schema now expects the writer's own refusal ('The current SQL schema is missing BidLayers.Nope.'): column_exists answers False, so SqlWriter._filter_existing_write_values raises instead of the helper; still refused before any statement runs.",
         "2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: the seeded oracle and scripted owner rows carry the [Computer] column; the final SELECT pin includes it.",
         "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: the Violations priority pin includes bid_missing -2; the parent-bid owner test seeds bid 9 before its other-bid case (bid_missing would otherwise answer first)."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 newer local preview: WriterBidLockRuleTests.test_refusal_is_a_rejection_never_a_conflict_failure_or_exception no longer asserts BID_LOCKED_MESSAGE == COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED (it cannot fail; the wording stays pinned literally by the neighbouring test); the unused import went with it."
       ]
     },
     "tests/presentation/components/test_project_tree_view.py": {
@@ -35318,7 +35346,9 @@
         "PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests.test_a_child_takeoff_held_elsewhere_is_named_on_its_parent": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Item 4: a held child takeoff is named on its parent.",
         "PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests.test_without_a_selected_bid_no_holder_is_named": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 4).",
         "PlanViewActionHandlerGeometryLeaseRequestTests.test_the_lock_is_not_claimed_again_once_the_user_moved_on": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Coverage of the new hold (written with the fix; mutation-checked): no reclaim after another selection, an empty selection, a newer request, a selection left before the loss, or a selection changed without a signal. Killed by reclaim_after_move_on.",
-        "PlanViewActionHandlerGeometryLeaseRequestTests.test_the_lock_of_a_still_selected_item_is_claimed_again": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Proof: an in-memory mutant restoring the old behaviour fails it (the test needs the new API, so it cannot load against HEAD); after a trust-lost lease loss the still-selected item's lock is requested again once on reclaim (the 12:18:44 'SQL edit lock lost'). Killed by reclaim_disabled."
+        "PlanViewActionHandlerGeometryLeaseRequestTests.test_the_lock_of_a_still_selected_item_is_claimed_again": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Proof: an in-memory mutant restoring the old behaviour fails it (the test needs the new API, so it cannot load against HEAD); after a trust-lost lease loss the still-selected item's lock is requested again once on reclaim (the 12:18:44 'SQL edit lock lost'). Killed by reclaim_disabled.",
+        "PlanViewActionHandlerTests.test_a_newer_move_keeps_its_item_pending_until_its_own_save_returns": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 newer local preview: Failed first against HEAD (HEAD never calls set_newer_local_edit_uids; it cleared the pending mark on the first callback). Subtests takeoff (rotations) and annotation (positions): the item stays pending and is reported as a newer local edit until the second save returns; the event publishes only released takeoffs. Killed by handler_takeoffs_clear_early, handler_annotations_clear_early, handler_never_reports, handler_event_publishes_all.",
+        "PlanViewActionHandlerTests.test_a_single_move_never_reports_a_newer_local_edit": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 newer local preview: Coverage (written with the fix; mutation-checked): a single pending move never reports a newer local edit. Killed by handler_reports_single_moves."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -35932,6 +35962,9 @@
         "2026-12-16 SQL lock hunt: plan geometry follows the borrow rule: a write made under a selection or dialog lease borrows it; nothing is consumed, released or reacquired, and the lease ends once at deselect or close (bug 1): the selection lease is held through the write (_geometry_edit_lease_holds) and settled once (_settling_geometry_completion); kept while the selection is unchanged and editable, released after a selection change, at deselect exactly once; window builders without __init__ set the hold counter.",
         "2026-12-16 access marker and lock findings: FakePlanView gained set_geometry_edit_refused; FakeAccess.is_allowed takes an optional resource (finding c).",
         "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: FakeAccess.lock_holder(resource) reads an optional holders map; the signal wiring test also pins set_plan_item_lock_message_provider(plan_item_lock_message)."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 newer local preview: FakePlanView.set_newer_local_edit_uids records its calls (newer_local_edit_calls)."
       ]
     },
     "tests/presentation/handlers/test_project_write_handler.py": {
@@ -44900,7 +44933,10 @@
           "ElevationTextInchMarkAndRangeTests.test_a_value_beyond_the_float_range_raises_like_an_unreadable_text": "2026-12-15 wave 13 drift review by V13c: Pins the OverflowError (int*12 of a 400-digit foot value) and non-finite (1e400 inch) paths to ValueError 'out of range' for feet-only, feet-inches and inches-only text. Sound.",
           "ElevationTextInchMarkAndRangeTests.test_large_finite_values_are_still_read": "2026-12-15 wave 13 drift review by V13c: Pins the boundary: 1,000,000 ft and a 300-digit inch value are read exactly, so an over-eager range check would fail. Sound."
         }
-      }
+      },
+      "changes_2026-12-17": [
+        "2026-12-17 newer local preview: the if __name__ == '__main__' block moved to the end; a direct run now runs all 21 tests (16 before). No test changed."
+      ]
     },
     "tests/infrastructure/parsers/test_position_parser.py": {
       "status": "reviewed; final fresh pass pending",
@@ -49011,8 +49047,14 @@
         "OwnCompletionOnTheModelTests.test_a_remote_change_during_an_edit_is_shown_when_the_edit_ends": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Failed first against the unfixed code; a remote change arriving during an edit is shown once the edit ends, no reload.",
         "OwnCompletionOnTheModelTests.test_an_edit_that_never_ends_reloads_once_and_names_the_edit": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Failed first against the unfixed code; (the cause) an edit that never ends (retry limit 5) gives one WARNING with cause edit-in-progress and one reload.",
         "OwnCompletionOnTheModelTests.test_own_move_completing_during_an_edit_needs_no_reload": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Failed first against the unfixed code; the 12:18:30-12:18:44 log on the two-session model: no reload, no WARNING, lock kept. Killed by no_hold_refuse.",
-        "OwnCompletionOnTheModelTests.test_two_quick_moves_complete_without_a_reload": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Coverage of the new hold (written with the fix; mutation-checked): (passed on HEAD in the model; the real-view second-move test failed first) two quick moves with the second request superseding the first complete without a reload. Killed by no_carry_over."
-      }
+        "OwnCompletionOnTheModelTests.test_two_quick_moves_complete_without_a_reload": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Coverage of the new hold (written with the fix; mutation-checked): (passed on HEAD in the model; the real-view second-move test failed first) two quick moves with the second request superseding the first complete without a reload. Killed by no_carry_over.",
+        "OwnCompletionHuntRegressionTests.test_two_quick_moves_after_a_selection_never_flick_back": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 newer local preview: Minimized hunt case (select seed 513891, quick_moves seed 145426) with the plan rule off via a patched ModelPlan.__init__: the regression is recorded; with the rule on it is not.",
+        "OwnCompletionOnTheModelTests.test_a_drag_held_across_the_first_save_ends_on_the_newest_move": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 newer local preview: Model: a drag held across the first completion ends on the newest move; no regression recorded.",
+        "OwnCompletionOnTheModelTests.test_two_quick_moves_never_show_the_older_save": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 newer local preview: Model (two sessions, ModelPlanSurface): two quick moves of an annotation and of a takeoff with a completion between them never show the older geometry, end on the newest, no reload, no WARNING, nothing left pending. A subtest with the plan rule off shows the regression is detected (the model plan carries the rule, so it passed on HEAD)."
+      },
+      "changes_2026-12-17": [
+        "2026-12-17 newer local preview: a quick_moves hunt operation (two moves of the same item, optionally a step between); the plan's regressions are hunt violations. Seeds 0-8999 run by hand: 0 failing; with the plan rule off 108 of 1,000 seeds fail."
+      ]
     },
     "tests/integration/surfaces/test_own_completion_projection.py": {
       "status": "added 2026-12-17 (2026-12-17 own completion projection); author notes, not independently reviewed",
@@ -49031,8 +49073,15 @@
         "OwnCompletionSupersededTests.test_page_switch_while_the_completion_is_held": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Failed first against the unfixed code; real view: a page switch while held completes True without applying to the new page.",
         "OwnCompletionSupersededTests.test_page_switch_while_the_completion_is_prepared": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Failed first against the unfixed code; real view: a page switch while prepared completes True.",
         "OwnCompletionSupersededTests.test_second_move_completing_while_the_first_is_prepared": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Failed first against the unfixed code; real view: two quick moves complete without a failure.",
-        "OwnCompletionSupersededTests.test_undo_after_a_move_both_complete_during_a_text_edit": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Failed first against the unfixed code; real view: a move and its undo completing during a text edit leave the undone state shown, no failure."
-      }
+        "OwnCompletionSupersededTests.test_undo_after_a_move_both_complete_during_a_text_edit": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Failed first against the unfixed code; real view: a move and its undo completing during a text edit leave the undone state shown, no failure.",
+        "OwnCompletionOverANewerPreviewTests.test_a_drag_held_across_the_first_save_ends_on_the_newest_move": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 newer local preview: Coverage (passed on HEAD): a drag held across the first save's completion ends on the newest geometry once released.",
+        "OwnCompletionOverANewerPreviewTests.test_an_older_save_during_a_text_edit_counts_as_shown": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 newer local preview: Failed first against HEAD f442c9a0 (real view offscreen); the older completion arriving during an inline text edit counts as shown (shows_overlay_state keeps the newer preview), no hold and no failure. Killed by view_shown_no_keep.",
+        "OwnCompletionOverANewerPreviewTests.test_an_older_save_never_shows_over_a_newer_annotation_move": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 newer local preview: Failed first against HEAD f442c9a0 (real view offscreen); every annotation kind: two quick moves, the first save's completion arrives while the second is pending; the plan keeps the second preview through the completion and ends on it, no failure. Killed by view_refresh_no_keep, view_keeps_no_annotation, view_setter_ignored.",
+        "OwnCompletionOverANewerPreviewTests.test_an_older_save_never_shows_over_a_newer_takeoff_move": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 newer local preview: Failed first against HEAD f442c9a0 (real view offscreen); the same for a takeoff. Killed by view_keeps_no_takeoff."
+      },
+      "changes_2026-12-17": [
+        "2026-12-17 newer local preview: OwnCompletionOverANewerPreviewTests (4)."
+      ]
     }
   },
   "subsystems": {
@@ -49098,7 +49147,7 @@
     "tests/helpers/sql/sqlite_lock_validation.py": "2026-12-16 (2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child): ostv.Sessions gains MachineName and add_session(computer=) so the writer's validation SQL can return the [Computer] column on sqlite. Author notes, not independently reviewed.",
     "tests/helpers/skips.py": "2026-12-16 (2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child): ruff_command() returns the ruff executable on PATH, else (sys.executable, '-m', 'ruff') when the module is installed, else None; requires_ruff skips only when ruff is not installed at all. Pinned by RuffCommandTests. Author notes, not independently reviewed.",
     "tests/presentation/windows/detached_controls_support.py": "2026-12-17: FakeToolbarPlanView accepts set_plan_item_lock_message_provider (the window installs its holder message).",
-    "tests/helpers/sql/model_plan_surface.py": "added 2026-12-17 (2026-12-17 own completion projection); author notes, not independently reviewed: ModelPlan is a fake plan view keyed by kind and uid (editing blocker, pending previews, shows_overlay_state, overlay marker); ModelPlanSurface drives the real ViewerSyncCoordinator with the client's dispatcher, collects retries, previews and restores own moves, and can inject a projection error. Generated data only."
+    "tests/helpers/sql/model_plan_surface.py": "added 2026-12-17 (2026-12-17 own completion projection); author notes, not independently reviewed: ModelPlan is a fake plan view keyed by kind and uid (editing blocker, pending previews, shows_overlay_state, overlay marker); ModelPlanSurface drives the real ViewerSyncCoordinator with the client's dispatcher, collects retries, previews and restores own moves, and can inject a projection error. Generated data only. 2026-12-17 (2026-12-17 newer local preview): ModelPlan takes newest_local_moves (keys with two or more unanswered previews, from ModelPlanSurface) and keeps those previews through a refresh, as the real view does; keep_newer_local_edits=False switches the rule off for detection tests; regressions records a refresh that turned the newest preview into something else (a full reload may show the database and is not counted)."
   },
   "pending_findings": [
     {
@@ -50316,6 +50365,18 @@
       "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, ruff check, ruff format --check, compileall (bytecode in scratch), git -c core.whitespace=cr-at-eol diff --check, control-character and trailing-space scan of every changed file: all clean. Architecture tests: 148 OK, 2 skipped. Line endings: every changed file all CRLF, AGENTS.md keeps its 243 LF lines; the three new files CRLF.",
       "live": "None: no SQL connection was opened in this round; the real database, settings and app.log hashes are unchanged.",
       "full_suite": "QT_QPA_PLATFORM=offscreen, TEMP/TMP in scratch, python -B -X faulthandler -m unittest discover -s tests -t . (run when the user ordered the commit): 20,819 tests OK in 1,417 s (23 min 46 s), 53 skipped, the same count as the 2026-12-17 recovery loop run (20,771 + the 48 tests added this round, none of which skips); the log was not verbose, so the skips were not regrouped by reason. Real database, settings and app.log hashes unchanged."
+    },
+    "round_2026-12-17_newer_local_preview": {
+      "date": "2026-12-17",
+      "base": "HEAD f442c9a0",
+      "full_suite": "not run, by rule",
+      "failing_first": "against a HEAD export: test_own_completion_projection 15 failures (every annotation kind, the takeoff and the text-edit case; the held-drag case passes on HEAD as coverage); the two handler tests error (HEAD has no set_newer_local_edit_uids)",
+      "hunt": "seeds 0-8999 of test_own_completion_hunt with quick_moves: 0 failing; with the plan rule off 108 of the first 1,000 seeds fail (e.g. 10, 14, 22); minimized to the regression test",
+      "mutants": "10 of 10 killed in memory from a scratch working folder (5 view, 5 handler; the view ones rerun after the class-level default); planar-region gaps: 2 of 2 killed",
+      "affected_tests": "43 modules, Ran 6213 forward and 6213 reversed: OK",
+      "open_audit_modules": "19 modules, Ran 3684 forward and reversed: OK (skipped=8)",
+      "moved_tests": "test_config_aggregate, test_config, test_elevation_text, sql test_writer: 368 tests OK in both orders",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies: clean; architecture tests 148 OK (skipped=2); compileall with bytecode in scratch: clean; git diff --check (cr-at-eol): clean; ruff check: clean; ruff format --check: 1636 files formatted"
     }
   },
   "skip_observations": [
@@ -66051,7 +66112,190 @@
         "test_elevation_text: five tests sit after the if __name__ == '__main__' block (they run under -m unittest but not when the file is run directly); move the block to the end?",
         "test_writer (sql) WriterBidLockRuleTests: BID_LOCKED_MESSAGE == COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED cannot fail (the constant is defined that way; the wording is pinned literally by a neighbouring test); delete the line?"
       ],
-      "owner_question_answered": "Question 7 of wave 8 (import_operations._convert_access_value OverflowError for an absurd datetime): b9902e67 reads an out-of-range datetime as NULL; the characterisation test was replaced accordingly."
+      "owner_question_answered": "Question 7 of wave 8 (import_operations._convert_access_value OverflowError for an absurd datetime): b9902e67 reads an out-of-range datetime as NULL; the characterisation test was replaced accordingly.",
+      "owner_questions_answered_2026-12-17": [
+        "test_config_aggregate: the three legacy-dict tests moved to tests/domain/entities/test_config.py (LegacyConfigDictTests).",
+        "test_elevation_text: the main block moved to the end; a direct run runs all 21 tests.",
+        "test_writer (sql): the tautological equality line removed."
+      ]
+    },
+    "open_entries_2026-12-17": {
+      "scope": "the 19 entries still In Progress (12), Awaiting Verification (5) or Partial (2)",
+      "rule": "Only Verified entries are approved by a verifier agent separate from the auditor; a passing run alone does not close an entry, so no status changed.",
+      "runs": "Ran 3684 tests forward and 3684 reversed: OK (skipped=8: 6 need OSTV_SLOW_TESTS=1, 2 need the native windows platform). The first attempt showed 32 errors in test_view.py from this round's change (views built with __new__ lacked _newer_local_edit_uids); fixed by a class-level default and rerun.",
+      "entries": {
+        "tests/presentation/managers/test_deferred_persistence_manager.py": {
+          "status": "Awaiting Verification",
+          "status_changed": false,
+          "defined_tests": 218,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "670f70b1aacc9ab2acb7c504ff52d6b6942ee11217fd813e1d7c0a7d1347bccd",
+          "sha_vs_recorded": "changed since the recorded sha",
+          "blocker": "No verifier separate from the auditor; the supplementary sweep stopped (40 survivors unanalysed, 707 mutants not run, plus the hand and PYTHONHASHSEED mutants). The file changed since the recorded sha, so the recorded mutation numbers are stale; the sweep tool and its scratch inputs are no longer available."
+        },
+        "tests/presentation/test_main_window.py": {
+          "status": "Awaiting Verification",
+          "status_changed": false,
+          "defined_tests": 348,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "b1c0332e4aedab046292bc90030dee56e8325463088f0371ace154f35f515508",
+          "sha_vs_recorded": "changed since the recorded sha",
+          "blocker": "No independent verifier (V3 re-check of the 28 equivalence arguments outstanding); owner question on bool() coercion still open. The file changed since the recorded sha (17 commits)."
+        },
+        "tests/presentation/handlers/test_plan_view_action_handler.py": {
+          "status": "Awaiting Verification",
+          "status_changed": false,
+          "defined_tests": 640,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "5db2c75a3e0a7e835e59ef3f7917122c08f1fdd6d6fd7020e753764cc5001b02",
+          "sha_vs_recorded": "changed since the recorded sha",
+          "blocker": "237 survivors unclassified and no verifier; the 577 older tests not re-read whole. The file changed since the recorded sha (13 commits, including this round's two tests)."
+        },
+        "tests/presentation/components/plan_view/test_view.py": {
+          "status": "In Progress",
+          "status_changed": false,
+          "defined_tests": 1088,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "d8c25a03976f7c6ee7ddaad7957fddc05a1ba8f32311d9d0f7f9544c98ad54f7",
+          "sha_vs_recorded": "no sha recorded",
+          "blocker": "Still not done: the show_warning patch in test_cold_composite_first_move_keeps_one_overlay_through_stale_frame and the rerun of the 6 hanging mutants (L3391/3393/3432; those line numbers have since moved); per-test notes for the older tests. Needs a sweep and a verifier."
+        },
+        "tests/tools/test_ai_takeoff_corpus.py": {
+          "status": "In Progress",
+          "status_changed": false,
+          "defined_tests": 140,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "ddc57b8b35af8fa2098529c4132122444030333d6f03faf8a55055604167b15e",
+          "sha_vs_recorded": "no sha recorded",
+          "blocker": "The rerun against the 48 non-killed mutants needs scratch A4b/ids_c3.txt, which no longer exists, so it must be regenerated by a fresh sweep; the line-208 defect is an owner decision."
+        },
+        "tests/tools/test_ai_takeoff_corpus_worker.py": {
+          "status": "In Progress",
+          "status_changed": false,
+          "defined_tests": 67,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "e3515156cc2b2021206badb79851c0340128d6fdbb7fb0c373a2c94d90d7e3c3",
+          "sha_vs_recorded": "no sha recorded",
+          "blocker": "The full 689-mutant sweep (about 80 min, scratch A4b/m2.py and its coverage files, no longer present) has not run; triage and the shared-bid re-verification depend on it."
+        },
+        "tests/application/services/test_ai_takeoff_proposal_service.py": {
+          "status": "Awaiting Verification (wave-7 rework; V2h round 2 was interim and not completed)",
+          "status_changed": false,
+          "defined_tests": 298,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "4e699165d5965f00cc15d8e170c26b91e07464d8437921e0efd4e66ece50ea0b",
+          "sha_vs_recorded": "changed since the recorded sha",
+          "blocker": "V2h round 2 was interim with no verdict; 43 survivors (genuine gaps at float-tie boundaries and fixtures needing special geometry) and 6 non-terminating mutants remain. The file changed since the recorded sha."
+        },
+        "tests/domain/services/test_ai_planar_regions.py": {
+          "status": "Partial",
+          "status_changed": false,
+          "defined_tests": 246,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "6607562170dbceff84f2479186cd8dc9b03f198df40e5989933c3bba69d46503",
+          "sha_vs_recorded": "changed since the recorded sha",
+          "blocker": "Both REAL GAPs recorded by V1d round 2 are now killed (in-memory, 2026-12-17): _runs_along_an_edge 0.0 -> -1.0 by test_a_closing_edge_leading_away_from_the_loose_ends_own_wall_closes_at_any_scale (3 subtests), _VertexIndex._cell point[1] -> point[0] by VertexIndexTieTests.test_a_point_between_two_vertices_at_equal_distance_joins_the_last_one_visited. Still blocked: no verifier has seen the two tests added after V1d round 2, so the status stays Partial until one does."
+        },
+        "tests/infrastructure/mdb/exporters/test_ost_exporter.py": {
+          "status": "In Progress",
+          "status_changed": false,
+          "defined_tests": 73,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "8b64fe21b1081c6b3627d7875510203d9d329e8ac1007d0a5ad7eebba4447652",
+          "sha_vs_recorded": "no sha recorded",
+          "blocker": "The 986-mutant sweep (about 35 min) was not rerun after the last edit, and the arguments for survivors at lines 775 and 837 are not written; no verifier."
+        },
+        "tests/infrastructure/mdb/test_connection_manager.py": {
+          "status": "Partial",
+          "status_changed": false,
+          "defined_tests": 137,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "a3682650124b340d913e90bbd4c6e66abe0762d584df2bd9bf346d304c1f86e3",
+          "sha_vs_recorded": "changed since the recorded sha",
+          "blocker": "Owner decision: whether a non-driver Exception from conn.close() during eviction (L213/L239, pyodbc.Error -> Exception survives) should replace an in-flight interrupt. The test or fix follows that decision; the file changed since the recorded sha."
+        },
+        "tests/infrastructure/mdb/test_raw_bid_integrity.py": {
+          "status": "Awaiting Verification",
+          "status_changed": false,
+          "defined_tests": 118,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "f8e167619ff3a603d2bf0ac542f74a79f34436dc30dbe6802ae46601ad2e3dd1",
+          "sha_vs_recorded": "changed since the recorded sha",
+          "blocker": "Real gap at L408 still open; about 155 survivors not re-measured; no verifier. The file changed since the recorded sha."
+        },
+        "tests/infrastructure/mdb/components/test_page_operations.py": {
+          "status": "In Progress",
+          "status_changed": false,
+          "defined_tests": 81,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "28f29f296049c56ade41e7bfd45c5fa0a4ed9217e435569db5a6b4c43c1b1e7a",
+          "sha_vs_recorded": "no sha recorded",
+          "blocker": "The two tests for survivor #192 are present (L1793, L1814) but the full re-sweep that would confirm #192 is killed has not run; then a verifier."
+        },
+        "tests/infrastructure/mdb/components/test_takeoff_operations.py": {
+          "status": "In Progress",
+          "status_changed": false,
+          "defined_tests": 74,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "7cb0c3fafd679bd5df18d328afc5d260c24043a2ab24fdef9f8d437c34e11b2e",
+          "sha_vs_recorded": "no sha recorded",
+          "blocker": "The full re-sweep has not run, so survivor #15 (TypGroupMarkerUID in _EXTRAS) is unconfirmed; then a verifier."
+        },
+        "tests/infrastructure/mdb/components/test_hierarchy_reader.py": {
+          "status": "In Progress",
+          "status_changed": false,
+          "defined_tests": 31,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "bf634e0c87a5ea1f06bdf9597c004c4b3ad1993c2c6155e2ac84cc1c5a38d8c3",
+          "sha_vs_recorded": "no sha recorded",
+          "blocker": "A test for #179 is present (test_pages_with_equal_sequence_and_name_are_ordered_by_uid); #180 (the ORDER BY fallback) is still to decide or argue, and the re-sweep has not run."
+        },
+        "tests/integration/navigation/test_bid_switch_last_page.py": {
+          "status": "In Progress",
+          "status_changed": false,
+          "defined_tests": 3,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "5e0fe96ee1409dffe468364d4ec70c040053414de655494f2bc235bd4d9bd8a9",
+          "sha_vs_recorded": "no sha recorded",
+          "blocker": "Sweeps were line-range limited; the survivors are listed but most belong to behaviour owned by other suites; a whole-module review and a verifier are outstanding."
+        },
+        "tests/integration/placement/test_page_switch_tools.py": {
+          "status": "In Progress",
+          "status_changed": false,
+          "defined_tests": 3,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "bc927135dc90856b7e293ceb1c0d5f50c09aac8168a73a9be6e6ccb1a20d9cec",
+          "sha_vs_recorded": "no sha recorded",
+          "blocker": "Survivors need an Area annotation tool test and a two-bid test; the older tests not re-read."
+        },
+        "tests/integration/selection/test_condition_objects.py": {
+          "status": "In Progress",
+          "status_changed": false,
+          "defined_tests": 30,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "e2e558a5d65b777921fbbebe6b9dd7c107a3a6b33260a655237cd0d64069ea01",
+          "sha_vs_recorded": "no sha recorded",
+          "blocker": "view.py survivors (pending overlay identities, update_selection_visuals) not killed; 26 original tests not re-read."
+        },
+        "tests/integration/surfaces/test_presentation.py": {
+          "status": "In Progress",
+          "status_changed": false,
+          "defined_tests": 77,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "4bb464f124a4c67e06324b0c5d4992fa48a36d6e5847d228a39b44f312558b93",
+          "sha_vs_recorded": "no sha recorded",
+          "blocker": "Whole-module review and mutation sweep not done."
+        },
+        "tests/integration/cursor/test_hotlink_lifecycle.py": {
+          "status": "In Progress",
+          "status_changed": false,
+          "defined_tests": 6,
+          "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
+          "sha256_now": "1de5649d8aaa73a56d24bdd41fbfe0753594dcd02f756b3904c808fde1592542",
+          "sha_vs_recorded": "no sha recorded",
+          "blocker": "Rest of the module not re-read; the window.py hotlink-cancel sweep needs the native windows platform (its baseline was flaky inside the harness); 2 tests skip offscreen."
+        }
+      }
     }
   },
   "audit_evidence_note": "The audit evidence folder tests/_audit_progress/ (agent, verifier and resolution-phase reports, per-test notes, survivor lists, killer-test drafts, harness copies) was deleted on 2026-11-06 and is not retained anywhere, including git. References to files in it are kept only to identify the source and say 'not retained'. The ledger keeps the conclusions it records (module statuses, owner decisions, the resolution section, per-test notes inside module entries); wave-2 verifier outcomes that were never consolidated into modules{} are not kept (see audit_2026-11-05_checkpoint.resolution_2026-11-06.module_status_note). Wave-3 (2026-11-07) verdicts are recorded in the module entries (second_pass) and in audit_2026-11-05_checkpoint.wave3_2026-11-07."

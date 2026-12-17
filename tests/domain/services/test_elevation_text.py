@@ -519,10 +519,6 @@ class ElevationTextQuantifierTests(unittest.TestCase):
                 self.assertIsNone(getattr(elevation_text, name).match(text))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ElevationTextValueTests(unittest.TestCase):
     def test_values_match_the_loader_and_unreadable_text_is_none(self):
 
@@ -594,3 +590,7 @@ class ElevationTextInchMarkAndRangeTests(unittest.TestCase):
 
         self.assertEqual(elevation_text_inches("1000000'x"), 12000000.0)
         self.assertEqual(elevation_text_inches("9" * 300 + '"'), float("9" * 300))
+
+
+if __name__ == "__main__":
+    unittest.main()

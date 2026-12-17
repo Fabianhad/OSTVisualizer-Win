@@ -10,6 +10,7 @@ and reloaded, and the reload dropped the lock of the item still selected.
 import logging
 import unittest
 from collections import Counter
+from unittest.mock import patch
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     CollaborationMutationType,
@@ -24,6 +25,7 @@ from ost_visualizer.shared import texts as shared_texts
 from tests.helpers.sql.model_plan_surface import (
     OTHER_PAGE,
     PLAN_PAGE,
+    ModelPlan,
     ModelPlanSurface,
 )
 from tests.helpers.sql.two_session_model import (
@@ -179,6 +181,56 @@ class OwnCompletionOnTheModelTests(unittest.TestCase):
         surface = world.surfaces["A"]
         self.assertEqual(surface.plan.shown, surface.expected())
 
+    def test_two_quick_moves_never_show_the_older_save(self):
+        # 2026-12-17: the first save's projection showed its geometry over the
+        # second move's preview until the second save returned.
+        for keep in (True, False):
+            with self.subTest(rule=keep):
+                world = self.world()
+                a = world.clients[0]
+                surface = world.surfaces["A"]
+                surface.plan.keep_newer_local_edits = keep
+                uid = world.model.database.live("takeoff")[0]
+                self.assertTrue(world.select(a, uid))
+                first = world.move(a, uid, 11)
+                second = world.move(a, uid, 12)
+                shown = []
+                while not second.results:
+                    world.rounds(count=1)
+                    shown.append(dict(surface.plan.shown[("takeoff", uid)].fields)["x"])
+                self.assertTrue(world.model.settle(), self.describe(world))
+                self.assertEqual(
+                    [op.results[-1].outcome_status for op in (first, second)],
+                    [MutationOutcomeStatus.COMMITTED] * 2,
+                )
+                self.assertEqual((world.warnings(), reloads(a)), ([], 0))
+                self.assertEqual(surface.plan.shown, surface.expected())
+                if keep:
+                    self.assertEqual(set(shown), {12})
+                    self.assertEqual(surface.plan.regressions, [])
+                else:
+                    # Without the rule the model sees the flicker the app had.
+                    self.assertIn(11, shown)
+                    self.assertNotEqual(surface.plan.regressions, [])
+
+    def test_a_drag_held_across_the_first_save_ends_on_the_newest_move(self):
+        world = self.world()
+        a = world.clients[0]
+        surface = world.surfaces["A"]
+        uid = world.model.database.live("takeoff")[1]
+        self.assertTrue(world.select(a, uid))
+        first = world.move(a, uid, 21)
+        surface.plan.editing = True
+        world.rounds(lambda: bool(first.results))
+        surface.plan.editing = False
+        world.move(a, uid, 22)
+        self.assertTrue(world.model.settle(), self.describe(world))
+        _drain_retries(world)
+        self.assertEqual(dict(surface.plan.shown[("takeoff", uid)].fields)["x"], 22)
+        self.assertEqual(surface.plan.shown, surface.expected())
+        self.assertEqual(surface.plan.regressions, [])
+        self.assertEqual((world.warnings(), reloads(a)), ([], 0))
+
     def test_a_remote_change_during_an_edit_is_shown_when_the_edit_ends(self):
         world = self.world()
         a, b = world.clients
@@ -232,6 +284,7 @@ HUNT_OPERATIONS = (
     ("select", 8),
     ("deselect", 3),
     ("move", 12),
+    ("quick_moves", 6),
     ("undo", 4),
     ("begin_edit", 6),
     ("end_edit", 5),
@@ -275,6 +328,16 @@ def _perform_hunt_step(world, client, other, name, choice) -> None:
         if name == "undo" and shown is not None:
             x = dict(shown.fields).get("x", x)
         world.move(client, uid, x)
+    elif name == "quick_moves":
+        if not leased:
+            return
+        uid = leased[choice % len(leased)]
+        world.move(client, uid, choice % 100)
+        if choice & 1:
+            client.step()
+            client.pump()
+        if ("takeoff", uid) in client.leases:
+            world.move(client, uid, (choice + 1) % 100)
     elif name == "begin_edit":
         surface.plan.editing = True
     elif name == "end_edit":
@@ -307,6 +370,7 @@ def _plan_violations(world) -> list[str]:
             found.append(f"{name}: retries left {len(surface.retries)}")
         if surface.plan.shown != surface.expected():
             found.append(f"{name}: the plan does not show the local rows")
+        found.extend(f"{name}: {text}" for text in surface.plan.regressions)
     return found
 
 
@@ -425,6 +489,24 @@ class OwnCompletionHuntRegressionTests(unittest.TestCase):
             (1, "begin_edit", 533557, 1),
         ]
         self.assertEqual(run_hunt_sequence(sequence), [])
+
+    def test_two_quick_moves_after_a_selection_never_flick_back(self):
+        # Hunt seed 10 with the newer-local-edit rule turned off in the model
+        # plan (2026-12-17): the first save showed x 26 over the preview x 27.
+        sequence = [
+            (0, "select", 513891, 2),
+            (0, "quick_moves", 145426, 0),
+        ]
+        self.assertEqual(run_hunt_sequence(sequence), [])
+        original = ModelPlan.__init__
+
+        def without_the_rule(plan):
+            original(plan)
+            plan.keep_newer_local_edits = False
+
+        with patch.object(ModelPlan, "__init__", without_the_rule):
+            found = run_hunt_sequence(sequence)
+        self.assertTrue(any("over the newer local move" in text for text in found))
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ rows. Preparations run inline; their results cross the client's UI-thread
 queue, so they land on a later pump as in the app. Held projections retry
 once per model round."""
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
@@ -65,16 +66,39 @@ class ModelPlan:
         self.editing = False
         self.pending: set[tuple[str, str]] = set()
         self.applies = 0
+        self.newest_local_moves = dict
+        self.keep_newer_local_edits = True
+        self.regressions: list[str] = []
 
     def _show(self, page, takeoffs, annotations) -> None:
         self.current_page_uid = page.uid
         self.shown = _keyed([*takeoffs, *(annotations or ())])
         self.applies += 1
 
+    def _kept(self, items) -> list:
+        newest = self.newest_local_moves() if self.keep_newer_local_edits else {}
+        return [
+            self.shown[(item.kind, item.uid)]
+            if (item.kind, item.uid) in newest and (item.kind, item.uid) in self.shown
+            else item
+            for item in items
+        ]
+
     def refresh_current_page_overlays(self, **options):
         if self.current_page_uid != options["page"].uid:
             return False
-        self._show(options["page"], options["takeoffs"], options.get("annotations"))
+        before = dict(self.shown)
+        self._show(
+            options["page"],
+            self._kept(options["takeoffs"]),
+            self._kept(options.get("annotations") or ()),
+        )
+        for key, newest in self.newest_local_moves().items():
+            if before.get(key) == newest and self.shown.get(key) != newest:
+                self.regressions.append(
+                    f"{key[1]} showed {dict(self.shown[key].fields)} over the newer "
+                    f"local move {dict(newest.fields)}"
+                )
         return True
 
     def load_page(self, **options) -> None:
@@ -95,7 +119,7 @@ class ModelPlan:
 
     def shows_overlay_state(self, page, takeoffs, _conditions, _colors, **options):
         return self.current_page_uid == page.uid and self.shown == _keyed(
-            [*takeoffs, *(options.get("annotations") or ())]
+            self._kept([*takeoffs, *(options.get("annotations") or ())])
         )
 
     def overlay_state_marker(self) -> object:
@@ -190,6 +214,8 @@ class ModelPlanSurface:
             pipeline._hooks, apply_latest=self._failing(pipeline._hooks.apply_latest)
         )
         self.previews: list[tuple] = []
+        self.local: dict[tuple[str, str], PlanItem] = {}
+        self.plan.newest_local_moves = self._newest_local_moves
         client.reconciliation.surface = self
         client.round_hooks.append(self.tick)
 
@@ -240,9 +266,24 @@ class ModelPlanSurface:
         shown = self.plan.shown.get(key)
         if shown is None:
             return
-        self.plan.shown[key] = shown.with_fields(fields)
+        self.plan.shown[key] = self.local[key] = shown.with_fields(fields)
         self.plan.pending.add(key)
         self.previews.append((operation, key, shown))
+
+    def _newest_local_moves(self) -> dict:
+        """Items with a local move newer than the oldest unanswered save, as
+        PlanViewActionHandler reports them with set_newer_local_edit_uids."""
+        unanswered = Counter(
+            key
+            for operation, key, _before in self.previews
+            if not operation.results
+            or operation.results[-1].outcome_status not in TERMINAL_STATUSES
+        )
+        return {
+            key: self.local[key]
+            for key, count in unanswered.items()
+            if count > 1 and key in self.local
+        }
 
     def tick(self) -> None:
         pending, self.retries[:] = list(self.retries), []

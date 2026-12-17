@@ -347,6 +347,12 @@ class FakePlanView:
     def set_pending_mutation_uids(self, uids):
         self.pending_mutation_uids = set(uids)
 
+    def set_newer_local_edit_uids(self, uids):
+        self.newer_local_edit_calls = [
+            *getattr(self, "newer_local_edit_calls", []),
+            set(uids),
+        ]
+
     def set_geometry_edit_lease_pending(self, uids):
         self.geometry_lease_pending = set(uids)
         self.geometry_lease_granted = set()
@@ -2524,6 +2530,82 @@ class PlanViewActionHandlerTests(_PlanViewActionHandlerFixture):
         self.assertEqual(plan_view.restored_rotations, [changes])
         self.assertEqual(plan_view.pending_mutation_uids, set())
         self.assertEqual(undo.count, 0)
+
+    def test_a_newer_move_keeps_its_item_pending_until_its_own_save_returns(self):
+        # 2026-12-17: the first of two quick moves of the same item cleared its
+        # pending mark and let the plan show the first save over the second
+        # move's preview until that save returned (the preview flicker).
+        cases = {
+            "takeoff": (
+                lambda handler: handler.on_rotations_flushed([("t1", 0.0, 90.0)]),
+                lambda handler: handler.on_rotations_flushed([("t1", 90.0, 180.0)]),
+                "t1",
+                ["t1"],
+            ),
+            "annotation": (
+                lambda handler: handler.on_positions_flushed(
+                    [], [("a1", "rect", [0.0, 0.0, 4.0, 4.0], [1.0, 1.0, 5.0, 5.0])]
+                ),
+                lambda handler: handler.on_positions_flushed(
+                    [], [("a1", "rect", [1.0, 1.0, 5.0, 5.0], [2.0, 2.0, 6.0, 6.0])]
+                ),
+                "a1_rect",
+                [],
+            ),
+        }
+        for label, (first, second, key, takeoff_uids) in cases.items():
+            with self.subTest(item=label):
+                data = FakeProjectData()
+                data.takeoffs["t1"] = Takeoff(
+                    uid="t1", condition_uid="c1", page_uid="p1", rotation=0.0
+                )
+                annotation = BidAnnotation(
+                    uid="a1", annotation_type="rect", page_uid="p1"
+                )
+                data.annotations = [annotation]
+                plan_view = FakePlanView(data)
+                plan_view.annotation_key_map = {("a1", "rect"): "a1_rect"}
+                plan_view.annotations = {"a1_rect": annotation}
+                write = FakeWriteService()
+                write.sql_collaboration_mutations = True
+                handler = self._paste_handler(
+                    plan_view=plan_view, write=write, data=data
+                )
+                first(handler)
+                second(handler)
+                self.assertEqual(len(write.queued_geometry), 2)
+                self.assertEqual(plan_view.newer_local_edit_calls, [{key}])
+                handler._event_bus.events.clear()
+                write.queued_geometry[0][-1](_committed())
+                self.assertEqual(plan_view.pending_mutation_uids, {key})
+                self.assertEqual(plan_view.newer_local_edit_calls, [{key}, set()])
+                write.queued_geometry[1][-1](_committed())
+                self.assertEqual(plan_view.pending_mutation_uids, set())
+                self.assertEqual(plan_view.newer_local_edit_calls, [{key}, set()])
+                self.assertEqual(
+                    [
+                        (payload["takeoff_uids"], payload["pending"])
+                        for _event, payload in handler._event_bus.events
+                        if _event == AppEvents.PENDING_PLAN_MUTATIONS_CHANGED
+                    ],
+                    [([], False), (takeoff_uids, False)],
+                )
+
+    def test_a_single_move_never_reports_a_newer_local_edit(self):
+        data = FakeProjectData()
+        data.takeoffs["t1"] = Takeoff(
+            uid="t1", condition_uid="c1", page_uid="p1", rotation=0.0
+        )
+        plan_view = FakePlanView(data)
+        write = FakeWriteService()
+        write.sql_collaboration_mutations = True
+        handler = self._paste_handler(plan_view=plan_view, write=write, data=data)
+        handler.on_rotations_flushed([("t1", 0.0, 90.0)])
+        write.queued_geometry[0][-1](_failed())
+        handler.on_rotations_flushed([("t1", 0.0, 90.0)])
+        write.queued_geometry[1][-1](_committed())
+        self.assertFalse(hasattr(plan_view, "newer_local_edit_calls"))
+        self.assertEqual(plan_view.pending_mutation_uids, set())
 
     def test_rotation_and_position_edits_of_queued_previews_or_denied_are_restored(
         self,

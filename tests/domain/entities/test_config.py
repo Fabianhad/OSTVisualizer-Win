@@ -361,6 +361,25 @@ class ConfigConstantTests(unittest.TestCase):
         self.assertIs(config.ai_takeoff_enabled, False)
 
 
+class LegacyConfigDictTests(unittest.TestCase):
+    # 2026-12-17: moved from tests/domain/aggregates/test_config_aggregate.py;
+    # they test Config.from_dict, not the aggregate.
+    def test_a_config_saved_before_the_tower_crane_setting_keeps_cranes_on(self):
+        legacy = Config().to_dict()
+        del legacy["show_tower_crane"]
+        self.assertTrue(Config.from_dict(legacy).show_tower_crane)
+
+    def test_a_config_saved_before_the_theme_setting_follows_the_system(self):
+        legacy = Config().to_dict()
+        del legacy["theme"]
+        self.assertEqual(Config.from_dict(legacy).theme, "system")
+
+    def test_a_config_saved_before_the_setting_keeps_extracted_names(self):
+        legacy = Config().to_dict()
+        del legacy["pdf_page_naming"]
+        self.assertEqual(Config.from_dict(legacy).pdf_page_naming, "extracted")
+
+
 class ConfigFullRoundTripTests(unittest.TestCase):
     def test_every_persisted_field_round_trips_individually_from_a_non_default_value(
         self,

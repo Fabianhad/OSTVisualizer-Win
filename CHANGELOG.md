@@ -55,6 +55,12 @@
 
 ### Fixed
 
+- **Moving an item twice in a row no longer flicks it back.** When you
+  moved an item and moved it again before the first save came back, the
+  first save briefly put the item back where the first move left it until
+  the second save returned. The plan now keeps showing your latest move,
+  and the item stays marked as saving until its last save is done.
+
 - **Your own move no longer reloads a shared database.** When you moved an
   item and then started editing on the plan before the save came back (for
   example double-clicking a text annotation to edit its text), the plan

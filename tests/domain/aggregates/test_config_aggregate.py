@@ -1053,11 +1053,6 @@ class Native3dViewSettingPersistenceTests(unittest.TestCase):
         self.assertTrue(reloaded.show_edges)
         self.assertFalse(reloaded.show_tower_crane)
 
-    def test_a_config_saved_before_the_tower_crane_setting_keeps_cranes_on(self):
-        legacy = Config().to_dict()
-        del legacy["show_tower_crane"]
-        self.assertTrue(Config.from_dict(legacy).show_tower_crane)
-
 
 PALETTE_THEME_IDS = (
     "atom_one",
@@ -1092,11 +1087,6 @@ class ThemeChoiceConfigTests(unittest.TestCase):
                 aggregate, repository = _loaded(config)
                 self.assertEqual(aggregate.theme, value)
                 self.assertEqual(repository.saved, [])
-
-    def test_a_config_saved_before_the_theme_setting_follows_the_system(self):
-        legacy = Config().to_dict()
-        del legacy["theme"]
-        self.assertEqual(Config.from_dict(legacy).theme, "system")
 
     def test_an_unknown_or_corrupt_theme_falls_back_to_system_with_one_warning(self):
         for value in (
@@ -1137,11 +1127,6 @@ class PdfPageNamingConfigTests(unittest.TestCase):
                 aggregate, repository = _loaded(config)
                 self.assertEqual(aggregate.snapshot().pdf_page_naming, value)
                 self.assertEqual(repository.saved, [])
-
-    def test_a_config_saved_before_the_setting_keeps_extracted_names(self):
-        legacy = Config().to_dict()
-        del legacy["pdf_page_naming"]
-        self.assertEqual(Config.from_dict(legacy).pdf_page_naming, "extracted")
 
     def test_an_unknown_value_falls_back_to_extracted_with_one_warning(self):
         data = Config().to_dict()

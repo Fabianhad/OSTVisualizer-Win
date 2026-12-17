@@ -438,6 +438,7 @@ class TakeoffPlanView(
     plan_item_selection_changed = Signal(list)
     geometry_edit_lease_requested = Signal(list)
     cursor_mode_change_requested = Signal(str)
+    _newer_local_edit_uids: frozenset[str] = frozenset()
     undo_requested = Signal()
     redo_requested = Signal()
     copy_requested = Signal(list)
@@ -4436,6 +4437,7 @@ class TakeoffPlanView(
             return False
         if {str(uid) for uid in hidden_layer_uids} != self._hidden_layer_uids:
             return False
+        takeoffs, annotations = self._keep_newer_local_edits(takeoffs, annotations)
         request = _OverlayRefreshRequest(
             page=page,
             takeoffs=takeoffs,
@@ -4466,6 +4468,39 @@ class TakeoffPlanView(
 
     def has_pending_mutations(self) -> bool:
         return bool(self._pending_mutation_uids)
+
+    def set_newer_local_edit_uids(self, uids) -> None:
+        self._newer_local_edit_uids = frozenset(str(uid) for uid in uids if uid)
+
+    def _keep_newer_local_edits(
+        self,
+        takeoffs: list[Takeoff],
+        annotations: list[BidAnnotation] | None,
+    ) -> tuple[list[Takeoff], list[BidAnnotation] | None]:
+        keys = self._newer_local_edit_uids
+        if not keys:
+            return takeoffs, annotations
+        kept_takeoffs = [
+            deepcopy(self._current_takeoffs[str(takeoff.uid)])
+            if str(takeoff.uid) in keys and str(takeoff.uid) in self._current_takeoffs
+            else takeoff
+            for takeoff in takeoffs
+        ]
+        if annotations is None:
+            return kept_takeoffs, None
+        kept = {
+            self._annotation_identity(
+                key, self._current_annotations[key], self._ann_db_uid_map
+            ): self._current_annotations[key]
+            for key in keys
+            if key in self._current_annotations
+        }
+        return kept_takeoffs, [
+            deepcopy(kept[(str(annotation.uid), str(annotation.annotation_type))])
+            if (str(annotation.uid), str(annotation.annotation_type)) in kept
+            else annotation
+            for annotation in annotations
+        ]
 
     def _activate_overlay_move_preview_visuals(self, force: bool = False) -> None:
         if not force and not self._overlay_move_preview_base_ready():
@@ -5743,7 +5778,9 @@ class TakeoffPlanView(
             "refresh_current_page_overlays", options, OverlayRefreshOptions
         )
         bid_ref = options.get("bid_ref")
-        annotations = options.get("annotations")
+        takeoffs, annotations = self._keep_newer_local_edits(
+            takeoffs, options.get("annotations")
+        )
         hidden_layer_uids = options.get("hidden_layer_uids")
         changed_takeoff_uids = options.get("changed_takeoff_uids")
         changed_annotation_uids = options.get("changed_annotation_uids")

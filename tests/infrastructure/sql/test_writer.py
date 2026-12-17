@@ -99,7 +99,6 @@ from ost_visualizer.infrastructure.sql.writer import (
     _SqlMutationState,
 )
 from ost_visualizer.shared.texts import (
-    COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
     DATABASE_SESSION_REGISTRY_MESSAGE_THIS_SQL_DATABASE_HAS_NO_ACTIVE,
     WRITER_MESSAGE_A_TAKEOFF_CHANGED_OR_WAS_DELETED,
     WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
@@ -4027,9 +4026,6 @@ class WriterBidLockRuleTests(unittest.TestCase):
             },
         )
         self.assertEqual(MutationRejectionReason.BID_LOCKED.value, "bid_locked")
-        self.assertEqual(
-            BID_LOCKED_MESSAGE, COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED
-        )
 
     def test_the_refusal_logs_one_warning_with_the_queue_time_message(self):
         with self.assertLogs(

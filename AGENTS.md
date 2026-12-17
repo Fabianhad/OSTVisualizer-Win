@@ -1557,6 +1557,15 @@ infrastructure ----------|
   that is still selected: `PlanViewActionHandler.on_edit_lease_lost` remembers
   it and `UIEventCoordinator` calls `reclaim_geometry_edit_lease` when the
   selected database is HEALTHY again; any other selection forgets it.
+  An older save never replaces a newer pending preview:
+  `PlanViewActionHandler._set_plan_items_pending` counts the unanswered saves
+  of each item (saves complete in order), clears its pending mark only at
+  zero, and publishes `PENDING_PLAN_MUTATIONS_CHANGED` with only the takeoffs
+  it released. Items with two or more unanswered saves go to
+  `TakeoffPlanView.set_newer_local_edit_uids` (called only when that set
+  changes); `refresh_current_page_overlays` and `shows_overlay_state` keep
+  their current local model until their own save returns. A full page load
+  (page switch, reload) still shows the database.
   Reload guarantee: Reload is always reachable and always returns to healthy
   from the final state. While the state is RECONCILIATION_REQUIRED the status
   bar shows "SQL: RELOAD REQUIRED" (clickable) even when an uncertain operation

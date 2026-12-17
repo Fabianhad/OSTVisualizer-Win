@@ -400,6 +400,115 @@ class OwnCompletionDuringEditTests(unittest.TestCase):
         self.assertEqual(harness.shown("43").position, second.position)
 
 
+class OwnCompletionOverANewerPreviewTests(unittest.TestCase):
+    """Two quick moves of one item: the first save returns while the second
+    move's preview is still pending (the handler marks the item pending twice
+    and reports it as having a newer local edit)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    @staticmethod
+    def _second_move_pending(harness, key):
+        harness.plan.set_pending_mutation_uids({key})
+        harness.plan.set_newer_local_edit_uids({key})
+
+    @staticmethod
+    def _first_save_settled(harness, key):
+        harness.plan.set_newer_local_edit_uids(set())
+        harness.plan.set_pending_mutation_uids({key})
+
+    def test_an_older_save_never_shows_over_a_newer_annotation_move(self):
+        # 2026-12-17: failed first for every kind: the first save's projection
+        # replaced the second move's preview until the second save returned.
+        for kind in _ALL_KINDS:
+            with self.subTest(kind=kind):
+                harness = _Harness(self, annotations=[_annotation(kind)])
+                first = harness.move_on_plan("42", 10.0)
+                harness.save(first)
+                second = harness.move_on_plan("42", 20.0)
+                self._second_move_pending(harness, "42")
+                results, _barrier = harness.request(annotations=[first])
+                harness.deliver()
+                self.assertEqual(results, [True])
+                self.assertEqual(harness.shown().position, second.position)
+                self._first_save_settled(harness, "42")
+                harness.save(second)
+                results, _barrier = harness.request(annotations=[second])
+                harness.deliver()
+                harness.plan.set_pending_mutation_uids(set())
+                self.assertEqual(results, [True])
+                self.assertEqual(harness.shown(), second)
+                self.assertEqual(harness.retries, [])
+
+    def test_an_older_save_never_shows_over_a_newer_takeoff_move(self):
+        takeoff = Takeoff(
+            uid="7",
+            condition_uid="c1",
+            page_uid="page-1",
+            position=[5.0, 5.0, 40.0, 5.0],
+        )
+        harness = _Harness(self, takeoffs=[takeoff])
+        shown = harness.plan._current_takeoffs["7"]
+        shown.position = [9.0, 9.0, 44.0, 9.0]
+        first = deepcopy(shown)
+        harness.save(first)
+        shown.position = [13.0, 13.0, 48.0, 13.0]
+        second = deepcopy(shown)
+        self._second_move_pending(harness, "7")
+        results, _barrier = harness.request(takeoffs=[first])
+        harness.deliver()
+        self.assertEqual(results, [True])
+        self.assertEqual(harness.plan._current_takeoffs["7"].position, second.position)
+        self._first_save_settled(harness, "7")
+        harness.save(second)
+        results, _barrier = harness.request(takeoffs=[second])
+        harness.deliver()
+        self.assertEqual(results, [True])
+        self.assertEqual(harness.plan._current_takeoffs["7"].position, second.position)
+
+    def test_an_older_save_during_a_text_edit_counts_as_shown(self):
+        harness = _Harness(self, annotations=[_annotation(ANNOTATION_TYPE_TEXT)])
+        first = harness.move_on_plan("42", 10.0)
+        harness.save(first)
+        second = harness.move_on_plan("42", 20.0)
+        self._second_move_pending(harness, "42")
+        harness.plan._selected_uids = {"42"}
+        self.assertTrue(harness.plan._begin_text_annotation_edit("42"))
+        results, _barrier = harness.request(annotations=[first])
+        harness.deliver()
+        self.assertEqual(results, [True])
+        self.assertEqual(harness.retries, [])
+        self.assertEqual(harness.shown().position, second.position)
+        self.assertTrue(harness.plan.is_text_annotation_inline_edit_active())
+
+    def test_a_drag_held_across_the_first_save_ends_on_the_newest_move(self):
+        harness = _Harness(self, annotations=[_annotation(ANNOTATION_TYPE_RECT)])
+        first = harness.move_on_plan("42", 10.0)
+        harness.save(first)
+        harness.plan.set_pending_mutation_uids({"42"})
+        harness.plan._drag_plan_item_uid = "42"
+        harness.move_on_plan("42", 15.0)
+        results, _barrier = harness.request(annotations=[first])
+        harness.deliver()
+        self.assertEqual(results, [])
+        harness.plan._drag_plan_item_uid = None
+        second = harness.move_on_plan("42", 20.0)
+        self._second_move_pending(harness, "42")
+        harness.retry()
+        self.assertEqual(results, [True])
+        self.assertEqual(harness.shown().position, second.position)
+        self._first_save_settled(harness, "42")
+        harness.retry()
+        self.assertEqual(harness.shown().position, second.position)
+        harness.save(second)
+        harness.plan.set_pending_mutation_uids(set())
+        harness.retry()
+        self.assertEqual(harness.shown(), second)
+        self.assertEqual(harness.retries, [])
+
+
 class OwnCompletionSupersededTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
