@@ -10,14 +10,25 @@ the barrier failed, the coordinator logged "SQL changes could not be shown
 annotation the user still had selected.
 """
 
+import logging
 import os
 import unittest
+import uuid
 from copy import deepcopy
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6 import QtWidgets
 
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    MutationOutcomeStatus,
+    QueuedMutationResult,
+)
+from ost_visualizer.application.dtos.detached_view_navigation import (
+    DetachedViewNavigationSource,
+)
+from ost_visualizer.application.dtos.page_view_dto import PageViewDto
 from ost_visualizer.application.dtos.remote_projection_dtos import (
     ProjectionFailureCause,
     RemoteProjectionBarrier,
@@ -38,11 +49,24 @@ from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_TEXT,
     BidAnnotation,
 )
+from ost_visualizer.domain.entities.annotation_view import AnnotationView
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
     ViewerSyncCoordinator,
+)
+from ost_visualizer.presentation.managers.detached_page_view_manager import (
+    DetachedPageViewManager,
+)
+from ost_visualizer.presentation.services.annotation_write_coordinator import (
+    AnnotationWriteCoordinator,
+)
+from ost_visualizer.presentation.utils.qt_lifecycle import delete_later_if_valid
+from ost_visualizer.presentation.windows.annotation_view_window import (
+    AnnotationViewWindow,
 )
 from tests.integration.surfaces.test_presentation import (
     PresentationUiState,
@@ -54,6 +78,12 @@ from tests.presentation.coordinators.test_remote_plan_update_pipeline import (
     _ManualThreadPool,
     _QueuedBridge,
 )
+from tests.presentation.handlers.test_plan_view_action_handler import FakeWriteService
+from tests.presentation.windows.detached_access_support import (
+    FakePlanSurfaceAccessManager,
+    _full_plan_surface_access,
+)
+from tests.presentation.windows.detached_controls_support import FakeWindowIconProvider
 
 _ALL_KINDS = (
     ANNOTATION_TYPE_ARROW,
@@ -507,6 +537,335 @@ class OwnCompletionOverANewerPreviewTests(unittest.TestCase):
         harness.retry()
         self.assertEqual(harness.shown(), second)
         self.assertEqual(harness.retries, [])
+
+
+class _DetachedHarness:
+    """A detached window on the page the main plan shows, with the manager that
+    projects SQL completions onto it and the window's own geometry saves."""
+
+    def __init__(self, case: unittest.TestCase, annotations=()):
+        self.main = _Harness(case, annotations=annotations)
+        self.data = self.main.data
+        self.bid_ref = self.main.bid_ref
+        self.bus = EventBus()
+        self.view = AnnotationView(
+            uid="detached",
+            bid_uid=self.bid_ref.bid_uid,
+            file_path=self.bid_ref.file_path,
+            target_page_uid=self.data.page.uid,
+        )
+        self.window = AnnotationViewWindow(
+            FakeWindowIconProvider(),
+            self.view,
+            self.bus,
+            PageViewDto(page=self.data.page, bid_ref=self.bid_ref),
+            FakeColorService(),
+            renderers(),
+            bid=self.data.bid,
+            annotation_write_coordinator=AnnotationWriteCoordinator(
+                SimpleNamespace(), self.data, self.bus
+            ),
+            navigation_source=DetachedViewNavigationSource.RESTORE,
+        )
+        case.addCleanup(delete_later_if_valid, self.window)
+        case.addCleanup(self.window.cleanup)
+        self.manager = DetachedPageViewManager(
+            self.bus,
+            FakeWindowIconProvider(),
+            SimpleNamespace(get_active_view=lambda: self.view),
+            self.data,
+            Config(),
+            object(),
+            FakeColorService(),
+            SimpleNamespace(get_thread_callback_bridge=lambda: self.main.bridge),
+            FakePlanSurfaceAccessManager(_full_plan_surface_access()),
+            window_factory=AnnotationViewWindow,
+        )
+        pipeline = self.manager._remote_plan_pipeline
+        pipeline._thread_pool = self.main.pool
+        pipeline._retry_scheduler = lambda _delay, retry: self.main.retries.append(
+            retry
+        )
+        pipeline._retry_limit = _RETRY_LIMIT
+        self.manager._window = self.window
+        case.addCleanup(self.manager.shutdown)
+        self.manager.refresh_active_view()
+        self.write = FakeWriteService()
+        self.window._project_write_svc = self.write
+        self.plan = self.window.plan_view
+        self.plan.set_selection_enabled(True)
+        self.plan.set_text_annotation_inline_edit_enabled(True)
+
+    def shown(self, uid: str = "42"):
+        return self.plan._current_annotations[uid]
+
+    def move(self, uid: str, offset: float):
+        """A drag released in the detached window: the plan moves the annotation
+        in place and the window queues its save; returns the moved annotation
+        and the save's completion."""
+        annotation = self.shown(uid)
+        old_position = list(annotation.position)
+        annotation.position = _position(annotation.annotation_type, offset)
+        self.window._queue_sql_annotation_geometry(
+            self.bid_ref.file_path,
+            [
+                (
+                    uid,
+                    annotation.annotation_type,
+                    old_position,
+                    list(annotation.position),
+                )
+            ],
+        )
+        return deepcopy(annotation), self.write.queued_geometry[-1][3]
+
+    def request(self):
+        """What UIEventCoordinator publishes for the save's completion."""
+        results = []
+        barrier = RemoteProjectionBarrier(
+            database_id=self.bid_ref.file_path,
+            runtime_generation=1,
+            is_runtime_current=lambda *_args: True,
+            on_complete=results.append,
+        )
+        self.manager._on_remote_plan_projection_requested(
+            database_id=self.bid_ref.file_path,
+            bid_uid=self.bid_ref.bid_uid,
+            runtime_generation=1,
+            families=("annotations",),
+            condition_changed_fields=None,
+            condition_change_operations=(),
+            areas_changed=False,
+            barrier=barrier,
+            affected_page_uids_by_family={"annotations": (self.data.page.uid,)},
+        )
+        barrier.seal()
+        return results
+
+    def committed(self):
+        return self.result(MutationOutcomeStatus.COMMITTED)
+
+    def result(self, outcome: MutationOutcomeStatus):
+        return QueuedMutationResult(
+            database_id=self.bid_ref.file_path,
+            runtime_generation=1,
+            operation_id=uuid.uuid4().hex,
+            outcome_status=outcome,
+        )
+
+
+class DetachedOwnCompletionOverANewerPreviewTests(unittest.TestCase):
+    """Two quick moves of one annotation in a detached window (users edit only
+    annotations there): the first save returns while the second move's
+    preview is still pending."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _first_save_returns(self, harness, first, done_first):
+        harness.main.save(first)
+        results = harness.request()
+        harness.main.deliver()
+        done_first(harness.committed())
+        return results
+
+    def _second_save_returns(self, harness, second, done_second):
+        harness.main.save(second)
+        results = harness.request()
+        harness.main.deliver()
+        done_second(harness.committed())
+        return results
+
+    def test_an_older_save_never_shows_over_a_newer_detached_move(self):
+        for kind in _ALL_KINDS:
+            with (
+                self.subTest(kind=kind),
+                self.assertNoLogs(level=logging.WARNING),
+            ):
+                harness = _DetachedHarness(self, annotations=[_annotation(kind)])
+                first, done_first = harness.move("42", 10.0)
+                second, done_second = harness.move("42", 20.0)
+                results = self._first_save_returns(harness, first, done_first)
+                self.assertEqual(results, [True])
+                self.assertEqual(harness.shown().position, second.position)
+                self.assertEqual(harness.plan.get_pending_mutation_uids(), {"42"})
+                results = self._second_save_returns(harness, second, done_second)
+                self.assertEqual(results, [True])
+                self.assertEqual(harness.shown(), second)
+                self.assertEqual(harness.plan.get_pending_mutation_uids(), set())
+                self.assertEqual(harness.main.retries, [])
+
+    def test_the_main_plan_on_the_same_page_follows_each_save_in_order(self):
+        with self.assertNoLogs(level=logging.WARNING):
+            harness = _DetachedHarness(
+                self, annotations=[_annotation(ANNOTATION_TYPE_RECT)]
+            )
+            first, done_first = harness.move("42", 10.0)
+            second, done_second = harness.move("42", 20.0)
+            harness.main.save(first)
+            main_results, _barrier = harness.main.request(annotations=[first])
+            detached_results = harness.request()
+            harness.main.deliver()
+            done_first(harness.committed())
+            self.assertEqual((main_results, detached_results), ([True], [True]))
+            self.assertEqual(harness.main.shown().position, first.position)
+            self.assertEqual(harness.shown().position, second.position)
+            harness.main.save(second)
+            main_results, _barrier = harness.main.request(annotations=[second])
+            detached_results = harness.request()
+            harness.main.deliver()
+            done_second(harness.committed())
+            self.assertEqual((main_results, detached_results), ([True], [True]))
+            self.assertEqual(harness.main.shown(), second)
+            self.assertEqual(harness.shown(), second)
+            self.assertEqual(harness.plan.get_pending_mutation_uids(), set())
+
+    def test_an_older_save_during_a_detached_text_edit_counts_as_shown(self):
+        # An item with a pending save cannot be selected, so the edit is on
+        # another text annotation while the moved one's two saves are pending.
+        harness = _DetachedHarness(
+            self,
+            annotations=[
+                _annotation(ANNOTATION_TYPE_TEXT),
+                _annotation(ANNOTATION_TYPE_TEXT, uid="43", offset=60.0),
+            ],
+        )
+        first, done_first = harness.move("42", 10.0)
+        second, done_second = harness.move("42", 20.0)
+        harness.plan.set_selected_uids({"43"})
+        self.assertTrue(harness.plan._begin_text_annotation_edit("43"))
+        results = self._first_save_returns(harness, first, done_first)
+        self.assertEqual(results, [True])
+        self.assertEqual(harness.main.retries, [])
+        self.assertEqual(harness.shown().position, second.position)
+        self.assertTrue(harness.plan.is_text_annotation_inline_edit_active())
+        results = self._second_save_returns(harness, second, done_second)
+        self.assertEqual(results, [True])
+        self.assertEqual(harness.shown(), second)
+        self.assertTrue(harness.plan.is_text_annotation_inline_edit_active())
+        self.assertEqual(harness.plan.get_pending_mutation_uids(), set())
+
+    def test_a_drag_held_across_the_first_save_ends_on_the_newest_detached_move(self):
+        harness = _DetachedHarness(
+            self, annotations=[_annotation(ANNOTATION_TYPE_RECT)]
+        )
+        first, done_first = harness.move("42", 10.0)
+        harness.plan._drag_plan_item_uid = "42"
+        harness.shown().position = _position(ANNOTATION_TYPE_RECT, 15.0)
+        harness.main.save(first)
+        results = harness.request()
+        harness.main.deliver()
+        done_first(harness.committed())
+        self.assertEqual(results, [])
+        harness.plan._drag_plan_item_uid = None
+        harness.shown().position = _position(ANNOTATION_TYPE_RECT, 10.0)
+        second, done_second = harness.move("42", 20.0)
+        harness.main.retry()
+        self.assertEqual(results, [True])
+        self.assertEqual(harness.shown().position, second.position)
+        results = self._second_save_returns(harness, second, done_second)
+        harness.main.retry()
+        self.assertEqual(results, [True])
+        self.assertEqual(harness.shown(), second)
+        self.assertEqual(harness.plan.get_pending_mutation_uids(), set())
+
+    def test_two_rejected_detached_moves_end_on_the_saved_position(self):
+        # 2026-12-17, hunt seeds 880 and 4720: each failed save restored its own
+        # old position, so the first save's failure showed the original over
+        # the second move, and the second one's then showed the first move,
+        # which was never saved.
+        for outcome in (
+            MutationOutcomeStatus.CONFLICT,
+            MutationOutcomeStatus.CANCELLED_BEFORE_START,
+        ):
+            with self.subTest(outcome=outcome):
+                harness = _DetachedHarness(
+                    self, annotations=[_annotation(ANNOTATION_TYPE_RECT)]
+                )
+                original = deepcopy(harness.shown())
+                _first, done_first = harness.move("42", 10.0)
+                second, done_second = harness.move("42", 20.0)
+                done_first(harness.result(outcome))
+                self.assertEqual(harness.shown().position, second.position)
+                self.assertEqual(harness.plan.get_pending_mutation_uids(), {"42"})
+                done_second(harness.result(outcome))
+                self.assertEqual(harness.shown().position, original.position)
+                self.assertEqual(harness.plan.get_pending_mutation_uids(), set())
+
+    def test_a_rejected_first_move_keeps_the_newer_detached_move(self):
+        harness = _DetachedHarness(
+            self, annotations=[_annotation(ANNOTATION_TYPE_RECT)]
+        )
+        _first, done_first = harness.move("42", 10.0)
+        second, done_second = harness.move("42", 20.0)
+        done_first(harness.result(MutationOutcomeStatus.CONFLICT))
+        self.assertEqual(harness.shown().position, second.position)
+        results = self._second_save_returns(harness, second, done_second)
+        self.assertEqual(results, [True])
+        self.assertEqual(harness.shown(), second)
+        self.assertEqual(harness.plan.get_pending_mutation_uids(), set())
+
+    def test_a_rejected_second_move_returns_to_the_saved_first_move(self):
+        harness = _DetachedHarness(
+            self, annotations=[_annotation(ANNOTATION_TYPE_RECT)]
+        )
+        first, done_first = harness.move("42", 10.0)
+        _second, done_second = harness.move("42", 20.0)
+        results = self._first_save_returns(harness, first, done_first)
+        self.assertEqual(results, [True])
+        done_second(harness.result(MutationOutcomeStatus.CONFLICT))
+        self.assertEqual(harness.shown().position, first.position)
+        self.assertEqual(harness.plan.get_pending_mutation_uids(), set())
+
+    def test_a_cancelled_newest_move_returns_to_the_older_saved_moves(self):
+        # Hunt seed 4720: a reload cancels the newest queued move while the
+        # older ones are still in flight; they commit later without a
+        # projection the plan shows, so the plan must not stay on the
+        # cancelled move.
+        harness = _DetachedHarness(
+            self, annotations=[_annotation(ANNOTATION_TYPE_RECT)]
+        )
+        _first, done_first = harness.move("42", 10.0)
+        second, done_second = harness.move("42", 20.0)
+        _third, done_third = harness.move("42", 30.0)
+        done_third(harness.result(MutationOutcomeStatus.CANCELLED_BEFORE_START))
+        done_first(harness.committed())
+        self.assertEqual(harness.plan.get_pending_mutation_uids(), {"42"})
+        done_second(harness.committed())
+        self.assertEqual(harness.shown().position, second.position)
+        self.assertEqual(harness.plan.get_pending_mutation_uids(), set())
+
+    def test_a_cancelled_move_started_from_a_reloaded_position_keeps_the_saved_move(
+        self,
+    ):
+        # Hunt seed 722: a reload read the saved state while the first save
+        # ran, so the second drag started from the position before the first
+        # move; the reload cancelled the second save and the first committed.
+        harness = _DetachedHarness(
+            self, annotations=[_annotation(ANNOTATION_TYPE_RECT)]
+        )
+        start = list(harness.shown().position)
+        first, done_first = harness.move("42", 10.0)
+        harness.shown().position = list(start)
+        _second, done_second = harness.move("42", 20.0)
+        done_second(harness.result(MutationOutcomeStatus.CANCELLED_BEFORE_START))
+        done_first(harness.committed())
+        self.assertEqual(harness.shown().position, first.position)
+        self.assertEqual(harness.plan.get_pending_mutation_uids(), set())
+
+    def test_closing_the_window_mid_save_finishes_quietly(self):
+        with self.assertNoLogs(level=logging.WARNING):
+            harness = _DetachedHarness(
+                self, annotations=[_annotation(ANNOTATION_TYPE_RECT)]
+            )
+            first, done_first = harness.move("42", 10.0)
+            second, done_second = harness.move("42", 20.0)
+            harness.window.close()
+            first_results = self._first_save_returns(harness, first, done_first)
+            second_results = self._second_save_returns(harness, second, done_second)
+            self.assertNotIn(False, first_results + second_results)
+            self.assertEqual(harness.main.retries, [])
 
 
 class OwnCompletionSupersededTests(unittest.TestCase):

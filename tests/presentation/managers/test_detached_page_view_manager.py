@@ -4100,6 +4100,7 @@ class DetachedPlanProjectionTests(unittest.TestCase):
             ),
             set_access_state=lambda state: calls.append(("access", state)),
             update_page=lambda data: calls.append(("page", data)),
+            plan_view=object(),
         )
         self.assertTrue(self.manager._apply_remote_page_data(page_data))
         self.assertEqual(

@@ -1,7 +1,6 @@
 import logging
 import uuid
 import weakref
-from collections import Counter
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -125,6 +124,7 @@ from ..utils.named_view_validation import (
     named_view_name_exists,
     show_duplicate_named_view_name,
 )
+from ..utils.plan_edit_saves import PlanEditSaves
 from ..utils.qt_lifecycle import delete_later_if_valid
 
 _BOLD_FONT_WEIGHT = 700
@@ -234,7 +234,7 @@ class PlanViewActionHandler:
         self._pending_takeoff_placements: dict[str, _PendingTakeoffPlacement] = {}
         self._pending_plan_takeoff_uids_by_bid: dict[BidRef, set[str]] = {}
         self._pending_plan_annotations_by_bid: dict[BidRef, set[tuple[str, str]]] = {}
-        self._plan_edit_saves_by_bid: dict[BidRef, Counter] = {}
+        self._plan_edit_saves = PlanEditSaves()
         self._newer_local_edit_keys: set[str] = set()
         self._completed_sql_mutation_ids: set[str] = set()
         self._geometry_edit_lease_handle: EditLeaseHandle | None = None
@@ -322,21 +322,14 @@ class PlanViewActionHandler:
             bid_ref, set()
         )
         pending_takeoff_uids = set(plan_uids).intersection(takeoff_uids)
-        saves = self._plan_edit_saves_by_bid.setdefault(bid_ref, Counter())
-        released = set()
-        for item in (
-            *(("takeoff", str(uid)) for uid in takeoff_uids),
-            *(("annotation", *identity) for identity in annotation_identities),
-        ):
-            if pending:
-                saves[item] += 1
-            elif saves[item] > 1:
-                saves[item] -= 1
-            else:
-                del saves[item]
-                released.add(item)
-        if not saves:
-            self._plan_edit_saves_by_bid.pop(bid_ref, None)
+        released = self._plan_edit_saves.track(
+            bid_ref,
+            (
+                *(("takeoff", str(uid)) for uid in takeoff_uids),
+                *(("annotation", *identity) for identity in annotation_identities),
+            ),
+            pending,
+        )
         released_takeoffs = {item[1] for item in released if item[0] == "takeoff"}
         if pending:
             pending_takeoffs.update(pending_takeoff_uids)
@@ -365,7 +358,7 @@ class PlanViewActionHandler:
                     pending_takeoffs, pending_annotations
                 )
             )
-            newer = [item for item, count in saves.items() if count > 1]
+            newer = self._plan_edit_saves.newer(bid_ref)
             newer_keys = self._current_plan_keys_for_identities(
                 {item[1] for item in newer if item[0] == "takeoff"},
                 {item[1:] for item in newer if item[0] == "annotation"},

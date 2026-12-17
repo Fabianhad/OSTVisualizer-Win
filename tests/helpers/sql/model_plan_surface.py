@@ -2,18 +2,26 @@
 and its projection pipeline over a fake plan that shows the client's local
 rows. Preparations run inline; their results cross the client's UI-thread
 queue, so they land on a later pump as in the app. Held projections retry
-once per model round."""
+once per model round. A detached window can join it: the real
+DetachedPageViewManager over the same kind of fake plan, counting its
+unfinished annotation saves with the window's PlanEditSaves."""
 
 from collections import Counter
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 from ost_visualizer.application.dtos.collaboration_dtos import MutationOutcomeStatus
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
     ViewerSyncCoordinator,
 )
+from ost_visualizer.presentation.managers.detached_page_view_manager import (
+    DetachedPageViewManager,
+)
+from ost_visualizer.presentation.utils.plan_edit_saves import PlanEditSaves
 from tests.helpers.sql.two_session_model import BID, TERMINAL_STATUSES
 
 PLAN_PAGE = "plan-page"
@@ -102,6 +110,9 @@ class ModelPlan:
         return True
 
     def load_page(self, **options) -> None:
+        if self.current_page_uid == options["page"].uid:
+            self.refresh_current_page_overlays(**options)
+            return
         self._show(options["page"], options["takeoffs"], options.get("annotations"))
 
     def clear(self) -> None:
@@ -173,6 +184,15 @@ class _PlanData:
     def get_bid(self, _bid_ref):
         return None
 
+    def get_current_bid_ref(self):
+        return BidRef(self._client.database_id, str(BID))
+
+    def get_annotation_layer_uid(self):
+        return None
+
+    def get_all_takeoffs(self):
+        return []
+
 
 class _Colors:
     def get_color_mapping(self, *_args):
@@ -216,6 +236,7 @@ class ModelPlanSurface:
         self.previews: list[tuple] = []
         self.local: dict[tuple[str, str], PlanItem] = {}
         self.plan.newest_local_moves = self._newest_local_moves
+        self.listeners: list = []
         client.reconciliation.surface = self
         client.round_hooks.append(self.tick)
 
@@ -230,7 +251,11 @@ class ModelPlanSurface:
 
     def project(self, hydrated, barrier, kind: str) -> None:
         if kind == "full" or barrier is None:
+            # A reload delivers the results it cancels before its own load.
+            self.settle_previews()
             self.viewer.update_plan_view(self.state.active_page_uid)
+            for listener in self.listeners:
+                listener.refresh()
             return
         changes = hydrated.batch.changes
         families = {
@@ -259,6 +284,8 @@ class ModelPlanSurface:
         )
         if not accepted:
             token.complete(False)
+        for listener in self.listeners:
+            listener.project(barrier, families)
 
     def preview(self, key: tuple[str, str], fields: dict, operation) -> None:
         """The plan moves the item before the save, marks it pending, and puts
@@ -289,6 +316,9 @@ class ModelPlanSurface:
         pending, self.retries[:] = list(self.retries), []
         for retry in pending:
             retry()
+        self.settle_previews()
+
+    def settle_previews(self) -> None:
         for entry in list(self.previews):
             operation, key, before = entry
             if (
@@ -322,3 +352,158 @@ class ModelPlanSurface:
     def close(self) -> None:
         if self.viewer._remote_pipeline is not None:
             self.viewer.cleanup()
+
+
+class _DetachedWindow:
+    """What AnnotationViewWindow offers its manager; close() is what its
+    closeEvent does before Qt deletes it (cleanup drops the plan view)."""
+
+    def __init__(self, plan: ModelPlan) -> None:
+        self.plan_view = plan
+        self._is_closing = False
+
+    def update_navigation(self, *_args, **_options) -> None:
+        return None
+
+    def set_access_state(self, _state) -> None:
+        return None
+
+    def update_page(self, page_data) -> None:
+        if self._is_closing:
+            return
+        self.plan_view.load_page(
+            page=page_data.page,
+            takeoffs=page_data.takeoffs,
+            annotations=page_data.annotations,
+        )
+
+    def close(self) -> None:
+        self._is_closing = True
+        self.plan_view = None
+
+
+class ModelDetachedSurface:
+    """A detached window on the plan page: the real DetachedPageViewManager on
+    the client's event bus and UI-thread queue, its plan a ModelPlan. The
+    window marks its annotations pending and reports newer local edits from
+    PlanEditSaves, as AnnotationViewWindow does."""
+
+    def __init__(self, client, main: ModelPlanSurface, *, retry_limit: int = 1000):
+        self.client = client
+        self.plan = ModelPlan()
+        self.window = _DetachedWindow(self.plan)
+        self.closed = False
+        self.view = SimpleNamespace(
+            uid="detached",
+            bid_ref=BidRef(client.database_id, str(BID)),
+            target_page_uid=PLAN_PAGE,
+            target_named_view_uid="",
+        )
+        self.manager = DetachedPageViewManager(
+            client.events,
+            None,
+            SimpleNamespace(get_active_view=lambda: self.view),
+            _PlanData(client),
+            Config(),
+            None,
+            _Colors(),
+            SimpleNamespace(get_thread_callback_bridge=lambda: client.dispatcher),
+            SimpleNamespace(
+                get_plan_surface_access=lambda _context: None,
+                clear_plan_surface_interaction=lambda _surface_id: None,
+            ),
+            window_factory=None,
+        )
+        self.retries = []
+        pipeline = self.manager._remote_plan_pipeline
+        pipeline._thread_pool = _InlinePool()
+        pipeline._retry_scheduler = lambda _delay, retry: self.retries.append(retry)
+        pipeline._retry_limit = retry_limit
+        self.manager._window = self.window
+        self.context = (client.database_id, str(BID))
+        self.saves = PlanEditSaves()
+        self.previews: list[tuple] = []
+        self.local: dict[tuple[str, str], PlanItem] = {}
+        self.plan.newest_local_moves = self._newest_local_moves
+        self.manager.refresh_active_view()
+        main.listeners.append(self)
+        client.round_hooks.append(self.tick)
+
+    def project(self, barrier, families: dict) -> None:
+        """What the reconciliation service publishes for the batch."""
+        self.client.events.publish(
+            AppEvents.REMOTE_PLAN_PROJECTION_REQUESTED,
+            database_id=barrier.database_id,
+            bid_uid=str(BID),
+            runtime_generation=barrier.runtime_generation,
+            families=tuple(sorted(families)),
+            condition_changed_fields=None,
+            condition_change_operations=(),
+            areas_changed=False,
+            barrier=barrier,
+            affected_page_uids_by_family=dict.fromkeys(families, (PLAN_PAGE,)),
+        )
+
+    def refresh(self) -> None:
+        self.settle_previews()
+        self.manager.refresh_active_view()
+
+    def preview(self, key: tuple[str, str], fields: dict, operation) -> None:
+        shown = self.plan.shown.get(key)
+        if self.closed or shown is None:
+            return
+        self.plan.shown[key] = self.local[key] = shown.with_fields(fields)
+        save = self.saves.begin(self.context, (key,))
+        self.plan.pending = self.saves.pending(self.context)
+        self.previews.append((operation, key, (shown, self.local[key]), save))
+
+    def _newest_local_moves(self) -> dict:
+        return {
+            key: self.local[key]
+            for key in self.saves.newer(self.context)
+            if key in self.local
+        }
+
+    def tick(self) -> None:
+        pending, self.retries[:] = list(self.retries), []
+        for retry in pending:
+            retry()
+        self.settle_previews()
+
+    def settle_previews(self) -> None:
+        for entry in list(self.previews):
+            operation, key, move, save = entry
+            if (
+                not operation.results
+                or operation.results[-1].outcome_status not in TERMINAL_STATUSES
+            ):
+                continue
+            self.previews.remove(entry)
+            committed = (
+                operation.results[-1].outcome_status == MutationOutcomeStatus.COMMITTED
+            )
+            due = self.saves.finish(self.context, save, committed, {key: move})
+            self.plan.pending = self.saves.pending(self.context)
+            self.plan.shown.update(
+                {item: target for item, (target, _shown) in due.items()}
+            )
+
+    def close_window(self) -> None:
+        self.closed = True
+        self.window.close()
+
+    def held(self) -> bool:
+        pipeline = self.manager._remote_plan_pipeline
+        return pipeline is not None and pipeline._held is not None
+
+    def expected(self) -> dict:
+        data = _PlanData(self.client)
+        return _keyed(
+            [
+                *data.get_page_takeoffs(PLAN_PAGE),
+                *data.get_page_annotations(PLAN_PAGE),
+            ]
+        )
+
+    def close(self) -> None:
+        self.manager.shutdown()

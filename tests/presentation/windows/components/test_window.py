@@ -123,6 +123,7 @@ from ost_visualizer.presentation.utils.annotation_defaults import (
     get_annotation_style_for_tool,
     set_annotation_style_for_tool,
 )
+from ost_visualizer.presentation.utils.plan_edit_saves import PlanEditSaves
 from ost_visualizer.presentation.utils.scales import ALL_SCALES
 from ost_visualizer.presentation.windows.annotation_view_window import (
     _ANNOTATION_WINDOW_CONFIG,
@@ -525,7 +526,7 @@ class _DetachedPageViewManagerLifecycleFixture(unittest.TestCase):
         window._ann_write_svc = write_service or FakeAnnotationWriteService()
         window._project_write_svc = project_write_service
         window._file_path = "bid.mdb"
-        window._pending_annotation_mutations_by_context = {}
+        window._annotation_edit_saves = PlanEditSaves()
         window._completed_sql_mutation_ids = set()
         window._geometry_edit_lease_handle = None
         window._geometry_edit_lease_request_id = ""
@@ -4828,7 +4829,7 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
         self.assertIsNone(window._project_write_svc)
         self.assertIsNone(window._ann_write_svc)
         self.assertIsNone(window._linked_hotlink_resolver)
-        self.assertEqual(window._pending_annotation_mutations_by_context, {})
+        self.assertEqual(window._annotation_edit_saves._by_context, {})
         self.assertEqual(window._completed_sql_mutation_ids, set())
         self.assertIsNone(window._geometry_edit_lease_handle)
         self.assertEqual(window._geometry_edit_lease_request_id, "")
@@ -9613,11 +9614,11 @@ class DetachedWindowLeaseAndContextGuardTests(_DetachedPageViewManagerLifecycleF
         window, _plan_view, queued, _undo = self._fixture()
         window._on_positions_flushed([], [("a1", "text", [1.0, 1.0], [2.0, 2.0])])
         self.assertEqual(
-            window._pending_annotation_mutations_by_context,
-            {("bid.mdb", "7"): {("a1", "text")}},
+            window._annotation_edit_saves._by_context,
+            {("bid.mdb", "7"): {("a1", "text"): 1}},
         )
         queued.geometry_calls[0][0][2](_committed())
-        self.assertEqual(window._pending_annotation_mutations_by_context, {})
+        self.assertEqual(window._annotation_edit_saves._by_context, {})
 
     def test_helpers_tolerate_a_missing_plan_view_or_page_data(self):
         window, plan_view, _queued, _undo = self._fixture()
@@ -10464,14 +10465,14 @@ class DetachedWindowCompletionStateTests(_DetachedPageViewManagerLifecycleFixtur
             BidRef("bid.mdb", 7), {("a1", "text")}, True
         )
         self.assertEqual(
-            window._pending_annotation_mutations_by_context,
-            {("bid.mdb", "7"): {("a1", "text")}},
+            window._annotation_edit_saves._by_context,
+            {("bid.mdb", "7"): {("a1", "text"): 1}},
         )
         self.assertEqual(plan_view.pending_mutation_uids, {"a1"})
         window._set_annotation_items_pending(
             BidRef("bid.mdb", 7), {("a1", "text")}, False
         )
-        self.assertEqual(window._pending_annotation_mutations_by_context, {})
+        self.assertEqual(window._annotation_edit_saves._by_context, {})
         self.assertEqual(plan_view.pending_mutation_uids, set())
 
     def test_an_unresolvable_page_scope_is_only_deduplicated_once_for_identities(self):
@@ -11436,8 +11437,8 @@ class DetachedWindowIdentityNormalisationTests(
         window.view = SimpleNamespace(bid_ref=reference)
         window._set_annotation_items_pending(reference, {("11", "text")}, True)
         self.assertEqual(
-            window._pending_annotation_mutations_by_context,
-            {("bid.mdb", "7"): {("11", "text")}},
+            window._annotation_edit_saves._by_context,
+            {("bid.mdb", "7"): {("11", "text"): 1}},
         )
         self.assertEqual(plan_view.pending_mutation_uids, {11})
 
@@ -11769,7 +11770,7 @@ class DetachedPageViewWindowQueueExceptionCleanupTests(
 
     def _assert_freed(self, window, plan_view, undo_service, selected):
         self.assertEqual(plan_view.pending_mutation_uids, set())
-        self.assertEqual(window._pending_annotation_mutations_by_context, {})
+        self.assertEqual(window._annotation_edit_saves._by_context, {})
         self.assertEqual(undo_service.forward_mutations, [])
         self.assertEqual(undo_service.async_pushes, [])
         self.assertEqual(plan_view.selected_uids, selected)

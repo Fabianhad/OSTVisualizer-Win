@@ -1046,9 +1046,11 @@ class Client:
         row = self.reconciliation.local.get((resource_type, uid))
         return None if row is None else row.get("version")
 
-    def select(self, resource: ResourceRef, dependencies=()) -> None:
-        """Select one plan item: the main plan's geometry lease, with the
-        page, Condition or layer it depends on."""
+    def select(
+        self, resource: ResourceRef, dependencies=(), *, owning_surface="main-plan"
+    ) -> None:
+        """Select one plan item: the plan's geometry lease, with the page,
+        Condition or layer it depends on."""
 
         drafted = self._drafted()
 
@@ -1063,7 +1065,7 @@ class Client:
             (resource,),
             granted,
             dependency_resources=tuple(dependencies),
-            owning_surface="main-plan",
+            owning_surface=owning_surface,
         )
 
     def select_many(self, resources, dependencies=()) -> None:

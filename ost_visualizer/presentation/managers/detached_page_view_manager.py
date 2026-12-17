@@ -632,13 +632,20 @@ class DetachedPageViewManager(IShutdownAware):
         )
 
     def _prepare_window_for_authoritative_change_if_blocked(self) -> bool:
+        window = self._projection_window()
         if (
-            self._window is None
-            or not self._window.plan_view.has_active_remote_projection_blocker()
+            window is None
+            or not window.plan_view.has_active_remote_projection_blocker()
         ):
             return False
-        self._window.prepare_for_authoritative_refresh()
+        window.prepare_for_authoritative_refresh()
         return True
+
+    def _projection_window(self):
+        window = self._window
+        if window is None or window.plan_view is None:
+            return None
+        return window
 
     def _on_remote_hierarchy_changed(
         self,
@@ -1389,7 +1396,7 @@ class DetachedPageViewManager(IShutdownAware):
 
     def _is_remote_page_data_current(self, snapshot: _DetachedPlanSnapshot) -> bool:
         identity = snapshot.identity
-        if identity is None or self._window is None:
+        if identity is None or self._projection_window() is None:
             return False
         view = self.repository.get_active_view()
         return (
@@ -1415,7 +1422,7 @@ class DetachedPageViewManager(IShutdownAware):
             return False
         view = self.repository.get_active_view()
         if (
-            self._window is None
+            self._projection_window() is None
             or view is None
             or view.uid != identity.view_uid
             or view.bid_ref is None
@@ -1428,16 +1435,18 @@ class DetachedPageViewManager(IShutdownAware):
         return None
 
     def _remote_projection_blocked(self) -> bool:
+        window = self._projection_window()
         return bool(
-            self._window is not None
-            and self._window.plan_view.has_active_remote_projection_blocker()
+            window is not None
+            and window.plan_view.has_active_remote_projection_blocker()
         )
 
     def _remote_projection_shown(self, page_data: PageViewDto) -> bool:
-        if self._window is None or page_data.page is None:
+        window = self._projection_window()
+        if window is None or page_data.page is None:
             return False
         return bool(
-            self._window.plan_view.shows_overlay_state(
+            window.plan_view.shows_overlay_state(
                 page_data.page,
                 list(page_data.takeoffs),
                 dict(page_data.conditions),
@@ -1450,14 +1459,14 @@ class DetachedPageViewManager(IShutdownAware):
         )
 
     def _window_overlay_marker(self) -> object:
-        if self._window is None:
+        window = self._projection_window()
+        if window is None:
             return None
-        return self._window.plan_view.overlay_state_marker()
+        return window.plan_view.overlay_state_marker()
 
     def _window_is_quiet(self) -> bool:
-        return (
-            self._window is None or not self._window.plan_view.has_pending_mutations()
-        )
+        window = self._projection_window()
+        return window is None or not window.plan_view.has_pending_mutations()
 
     def _apply_latest_remote_page_data(self, snapshot: _DetachedPlanSnapshot) -> bool:
         view = self.repository.get_active_view()
@@ -1505,7 +1514,7 @@ class DetachedPageViewManager(IShutdownAware):
         )
 
     def _apply_remote_page_data(self, page_data: PageViewDto) -> bool:
-        if self._window is None:
+        if self._projection_window() is None:
             return False
         view = self.repository.get_active_view()
         if view is None:

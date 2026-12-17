@@ -27,6 +27,7 @@ class FakeDetachedPlanView:
         self.intelligent_paste_calls = []
         self.intelligent_paste_pasted_anchors = []
         self.pending_mutation_uids = set()
+        self.newer_local_edit_calls = []
         self.geometry_lease_pending = set()
         self.geometry_lease_granted = set()
         self.clipboard_changed = SimpleNamespace(emit=self._emit_clipboard_changed)
@@ -87,6 +88,9 @@ class FakeDetachedPlanView:
 
     def set_pending_mutation_uids(self, uids):
         self.pending_mutation_uids = set(uids)
+
+    def set_newer_local_edit_uids(self, uids):
+        self.newer_local_edit_calls.append(set(uids))
 
     def find_annotation_keys_by_uid_type(self, uid_type_set):
         return {

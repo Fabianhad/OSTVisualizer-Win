@@ -131,6 +131,7 @@ from ...utils.named_view_validation import (
     named_view_name_exists,
     show_duplicate_named_view_name,
 )
+from ...utils.plan_edit_saves import PlanEditSaves
 from ...utils.plan_tool_registry import PlanToolSpec
 from ...utils.qt_lifecycle import delete_later_if_valid
 from ...utils.scales import ALL_SCALES, format_custom_scale
@@ -354,9 +355,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self.event_bus.subscribe(AppEvents.EDIT_LEASE_LOST, self._on_edit_lease_lost)
 
     def _init_runtime_state(self, config: DetachedPageViewWindowConfig) -> None:
-        self._pending_annotation_mutations_by_context: dict[
-            tuple[str, str], set[tuple[str, str]]
-        ] = {}
+        self._annotation_edit_saves = PlanEditSaves()
         self._completed_sql_mutation_ids: set[str] = set()
         self._geometry_edit_lease_handle: EditLeaseHandle | None = None
         self._geometry_edit_lease_request_id = ""
@@ -1803,30 +1802,59 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         annotation_identities: set[tuple[str, str]],
         pending: bool,
     ) -> None:
-        context = (str(bid_ref.file_path), str(bid_ref.bid_uid))
-        pending_identities = self._pending_annotation_mutations_by_context.setdefault(
-            context, set()
+        self._annotation_edit_saves.track(
+            self._edit_context(bid_ref), annotation_identities, pending
         )
-        if pending:
-            pending_identities.update(annotation_identities)
-        else:
-            pending_identities.difference_update(annotation_identities)
-        if not pending_identities:
-            self._pending_annotation_mutations_by_context.pop(context, None)
-        if self.plan_view is not None:
-            active_ref = self.view.bid_ref if self.view is not None else None
-            active_context = (
-                (str(active_ref.file_path), str(active_ref.bid_uid))
-                if active_ref is not None
-                else ("", "")
-            )
-            self.plan_view.set_pending_mutation_uids(
-                self._annotation_keys_for_identities(
-                    self._pending_annotation_mutations_by_context.get(
-                        active_context, set()
-                    )
-                )
-            )
+        self._show_annotation_saves()
+
+    @staticmethod
+    def _edit_context(bid_ref) -> tuple[str, str]:
+        return (str(bid_ref.file_path), str(bid_ref.bid_uid))
+
+    def _show_annotation_saves(self) -> None:
+        if self.plan_view is None:
+            return
+        active_ref = self.view.bid_ref if self.view is not None else None
+        active_context = (
+            self._edit_context(active_ref) if active_ref is not None else ("", "")
+        )
+        saves = self._annotation_edit_saves
+        self.plan_view.set_pending_mutation_uids(
+            self._annotation_keys_for_identities(saves.pending(active_context))
+        )
+        self.plan_view.set_newer_local_edit_uids(
+            self._annotation_keys_for_identities(saves.newer(active_context))
+        )
+
+    def _finish_annotation_move(
+        self, bid_ref, save: int, result, ann_changes: list, identities
+    ) -> list:
+        moves = {
+            (str(uid), str(annotation_type)): (old_position, new_position)
+            for uid, annotation_type, old_position, new_position in ann_changes
+        }
+        due = self._annotation_edit_saves.finish(
+            self._edit_context(bid_ref),
+            save,
+            result.outcome_status == MutationOutcomeStatus.COMMITTED,
+            {identity: moves.get(identity, (None, None)) for identity in identities},
+        )
+        self._show_annotation_saves()
+        return [
+            (uid, annotation_type, list(position), shown)
+            for (uid, annotation_type), (position, shown) in due.items()
+            if position
+        ]
+
+    def _annotation_shows_position(self, uid, annotation_type, position) -> bool:
+        if self.plan_view is None or not position:
+            return False
+        keys = self.plan_view.find_annotation_keys_by_uid_type({(uid, annotation_type)})
+        annotations = (self.plan_view.get_annotation(key) for key in keys)
+        return any(
+            annotation is not None and annotation.position == list(position)
+            for annotation in annotations
+        )
 
     def _annotation_keys_for_identities(self, identities) -> set[str]:
         if self.plan_view is None:
@@ -1942,7 +1970,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         )
         resources, dependencies = self._annotation_edit_resources(bid_ref, keys)
         edit_lease_handle = self._claim_geometry_edit_lease(resources, dependencies)
-        self._set_annotation_items_pending(bid_ref, identities, True)
+        save = self._annotation_edit_saves.begin(
+            self._edit_context(bid_ref), identities
+        )
+        self._show_annotation_saves()
         selection_revision = self.plan_view.begin_deferred_selection()
         window_ref = weakref.ref(self)
         failure_delivered = False
@@ -1965,19 +1996,30 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                     return
                 failure_delivered = True
             current_keys = window._annotation_keys_for_identities(identities)
-            window._set_annotation_items_pending(bid_ref, identities, False)
+            restores = window._finish_annotation_move(
+                bid_ref, save, result, ann_changes, identities
+            )
+            restorable = (
+                window._annotation_context_is_current(bid_ref, page_uids)
+                and window._editing_enabled()
+            )
+            same_page = restorable and window._page_identities_are_current(
+                page_uids, page_identities
+            )
+            restores = [
+                change
+                for change in restores
+                if same_page
+                or window._annotation_shows_position(*change[:2], change[3])
+            ]
+            if restores and restorable:
+                window.plan_view.restore_flushed_positions([], restores)
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
                 if (
-                    window._annotation_context_is_current(
-                        bid_ref,
-                        page_uids,
-                        page_identities,
-                    )
-                    and window._editing_enabled()
+                    same_page
+                    and window.plan_view.selection_revision == selection_revision
                 ):
-                    window.plan_view.restore_flushed_positions([], ann_changes)
-                    if window.plan_view.selection_revision == selection_revision:
-                        window.plan_view.set_selected_uids(current_keys)
+                    window.plan_view.set_selected_uids(current_keys)
                 if window._undo_svc is not None:
                     window._undo_svc.finish_forward_mutation(history_token)
                 window._show_geometry_write_refusal(result, resources)

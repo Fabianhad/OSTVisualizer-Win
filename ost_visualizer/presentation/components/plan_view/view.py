@@ -5301,6 +5301,7 @@ class TakeoffPlanView(
         if hidden_layer_uids is not None:
             self._hidden_layer_uids = {str(uid) for uid in hidden_layer_uids}
         if same_page_refresh:
+            takeoffs, annotations = self._keep_newer_local_edits(takeoffs, annotations)
             self._refresh_overlays(
                 page,
                 takeoffs,

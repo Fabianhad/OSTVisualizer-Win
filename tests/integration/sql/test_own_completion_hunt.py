@@ -25,6 +25,7 @@ from ost_visualizer.shared import texts as shared_texts
 from tests.helpers.sql.model_plan_surface import (
     OTHER_PAGE,
     PLAN_PAGE,
+    ModelDetachedSurface,
     ModelPlan,
     ModelPlanSurface,
 )
@@ -77,10 +78,14 @@ class _World:
             self.model.add_client("B", user="bob", computer="PC-2"),
         )
         self.surfaces = {}
+        self.detached = {}
         self.lost = {client.name: [] for client in self.clients}
         for client in self.clients:
             self.surfaces[client.name] = ModelPlanSurface(
                 client, retry_limit=retry_limit
+            )
+            self.detached[client.name] = ModelDetachedSurface(
+                client, self.surfaces[client.name], retry_limit=retry_limit
             )
             client.events.subscribe(
                 AppEvents.EDIT_LEASE_LOST,
@@ -120,8 +125,30 @@ class _World:
         self.surfaces[client.name].preview(identity, {"x": x}, operation)
         return operation
 
+    def select_annotation(self, client, uid: str) -> bool:
+        """Select an annotation in the detached window."""
+        row = self.model.database.rows[("annotation", uid)]
+        client.select(
+            entity("annotation", uid),
+            (entity("page", row["page"]),),
+            owning_surface="detached-plan",
+        )
+        return self.rounds(lambda: ("annotation", uid) in client.leases)
+
+    def detached_move(self, client, uid: str, x: int):
+        identity = ("annotation", uid)
+        operation = client.submit(
+            "move annotation",
+            (entity("annotation", uid),),
+            [("update", identity, {"x": x}, None)],
+            mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
+            use_lease=client.leases[identity],
+        )
+        self.detached[client.name].preview(identity, {"x": x}, operation)
+        return operation
+
     def close(self) -> list[str]:
-        for surface in self.surfaces.values():
+        for surface in (*self.surfaces.values(), *self.detached.values()):
             surface.close()
         self.logger.removeHandler(self.records)
         return self.model.close()
@@ -262,6 +289,80 @@ class OwnCompletionOnTheModelTests(unittest.TestCase):
         self.assertTrue(world.model.settle(), self.describe(world))
         self.assertEqual(a.state(), SynchronizationState.HEALTHY)
 
+    def test_two_quick_detached_moves_never_show_the_older_save(self):
+        # 2026-12-17: the detached window kept a plain pending set; the first
+        # save's projection showed its geometry over the second move.
+        for keep in (True, False):
+            with self.subTest(rule=keep):
+                world = self.world()
+                a = world.clients[0]
+                detached = world.detached["A"]
+                detached.plan.keep_newer_local_edits = keep
+                uid = world.model.database.live("annotation")[0]
+                key = ("annotation", uid)
+                self.assertTrue(world.select_annotation(a, uid))
+                first = world.detached_move(a, uid, 11)
+                second = world.detached_move(a, uid, 12)
+                shown, main_shown = [], []
+                while not second.results:
+                    world.rounds(count=1)
+                    shown.append(dict(detached.plan.shown[key].fields).get("x"))
+                    main_shown.append(
+                        dict(world.surfaces["A"].plan.shown[key].fields).get("x")
+                    )
+                self.assertTrue(world.model.settle(), self.describe(world))
+                self.assertEqual(
+                    [op.results[-1].outcome_status for op in (first, second)],
+                    [MutationOutcomeStatus.COMMITTED] * 2,
+                )
+                self.assertEqual((world.warnings(), reloads(a)), ([], 0))
+                self.assertEqual(detached.plan.shown, detached.expected())
+                self.assertEqual(detached.plan.pending, set())
+                self.assertEqual(dict(detached.plan.shown[key].fields)["x"], 12)
+                main = [x for x in main_shown if x is not None]
+                self.assertEqual(main, sorted(main))
+                if keep:
+                    self.assertEqual(set(shown), {12})
+                    self.assertEqual(detached.plan.regressions, [])
+                else:
+                    self.assertIn(11, shown)
+                    self.assertNotEqual(detached.plan.regressions, [])
+
+    def test_a_detached_edit_held_across_the_first_save_ends_on_the_newest(self):
+        world = self.world()
+        a = world.clients[0]
+        detached = world.detached["A"]
+        uid = world.model.database.live("annotation")[0]
+        self.assertTrue(world.select_annotation(a, uid))
+        first = world.detached_move(a, uid, 21)
+        detached.plan.editing = True
+        world.rounds(lambda: bool(first.results))
+        detached.plan.editing = False
+        world.detached_move(a, uid, 22)
+        self.assertTrue(world.model.settle(), self.describe(world))
+        _drain_retries(world)
+        self.assertEqual(dict(detached.plan.shown[("annotation", uid)].fields)["x"], 22)
+        self.assertEqual(detached.plan.shown, detached.expected())
+        self.assertEqual(detached.plan.regressions, [])
+        self.assertEqual((world.warnings(), reloads(a)), ([], 0))
+
+    def test_closing_the_detached_window_mid_save_finishes_quietly(self):
+        world = self.world()
+        a = world.clients[0]
+        uid = world.model.database.live("annotation")[0]
+        self.assertTrue(world.select_annotation(a, uid))
+        first = world.detached_move(a, uid, 31)
+        second = world.detached_move(a, uid, 32)
+        world.detached["A"].close_window()
+        self.assertTrue(world.model.settle(), self.describe(world))
+        self.assertEqual(
+            [op.results[-1].outcome_status for op in (first, second)],
+            [MutationOutcomeStatus.COMMITTED] * 2,
+        )
+        self.assertEqual((world.warnings(), reloads(a)), ([], 0))
+        surface = world.surfaces["A"]
+        self.assertEqual(surface.plan.shown, surface.expected())
+
     def test_a_page_switch_while_the_move_completes(self):
         world = self.world()
         a = world.clients[0]
@@ -285,6 +386,10 @@ HUNT_OPERATIONS = (
     ("deselect", 3),
     ("move", 12),
     ("quick_moves", 6),
+    ("detached_select", 4),
+    ("detached_quick_moves", 6),
+    ("detached_edit", 3),
+    ("detached_close", 1),
     ("undo", 4),
     ("begin_edit", 6),
     ("end_edit", 5),
@@ -338,6 +443,8 @@ def _perform_hunt_step(world, client, other, name, choice) -> None:
             client.pump()
         if ("takeoff", uid) in client.leases:
             world.move(client, uid, (choice + 1) % 100)
+    elif name.startswith("detached_"):
+        _perform_detached_step(world, client, name, choice)
     elif name == "begin_edit":
         surface.plan.editing = True
     elif name == "end_edit":
@@ -361,15 +468,52 @@ def _perform_hunt_step(world, client, other, name, choice) -> None:
         perform(world.model, client, name, choice)
 
 
+def _perform_detached_step(world, client, name, choice) -> None:
+    detached = world.detached[client.name]
+    annotations = world.model.database.live("annotation")
+    uid = annotations[choice % len(annotations)]
+    if name == "detached_select":
+        row = world.model.database.rows.get(("annotation", uid))
+        if row is not None:
+            client.select(
+                entity("annotation", uid),
+                (entity("page", row["page"]),),
+                owning_surface="detached-plan",
+            )
+    elif name == "detached_quick_moves":
+        if ("annotation", uid) not in client.leases:
+            return
+        world.detached_move(client, uid, choice % 100)
+        if choice & 1:
+            client.step()
+            client.pump()
+        if ("annotation", uid) in client.leases:
+            world.detached_move(client, uid, (choice + 1) % 100)
+    elif name == "detached_edit":
+        detached.plan.editing = bool(choice & 2)
+    elif name == "detached_close":
+        detached.close_window()
+
+
 def _plan_violations(world) -> list[str]:
     found = []
-    for name, surface in world.surfaces.items():
+    surfaces = [
+        *world.surfaces.items(),
+        *(
+            (f"{name} detached", surface)
+            for name, surface in world.detached.items()
+            if not surface.closed
+        ),
+    ]
+    for name, surface in surfaces:
         if surface.held():
             found.append(f"{name}: a projection is still held")
         if surface.retries:
             found.append(f"{name}: retries left {len(surface.retries)}")
         if surface.plan.shown != surface.expected():
             found.append(f"{name}: the plan does not show the local rows")
+        if surface.plan.pending:
+            found.append(f"{name}: still pending {sorted(surface.plan.pending)}")
         found.extend(f"{name}: {text}" for text in surface.plan.regressions)
     return found
 
@@ -406,10 +550,11 @@ def _accounting_violations(world, sequence) -> list[str]:
 
 def _drain_retries(world: _World) -> None:
     """Fire the retries a timer would still fire once the model is quiet."""
+    surfaces = (*world.surfaces.values(), *world.detached.values())
     for _round in range(50):
-        if not any(surface.retries for surface in world.surfaces.values()):
+        if not any(surface.retries for surface in surfaces):
             return
-        for surface in world.surfaces.values():
+        for surface in surfaces:
             surface.tick()
         world.model.settle()
 
@@ -430,7 +575,7 @@ def run_hunt_sequence(sequence) -> list[str]:
                     target.pump()
                     for hook in target.round_hooks:
                         hook()
-        for surface in world.surfaces.values():
+        for surface in (*world.surfaces.values(), *world.detached.values()):
             surface.plan.editing = False
         if not world.model.settle():
             violations.extend(
@@ -443,6 +588,9 @@ def run_hunt_sequence(sequence) -> list[str]:
                     AppEvents.DATABASE_REFRESHED, file_path=client.database_id
                 )
             world.model.settle()
+        for surface in (*world.surfaces.values(), *world.detached.values()):
+            surface.tick()
+        world.model.settle()
         _drain_retries(world)
         for surface in world.surfaces.values():
             surface.switch_page(PLAN_PAGE)
@@ -507,6 +655,50 @@ class OwnCompletionHuntRegressionTests(unittest.TestCase):
         with patch.object(ModelPlan, "__init__", without_the_rule):
             found = run_hunt_sequence(sequence)
         self.assertTrue(any("over the newer local move" in text for text in found))
+
+    def test_two_quick_detached_moves_never_flick_back(self):
+        # Hunt seed 20 with the newer-local-edit rule turned off in the
+        # detached model plan (2026-12-17): the first save showed x 74 over
+        # the preview x 75.
+        sequence = [
+            (1, "detached_select", 78651, 0),
+            (1, "move", 332297, 2),
+            (1, "detached_quick_moves", 658174, 3),
+        ]
+        self.assertEqual(run_hunt_sequence(sequence), [])
+        original = ModelDetachedSurface.__init__
+
+        def without_the_rule(surface, *args, **kwargs):
+            original(surface, *args, **kwargs)
+            surface.plan.keep_newer_local_edits = False
+
+        with patch.object(ModelDetachedSurface, "__init__", without_the_rule):
+            found = run_hunt_sequence(sequence)
+        self.assertTrue(any("over the newer local move" in text for text in found))
+
+    def test_two_rejected_detached_moves_end_on_the_saved_position(self):
+        # Hunt seed 880 (2026-12-17): both quick moves were refused and the
+        # plan ended on the first refused move.
+        sequence = [
+            (0, "detached_select", 131059, 3),
+            (0, "detached_quick_moves", 93932, 0),
+            (0, "deselect", 244502, 3),
+        ]
+        self.assertEqual(run_hunt_sequence(sequence), [])
+
+    def test_a_detached_move_from_a_reloaded_position_keeps_the_saved_move(self):
+        # Hunt seed 722 (2026-12-17): a reload showed the saved state during
+        # the first save, the reload cancelled the second, and the plan went
+        # back to the position before the first move.
+        sequence = [
+            (0, "fault_view", 175778, 2),
+            (0, "detached_select", 420527, 3),
+            (1, "select", 423284, 2),
+            (0, "begin_edit", 366781, 2),
+            (1, "move", 127677, 3),
+            (0, "detached_quick_moves", 54431, 2),
+        ]
+        self.assertEqual(run_hunt_sequence(sequence), [])
 
 
 if __name__ == "__main__":

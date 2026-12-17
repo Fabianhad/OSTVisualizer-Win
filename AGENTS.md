@@ -1557,15 +1557,32 @@ infrastructure ----------|
   that is still selected: `PlanViewActionHandler.on_edit_lease_lost` remembers
   it and `UIEventCoordinator` calls `reclaim_geometry_edit_lease` when the
   selected database is HEALTHY again; any other selection forgets it.
-  An older save never replaces a newer pending preview:
-  `PlanViewActionHandler._set_plan_items_pending` counts the unanswered saves
-  of each item (saves complete in order), clears its pending mark only at
-  zero, and publishes `PENDING_PLAN_MUTATIONS_CHANGED` with only the takeoffs
-  it released. Items with two or more unanswered saves go to
-  `TakeoffPlanView.set_newer_local_edit_uids` (called only when that set
-  changes); `refresh_current_page_overlays` and `shows_overlay_state` keep
-  their current local model until their own save returns. A full page load
-  (page switch, reload) still shows the database.
+  An older save never replaces a newer pending preview, in the main plan and
+  in detached windows (where only annotations are edited). Both count the
+  unanswered saves of each item with one `PlanEditSaves`
+  (`presentation/utils/plan_edit_saves.py`):
+  `PlanViewActionHandler._set_plan_items_pending` and
+  `AnnotationViewWindow._set_annotation_items_pending` clear an item's
+  pending mark only at zero, and the handler publishes
+  `PENDING_PLAN_MUTATIONS_CHANGED` with only the takeoffs it released. Items
+  with two or more unanswered saves go to
+  `TakeoffPlanView.set_newer_local_edit_uids`; `refresh_current_page_overlays`,
+  `shows_overlay_state` and a same-page `load_page` (the detached window's
+  projection path) keep their current local model until their own save
+  returns. Saves do not always finish in order: a reload cancels the queued
+  newer saves at once while older ones are still running. The detached
+  window's annotation moves therefore number each save (`PlanEditSaves.begin`)
+  and, once an item's last save has finished (`PlanEditSaves.finish`), show
+  the newest committed move when a later save failed, or the first failed
+  save's old position when none committed; the window restores an item only
+  while its page is the one the save started on or the plan still shows the
+  item's newest move (a projection keeps it), never over a page a reload
+  replaced. The detached manager treats a
+  window whose plan is gone (closed, not yet deleted) as absent
+  (`_projection_window`). Known limits: a full page load (page switch,
+  reload) still shows the database; the main plan still restores each failed
+  save's own old position, so two failed saves of one item in a row can end
+  on the first refused move until the next page load.
   Reload guarantee: Reload is always reachable and always returns to healthy
   from the final state. While the state is RECONCILIATION_REQUIRED the status
   bar shows "SQL: RELOAD REQUIRED" (clickable) even when an uncertain operation

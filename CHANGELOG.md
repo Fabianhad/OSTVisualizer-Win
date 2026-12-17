@@ -55,6 +55,22 @@
 
 ### Fixed
 
+- **Moving an annotation twice in a row in a detached window no longer
+  flicks it back.** The fix for the main plan now covers the Annotation
+  and View windows too: the window keeps showing your latest move, the
+  annotation stays marked as saving until its last save is done, and the
+  main plan, when it shows the same page, follows each save in order.
+
+- **Refused moves in a detached window end where the database is.** When
+  two quick moves of one annotation were both refused, or a reload
+  cancelled the second one, the window could stay on a move that was never
+  saved. It now shows the last saved move, or the position before your
+  moves when none was saved.
+
+- **Closing a detached window while a move is saving no longer raises an
+  error.** The save finishes quietly and nothing is shown for the closed
+  window.
+
 - **Moving an item twice in a row no longer flicks it back.** When you
   moved an item and moved it again before the first save came back, the
   first save briefly put the item back where the first move left it until
