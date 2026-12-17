@@ -46,6 +46,7 @@ class GlobalCoverSheetConflictTests(unittest.TestCase):
                     affected_resources=(ResourceRef("bid", "8", 8),),
                     dependency_resources=(records[0].resource,),
                 )
+                drafts.activate(draft.draft_id, (), runtime_generation=1)
                 conflicts = drafts.conflicts_for_changes(
                     "database",
                     (
@@ -130,7 +131,7 @@ class GlobalCoverSheetConflictTests(unittest.TestCase):
             ("other-database", ResourceRef("cover_sheet", "8", 8)),
             ("database", ResourceRef("page", "1", 8)),
         ):
-            drafts.begin(
+            unrelated = drafts.begin(
                 draft_type="editor",
                 database_id=database,
                 bid_uid=8,
@@ -138,6 +139,7 @@ class GlobalCoverSheetConflictTests(unittest.TestCase):
                 owning_surface="dialog",
                 affected_resources=(resource,),
             )
+            drafts.activate(unrelated.draft_id, (), runtime_generation=1)
         fixture.check_projection(context, hydrated)
         self.assertFalse(
             any(

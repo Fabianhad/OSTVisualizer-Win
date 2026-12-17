@@ -190,6 +190,28 @@ class StatusPanelTests(unittest.TestCase):
         )
         panel.deleteLater()
 
+    def test_reload_stays_visible_while_a_saved_change_is_unconfirmed(self):
+        """2026-12-17: once no automatic reload is left, Reload is the way
+        out, so its label wins over "commit unknown"; a click on it still
+        asks for the reload."""
+        panel = StatusPanel()
+        requested = []
+        panel.reload_requested.connect(lambda: requested.append(True))
+        panel.set_collaboration_mutation_state("uncertain", 1, "Status unknown")
+        panel.set_collaboration_state(
+            "reconciliation_required", "Authoritative recovery failed."
+        )
+        self.assertEqual(
+            panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_RELOAD_REQUIRED
+        )
+        self.assertEqual(
+            panel.collaboration_label.toolTip(),
+            "Authoritative recovery failed.\nClick to reload the database.",
+        )
+        self.assertFalse(panel.collaboration_label.isHidden())
+        self.assertTrue(panel.reload_offered())
+        panel.deleteLater()
+
     def test_a_plan_edit_refusal_shows_until_it_is_cleared(self):
         panel = StatusPanel()
         panel.set_collaboration_state("healthy", "Connected")

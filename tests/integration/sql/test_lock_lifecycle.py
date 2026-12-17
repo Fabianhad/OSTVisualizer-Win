@@ -397,16 +397,25 @@ class RemoteChangeConflictTests(_LockLifecycleBase):
         self.commit(b, resource, step, skip=(a,))
         self.rounds(lambda: bool(self.conflicts["A"]))
 
-    def test_a_remote_move_of_the_selected_item_still_conflicts(self):
+    def test_a_remote_move_of_the_selected_item_applies_in_place(self):
+        """B's move commits before A's lock is granted and reaches A after the
+        grant (2026-12-17; it used to conflict and reload): a selection shows no
+        uncommitted value, so it keeps its lock, shows the move, and its own
+        next move saves on the new version."""
         a, b = self.clients
+        identity = self.resource.lease_identity
         a.select(self.resource, self.dependencies)
-        self.race(
-            a,
-            b,
-            self.resource,
-            ("update", self.resource.lease_identity, {"x": 9}, None),
+        self.commit(b, self.resource, ("update", identity, {"x": 9}, None), skip=(a,))
+        self.assertTrue(
+            self.rounds(lambda: identity in a.leases and self.model.quiet(a)),
+            self.state(),
         )
-        self.assertEqual(self.conflicts["A"], [f"takeoff:{self.takeoff}"])
+        self.assertEqual(self.conflicts["A"], [], self.state())
+        self.assertEqual(a.reconciliation.local[identity]["x"], 9)
+        self.assertEqual(self.model.database.lock_rows()[identity][0], "alice@PC-1")
+        self.assertEqual(
+            self.move(a, 80).outcome_status, MutationOutcomeStatus.COMMITTED
+        )
 
     def test_a_remote_delete_of_the_selected_item_still_conflicts(self):
         a, b = self.clients

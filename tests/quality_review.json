@@ -3016,6 +3016,41 @@
       "proof": "the new MainTests failed first",
       "fix": "snapshot refuses an existing state file unless --replace; the state records taken_at and compare names it in its result line; states without taken_at still compare",
       "round": "2026-12-17 detached holder tooltip and stray-folder baseline"
+    },
+    {
+      "file": "ost_visualizer/application/services/local_draft_registry.py",
+      "defect": "a selection forced a controlled reload: a draft still waiting for its lock conflicted with a remote change, and a plan selection conflicted with an update of its item committed before its lock was granted (the worker grants before it polls)",
+      "proof": "RefusedSelectionDoesNotForceAReloadTests and the registry tests failed first",
+      "fix": "PENDING drafts never conflict; a main-plan or detached-plan selection takes an update of its item in place and advances its base token; dialogs, forms, deletes and queued writes still conflict",
+      "round": "2026-12-17 SQL recovery loop"
+    },
+    {
+      "file": "ost_visualizer/application/services/sql_collaboration_coordinator.py",
+      "defect": "a recovered plan_geometry (stored true) was read as malformed and re-entered recovery at every session start until no automatic reload was left; a late local-completion failure logged 'revision -'; repeated failures logged once per retry",
+      "proof": "CommittedMoveRecoveryTests, ReloadAlwaysWorksTests and the coordinator tests failed first",
+      "fix": "true is accepted for the non-creating types; an unreadable recovered result is quarantined once (one WARNING, terminal COMMITTED, status message); the late failure records its batch and the log names the pending operation; duplicates are coalesced while a reload is pending; an unreadable journal is kept aside",
+      "round": "2026-12-17 SQL recovery loop"
+    },
+    {
+      "file": "ost_visualizer/infrastructure/persistence/repositories/json_pending_sql_operation_repository.py",
+      "defect": "an unreadable pending_sql_operations.json failed every session start and every restart",
+      "proof": "the repository and coordinator journal tests failed first",
+      "fix": "keep_unreadable_file_aside renames it beside itself byte for byte",
+      "round": "2026-12-17 SQL recovery loop"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/status_panel.py",
+      "defect": "with an uncertain operation pending, reconciliation_required showed 'SQL: COMMIT UNKNOWN' and hid the clickable Reload",
+      "proof": "test_reload_stays_visible_while_a_saved_change_is_unconfirmed failed first",
+      "fix": "the uncertain label shows only when no Reload is offered",
+      "round": "2026-12-17 SQL recovery loop"
+    },
+    {
+      "file": "ost_visualizer/presentation/coordinators/viewer_sync_coordinator.py",
+      "defect": "diagnosability: a remote projection the plan refused during an edit left no log line",
+      "proof": "the viewer test's assertLogs failed first",
+      "fix": "one INFO line before the SQL warning",
+      "round": "2026-12-17 SQL recovery loop"
     }
   ],
   "removed_tests": [
@@ -3494,6 +3529,10 @@
     {
       "test": "tests/presentation/windows/components/test_window.py::DetachedWindowScaleAndTakeoffProjectionTests.test_a_property_edit_ends_the_held_gesture_lease_before_queueing",
       "reason": "2026-12-16 access marker and lock findings: replaced by test_a_property_edit_keeps_the_held_gesture_lease_until_deselect (finding b)"
+    },
+    {
+      "test": "tests/integration/sql/test_lock_lifecycle.py::RemoteChangeConflictTests.test_a_remote_move_of_the_selected_item_still_conflicts",
+      "reason": "2026-12-17 SQL recovery loop: renamed test_a_remote_move_of_the_selected_item_applies_in_place; the user decided a plan selection takes an update of its item in place"
     }
   ],
   "evidence": [
@@ -17412,7 +17451,10 @@
         "SqlCollaborationCoordinatorRejectPendingRequestsTests.test_rejected_edits_raise_the_first_failure_without_queue_context": "ADDED 2026-12-14 (author note): two queued edit requests; both drafts are finished and the first callback failure is raised with no __context__. Failed first on the start-tree coordinator (Empty() is not None).",
         "SqlCollaborationCoordinatorCollaborationTests.test_queued_geometry_borrows_the_selection_lease_and_keeps_it": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 SQL lock hunt: Rewritten expectation under the borrow rule (renamed from the consume/reacquire version); passes on the fixed code.",
         "SqlCollaborationMutationProcessingTests.test_a_borrowed_lease_leaves_other_leases_and_the_edit_depth_alone": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 SQL lock hunt: Rewritten expectation under the borrow rule (renamed from the consume/reacquire version); passes on the fixed code.",
-        "SqlCollaborationMutationFailureClassificationTests.test_a_write_inside_a_lease_borrows_it_and_a_wider_write_holds_the_union": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Written before the fix; A1: a handle-less write wider than a lease commits, borrows the lease for the shared item, acquires only the extra one and leaves the lease active (was ..._a_wider_write_is_refused). Killed by the re-acquire mutant (8/8)."
+        "SqlCollaborationMutationFailureClassificationTests.test_a_write_inside_a_lease_borrows_it_and_a_wider_write_holds_the_union": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Written before the fix; A1: a handle-less write wider than a lease commits, borrows the lease for the shared item, acquires only the extra one and leaves the lease active (was ..._a_wider_write_is_refused). Killed by the re-acquire mutant (8/8).",
+        "SqlCollaborationSessionStartProjectionTests.test_a_failure_repeated_while_a_reload_is_pending_is_logged_once": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; the same failure signature arriving while its reload is pending logs one WARNING; a new incident logs again. Killed by p5_duplicates_logged.",
+        "SqlCollaborationSessionStartProjectionTests.test_a_non_creating_operation_recovers_its_true_result": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; a recovered plan_geometry (and the other non-creating types) with a stored true result is delivered COMMITTED with its resources as updated (deleted for plan item delete), no reload. Killed by p4_true_result_rejected.",
+        "SqlCollaborationSessionStartProjectionTests.test_an_unreadable_journal_is_kept_aside_once_and_the_start_goes_on": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; an unreadable pending-operations journal is kept aside once with one WARNING, the session start goes on with the in-memory operations and the status says the saved change could not be confirmed. Killed by p6_journal_not_kept_aside."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -17779,6 +17821,9 @@
         "2026-12-16 SQL lock hunt: the consume tests became borrow tests (the borrow rule: a write made under a selection or dialog lease borrows it; nothing is consumed, released or reacquired, and the lease ends once at deselect or close); the already-owned refusal expects the registry constant.",
         "2026-12-16 union lock, lock holder and schema helper: the runtime-replaced case of test_edit_requests_are_not_queued_when_the_runtime_cannot_take_them patches LocalDraftRegistry.add (draft registration moved from begin to add).",
         "2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: _publish_capability_change payloads have a fifth element (holders). Item 1 changed four expectations that pinned raw DatabaseCatalogError text from fakes ('refused', 'lost', 'another editor holds it', the fake's 'condition 43 is being edited by another session.'): those texts are not shared sentences, so the denial and mutation classification tests now expect the plain fallback and the lock-denial tests the store's 'This item is being edited by another user.' The classification itself (which errors end the worker) is unchanged."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 SQL recovery loop: test_a_malformed_recovered_result_is_reported_and_does_not_block_later_operations now pins the quarantine (one WARNING, COMMITTED with the confirmation message, no reload, empty journal); module-level _UnreadableJournal."
       ]
     },
     "tests/domain/aggregates/test_config_aggregate.py": {
@@ -19602,7 +19647,9 @@
         "LocalDraftRegistryCollaborationTests.test_a_selected_takeoff_does_not_block_editing_its_condition": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 SQL lock hunt: Rewritten expectation under the borrow rule (renamed from the consume/reacquire version); passes on the fixed code.",
         "LocalDraftRegistryOwnershipTests.test_disjoint_drafts_coexist_and_only_a_shared_affected_resource_is_refused": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 SQL lock hunt: Rewritten expectation under the borrow rule (renamed from the consume/reacquire version); passes on the fixed code.",
         "ReferencedDependencyConflictTests.test_a_queued_write_still_conflicts_with_any_change_to_a_dependency": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Coverage (passed before the fix, the rule it pins was already right); a queued write (writes_dependencies=True) still conflicts on any dependency change.",
-        "ReferencedDependencyConflictTests.test_a_selection_conflicts_only_with_its_item_or_a_deleted_dependency": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (a): a lease draft conflicts with a change to its item or the deletion of a dependency, never an edit of one. Caught by the old-rule mutant."
+        "ReferencedDependencyConflictTests.test_a_selection_conflicts_only_with_its_item_or_a_deleted_dependency": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (a): a lease draft conflicts with a change to its item or the deletion of a dependency, never an edit of one. Caught by the old-rule mutant.",
+        "ReferencedDependencyConflictTests.test_a_selection_still_waiting_for_its_lock_never_conflicts": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; a PENDING draft (selection or queued write) never conflicts with an update or delete of its item, dependencies or collection and stays PENDING; once granted a dialog conflicts. Killed by p1_pending_draft_conflicts.",
+        "ReferencedDependencyConflictTests.test_a_selection_takes_an_update_of_its_item_in_place": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; a main-plan or detached-plan selection keeps ACTIVE and takes the update's resulting version as base token; condition-sidebar, main-window-dialog and ai-takeoff drafts and a queued write still conflict. Killed by p1_selection_conflicts, p1_selection_keeps_old_version and p1_dialogs_take_updates."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -19636,6 +19683,9 @@
       ],
       "changes_2026-12-16": [
         "2026-12-16 SQL lock hunt: only an overlap of affected resources is refused (bug 2): a selected takeoff's Condition dependency no longer blocks the Condition editor; the refusal text is LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR; base_token is affected-only. The two rewritten tests failed first against the unfixed registry."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 SQL recovery loop: drafts in the conflict tests are granted first (a PENDING draft never conflicts); _draft takes a surface; the untouched state is ACTIVE."
       ]
     },
     "tests/application/services/test_pending_mutation_registry.py": {
@@ -20416,7 +20466,8 @@
         "RemoteReconciliationBoundaryTests.test_changes_for_other_bids_never_claim_mesh_or_texture_stability": "Added (second pass): with no active-Bid change but areas hydrated, the projection claims neither mesh nor texture stability.",
         "RemoteReconciliationBoundaryTests.test_changes_without_bid_scope_never_demand_per_bid_snapshots": "Added (second pass): cover_sheet/page changes without a Bid scope do not require per-Bid snapshots.",
         "RemoteReconciliationBoundaryTests.test_this_sessions_own_commit_applies_without_conflicting_its_draft": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 SQL lock hunt: New behaviour; failed with the old conflict rule loaded in memory.",
-        "test_hierarchy_event_says_whether_it_completes_this_sessions_write": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Item 1: REMOTE_HIERARCHY_CHANGED carries local_completion as given."
+        "test_hierarchy_event_says_whether_it_completes_this_sessions_write": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Item 1: REMOTE_HIERARCHY_CHANGED carries local_completion as given.",
+        "RemoteReconciliationBoundaryTests.test_an_editor_still_waiting_for_its_lock_takes_the_change_in_place": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; the reconciliation service applies a remote change in place while the only draft is PENDING."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -20498,6 +20549,9 @@
       ],
       "changes_2026-12-16": [
         "2026-12-16 SQL lock hunt: a local completion never conflicts the session's own drafts; the new test failed with the old rule loaded in memory."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 SQL recovery loop: drafts are granted first in the conflict tests."
       ]
     },
     "tests/application/services/test_project_write_service.py": {
@@ -23896,7 +23950,9 @@
         "PendingSqlOperationRepositoryDurabilityTests.test_failed_flush_to_disk_never_publishes_a_partial_file": "Added (second pass): fsync failure (disk full) before the rename: nothing published, temp removed; killed by removing the fsync call.",
         "PendingSqlOperationRepositoryDurabilityTests.test_orphaned_temp_file_from_a_crash_is_never_replayed": "Added (second pass): a stranded valid-looking temp file and a half-written one are never read or replayed and survive untouched.",
         "PendingSqlOperationRepositoryDurabilityTests.test_concurrent_writers_never_lose_an_update": "Added (second pass): deterministic: a second save started while the first is inside _save_json must wait for the whole load-modify-save cycle; both records persist; killed by removing the lock.",
-        "PendingSqlOperationRepositoryDurabilityTests.test_many_concurrent_savers_and_removers_leave_a_consistent_file": "Added (second pass): 24 threads save then half remove: exactly the surviving half in operation-id order, no errors."
+        "PendingSqlOperationRepositoryDurabilityTests.test_many_concurrent_savers_and_removers_leave_a_consistent_file": "Added (second pass): 24 threads save then half remove: exactly the surviving half in operation-id order, no errors.",
+        "PendingSqlOperationRepositoryDurabilityTests.test_a_readable_missing_or_unopenable_file_is_never_kept_aside": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; a readable or missing file returns '' and stays; an OSError propagates and the file stays. Killed by p6_repo_renames_readable.",
+        "PendingSqlOperationRepositoryDurabilityTests.test_an_unreadable_file_is_kept_aside_byte_for_byte_on_request": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; scratch folder: the unreadable file is renamed beside itself with identical bytes and the next save starts a new file. Killed by p6_repo_never_renames."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -27869,7 +27925,8 @@
         "StatusPanelTests.test_license_projection_cannot_hide_connection_status": "Sound: license and collaboration labels independent.",
         "StatusPanelTests.test_identical_status_projection_does_not_rewrite_widgets": "Strengthened: added changed-value updates (message change, page info, license) to prove the no-rewrite guards do not suppress real changes. Mutations (remove dedupe guards) fail.",
         "StatusPanelTests.test_the_license_status_keeps_one_space_of_padding_before_its_text": "ADDED 2026-11-26 (author note; not independently reviewed): The leading space moved out of the text: the label's left contents margin equals one space of its font and the text has no edge spaces.",
-        "StatusPanelTests.test_a_plan_edit_refusal_shows_until_it_is_cleared": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (c): set_plan_edit_notice shows the refusal and an empty message hides it."
+        "StatusPanelTests.test_a_plan_edit_refusal_shows_until_it_is_cleared": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (c): set_plan_edit_notice shows the refusal and an empty message hides it.",
+        "StatusPanelTests.test_reload_stays_visible_while_a_saved_change_is_unconfirmed": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; with an uncertain operation pending and reconciliation_required the label is SQL: RELOAD REQUIRED, its tooltip ends with the click hint and reload_offered is true. Killed by p6_panel_hides_reload."
       },
       "changes_2026-11-26": [
         "2026-11-26: UI text centralization completed: hard-coded texts that moved to texts.py (or changed by the recorded wording decisions) now use the constants; progress doubles take label_text instead of action_text. No assertion removed."
@@ -28357,6 +28414,9 @@
       },
       "changes_2026-12-15": [
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 SQL recovery loop: test_active_local_edit_is_not_overwritten_by_remote_result also pins the INFO line for a projection the plan refuses (killed by p1_blocker_not_logged and p1_blocker_ignored)."
       ]
     },
     "tests/presentation/coordinators/test_workspace_state_coordinator.py": {
@@ -43523,7 +43583,10 @@
           "DraftConflictScopeTests.test_exact_entity_identity_conflicts_and_neighbours_do_not": "Second pass: genuine: exact identity conflicts, neighbouring uid and same uid of another type do not; uses a fresh registry per neighbour so a CONFLICTED state of the first draft cannot leak. Agrees with the first pass.",
           "DraftConflictScopeTests.test_a_draft_is_reported_once_for_several_overlapping_changes": "Second pass: genuine: two overlapping changes report the draft once with the first changed resource and mark it CONFLICTED (kills the seen-guard removal). Agrees with the first pass."
         }
-      }
+      },
+      "changes_2026-12-17": [
+        "2026-12-17 SQL recovery loop: dialog drafts are granted first (a PENDING draft never conflicts); untouched drafts stay ACTIVE."
+      ]
     },
     "tests/integration/sql/test_connection_ownership.py": {
       "status": "reviewed; final fresh pass pending",
@@ -43711,7 +43774,10 @@
           "GlobalCoverSheetConflictTests.test_global_cover_sheet_notifies_open_editor_before_acknowledgement": "Second pass: genuine: exactly one notification for the draft with the exact payload (database, cover_sheet, resource id 'database', empty bid uid), exact allowed actions, state CONFLICTED, acknowledgement 0 with delivery pending and the editor's snapshot untouched. The notification count is taken from the recording bus, so a swallowed subscriber cannot hide a missing notification. Agrees with the first pass.",
           "GlobalCoverSheetConflictTests.test_global_cover_sheet_does_not_conflict_with_other_database_or_family": "Second pass: genuine negative with an in-test positive control: drafts of another database and another family do not conflict, the projection really ran (snapshot name 'New', acknowledged 4) and no conflict event was published. Agrees with the first pass."
         }
-      }
+      },
+      "changes_2026-12-17": [
+        "2026-12-17 SQL recovery loop: dialog drafts are granted first (a PENDING draft never conflicts), including the unrelated drafts of the no-conflict test."
+      ]
     },
     "tests/integration/sql/test_hydration_reconciliation.py": {
       "status": "reviewed; final fresh pass pending",
@@ -47923,6 +47989,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 SQL recovery loop: the dashes test expects the new 'pending operation -' field."
       ]
     },
     "tests/architecture/test_fresh_imports.py": {
@@ -48806,7 +48875,6 @@
         "RemoteChangeConflictTests.test_a_remote_delete_of_the_selected_item_still_conflicts": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Coverage (passed before the fix, the rule it pins was already right); finding (a) must-conflict case: remote delete of the item.",
         "RemoteChangeConflictTests.test_a_remote_delete_of_what_the_selection_refers_to_conflicts": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Coverage (passed before the fix, the rule it pins was already right); finding (a) must-conflict case: remote delete of a referenced layer.",
         "RemoteChangeConflictTests.test_a_remote_edit_of_the_condition_keeps_the_selection_and_its_lock": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Failed first against the unfixed code; finding (a): ['condition:1002'] != []; caught by the old-rule mutant.",
-        "RemoteChangeConflictTests.test_a_remote_move_of_the_selected_item_still_conflicts": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 access marker and lock findings: Coverage (passed before the fix, the rule it pins was already right); finding (a) must-conflict case: remote move of the same item (B commits before A's lock).",
         "UnionLockTests.test_a_cancelled_or_failing_dialog_leaks_no_lock": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Written before the fix; A1 leak guard: a cancelled or failing dialog over part of the selection releases only its extra items.",
         "UnionLockTests.test_a_dialog_over_part_of_the_selection_holds_the_union": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Written before the fix; A1: a dialog over the selection plus other items holds the union; no overlapping item is unlocked in between.",
         "UnionLockTests.test_a_partial_write_and_its_undo_and_redo_keep_the_selection_lock": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Written before the fix; A1: a write over part of the selection and its undo and redo keep the selection's Locks rows.",
@@ -48819,10 +48887,14 @@
         "LockRefusalWithoutReloadTests": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 2): a lock refusal publishes no SYNCHRONIZATION_CONFLICT, keeps the view, lease, lock row, queue and database, and the next move commits; a stale revision still reloads once.",
         "DeleteBidAcrossSessionsTests.test_the_bid_list_follows_in_every_session": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Item 1: both sessions end with only the kept bid in their bid list.",
         "DeleteBidAcrossSessionsTests.test_a_queued_edit_for_the_deleted_bid_is_refused_and_nothing_returns": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first (item 1, REJECTED instead of CONFLICT): an edit queued for the deleted bid is refused as stale with the plain sentence, nothing is applied or resurrected.",
-        "DeleteBidAcrossSessionsTests.test_a_session_editing_the_bid_blocks_the_delete_until_it_lets_go": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first against the model (item 1, the delete committed): a lock of another session inside the bid refuses the delete with no reload and nothing written; after the release the delete commits, the other session drops the bid, and no lease, lock or residue remains."
+        "DeleteBidAcrossSessionsTests.test_a_session_editing_the_bid_blocks_the_delete_until_it_lets_go": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: Failed first against the model (item 1, the delete committed): a lock of another session inside the bid refuses the delete with no reload and nothing written; after the release the delete commits, the other session drops the bid, and no lease, lock or residue remains.",
+        "RemoteChangeConflictTests.test_a_remote_move_of_the_selected_item_applies_in_place": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; replaces test_a_remote_move_of_the_selected_item_still_conflicts by the user's decision: B's move committed before A's grant reaches A after it; A keeps its lock, shows the move and its next move commits. Killed by p1_selection_conflicts and p1_selection_keeps_old_version."
       },
       "changes_2026-12-16": [
         "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: removed the stale comment that a writer lease conflict reloads the database."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 SQL recovery loop: by the user's decision a remote move of the selected item applies in place (test renamed, see removed_tests)."
       ]
     },
     "tests/integration/ai_takeoff/test_access_child_marker.py": {
@@ -48841,6 +48913,22 @@
         "SqlV1BidPathTests.test_duplicate_bid_copies_the_bid_and_leaves_the_source": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Failed first against the unfixed code; B end to end: Duplicate Bid raised for UserMasterConditions.BidUID; now per-table counts match the Access path on a twin database.",
         "SqlV1BidPathTests.test_reading_the_bid_answers_on_a_v1_database": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: Failed first against the unfixed code; B end to end: get_raw_bid_data raised for BidTypAreaCounts.BidUID; the raw read, get_bid_data and get_pages_with_takeoffs answer.",
         "SqlV1BidPathTests.test_the_model_has_the_six_tables_without_bid_uid": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 union lock, lock holder and schema helper: B fixture guard: the generated v1 model keeps the six tables without BidUID."
+      }
+    },
+    "tests/integration/sql/test_recovery_loop.py": {
+      "status": "added 2026-12-17 (2026-12-17 SQL recovery loop); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "CommittedMoveRecoveryTests.test_a_committed_move_recovers_with_one_reload": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; reproduces the 10:13 log with fakes: a committed move whose view update fails recovers with one reload and ends healthy, nothing pending. Killed by p4_true_result_rejected.",
+        "CommittedMoveRecoveryTests.test_an_unreadable_recovered_result_is_quarantined_not_retried": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; a committed move whose stored result is unreadable is quarantined once (one WARNING with id and kind), never retried, and the session ends healthy. Killed by p4_no_quarantine.",
+        "CommittedMoveRecoveryTests.test_the_failed_view_update_is_logged_once_with_its_revision": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; the late local-completion failure logs once with its batch revision and the pending operation id and kind (was 'revision -'). Killed by p3_late_failure_not_recorded and p3_operation_not_named.",
+        "CommittedMoveRecoveryTests.test_the_move_commits_under_the_session_that_asked_for_it": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Coverage for hypothesis 7 (the product was already right): after the reload the old session is closed with no lock left, and the move is committed under the session that queued it.",
+        "RecoveryHuntTests.test_every_seed_ends_healthy_or_offers_a_reload_that_works": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Seeded interleavings (seeds 0-39 in the suite; 3,000 run by hand, 0 failing) of refusals, catch-up races, faults, reloads and recovered results; invariants: Reload offered and working, convergence, residue, terminal results, no dead-session lock, bounded retries, shared texts only, one WARNING per pending-reload failure, reload starts within injected failures + asked Reloads + deletes of a selected item, quarantines within unreadable results. The hunt catches p1_selection_conflicts and p4_true_result_rejected; the other mutants are killed by the unit tests only.",
+        "RefusedDragLeavesNothingToReplayTests.test_refused_moves_are_answered_and_never_replayed": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Rejects hypothesis 2 (the product was already right; its first run failed only because the test did not accept FAILED_BEFORE_COMMIT): a refused move answers FAILED_BEFORE_COMMIT, leaves nothing queued or journaled and never reaches the database after a reload.",
+        "RefusedSelectionDoesNotForceAReloadTests.test_a_refused_selection_takes_the_remote_update_in_place": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Coverage (passed before the fix): a selection refused five times holds no draft and takes B's update in place, one session, no warning.",
+        "RefusedSelectionDoesNotForceAReloadTests.test_a_selection_granted_before_the_update_arrives_takes_it_in_place": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; the worker grants the lock before it polls, so the click after B's release gets the lock and then sees B's move: no conflict, same session, x applied, next move commits, no warning. Killed by p1_selection_conflicts.",
+        "RefusedSelectionDoesNotForceAReloadTests.test_a_selection_waiting_for_its_lock_never_forces_a_reload": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; the click lands between A's poll and its projection: the PENDING draft does not conflict, same session, no reload. Killed by p1_pending_draft_conflicts.",
+        "RefusedSelectionDoesNotForceAReloadTests.test_an_open_dialog_still_conflicts_with_an_earlier_update": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Control (passed before and after): an open dialog in the same order still conflicts.",
+        "ReloadAlwaysWorksTests.test_reload_after_the_automatic_reloads_returns_to_healthy": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; after the automatic reloads are spent the state is RECONCILIATION_REQUIRED and one Reload returns to healthy with nothing pending; the repeated failure is logged once."
       }
     }
   },
@@ -48892,7 +48980,7 @@
     "tests/integration/selection/real_window_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): RealWindow closes through MainWindow.close() and waits for the shutdown to finish, refuses to start outside an Access child process and fails a test that leaves pooled connections, lock files, render workers or top-level widgets behind. 2026-12-16: RealWindow checks in_access_child_process(testcase) instead of any marker value.",
     "tests/integration/ai_takeoff/access_app_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): in_access_child decorator added next to run_in_access_child. 2026-12-16 (2026-12-16 test isolation and native contract): run_in_access_child passes isolated_child_environment(testcase, ...) to its child. 2026-12-16: the child marker names its test (in_access_child_process); a marker set to anything else fails at once naming OSTV_AI_TAKEOFF_ACCESS_CHILD (_access_child_marker_leaked).",
     "tests/helpers/qt_leaks.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): new; guard_top_level_widgets fails a test that leaves an ownerless top-level widget alive after deferred deletes are flushed (covered by tests/helpers/test_qt_leaks.py).",
-    "tests/helpers/sql/two_session_model.py": "2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)): new; two real SqlCollaborationCoordinators over one shared fake database (sessions, locks, Change Tracking style feed, markers, current-row hydration), a Turnstile per worker, manual clocks, seeded interleavings and invariant checks (covered by tests/helpers/sql/test_two_session_model.py). 2026-12-16 SQL lock hunt: SessionIdentity per client (user, computer), lock_rows(), owner text refusals, retained versus consumed tokens like the writer, read-only clients (denied permission probe, settled READ_ONLY), select_many, dialogs, justified-refusal tracking, and a non-blocking pump (step() has already dispatched). 2026-12-16: the model's held-lock refusal carries a LockHolder built from the holding session's identity (A2). 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: ModelDatabase.seed(bid=), a delete_bid step that records only the bid DELETE and the projects_collection UPDATE, a data_writer hook called after planning, writer_refusal results, list_locks with holders and acquire_locks faults; model reconciliation drops local rows of a deleted bid. 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: ModelRefusal carries an optional SynchronizationConflict; _check_bids_exist refuses content of a deleted bid as the writer's bid_missing does; _check_bid_children_free refuses a bid write while another session holds a lock inside the bid (the writer's child_owner).",
+    "tests/helpers/sql/two_session_model.py": "2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)): new; two real SqlCollaborationCoordinators over one shared fake database (sessions, locks, Change Tracking style feed, markers, current-row hydration), a Turnstile per worker, manual clocks, seeded interleavings and invariant checks (covered by tests/helpers/sql/test_two_session_model.py). 2026-12-16 SQL lock hunt: SessionIdentity per client (user, computer), lock_rows(), owner text refusals, retained versus consumed tokens like the writer, read-only clients (denied permission probe, settled READ_ONLY), select_many, dialogs, justified-refusal tracking, and a non-blocking pump (step() has already dispatched). 2026-12-16: the model's held-lock refusal carries a LockHolder built from the holding session's identity (A2). 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: ModelDatabase.seed(bid=), a delete_bid step that records only the bid DELETE and the projects_collection UPDATE, a data_writer hook called after planning, writer_refusal results, list_locks with holders and acquire_locks faults; model reconciliation drops local rows of a deleted bid. 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: ModelRefusal carries an optional SynchronizationConflict; _check_bids_exist refuses content of a deleted bid as the writer's bid_missing does; _check_bid_children_free refuses a bid write while another session holds a lock inside the bid (the writer's child_owner). 2026-12-17: plan_geometry and the other non-creating types store true as the writer does (WRITER_TRUE_RESULT_TYPES); fault malformed_result stores an unreadable value; ModelReconciliation 'surface' fails the plan surface after applying rows; the conflict message is the shared REMOTE_CHANGE_RECONCILIATION_SERVICE text.",
     "tests/presentation/dialogs/cover_sheet/path_support.py": "2026-12-02 (2026-12-02: Area combo click on the text; option to name imported PDF pages after the file): the fake Cover Sheet dialog accepts and records pdf_page_naming_fn.",
     "tests/presentation/managers/deferred_persistence_support.py": "2026-12-12 overlay 3-point alignment: FakeProjectWriteService gains save_page_overlay_placement_result with a fail switch. 2026-12-12 overlay zoom painting and Reset Overlay Image: the fake placement write carries the deskew.",
     "tests/presentation/visualization/utils/image_op_spy.py": "2026-12-13 scanned align start and exact overlay frame size: also records ost_image.tint_grayscale calls with their pixel count.",
@@ -50102,6 +50190,17 @@
       "live": "Read-only on the configured SQL Server; write counters identical before and after every run. The login has no SHOWPLAN permission, so the statements were checked with PARSEONLY, NOEXEC (compiles and binds names, runs nothing), sys.dm_exec_describe_first_result_set and INFORMATION_SCHEMA: both statements compile; the validation batch returns Kind nvarchar(14) NOT NULL, Owner nvarchar(256), ExpectedOrdinal int, ActualToken timestamp, Computer nvarchar(256); every referenced table and column exists.",
       "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, ruff check, ruff format --check, compileall (bytecode in scratch), git -c core.whitespace=cr-at-eol diff --check: all clean. Architecture tests: 148 OK, 2 skipped.",
       "full_suite": "not run, by rule"
+    },
+    "round_2026-12-17_recovery_loop": {
+      "date": "2026-12-17",
+      "scope": "SQL collaboration recovery loop ending in 'Reload required': draft conflicts for selections (PENDING drafts; plan selections take an update of their item in place, by the user's decision), recovered true results, quarantine of unreadable recovered results, late local-completion failure details, duplicate WARNING coalescing, unreadable journal kept aside, Reload label over 'commit unknown', INFO line for a plan-refused projection; two-session model fidelity; recovery hunt.",
+      "tests_first": "Every fix had a failing test first: test_recovery_loop reproduced the 10:13 log (6 of 7 first tests failed), then the grant-before-poll selection test, the status panel, viewer, coordinator, repository and registry tests.",
+      "mutations": "In memory only, 16 of 16 killed by the tests: p1_pending_draft_conflicts 9/95, p1_selection_conflicts 5/61, p1_selection_keeps_old_version 2/61, p1_dialogs_take_updates 6/61, p1_blocker_not_logged 1/33, p1_blocker_ignored 1/33, p3_late_failure_not_recorded 1/4, p3_operation_not_named 1/4, p4_true_result_rejected 2/5, p4_no_quarantine 1/5, p4_quarantine_silent_to_user 1/1, p5_duplicates_logged 1/2, p6_journal_not_kept_aside 1/1, p6_repo_never_renames 5/16, p6_repo_renames_readable 1/16, p6_panel_hides_reload 1/13. The seeded hunt (500 seeds) also catches p1_selection_conflicts (5 seeds) and p4_true_result_rejected (64 seeds).",
+      "hunt": "3,000 seeds (0-2999), 14 steps each, two sessions: 0 failing after the fixes. Earlier failing seeds were model artifacts (a non-shared conflict text; a retry counted twice) or the accepted reload for a deleted selected item, each minimized and explained.",
+      "affected": "158 modules (primary, import and integration references of the 8 changed production modules, the changed test modules, the importers of two_session_model and of the registry helpers reconciliation_support, two_client_support and helpers.sql.collaboration): forward 11,693 tests OK (6 skipped), reversed 11,693 tests OK (6 skipped).",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, ruff check, ruff format --check, compileall (bytecode in scratch), git -c core.whitespace=cr-at-eol diff --check, control-character and trailing-space scan of every changed file: all clean. Architecture tests: 148 OK, 2 skipped. Line endings unchanged in every file (CRLF working copy; AGENTS.md keeps its 243 LF lines).",
+      "live": "None: no SQL connection was opened in this round.",
+      "full_suite": "QT_QPA_PLATFORM=offscreen, TEMP/TMP in scratch, -B -X faulthandler discover -s tests: 20,771 tests OK in 1,434 s (23 min 54 s), 53 skipped: 20 live SQL (OSTV_SQL_INTEGRATION), 6 slow scenarios, 6 SQL client environment, 6 native Windows Qt, 5 POSIX root, 3 reference MDB, 2 S-100 sheet, 2 ruff not on PATH (ruff was run separately), 1 presentation corpus, 1 S101 sheet, 1 SQL lifecycle. Real database files and settings hashed before and after: identical."
     }
   },
   "skip_observations": [

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import uuid
 from typing import TYPE_CHECKING
 
 from ....application.dtos.collaboration_dtos import (
@@ -88,6 +89,19 @@ class JsonPendingSqlOperationRepository(
                 if item.operation_id != operation_id
             )
             self._save_records_locked(records)
+
+    def keep_unreadable_file_aside(self) -> str:
+        with self._lock:
+            try:
+                self._load_records_locked()
+            except ValueError:
+                path = self._file_path
+                target = path.with_name(
+                    f"{path.stem}.unreadable-{uuid.uuid4().hex[:12]}{path.suffix}"
+                )
+                path.rename(target)
+                return target.name
+            return ""
 
     def _load_records_locked(self) -> tuple[PendingSqlOperationRecord, ...]:
         try:

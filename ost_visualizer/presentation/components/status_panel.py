@@ -156,7 +156,11 @@ class StatusPanel(QtWidgets.QWidget):
     def _collaboration_projection(self) -> tuple[str, str, bool]:
         if self._collaboration_state == "stopped":
             return "", "", False
-        if self._pending_mutation_count and self._mutation_state == "uncertain":
+        if (
+            self._pending_mutation_count
+            and self._mutation_state == "uncertain"
+            and not self.reload_offered()
+        ):
             return (
                 STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN,
                 self._mutation_message or self._collaboration_message,

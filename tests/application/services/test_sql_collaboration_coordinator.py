@@ -126,13 +126,15 @@ from ost_visualizer.shared.texts import (
     FILE_ERROR_REASONS_MESSAGE_THE_NETWORK_LOCATION_IS_NOT_AVAILABLE,
     LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
+    SQL_COLLABORATION_COORDINATOR_LOG_SQL_OPERATION_WAS_QUARANTINED,
+    SQL_COLLABORATION_COORDINATOR_LOG_THE_PENDING_SQL_OPERATIONS_FILE_WAS_KEPT_ASIDE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_DURABLE_SQL_OPERATION_DOES_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_LIFECYCLE_CRITICAL_SQL_MUTATION_DID,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_PENDING_REMOTE_TRANSACTION_OVERLAPS_AN,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_A_RECOVERED_SQL_OPERATION_RESULT_WAS,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_REMOTE_SQL_CATCH_UP_CHANGE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_A_SAVED_CHANGE_COULD_NOT_BE_CONFIRMED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_SQL_COLLABORATION_EDIT_LOCK_COULD,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_EDIT_LEASE_REQUIRES_AT_LEAST,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
@@ -150,7 +152,6 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_DATABASE_OPENING_WAS_STOPPED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_EDIT_PERMISSIONS_OR_SCHEMA_TRUST,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COLLABORATION_SESSION_EXPIRED_WHILE_THE,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COMMITTED_SQL_OPERATION_HAS_NO,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_FAILED_SQL_COLLABORATION_WORKER_COULD,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_GEOMETRY_EDIT_LEASE_EXPIRED_BEFORE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED,
@@ -9249,6 +9250,35 @@ def _placement_request(database_id, label, **overrides):
     return QueuedMutationRequest(**values)
 
 
+def _not_canonical_journal() -> ValueError:
+    return ValueError("Pending SQL operation entries are not canonical")
+
+
+class _UnreadableJournal:
+    """A pending-operations file whose content no parser reads, as the
+    JSON repository reports it: list_all raises ValueError until the file is
+    kept aside, and then the journal is empty."""
+
+    def __init__(self):
+        self.records = {}
+        self.kept_aside = 0
+
+    def list_all(self):
+        if not self.kept_aside:
+            raise _not_canonical_journal()
+        return tuple(self.records.values())
+
+    def save(self, record):
+        self.records[record.operation_id] = record
+
+    def remove(self, operation_id):
+        self.records.pop(operation_id, None)
+
+    def keep_unreadable_file_aside(self):
+        self.kept_aside += 1
+        return f"pending_sql_operations.unreadable-{self.kept_aside}.json"
+
+
 class SqlCollaborationQueueIsolationTests(_SecondPassBase):
     def test_each_database_has_its_own_bounded_fifo_queue(self):
         coordinator, runtime_a = self.ready_coordinator()
@@ -14023,21 +14053,31 @@ class SqlCollaborationSessionStartProjectionTests(_SecondPassBase):
             requests["good"], "502"
         )
         coordinator._recover_journaled_operations(runtime)
-        coordinator._on_session_started(self.started_payload(runtime))
-        # The malformed result is reported as such before anything is delivered.
-        self.assertEqual(callbacks, {"bad": [], "good": []})
+        with self.assertLogs(
+            "ost_visualizer.application.services.sql_collaboration_coordinator",
+            level="WARNING",
+        ) as captured:
+            coordinator._on_session_started(self.started_payload(runtime))
+        # 2026-12-17: the unreadable result asked for a reload, kept its
+        # operation for the next recovery and met it again on every reload
+        # until Reload could not leave the state. It is quarantined instead:
+        # one WARNING naming its id and kind, never its payload.
         self.assertEqual(
+            [record.getMessage() for record in captured.records],
             [
-                p["reason"]
-                for p in self.published(
-                    coordinator, AppEvents.FULL_RECONCILIATION_REQUIRED
+                SQL_COLLABORATION_COORDINATOR_LOG_SQL_OPERATION_WAS_QUARANTINED.format(
+                    operation_id=requests["bad"].operation_id,
+                    kind=CollaborationMutationType.TAKEOFF_PLACEMENT.value,
                 )
             ],
-            [
-                SQL_COLLABORATION_COORDINATOR_MESSAGE_A_RECOVERED_SQL_OPERATION_RESULT_WAS
-            ],
         )
+        self.assertEqual(
+            self.published(coordinator, AppEvents.FULL_RECONCILIATION_REQUIRED), []
+        )
+        self.assertEqual(callbacks, {"bad": [], "good": []})
         dispatcher.deliver_pending()
+        # The caller gets its one terminal result: the change was saved, and
+        # the session start already shows the database.
         self.assertEqual(
             [
                 (r.outcome_status, r.message, r.commit_attempted, r.runtime_generation)
@@ -14045,42 +14085,173 @@ class SqlCollaborationSessionStartProjectionTests(_SecondPassBase):
             ],
             [
                 (
-                    MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
-                    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COMMITTED_SQL_OPERATION_HAS_NO,
+                    MutationOutcomeStatus.COMMITTED,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_A_SAVED_CHANGE_COULD_NOT_BE_CONFIRMED,
                     True,
                     runtime.generation,
                 )
             ],
         )
-        # The later operation was still processed (not skipped by the malformed
-        # one). Its completion is downgraded because a controlled recovery is
-        # already requested; it stays retained for the next recovery pass.
+        # The later operation is not skipped and is not downgraded: no
+        # recovery was requested.
         self.assertEqual(
             [
                 (r.outcome_status, r.message, r.created_resource_ids)
                 for r in callbacks["good"]
             ],
+            [(MutationOutcomeStatus.COMMITTED, "", ("502",))],
+        )
+        self.assertEqual(coordinator._uncertain_callbacks, {})
+        self.assertEqual(journal.records, {})
+        self.assertIsNone(
+            coordinator._pending_mutations.get(requests["bad"].operation_id)
+        )
+        self.assertEqual(
+            coordinator.status(runtime.database_id).message,
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_A_SAVED_CHANGE_COULD_NOT_BE_CONFIRMED,
+        )
+
+    def test_a_non_creating_operation_recovers_its_true_result(self):
+        """The writer stores {"value": true} for every queued type whose save
+        creates nothing (ProjectWriteService's save returns True): plan
+        geometry, plan item deletion, takeoff and annotation properties and
+        page settings. Recovery rebuilds the live completion's result; a
+        creating type still needs its new UIDs."""
+        resources = (ResourceRef("takeoff", "989", 8),)
+        expected = {
+            CollaborationMutationType.PLAN_GEOMETRY: "updated",
+            CollaborationMutationType.TAKEOFF_PROPERTIES: "updated",
+            CollaborationMutationType.ANNOTATION_UPDATE: "updated",
+            CollaborationMutationType.PAGE_SETTINGS: "updated",
+            CollaborationMutationType.PLAN_ITEMS_DELETE: "deleted",
+        }
+        for mutation_type in CollaborationMutationType:
+            request = _placement_request(
+                "database",
+                f"true-{mutation_type.value}",
+                mutation_type=mutation_type,
+                resources=resources,
+            )
+            durable = replace(
+                _durable_result(request),
+                result_payload=json.dumps({"value": True, "value_available": True}),
+            )
+            with self.subTest(mutation_type=mutation_type):
+                recovered = SqlCollaborationCoordinator._recovered_authoritative_result(
+                    request, durable
+                )
+                kind = expected.get(mutation_type)
+                if kind is None:
+                    self.assertIsNone(recovered)
+                    continue
+                self.assertEqual(recovered.created_resource_ids, ())
+                self.assertEqual(
+                    (recovered.updated_resources, recovered.deleted_resources),
+                    (resources, ()) if kind == "updated" else ((), resources),
+                )
+                self.assertEqual(recovered.affected_families, ("takeoffs",))
+                for other in (False, None, 1, "true"):
+                    self.assertIsNone(
+                        SqlCollaborationCoordinator._recovered_authoritative_result(
+                            request,
+                            replace(
+                                durable,
+                                result_payload=json.dumps(
+                                    {"value": other, "value_available": True}
+                                ),
+                            ),
+                        ),
+                        other,
+                    )
+
+    def test_a_failure_repeated_while_a_reload_is_pending_is_logged_once(self):
+        coordinator, runtime = self.ready_coordinator()
+        request = _placement_request(runtime.database_id, "repeated")
+        failure = module._ProjectionFailure.of_request("committed result", request)
+        other = module._ProjectionFailure.of_request("completion callback", request)
+        payload = (
+            runtime.database_id,
+            runtime.generation,
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
+        )
+        with self.assertLogs(
+            "ost_visualizer.application.services.sql_collaboration_coordinator",
+            level="WARNING",
+        ) as captured:
+            for item in (failure, failure, failure, other, other):
+                coordinator._on_reconciliation_required(payload, failure=item)
+        messages = [record.getMessage() for record in captured.records]
+        self.assertEqual(len(messages), 2, messages)
+        self.assertIn("(committed result)", messages[0])
+        self.assertIn("an automatic reload was started", messages[0])
+        self.assertIn(
+            f"pending operation {request.operation_id} (takeoff_placement)",
+            messages[0],
+        )
+        self.assertIn("(completion callback)", messages[1])
+        self.assertIn("a reload is already pending", messages[1])
+        # A new incident after the reload logs again.
+        with runtime.lock:
+            runtime.recovery_requested = False
+        with self.assertLogs(
+            "ost_visualizer.application.services.sql_collaboration_coordinator",
+            level="WARNING",
+        ) as again:
+            coordinator._on_reconciliation_required(payload, failure=failure)
+        self.assertEqual(len(again.records), 1)
+
+    def test_an_unreadable_journal_is_kept_aside_once_and_the_start_goes_on(self):
+        """A pending-operations file no parser reads raised at every session
+        start: each reload ended in another reload, and every restart met the
+        same file. It is kept aside once; the operations this run still waits
+        for are recovered from memory."""
+        store = _RecoverableProjectionStore()
+        journal = _UnreadableJournal()
+        dispatcher = _DelayedMutationDispatcher()
+        coordinator, runtime = self.ready_coordinator(
+            store=store, journal=journal, dispatcher=dispatcher
+        )
+        request = _placement_request(runtime.database_id, "in-memory")
+        coordinator._pending_mutations.begin(
+            request, runtime_generation=runtime.generation
+        )
+        coordinator._pending_mutations.transition(
+            request.operation_id, PendingMutationState.RECOVERING
+        )
+        results = []
+        coordinator._uncertain_callbacks[request.operation_id] = (
+            request,
+            results.append,
+        )
+        store.durable_results[request.operation_id] = _durable_result(request, "77")
+        with self.assertLogs(
+            "ost_visualizer.application.services.sql_collaboration_coordinator",
+            level="WARNING",
+        ) as captured:
+            coordinator._recover_journaled_operations(runtime)
+        self.assertEqual(journal.kept_aside, 1)
+        self.assertEqual(
+            [record.getMessage() for record in captured.records],
             [
-                (
-                    MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
-                    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_RUNTIME_CHANGED_BEFORE_THE,
-                    (),
+                SQL_COLLABORATION_COORDINATOR_LOG_THE_PENDING_SQL_OPERATIONS_FILE_WAS_KEPT_ASIDE.format(
+                    error_type="ValueError",
+                    file_name="pending_sql_operations.unreadable-1.json",
                 )
             ],
         )
+        self.assertEqual(runtime.recovered_operation_ids, {request.operation_id})
+        coordinator._on_session_started(self.started_payload(runtime))
+        dispatcher.deliver_pending()
         self.assertEqual(
-            [
-                p["state"]
-                for p in self.published(
-                    coordinator, AppEvents.COLLABORATION_MUTATION_STATE_CHANGED
-                )
-                if p["operation_id"] == requests["good"].operation_id
-            ],
-            ["projecting", "recovering"],
+            [(r.outcome_status, r.created_resource_ids) for r in results],
+            [(MutationOutcomeStatus.COMMITTED, ("77",))],
         )
         self.assertEqual(
-            set(coordinator._uncertain_callbacks),
-            {requests["bad"].operation_id, requests["good"].operation_id},
+            self.published(coordinator, AppEvents.FULL_RECONCILIATION_REQUIRED), []
+        )
+        self.assertEqual(
+            coordinator.status(runtime.database_id).message,
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_A_SAVED_CHANGE_COULD_NOT_BE_CONFIRMED,
         )
 
     def test_recovery_trusts_neither_a_foreign_marker_type_nor_a_foreign_request_hash(

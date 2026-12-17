@@ -692,8 +692,8 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_SESSION_START_RECONCILIATION_PAYLO
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_DATABASE_COULD_NOT_BE = (
     "The SQL database could not be reconciled at session start."
 )
-SQL_COLLABORATION_COORDINATOR_MESSAGE_A_RECOVERED_SQL_OPERATION_RESULT_WAS = (
-    "A recovered SQL operation result was malformed."
+SQL_COLLABORATION_COORDINATOR_MESSAGE_A_SAVED_CHANGE_COULD_NOT_BE_CONFIRMED = (
+    "A saved change could not be confirmed. The view is reloading from the database."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_A_MALFORMED_SQL_RECONCILIATION_PAYLOAD_REQUIRES = (
     "A malformed SQL reconciliation payload requires "
@@ -732,9 +732,6 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_S_COMMIT_STATUS_2 = (
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_A_LIFECYCLE_CRITICAL_SQL_MUTATION_DID = (
     "A lifecycle-critical SQL mutation did not complete."
-)
-SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COMMITTED_SQL_OPERATION_HAS_NO = (
-    "The committed SQL operation has no valid authoritative result."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_A_SQL_COLLABORATION_EDIT_LOCK_COULD = (
     "A SQL collaboration edit lock could not be released."
@@ -2094,7 +2091,7 @@ SQL_COLLABORATION_COORDINATOR_LOG_SQL_EDIT_LOCK_EVENT = (
 SQL_COLLABORATION_COORDINATOR_LOG_SQL_CHANGES_COULD_NOT_BE_SHOWN = (
     "SQL changes could not be shown ({source}): entity types {entity_types}, "
     "operations {operations}, revision {revision}, local revision "
-    "{local_revision}; {recovery}. Reason: {reason}"
+    "{local_revision}, pending operation {operation}; {recovery}. Reason: {reason}"
 )
 SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_WAS_STARTED = (
     "an automatic reload was started"
@@ -2110,6 +2107,16 @@ SQL_COLLABORATION_COORDINATOR_LOG_A_RELOAD_IS_ALREADY_PENDING = (
 )
 SQL_COLLABORATION_COORDINATOR_LOG_NO_RELOAD_WAS_STARTED = (
     "no reload was started because the operation is no longer pending"
+)
+SQL_COLLABORATION_COORDINATOR_LOG_SQL_OPERATION_WAS_QUARANTINED = (
+    "SQL operation {operation_id} ({kind}) was quarantined: it was saved, but "
+    "its saved result could not be read. It is no longer retried, and the view "
+    "shows the database."
+)
+SQL_COLLABORATION_COORDINATOR_LOG_THE_PENDING_SQL_OPERATIONS_FILE_WAS_KEPT_ASIDE = (
+    "The pending SQL operations file could not be read ({error_type}) and was "
+    "kept aside as {file_name}; no operation is retried from it, and the view "
+    "shows the database."
 )
 TAKEOFF_OPERATIONS_LOG_ACCESS_RESOURCE_LIMIT_WHILE_DELETING_TAKEOFFS = (
     "Access resource limit while deleting {takeoff_count} takeoffs with chunk size "

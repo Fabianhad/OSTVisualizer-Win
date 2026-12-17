@@ -55,6 +55,17 @@
 
 ### Fixed
 
+- **A shared database no longer gets stuck on "Reload required".** Moving a
+  takeoff on the plan while another user changed the same bid could start a
+  chain of reloads that ended in "SQL: RELOAD REQUIRED" and needed a restart.
+  A saved move is now confirmed after a reload instead of being reported as
+  unreadable. Clicking an item at the moment another user's change arrives no
+  longer reloads the database. A saved change that truly cannot be confirmed
+  is dropped from the retry list once, and the status bar says "A saved change
+  could not be confirmed. The view is reloading from the database." The status
+  bar's Reload always shows when it is needed and always works, the log names
+  each failure once, and an unreadable list of pending changes is set aside
+  instead of failing every start.
 - **A deleted bid no longer leaves stale edits behind.** When another user
   permanently deletes the bid you have open, it closes, the database is
   selected and the status bar says "This bid was deleted by another user."

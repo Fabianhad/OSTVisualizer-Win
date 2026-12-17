@@ -2148,6 +2148,7 @@ class RemoteChangeReconciliationServiceCollaborationTests(unittest.TestCase):
             affected_resources=(resource,),
             base_tokens=tokens.tokens_for_resources(database_id, (resource,)),
         )
+        drafts.activate(draft.draft_id, (), runtime_generation=1)
         events = _EventBus()
         service = RemoteChangeReconciliationService(
             _ProjectData(database_id),
@@ -2248,8 +2249,9 @@ class RemoteReconciliationBoundaryTests(unittest.TestCase):
         applied=False, failure_kind=ReconciliationFailureKind.MALFORMED_PAYLOAD
     )
 
-    def _draft(self, drafts, tokens, resource, bid_uid):
-        return drafts.begin(
+    def _draft(self, drafts, tokens, resource, bid_uid, *, granted=True):
+        """An open editor; granted means its locks were acquired."""
+        draft = drafts.begin(
             draft_type="test",
             database_id="database",
             bid_uid=bid_uid,
@@ -2258,6 +2260,36 @@ class RemoteReconciliationBoundaryTests(unittest.TestCase):
             affected_resources=(resource,),
             base_tokens=tokens.tokens_for_resources("database", (resource,)),
         )
+        if granted:
+            drafts.activate(draft.draft_id, (), runtime_generation=1)
+        return drafts.get(draft.draft_id)
+
+    def test_an_editor_still_waiting_for_its_lock_takes_the_change_in_place(self):
+        """2026-12-17: a selection that asked for its lock while another
+        session's update of the item was on its way made that update need a
+        controlled database reload. A draft without its locks holds no edit:
+        the update applies, and the draft keeps waiting for its lock."""
+        resource = ResourceRef("condition", "42", 8)
+        tokens, drafts = _token_service(
+            _TokenReader({resource: ConcurrencyToken(b"\x00" * 7 + b"\x01")})
+        )
+        tokens.load_bid("database", "8")
+        data = _ProjectData("database")
+        data.conditions = {"42": Condition(uid="42", name="Local")}
+        events = _EventBus()
+        service = RemoteChangeReconciliationService(
+            data, events, tokens, drafts, ConflictResolutionService()
+        )
+        draft = self._draft(drafts, tokens, resource, 8, granted=False)
+        hydrated = self._hydrated(
+            [self._chg("condition", "42", fields=("name",))],
+            conditions_by_bid={8: {"42": Condition(uid="42", name="Remote")}},
+            condition_folders_by_bid={8: {}},
+        )
+        self.assertEqual(service.apply(hydrated), ReconciliationResult(applied=True))
+        self.assertEqual(data.conditions["42"].name, "Remote")
+        self.assertNotIn(AppEvents.SYNCHRONIZATION_CONFLICT, self._names(events))
+        self.assertEqual(drafts.get(draft.draft_id).state, LocalDraftState.PENDING)
 
     def test_local_draft_conflict_rejects_the_whole_batch_even_when_it_is_complete(
         self,

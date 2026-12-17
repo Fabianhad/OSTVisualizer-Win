@@ -520,7 +520,8 @@ class RecoveryRetryDetailTests(_SecondPassBase):
         self.assertEqual(
             logged.records[0].getMessage(),
             "SQL changes could not be shown (recovery request): entity types -, "
-            "operations -, revision -, local revision -; what next. Reason: why",
+            "operations -, revision -, local revision -, pending operation -; "
+            "what next. Reason: why",
         )
 
     def test_a_recovery_request_for_a_closed_database_still_logs_once(self):

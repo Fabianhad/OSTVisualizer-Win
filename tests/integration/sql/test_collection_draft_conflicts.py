@@ -178,6 +178,7 @@ class EntityCollectionDraftConflictTests(unittest.TestCase):
                             owning_surface="dialog",
                             affected_resources=(scope,),
                         )
+                        registry.activate(draft.draft_id, (), runtime_generation=1)
                     resource = ResourceRef(
                         entity, "text/42" if entity == "annotation" else "42", 8
                     )
@@ -207,7 +208,9 @@ class DraftConflictScopeTests(unittest.TestCase):
 
     @staticmethod
     def _begin(registry, *resources, database="database", bid=8):
-        return registry.begin(
+        """An open dialog whose locks were granted: a draft still waiting for
+        its locks never conflicts (2026-12-17)."""
+        draft = registry.begin(
             draft_type="editor",
             database_id=database,
             bid_uid=bid,
@@ -215,6 +218,8 @@ class DraftConflictScopeTests(unittest.TestCase):
             owning_surface="dialog",
             affected_resources=resources,
         )
+        registry.activate(draft.draft_id, (), runtime_generation=1)
+        return registry.get(draft.draft_id)
 
     def _conflicting_drafts(self, registry, resource, database="database"):
         return [
@@ -254,7 +259,7 @@ class DraftConflictScopeTests(unittest.TestCase):
                 for untouched in (other_bid, foreign_family):
                     self.assertEqual(
                         registry.get(untouched.draft_id).state,
-                        LocalDraftState.PENDING,
+                        LocalDraftState.ACTIVE,
                     )
                 self.assertEqual(
                     self._conflicting_drafts(
@@ -283,7 +288,7 @@ class DraftConflictScopeTests(unittest.TestCase):
                     self._conflicting_drafts(registry, change), [owner.draft_id]
                 )
                 self.assertEqual(
-                    registry.get(other_bid.draft_id).state, LocalDraftState.PENDING
+                    registry.get(other_bid.draft_id).state, LocalDraftState.ACTIVE
                 )
                 self.assertEqual(
                     self._conflicting_drafts(registry, change, database="elsewhere"),

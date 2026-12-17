@@ -23,6 +23,34 @@ if TYPE_CHECKING:
     )
 
 
+_SELECTION_SURFACES = frozenset({"main-plan", "detached-plan"})
+
+
+def _selection_takes_update(draft: LocalDraft, change: DatabaseChange) -> bool:
+    return (
+        not draft.writes_dependencies
+        and draft.owning_surface in _SELECTION_SURFACES
+        and change.operation == ChangeOperation.UPDATE
+        and any(
+            resource.lease_identity == change.resource.lease_identity
+            for resource in draft.affected_resources
+        )
+    )
+
+
+def _with_base_token(draft: LocalDraft, change: DatabaseChange) -> LocalDraft:
+    if change.resulting_version is None:
+        return draft
+    base_tokens = dict(draft.base_tokens)
+    for resource in draft.affected_resources:
+        if resource.lease_identity == change.resource.lease_identity:
+            base_tokens[resource] = change.resulting_version
+    return replace(
+        draft,
+        base_tokens=tuple(sorted(base_tokens.items(), key=lambda item: item[0])),
+    )
+
+
 def _change_covers(change: DatabaseChange, resources) -> bool:
     changed = change.resource
     if any(resource.lease_identity == changed.lease_identity for resource in resources):
@@ -240,9 +268,14 @@ class LocalDraftRegistry:
                 for draft_id, draft in self._drafts.items():
                     if (
                         draft.database_id != database_id
+                        or draft.state == LocalDraftState.PENDING
                         or draft_id in seen
-                        or not _draft_conflicts_with(draft, change)
                     ):
+                        continue
+                    if _selection_takes_update(draft, change):
+                        self._drafts[draft_id] = _with_base_token(draft, change)
+                        continue
+                    if not _draft_conflicts_with(draft, change):
                         continue
                     seen.add(draft_id)
                     self._drafts[draft_id] = replace(

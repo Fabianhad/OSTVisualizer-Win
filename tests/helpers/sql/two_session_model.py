@@ -93,6 +93,7 @@ from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.shared.texts import (
     COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON,
     LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
+    REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from tests.helpers.sql.collaboration import (
@@ -138,6 +139,21 @@ _COLLECTION_OF = {
 
 
 _PUMP_LIMIT = 500  # runaway guard, as in pump_idle
+_CREATED_IDS = object()
+# What the real writer stores as the durable result of each queued type whose
+# save creates nothing: its save returns True (ProjectWriteService), so the
+# marker holds {"value": true}; the creating types store their new UIDs.
+WRITER_TRUE_RESULT_TYPES = frozenset(
+    {
+        CollaborationMutationType.PLAN_GEOMETRY,
+        CollaborationMutationType.PLAN_ITEMS_DELETE,
+        CollaborationMutationType.TAKEOFF_PROPERTIES,
+        CollaborationMutationType.ANNOTATION_UPDATE,
+        CollaborationMutationType.PAGE_SETTINGS,
+    }
+)
+# A durable result no parser accepts: the poison operation of 2026-12-17.
+MALFORMED_STORED_VALUE = {"unexpected": True}
 
 
 def _worker_did_not_finish_its_step(name) -> AssertionError:
@@ -344,6 +360,7 @@ class ModelDatabase:
         consumed=(),
         required=(),
         data_writer=None,
+        stored_value=_CREATED_IDS,
     ):
         with self.guard:
             self._check_commit_allowed(session_id, request)
@@ -363,7 +380,12 @@ class ModelDatabase:
                 "mutation_type": request.mutation_type.value,
                 "request_hash": request.request_hash,
                 "payload": json.dumps(
-                    {"value": created, "value_available": True},
+                    {
+                        "value": (
+                            created if stored_value is _CREATED_IDS else stored_value
+                        ),
+                        "value_available": True,
+                    },
                     separators=(",", ":"),
                     sort_keys=True,
                 ),
@@ -784,7 +806,10 @@ class ModelRemoteReader:
 class ModelReconciliation:
     """Projects model rows into `local`; keeps the real draft-conflict refusal.
     `fail_next` holds (kind, how) pairs: kind is "local", "remote", "full" or
-    "any"; how is "raise" (apply raises) or "refuse" (applied=False).
+    "any"; how is "raise" (apply raises), "refuse" (applied=False) or
+    "surface" (the rows are applied, then a view registered on the projection
+    barrier reports that it could not show them, as the plan view does when
+    its update is no longer current).
     """
 
     def __init__(self, drafts, event_bus) -> None:
@@ -803,12 +828,24 @@ class ModelReconciliation:
     def apply(self, hydrated, projection_barrier=None, *, local_completion=False):
         full = getattr(hydrated, "full", False)
         kind = "full" if full else ("local" if local_completion else "remote")
+        surface_fails = False
         for index, (wanted, how) in enumerate(self.fail_next):
             if wanted in {kind, "any"}:
                 del self.fail_next[index]
                 if how == "raise":
                     raise _model_projection_failed(kind)
+                if how == "surface" and projection_barrier is not None:
+                    surface_fails = True
+                    break
                 return ReconciliationResult(applied=False)
+        result = self._apply_rows(hydrated, local_completion=local_completion)
+        if surface_fails and result.applied:
+            projection_barrier.register("model-plan").complete(False)
+        return result
+
+    def _apply_rows(self, hydrated, *, local_completion):
+        full = getattr(hydrated, "full", False)
+        kind = "full" if full else ("local" if local_completion else "remote")
         batch = hydrated.batch
         conflicts = (
             ()
@@ -824,7 +861,9 @@ class ModelReconciliation:
                     resource_type=resource.resource_type,
                     resource_id=resource.resource_id,
                     bid_uid=str(resource.bid_uid or ""),
-                    message="This item changed in another session.",
+                    message=(
+                        REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION
+                    ),
                     blocks_database=False,
                     draft_id=conflict.draft_id,
                     allowed_actions=["reload", "discard_draft"],
@@ -1117,6 +1156,12 @@ class Client:
         writer_refusal=None,
     ) -> Operation:
         fault, self.next_fault = self.next_fault, None
+        if fault == "malformed_result":
+            stored_value = MALFORMED_STORED_VALUE
+        elif mutation_type in WRITER_TRUE_RESULT_TYPES:
+            stored_value = True
+        else:
+            stored_value = _CREATED_IDS
         operation_id = str(uuid.uuid4())
         record = Operation(name, operation_id)
         self.operations[operation_id] = record
@@ -1159,6 +1204,7 @@ class Client:
                     consumed=consumed_tokens,
                     required=required,
                     data_writer=data_writer,
+                    stored_value=stored_value,
                 )
             except ModelRefusal as refusal:
                 return MutationExecutionResult(

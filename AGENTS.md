@@ -1519,9 +1519,37 @@ infrastructure ----------|
   "SQL: SYNCING"). Each failed projection logs one WARNING
   (`_log_projection_failure`, `SQL_COLLABORATION_COORDINATOR_LOG_SQL_CHANGES_COULD_NOT_BE_SHOWN`):
   its source (local completion, remote batch, session start, completion
-  callback), entity types, operations, revision, local revision, whether a
-  reload was started, and the exception with its traceback; never payloads or
-  names. A projection failure no recovery picks up any more still logs once.
+  callback), entity types, operations, revision, local revision, the pending
+  operation's id and kind ("-" for a remote batch), whether a reload was
+  started, and the exception with its traceback; never payloads or names. A
+  failure that fails late in a local completion (the plan surface refused the
+  projection) records its batch, so the log carries the batch revision instead
+  of "-". The same failure arriving again while its reload is pending is not
+  logged again (`_DatabaseRuntime.logged_failures`, cleared by each new
+  incident). A projection failure no recovery picks up any more still logs
+  once. When the plan view refuses a remote projection because an edit on the
+  plan is in progress (`has_active_remote_projection_blocker`),
+  `ViewerSyncCoordinator` logs it at INFO before the SQL warning.
+  Reload guarantee: Reload is always reachable and always returns to healthy
+  from the final state. While the state is RECONCILIATION_REQUIRED the status
+  bar shows "SQL: RELOAD REQUIRED" (clickable) even when an uncertain operation
+  is pending; "SQL: COMMIT UNKNOWN" shows only when no Reload is offered.
+  Poison operations: a recovered committed operation whose saved result cannot
+  be read is quarantined, never retried
+  (`_quarantine_recovered_operation`): one WARNING names its id and kind
+  (`SQL_COLLABORATION_COORDINATOR_LOG_SQL_OPERATION_WAS_QUARANTINED`, no
+  payload), its pending entry and journal record go, its caller gets one
+  terminal COMMITTED with an empty authoritative result, and the status says
+  `SQL_COLLABORATION_COORDINATOR_MESSAGE_A_SAVED_CHANGE_COULD_NOT_BE_CONFIRMED`
+  while the session start shows the database; it never requests or blocks a
+  reload. Recovery accepts a stored `true` for the queued types whose save
+  creates nothing (`_NON_CREATING_MUTATION_TYPES`: plan geometry, plan item
+  delete, takeoff properties, annotation update, page settings), since
+  `ProjectWriteService` saves return True for them. An unreadable
+  `pending_sql_operations.json` is checked at every session start: it is kept
+  aside byte for byte (`keep_unreadable_file_aside`, renamed to
+  `pending_sql_operations.unreadable-<id>.json`) with one WARNING, the start
+  goes on with the in-memory operations, and a restart never meets it again.
   A failed remote session close or lock release is logged with its failure kind
   (`_cleanup_error_text`). Application shutdown still reports it (the shutdown
   state is `CLEANUP_FAILED`), but `MainWindow` shows it once and closes anyway:
@@ -1602,12 +1630,26 @@ infrastructure ----------|
   drafts (`RemoteChangeReconciliationService.apply` skips the check for a local
   completion). Remote-change conflict rule (`_draft_conflicts_with` in
   `local_draft_registry.py`): a remote change conflicts a draft when it touches
-  the draft's affected resources (a move, edit or delete of the selected item,
-  or a change to what an open dialog edits). A lease draft (a selection or a
+  the draft's affected resources (a delete of the selected item, or a change to
+  what an open dialog edits). A plan selection (a lease draft owned by
+  `main-plan` or `detached-plan`, `_SELECTION_SURFACES`) takes an update of its
+  own item in place: the worker grants a lock before it polls, so an update
+  committed before the grant arrives after it; the selection keeps its lock and
+  takes the update's version as its base token (`_with_base_token`), so its next
+  write is not refused as stale. A drag in progress is still guarded by the plan
+  view's projection blocker. Dialogs and forms (condition sidebar, main-window
+  dialogs, AI takeoff) still conflict, since they show values read before the
+  update. A lease draft (a selection or a
   dialog, `begin(..., writes_dependencies=False)` from `request_local_edit`)
   only refers to its dependencies, so a remote edit of a selected takeoff's
   Condition, page or layer keeps the selection and its lock; only their deletion
-  conflicts. A queued write (`writes_dependencies=True`, the default) also
+  conflicts. A draft still waiting for its lock (PENDING: the click landed
+  between the worker's poll and the UI projection, or the lock was refused)
+  holds no lock and no edit, so it never conflicts: a selection without the
+  lock and without an uncommitted edit never forces a reload, and the remote
+  change applies in place. The recovery hunt
+  (`tests/integration/sql/test_recovery_loop.py`) counts reload starts against
+  injected failures, Reloads asked for and deletes of a selected item. A queued write (`writes_dependencies=True`, the default) also
   conflicts on any change to its dependencies. A refusal names the owner and
   computer from the Sessions row
   (`COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON`); when others

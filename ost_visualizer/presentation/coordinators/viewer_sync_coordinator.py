@@ -1,3 +1,4 @@
+import logging
 from copy import deepcopy
 from dataclasses import dataclass, replace
 
@@ -8,7 +9,10 @@ from ...application.dtos.collaboration_resource_catalog import (
 from ...application.dtos.remote_projection_dtos import RemoteProjectionBarrier
 from ...domain.entities.identity_refs import BidRef
 from ..managers.ui_access_manager import Feature
+from ..texts import VIEWER_SYNC_COORDINATOR_LOG_THE_PLAN_DID_NOT_SHOW_A_DATABASE_CHANGE
 from .remote_plan_update_pipeline import RemotePlanUpdatePipeline
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -329,7 +333,7 @@ class ViewerSyncCoordinator:
         identity = snapshot.remote_identity
         if identity is None:
             return False
-        return (
+        current = (
             identity.update_generation == self._remote_update_generation
             and identity.surface_id == "main-plan"
             and identity.barrier.is_current()
@@ -337,8 +341,13 @@ class ViewerSyncCoordinator:
             == BidRef(identity.database_id, identity.bid_uid)
             and self._ui_state.active_page_uid == identity.page_uid
             and self.plan_view is not None
-            and not self.plan_view.has_active_remote_projection_blocker()
         )
+        if current and self.plan_view.has_active_remote_projection_blocker():
+            logger.info(
+                VIEWER_SYNC_COORDINATOR_LOG_THE_PLAN_DID_NOT_SHOW_A_DATABASE_CHANGE
+            )
+            return False
+        return current
 
     @staticmethod
     def _can_coalesce_remote_plan_updates(

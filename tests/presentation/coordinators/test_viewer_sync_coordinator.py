@@ -18,6 +18,9 @@ from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
     ViewerSyncCoordinator,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
+from ost_visualizer.presentation.texts import (
+    VIEWER_SYNC_COORDINATOR_LOG_THE_PLAN_DID_NOT_SHOW_A_DATABASE_CHANGE,
+)
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
 )
@@ -287,7 +290,17 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
         )
         pool.finish()
         callback, payload = bridge.callbacks.pop(0)
-        callback(payload)
+        # 2026-12-17: the refusal left no trace, so a reload that followed it
+        # could not be explained from the log.
+        with self.assertLogs(
+            "ost_visualizer.presentation.coordinators.viewer_sync_coordinator",
+            level="INFO",
+        ) as logged:
+            callback(payload)
+        self.assertEqual(
+            [record.getMessage() for record in logged.records],
+            [VIEWER_SYNC_COORDINATOR_LOG_THE_PLAN_DID_NOT_SHOW_A_DATABASE_CHANGE],
+        )
         self.assertEqual(viewer.plan_view.refreshes, 0)
         self.assertEqual(completed, [False])
         viewer.cleanup()

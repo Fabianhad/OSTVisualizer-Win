@@ -465,6 +465,62 @@ class PendingSqlOperationRepositoryDurabilityTests(unittest.TestCase):
                         [path.name],
                     )
 
+    def test_an_unreadable_file_is_kept_aside_byte_for_byte_on_request(self):
+        """2026-12-17: the coordinator reads this file at every session
+        start; content it cannot parse made every reload end in another reload
+        and every restart meet it again. keep_unreadable_file_aside renames
+        such a file beside itself, unchanged, so the next save starts a new
+        one; list_all and save still never overwrite it on their own."""
+        record = _pending_record()
+        corrupt_files = {
+            "empty": b"",
+            "truncated": b'{"version": 1, "operat',
+            "not-utf8": b"\xff\xfe\x00{",
+            "not canonical": json.dumps({"version": 2, "operations": []}).encode(),
+            "bad entry": json.dumps(
+                {"version": 1, "operations": [{"operation_id": 5}]}
+            ).encode(),
+        }
+        for label, content in corrupt_files.items():
+            with self.subTest(file=label), tempfile.TemporaryDirectory() as directory:
+                path, repository = self._repository(directory)
+                path.write_bytes(content)
+                with self.assertRaises(ValueError):
+                    repository.list_all()
+                kept_as = repository.keep_unreadable_file_aside()
+                self.assertRegex(
+                    kept_as, r"^pending_sql_operations\.unreadable-[0-9a-f]{12}\.json$"
+                )
+                self.assertFalse(path.exists())
+                self.assertEqual((Path(directory) / kept_as).read_bytes(), content)
+                self.assertEqual(repository.list_all(), ())
+                repository.save(record)
+                self.assertEqual(repository.list_all(), (record,))
+                self.assertEqual((Path(directory) / kept_as).read_bytes(), content)
+
+    def test_a_readable_missing_or_unopenable_file_is_never_kept_aside(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, repository = self._repository(directory)
+            self.assertEqual(repository.keep_unreadable_file_aside(), "")
+            self.assertFalse(path.exists())
+            repository.save(_pending_record())
+            before = path.read_bytes()
+            self.assertEqual(repository.keep_unreadable_file_aside(), "")
+            self.assertEqual(path.read_bytes(), before)
+            with (
+                patch.object(
+                    JsonPendingSqlOperationRepository,
+                    "_load_json",
+                    side_effect=OSError("locked by another process"),
+                ),
+                self.assertRaises(OSError),
+            ):
+                repository.keep_unreadable_file_aside()
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(
+                [item.name for item in Path(directory).iterdir()], [path.name]
+            )
+
     def test_failed_rename_keeps_the_previous_file_and_leaves_no_temp_file(self):
         original = _pending_record()
         newer = _pending_record(

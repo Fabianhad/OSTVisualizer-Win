@@ -101,6 +101,7 @@ class LocalDraftRegistryCollaborationTests(unittest.TestCase):
             owning_surface="plan-view",
             affected_resources=(stored,),
         )
+        drafts.activate(draft.draft_id, (), runtime_generation=1)
         conflicts = drafts.conflicts_for_changes(
             "database", (_change("database", changed, 2),)
         )
@@ -713,16 +714,59 @@ class ReferencedDependencyConflictTests(unittest.TestCase):
     takeoff = ResourceRef("takeoff", "7", 8)
     condition = ResourceRef("condition", "3", 8)
 
-    def _draft(self, registry, *, writes_dependencies):
-        return registry.begin(
+    def _draft(
+        self, registry, *, writes_dependencies, granted=True, surface="main-plan"
+    ):
+        draft = registry.begin(
             draft_type="takeoff_editor",
             database_id="database",
             bid_uid=8,
             page_uid=None,
-            owning_surface="main-plan",
+            owning_surface=surface,
             affected_resources=(self.takeoff,),
             dependency_resources=(self.condition,),
             writes_dependencies=writes_dependencies,
+        )
+        if granted:
+            registry.activate(draft.draft_id, (), runtime_generation=1)
+        return registry.get(draft.draft_id)
+
+    def test_a_selection_still_waiting_for_its_lock_never_conflicts(self):
+        """A draft whose locks were not granted yet (PENDING) holds no lock
+        and no edit (2026-12-17): no change of its item or dependencies makes
+        it stale, and it stays PENDING; once granted, the same change makes a
+        dialog stale."""
+        changes = (
+            (self.takeoff, ChangeOperation.UPDATE),
+            (self.takeoff, ChangeOperation.DELETE),
+            (self.condition, ChangeOperation.DELETE),
+            (self.condition, ChangeOperation.UPDATE),
+            (ResourceRef("takeoffs_collection", "8", 8), ChangeOperation.UPDATE),
+        )
+        for writes_dependencies in (False, True):
+            for resource, operation in changes:
+                with self.subTest(
+                    resource=resource,
+                    operation=operation,
+                    writes_dependencies=writes_dependencies,
+                ):
+                    registry = LocalDraftRegistry()
+                    draft = self._draft(
+                        registry,
+                        writes_dependencies=writes_dependencies,
+                        granted=False,
+                    )
+                    self.assertEqual(self._conflicts(registry, resource, operation), [])
+                    self.assertEqual(
+                        registry.get(draft.draft_id).state, LocalDraftState.PENDING
+                    )
+        registry = LocalDraftRegistry()
+        draft = self._draft(
+            registry, writes_dependencies=False, surface="condition-sidebar"
+        )
+        self.assertEqual(
+            self._conflicts(registry, self.takeoff, ChangeOperation.UPDATE),
+            [draft.draft_id],
         )
 
     def _conflicts(self, registry, resource, operation):
@@ -742,7 +786,7 @@ class ReferencedDependencyConflictTests(unittest.TestCase):
                 False,
             ),
             (self.condition, ChangeOperation.DELETE, True),
-            (self.takeoff, ChangeOperation.UPDATE, True),
+            (self.takeoff, ChangeOperation.UPDATE, False),
             (self.takeoff, ChangeOperation.DELETE, True),
             (ResourceRef("takeoffs_collection", "8", 8), ChangeOperation.UPDATE, True),
         )
@@ -756,10 +800,46 @@ class ReferencedDependencyConflictTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     registry.get(draft.draft_id).state,
-                    LocalDraftState.CONFLICTED
-                    if conflicts
-                    else LocalDraftState.PENDING,
+                    LocalDraftState.CONFLICTED if conflicts else LocalDraftState.ACTIVE,
                 )
+
+    def test_a_selection_takes_an_update_of_its_item_in_place(self):
+        """2026-12-17: the worker grants a lock before it polls, so an update
+        committed before the grant arrives after it. A plan selection shows no
+        uncommitted value: it keeps its lock and takes the update's version as
+        its base, so its next write is not refused as stale. A dialog or form
+        shows values read before the update and still conflicts."""
+        for surface in ("main-plan", "detached-plan"):
+            with self.subTest(surface=surface):
+                registry = LocalDraftRegistry()
+                draft = self._draft(
+                    registry, writes_dependencies=False, surface=surface
+                )
+                change = _change("database", self.takeoff, 5)
+                self.assertEqual(
+                    registry.conflicts_for_changes("database", (change,)), ()
+                )
+                kept = registry.get(draft.draft_id)
+                self.assertEqual(kept.state, LocalDraftState.ACTIVE)
+                self.assertEqual(
+                    kept.base_tokens, ((self.takeoff, change.resulting_version),)
+                )
+        for surface in ("condition-sidebar", "main-window-dialog", "ai-takeoff"):
+            with self.subTest(surface=surface):
+                registry = LocalDraftRegistry()
+                draft = self._draft(
+                    registry, writes_dependencies=False, surface=surface
+                )
+                self.assertEqual(
+                    self._conflicts(registry, self.takeoff, ChangeOperation.UPDATE),
+                    [draft.draft_id],
+                )
+        registry = LocalDraftRegistry()
+        draft = self._draft(registry, writes_dependencies=True)
+        self.assertEqual(
+            self._conflicts(registry, self.takeoff, ChangeOperation.UPDATE),
+            [draft.draft_id],
+        )
 
     def test_a_queued_write_still_conflicts_with_any_change_to_a_dependency(self):
         for resource in (self.condition, ResourceRef("conditions_collection", "8", 8)):
