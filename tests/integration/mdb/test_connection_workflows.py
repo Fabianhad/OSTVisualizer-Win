@@ -417,6 +417,7 @@ class MdbConnectionWorkflowTests(unittest.TestCase):
             {
                 "get": lambda _self, _database_id: None,
                 "lock_tokens": lambda _self, _database_id, _resources: (),
+                "retained_lock_tokens": lambda _self, _database_id, _resources: (),
             },
         )()
         writer = DatabaseProjectWriter(

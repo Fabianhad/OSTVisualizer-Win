@@ -2015,24 +2015,22 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             "condition": condition,
         }
 
-    def test_sql_condition_editor_save_transfers_and_reacquires_its_lease(self):
+    def test_sql_condition_editor_save_borrows_and_keeps_its_lease(self):
         run = self._run_sql_condition_editor_save(MutationOutcomeStatus.COMMITTED)
-        self.assertEqual(run["lease_requests"], [run["expected_resources"]] * 2)
+        self.assertEqual(run["lease_requests"], [run["expected_resources"]])
         self.assertEqual(
             run["queued"][0][:4], ("database", "7", ["c2"], {"name": "Renamed"})
         )
         self.assertEqual(run["queued"][0][4].draft_id, "draft-1")
         self.assertEqual([result.success for result in run["completions"]], [True])
         self.assertEqual(
-            [handle.draft_id for handle in run["ended_leases"]], ["draft-2"]
+            [handle.draft_id for handle in run["ended_leases"]], ["draft-1"]
         )
         self.assertEqual(run["errors"], [])
 
-    def test_sql_condition_editor_rejected_save_reports_error_and_reacquires_lease(
-        self,
-    ):
+    def test_sql_condition_editor_rejected_save_reports_error_and_keeps_lease(self):
         run = self._run_sql_condition_editor_save(MutationOutcomeStatus.REJECTED)
-        self.assertEqual(run["lease_requests"], [run["expected_resources"]] * 2)
+        self.assertEqual(run["lease_requests"], [run["expected_resources"]])
         self.assertEqual(
             run["queued"][0][:4], ("database", "7", ["c2"], {"name": "Renamed"})
         )
@@ -2044,7 +2042,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         self.assertEqual(len(run["errors"]), 1)
         self.assertEqual(run["errors"][0][:2], ("database", "Save Condition"))
         self.assertEqual(
-            [handle.draft_id for handle in run["ended_leases"]], ["draft-2"]
+            [handle.draft_id for handle in run["ended_leases"]], ["draft-1"]
         )
 
     def _run_sql_condition_editor_save(self, outcome):
@@ -7643,7 +7641,7 @@ class ConditionActionHandlerSecondPassEditDialogTests(unittest.TestCase):
                 False,
             ),
         )
-        self.assertEqual(len(harness.requested), 2)
+        self.assertEqual(len(harness.requested), 1)
 
     def test_a_sql_properties_save_that_is_refused_before_queueing_reports_why(self):
         for label, arrange, error in (
@@ -8641,21 +8639,15 @@ class ConditionActionHandlerSecondPassRound3Tests(unittest.TestCase):
             results["another condition mutated in place"], ([(False, False)], [])
         )
 
-    def test_a_sql_save_whose_bid_is_replaced_during_the_lease_handover_fails(self):
+    def test_a_sql_save_whose_bid_is_replaced_while_it_is_in_flight_fails(self):
         harness = _SecondPassConditions(sql=True)
         completions = []
-        original_request = harness.coordinator.request_collaboration_edit
 
         def save(dialog):
             dialog.kwargs["save_async_fn"](
                 "c1", UpdateConditionDto({"name": "N"}), completions.append
             )
-
-            def replace_then_grant(*args, **kwargs):
-                harness.owner = SimpleNamespace(measure_base=0)
-                return original_request(*args, **kwargs)
-
-            harness.coordinator.request_collaboration_edit = replace_then_grant
+            harness.owner = SimpleNamespace(measure_base=0)
             harness.callbacks[0](harness.result())
 
         self._edit(harness, on_exec=save)

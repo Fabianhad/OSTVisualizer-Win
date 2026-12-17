@@ -39,17 +39,32 @@ def _access_database_creation_failed() -> AssertionError:
     return AssertionError("Access database creation failed")
 
 
+def _access_child_marker_leaked(value: str) -> AssertionError:
+    return AssertionError(
+        f"{CHILD_ENV}={value!r} is set in the environment of this test run. It "
+        "marks the process run_in_access_child starts for one Access test and "
+        "must name that test; unset it and run the tests again."
+    )
+
+
+def in_access_child_process(testcase) -> bool:
+    return os.environ.get(CHILD_ENV) == testcase.id()
+
+
 @skips.requires_access
 def run_in_access_child(testcase) -> bool:
-    if os.environ.get(CHILD_ENV) == "1":
+    marker = os.environ.get(CHILD_ENV)
+    if marker == testcase.id():
         return False
+    if marker is not None:
+        raise _access_child_marker_leaked(marker)
     result = subprocess.run(
         [sys.executable, "-X", "faulthandler", "-m", "unittest", testcase.id()],
         capture_output=True,
         text=True,
         timeout=600,
         env=isolated_child_environment(
-            testcase, **{CHILD_ENV: "1", "QT_QPA_PLATFORM": "offscreen"}
+            testcase, **{CHILD_ENV: testcase.id(), "QT_QPA_PLATFORM": "offscreen"}
         ),
         check=False,
     )

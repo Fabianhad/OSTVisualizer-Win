@@ -112,6 +112,10 @@ class FakeConstructedWindow:
         self.inline_text_edit_state_changed = TrackableSignal()
         self.annotation_tools_enabled = False
         self.closed = False
+        self.resource_edit_check = None
+
+    def set_resource_edit_check(self, check):
+        self.resource_edit_check = check
 
     def set_access_state(self, access_state):
         self.annotation_tools_enabled = access_state.can_place_annotations

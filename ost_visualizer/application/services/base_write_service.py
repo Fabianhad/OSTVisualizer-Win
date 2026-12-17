@@ -192,6 +192,9 @@ class DatabaseMutationWriteService(BaseWriteService):
                 required_lock_tokens=self._session_registry.lock_tokens(
                     database_id, resources
                 ),
+                retained_lock_tokens=self._session_registry.retained_lock_tokens(
+                    database_id, resources
+                ),
                 block_bid_child_locks=guards.block_bid_child_locks,
                 block_bid_active_editors=guards.block_bid_active_editors,
                 bid_lock_exempt=bid_lock_exempt,

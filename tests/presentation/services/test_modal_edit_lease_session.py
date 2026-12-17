@@ -252,12 +252,12 @@ class ModalEditLeaseSessionMutationTests(unittest.TestCase):
         self.assertEqual(submitted, [])
         self.assertEqual(completed, [(False, None)])
 
-    def test_successful_mutation_reacquires_lease_before_reporting_completion(self):
+    def test_successful_mutation_keeps_the_lease_and_reports_completion(self):
+        # 2026-12-16: the dialog used to hand its lease to the save and request
+        # a new one afterwards, so another session could take the records in
+        # between. The save borrows the lease; the dialog keeps it.
         first = _handle("draft-1")
-        second = _handle("draft-2")
-        owner = _ScriptedOwner(
-            EditLeaseResult(True, handle=first), EditLeaseResult(True, handle=second)
-        )
+        owner = _ScriptedOwner(EditLeaseResult(True, handle=first))
         session = self._session(owner)
         session.request_initial(lambda result: None)
         completed = []
@@ -274,18 +274,24 @@ class ModalEditLeaseSessionMutationTests(unittest.TestCase):
             )
         )
         self.assertEqual(submitted, [first])
-        self.assertEqual(owner.requests, 2)
+        self.assertEqual(owner.requests, 1)
         self.assertEqual(completed, [(True, "saved")])
+        self.assertEqual(owner.released, [])
         session.close()
-        self.assertEqual(owner.released, [second])
+        self.assertEqual(owner.released, [first])
 
-    def test_failed_reacquire_after_mutation_reports_failure_and_rejects_dialog(self):
+    def test_lease_lost_during_a_mutation_reports_failure_and_rejects_dialog(self):
         first = _handle("draft-1")
-        owner = _ScriptedOwner(
-            EditLeaseResult(True, handle=first),
-            EditLeaseResult(False, "lease lost"),
+        owner = _ScriptedOwner(EditLeaseResult(True, handle=first))
+        events = EventBus()
+        session = ModalEditLeaseSession(
+            owner,
+            "database",
+            (ResourceRef("page", "42", 7),),
+            "SetScaleDialog",
+            event_bus=events,
         )
-        session = self._session(owner)
+        self.addCleanup(session.close)
         dialog = QtWidgets.QDialog()
         self.addCleanup(dialog.deleteLater)
         rejected = []
@@ -293,12 +299,19 @@ class ModalEditLeaseSessionMutationTests(unittest.TestCase):
         session.bind_dialog(dialog)
         session.request_initial(lambda result: None)
         completed = []
+
+        def submit(handle, done):
+            events.publish(AppEvents.EDIT_LEASE_LOST, loss=_loss(handle))
+            done(True, "saved")
+            return True
+
         session.submit_mutation(
-            lambda handle, done: done(True, "saved") or True,
-            lambda success, value=None: completed.append((success, value)),
+            submit, lambda success, value=None: completed.append((success, value))
         )
         self.assertEqual(completed, [(False, None)])
         self.assertEqual(rejected, [True])
+        session.close()
+        self.assertEqual(owner.released, [])
 
     def test_mutation_that_does_not_start_keeps_the_original_lease(self):
         first = _handle("draft-1")
@@ -487,11 +500,10 @@ class ModalEditLeaseSessionContractTests(unittest.TestCase):
         session.close()
         self.assertEqual(owner.released, [handle])
 
-    def test_asynchronous_mutation_reacquires_the_lease_when_it_completes(self):
+    def test_asynchronous_mutation_reports_when_it_completes_and_keeps_the_lease(self):
         owner = _DeferredOwner()
         session = self._session(owner)
         first = _handle("draft-1")
-        second = _handle("draft-2")
         session.accept_initial_lease(EditLeaseResult(True, handle=first))
         done_callbacks = []
         completed = []
@@ -503,12 +515,10 @@ class ModalEditLeaseSessionContractTests(unittest.TestCase):
         )
         self.assertEqual((owner.requests, completed), ([], []))
         done_callbacks[0](False, "rejected")
-        self.assertEqual(len(owner.requests), 1)
-        self.assertEqual(completed, [])
-        owner.callbacks[0](EditLeaseResult(True, handle=second))
+        self.assertEqual(owner.requests, [])
         self.assertEqual(completed, [(False, "rejected")])
         session.close()
-        self.assertEqual(owner.released, [second])
+        self.assertEqual(owner.released, [first])
 
     def test_synchronous_completion_of_a_mutation_that_did_not_start_is_reported(self):
         owner = _DeferredOwner()
@@ -531,10 +541,13 @@ class ModalEditLeaseSessionContractTests(unittest.TestCase):
         session.close()
         self.assertEqual(owner.released, [first])
 
-    def test_mutation_finishing_after_close_neither_reacquires_nor_reports(self):
+    def test_mutation_finishing_after_close_releases_the_lease_once_without_reporting(
+        self,
+    ):
         owner = _DeferredOwner()
         session = self._session(owner)
-        session.accept_initial_lease(EditLeaseResult(True, handle=_handle("draft-1")))
+        first = _handle("draft-1")
+        session.accept_initial_lease(EditLeaseResult(True, handle=first))
         done_callbacks = []
         completed = []
         session.submit_mutation(
@@ -542,25 +555,13 @@ class ModalEditLeaseSessionContractTests(unittest.TestCase):
             lambda *args: completed.append(args),
         )
         session.close()
+        # The save still runs under the lease: it is released when it finishes.
+        self.assertEqual(owner.released, [])
         done_callbacks[0](True, "saved")
-        self.assertEqual((owner.requests, completed, owner.released), ([], [], []))
-
-    def test_reacquired_lease_resolving_after_close_is_released_not_reported(self):
-        owner = _DeferredOwner()
-        session = self._session(owner)
-        session.accept_initial_lease(EditLeaseResult(True, handle=_handle("draft-1")))
-        completed = []
-        session.submit_mutation(
-            lambda handle, done: done(True, "saved") or True,
-            lambda *args: completed.append(args),
-        )
-        late = _handle("draft-2")
+        self.assertEqual((owner.requests, completed, owner.released), ([], [], [first]))
         session.close()
-        owner.callbacks[0](EditLeaseResult(True, handle=late))
-        self.assertEqual(owner.released, [late])
-        self.assertEqual(completed, [])
-        owner.callbacks[0](EditLeaseResult(False, "late denial"))
-        self.assertEqual(owner.released, [late])
+        done_callbacks[0](False, "duplicate")
+        self.assertEqual(owner.released, [first])
 
     def test_late_denied_initial_request_after_close_reports_cancellation_only(self):
         owner = _DeferredOwner()
@@ -576,7 +577,7 @@ class ModalEditLeaseSessionContractTests(unittest.TestCase):
             results[0].message, "The edit was cancelled while the dialog was closing."
         )
 
-    def test_loss_is_matched_against_the_reacquired_lease_not_the_original(self):
+    def test_loss_is_matched_against_the_lease_the_dialog_holds(self):
         events = EventBus()
         owner = _DeferredOwner()
         session = self._session(owner, events)
@@ -586,16 +587,38 @@ class ModalEditLeaseSessionContractTests(unittest.TestCase):
         dialog.rejected.connect(lambda: rejected.append(True))
         session.bind_dialog(dialog)
         first = _handle("draft-1")
-        second = _handle("draft-2")
         session.accept_initial_lease(EditLeaseResult(True, handle=first))
         session.submit_mutation(
             lambda handle, done: done(True, "saved") or True, lambda *args: None
         )
-        owner.callbacks[0](EditLeaseResult(True, handle=second))
+        events.publish(AppEvents.EDIT_LEASE_LOST, loss=_loss(_handle("draft-2")))
+        self.assertEqual(rejected, [])
+        events.publish(AppEvents.EDIT_LEASE_LOST, loss=_loss(first))
+        self.assertEqual(rejected, [True])
+        session.close()
+        self.assertEqual(owner.released, [])
+
+    def test_loss_while_a_mutation_is_in_flight_rejects_when_it_finishes(self):
+        events = EventBus()
+        owner = _DeferredOwner()
+        session = self._session(owner, events)
+        dialog = QtWidgets.QDialog()
+        self.addCleanup(dialog.deleteLater)
+        rejected = []
+        dialog.rejected.connect(lambda: rejected.append(True))
+        session.bind_dialog(dialog)
+        first = _handle("draft-1")
+        session.accept_initial_lease(EditLeaseResult(True, handle=first))
+        done_callbacks = []
+        completed = []
+        session.submit_mutation(
+            lambda handle, done: done_callbacks.append(done) or True,
+            lambda *args: completed.append(args),
+        )
         events.publish(AppEvents.EDIT_LEASE_LOST, loss=_loss(first))
         self.assertEqual(rejected, [])
-        events.publish(AppEvents.EDIT_LEASE_LOST, loss=_loss(second))
-        self.assertEqual(rejected, [True])
+        done_callbacks[0](True, "saved")
+        self.assertEqual((completed, rejected), ([(False, None)], [True]))
         session.close()
         self.assertEqual(owner.released, [])
 
@@ -715,7 +738,7 @@ class ModalEditLeaseSessionStaleCompletionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = _app()
 
-    def test_duplicate_mutation_completion_does_not_reacquire_or_report_again(self):
+    def test_duplicate_mutation_completion_does_not_report_again(self):
         owner = _DeferredOwner()
         session = ModalEditLeaseSession(
             owner,
@@ -725,7 +748,7 @@ class ModalEditLeaseSessionStaleCompletionTests(unittest.TestCase):
             event_bus=EventBus(),
         )
         self.addCleanup(session.close)
-        first, second, third = _handle("d1"), _handle("d2"), _handle("d3")
+        first = _handle("d1")
         session.accept_initial_lease(EditLeaseResult(True, handle=first))
         done_a = []
         completed_a = []
@@ -735,24 +758,21 @@ class ModalEditLeaseSessionStaleCompletionTests(unittest.TestCase):
             lambda success, value=None: completed_a.append((success, value)),
         )
         done_a[0](True, "a")
-        owner.callbacks[0](EditLeaseResult(True, handle=second))
         self.assertEqual(completed_a, [(True, "a")])
-        # The dialog starts the NEXT mutation on the re-acquired lease.
+        # The dialog starts the NEXT mutation on the lease it kept.
         done_b = []
         session.submit_mutation(
             lambda held, done: done_b.append((held, done)) or True,
             lambda success, value=None: completed_b.append((success, value)),
         )
-        self.assertIs(done_b[0][0], second)
+        self.assertIs(done_b[0][0], first)
         # A duplicate terminal delivery of mutation A arrives while B is in flight.
         done_a[0](False, "stale")
-        self.assertEqual(len(owner.requests), 1)
+        self.assertEqual(owner.requests, [])
         self.assertEqual(completed_a, [(True, "a")])
         self.assertEqual(completed_b, [])
-        # B still completes normally: one re-acquisition, one report.
         done_b[0][1](True, "b")
-        self.assertEqual(len(owner.requests), 2)
-        owner.callbacks[1](EditLeaseResult(True, handle=third))
+        self.assertEqual(owner.requests, [])
         self.assertEqual(completed_b, [(True, "b")])
         session.close()
-        self.assertEqual(owner.released, [third])
+        self.assertEqual(owner.released, [first])

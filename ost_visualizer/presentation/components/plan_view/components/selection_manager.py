@@ -78,6 +78,11 @@ class SelectionManagerMixin:
     _TEXT_ANNOTATION_HIT_TOLERANCE_PX = 4.0
     _POLYGON_CONTROL_POINT_HIT_TOLERANCE_PX = 8.0
     _hidden_layer_uids: Collection[str] = ()
+    _geometry_edit_refused = False
+
+    def set_geometry_edit_refused(self, refused: bool) -> None:
+        self._geometry_edit_refused = bool(refused)
+        self._update_cursor()
 
     def _on_selection_changed(self) -> None:
         pass
@@ -987,9 +992,17 @@ class SelectionManagerMixin:
                 abs(vp_pos.x() - handle_vp.x()) <= half + 2
                 and abs(vp_pos.y() - handle_vp.y()) <= half + 2
             ):
-                return info.cursor
+                return (
+                    Qt.CursorShape.ForbiddenCursor
+                    if self._geometry_edit_refused
+                    else info.cursor
+                )
         if self.find_selected_movable_at(scene_pos):
-            return Qt.CursorShape.SizeAllCursor
+            return (
+                Qt.CursorShape.ForbiddenCursor
+                if self._geometry_edit_refused
+                else Qt.CursorShape.SizeAllCursor
+            )
         if (
             self.find_takeoffs_at(scene_pos)
             or self.find_text_annotation_at(scene_pos) is not None

@@ -16,6 +16,7 @@ class DatabaseSessionRegistry:
     def __init__(self) -> None:
         self._sessions: dict[str, str] = {}
         self._lock_tokens: dict[tuple[str, tuple[str, str]], str] = {}
+        self._retained: set[tuple[str, tuple[str, str]]] = set()
         self._lock = threading.Lock()
 
     def register(self, database_id: str, session_id: str) -> None:
@@ -34,6 +35,7 @@ class DatabaseSessionRegistry:
                 stale = [key for key in self._lock_tokens if key[0] == database_id]
                 for key in stale:
                     del self._lock_tokens[key]
+                    self._retained.discard(key)
 
     def require(self, database_id: str) -> str:
         session_id = self.get(database_id)
@@ -48,14 +50,37 @@ class DatabaseSessionRegistry:
             return self._sessions.get(database_id, "")
 
     def register_lock(
-        self, database_id: str, resource: ResourceRef, lock_token: str
+        self,
+        database_id: str,
+        resource: ResourceRef,
+        lock_token: str,
+        *,
+        retained: bool = False,
     ) -> None:
+        key = (database_id, resource.lease_identity)
         with self._lock:
-            self._lock_tokens[(database_id, resource.lease_identity)] = lock_token
+            self._lock_tokens[key] = lock_token
+            if retained:
+                self._retained.add(key)
+            else:
+                self._retained.discard(key)
 
     def remove_lock(self, database_id: str, resource: ResourceRef) -> None:
+        key = (database_id, resource.lease_identity)
         with self._lock:
-            self._lock_tokens.pop((database_id, resource.lease_identity), None)
+            self._lock_tokens.pop(key, None)
+            self._retained.discard(key)
+
+    def retained_lock_tokens(
+        self, database_id: str, resources: tuple[ResourceRef, ...]
+    ) -> tuple[str, ...]:
+        with self._lock:
+            tokens = (
+                self._lock_tokens.get((database_id, resource.lease_identity))
+                for resource in resources
+                if (database_id, resource.lease_identity) in self._retained
+            )
+            return tuple(dict.fromkeys(token for token in tokens if token is not None))
 
     def lock_tokens(
         self, database_id: str, resources: tuple[ResourceRef, ...]

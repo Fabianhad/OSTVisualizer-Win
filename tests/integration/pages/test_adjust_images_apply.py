@@ -343,7 +343,7 @@ class AdjustImagesRepeatedApplyTests(unittest.TestCase):
 
         self._open(interact)
 
-    def test_sql_repeated_apply_uses_reacquired_lease_after_each_completion(self):
+    def test_sql_repeated_apply_borrows_the_dialog_lease_and_ends_it_once(self):
         self.model.current_bid_ref = BidRef("sql-database-id", "7")
         self.service.uses_sql_collaboration_mutations.return_value = True
         handles = []
@@ -396,13 +396,12 @@ class AdjustImagesRepeatedApplyTests(unittest.TestCase):
             self.assertFalse(dialog._save_pending)
             dialog._invert_check.setChecked(True)
             dialog._on_apply()
-            self.assertIs(queued[1][0], handles[1])
-            self.assertIsNot(queued[1][0], queued[0][0])
+            self.assertIs(queued[1][0], handles[0])
             complete(1)
             self.assertFalse(dialog._dirty)
             self.assertTrue(dialog._ok_btn.isEnabled())
 
         self._open(interact)
-        self.assertEqual(len(handles), 3)
-        self.assertEqual(released, [handles[2]])
+        self.assertEqual(len(handles), 1)
+        self.assertEqual(released, [handles[0]])
         self.assertEqual(self.write_calls, [])

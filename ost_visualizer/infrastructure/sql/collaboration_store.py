@@ -19,6 +19,7 @@ from ...application.dtos.collaboration_dtos import (
     DatabaseSession,
     DurableOperationResult,
     HydratedDatabaseChangeBatch,
+    LockHolder,
     PresenceMode,
     PresenceSnapshot,
     ResourceLock,
@@ -30,7 +31,9 @@ from ...application.interfaces.i_collaboration_store import ICollaborationStore
 from ...shared.texts import (
     COLLABORATION_STORE_MESSAGE_A_COMMITTED_SQL_TRANSACTION_CONTAINS_DUPLICATE,
     COLLABORATION_STORE_MESSAGE_A_COMMITTED_SQL_TRANSACTION_MARKER_HAS,
-    COLLABORATION_STORE_MESSAGE_ANOTHER_SESSION_IS_CHANGING_THE_SAME,
+    COLLABORATION_STORE_MESSAGE_ANOTHER_USER_IS_SAVING_A_CHANGE,
+    COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY,
+    COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY_ON,
     COLLABORATION_STORE_MESSAGE_SQL_CHANGE_FEED_METADATA_IS_MISSING,
     COLLABORATION_STORE_MESSAGE_SQL_CHANGE_TRACKING_METADATA_IS_UNAVAILABLE,
     COLLABORATION_STORE_MESSAGE_SQL_COLLABORATION_METADATA_IS_MISSING_DUPLICATED,
@@ -44,6 +47,7 @@ from ...shared.texts import (
     COLLABORATION_STORE_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_RECONNECT,
     COLLABORATION_STORE_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_RECONNECTING,
     COLLABORATION_STORE_MESSAGE_THE_SQL_DATABASE_WAS_REPLACED_SINCE,
+    COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON,
     WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY,
 )
 from ..errors import sql_changelog_contains_invalid_changed_field
@@ -106,7 +110,8 @@ _ACQUIRE_LOCKS_SQL = (
     "locks.[ResourceId]=requested.[ResourceId] JOIN [ostv].[Sessions] "
     "sessions ON sessions.[SessionId]=locks.[OwnerSessionId] WHERE "
     "locks.[OwnerSessionId]<>? AND locks.[ExpiresAt]>SYSUTCDATETIME()) "
-    "SELECT TOP (1) -3, requested.[Ordinal], sessions.[DisplayName], NULL "
+    "SELECT -3, requested.[Ordinal], sessions.[DisplayName], "
+    "sessions.[MachineName] "
     "FROM @Requested requested JOIN [ostv].[Locks] locks ON "
     "locks.[ResourceType]=requested.[ResourceType] AND "
     "locks.[ResourceId]=requested.[ResourceId] JOIN [ostv].[Sessions] "
@@ -150,6 +155,24 @@ _LOAD_TRANSACTION_CHANGES_SQL = (
     "l.[TransactionId]=m.[TransactionId] ORDER BY m.[CommitVersion], "
     "l.[Sequence]"
 )
+
+
+def _lock_owner_message(owner, computer, held_count: int = 1) -> str:
+    if held_count > 1:
+        if computer:
+            return (
+                COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY_ON.format(
+                    item_count=held_count, owner=owner, computer=computer
+                )
+            )
+        return COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY.format(
+            item_count=held_count, owner=owner
+        )
+    if computer:
+        return COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON.format(
+            owner=owner, computer=computer
+        )
+    return WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY.format(owner=owner)
 
 
 def _canonical_uuid_text(value) -> str:
@@ -457,7 +480,7 @@ class SqlCollaborationStore(ICollaborationStore):
                         raise SqlInfrastructureError(
                             SqlErrorDetails(
                                 SqlErrorCode.LOCKED,
-                                COLLABORATION_STORE_MESSAGE_ANOTHER_SESSION_IS_CHANGING_THE_SAME,
+                                COLLABORATION_STORE_MESSAGE_ANOTHER_USER_IS_SAVING_A_CHANGE,
                             )
                         )
                     if status == _LOCK_STATUS_SESSION_EXPIRED:
@@ -468,8 +491,13 @@ class SqlCollaborationStore(ICollaborationStore):
                         raise SqlInfrastructureError(
                             SqlErrorDetails(
                                 SqlErrorCode.LOCKED,
-                                WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY.format(
-                                    owner=rows[0][2]
+                                _lock_owner_message(
+                                    rows[0][2], rows[0][3], held_count=len(rows)
+                                ),
+                                lock_holder=LockHolder(
+                                    str(rows[0][2] or ""),
+                                    str(rows[0][3] or ""),
+                                    len(rows),
                                 ),
                             )
                         )

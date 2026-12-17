@@ -908,8 +908,9 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 self.assertEqual(len(harness.writer.writes), 4)
                 self.assertEqual(harness.handler._pending_sql_operations, set())
                 if sql:
-                    self.assertEqual(len(harness.lease_requests), 5)
-                    self.assertEqual(harness.ended_leases, harness.lease_handles[-1:])
+                    # Four saves borrowed one lease; closing ended it once.
+                    self.assertEqual(len(harness.lease_requests), 1)
+                    self.assertEqual(harness.ended_leases, harness.lease_handles)
 
     @staticmethod
     def _defer_queued_condition_updates(harness):
@@ -1054,7 +1055,7 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
         self.assertEqual(warnings, [])
         self.assertEqual(len(harness.writer.writes), 4)
 
-    def test_sql_save_next_reacquires_lease_and_allows_second_save(self):
+    def test_sql_save_next_keeps_the_lease_and_allows_second_save(self):
         harness = self._make_harness(sql=True)
 
         def execute(dialog):
@@ -1074,10 +1075,10 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             (harness.writer.writes, len(harness.lease_requests)),
         )
         self.assertEqual([uid for uid, _changes in harness.writer.writes], ["c1", "c2"])
-        self.assertEqual(len(harness.lease_requests), 3)
-        self.assertEqual(len(harness.ended_leases), 1)
+        self.assertEqual(len(harness.lease_requests), 1)
+        self.assertEqual(harness.ended_leases, harness.lease_handles)
 
-    def test_sql_navigation_ignores_old_lease_loss_but_rejects_current_lease_loss(self):
+    def test_sql_navigation_keeps_its_lease_and_rejects_only_its_own_lease_loss(self):
 
         harness = self._make_harness(sql=True, foldered=True)
         rejected = []
@@ -1100,14 +1101,14 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
         def execute(dialog):
             dialog.show()
             dialog.rejected.connect(lambda: rejected.append(True))
-            original_lease = harness.lease_handles[-1]
-            dialog._name_edit.setText("Saved before lease transition")
-            dialog._next_btn.click()
             current_lease = harness.lease_handles[-1]
-            self.assertIsNot(current_lease, original_lease)
+            dialog._name_edit.setText("Saved under the editor's lease")
+            dialog._next_btn.click()
+            self.assertEqual(harness.lease_handles, [current_lease])
             self.assertEqual(dialog._current_uid, "c2")
             self.assertEqual(harness.sidebar.get_selected_condition_uids(), ["c2"])
-            lose_lease(original_lease)
+            # Another draft's loss is not this editor's lease.
+            lose_lease(current_lease, draft_id="another-draft")
             self.assertEqual(rejected, [])
             self.assertTrue(dialog.isVisible())
             self.assertEqual(harness.sidebar.get_selected_condition_uids(), ["c2"])
@@ -1127,49 +1128,38 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             return QtWidgets.QDialog.DialogCode.Rejected
 
         self.assertEqual(self._open_and_execute(harness, execute), [])
-        self.assertEqual(len(harness.lease_requests), 2)
+        self.assertEqual(len(harness.lease_requests), 1)
         self.assertEqual(harness.ended_leases, [])
 
-    def test_sql_navigation_rejects_replacement_while_reacquiring_edit_lease(self):
+    def test_sql_navigation_after_a_save_never_asks_for_another_lease(self):
         harness = self._make_harness(sql=True)
         coordinator = harness.handler._coordinator
         request_lease = coordinator.request_collaboration_edit
-        pending_grants = []
+        late_requests = []
 
-        def delay_reacquisition(database_id, resources, callback, **options):
+        def refuse_after_a_write(database_id, resources, callback, **options):
             if harness.writer.writes:
-                pending_grants.append(
-                    lambda: request_lease(database_id, resources, callback, **options)
-                )
+                late_requests.append(resources)
+                callback(EditLeaseResult(False, "Held by another user"))
             else:
                 request_lease(database_id, resources, callback, **options)
 
-        coordinator.request_collaboration_edit = delay_reacquisition
+        coordinator.request_collaboration_edit = refuse_after_a_write
 
         def execute(dialog):
             dialog._name_edit.setText("Committed edit")
             dialog._next_btn.click()
             self.assertEqual(len(harness.writer.writes), 1)
-            self.assertEqual(len(pending_grants), 1)
-            self.assertEqual(dialog._current_uid, "c1")
-            reconstructed = harness.data.conditions["c2"]
-            harness.data.conditions["c2"] = replace(reconstructed)
-            self.assertIsNot(harness.data.conditions["c2"], reconstructed)
-            pending_grants.pop()()
-            self.assertEqual(dialog._current_uid, "c1")
-            self.assertEqual(harness.sidebar.get_selected_condition_uids(), ["c1"])
+            self.assertEqual(dialog._current_uid, "c2")
+            self.assertEqual(harness.sidebar.get_selected_condition_uids(), ["c2"])
             dialog._dirty = False
             dialog.reject()
             return QtWidgets.QDialog.DialogCode.Rejected
 
-        warnings = self._open_and_execute(harness, execute)
-        self.assertEqual(
-            warnings,
-            [
-                CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION
-            ],
-        )
+        self.assertEqual(self._open_and_execute(harness, execute), [])
+        self.assertEqual(late_requests, [])
         self.assertEqual(len(harness.writer.writes), 1)
+        self.assertEqual(harness.ended_leases, harness.lease_handles)
 
     def test_delayed_sql_next_previous_saves_project_once_and_keep_editing(self):
         harness = self._make_harness(sql=True, foldered=True)
@@ -1212,7 +1202,7 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             return QtWidgets.QDialog.DialogCode.Rejected
 
         self.assertEqual(self._open_and_execute(harness, execute), [])
-        self.assertEqual(len(harness.lease_requests), 5)
+        self.assertEqual(len(harness.lease_requests), 1)
         for resources in harness.lease_requests:
             self.assertEqual(
                 resources,
@@ -1264,30 +1254,46 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
         self.assertEqual(self._open_and_execute(harness, execute), [])
         self.assertEqual([uid for uid, _changes in harness.writer.writes], ["c1"])
 
-    def test_sql_denied_lease_reacquisition_after_save_closes_the_editor(self):
+    def test_sql_lease_lost_during_a_save_closes_the_editor_when_it_finishes(self):
         harness = self._make_harness(sql=True)
-        coordinator = harness.handler._coordinator
-        request_lease = coordinator.request_collaboration_edit
+        queue_update = harness.writer.queue_conditions_update
+        pending = []
         rejected = []
 
-        def deny_reacquisition(database_id, resources, callback, **options):
-            if harness.writer.writes:
-                callback(EditLeaseResult(False, "Held by another user"))
-            else:
-                request_lease(database_id, resources, callback, **options)
+        def enqueue(*args, **kwargs):
+            pending.append(lambda: queue_update(*args, **kwargs))
+            return 1
 
-        coordinator.request_collaboration_edit = deny_reacquisition
+        harness.writer.queue_conditions_update = enqueue
 
         def execute(dialog):
             dialog.rejected.connect(lambda: rejected.append(True))
             dialog._name_edit.setText("Committed, lease lost")
             dialog._next_btn.click()
+            self.assertTrue(dialog._save_pending)
+            lease = harness.lease_handles[-1]
+            harness.event_bus.publish(
+                AppEvents.EDIT_LEASE_LOST,
+                loss=EditLeaseLoss(
+                    database_id=lease.database_id,
+                    draft_id=lease.draft_id,
+                    runtime_generation=lease.runtime_generation,
+                    operation_id=lease.operation_id,
+                    owning_surface=lease.owning_surface,
+                    resources=lease.resources,
+                    reason="expired",
+                ),
+            )
+            # The save in flight still finishes before the editor closes.
+            self.assertEqual(rejected, [])
+            pending.pop()()
             self.assertEqual(rejected, [True])
             self.assertEqual(dialog._current_uid, "c1")
             self.assertEqual(len(harness.writer.writes), 1)
             return QtWidgets.QDialog.DialogCode.Rejected
 
         self.assertEqual(self._open_and_execute(harness, execute), [])
+        self.assertEqual(len(harness.lease_requests), 1)
         self.assertEqual(harness.handler._pending_sql_operations, set())
 
     def test_failed_sql_submission_keeps_the_lease_for_the_next_save(self):
@@ -1361,32 +1367,28 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
         )
         self.assertEqual(harness.handler._pending_sql_operations, set())
 
-    def test_destroyed_editor_releases_late_post_save_lease_without_selection(self):
+    def test_destroyed_editor_releases_its_lease_once_after_the_save_without_selection(
+        self,
+    ):
         harness = self._make_harness(sql=True)
-        coordinator = harness.handler._coordinator
-        request_lease = coordinator.request_collaboration_edit
-        pending_grants = []
+        queue_update = harness.writer.queue_conditions_update
+        pending = []
 
-        def delay_reacquisition(database_id, resources, callback, **options):
-            if harness.writer.writes:
-                pending_grants.append(
-                    lambda: request_lease(database_id, resources, callback, **options)
-                )
-            else:
-                request_lease(database_id, resources, callback, **options)
+        def enqueue(*args, **kwargs):
+            pending.append(lambda: queue_update(*args, **kwargs))
+            return 1
 
-        coordinator.request_collaboration_edit = delay_reacquisition
+        harness.writer.queue_conditions_update = enqueue
 
         def execute(dialog):
             dialog._name_edit.setText("Saved before lease completion")
             dialog._next_btn.click()
             self.assertTrue(dialog._save_pending)
-            self.assertEqual(len(pending_grants), 1)
             delete(dialog)
             prior_highlights = list(harness.highlights)
-            pending_grants.pop()()
+            pending.pop()()
             self.assertEqual(harness.highlights, prior_highlights)
-            self.assertEqual(harness.ended_leases, harness.lease_handles[-1:])
+            self.assertEqual(harness.ended_leases, harness.lease_handles)
             return QtWidgets.QDialog.DialogCode.Rejected
 
         self.assertEqual(self._open_and_execute(harness, execute), [])
@@ -2017,7 +2019,8 @@ class ConditionRepeatedSaveOwnershipTests(unittest.TestCase):
                     self.assertEqual(dialog_warnings, [])
                     self.assertEqual(len(saves), 2)
                     if sql:
-                        self.assertIsNot(handles[0], handles[1])
+                        # Both saves borrowed the one lease the editor holds.
+                        self.assertIs(handles[0], handles[1])
                 finally:
                     sidebar.close()
                     sidebar.deleteLater()

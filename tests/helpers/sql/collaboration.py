@@ -806,11 +806,11 @@ class _BlockingDraftRegistry(LocalDraftRegistry):
         self.entered = threading.Event()
         self.proceed = threading.Event()
 
-    def begin(self, **kwargs):
+    def add(self, draft, **kwargs):
         self.entered.set()
         if not self.proceed.wait(2):
             raise _test_draft_creation_was_not_released()
-        return super().begin(**kwargs)
+        return super().add(draft, **kwargs)
 
 
 class _ProjectData:

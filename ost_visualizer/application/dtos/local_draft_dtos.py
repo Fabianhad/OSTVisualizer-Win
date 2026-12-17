@@ -29,6 +29,7 @@ class LocalDraft:
     operation_id: str
     runtime_generation: int
     leases: tuple[ResourceLock, ...]
+    writes_dependencies: bool = True
 
 
 @dataclass(frozen=True)

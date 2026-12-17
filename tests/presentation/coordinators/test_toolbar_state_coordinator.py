@@ -58,6 +58,9 @@ class _Access:
     def is_allowed_for_active_placement(self, _feature: Feature) -> bool:
         return True
 
+    def is_condition_edit_allowed(self, _condition_uid: str) -> bool:
+        return self.is_allowed(Feature.EDIT_CONDITION)
+
     def can_delete_bids(self, _bid_refs) -> bool:
         return self.is_allowed(Feature.DELETE_BID)
 
@@ -106,6 +109,7 @@ class _SelectiveAccess:
     def is_allowed_for_active_placement(self, feature: Feature) -> bool:
         return feature in self.allowed
 
+    is_condition_edit_allowed = _Access.is_condition_edit_allowed
     current_plan_surface_context = _Access.current_plan_surface_context
     get_plan_surface_access = _Access.get_plan_surface_access
     can_delete_bids = _Access.can_delete_bids
@@ -1277,7 +1281,9 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
             def set_delete_enabled(self, enabled):
                 self.calls["delete"] = enabled
 
-            def set_edit_enabled(self, enabled, read_only_enabled=False):
+            def set_edit_enabled(
+                self, enabled, read_only_enabled=False, condition_edit_allowed=None
+            ):
                 self.calls["edit"] = (enabled, read_only_enabled)
 
             def set_create_folder_enabled(self, enabled):

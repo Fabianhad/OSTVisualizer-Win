@@ -74,16 +74,69 @@ class WriteSchemaSqlCleanupTests(unittest.TestCase):
 class WriteSchemaDatabaseDescriptorTests(unittest.TestCase):
     def test_current_write_schema_rejects_noncanonical_fields(self):
         schema = CurrentSqlWriteSchema(get_reference_schema_model())
-        self.assertTrue(schema.column_exists("Bids", "UID"))
+        self.assertIs(schema.column_exists("Bids", "UID"), True)
+        self.assertIs(schema.column_exists("Bids", "NotAColumn"), False)
         with self.assertRaisesRegex(
             SqlInfrastructureError, r"does not support dbo\.Bids\.NotAColumn"
         ) as raised:
-            schema.column_exists("Bids", "NotAColumn")
+            schema.require_column("Bids", "NotAColumn")
         self.assertEqual(raised.exception.details.code, SqlErrorCode.SCHEMA_MISMATCH)
-        with self.assertRaisesRegex(SqlInfrastructureError, r"dbo\.NotATable"):
-            schema.require_table("NotATable")
+        for call in (
+            lambda: schema.require_table("NotATable"),
+            lambda: schema.column_exists("NotATable", "UID"),
+        ):
+            with (
+                self.subTest(call=call),
+                self.assertRaisesRegex(
+                    SqlInfrastructureError,
+                    r"^The current SQL schema does not support dbo\.NotATable\.$",
+                ),
+            ):
+                call()
         self.assertFalse(schema.table_exists("NotATable"))
         self.assertTrue(schema.table_exists("Bids"))
+
+
+class WriteSchemaEveryTableTests(unittest.TestCase):
+    def test_every_model_table_answers_through_every_helper(self):
+        model = SQL_SCHEMA_V1.core_schema
+        schema = CurrentSqlWriteSchema(model)
+        for table in model.tables:
+            names = {column.name for column in table.columns}
+            with self.subTest(table=table.name):
+                self.assertIs(schema.table_exists(table.name), True)
+                self.assertIs(schema.optional_table_missing(table.name), False)
+                schema.require_table(table.name)
+                self.assertEqual(schema.get_columns(table.name), names)
+                columns, types = schema.table_info(table.name)
+                self.assertEqual((columns, set(types)), (names, names))
+                for column in sorted(names):
+                    self.assertIs(schema.column_exists(table.name, column), True)
+                    schema.require_column(table.name, column)
+                    self.assertEqual(
+                        schema.optional_column(table.name, column, "NULL"),
+                        f"[{column}]",
+                    )
+                self.assertEqual(
+                    schema.order_by_existing(table.name, tuple(sorted(names)), "x"),
+                    ", ".join(f"[{column}]" for column in sorted(names)),
+                )
+                for absent in ("BidUID", "NotAColumn"):
+                    if absent not in names:
+                        self.assertIs(schema.column_exists(table.name, absent), False)
+
+    def test_the_six_v1_tables_without_bid_uid_answer_false(self):
+        schema = CurrentSqlWriteSchema(SQL_SCHEMA_V1.core_schema)
+        for table in (
+            "BidPageSettings",
+            "BidPercents",
+            "BidTimeCards",
+            "BidTypAreaCounts",
+            "Bids",
+            "Employees",
+        ):
+            with self.subTest(table=table):
+                self.assertIs(schema.column_exists(table, "BidUID"), False)
 
 
 class WriteSchemaAnswerTypeTests(unittest.TestCase):

@@ -353,7 +353,7 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
             ],
         )
 
-    def test_sql_master_data_save_transfers_and_reacquires_modal_lease(self):
+    def test_sql_master_data_save_borrows_and_keeps_the_modal_lease(self):
         database_id = "sql-database"
         lease_requests = []
         queued_handles = []
@@ -470,7 +470,7 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
                 )
             )
             # A projection failure is not completion: no result is reported and
-            # the lease is not yet reacquired.
+            # no second lease is requested.
             self.assertEqual(completions, [("in-flight", False, None)])
             self.assertEqual(len(lease_requests), 1)
             queued_callbacks[0](
@@ -513,9 +513,10 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
         finally:
             coordinator.main_window.close()
             coordinator.main_window.deleteLater()
-        self.assertEqual(len(lease_requests), 2)
+        # The save borrowed the dialog's one lease; closing ends it once.
+        self.assertEqual(len(lease_requests), 1)
         self.assertEqual(queued_handles, [lease_requests[0]])
-        self.assertEqual(released_handles, [lease_requests[1]])
+        self.assertEqual(released_handles, [lease_requests[0]])
         self.assertEqual(
             completions,
             [("in-flight", False, None), (True, {}), (False, None)],

@@ -69,6 +69,8 @@ class StatusPanel(QtWidgets.QWidget):
         self.license_label.setContentsMargins(
             self.license_label.fontMetrics().horizontalAdvance(" "), 0, 0, 0
         )
+        self.plan_edit_notice_label = QtWidgets.QLabel("")
+        self.plan_edit_notice_label.hide()
         self.collaboration_label = QtWidgets.QLabel("")
         self.collaboration_label.hide()
         self.collaboration_label.installEventFilter(self)
@@ -82,6 +84,8 @@ class StatusPanel(QtWidgets.QWidget):
         layout.addWidget(self.date_label, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
         layout.addStretch()
         layout.addWidget(self.page_info_label, 1)
+        layout.addStretch()
+        layout.addWidget(self.plan_edit_notice_label)
         layout.addStretch()
         layout.addWidget(self.collaboration_label)
         layout.addStretch()
@@ -102,6 +106,11 @@ class StatusPanel(QtWidgets.QWidget):
     def set_page_info(self, message: str) -> None:
         if self.page_info_label.text() != message:
             self.page_info_label.setText(message)
+
+    def set_plan_edit_notice(self, message: str) -> None:
+        if self.plan_edit_notice_label.text() != message:
+            self.plan_edit_notice_label.setText(message)
+        self.plan_edit_notice_label.setVisible(bool(message))
 
     def set_collaboration_state(self, state: str, message: str = "") -> None:
         self._collaboration_state = state

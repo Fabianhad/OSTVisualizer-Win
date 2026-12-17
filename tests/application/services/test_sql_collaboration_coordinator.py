@@ -124,7 +124,7 @@ from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
     COLLABORATION_STORE_MESSAGE_THE_EDIT_LOCK_EXPIRED_AND_CAN,
     FILE_ERROR_REASONS_MESSAGE_THE_NETWORK_LOCATION_IS_NOT_AVAILABLE,
-    LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE,
+    LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_DURABLE_SQL_OPERATION_DOES_NOT,
@@ -137,7 +137,6 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_EDIT_LEASE_REQUIRES_AT_LEAST,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE_2,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_ONE_OF_THE_REQUESTED_RESOURCES_IS,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RECOVERING_THE_AUTHORITATIVE_SQL_STATE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOAD_THE_DATABASE_TO_SHOW,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_CLEANUP_FAILED_FOR,
@@ -720,8 +719,11 @@ class SqlCollaborationCoordinatorCollaborationTests(
             "SQL immediate edit-lease completion callback failed"
         )
 
-    def test_queued_geometry_consumes_existing_edit_lease_without_reacquiring(self):
-        store = _CollaborationStore()  # Acquiring or releasing a lock is an error.
+    def test_queued_geometry_borrows_the_selection_lease_and_keeps_it(self):
+        # 2026-12-16: the commit used to consume the selection's lease, so a
+        # moved takeoff stayed selected without a lock and another session
+        # could take it. The write borrows the lease; deselecting ends it.
+        store = _LockingStore()  # Acquiring a lock is an error.
         reconciliation = _Reconciliation()
         coordinator, runtime = self.ready_coordinator(
             store=store, reconciliation=reconciliation
@@ -756,7 +758,9 @@ class SqlCollaborationCoordinatorCollaborationTests(
         runtime.owned_locks[resource.lease_identity] = lock
         runtime.edit_depth = 1
         runtime.mode = PresenceMode.EDITING
-        coordinator._sessions.register_lock(database_id, resource, lock.lock_token)
+        coordinator._sessions.register_lock(
+            database_id, resource, lock.lock_token, retained=True
+        )
         request = QueuedMutationRequest(
             database_id=database_id,
             operation_id=str(uuid.uuid4()),
@@ -772,9 +776,12 @@ class SqlCollaborationCoordinatorCollaborationTests(
 
         def operation():
             calls.append("write")
-            return replace(
-                _committed_execution(), consumed_lock_tokens=(lock.lock_token,)
+            # The writer keeps a retained token: nothing is consumed.
+            self.assertEqual(
+                coordinator._sessions.retained_lock_tokens(database_id, (resource,)),
+                (lock.lock_token,),
             )
+            return _committed_execution()
 
         self.assertGreaterEqual(
             coordinator.queue_request(request, operation, results.append), 0
@@ -788,19 +795,36 @@ class SqlCollaborationCoordinatorCollaborationTests(
         self.assertEqual(results[0].operation_id, request.operation_id)
         self.assertEqual(len(reconciliation.batches), 1)
         self.assertEqual(reconciliation.batches[0].batch.database_id, database_id)
-        self.assertIsNone(drafts.get(draft.draft_id))
-        self.assertEqual(runtime.draft_ids, {})
-        self.assertEqual(runtime.owned_locks, {})
-        self.assertEqual(runtime.edit_depth, 0)
-        self.assertEqual(runtime.mode, PresenceMode.VIEWING)
+        self.assertEqual(drafts.get(draft.draft_id).state, LocalDraftState.ACTIVE)
         self.assertEqual(
-            coordinator._sessions.lock_tokens(database_id, (resource,)), ()
+            runtime.draft_ids, {frozenset((resource.lease_identity,)): draft.draft_id}
         )
+        self.assertEqual(runtime.owned_locks, {resource.lease_identity: lock})
+        self.assertEqual((runtime.edit_depth, runtime.mode), (1, PresenceMode.EDITING))
+        self.assertEqual(
+            coordinator._sessions.lock_tokens(database_id, (resource,)),
+            (lock.lock_token,),
+        )
+        self.assertEqual(store.released, [])
         self.assertEqual(coordinator._pending_mutations.for_database(database_id), ())
         coordinator._process_mutation_requests(runtime)
         self.assertEqual(calls, ["write"])
         self.assertEqual(len(results), 1)
         self.assertEqual(len(reconciliation.batches), 1)
+        # Deselecting ends the lease exactly once, locally and on the server.
+        coordinator.end_edit_lease(handle)
+        coordinator.end_edit_lease(handle)
+        coordinator._process_release_requests(runtime)
+        self.assertIsNone(drafts.get(draft.draft_id))
+        self.assertEqual((runtime.draft_ids, runtime.owned_locks), ({}, {}))
+        self.assertEqual((runtime.edit_depth, runtime.mode), (0, PresenceMode.VIEWING))
+        self.assertEqual(
+            coordinator._sessions.lock_tokens(database_id, (resource,)), ()
+        )
+        self.assertEqual(
+            store.released,
+            [(database_id, runtime.session.session_id, lock.lock_token)],
+        )
 
     def test_condition_editor_lease_validates_navigation_subset_and_rejects_stale_ownership(
         self,
@@ -10369,37 +10393,88 @@ class SqlCollaborationMutationFailureClassificationTests(_SecondPassBase):
                 )
                 self.assertEqual(coordinator._local_drafts._drafts, {})
 
-    def test_consuming_a_lease_tolerates_partial_ownership(self):
+    def test_a_write_inside_a_lease_borrows_it_and_a_wider_write_holds_the_union(
+        self,
+    ):
         store = _LockingStore()
         coordinator, runtime = self.ready_coordinator(store=store)
         first = ResourceRef("takeoff", "42", 8)
         second = ResourceRef("takeoff", "43", 8)
-        lock = ResourceLock(runtime.database_id, first, "lock-first")
-        # The runtime no longer owns the lock named by the handle.
-        handle = EditLeaseHandle(
-            database_id=runtime.database_id,
-            draft_id="draft",
-            runtime_generation=runtime.generation,
-            operation_id="op",
+        grants = []
+        coordinator.request_local_edit(
+            runtime.database_id,
+            (first, second),
+            grants.append,
             owning_surface="main-plan",
-            resources=(first,),
-            locks=(lock,),
         )
-        runtime.edit_depth = 1
-        failure = coordinator._consume_mutation_edit_lease(
-            runtime, runtime.session, handle, ()
+        coordinator._process_edit_requests(runtime)
+        handle = grants[0].handle
+        retained = []
+
+        def queue(label, operation, resources):
+            results = []
+            coordinator.queue_request(
+                _placement_request(runtime.database_id, label, resources=resources),
+                operation,
+                results.append,
+            )
+            return None, results
+
+        def operation():
+            retained.append(
+                coordinator._sessions.retained_lock_tokens(
+                    runtime.database_id, (first,)
+                )
+            )
+            return _committed_execution("1")
+
+        _request, results = queue("inside", operation, (first,))
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(
+            [r.outcome_status for r in results], [MutationOutcomeStatus.COMMITTED]
         )
-        self.assertIsNone(failure)
-        # The handle names a resource without a lock entry while the runtime owns one.
-        runtime.owned_locks[second.lease_identity] = ResourceLock(
-            runtime.database_id, second, "lock-second"
+        self.assertEqual(retained, [("lock-token",)])
+        self.assertEqual(
+            coordinator._local_drafts.get(handle.draft_id).state,
+            LocalDraftState.ACTIVE,
         )
-        no_lock_handle = replace(handle, resources=(second,), locks=())
-        failure = coordinator._consume_mutation_edit_lease(
-            runtime, runtime.session, no_lock_handle, ()
+        self.assertEqual(set(coordinator._local_drafts._drafts), {handle.draft_id})
+        self.assertEqual(store.released, [])
+        extra = ResourceRef("takeoff", "44", 8)
+        writes = []
+
+        def wider_operation():
+            writes.append(
+                coordinator._sessions.retained_lock_tokens(
+                    runtime.database_id, (first,)
+                )
+            )
+            return _committed_execution("2")
+
+        _request, wider = queue("wider", wider_operation, (first, extra))
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(writes, [("lock-token",)])
+        self.assertEqual(
+            [r.outcome_status for r in wider], [MutationOutcomeStatus.COMMITTED]
         )
-        self.assertIsNone(failure)
-        self.assertIn(second.lease_identity, runtime.owned_locks)
+        self.assertEqual(
+            set(runtime.owned_locks), {first.lease_identity, second.lease_identity}
+        )
+        self.assertEqual(
+            coordinator._sessions.lock_tokens(runtime.database_id, (extra,)), ()
+        )
+        self.assertEqual(
+            coordinator._sessions.retained_lock_tokens(
+                runtime.database_id, (first, second)
+            ),
+            ("lock-token",),
+        )
+        self.assertEqual(
+            coordinator._local_drafts.get(handle.draft_id).state,
+            LocalDraftState.ACTIVE,
+        )
+        self.assertEqual(set(coordinator._local_drafts._drafts), {handle.draft_id})
+        self.assertEqual(len(runtime.owned_locks), 2)
 
 
 class SqlCollaborationFeedHealthTests(_SecondPassBase):
@@ -10597,7 +10672,7 @@ class SqlCollaborationEditRequestTests(_SecondPassBase):
             results,
             [
                 EditLeaseResult(
-                    False, LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE
+                    False, LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR
                 )
             ],
         )
@@ -10683,16 +10758,16 @@ class SqlCollaborationEditRequestTests(_SecondPassBase):
         # A runtime replaced after the lookup is equally refused.
         coordinator, runtime = self.ready_coordinator()
         replaced = []
-        original_begin = coordinator._local_drafts.begin
+        original_add = coordinator._local_drafts.add
 
-        def begin_then_replace(**kwargs):
-            draft = original_begin(**kwargs)
+        def add_then_replace(draft, **kwargs):
+            added = original_add(draft, **kwargs)
             coordinator._runtimes[runtime.database_id] = _DatabaseRuntime(
                 runtime.database_id, runtime.generation + 1
             )
-            return draft
+            return added
 
-        with patch.object(coordinator._local_drafts, "begin", begin_then_replace):
+        with patch.object(coordinator._local_drafts, "add", add_then_replace):
             coordinator.request_local_edit(
                 runtime.database_id,
                 (ResourceRef("condition", "42", 8),),
@@ -10719,7 +10794,7 @@ class SqlCollaborationEditRequestTests(_SecondPassBase):
                 lambda c, r: r.owned_locks.update(
                     {resource.lease_identity: owned_lock}
                 ),
-                "One of the requested resources is already being edited.",
+                LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
             ),
             (
                 "not editable",
@@ -13426,9 +13501,7 @@ class SqlCollaborationMutationProcessingTests(_SecondPassBase):
             )
         )
 
-    def test_consuming_a_lease_leaves_unrelated_ownership_and_keeps_other_edits_active(
-        self,
-    ):
+    def test_a_borrowed_lease_leaves_other_leases_and_the_edit_depth_alone(self):
         store = _LockingStore()
         coordinator, runtime = self.ready_coordinator(store=store)
         first = ResourceRef("takeoff", "42", 8)
@@ -13437,33 +13510,30 @@ class SqlCollaborationMutationProcessingTests(_SecondPassBase):
         coordinator.request_local_edit(runtime.database_id, (first,), grants.append)
         coordinator.request_local_edit(runtime.database_id, (second,), grants.append)
         coordinator._process_edit_requests(runtime)
-        handle = grants[0].handle
         self.assertEqual(runtime.edit_depth, 2)
         session = runtime.session
-        # A replaced lock token on the runtime must not be dropped by a stale handle.
-        replaced = ResourceLock(runtime.database_id, first, "replacement-token")
-        runtime.owned_locks[first.lease_identity] = replaced
-        failure = coordinator._consume_mutation_edit_lease(runtime, session, handle, ())
-        self.assertIsNone(failure)
-        self.assertEqual(runtime.owned_locks[first.lease_identity], replaced)
-        self.assertIn(second.lease_identity, runtime.owned_locks)
-        self.assertEqual((runtime.edit_depth, runtime.mode), (1, PresenceMode.EDITING))
-        # The lock of a consumed handle is not released a second time by the server.
-        failure = coordinator._consume_mutation_edit_lease(
-            runtime,
-            session,
-            grants[1].handle,
-            (grants[1].handle.locks[0].lock_token.upper(),),
+        _request, results = self.queued(
+            coordinator, runtime, "second", resources=(second,)
         )
-        self.assertIsNone(failure)
-        self.assertEqual((runtime.edit_depth, runtime.mode), (0, PresenceMode.VIEWING))
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(
+            [r.outcome_status for r in results], [MutationOutcomeStatus.COMMITTED]
+        )
+        self.assertEqual((runtime.edit_depth, runtime.mode), (2, PresenceMode.EDITING))
+        self.assertEqual(
+            set(runtime.owned_locks), {first.lease_identity, second.lease_identity}
+        )
+        self.assertEqual(store.released, [])
+        # Ending one lease releases only its own lock, once.
+        coordinator.end_edit_lease(grants[0].handle)
+        coordinator.end_edit_lease(grants[0].handle)
+        coordinator._process_release_requests(runtime)
+        self.assertEqual((runtime.edit_depth, runtime.mode), (1, PresenceMode.EDITING))
+        self.assertEqual(set(runtime.owned_locks), {second.lease_identity})
         self.assertEqual(
             store.released,
             [(runtime.database_id, session.session_id, "lock-token")],
         )
-        # The depth never goes negative.
-        coordinator._consume_mutation_edit_lease(runtime, session, handle, ())
-        self.assertEqual(runtime.edit_depth, 0)
 
     def test_draft_and_lock_state_while_a_non_lease_mutation_runs(self):
         store = _LockingStore()
@@ -13552,7 +13622,7 @@ class SqlCollaborationMutationProcessingTests(_SecondPassBase):
             [
                 (
                     MutationOutcomeStatus.REJECTED,
-                    LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE,
+                    LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
                 )
             ],
         )
@@ -14473,7 +14543,7 @@ class SqlCollaborationEditProcessingTests(_SecondPassBase):
             [
                 EditLeaseResult(
                     False,
-                    SQL_COLLABORATION_COORDINATOR_MESSAGE_ONE_OF_THE_REQUESTED_RESOURCES_IS,
+                    LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
                 )
             ],
         )

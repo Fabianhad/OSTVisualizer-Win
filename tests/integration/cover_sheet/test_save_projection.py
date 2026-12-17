@@ -211,6 +211,7 @@ class SaveProjectionCoverSheetPathTests(unittest.TestCase):
         write_service._session_registry = SimpleNamespace(
             get=lambda _database_id: "",
             lock_tokens=lambda _database_id, _resources: (),
+            retained_lock_tokens=lambda _database_id, _resources: (),
         )
         write_service._concurrency_tokens = SimpleNamespace(
             mutation_scope=lambda _database_id: nullcontext(),

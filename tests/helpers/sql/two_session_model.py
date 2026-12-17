@@ -22,6 +22,7 @@ from __future__ import annotations
 import importlib
 import itertools
 import json
+import queue
 import threading
 import time
 import uuid
@@ -40,6 +41,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     DatabaseSession,
     DurableOperationResult,
     HydratedDatabaseChangeBatch,
+    LockHolder,
     MutationExecutionResult,
     MutationOutcomeStatus,
     QueuedMutationRequest,
@@ -73,8 +75,18 @@ from ost_visualizer.domain.entities.database_descriptor import (
 from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
 )
+from ost_visualizer.infrastructure.sql.errors import (
+    SqlErrorCode,
+    SqlErrorDetails,
+    SqlInfrastructureError,
+)
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
+from ost_visualizer.shared.texts import (
+    COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON,
+    LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
+)
 from tests.helpers.sql.collaboration import (
+    _DeniedPermissionProbe,
     _EventBus,
     _FakeSqlServerState,
     _PendingOperationJournal,
@@ -113,6 +125,9 @@ _COLLECTION_OF = {
     "area": "areas_collection",
     "annotation": "annotations_collection",
 }
+
+
+_PUMP_LIMIT = 500  # runaway guard, as in pump_idle
 
 
 def _worker_did_not_finish_its_step(name) -> AssertionError:
@@ -234,10 +249,18 @@ class ModelHydrated(HydratedDatabaseChangeBatch):
     full: bool = False
 
 
+@dataclass(frozen=True)
+class SessionIdentity:
+    user: str
+    computer: str
+    client_instance_id: str
+
+
 class ModelDatabase:
     def __init__(self, server: _FakeSqlServerState | None = None) -> None:
         self.server = server or _FakeSqlServerState()
         self.guard = self.server.guard
+        self.identities: dict[str, SessionIdentity] = {}
         self.rows: dict[tuple[str, str], dict] = {}
         self.deleted: set[tuple[str, str]] = set()
         self.changes: list[DatabaseChange] = []
@@ -254,6 +277,28 @@ class ModelDatabase:
         self.rows[(resource_type, uid)] = dict(fields, version=0)
         return uid
 
+    def owner_text(self, session_id: str) -> str:
+        """The real store's refusal: the owner's DisplayName and MachineName."""
+        identity = self.identities.get(session_id)
+        return COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON.format(
+            owner=identity.user if identity is not None else session_id,
+            computer=identity.computer if identity is not None else "?",
+        )
+
+    def lock_rows(self) -> dict[tuple[str, str], tuple[str, str]]:
+        """Live ostv.Locks rows: resource -> (owner user@computer, token)."""
+        with self.guard:
+            rows = {}
+            for key, lock in self.server._live_locks().items():
+                identity = self.identities.get(lock["owner"])
+                owner = (
+                    f"{identity.user}@{identity.computer}"
+                    if identity is not None
+                    else lock["owner"]
+                )
+                rows[key] = (owner, lock["token"])
+            return rows
+
     def live(self, resource_type: str) -> list[str]:
         with self.guard:
             return sorted(uid for (kind, uid) in self.rows if kind == resource_type)
@@ -263,10 +308,16 @@ class ModelDatabase:
             return {key: dict(row) for key, row in self.rows.items()}
 
     def commit(
-        self, session_id: str, request: QueuedMutationRequest, steps, consumed=()
+        self,
+        session_id: str,
+        request: QueuedMutationRequest,
+        steps,
+        consumed=(),
+        required=(),
     ):
         with self.guard:
             self._check_commit_allowed(session_id, request)
+            self._check_required_tokens(session_id, required)
             planned, created = self._plan_steps(steps)
             self._plan_owner_cascade(planned)
             self.version += 1
@@ -310,6 +361,20 @@ class ModelDatabase:
                     MutationOutcomeStatus.CONFLICT,
                     "Another session is editing the item.",
                 )
+
+    def _check_required_tokens(self, session_id: str, required) -> None:
+        """The writer's edit-lock validation: every token the request names
+        must still be a live lock of this session."""
+        owned = {
+            lock["token"]
+            for lock in self.server._live_locks().values()
+            if lock["owner"] == session_id
+        }
+        if not set(required) <= owned:
+            raise ModelRefusal(
+                MutationOutcomeStatus.CONFLICT,
+                "A validated SQL edit lock could not be consumed.",
+            )
 
     def _plan_steps(self, steps) -> tuple[list, list]:
         planned = []
@@ -438,11 +503,20 @@ class ModelDatabase:
 
 
 class ModelStore(_ServerBackedStore):
-    """One machine's SqlCollaborationStore over the shared ModelDatabase."""
+    """One machine's SqlCollaborationStore over the shared ModelDatabase.
+    It replaces the Windows user and computer name the coordinator reads
+    (getpass.getuser and platform.node) with this client's own, the way the
+    real ostv.Sessions row records DisplayName and MachineName, and refuses a
+    lock held by another session with the real store's sentence naming the
+    owner."""
 
-    def __init__(self, database: ModelDatabase) -> None:
+    def __init__(
+        self, database: ModelDatabase, user: str = "model", computer: str = "PC-model"
+    ) -> None:
         super().__init__(database.server)
         self.database = database
+        self.user = user
+        self.computer = computer
         self.faults: dict[str, list] = {}
 
     def arm(self, name: str, error) -> None:
@@ -455,9 +529,21 @@ class ModelStore(_ServerBackedStore):
 
     def start_session(self, database_id, session_id, *args, **kwargs):
         self._fault("start_session")
-        super().start_session(database_id, session_id, *args, **kwargs)
+        client_instance_id, _user, _computer, *rest = args
+        super().start_session(
+            database_id,
+            session_id,
+            client_instance_id,
+            self.user,
+            self.computer,
+            *rest,
+            **kwargs,
+        )
         with self.database.guard:
             version = self.database.version
+            self.database.identities[session_id] = SessionIdentity(
+                self.user, self.computer, client_instance_id
+            )
         return DatabaseSession(
             database_id=database_id,
             session_id=session_id,
@@ -467,6 +553,27 @@ class ModelStore(_ServerBackedStore):
     def heartbeat(self, *args):
         self._fault("heartbeat")
         return super().heartbeat(*args)
+
+    def acquire_locks(self, database_id, session_id, resources, operation_description):
+        with self.database.guard:
+            live = self.database.server._live_locks()
+            for resource in sorted(set(resources)):
+                held = live.get(resource.lease_identity)
+                if held is not None and held["owner"] != session_id:
+                    identity = self.database.identities.get(held["owner"])
+                    raise SqlInfrastructureError(
+                        SqlErrorDetails(
+                            SqlErrorCode.LOCKED,
+                            self.database.owner_text(held["owner"]),
+                            lock_holder=LockHolder(
+                                identity.user if identity else held["owner"],
+                                identity.computer if identity else "?",
+                            ),
+                        )
+                    )
+            return super().acquire_locks(
+                database_id, session_id, resources, operation_description
+            )
 
     def poll_changes(self, database_id, after_version, limit, excluding_session_id):
         self._fault("poll_changes")
@@ -586,7 +693,11 @@ class ModelReconciliation:
                     raise _model_projection_failed(kind)
                 return ReconciliationResult(applied=False)
         batch = hydrated.batch
-        conflicts = self.drafts.conflicts_for_changes(batch.database_id, batch.changes)
+        conflicts = (
+            ()
+            if local_completion
+            else self.drafts.conflicts_for_changes(batch.database_id, batch.changes)
+        )
         if conflicts:
             for conflict in conflicts:
                 resource = conflict.changed_resource
@@ -625,8 +736,27 @@ class Operation:
 class Client:
     """One machine: a real coordinator plus the presentation stand-ins."""
 
-    def __init__(self, name, database, clock, ui_handlers) -> None:
+    def __init__(
+        self,
+        name,
+        database,
+        clock,
+        ui_handlers,
+        *,
+        user="",
+        computer="",
+        read_only=False,
+    ) -> None:
         self.name = name
+        self.user = user or name
+        self.computer = computer or f"PC-{name}"
+        self.read_only = read_only
+        # A read-only account opens the bid read-only and stays there.
+        self.settled_state = (
+            SynchronizationState.READ_ONLY
+            if read_only
+            else SynchronizationState.HEALTHY
+        )
         self.database = database
         self.dispatcher = _UiThreadDispatcher()
         self.events = _EventBus()
@@ -637,10 +767,13 @@ class Client:
         )
         descriptors.register(self.descriptor)
         self.database_id = self.descriptor.database_id
-        self.capabilities = DatabaseCapabilityService(descriptors, _PermissionProbe())
+        self.capabilities = DatabaseCapabilityService(
+            descriptors, _DeniedPermissionProbe() if read_only else _PermissionProbe()
+        )
         self.capabilities.mark_connected(self.database_id)
         tokens, self.drafts = _token_service()
-        self.store = ModelStore(database)
+        self.store = ModelStore(database, self.user, self.computer)
+        self.sessions = DatabaseSessionRegistry()
         self.reconciliation = ModelReconciliation(self.drafts, self.events)
         self.pending = PendingMutationRegistry()
         self.journal = _PendingOperationJournal()
@@ -652,7 +785,7 @@ class Client:
                 self.dispatcher,
                 self.reconciliation,
                 self.capabilities,
-                DatabaseSessionRegistry(),
+                self.sessions,
                 tokens,
                 self.drafts,
             ),
@@ -665,6 +798,9 @@ class Client:
         )
         self.operations: dict[str, Operation] = {}
         self.leases: dict[tuple[str, str], object] = {}
+        self.dialogs: dict[str, object] = {}
+        self.refusals: list[str] = []
+        self.unjustified_refusals: list[list] = []
         self.states: list[tuple[str, str]] = []
         self.background_dialogs: list[str] = []
         self.user_dialogs: list[str] = []
@@ -690,7 +826,20 @@ class Client:
         )
 
     def pump(self) -> int:
-        return self.dispatcher.pump_idle(is_busy=lambda: False, max_callbacks=500)
+        """Run the callbacks already queued for the UI thread. step() returns
+        only after the worker's loop has dispatched, so nothing is in flight
+        and an empty queue needs no wait."""
+        dispatcher = self.dispatcher
+        executed = 0
+        while executed < _PUMP_LIMIT:
+            try:
+                callback, payload = dispatcher._queue.get_nowait()
+            except queue.Empty:
+                break
+            dispatcher.executed_on.append((callback.__name__, threading.get_ident()))
+            callback(payload)
+            executed += 1
+        return executed
 
     def step(self, timeout: float = 5.0) -> None:
         """Let the worker run exactly one loop iteration (pumping the UI while
@@ -728,18 +877,93 @@ class Client:
         row = self.reconciliation.local.get((resource_type, uid))
         return None if row is None else row.get("version")
 
-    def select(self, resource: ResourceRef) -> None:
+    def select(self, resource: ResourceRef, dependencies=()) -> None:
+        """Select one plan item: the main plan's geometry lease, with the
+        page, Condition or layer it depends on."""
+
+        drafted = self._drafted()
+
         def granted(result):
             if result.granted:
                 self.leases[resource.lease_identity] = result.handle
+            else:
+                self._refused(result.message, (resource,), drafted)
 
         self.coordinator.request_local_edit(
-            self.database_id, (resource,), granted, owning_surface="main-plan"
+            self.database_id,
+            (resource,),
+            granted,
+            dependency_resources=tuple(dependencies),
+            owning_surface="main-plan",
         )
+
+    def select_many(self, resources, dependencies=()) -> None:
+        """Select several plan items: one lease, as the plan view requests."""
+        resources = tuple(resources)
+        drafted = self._drafted()
+
+        def granted(result):
+            if result.granted:
+                for resource in resources:
+                    self.leases[resource.lease_identity] = result.handle
+            else:
+                self._refused(result.message, resources, drafted)
+
+        self.coordinator.request_local_edit(
+            self.database_id,
+            resources,
+            granted,
+            dependency_resources=tuple(dependencies),
+            owning_surface="main-plan",
+        )
+
+    def open_dialog(self, name: str, resources, surface="condition-sidebar") -> None:
+        """Open a modal editor that leases `resources` until it closes."""
+
+        drafted = self._drafted()
+
+        def granted(result):
+            if result.granted:
+                self.dialogs[name] = result.handle
+            else:
+                self._refused(result.message, resources, drafted)
+
+        resources = tuple(resources)
+        self.coordinator.request_local_edit(
+            self.database_id, resources, granted, owning_surface=surface
+        )
+
+    def _drafted(self) -> frozenset:
+        """What this client's own drafts change right now."""
+        return frozenset(
+            resource.lease_identity
+            for draft in self.drafts._drafts.values()
+            if draft.database_id == self.database_id
+            for resource in draft.affected_resources
+        )
+
+    def _refused(self, message: str, requested, drafted: frozenset) -> None:
+        """Record a refusal; a refusal for a local edit is justified only if
+        one of this client's own drafts changed a requested resource when the
+        request was made or when it was refused."""
+        self.refusals.append(message)
+        if message != LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR:
+            return
+        wanted = {resource.lease_identity for resource in requested}
+        if not wanted & (drafted | self._drafted()):
+            self.unjustified_refusals.append(sorted(wanted))
+
+    def close_dialog(self, name: str) -> None:
+        handle = self.dialogs.pop(name, None)
+        if handle is not None:
+            self.coordinator.end_edit_lease(handle)
 
     def deselect(self, identity) -> None:
         handle = self.leases.pop(identity, None)
         if handle is not None:
+            for other, held in list(self.leases.items()):
+                if held is handle:
+                    del self.leases[other]
             self.coordinator.end_edit_lease(handle)
 
     def deselect_all(self) -> None:
@@ -751,6 +975,9 @@ class Client:
             handle = self.leases.get(resource.lease_identity)
             if handle is not None and handle.draft_id == loss.draft_id:
                 del self.leases[resource.lease_identity]
+        for name, handle in list(self.dialogs.items()):
+            if handle.draft_id == loss.draft_id:
+                del self.dialogs[name]
 
     def submit(
         self,
@@ -769,28 +996,38 @@ class Client:
             database_id=self.database_id,
             operation_id=operation_id,
             mutation_type=mutation_type,
-            owning_surface="main-plan",
+            owning_surface=use_lease.owning_surface if use_lease else "main-plan",
             resources=tuple(resources),
             payload={"model": name, "id": operation_id},
             edit_lease_handle=use_lease,
         )
         database = self.database
         coordinator = self.coordinator
-        consumed_tokens = tuple(
-            lock.lock_token for lock in (use_lease.locks if use_lease else ())
-        )
-        if use_lease is not None:
-            for identity, handle in list(self.leases.items()):
-                if handle is use_lease:
-                    del self.leases[identity]
+        sessions = self.sessions
+        database_id = self.database_id
+        # The selection stays after the write, as in the real plan view: the
+        # client keeps the handle until it deselects.
 
         def operation():
-            session_id = coordinator._runtime(self.database_id).session.session_id
+            session_id = coordinator._runtime(database_id).session.session_id
+            # What BaseWriteService puts in DatabaseMutationRequest and the
+            # writer deletes in the commit transaction.
+            required = sessions.lock_tokens(database_id, request.resources)
+            retained = set(
+                sessions.retained_lock_tokens(database_id, request.resources)
+            )
+            consumed_tokens = tuple(
+                token for token in required if token not in retained
+            )
             if fault == "fail_after_lock":
                 raise OSError(10054, "model connection reset before commit")
             try:
                 created = database.commit(
-                    session_id, request, steps, consumed=consumed_tokens
+                    session_id,
+                    request,
+                    steps,
+                    consumed=consumed_tokens,
+                    required=required,
                 )
             except ModelRefusal as refusal:
                 return MutationExecutionResult(
@@ -936,8 +1173,18 @@ class TwoSessionModel:
                 },
             )
 
-    def add_client(self, name: str) -> Client:
-        client = Client(name, self.database, self.clock, self.ui_handlers)
+    def add_client(
+        self, name: str, *, user: str = "", computer: str = "", read_only=False
+    ) -> Client:
+        client = Client(
+            name,
+            self.database,
+            self.clock,
+            self.ui_handlers,
+            user=user,
+            computer=computer,
+            read_only=read_only,
+        )
         self.clients.append(client)
         return client
 
@@ -948,7 +1195,7 @@ class TwoSessionModel:
             # Time passes for everyone while the bid opens: the other client
             # keeps its heartbeat and a scheduled recovery retry can come due.
             self.round()
-            if client.state() == SynchronizationState.HEALTHY:
+            if client.state() == client.settled_state:
                 return
         raise _never_became_healthy_states(
             client.name, describe(client), client.states[-6:]
@@ -971,10 +1218,16 @@ class TwoSessionModel:
         runtime = client.runtime()
         if runtime is None:
             return True
+        if client.read_only:
+            # A read-only account's worker ends at open (edit permission is
+            # refused), so it never catches up; it only has to stay put.
+            return client.state() == client.settled_state and not (
+                client.pending.for_database(client.database_id)
+            )
         with self.database.guard:
             version = self.database.version
         return (
-            client.state() == SynchronizationState.HEALTHY
+            client.state() == client.settled_state
             and not client.pending.for_database(client.database_id)
             and runtime.acknowledged_version >= version
             and not runtime.pending_delivery
@@ -1042,6 +1295,8 @@ def convergence_violations(model: TwoSessionModel) -> list[str]:
     found = []
     expected = model.database.snapshot()
     for client in model.clients:
+        if client.read_only:
+            continue
         local = client.reconciliation.local
         if local != expected:
             missing = sorted(set(expected) - set(local))

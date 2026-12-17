@@ -47,6 +47,8 @@ class ModalEditLeaseSession:
         self._owning_surface = owning_surface
         self._event_bus = event_bus
         self._handle: EditLeaseHandle | None = None
+        self._in_flight: EditLeaseHandle | None = None
+        self._lost_in_flight = False
         self._dialog: QtWidgets.QDialog | None = None
         self._closed = False
         self._event_bus.subscribe(AppEvents.EDIT_LEASE_LOST, self._on_edit_lease_lost)
@@ -86,26 +88,22 @@ class ModalEditLeaseSession:
             completed(False, None)
             return False
         self._handle = None
+        self._in_flight = handle
         synchronous_completion = None
 
         def finish_mutation(success: bool, value=None) -> None:
+            self._in_flight = None
             if self._closed:
+                self._owner.end_collaboration_edit(handle)
                 return
-
-            def reacquired(result: EditLeaseResult) -> None:
-                if self._closed:
-                    if result.handle is not None:
-                        self._owner.end_collaboration_edit(result.handle)
-                    return
-                if result.granted:
-                    self._handle = result.handle
-                    completed(success, value)
-                    return
+            if self._lost_in_flight:
+                self._lost_in_flight = False
                 completed(False, None)
                 if self._dialog is not None:
                     self._dialog.reject()
-
-            self._request(reacquired)
+                return
+            self._handle = handle
+            completed(success, value)
 
         submitting = True
         completion_delivered = False
@@ -149,6 +147,16 @@ class ModalEditLeaseSession:
             self._owner.end_collaboration_edit(handle)
 
     def _on_edit_lease_lost(self, loss: EditLeaseLoss) -> None:
+        in_flight = self._in_flight
+        if (
+            not self._closed
+            and in_flight is not None
+            and loss.database_id == in_flight.database_id
+            and loss.runtime_generation == in_flight.runtime_generation
+            and loss.draft_id == in_flight.draft_id
+        ):
+            self._lost_in_flight = True
+            return
         handle = self._handle
         if (
             self._closed
@@ -163,8 +171,12 @@ class ModalEditLeaseSession:
             self._dialog.reject()
 
     def _restore_handle(self, handle: EditLeaseHandle) -> None:
+        self._in_flight = None
         if self._closed:
             self._owner.end_collaboration_edit(handle)
+            return
+        if self._lost_in_flight:
+            self._lost_in_flight = False
             return
         self._handle = handle
 

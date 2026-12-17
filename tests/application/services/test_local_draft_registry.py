@@ -3,6 +3,7 @@ import unittest
 from dataclasses import replace
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    ChangeOperation,
     ConcurrencyToken,
     ResourceLock,
     ResourceRef,
@@ -13,14 +14,18 @@ from ost_visualizer.application.dtos.local_draft_dtos import (
 )
 from ost_visualizer.application.services.local_draft_registry import LocalDraftRegistry
 from ost_visualizer.shared.texts import (
-    LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE,
+    LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
 )
 from tests.helpers.lock_guard import guard_mapping
 from tests.helpers.sql.collaboration import _change
 
 
 class LocalDraftRegistryCollaborationTests(unittest.TestCase):
-    def test_local_drafts_cannot_overlap_an_existing_dependency(self):
+    def test_a_selected_takeoff_does_not_block_editing_its_condition(self):
+        # 2026-12-16: a selected takeoff (its Condition is a dependency) made
+        # the Edit Condition dialog fail with "A local edit already owns one
+        # of the requested resources." for as long as it stayed selected. The
+        # server locks only affected resources; so does the registry now.
         condition = ResourceRef("condition", "42", 8)
         takeoff = ResourceRef("takeoff", "395", 8)
         drafts = LocalDraftRegistry()
@@ -33,7 +38,26 @@ class LocalDraftRegistryCollaborationTests(unittest.TestCase):
             affected_resources=(takeoff,),
             dependency_resources=(condition,),
         )
-        with self.assertRaisesRegex(ValueError, "already owns"):
+        dialog = drafts.begin(
+            draft_type="condition-properties",
+            database_id="database",
+            bid_uid=8,
+            page_uid=None,
+            owning_surface="condition-dialog",
+            affected_resources=(condition,),
+        )
+        self.assertIs(drafts.get(draft.draft_id), draft)
+        self.assertIs(drafts.get(dialog.draft_id), dialog)
+        with self.assertRaisesRegex(ValueError, "already open for editing"):
+            drafts.begin(
+                draft_type="takeoff-geometry",
+                database_id="database",
+                bid_uid=8,
+                page_uid=3,
+                owning_surface="detached-plan",
+                affected_resources=(takeoff,),
+            )
+        with self.assertRaisesRegex(ValueError, "already open for editing"):
             drafts.begin(
                 draft_type="condition-properties",
                 database_id="database",
@@ -42,17 +66,6 @@ class LocalDraftRegistryCollaborationTests(unittest.TestCase):
                 owning_surface="condition-dialog",
                 affected_resources=(condition,),
             )
-        self.assertIs(drafts.get(draft.draft_id), draft)
-        drafts.finish(draft.draft_id)
-        replacement = drafts.begin(
-            draft_type="condition-properties",
-            database_id="database",
-            bid_uid=8,
-            page_uid=None,
-            owning_surface="condition-dialog",
-            affected_resources=(condition,),
-        )
-        self.assertIs(drafts.get(replacement.draft_id), replacement)
 
     def test_local_draft_overlap_ignores_optional_bid_context(self):
         drafts = LocalDraftRegistry()
@@ -66,7 +79,7 @@ class LocalDraftRegistryCollaborationTests(unittest.TestCase):
             owning_surface="plan-view",
             affected_resources=(stored,),
         )
-        with self.assertRaisesRegex(ValueError, "already owns"):
+        with self.assertRaisesRegex(ValueError, "already open for editing"):
             drafts.begin(
                 draft_type="takeoff-mutation",
                 database_id="database",
@@ -387,7 +400,10 @@ class LocalDraftLifecycleTests(unittest.TestCase):
         registry.apply_local_versions(
             "database", {condition: current, takeoff: current}
         )
-        self.assertEqual(registry.base_token("database", condition), initial)
+        # A dependency keeps the version its draft began with; base_token
+        # answers only for a resource some draft changes, because drafts may
+        # now share a dependency.
+        self.assertIsNone(registry.base_token("database", condition))
         self.assertEqual(registry.base_token("database", takeoff), current)
         self.assertEqual(
             registry.get(draft.draft_id).base_tokens,
@@ -452,7 +468,9 @@ class LocalDraftRegistryOwnershipTests(unittest.TestCase):
         self.assertIs(registry.get(named.draft_id), named)
         self.assertIs(registry.get(unnamed.draft_id), unnamed)
 
-    def test_disjoint_drafts_coexist_and_every_overlap_shape_is_refused(self):
+    def test_disjoint_drafts_coexist_and_only_a_shared_affected_resource_is_refused(
+        self,
+    ):
         a = ResourceRef("takeoff", "1", 8)
         b = ResourceRef("takeoff", "2", 8)
         c = ResourceRef("condition", "9", 8)
@@ -464,19 +482,20 @@ class LocalDraftRegistryOwnershipTests(unittest.TestCase):
         for draft in (first, second, elsewhere):
             self.assertIs(registry.get(draft.draft_id), draft)
         page = ResourceRef("page", "7", 8)
-        for name, affected, dependencies in (
-            ("affected vs affected", (a,), ()),
-            ("affected vs dependency", (c,), ()),
-            ("dependency vs affected", (page,), (b,)),
-            ("dependency vs dependency", (page,), (d,)),
-        ):
-            with (
-                self.subTest(overlap=name),
-                self.assertRaisesRegex(ValueError, "already owns"),
-            ):
-                self._begin(registry, affected, dependencies)
-        free = self._begin(registry, (page,))
-        for draft in (first, second, elsewhere, free):
+        with self.assertRaisesRegex(ValueError, "already open for editing"):
+            self._begin(registry, (a,), ())
+        shared = [
+            self._begin(registry, affected, dependencies)
+            for affected, dependencies in (
+                ((c,), ()),  # affected vs an existing dependency
+                ((page,), (b,)),  # a dependency vs an existing affected
+                (
+                    (ResourceRef("page", "8", 8),),
+                    (d,),
+                ),  # dependency vs dependency
+            )
+        ]
+        for draft in (first, second, elsewhere, *shared):
             self.assertIs(registry.get(draft.draft_id), draft)
 
     def test_base_token_is_scoped_to_the_owning_database_and_resource(self):
@@ -562,7 +581,7 @@ class LocalDraftRegistryOwnershipTests(unittest.TestCase):
         self.assertEqual(len(owners), 1)
         self.assertEqual(
             [item for item in outcomes if isinstance(item, str)],
-            [LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE] * (racers - 1),
+            [LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR] * (racers - 1),
         )
         self.assertIs(registry.get(owners[0].draft_id), owners[0])
 
@@ -688,3 +707,66 @@ class DraftConflictScopeTests(unittest.TestCase):
             sorted([first.draft_id, second.draft_id]),
         )
         self.assertEqual(registry.get(unrelated.draft_id).state, LocalDraftState.ACTIVE)
+
+
+class ReferencedDependencyConflictTests(unittest.TestCase):
+    takeoff = ResourceRef("takeoff", "7", 8)
+    condition = ResourceRef("condition", "3", 8)
+
+    def _draft(self, registry, *, writes_dependencies):
+        return registry.begin(
+            draft_type="takeoff_editor",
+            database_id="database",
+            bid_uid=8,
+            page_uid=None,
+            owning_surface="main-plan",
+            affected_resources=(self.takeoff,),
+            dependency_resources=(self.condition,),
+            writes_dependencies=writes_dependencies,
+        )
+
+    def _conflicts(self, registry, resource, operation):
+        return [
+            conflict.draft_id
+            for conflict in registry.conflicts_for_changes(
+                "database", (_change("database", resource, operation=operation),)
+            )
+        ]
+
+    def test_a_selection_conflicts_only_with_its_item_or_a_deleted_dependency(self):
+        cases = (
+            (self.condition, ChangeOperation.UPDATE, False),
+            (
+                ResourceRef("conditions_collection", "8", 8),
+                ChangeOperation.UPDATE,
+                False,
+            ),
+            (self.condition, ChangeOperation.DELETE, True),
+            (self.takeoff, ChangeOperation.UPDATE, True),
+            (self.takeoff, ChangeOperation.DELETE, True),
+            (ResourceRef("takeoffs_collection", "8", 8), ChangeOperation.UPDATE, True),
+        )
+        for resource, operation, conflicts in cases:
+            with self.subTest(resource=resource, operation=operation):
+                registry = LocalDraftRegistry()
+                draft = self._draft(registry, writes_dependencies=False)
+                self.assertEqual(
+                    self._conflicts(registry, resource, operation),
+                    [draft.draft_id] if conflicts else [],
+                )
+                self.assertEqual(
+                    registry.get(draft.draft_id).state,
+                    LocalDraftState.CONFLICTED
+                    if conflicts
+                    else LocalDraftState.PENDING,
+                )
+
+    def test_a_queued_write_still_conflicts_with_any_change_to_a_dependency(self):
+        for resource in (self.condition, ResourceRef("conditions_collection", "8", 8)):
+            with self.subTest(resource=resource):
+                registry = LocalDraftRegistry()
+                draft = self._draft(registry, writes_dependencies=True)
+                self.assertEqual(
+                    self._conflicts(registry, resource, ChangeOperation.UPDATE),
+                    [draft.draft_id],
+                )

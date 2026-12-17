@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from ...application.interfaces.i_database_catalog import DatabaseCatalogError
 from ...shared.texts import (
@@ -15,6 +16,9 @@ from ...shared.texts import (
     SQL_ERRORS_MESSAGE_THE_SQL_SERVER_COULD_NOT_BE,
     SQL_ERRORS_MESSAGE_THE_SQL_SERVER_IS_AVAILABLE_BUT,
 )
+
+if TYPE_CHECKING:
+    from ...application.dtos.collaboration_dtos import LockHolder
 
 _SQL_LOGIN_FAILED = 18456
 _SQL_CANNOT_OPEN_DATABASE = 4060
@@ -42,6 +46,7 @@ class SqlErrorDetails:
     user_message: str
     sql_state: str = ""
     native_code: int | None = None
+    lock_holder: LockHolder | None = None
 
 
 class SqlInfrastructureError(DatabaseCatalogError):
@@ -65,6 +70,7 @@ class SqlInfrastructureError(DatabaseCatalogError):
                 SqlErrorCode.PERMISSION_DENIED,
                 SqlErrorCode.SCHEMA_MISMATCH,
             },
+            lock_holder=details.lock_holder,
         )
         self.details = details
 

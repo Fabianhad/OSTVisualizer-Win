@@ -5,7 +5,8 @@ import uuid
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from ...shared.texts import LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE
+from ...shared.texts import LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR
+from ..dtos.collaboration_dtos import ChangeOperation
 from ..dtos.collaboration_resource_catalog import (
     coalesced_resource_type,
     resource_definition,
@@ -19,6 +20,72 @@ if TYPE_CHECKING:
         DatabaseChange,
         ResourceLock,
         ResourceRef,
+    )
+
+
+def _change_covers(change: DatabaseChange, resources) -> bool:
+    changed = change.resource
+    if any(resource.lease_identity == changed.lease_identity for resource in resources):
+        return True
+    changed_type = coalesced_resource_type(changed.resource_type)
+    if (
+        resource_definition(changed.resource_type).bid_scoped
+        and changed_type == changed.resource_type
+        and any(
+            coalesced_resource_type(resource.resource_type) == changed.resource_type
+            and (changed.bid_uid is None or resource.bid_uid == changed.bid_uid)
+            for resource in resources
+        )
+    ):
+        return True
+    return any(
+        resource_definition(resource.resource_type).bid_scoped
+        and coalesced_resource_type(resource.resource_type) == resource.resource_type
+        and changed_type == resource.resource_type
+        and (resource.bid_uid is None or resource.bid_uid == changed.bid_uid)
+        for resource in resources
+    )
+
+
+def _draft_conflicts_with(draft: LocalDraft, change: DatabaseChange) -> bool:
+    if _change_covers(change, draft.affected_resources):
+        return True
+    if draft.writes_dependencies:
+        return _change_covers(change, draft.dependency_resources)
+    return change.operation == ChangeOperation.DELETE and any(
+        resource.lease_identity == change.resource.lease_identity
+        for resource in draft.dependency_resources
+    )
+
+
+def new_draft(
+    *,
+    draft_type: str,
+    database_id: str,
+    bid_uid: int | None,
+    page_uid: int | None,
+    owning_surface: str,
+    affected_resources: tuple[ResourceRef, ...],
+    dependency_resources: tuple[ResourceRef, ...] = (),
+    base_tokens: tuple[tuple[ResourceRef, ConcurrencyToken], ...] = (),
+    operation_id: str = "",
+    writes_dependencies: bool = True,
+) -> LocalDraft:
+    return LocalDraft(
+        draft_id=str(uuid.uuid4()),
+        draft_type=draft_type,
+        database_id=database_id,
+        bid_uid=bid_uid,
+        page_uid=page_uid,
+        owning_surface=owning_surface,
+        affected_resources=tuple(sorted(set(affected_resources))),
+        dependency_resources=tuple(sorted(set(dependency_resources))),
+        base_tokens=tuple(base_tokens),
+        state=LocalDraftState.PENDING,
+        operation_id=operation_id or draft_type,
+        runtime_generation=0,
+        leases=(),
+        writes_dependencies=writes_dependencies,
     )
 
 
@@ -39,32 +106,43 @@ class LocalDraftRegistry:
         dependency_resources: tuple[ResourceRef, ...] = (),
         base_tokens: tuple[tuple[ResourceRef, ConcurrencyToken], ...] = (),
         operation_id: str = "",
+        writes_dependencies: bool = True,
     ) -> LocalDraft:
-        if not affected_resources:
-            raise local_draft_must_affect()
-        draft = LocalDraft(
-            draft_id=str(uuid.uuid4()),
-            draft_type=draft_type,
-            database_id=database_id,
-            bid_uid=bid_uid,
-            page_uid=page_uid,
-            owning_surface=owning_surface,
-            affected_resources=tuple(sorted(set(affected_resources))),
-            dependency_resources=tuple(sorted(set(dependency_resources))),
-            base_tokens=tuple(base_tokens),
-            state=LocalDraftState.PENDING,
-            operation_id=operation_id or draft_type,
-            runtime_generation=0,
-            leases=(),
+        return self.add(
+            new_draft(
+                draft_type=draft_type,
+                database_id=database_id,
+                bid_uid=bid_uid,
+                page_uid=page_uid,
+                owning_surface=owning_surface,
+                affected_resources=affected_resources,
+                dependency_resources=dependency_resources,
+                base_tokens=base_tokens,
+                operation_id=operation_id,
+                writes_dependencies=writes_dependencies,
+            )
         )
+
+    def add(
+        self,
+        draft: LocalDraft,
+        *,
+        shared_identities: frozenset[tuple[str, str]] = frozenset(),
+    ) -> LocalDraft:
+        if not draft.affected_resources:
+            raise local_draft_must_affect()
         with self._lock:
             overlapping = self._overlapping_draft_locked(
-                database_id,
-                draft.affected_resources + draft.dependency_resources,
+                draft.database_id,
+                tuple(
+                    resource
+                    for resource in draft.affected_resources
+                    if resource.lease_identity not in shared_identities
+                ),
             )
             if overlapping is not None:
                 raise ValueError(
-                    LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE
+                    LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR
                 )
             self._drafts[draft.draft_id] = draft
         return draft
@@ -159,57 +237,11 @@ class LocalDraftRegistry:
         seen = set()
         with self._lock:
             for change in changes:
-                bid_collection = (
-                    resource_definition(change.resource.resource_type).bid_scoped
-                    and coalesced_resource_type(change.resource.resource_type)
-                    == change.resource.resource_type
-                )
                 for draft_id, draft in self._drafts.items():
-                    if draft.database_id != database_id:
-                        continue
-                    resource_identities = frozenset(
-                        resource.lease_identity
-                        for resource in (
-                            draft.affected_resources + draft.dependency_resources
-                        )
-                    )
                     if (
-                        not (
-                            change.resource.lease_identity in resource_identities
-                            or (
-                                bid_collection
-                                and any(
-                                    coalesced_resource_type(resource.resource_type)
-                                    == change.resource.resource_type
-                                    and (
-                                        change.resource.bid_uid is None
-                                        or resource.bid_uid == change.resource.bid_uid
-                                    )
-                                    for resource in (
-                                        draft.affected_resources
-                                        + draft.dependency_resources
-                                    )
-                                )
-                            )
-                            or any(
-                                resource_definition(resource.resource_type).bid_scoped
-                                and coalesced_resource_type(resource.resource_type)
-                                == resource.resource_type
-                                and coalesced_resource_type(
-                                    change.resource.resource_type
-                                )
-                                == resource.resource_type
-                                and (
-                                    resource.bid_uid is None
-                                    or resource.bid_uid == change.resource.bid_uid
-                                )
-                                for resource in (
-                                    draft.affected_resources
-                                    + draft.dependency_resources
-                                )
-                            )
-                        )
+                        draft.database_id != database_id
                         or draft_id in seen
+                        or not _draft_conflicts_with(draft, change)
                     ):
                         continue
                     seen.add(draft_id)
@@ -255,10 +287,7 @@ class LocalDraftRegistry:
                 for draft in self._drafts.values()
                 if draft.database_id == database_id
                 and requested.intersection(
-                    resource.lease_identity
-                    for resource in (
-                        draft.affected_resources + draft.dependency_resources
-                    )
+                    resource.lease_identity for resource in draft.affected_resources
                 )
             ),
             None,

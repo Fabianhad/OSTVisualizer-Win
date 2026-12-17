@@ -78,6 +78,31 @@ class DatabaseSessionRegistryCollaborationTests(unittest.TestCase):
             registry.lock_tokens("database", (first, second)), ("condition-token",)
         )
 
+    def test_only_lease_tokens_are_retained_and_every_release_forgets_them(self):
+        registry = DatabaseSessionRegistry()
+        lease = ResourceRef("takeoff", "7", 8)
+        transient = ResourceRef("takeoff", "9", 8)
+        registry.register("database", "session")
+        registry.register_lock("database", lease, "lease-token", retained=True)
+        registry.register_lock("database", transient, "transient-token")
+        self.assertEqual(
+            registry.lock_tokens("database", (lease, transient)),
+            ("lease-token", "transient-token"),
+        )
+        self.assertEqual(
+            registry.retained_lock_tokens("database", (lease, transient)),
+            ("lease-token",),
+        )
+        # a transient lock registered over a lease drops the retained mark
+        registry.register_lock("database", lease, "next-token")
+        self.assertEqual(registry.retained_lock_tokens("database", (lease,)), ())
+        registry.register_lock("database", lease, "lease-token", retained=True)
+        registry.remove_lock("database", lease)
+        self.assertEqual(registry.retained_lock_tokens("database", (lease,)), ())
+        registry.register_lock("database", lease, "lease-token", retained=True)
+        registry.remove("database", "session")
+        self.assertEqual(registry.retained_lock_tokens("database", (lease,)), ())
+
     def test_invalid_registration_does_not_replace_existing_session(self):
         registry = DatabaseSessionRegistry()
         registry.register("database", "session")

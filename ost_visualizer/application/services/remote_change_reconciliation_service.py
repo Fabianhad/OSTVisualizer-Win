@@ -266,7 +266,11 @@ class RemoteChangeReconciliationService:
         local_completion: bool = False,
     ) -> ReconciliationResult:
         batch = hydrated.batch
-        conflicts = self._drafts.conflicts_for_changes(batch.database_id, batch.changes)
+        conflicts = (
+            ()
+            if local_completion
+            else self._drafts.conflicts_for_changes(batch.database_id, batch.changes)
+        )
         if conflicts:
             self._publish_draft_conflicts(batch.database_id, conflicts)
             return ReconciliationResult(applied=False)

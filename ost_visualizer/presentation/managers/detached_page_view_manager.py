@@ -60,7 +60,11 @@ from ..utils.messagebox import (
 from ..utils.qt_callback_bridge import QtVoidCallback
 from ..utils.qt_lifecycle import delete_later_if_valid
 from ..visualization.utils.source_signature import invalidate_source_files
-from .ui_access_manager import PlanSurfaceAccessContext, PlanSurfaceAccessState
+from .ui_access_manager import (
+    Feature,
+    PlanSurfaceAccessContext,
+    PlanSurfaceAccessState,
+)
 
 
 def _collect_pages_from_bid(bid) -> list[tuple[str, str]]:
@@ -782,6 +786,12 @@ class DetachedPageViewManager(IShutdownAware):
         )
         return self._ui_access_manager.get_plan_surface_access(context)
 
+    def _resource_edit_allowed(self, resource) -> bool:
+        manager = self._ui_access_manager
+        return manager is not None and manager.is_allowed(
+            Feature.EDIT_PLAN_ITEMS, resource
+        )
+
     def _refresh_access_state(self) -> None:
         if not self.is_view_open():
             return
@@ -1248,6 +1258,7 @@ class DetachedPageViewManager(IShutdownAware):
             window.close()
             return False
         try:
+            window.set_resource_edit_check(self._resource_edit_allowed)
             window.set_access_state(self._get_access_state(view, page_data))
             window.area_placement_state_changed.connect(
                 self._on_window_area_placement_changed

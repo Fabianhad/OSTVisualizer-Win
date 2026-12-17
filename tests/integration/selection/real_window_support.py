@@ -1,5 +1,4 @@
 import logging
-import os
 import tempfile
 import threading
 import time
@@ -42,8 +41,8 @@ from tests.helpers.qt_leaks import (
     live_top_level_ids,
 )
 from tests.integration.ai_takeoff.access_app_support import (
-    CHILD_ENV,
     in_access_child,
+    in_access_child_process,
     seed_access_bid,
 )
 from tests.presentation.windows.test_mesh_view_window import _native_renderer_off
@@ -205,7 +204,7 @@ def rect_annotation_uids(db: Path) -> list:
 
 class RealWindow:
     def __init__(self, testcase, locked: bool = False):
-        if access._access_available() and os.environ.get(CHILD_ENV) != "1":
+        if access._access_available() and not in_access_child_process(testcase):
             raise _realwindow_opens_a_generated_access_database()
         temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         testcase.addCleanup(temporary.cleanup)

@@ -1928,6 +1928,10 @@ class UIEventCoordinator:
             self._on_pending_plan_mutations_changed,
         )
         self._subscribe(
+            AppEvents.PLAN_EDIT_REFUSAL_CHANGED,
+            self._on_plan_edit_refusal_changed,
+        )
+        self._subscribe(
             AppEvents.CONDITIONS_CHANGED,
             self._on_conditions_changed,
         )
@@ -3631,6 +3635,10 @@ class UIEventCoordinator:
         if update_shell:
             self._update_export_menu_state()
             self._restore_project_tree_bid_selection_if_needed()
+
+    def _on_plan_edit_refusal_changed(self, message: str = "") -> None:
+        if self._status_panel:
+            self._status_panel.set_plan_edit_notice(message)
 
     def _on_pending_plan_mutations_changed(
         self,

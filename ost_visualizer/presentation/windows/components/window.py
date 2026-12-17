@@ -122,6 +122,7 @@ from ...utils.annotation_style_controls import (
     create_annotation_tool_split_button,
 )
 from ...utils.keyword_options import reject_unknown_options
+from ...utils.lock_refusal import show_lock_holder_refusal
 from ...utils.messagebox import confirm, show_error, show_warning
 from ...utils.named_view_focus import focus_plan_view_on_named_view
 from ...utils.named_view_validation import (
@@ -358,6 +359,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._geometry_edit_lease_handle: EditLeaseHandle | None = None
         self._geometry_edit_lease_request_id = ""
         self._geometry_edit_lease_selection: set[str] = set()
+        self._geometry_edit_lease_holds = 0
+        self._geometry_edit_refusal: tuple[frozenset[str], str] | None = None
+        self._geometry_edit_refused_resources: tuple[ResourceRef, ...] = ()
+        self._resource_edit_check: Callable[[ResourceRef], bool] | None = None
         self._annotation_clipboard_svc: SelectionClipboardService | None = (
             SelectionClipboardService() if config.allow_annotation_editing else None
         )
@@ -1285,6 +1290,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
     def set_access_state(self, access_state: PlanSurfaceAccessState) -> None:
         self._access_state = access_state
+        self._clear_geometry_edit_refusal_on_access_change()
         if not access_state.can_edit_plan_items:
             self._release_geometry_edit_lease()
         if self._scale_combo is not None:
@@ -1431,6 +1437,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._geometry_edit_lease_handle = None
         self._geometry_edit_lease_request_id = ""
         self._geometry_edit_lease_selection = set()
+        self._geometry_edit_lease_holds = 0
         try:
             if self.plan_view is not None:
                 self.plan_view.disable_geometry_edit_leasing()
@@ -1450,11 +1457,105 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._geometry_edit_lease_handle = None
         self._geometry_edit_lease_request_id = ""
         self._geometry_edit_lease_selection.clear()
+        self._geometry_edit_lease_holds = 0
         if self.plan_view is not None:
             self.plan_view.disable_geometry_edit_leasing()
 
+    def _settle_geometry_edit_lease(self, handle: EditLeaseHandle | None) -> None:
+        if handle is None or handle is not self._geometry_edit_lease_handle:
+            return
+        self._geometry_edit_lease_holds = max(0, self._geometry_edit_lease_holds - 1)
+        if self._geometry_edit_lease_holds:
+            return
+        selection = (
+            {str(uid) for uid in self.plan_view.get_selected_uids() if uid}
+            if self.plan_view is not None
+            else set()
+        )
+        if (
+            selection
+            and selection == self._geometry_edit_lease_selection
+            and (self._editing_enabled())
+        ):
+            self.plan_view.set_geometry_edit_lease_granted(selection)
+            return
+        self._release_geometry_edit_lease()
+
+    def _hold_geometry_edit_lease_for_annotations(
+        self, bid_ref
+    ) -> EditLeaseHandle | None:
+        handle = self._geometry_edit_lease_handle
+        if handle is None or handle.database_id != bid_ref.file_path:
+            self._release_geometry_edit_lease()
+            return None
+        self._geometry_edit_lease_holds += 1
+        return handle
+
+    def _settling_lease_after(self, complete, held_lease):
+        window_ref = weakref.ref(self)
+        settled = False
+
+        def settling_complete(result: QueuedMutationResult) -> None:
+            nonlocal settled
+            try:
+                complete(result)
+            finally:
+                window = window_ref()
+                if (
+                    not settled
+                    and window is not None
+                    and not window._sql_result_remains_pending(result)
+                ):
+                    settled = True
+                    window._settle_geometry_edit_lease(held_lease)
+
+        return settling_complete
+
+    def set_resource_edit_check(
+        self, check: Callable[[ResourceRef], bool] | None
+    ) -> None:
+        self._resource_edit_check = check
+
+    def _show_geometry_edit_refusal(
+        self,
+        selection: set[str],
+        resources: tuple[ResourceRef, ...],
+        message: str,
+    ) -> None:
+        refusal = (frozenset(selection), message)
+        if refusal == self._geometry_edit_refusal:
+            return
+        self._geometry_edit_refusal = refusal
+        self._geometry_edit_refused_resources = resources
+        self.plan_view.set_geometry_edit_refused(True)
+        self.statusBar().showMessage(message)
+
+    def _clear_geometry_edit_refusal(self) -> None:
+        if self._geometry_edit_refusal is None:
+            return
+        self._geometry_edit_refusal = None
+        self._geometry_edit_refused_resources = ()
+        self.plan_view.set_geometry_edit_refused(False)
+        self.statusBar().clearMessage()
+
+    def _clear_geometry_edit_refusal_on_access_change(self) -> None:
+        check = self._resource_edit_check
+        if (
+            self._geometry_edit_refusal is not None
+            and check is not None
+            and all(
+                check(resource) for resource in self._geometry_edit_refused_resources
+            )
+        ):
+            self._clear_geometry_edit_refusal()
+
     def _on_plan_item_selection_changed(self, selected_uids: list) -> None:
         selection = {str(uid) for uid in selected_uids if uid}
+        refusal = self._geometry_edit_refusal
+        if refusal is not None and selection != refusal[0]:
+            self._clear_geometry_edit_refusal()
+        if self._geometry_edit_lease_holds:
+            return
         if (
             self._geometry_edit_lease_selection
             and selection != self._geometry_edit_lease_selection
@@ -1559,9 +1660,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                     window._project_write_svc.end_plan_edit_lease(result.handle)
                 return
             window._geometry_edit_lease_request_id = ""
+            current_selection = set(window.plan_view.get_selected_uids())
             if (
                 not result.granted
-                or set(window.plan_view.get_selected_uids()) != selection
+                or current_selection != selection
                 or not window._editing_enabled()
                 or not window._annotation_context_is_current(
                     bid_ref,
@@ -1571,9 +1673,19 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             ):
                 if result.handle is not None:
                     window._project_write_svc.end_plan_edit_lease(result.handle)
+                refused_by_holder = (
+                    not result.granted
+                    and bool(result.message)
+                    and current_selection == selection
+                )
                 window._geometry_edit_lease_selection.clear()
                 window.plan_view.set_geometry_edit_lease_pending(set())
+                if refused_by_holder:
+                    window._show_geometry_edit_refusal(
+                        current_selection, resources, result.message
+                    )
                 return
+            window._clear_geometry_edit_refusal()
             window._geometry_edit_lease_handle = result.handle
             window.plan_view.set_geometry_edit_lease_granted(selection)
 
@@ -1610,20 +1722,12 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         error: Exception,
         *,
         history_token=None,
-        lease_handle: EditLeaseHandle | None = None,
     ) -> None:
         def finish_token() -> None:
             if self._undo_svc.is_forward_mutation_current(history_token):
                 self._undo_svc.finish_forward_mutation(history_token)
 
-        steps = []
-        if lease_handle is not None:
-            steps.append(
-                lambda: self._project_write_svc.end_plan_edit_lease(lease_handle)
-            )
-        steps.append(
-            lambda: complete(queue_submission_failure_result(database_id, error))
-        )
+        steps = [lambda: complete(queue_submission_failure_result(database_id, error))]
         if self._undo_svc is not None:
             steps.append(finish_token)
         for step in steps:
@@ -1847,6 +1951,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             if window._undo_svc is not None:
                 window._undo_svc.finish_forward_mutation(history_token)
 
+        complete = self._settling_geometry_completion(
+            complete, window_ref, edit_lease_handle
+        )
         try:
             self._project_write_svc.queue_plan_geometry(
                 db_path,
@@ -1862,18 +1969,32 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             self.logger.warning(
                 "SQL annotation geometry blocked: the active bid is locked"
             )
-            if edit_lease_handle is not None:
-                self._project_write_svc.end_plan_edit_lease(edit_lease_handle)
             complete(locked_bid_refusal_result(db_path))
         except Exception as error:
             self._unwind_failed_submission(
-                complete,
-                db_path,
-                error,
-                history_token=history_token,
-                lease_handle=edit_lease_handle,
+                complete, db_path, error, history_token=history_token
             )
             raise
+
+    @staticmethod
+    def _settling_geometry_completion(complete, window_ref, edit_lease_handle):
+        settled = False
+
+        def settle_after(result: QueuedMutationResult) -> None:
+            nonlocal settled
+            terminal = result.outcome_status not in {
+                MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
+            }
+            try:
+                complete(result)
+            finally:
+                window = window_ref()
+                if terminal and not settled and window is not None:
+                    settled = True
+                    window._settle_geometry_edit_lease(edit_lease_handle)
+
+        return settle_after
 
     def _claim_geometry_edit_lease(self, resources, dependencies):
         edit_lease_handle = self._geometry_edit_lease_handle
@@ -1884,10 +2005,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             self._release_geometry_edit_lease()
             edit_lease_handle = None
         elif edit_lease_handle is not None:
-            self._geometry_edit_lease_handle = None
-            self._geometry_edit_lease_request_id = ""
-            self._geometry_edit_lease_selection.clear()
-            self.plan_view.disable_geometry_edit_leasing()
+            self._geometry_edit_lease_holds += 1
         return edit_lease_handle
 
     def _push_sql_annotation_geometry_history(
@@ -1942,7 +2060,6 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             if self._undo_svc is not None
             else None
         )
-        self._release_geometry_edit_lease()
         new_updates = [
             (str(uid), str(annotation_type), dict(new_value))
             for uid, annotation_type, _old_value, new_value in changes
@@ -1955,6 +2072,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         identities = {
             (uid, annotation_type) for uid, annotation_type, _properties in new_updates
         }
+        held_lease = self._hold_geometry_edit_lease_for_annotations(bid_ref)
         keys = self._annotation_keys_for_identities(identities)
         page_uids = self._annotation_page_uids_for_keys(keys)
         page_identities = self._capture_page_identities(page_uids)
@@ -1983,6 +2101,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             current_keys = window._annotation_keys_for_identities(identities)
             window._set_annotation_items_pending(bid_ref, identities, False)
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
+                show_lock_holder_refusal(window, result)
                 if window._editing_enabled() and window._annotation_context_is_current(
                     bid_ref,
                     page_uids,
@@ -2023,6 +2142,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             if window._undo_svc is not None:
                 window._undo_svc.finish_forward_mutation(history_token)
 
+        complete = self._settling_lease_after(complete, held_lease)
         try:
             self._project_write_svc.queue_plan_properties(
                 db_path,
@@ -2370,6 +2490,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 failure_delivered = True
             window._set_annotation_items_pending(bid_ref, pending_identities, False)
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
+                show_lock_holder_refusal(window, result)
                 if (
                     window._annotation_context_is_current(
                         bid_ref,

@@ -300,8 +300,9 @@ IMPORT_SERVICE_MESSAGE_THE_IMPORT_SOURCE_CHANGED_AFTER_THE = (
     "The import source changed after the operation was queued."
 )
 # Application, module application.services.local_draft_registry
-LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE = (
-    "A local edit already owns one of the requested resources."
+LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR = (
+    "This item is already open for editing in another window or dialog on this "
+    "computer. Finish that edit, then try again."
 )
 # Application, module application.services.navigation_load_service
 NAVIGATION_LOAD_SERVICE_MESSAGE_A_NAVIGATION_READ_REQUIRES_A_DATABASE = (
@@ -731,9 +732,6 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_S_COMMIT_STATUS_2 = (
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_A_LIFECYCLE_CRITICAL_SQL_MUTATION_DID = (
     "A lifecycle-critical SQL mutation did not complete."
-)
-SQL_COLLABORATION_COORDINATOR_MESSAGE_ONE_OF_THE_REQUESTED_RESOURCES_IS = (
-    "One of the requested resources is already being edited."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COMMITTED_SQL_OPERATION_HAS_NO = (
     "The committed SQL operation has no valid authoritative result."
@@ -1337,8 +1335,17 @@ COLLABORATION_STORE_MESSAGE_SQL_CHANGE_TRACKING_METADATA_IS_UNAVAILABLE = (
 COLLABORATION_STORE_MESSAGE_THE_COMMITTED_SQL_OPERATION_MARKER_IS = (
     "The committed SQL operation marker is missing."
 )
-COLLABORATION_STORE_MESSAGE_ANOTHER_SESSION_IS_CHANGING_THE_SAME = (
-    "Another session is changing the same SQL resource."
+COLLABORATION_STORE_MESSAGE_ANOTHER_USER_IS_SAVING_A_CHANGE = (
+    "Another user is saving a change to this item. Try again in a moment."
+)
+COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON = (
+    "This item is being edited by {owner} on {computer}."
+)
+COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY_ON = (
+    "{item_count} of these items are being edited, the first by {owner} on {computer}."
+)
+COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY = (
+    "{item_count} of these items are being edited, the first by {owner}."
 )
 COLLABORATION_STORE_MESSAGE_SQL_TRANSACTION_MARKER_HISTORY_CONTAINS_AN = (
     "SQL transaction-marker history contains an invalid change."
@@ -2055,6 +2062,10 @@ PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN = (
 )
 SQL_COLLABORATION_COORDINATOR_LOG_SQL_COLLABORATION_WORKER_STOPPED_AFTER_AN = (
     "SQL collaboration worker stopped after an unexpected {error_type}."
+)
+SQL_COLLABORATION_COORDINATOR_LOG_SQL_EDIT_LOCK_EVENT = (
+    "SQL edit lock {event}: {resources}; surface {surface}; session {session}; "
+    "client {client}; database {database}; reason {reason}"
 )
 SQL_COLLABORATION_COORDINATOR_LOG_SQL_CHANGES_COULD_NOT_BE_SHOWN = (
     "SQL changes could not be shown ({source}): entity types {entity_types}, "

@@ -563,6 +563,7 @@ class ToolbarStateCoordinator:
                 read_only_enabled=(
                     self._access.is_bid_locked() and self._access.has_license()
                 ),
+                condition_edit_allowed=self._access.is_condition_edit_allowed,
             )
             self.conditions_sidebar.set_create_folder_enabled(
                 self._access.is_allowed(Feature.EDIT_CONDITION_STRUCTURE)

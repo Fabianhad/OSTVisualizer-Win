@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from ...domain.entities.database_descriptor import SqlServerDatabaseLocation
+from ..dtos.collaboration_dtos import LockHolder
 
 
 class DatabaseCatalogError(RuntimeError):
@@ -13,12 +14,14 @@ class DatabaseCatalogError(RuntimeError):
         session_expired: bool = False,
         credential_required: bool = False,
         read_only_required: bool = False,
+        lock_holder: LockHolder | None = None,
     ) -> None:
         super().__init__(message)
         self.retryable = retryable
         self.session_expired = session_expired
         self.credential_required = credential_required
         self.read_only_required = read_only_required
+        self.lock_holder = lock_holder
 
 
 @dataclass(frozen=True)

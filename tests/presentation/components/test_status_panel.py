@@ -9,6 +9,7 @@ from ost_visualizer.presentation.components.status_panel import StatusPanel
 from ost_visualizer.presentation.texts import (
     STATUS_PANEL_STATUS_ACTIVATED,
     STATUS_PANEL_STATUS_NOT_ACTIVATED,
+    STATUS_PANEL_STATUS_SQL_CONNECTED,
     STATUS_PANEL_STATUS_SQL_RELOAD_REQUIRED,
 )
 
@@ -188,6 +189,21 @@ class StatusPanelTests(unittest.TestCase):
             "Authoritative recovery failed.\nClick to reload the database.",
         )
         panel.deleteLater()
+
+    def test_a_plan_edit_refusal_shows_until_it_is_cleared(self):
+        panel = StatusPanel()
+        panel.set_collaboration_state("healthy", "Connected")
+        self.assertTrue(panel.plan_edit_notice_label.isHidden())
+        message = "This item is being edited by Alice on PC-7."
+        panel.set_plan_edit_notice(message)
+        self.assertEqual(panel.plan_edit_notice_label.text(), message)
+        self.assertFalse(panel.plan_edit_notice_label.isHidden())
+        self.assertEqual(
+            panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_CONNECTED
+        )
+        panel.set_plan_edit_notice("")
+        self.assertTrue(panel.plan_edit_notice_label.isHidden())
+        self.assertEqual(panel.plan_edit_notice_label.text(), "")
 
     def test_the_license_status_keeps_one_space_of_padding_before_its_text(self):
         panel = StatusPanel()

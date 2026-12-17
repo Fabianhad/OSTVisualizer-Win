@@ -222,6 +222,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
         self._delete_allowed: bool = False
         self._edit_allowed: bool = False
         self._properties_allowed: bool = False
+        self._condition_edit_allowed: Callable[[str], bool] | None = None
+        self._read_only_properties_allowed: bool = False
         self._create_allowed: bool = False
         self._create_folder_allowed: bool = False
         self._structure_edit_allowed: bool = False
@@ -378,7 +380,17 @@ class ConditionsSidebar(QtWidgets.QWidget):
             (has_cond and self._delete_allowed)
             or (has_folder and self._structure_edit_allowed)
         )
-        self._edit_btn.setEnabled(can_edit_selected and self._properties_allowed)
+        self._edit_btn.setEnabled(
+            can_edit_selected and self._properties_allowed_for(selected_cond_uids[0])
+        )
+
+    def _properties_allowed_for(self, condition_uid: str) -> bool:
+        if self._read_only_properties_allowed:
+            return True
+        check = self._condition_edit_allowed
+        if check is None:
+            return self._properties_allowed
+        return bool(check(condition_uid))
 
     def get_selected_condition_uids(self) -> list[str]:
         return self._selected_condition_uids[:]
@@ -952,13 +964,23 @@ class ConditionsSidebar(QtWidgets.QWidget):
     def set_copy_enabled(self, enabled: bool) -> None:
         self._copy_allowed = enabled
 
-    def set_edit_enabled(self, enabled: bool, read_only_enabled: bool = False) -> None:
+    def set_edit_enabled(
+        self,
+        enabled: bool,
+        read_only_enabled: bool = False,
+        condition_edit_allowed: Callable[[str], bool] | None = None,
+    ) -> None:
         self._edit_allowed = enabled
         self._properties_allowed = enabled or read_only_enabled
+        self._read_only_properties_allowed = read_only_enabled
+        self._condition_edit_allowed = condition_edit_allowed
         can_edit_selected = len(
             self._selected_condition_uids
         ) == 1 and self.is_condition_placeable(self._selected_condition_uids[0])
-        self._edit_btn.setEnabled(self._properties_allowed and can_edit_selected)
+        self._edit_btn.setEnabled(
+            can_edit_selected
+            and self._properties_allowed_for(self._selected_condition_uids[0])
+        )
 
     def _on_item_double_clicked(
         self, item: QtWidgets.QTreeWidgetItem, column: int
@@ -971,7 +993,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
                 return
             self.tree.editItem(item, _COL_NAME)
             return
-        if self._properties_allowed:
+        if self._properties_allowed_for(condition_uid):
             self.edit_requested.emit([condition_uid])
 
     def _on_item_changed(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
@@ -1018,7 +1040,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
         can_edit_condition = (
             is_condition_target
             and single_condition
-            and self._properties_allowed
+            and self._properties_allowed_for(condition_uids[0])
             and self.is_condition_placeable(condition_uids[0])
         )
         can_modify_conditions = (
@@ -1279,8 +1301,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
 
     def _edit_context_conditions(self, condition_uids: list[str]) -> None:
         if (
-            self._properties_allowed
-            and len(condition_uids) == 1
+            len(condition_uids) == 1
+            and self._properties_allowed_for(condition_uids[0])
             and self.is_condition_placeable(condition_uids[0])
         ):
             self.edit_requested.emit(condition_uids[:])
@@ -1789,10 +1811,10 @@ class ConditionsSidebar(QtWidgets.QWidget):
         return isinstance(QtWidgets.QApplication.focusWidget(), QtWidgets.QLineEdit)
 
     def _on_edit_clicked(self) -> None:
-        if not self._properties_allowed:
-            return
-        if len(self._selected_condition_uids) == 1 and self.is_condition_placeable(
-            self._selected_condition_uids[0]
+        if (
+            len(self._selected_condition_uids) == 1
+            and self._properties_allowed_for(self._selected_condition_uids[0])
+            and self.is_condition_placeable(self._selected_condition_uids[0])
         ):
             self.edit_requested.emit(self._selected_condition_uids[:])
 
@@ -1871,6 +1893,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
         self._delete_allowed = False
         self._edit_allowed = False
         self._properties_allowed = False
+        self._read_only_properties_allowed = False
+        self._condition_edit_allowed = None
         self._new_btn.setEnabled(False)
         self._duplicate_btn.setEnabled(False)
         self._delete_btn.setEnabled(False)

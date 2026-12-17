@@ -117,6 +117,9 @@ class _SessionRegistry:
     def lock_tokens(self, _database_id, _resources):
         return ()
 
+    def retained_lock_tokens(self, _database_id, _resources):
+        return ()
+
 
 class _ConcurrencyTokens:
     def mutation_scope(self, _database_id):

@@ -61,6 +61,9 @@ class FakeDetachedPlanView:
         self.geometry_lease_pending = set()
         self.geometry_lease_granted = set()
 
+    def set_geometry_edit_refused(self, refused):
+        self.geometry_edit_refused = bool(refused)
+
     def set_selection_enabled(self, enabled):
         self.selection_enabled = bool(enabled)
 

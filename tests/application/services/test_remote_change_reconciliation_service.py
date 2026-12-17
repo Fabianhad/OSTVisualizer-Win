@@ -14,6 +14,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     SUPPORTED_REMOTE_RESOURCE_TYPES,
 )
+from ost_visualizer.application.dtos.local_draft_dtos import LocalDraftState
 from ost_visualizer.application.dtos.remote_projection_dtos import (
     RemoteProjectionBarrier,
 )
@@ -2302,6 +2303,33 @@ class RemoteReconciliationBoundaryTests(unittest.TestCase):
         self.assertEqual(
             tokens.expected_versions("database", (resource,))[0].expected, initial
         )
+
+    def test_this_sessions_own_commit_applies_without_conflicting_its_draft(self):
+        resource = ResourceRef("condition", "42", 8)
+        tokens, drafts = _token_service(
+            _TokenReader({resource: ConcurrencyToken(b"\x00" * 7 + b"\x01")})
+        )
+        tokens.load_bid("database", "8")
+        data = _ProjectData("database")
+        data.conditions = {"42": Condition(uid="42", name="Local")}
+        events = _EventBus()
+        service = RemoteChangeReconciliationService(
+            data, events, tokens, drafts, ConflictResolutionService()
+        )
+        draft = self._draft(drafts, tokens, resource, 8)
+        state = drafts.get(draft.draft_id).state
+        hydrated = self._hydrated(
+            [self._chg("condition", "42", fields=("name",))],
+            conditions_by_bid={8: {"42": Condition(uid="42", name="Saved")}},
+            condition_folders_by_bid={8: {}},
+        )
+        # The open dialog saved through its own lease: the commit comes back
+        # as a local completion and the dialog keeps editing.
+        self.assertTrue(service.apply(hydrated, local_completion=True).applied)
+        self.assertEqual(data.conditions["42"].name, "Saved")
+        self.assertNotIn(AppEvents.SYNCHRONIZATION_CONFLICT, self._names(events))
+        self.assertEqual(drafts.get(draft.draft_id).state, state)
+        self.assertNotEqual(state, LocalDraftState.CONFLICTED)
 
     def test_conflict_for_a_database_level_resource_reports_an_empty_bid(self):
         resource = ResourceRef("default_layers_collection", "database")

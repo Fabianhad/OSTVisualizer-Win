@@ -1290,7 +1290,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             [(SynchronizationState.HEALTHY.value, "Connected")],
         )
 
-    def test_sql_rename_page_navigation_transfers_all_page_ownership(self):
+    def test_sql_rename_page_navigation_borrows_the_all_page_lease(self):
         requested = []
         released = []
         queued = []
@@ -1436,7 +1436,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             ),
         ):
             coordinator.open_rename_page_dialog()
-        self.assertEqual(len(requested), 2)
+        self.assertEqual(len(requested), 1)
         self.assertEqual(
             {resource.resource_id for resource in requested[0].resources},
             {"page-1", "page-2"},
@@ -1444,7 +1444,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         self.assertIs(queued[0][4], requested[0])
         self.assertEqual(queued[0][2:4], ("name", [["page-2", "Renamed"]]))
         self.assertEqual(completions, [True])
-        self.assertEqual(released, [requested[1]])
+        self.assertEqual(released, [requested[0]])
 
     def test_inactive_database_reconciliation_does_not_replace_active_project_state(
         self,
@@ -15522,7 +15522,7 @@ class UIEventCoordinatorBidLockedRejectionDialogTests(unittest.TestCase):
     def tearDown(self):
         self.app.processEvents()
 
-    def test_areas_dialog_keeps_its_draft_and_gets_a_lease_after_a_rejection(self):
+    def test_areas_dialog_keeps_its_draft_and_its_lease_after_a_rejection(self):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         prepared = []
         saves = []
@@ -15546,8 +15546,8 @@ class UIEventCoordinatorBidLockedRejectionDialogTests(unittest.TestCase):
                 resources=(ResourceRef("areas_collection", "8", 8),),
             )
 
-        first, second = lease("draft-1"), lease("draft-2")
-        granted = [first, second]
+        first = lease("draft-1")
+        granted = [first]
         ended = []
 
         class Owner:
@@ -15614,13 +15614,14 @@ class UIEventCoordinatorBidLockedRejectionDialogTests(unittest.TestCase):
             self.assertFalse(dialog._save_in_progress)
             self.assertTrue(dialog.btn_new.isEnabled())
             self.assertEqual(ended, [])
-            self.assertIs(session._handle, second)
+            self.assertIs(session._handle, first)
+            self.assertEqual(granted, [])
         finally:
             session.close()
             dialog.close()
             dialog.cleanup()
             dialog.deleteLater()
-        self.assertEqual(ended, [second])
+        self.assertEqual(ended, [first])
 
 
 class UIEventCoordinatorCoverSheetStatusFlipTests(unittest.TestCase):
@@ -20516,6 +20517,22 @@ class Sp3a5cBackoutTests(unittest.TestCase):
                 )
 
 
+class PlanEditRefusalStatusTests(unittest.TestCase):
+    def test_the_refusal_and_its_clearing_reach_the_status_panel(self):
+        notices = []
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator._status_panel = SimpleNamespace(set_plan_edit_notice=notices.append)
+        message = "This item is being edited by Alice on PC-7."
+        coordinator._on_plan_edit_refusal_changed(message=message)
+        coordinator._on_plan_edit_refusal_changed(message="")
+        self.assertEqual(notices, [message, ""])
+
+    def test_without_a_status_panel_the_refusal_is_dropped(self):
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator._status_panel = None
+        coordinator._on_plan_edit_refusal_changed(message="held")
+
+
 class Sp3a5cSubscriptionTests(unittest.TestCase):
     EXPECTED = (
         ("FILE_OPENED", "_on_file_opened"),
@@ -20527,6 +20544,7 @@ class Sp3a5cSubscriptionTests(unittest.TestCase):
         ("ANNOTATIONS_CHANGED", "_on_annotations_changed"),
         ("ANNOTATION_LIFETIMES_DELETED", "_on_annotation_lifetimes_deleted"),
         ("PENDING_PLAN_MUTATIONS_CHANGED", "_on_pending_plan_mutations_changed"),
+        ("PLAN_EDIT_REFUSAL_CHANGED", "_on_plan_edit_refusal_changed"),
         ("CONDITIONS_CHANGED", "_on_conditions_changed"),
         ("REMOTE_AREAS_CHANGED", "_on_remote_areas_changed"),
         ("BID_AREAS_DELETED", "_on_bid_areas_deleted"),

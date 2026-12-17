@@ -1393,7 +1393,18 @@ infrastructure ----------|
   Raw bid reads for Page-owned tables without `BidUID`
   resolve ownership through one bid-scoped `BidPages` subquery; do not expand the
   complete Page list into parameters or signal a missing optional column as a
-  database error. Bid-wide Page-area selection hydration uses that same set-based
+  database error. Schema helpers answer yes or no: `CurrentSqlWriteSchema`
+  (`infrastructure/sql/write_schema.py`) `column_exists` and `table_exists`
+  return True or False for every table of the v1 model (six v1 tables have no
+  `BidUID`: BidPageSettings, BidPercents, BidTimeCards, BidTypAreaCounts, Bids,
+  Employees) and raise only for a table outside the model, like the Access
+  inspector. The SQL builders (`require_*`, `optional_column`,
+  `order_by_existing`, `log_optional_write_skip`) stay strict: SQL never
+  substitutes a default or drops a value for a missing column.
+  `tests/helpers/sql/sqlite_v1_database.py` runs the real `SqlProjectWriter` and
+  `SqlProjectReader` with that helper on a sqlite copy of the v1 tables
+  (`tests/integration/sql/test_v1_bid_paths.py`: Delete Bid, Duplicate Bid
+  checked against the Access path, bid reads). Bid-wide Page-area selection hydration uses that same set-based
   ownership boundary and applies the canonical selected-row precedence in one
   query rather than once per Page.
   Duplicate Bid remaps relationships from the actual copied rows rather than
@@ -1529,13 +1540,102 @@ infrastructure ----------|
   A Condition editor owns every Condition exposed by its Previous/Next navigation,
   collection editors own the records in their authoritative opening snapshot,
   and Cover Sheet, New Project, and page-setting editors own every record their
-  nested dialogs or Apply-to-All/navigation controls can mutate. Each queued
-  modal save explicitly transfers that lease to the mutation and reacquires the
-  same ownership before the dialog becomes interactive again. A late modal lease
-  result is rejected when its original database or bid context has changed.
-  Condition editor native destruction closes its lease session immediately,
-  before the modal loop unwinds; committed work still finishes, but cannot
-  reacquire an editor lease or change sidebar selection for the destroyed owner.
+  nested dialogs or Apply-to-All/navigation controls can mutate. A queued
+  modal save borrows that lease (`ModalEditLeaseSession.submit_mutation`): the
+  mutation runs under it, nothing is released or reacquired, and the dialog
+  keeps the same handle until it closes; a lease lost while a save is in flight
+  rejects the dialog when the save finishes. A late modal lease result is
+  rejected when its original database or bid context has changed. Condition
+  editor native destruction closes its lease session immediately, before the
+  modal loop unwinds; committed work still finishes and ends the lease once,
+  but cannot change sidebar selection for the destroyed owner.
+- SQL edit-lock lifecycle and ownership. A lock belongs to a session
+  (`OwnerSessionId`), never to a user: the same Windows user on two computers is
+  two owners. A selection or dialog lease holds its locks from grant until
+  deselect, page switch, dialog close, lease loss or shutdown, and every write
+  the owner makes on those resources (move, resize, rotate, property edit,
+  undo/redo, dialog save) borrows it. The coordinator registers lease tokens as
+  retained (`DatabaseSessionRegistry.register_lock(..., retained=True)`),
+  `BaseWriteService` sends them as `DatabaseMutationRequest.retained_lock_tokens`,
+  and the writer validates them with the other required tokens but deletes only
+  the transient ones (`_consumed_lock_tokens`); never let a commit delete a
+  long-lived lease. A handle-less write whose resources are all held by one of
+  the session's own active leases runs under that lease
+  (`_with_covering_edit_lease`). A property edit of the selected items keeps the
+  selection's lease (`_hold_geometry_edit_lease_for_items` in the plan handler,
+  `_hold_geometry_edit_lease_for_annotations` in the detached window): it never
+  releases the lock first, counts as one write in flight and settles once, so
+  its undo and redo run under the same lock. Union lock: an edit or dialog over
+  items that partly overlap the selection holds the union. The selection keeps
+  the locks of its own items until deselect, page switch or close; the edit
+  borrows them (`_identities_held_by_leases`; `LocalDraftRegistry.begin(...,
+  shared_identities=...)` ignores the overlap on borrowed items), locks only the
+  extra items, and releases those once when it commits or the dialog closes
+  (`_process_release_requests` keeps every lock another lease of the session
+  still holds). No overlapping item is unlocked in between. A surface never
+  shares with its own earlier lease: a second selection lease of the same surface
+  on an item it already holds is refused with
+  `LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR`, and a lock without
+  a live lease behind it is never borrowed. The main plan and detached windows count writes
+  in flight (`_geometry_edit_lease_holds`) and settle once per write
+  (`_settling_geometry_completion`): the lease is kept while the selection is
+  unchanged and editable, otherwise released. A refused or failed request leaves
+  no draft or lock behind, every release path ends a lease exactly once (a
+  second end is ignored), and an expired session's locks pass to the next
+  session that asks. `LocalDraftRegistry.begin` refuses only an overlap of
+  affected resources: a dependency (a selected takeoff's Condition or page) never
+  blocks another local edit, and a session's own commit never conflicts its own
+  drafts (`RemoteChangeReconciliationService.apply` skips the check for a local
+  completion). Remote-change conflict rule (`_draft_conflicts_with` in
+  `local_draft_registry.py`): a remote change conflicts a draft when it touches
+  the draft's affected resources (a move, edit or delete of the selected item,
+  or a change to what an open dialog edits). A lease draft (a selection or a
+  dialog, `begin(..., writes_dependencies=False)` from `request_local_edit`)
+  only refers to its dependencies, so a remote edit of a selected takeoff's
+  Condition, page or layer keeps the selection and its lock; only their deletion
+  conflicts. A queued write (`writes_dependencies=True`, the default) also
+  conflicts on any change to its dependencies. A refusal names the owner and
+  computer from the Sessions row
+  (`COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON`); when others
+  hold several of the requested items the -3 query returns each of them and the
+  refusal names the first holder with the count
+  (`COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY_ON`). A refused
+  move, resize, rotate or nudge on the plan is never a dialog: the handler (and
+  the detached window) shows the refusal once in the status bar
+  (`AppEvents.PLAN_EDIT_REFUSAL_CHANGED`, `StatusPanel.set_plan_edit_notice`;
+  the detached window's own status bar) and sets the not-allowed cursor over
+  the selection (`set_geometry_edit_refused`). Repeated refusals of the same
+  selection are not posted again; the notice clears on another selection, a
+  granted attempt, or when the refused items become editable (the plan handler
+  checks each with `is_allowed(EDIT_PLAN_ITEMS, resource)` on the access
+  refresh; the detached window applies the same rule through
+  `set_resource_edit_check`, which `DetachedPageViewManager` wires to the same
+  `is_allowed` call, and keeps the notice when it has no check). There is no
+  per-item lock indicator on the drawing; the cursor and the notice are the
+  cue. Holder in refusals: a write refused because another session holds the
+  item names the holder. The store's failed acquire carries `LockHolder(user,
+  computer, item_count)` (only those three fields, never a session id or token)
+  on the `LOCKED` error (`SqlErrorDetails.lock_holder`,
+  `DatabaseCatalogError.lock_holder`), and the coordinator copies it to
+  `QueuedMutationResult.lock_holder` with the store's sentence as the message.
+  Explicit commands show it in a warning dialog through
+  `presentation/utils/lock_refusal.py` `show_lock_holder_refusal` ("Editing
+  Unavailable"): plan delete and bulk delete, plan property edits and paste in
+  the main window, annotation delete and property edits in the detached window;
+  dialog openers and Edit Condition already show the lease refusal message, and
+  Condition writes go through `present_queued_mutation_error`. Gestures (move,
+  resize, rotate, nudge) keep the status-bar notice. A locked bid stays silent.
+  Not yet carrying the holder: a dependency another session holds (the writer's
+  lock validation turns it into a CONFLICT) and the local `BaseWriteService`
+  pre-check on a stale lock poll (generic "The database rejected ..." text). A
+  local overlap shows `LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR`.
+  Each lock event logs one line (`_log_lock_event`: "SQL edit lock <event>:
+  <kind:key, at most five then (+N more)>; surface; session; client; database;
+  reason"): acquired, refused (held-by-another-session, open-in-this-session,
+  session-expired, ...), released and lost at INFO; renewed, borrowed and
+  release-ignored at DEBUG; never user or computer names or payloads.
+  `tests/helpers/sql/lock_hunt.py` replays seeded sequences over two to four
+  real coordinators and checks these rules after every step.
 - Delayed SQL hierarchy and Condition mutation completions may alter selection,
   placement, or inline-edit state only while their exact captured database and
   bid/project owner is still current. Pending-operation identities include that
@@ -1564,8 +1664,9 @@ infrastructure ----------|
   and reconcile the committed transaction instead. Pending presentation state is
   non-authoritative, affected resources remain non-editable until projection, and
   undo/redo history advances only after confirmed commit and successful
-  main-thread projection. Geometry previews hold coordinator-owned edit leases
-  through gesture completion; selecting geometry must refresh its cursor
+  main-thread projection. Geometry previews hold the selection's
+  coordinator-owned edit lease through gesture completion and keep it after the
+  write; selecting geometry must refresh its cursor
   affordance immediately even while a SQL lease request is pending. A queued
   mutation may be cancelled only before worker execution; if deletion is requested
   after a takeoff placement starts, retain that intent and serialize an
@@ -1599,8 +1700,9 @@ infrastructure ----------|
   collaboration worker.
 - Canonical SQL validation uses parameterized set-based batches for permission/context checks,
   ordered application locks, edit-lock and rowversion validation, entity versions,
-  `ChangeLog`, and the durable marker. Successfully consumed edit leases are
-  deleted in the same transaction; pre-commit failure and uncertain-commit paths
+  `ChangeLog`, and the durable marker. The edit locks a mutation consumes (its
+  required tokens minus `retained_lock_tokens`) are deleted in the same
+  transaction; pre-commit failure and uncertain-commit paths
   retain explicit cleanup/recovery. Takeoff-only local and remote reconciliation
   uses one snapshot with bounded multi-result hydration batches that stay below
   SQL driver parameter limits while constructing the existing validated DTO graph.
@@ -2155,7 +2257,7 @@ Layer writer guard: the Access single-layer UID writes `update_layer_show` and `
 
 User text from exceptions: `application/utils/user_text.py` decides which exception text may reach a person. `shared_user_text(error)` returns the text only when it equals a `shared/texts.py` constant or fills one of its templates exactly (`_LOG_` constants and templates with fewer than two literal words never match); `user_error_message(error, fallback)` returns a known file or network cause first, then that shared text, then the fallback. The SQL collaboration coordinator uses it for queued-change results, submission rejections, edit-lease denials and the projection failure it raises (`_user_failure_text`, which logs the replaced developer text at WARNING with the traceback; the generic sentence is `SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE`). The worker's disconnect messages reach the status panel and the open callback: an `OSError` shows `_os_error_message` (a known cause or the file-or-network sentence) and logs the detail, a `ValueError` shows `_user_failure_text` as both the state message and the reconciliation reason, a `DatabaseCatalogError` keeps its own text, and the drain message shown at shutdown goes through `_user_failure_text`. The SQL database dialog shows a `ValueError` only when it is a shared sentence (`_failure_message`; otherwise `SQL_DATABASE_DIALOG_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING` or `SQL_DATABASE_DIALOG_MESSAGE_SETUP_FAILED_UNEXPECTEDLY` with the exception), and an invalid typed database name is an input-validation warning. A file opened from the command line shows the `ImportResult` message, else `IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED`. Presentation queue-submit handlers show `queued_change_failure_message(exc)` (`presentation/utils/messagebox.py`) with the exception passed to the error helper. The Access and SQL writer schema refusals with `{operation}` are developer detail: the writers raise with `MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE` or `WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE` and keep the `*_LOG_*` detail as an exception note (`add_note`), so a logged traceback still names the table, columns and operation. A failed native DXF save raises an `OSError` (`FileNotFoundError` for a missing folder, the open error of a locked or read-only target, else `EIO`), so the export shows the write-failure sentence; an export with nothing to draw still returns `False` and shows the nothing-to-export sentence. A local import returns `ImportResult` (`application/dtos/import_result.py`: success, no bid, invalid takeoffs, damaged, unexpected; only a success is true); refusals carry the same shared sentence the queued SQL import shows (`OstImportRefusedError` subclasses in `ost_importer.py`, `OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED`, `OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED`), and an unexpected failure shows the handler's unexpected-import sentence. Compact/Repair shows an exception's own text only for `DatabaseMaintenanceError` (`application/interfaces/i_database_maintenance.py`, raised only with `shared/texts.py` constants by the MDB and SQL maintenance backends, the MDB maintenance lease and the maintenance service and handler); `maintenance_failure_message` shows a known file cause or the unexpected-maintenance sentence for anything else, and the caller logs the error with its traceback. An AI changeset apply that raises shows only a shared sentence (`shared_user_text`), else the applier's "The change was not saved.", and logs the error.
 
-Access engine client tasks: DAO must never open an Access file while an ODBC connection to the same file is open in the same process. Each such overlap strands one engine client task until the process ends, and after about 16 the process can no longer create or open databases ("Too many client tasks", -1036). `DatabaseCreator._create_schema` commits and closes its schema connection, then runs the DAO metadata step (`_apply_reference_schema_metadata`), then writes the seed rows through a new connection (`_insert_seed_data`); `DatabaseCreatorNoDaoOdbcOverlapTests` pins the order and `DatabaseCreatorRealAccessClientTaskTests` creates 24 databases in one process. Compact/Repair closes the pooled connections of the file before its DAO work (`MdbConnectionManager.maintenance`). Separately, ACE keeps process-level resources for every distinct Access file a process has opened, even after the connection closes; after a few dozen files (the full suite opens hundreds) a second concurrent connection to one file is refused with the same error, while new single connections still work. A test that needs concurrent connections to a generated Access database (a real window, or a reader and a writer on the same file such as `test_routed_writer_duplicates_app_created_access_bid`) therefore runs in its own process: decorate it with `in_access_child` from `tests/integration/ai_takeoff/access_app_support.py` (also exported by `tests/integration/selection/real_window_support.py`), and `RealWindow` refuses to start outside such a child.
+Access engine client tasks: DAO must never open an Access file while an ODBC connection to the same file is open in the same process. Each such overlap strands one engine client task until the process ends, and after about 16 the process can no longer create or open databases ("Too many client tasks", -1036). `DatabaseCreator._create_schema` commits and closes its schema connection, then runs the DAO metadata step (`_apply_reference_schema_metadata`), then writes the seed rows through a new connection (`_insert_seed_data`); `DatabaseCreatorNoDaoOdbcOverlapTests` pins the order and `DatabaseCreatorRealAccessClientTaskTests` creates 24 databases in one process. Compact/Repair closes the pooled connections of the file before its DAO work (`MdbConnectionManager.maintenance`). Separately, ACE keeps process-level resources for every distinct Access file a process has opened, even after the connection closes; after a few dozen files (the full suite opens hundreds) a second concurrent connection to one file is refused with the same error, while new single connections still work. A test that needs concurrent connections to a generated Access database (a real window, or a reader and a writer on the same file such as `test_routed_writer_duplicates_app_created_access_bid`) therefore runs in its own process: decorate it with `in_access_child` from `tests/integration/ai_takeoff/access_app_support.py` (also exported by `tests/integration/selection/real_window_support.py`), and `RealWindow` refuses to start outside such a child. The child is marked with `OSTV_AI_TAKEOFF_ACCESS_CHILD` set to the test's own id (`in_access_child_process`); never set that variable in a test run's environment. A leaked marker made every Access child test run in the parent process, which ran out of client tasks (10 failures in one combined run); `run_in_access_child` now fails at once, naming the variable, when it is set to anything but the running test's id.
 
 Real-window teardown and leak guards: `RealWindow` closes its window the way a person does (`MainWindow.close()`, then it waits for `_application_shutdown_finalized`), so every closeEvent cleanup step runs: plan view render workers stop, coordinators and the lifecycle participants shut down, and the shared connection pool closes. After teardown `RealWindow._assert_nothing_left_behind` fails the test when the shared pool still holds a connection, an `.ldb`/`.laccdb` lock file remains, a `PDFRenderWorker` thread is still alive or a new top-level widget survives. `tests/integration/selection/test_real_window_resources.py` proves the app closes its connections and lock file on unload and on window close. `tests/helpers/qt_leaks.py` holds the shared widget rule: `guard_top_level_widgets(self)` (call it at the start of a test or in `setUp`) fails a test that leaves an ownerless top-level widget alive after deferred deletes are flushed; popups owned by a live parent and Qt's tooltip label are not leaks. Delete every parentless widget a test creates (`shiboken6.delete` or `deleteLater`); `close()` alone keeps it alive, and a closed widget destroyed later by garbage collection or during another test's application palette change corrupted the heap (`test_plan_sidebar` left a `ConditionsSidebar` that made the cover sheet theme test crash).
 

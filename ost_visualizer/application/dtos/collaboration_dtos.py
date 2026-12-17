@@ -317,6 +317,13 @@ class ResourceLock:
 
 
 @dataclass(frozen=True)
+class LockHolder:
+    user: str
+    computer: str
+    item_count: int = 1
+
+
+@dataclass(frozen=True)
 class EditLeaseRequest:
     database_id: str
     draft_id: str
@@ -846,6 +853,7 @@ class QueuedMutationResult:
     conflict: SynchronizationConflict | None = None
     commit_attempted: bool = False
     rejection_reason: MutationRejectionReason | None = None
+    lock_holder: LockHolder | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -979,6 +987,7 @@ class DatabaseMutationRequest:
     block_bid_child_locks: bool = False
     block_bid_active_editors: bool = False
     bid_lock_exempt: bool = False
+    retained_lock_tokens: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         try:

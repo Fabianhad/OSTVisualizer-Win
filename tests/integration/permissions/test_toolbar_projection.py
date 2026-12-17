@@ -62,6 +62,7 @@ from tests.application.services.write_permission_support import (
     _ProjectData as _permissions__ProjectData,
     _TransactionMonitor as _permissions__TransactionMonitor,
 )
+from tests.helpers.qt_leaks import guard_top_level_widgets
 from tests.presentation.managers.permission_support import (
     _FakeAccess as _permissions__FakeAccess,
     _FakeAction as _permissions__FakeAction,
@@ -705,3 +706,129 @@ class _ProjectSelectionUiState(_permissions__ToolbarUiState):
 
     def get_selected_bid_refs(self):
         return []
+
+
+class ConditionEditFollowsLiveLocksTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        guard_top_level_widgets(self)
+        registry = DatabaseDescriptorRegistry()
+        descriptor = DatabaseDescriptor.for_sql_server(
+            SqlServerDatabaseLocation(server="localhost", database="OSTV_IT_LOCKS"),
+            schema_version=SQL_SCHEMA_V1.version,
+        )
+        registry.register(descriptor)
+        self.database_id = descriptor.database_id
+        project_data = _permissions__ProjectData()
+        project_data.bid_ref = BidRef(self.database_id, "7")
+        self.ui_state = _permissions__ToolbarUiState(project_data.bid_ref)
+
+        class _AllowedProbe:
+            def can_edit(self, _database_id):
+                return True
+
+        self.capabilities = DatabaseCapabilityService(registry, _AllowedProbe())
+        self.capabilities.mark_connected(self.database_id)
+        self.capabilities.set_collaboration_state(
+            self.database_id, SynchronizationState.HEALTHY
+        )
+        self.manager = UIAccessManager(
+            _permissions__EventBus(),
+            _permissions__License(),
+            _permissions__TransactionMonitor(),
+            project_data,
+            self.ui_state,
+            self.capabilities,
+        )
+        self.coordinator = ToolbarStateCoordinator(
+            self.ui_state, self.manager, project_data
+        )
+        self.sidebar = ConditionsSidebar(None)
+        self.addCleanup(self.sidebar.deleteLater)
+        self.sidebar.load_conditions(
+            {
+                "c1": Condition(uid="c1", name="First", ref_no=1),
+                "c2": Condition(uid="c2", name="Second", ref_no=2),
+            },
+            {},
+            "Project",
+        )
+        self.coordinator.set_conditions_sidebar(self.sidebar)
+        self.coordinator.set_plan_view(_permissions__FakePlanView())
+        self.coordinator.set_tab_widget(_permissions__FakeTabWidget(TAB_INDEX_TAKEOFF))
+        self.requested = []
+        self.sidebar.edit_requested.connect(self.requested.append)
+
+    def highlight(self, uids):
+        self.ui_state.highlighted_condition_uids = set(uids)
+        self.sidebar.highlight_conditions(set(uids))
+        self.coordinator.refresh()
+
+    def remote_locks(self, *uids, conflicted=()):
+        self.capabilities.update_collaboration_resources(
+            self.database_id,
+            frozenset(ResourceRef("condition", uid, 7) for uid in uids),
+            frozenset(ResourceRef("condition", uid, 7) for uid in conflicted),
+        )
+        self.manager.refresh()
+
+    def can_edit(self, uid):
+        self.requested.clear()
+        item = self.sidebar._condition_items[uid]
+        self.sidebar._on_item_double_clicked(item, 0)
+        double_click = self.requested == [[uid]]
+        self.requested.clear()
+        self.sidebar._on_edit_clicked()
+        click = self.requested == [[uid]]
+        self.requested.clear()
+        self.sidebar._edit_context_conditions([uid])
+        context = self.requested == [[uid]]
+        button = self.sidebar._edit_btn.isEnabled()
+        states = {button, double_click, click, context}
+        self.assertEqual(len(states), 1, (button, double_click, click, context))
+        return button
+
+    def test_a_shrinking_highlight_never_leaves_edit_enabled_on_a_locked_item(self):
+        self.highlight({"c1", "c2"})
+        self.remote_locks("c1")
+        self.ui_state.highlighted_condition_uids = {"c1"}
+        self.sidebar.highlight_conditions({"c1"})
+        self.assertFalse(self.can_edit("c1"))
+
+    def test_edit_follows_every_lock_transition_of_the_selected_condition(self):
+        self.highlight({"c1"})
+        self.assertTrue(self.can_edit("c1"))
+        self.remote_locks("c1")
+        self.assertFalse(self.can_edit("c1"), "another session acquired it")
+        self.highlight({"c2"})
+        self.assertTrue(self.can_edit("c2"), "another Condition is free")
+        self.highlight({"c1"})
+        self.assertFalse(self.can_edit("c1"))
+        self.remote_locks()
+        self.assertTrue(self.can_edit("c1"), "the owner released it")
+        self.remote_locks("c1")
+        self.capabilities.set_collaboration_state(
+            self.database_id, SynchronizationState.CATCHING_UP
+        )
+        self.manager.refresh()
+        self.assertFalse(self.can_edit("c1"))
+        self.capabilities.update_collaboration_resources(self.database_id, frozenset())
+        self.capabilities.set_collaboration_state(
+            self.database_id, SynchronizationState.HEALTHY
+        )
+        self.manager.refresh()
+        self.assertTrue(self.can_edit("c1"), "the owner's lock expired")
+        self.remote_locks(conflicted=("c1",))
+        self.assertFalse(self.can_edit("c1"), "a local conflict")
+        self.remote_locks()
+        self.assertTrue(self.can_edit("c1"), "the conflict was cleared")
+
+    def test_a_refused_editor_is_free_again_as_soon_as_the_owner_releases(self):
+        self.highlight({"c1"})
+        self.remote_locks("c1")
+        self.assertFalse(self.can_edit("c1"))
+        self.remote_locks()
+        self.assertTrue(self.can_edit("c1"))

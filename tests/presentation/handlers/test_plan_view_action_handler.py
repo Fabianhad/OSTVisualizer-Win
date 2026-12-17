@@ -26,6 +26,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     EditLeaseHandle,
     EditLeaseLoss,
     EditLeaseResult,
+    LockHolder,
     MutationExecutionResult,
     MutationOutcomeStatus,
     MutationRejectionReason,
@@ -103,7 +104,10 @@ from ost_visualizer.presentation.texts import (
     UNDO_REDO_SERVICE_TITLE_REDO,
     UNDO_REDO_SERVICE_TITLE_UNDO,
 )
-from ost_visualizer.presentation.utils import messagebox as messagebox_module
+from ost_visualizer.presentation.utils import (
+    lock_refusal as lock_refusal_module,
+    messagebox as messagebox_module,
+)
 from ost_visualizer.presentation.utils.annotation_defaults import (
     apply_config_owned_annotation_defaults,
     build_placed_annotation_spec,
@@ -354,6 +358,9 @@ class FakePlanView:
     def disable_geometry_edit_leasing(self):
         self.geometry_lease_pending = set()
         self.geometry_lease_granted = set()
+
+    def set_geometry_edit_refused(self, refused):
+        self.geometry_edit_refused = bool(refused)
 
 
 class _FakeConfigModel:
@@ -1576,8 +1583,10 @@ class FakeAccess:
     def __init__(self, allowed_features):
         self.allowed_features = set(allowed_features)
 
-    def is_allowed(self, feature):
-        return feature in self.allowed_features
+    def is_allowed(self, feature, resource=None):
+        return feature in self.allowed_features and resource not in getattr(
+            self, "held_elsewhere", set()
+        )
 
 
 class _PlanViewActionHandlerFixture(unittest.TestCase):
@@ -8850,7 +8859,7 @@ class PlanViewActionHandlerOnGeometryEditLeaseRequestedTests(
 ):
     """PlanViewActionHandler.on_geometry_edit_lease_requested."""
 
-    def test_sql_geometry_lease_is_acquired_before_preview_and_consumed_by_write(self):
+    def test_sql_geometry_lease_is_acquired_before_preview_and_kept_by_the_write(self):
         data = FakeProjectData()
         data.takeoffs["t1"] = Takeoff(
             uid="t1", condition_uid="c1", page_uid="p1", position=[0.0, 0.0]
@@ -8902,9 +8911,10 @@ class PlanViewActionHandlerOnGeometryEditLeaseRequestedTests(
         queued_options = write.queued_geometry[0][2]
         self.assertIs(queued_options["edit_lease_handle"], handle)
         self.assertEqual(queued_options["dependency_resources"], dependencies)
+        # The write borrows the lease: the selection keeps the item locked.
         self.assertEqual(write.ended_edit_leases, [])
-        self.assertIsNone(handler._geometry_edit_lease_handle)
-        self.assertEqual(plan_view.geometry_lease_granted, set())
+        self.assertIs(handler._geometry_edit_lease_handle, handle)
+        self.assertEqual(plan_view.geometry_lease_granted, {"t1"})
 
     def test_sql_geometry_lease_is_released_when_selection_changes(self):
         data = FakeProjectData()
@@ -11147,7 +11157,7 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
         self.assertEqual(plan_view.restored_rotations, [rotations])
         self._assert_state_freed(plan_view, undo)
 
-    def test_a_refused_geometry_write_ends_the_unconsumed_edit_lease(self):
+    def test_a_refused_geometry_write_keeps_the_selection_lease(self):
         handler, plan_view, write, undo = self._handler()
         plan_view.selected = {"t1"}
         handler.on_geometry_edit_lease_requested(["t1"])
@@ -11171,12 +11181,15 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
         self.assertEqual(plan_view.geometry_lease_granted, {"t1"})
         with self.assertLogs(handler_module.logger, "WARNING"):
             handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
-        # The handle left the handler when the write was prepared, so the refusal must
-        # end it (a queued write would have consumed it).
-        self.assertEqual(write.ended_edit_leases, [handle])
-        self.assertIsNone(handler._geometry_edit_lease_handle)
-        self.assertEqual(plan_view.geometry_lease_granted, set())
+        # The refusal leaves the takeoff selected: the selection keeps its lease
+        # until it changes (a locked bid also takes edit access away, which
+        # releases it through reconcile_geometry_edit_access).
+        self.assertEqual(write.ended_edit_leases, [])
+        self.assertIs(handler._geometry_edit_lease_handle, handle)
+        self.assertEqual(plan_view.geometry_lease_granted, {"t1"})
         self._assert_state_freed(plan_view, undo)
+        handler.reconcile_geometry_edit_access(False)
+        self.assertEqual(write.ended_edit_leases, [handle])
 
     def test_a_refused_property_write_restores_the_state_for_every_entry_point(self):
         data = self._data()
@@ -11597,7 +11610,7 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
         self.assertEqual(plan_view.restored_rotations, [rotations])
         self._assert_state_freed(plan_view, undo)
 
-    def test_a_rejected_geometry_write_does_not_end_the_already_consumed_lease(self):
+    def test_a_rejected_geometry_write_keeps_the_selection_lease(self):
         handler, plan_view, write, undo = self._handler()
         plan_view.selected = {"t1"}
         handler.on_geometry_edit_lease_requested(["t1"])
@@ -11619,14 +11632,15 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
         )
         lease_callback(EditLeaseResult(True, handle=handle))
         handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
-        # the queued write took the handle over; the coordinator consumes it when it
-        # rejects the write, so the handler neither keeps nor ends it again
+        # The queued write borrows the handle; a rejection leaves the takeoff
+        # selected, so the selection keeps its lease.
         self.assertIs(write.queued_geometry[0][2]["edit_lease_handle"], handle)
-        self.assertIsNone(handler._geometry_edit_lease_handle)
+        self.assertIs(handler._geometry_edit_lease_handle, handle)
         self._deliver_twice(write.queued_geometry[0][-1])
         self.assertEqual(write.ended_edit_leases, [])
-        self.assertIsNone(handler._geometry_edit_lease_handle)
-        self.assertEqual(plan_view.geometry_lease_granted, set())
+        self.assertIs(handler._geometry_edit_lease_handle, handle)
+        self.assertEqual(handler._geometry_edit_lease_holds, 0)
+        self.assertEqual(plan_view.geometry_lease_granted, {"t1"})
         self._assert_state_freed(plan_view, undo)
 
     def test_a_rejected_property_write_restores_the_state_for_every_entry_point(self):
@@ -14492,18 +14506,273 @@ class PlanViewActionHandlerLateCompletionTests(_SqlFlowFixture):
         self.assertEqual(undo._forward_mutations, {})
         self.assertEqual(plan_view.selected, {"t1"})
 
-    def test_a_property_edit_ends_a_held_geometry_lease(self):
-        handler, plan_view, write, _data, _undo = self._flow_setup()
-        plan_view.selected = {"t1"}
-        handler.on_geometry_edit_lease_requested(["t1"])
+    def _held_lease(self, handler, plan_view, write, selected=("t1",)):
+        plan_view.selected = set(selected)
+        handler.on_geometry_edit_lease_requested(list(selected))
         handle, callback = PlanViewActionHandlerGeometryLeaseLifecycleTests._grant(
             write
         )
         callback(EditLeaseResult(True, handle=handle))
-        handler.on_set_negative(["t2"], True)
+        return handle
+
+    def test_a_property_edit_of_the_selected_item_keeps_its_lease_until_deselect(
+        self,
+    ):
+        handler, plan_view, write, _data, undo = self._flow_setup()
+        handle = self._held_lease(handler, plan_view, write)
+        handler.on_set_negative(["t1"], True)
+        self.assertEqual(
+            write.ended_edit_leases, [], "the lease was released before the commit"
+        )
+        self.assertIs(handler._geometry_edit_lease_handle, handle)
+        handler.on_plan_item_selection_changed([])
+        self.assertEqual(write.ended_edit_leases, [])
+        write.queued_properties[-1][-1](_committed())
+        self.assertEqual(write.ended_edit_leases, [])
+        self.assertIs(handler._geometry_edit_lease_handle, handle)
+        self.assertEqual(plan_view.geometry_lease_granted, {"t1"})
+        for step in (undo.undo, undo.redo):
+            step()
+            write.queued_properties[-1][-1](_committed())
+            self.assertEqual(write.ended_edit_leases, [])
+            self.assertIs(handler._geometry_edit_lease_handle, handle)
+        handler.on_plan_item_selection_changed([])
+        handler.on_plan_item_selection_changed([])
         self.assertEqual(write.ended_edit_leases, [handle])
         self.assertIsNone(handler._geometry_edit_lease_handle)
-        self.assertEqual(plan_view.geometry_lease_granted, set())
+
+    def test_a_refused_property_edit_keeps_the_selection_lease(self):
+        for status in (
+            MutationOutcomeStatus.REJECTED,
+            MutationOutcomeStatus.CONFLICT,
+            MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+        ):
+            with self.subTest(status=status):
+                handler, plan_view, write, _data, _undo = self._flow_setup()
+                handle = self._held_lease(handler, plan_view, write)
+                handler.on_set_negative(["t1"], True)
+                write.queued_properties[-1][-1](_failed(status))
+                self.assertEqual(write.ended_edit_leases, [])
+                self.assertIs(handler._geometry_edit_lease_handle, handle)
+                self.assertEqual(plan_view.geometry_lease_granted, {"t1"})
+
+    def test_a_property_edit_of_other_items_keeps_the_lease_until_its_commit(self):
+        handler, plan_view, write, _data, _undo = self._flow_setup()
+        handle = self._held_lease(handler, plan_view, write)
+        handler.on_set_negative(["t2"], True)
+        self.assertEqual(write.ended_edit_leases, [])
+        self.assertIs(handler._geometry_edit_lease_handle, handle)
+        write.queued_properties[-1][-1](_committed())
+        self.assertEqual(plan_view.selected, {"t2"})
+        self.assertEqual(write.ended_edit_leases, [handle])
+
+    def test_a_property_edit_beyond_the_selection_lease_keeps_it_until_settled(
+        self,
+    ):
+        for status in (
+            MutationOutcomeStatus.COMMITTED,
+            MutationOutcomeStatus.REJECTED,
+        ):
+            with self.subTest(status=status):
+                handler, plan_view, write, _data, _undo = self._flow_setup()
+                handle = self._held_lease(handler, plan_view, write)
+                handler.on_set_negative(["t1", "t2"], True)
+                handler.on_plan_item_selection_changed(["t1"])
+                self.assertEqual(write.ended_edit_leases, [])
+                self.assertIs(handler._geometry_edit_lease_handle, handle)
+                write.queued_properties[-1][-1](
+                    _committed()
+                    if status is MutationOutcomeStatus.COMMITTED
+                    else _failed(status)
+                )
+                self.assertEqual(plan_view.selected, {"t1", "t2"})
+                self.assertEqual(write.ended_edit_leases, [handle])
+
+
+class PlanViewActionHandlerLockHolderRefusalTests(_PlanViewActionHandlerFixture):
+    HELD = "This item is being edited by Alice on PC-7."
+    HELD_TWO = "2 of these items are being edited, the first by Alice on PC-7."
+
+    def _handler(self):
+        data = FakeProjectData()
+        for uid in ("t1", "t2"):
+            data.takeoffs[uid] = Takeoff(
+                uid=uid, condition_uid="c1", page_uid="p1", position=[0.0, 0.0]
+            )
+        plan_view = FakePlanView(data)
+        plan_view.selected = {"t1"}
+        write = FakeWriteService()
+        write.sql_collaboration_mutations = True
+        handler = self._paste_handler(plan_view=plan_view, write=write, data=data)
+        return handler, plan_view, write
+
+    @staticmethod
+    def _held(message=HELD, item_count=1, **fields):
+        values = {
+            "database_id": "bid.mdb",
+            "runtime_generation": 1,
+            "operation_id": str(uuid.uuid4()),
+            "outcome_status": MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+            "message": message,
+            "lock_holder": LockHolder("Alice", "PC-7", item_count),
+        }
+        values.update(fields)
+        return QueuedMutationResult(**values)
+
+    def _paste(self, handler):
+        payload = PlanItemsPastePayload(
+            source_bid_uid="7",
+            destination_bid_uid="7",
+            takeoff_source_uids=("source",),
+            takeoff_specs=(
+                InsertTakeoffSpec(
+                    condition_uid="c1",
+                    page_uid="p1",
+                    area_uid=None,
+                    position=[1.0, 2.0],
+                ),
+            ),
+        )
+        handler._queue_sql_plan_items_paste_payload(
+            BidRef("bid.mdb", "7"), "p1", payload, ()
+        )
+
+    def _cases(self):
+        return (
+            ("delete", lambda h: h.on_elements_deleted(["t1"]), "queued_deletes"),
+            (
+                "bulk delete",
+                lambda h: h.on_elements_deleted(["t1", "t2"]),
+                "queued_deletes",
+            ),
+            (
+                "property edit",
+                lambda h: h.on_set_negative(["t1"], True),
+                "queued_properties",
+            ),
+            ("paste", self._paste, "queued_pastes"),
+        )
+
+    def test_a_write_refused_by_another_session_names_the_holder_in_a_dialog(self):
+        for name, start, queue in self._cases():
+            for message, count in ((self.HELD, 1), (self.HELD_TWO, 2)):
+                with self.subTest(name, count=count):
+                    handler, plan_view, write = self._handler()
+                    start(handler)
+                    with patch.object(lock_refusal_module, "show_warning") as warning:
+                        getattr(write, queue)[-1][-1](
+                            self._held(message, item_count=count)
+                        )
+                    warning.assert_called_once_with(
+                        plan_view,
+                        texts.UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE,
+                        message,
+                    )
+
+    def test_other_failures_and_a_locked_bid_show_no_holder_dialog(self):
+        results = (
+            _failed(),
+            self._held(lock_holder=None),
+            self._held(
+                outcome_status=MutationOutcomeStatus.REJECTED,
+                rejection_reason=MutationRejectionReason.BID_LOCKED,
+                message=BID_LOCKED_MESSAGE,
+            ),
+        )
+        for name, start, queue in self._cases():
+            for result in results:
+                with self.subTest(name, result=result.outcome_status):
+                    handler, _plan_view, write = self._handler()
+                    start(handler)
+                    with patch.object(lock_refusal_module, "show_warning") as warning:
+                        getattr(write, queue)[-1][-1](result)
+                    warning.assert_not_called()
+
+
+class PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests(
+    _PlanViewActionHandlerFixture
+):
+    HELD = "This item is being edited by Alice on PC-7."
+
+    def _handler(self):
+        data = FakeProjectData()
+        for uid in ("t1", "t2"):
+            data.takeoffs[uid] = Takeoff(
+                uid=uid, condition_uid="c1", page_uid="p1", position=[0.0, 0.0]
+            )
+        plan_view = FakePlanView(data)
+        plan_view.selected = {"t1"}
+        write = FakeWriteService()
+        write.sql_collaboration_mutations = True
+        handler = self._paste_handler(plan_view=plan_view, write=write, data=data)
+        return handler, plan_view, write
+
+    @staticmethod
+    def _notices(handler):
+        return [
+            payload["message"]
+            for name, payload in handler._event_bus.events
+            if name == AppEvents.PLAN_EDIT_REFUSAL_CHANGED
+        ]
+
+    def _attempt(self, handler, write, granted, message=""):
+        handler.on_geometry_edit_lease_requested(sorted(handler._plan_view.selected))
+        handle, callback = PlanViewActionHandlerGeometryLeaseLifecycleTests._grant(
+            write
+        )
+        if granted:
+            callback(EditLeaseResult(True, handle=handle))
+        else:
+            callback(EditLeaseResult(False, message))
+
+    def test_a_refused_gesture_names_the_holder_once_without_a_dialog(self):
+        handler, plan_view, write = self._handler()
+        with patch.object(handler_module, "show_warning") as warning:
+            self._attempt(handler, write, False, self.HELD)
+            for _repeat in range(3):
+                self._attempt(handler, write, False, self.HELD)
+        warning.assert_not_called()
+        self.assertEqual(self._notices(handler), [self.HELD])
+        self.assertTrue(plan_view.geometry_edit_refused)
+
+    def test_selecting_something_else_clears_the_refusal(self):
+        handler, plan_view, write = self._handler()
+        self._attempt(handler, write, False, self.HELD)
+        handler.on_plan_item_selection_changed(["t1"])
+        self.assertEqual(self._notices(handler), [self.HELD])
+        plan_view.selected = {"t2"}
+        handler.on_plan_item_selection_changed(["t2"])
+        self.assertEqual(self._notices(handler), [self.HELD, ""])
+        self.assertFalse(plan_view.geometry_edit_refused)
+        self._attempt(handler, write, False, self.HELD)
+        self.assertEqual(self._notices(handler), [self.HELD, "", self.HELD])
+
+    def test_a_granted_attempt_or_the_owners_release_clears_the_refusal(self):
+        handler, plan_view, write = self._handler()
+        self._attempt(handler, write, False, self.HELD)
+        self._attempt(handler, write, True)
+        self.assertEqual(self._notices(handler), [self.HELD, ""])
+        self.assertFalse(plan_view.geometry_edit_refused)
+        handler._release_geometry_edit_lease()
+        held = ResourceRef("takeoff", "t1", 7)
+        handler._ui_access_manager.held_elsewhere = {held}
+        self._attempt(handler, write, False, self.HELD)
+        handler.reconcile_geometry_edit_access(True)
+        self.assertEqual(self._notices(handler), [self.HELD, "", self.HELD])
+        handler._ui_access_manager.held_elsewhere = set()
+        handler.reconcile_geometry_edit_access(True)
+        self.assertEqual(self._notices(handler), [self.HELD, "", self.HELD, ""])
+        self.assertFalse(plan_view.geometry_edit_refused)
+
+    def test_a_refusal_without_a_reason_or_a_stale_reply_posts_nothing(self):
+        handler, plan_view, write = self._handler()
+        self._attempt(handler, write, False, "")
+        handler.on_geometry_edit_lease_requested(["t1"])
+        _handle, stale = PlanViewActionHandlerGeometryLeaseLifecycleTests._grant(write)
+        handler.on_plan_item_selection_changed([])
+        stale(EditLeaseResult(False, self.HELD))
+        self.assertEqual(self._notices(handler), [])
+        self.assertFalse(getattr(plan_view, "geometry_edit_refused", False))
 
 
 class PlanViewActionHandlerSqlGeometrySelectionTests(_PlanViewActionHandlerFixture):
@@ -14618,14 +14887,34 @@ class PlanViewActionHandlerGeometryWriteLeaseTests(_PlanViewActionHandlerFixture
         callback(EditLeaseResult(True, handle=handle))
         return handler, plan_view, write, data, handle
 
-    def test_the_lease_is_consumed_by_a_write_on_exactly_its_resources(self):
+    def test_the_lease_is_borrowed_by_a_write_on_exactly_its_resources(self):
         handler, plan_view, write, _data, handle = self._handler()
         handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
         self.assertIs(write.queued_geometry[0][2]["edit_lease_handle"], handle)
         self.assertEqual(write.ended_edit_leases, [])
+        self.assertIs(handler._geometry_edit_lease_handle, handle)
+        self.assertEqual(handler._geometry_edit_lease_selection, {"t1"})
+        self.assertEqual(handler._geometry_edit_lease_holds, 1)
+        self.assertEqual(plan_view.geometry_lease_granted, {"t1"})
+        # The pending write hides its items: that empty selection does not
+        # release the lease the write is using.
+        handler.on_plan_item_selection_changed([])
+        self.assertEqual(write.ended_edit_leases, [])
+        write.queued_geometry[0][-1](_committed())
+        self.assertEqual(write.ended_edit_leases, [])
+        self.assertEqual(handler._geometry_edit_lease_holds, 0)
+        self.assertEqual(plan_view.geometry_lease_granted, {"t1"})
+
+    def test_a_selection_change_during_the_write_releases_the_lease_after_it(self):
+        handler, plan_view, write, _data, handle = self._handler()
+        handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
+        plan_view.set_selected_uids({"t3"})
+        handler.on_plan_item_selection_changed(["t3"])
+        self.assertEqual(write.ended_edit_leases, [])
+        write.queued_geometry[0][-1](_committed())
+        write.queued_geometry[0][-1](_committed())
+        self.assertEqual(write.ended_edit_leases, [handle])
         self.assertIsNone(handler._geometry_edit_lease_handle)
-        self.assertEqual(handler._geometry_edit_lease_selection, set())
-        self.assertEqual(handler._geometry_edit_lease_request_id, "")
         self.assertEqual(plan_view.geometry_lease_granted, set())
 
     def test_other_resources_with_the_same_dependencies_do_not_reuse_the_lease(self):
@@ -20163,9 +20452,11 @@ class PlanViewActionHandlerQueueExceptionCleanupTests(_PlanViewActionHandlerFixt
                     self.assertEqual(write.queued_geometry, [])
                     self.assertEqual(plan_view.restored_positions, positions)
                     self.assertEqual(plan_view.restored_rotations, rotations)
-                    self.assertEqual(write.ended_edit_leases, [handle])
-                    self.assertIsNone(handler._geometry_edit_lease_handle)
-                    self.assertEqual(plan_view.geometry_lease_granted, set())
+                    # The takeoff stays selected, so its lease stays too.
+                    self.assertEqual(write.ended_edit_leases, [])
+                    self.assertIs(handler._geometry_edit_lease_handle, handle)
+                    self.assertEqual(handler._geometry_edit_lease_holds, 0)
+                    self.assertEqual(plan_view.geometry_lease_granted, {"t1"})
                     self._assert_freed(handler, plan_view, undo, {"t1"})
                     self._assert_pending_was_set_then_cleared(handler)
 
@@ -20208,8 +20499,13 @@ class PlanViewActionHandlerQueueExceptionCleanupTests(_PlanViewActionHandlerFixt
         ):
             handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
         self.assertIs(raised.exception, error)
-        self.assertEqual(len(logged.records), 2)
+        # The broken preview restore stops the completion before the selection
+        # comes back, so the lease is released after it, exactly once, and no
+        # hold is left behind that would block a later release.
+        self.assertEqual(len(logged.records), 1)
         self.assertEqual(ended, [handle])
+        self.assertIsNone(handler._geometry_edit_lease_handle)
+        self.assertEqual(handler._geometry_edit_lease_holds, 0)
         self.assertEqual(plan_view.pending_mutation_uids, set())
         self.assertEqual(undo.forward_mutations, [])
 
@@ -20292,7 +20588,9 @@ class PlanViewActionHandlerQueueExceptionCleanupTests(_PlanViewActionHandlerFixt
                     self._assert_freed(handler, plan_view, undo, {"t1"})
                     self._assert_pending_was_set_then_cleared(handler)
 
-    def test_a_property_queue_error_ends_a_held_geometry_lease_before_raising(self):
+    def test_a_property_queue_error_keeps_the_selection_lease_and_frees_the_rest(
+        self,
+    ):
         error = RuntimeError("queue unavailable")
         handler, plan_view, write, undo = self._handler(
             error, {"queue_plan_properties"}
@@ -20300,8 +20598,9 @@ class PlanViewActionHandlerQueueExceptionCleanupTests(_PlanViewActionHandlerFixt
         handle = self._grant_lease(handler, write, plan_view)
         with self.assertRaises(RuntimeError):
             handler.on_set_negative(["t1"], True)
-        self.assertEqual(write.ended_edit_leases, [handle])
-        self.assertIsNone(handler._geometry_edit_lease_handle)
+        self.assertEqual(write.ended_edit_leases, [])
+        self.assertIs(handler._geometry_edit_lease_handle, handle)
+        self.assertEqual(handler._geometry_edit_lease_holds, 0)
         self._assert_freed(handler, plan_view, undo, {"t1"})
 
     def test_an_annotation_insert_queue_error_frees_the_token_and_adds_no_history(self):
@@ -20793,14 +21092,18 @@ class PlanViewActionHandlerA3GapTests(_PlanViewActionHandlerFixture):
         self.assertEqual(handler._geometry_edit_lease_selection, set())
         self.assertEqual(plan_view.geometry_lease_granted, set())
 
-    def test_a_consumed_geometry_lease_clears_a_stale_request_id(self):
-        handler, _plan_view, write, _data, handle = (
+    def test_deselecting_after_a_move_releases_the_lease_exactly_once(self):
+        handler, plan_view, write, _data, handle = (
             PlanViewActionHandlerGeometryWriteLeaseTests._handler(self)
         )
-        handler._geometry_edit_lease_request_id = "stale-request"
         handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
-        self.assertIs(write.queued_geometry[0][2]["edit_lease_handle"], handle)
-        self.assertEqual(handler._geometry_edit_lease_request_id, "")
+        write.queued_geometry[0][-1](_committed())
+        self.assertEqual(write.ended_edit_leases, [])
+        plan_view.set_selected_uids(set())
+        handler.on_plan_item_selection_changed([])
+        handler.on_plan_item_selection_changed([])
+        self.assertEqual(write.ended_edit_leases, [handle])
+        self.assertIsNone(handler._geometry_edit_lease_handle)
 
     def test_a_failure_while_preparing_a_sql_property_write_frees_the_plan_state(self):
         data = self._data("t1")

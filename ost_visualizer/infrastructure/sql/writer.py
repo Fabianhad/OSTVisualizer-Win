@@ -293,6 +293,15 @@ class _DeferredIdentity(int):
         return str(self.resolved)
 
 
+def _consumed_lock_tokens(request: DatabaseMutationRequest) -> tuple[str, ...]:
+    retained = {token.casefold() for token in request.retained_lock_tokens}
+    return tuple(
+        token
+        for token in request.required_lock_tokens
+        if token.casefold() not in retained
+    )
+
+
 def _require_recorded_mutation(state: _SqlMutationState) -> None:
     if state.operation_error is not None:
         raise state.operation_error
@@ -680,7 +689,7 @@ class SqlProjectWriter(MdbWriter):
                     value=value,
                     resulting_versions=versions,
                     commit_attempted=True,
-                    consumed_lock_tokens=tuple(request.required_lock_tokens),
+                    consumed_lock_tokens=_consumed_lock_tokens(request),
                 )
             except BaseException as caught:
                 if not isinstance(caught, Exception):
@@ -1029,7 +1038,8 @@ class SqlProjectWriter(MdbWriter):
                 state.request.session_id,
                 json.dumps(
                     sorted(
-                        token.casefold() for token in state.request.required_lock_tokens
+                        token.casefold()
+                        for token in _consumed_lock_tokens(state.request)
                     ),
                     separators=(",", ":"),
                 ),

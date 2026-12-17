@@ -855,10 +855,11 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         self.assertEqual(nested_results, [(True, {})])
         self.assertEqual(len(queued), 2)
         self.assertEqual(queued[1][:3], ("sql-database", "7", {"notes": "Updated"}))
-        self.assertEqual(len(requested_leases), 3)
+        # Both saves borrow the one lease the dialog holds; closing ends it once.
+        self.assertEqual(len(requested_leases), 1)
         self.assertIs(queued[0][4], requested_leases[0])
-        self.assertIs(queued[1][4], requested_leases[1])
-        self.assertEqual(released_leases, [requested_leases[2]])
+        self.assertIs(queued[1][4], requested_leases[0])
+        self.assertEqual(released_leases, [requested_leases[0]])
         self.assertIn(
             "cover_sheet",
             {resource.resource_type for resource in requested_leases[0].resources},
@@ -1851,7 +1852,7 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
         self.assertEqual(prepared, ["sql-database"])
         self.assertEqual(completed, [False])
 
-    def test_the_real_dialog_keeps_its_draft_and_gets_a_lease_after_a_rejection(self):
+    def test_the_real_dialog_keeps_its_draft_and_its_lease_after_a_rejection(self):
         RealCoverSheetDialog = importlib.import_module(
             "tests.presentation.dialogs.cover_sheet.path_support"
         ).CoverSheetDialog
@@ -1936,14 +1937,15 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
             self.assertTrue(dialog.ok_button.isEnabled())
             self.assertEqual(dialog.edit_notes.toPlainText(), "Draft notes")
             self.assertNotEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
-            # the consumed lease is not ended again; a fresh one is held for the retry
+            # the rejected save borrowed the lease: it is still held for the retry
             self.assertEqual(ended, [])
-            self.assertIs(session._handle, second)
+            self.assertIs(session._handle, first)
+            self.assertEqual(granted, [second])
         finally:
             session.close()
             dialog.reject()
             dialog.deleteLater()
-        self.assertEqual(ended, [second])
+        self.assertEqual(ended, [first])
 
 
 class _SecondPassRecordingCoverSheetDialog:
@@ -2436,8 +2438,8 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
                     )
                 )
                 harness.open()
-                self.assertEqual(len(harness.requested), 3)
-                self.assertEqual(len(harness.ended), 1)
+                self.assertEqual(len(harness.requested), 1)
+                self.assertEqual(harness.ended, harness.requested)
 
     def _drive_master_save(self, harness, dialog, key, family, title):
         save = getattr(dialog.kwargs["sources"], key)
@@ -2464,11 +2466,12 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         )
         self.assertEqual(results, [(True, {"new-1": "7"})])
         self.assertEqual(harness.presented, [])
-        self.assertEqual(len(harness.requested), 2)
+        self.assertEqual(harness.requested, [initial])
         self.assertEqual(harness.ended, [])
         # A rejected save reports through the coordinator with this save's title.
         results.clear()
         self.assertTrue(save(changes, lambda *args: results.append(args)))
+        self.assertIs(harness.queued[-1][3]["edit_lease_handle"], initial)
         rejected = harness.callback(MutationOutcomeStatus.REJECTED, message="refused")
         harness.queued[-1][2](rejected)
         self.assertEqual(harness.presented, [("sql-database", title, rejected)])
@@ -2788,7 +2791,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
                     if locked
                     else ("cover_sheet", ("sql-database", "7", dialog_updates))
                 )
-                self.assertEqual(outcomes, [True, expected, True, 2, 0])
+                self.assertEqual(outcomes, [True, expected, True, 1, 0])
                 self.assertEqual(len(harness.queued), 1)
 
     def test_locked_bid_dialog_without_a_status_change_completes_without_queueing(self):
@@ -2812,7 +2815,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         harness.open()
         self.assertEqual(outcomes, [True, True])
         self.assertEqual(harness.queued, [])
-        self.assertEqual(len(harness.requested), 2)
+        self.assertEqual(len(harness.requested), 1)
         self.assertEqual(harness.presented, [])
 
     def test_nested_bid_areas_save_goes_through_the_lease_session(self):
@@ -2838,7 +2841,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         harness.on_exec = drive
         harness.open()
         self.assertEqual(results, [(True, {"tmp": "11"})])
-        self.assertEqual(len(harness.requested), 2)
+        self.assertEqual(len(harness.requested), 1)
 
     def test_access_locked_cover_sheet_saves_only_a_changed_job_status(self):
         for status, expect_update, expect_critical in (

@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import threading
 import unittest
@@ -16,6 +17,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ConcurrencyToken,
     DatabaseSession,
     HydratedDatabaseChangeBatch,
+    LockHolder,
     MutationOutcomeStatus,
     PresenceMode,
     ResourceLock,
@@ -30,6 +32,7 @@ from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
 )
 from ost_visualizer.infrastructure.sql.collaboration_store import (
+    _ACQUIRE_LOCKS_SQL,
     SqlCollaborationStore,
     _change_from_row,
 )
@@ -1039,7 +1042,7 @@ class CollaborationStoreCollaborationTests(unittest.TestCase):
             (
                 [(-1, -1, None, None)],
                 SqlErrorCode.LOCKED,
-                "Another session is changing the same SQL resource.",
+                "Another user is saving a change to this item. Try again in a moment.",
             ),
             (
                 [(-2, -1, None, None)],
@@ -1051,9 +1054,24 @@ class CollaborationStoreCollaborationTests(unittest.TestCase):
                 SqlErrorCode.LOCKED,
                 "This item is being edited by Alice.",
             ),
+            (
+                [(-3, 1, "Alice", "PC-7")],
+                SqlErrorCode.LOCKED,
+                "This item is being edited by Alice on PC-7.",
+            ),
+            (
+                [(-3, 0, "Alice", "PC-7"), (-3, 1, "Bob", "PC-9")],
+                SqlErrorCode.LOCKED,
+                "2 of these items are being edited, the first by Alice on PC-7.",
+            ),
+            (
+                [(-3, 0, "Alice", None), (-3, 1, "Alice", None)],
+                SqlErrorCode.LOCKED,
+                "2 of these items are being edited, the first by Alice.",
+            ),
         )
         for rows, code, message in cases:
-            with self.subTest(status=rows[0][0]):
+            with self.subTest(rows=rows):
                 cursor = _StoreCursor(fetchall=lambda _sql, rows=rows: rows)
                 store, lease = _store_with(cursor)
                 with self.assertRaises(SqlInfrastructureError) as raised:
@@ -1062,6 +1080,47 @@ class CollaborationStoreCollaborationTests(unittest.TestCase):
                 self.assertEqual(raised.exception.details.user_message, message)
                 self.assertEqual(lease.commits, 0)
                 self.assertEqual(lease.rollbacks, 1)
+
+    def test_a_held_refusal_carries_only_the_holders_user_and_computer(self):
+        resources = (
+            ResourceRef("takeoff", "18", 8),
+            ResourceRef("takeoff", "19", 8),
+        )
+        cases = (
+            ([(-3, 1, "Alice", "PC-7")], LockHolder("Alice", "PC-7", 1)),
+            (
+                [(-3, 0, "Alice", "PC-7"), (-3, 1, "Bob", "PC-9")],
+                LockHolder("Alice", "PC-7", 2),
+            ),
+            ([(-3, 1, "Alice", None)], LockHolder("Alice", "", 1)),
+        )
+        for rows, holder in cases:
+            with self.subTest(rows=rows):
+                cursor = _StoreCursor(fetchall=lambda _sql, rows=rows: rows)
+                store, _lease = _store_with(cursor)
+                with self.assertRaises(SqlInfrastructureError) as raised:
+                    store.acquire_locks("database", "session-77", resources, "op")
+                self.assertEqual(raised.exception.lock_holder, holder)
+                self.assertEqual(raised.exception.details.lock_holder, holder)
+        self.assertEqual(
+            [field.name for field in dataclasses.fields(LockHolder)],
+            ["user", "computer", "item_count"],
+        )
+        for rows in ([(-1, -1, None, None)], [(-2, -1, None, None)]):
+            with self.subTest(rows=rows):
+                cursor = _StoreCursor(fetchall=lambda _sql, rows=rows: rows)
+                store, _lease = _store_with(cursor)
+                with self.assertRaises(SqlInfrastructureError) as raised:
+                    store.acquire_locks("database", "session-77", resources, "op")
+                self.assertIsNone(raised.exception.lock_holder)
+
+    def test_a_refused_acquisition_returns_every_item_another_session_holds(self):
+        sql = _ACQUIRE_LOCKS_SQL
+        start = sql.index("ELSE IF EXISTS")
+        refusal = sql[start : sql.index("ELSE BEGIN UPDATE locks", start)]
+        self.assertIn("SELECT -3, requested.[Ordinal]", refusal)
+        self.assertNotIn("TOP", refusal)
+        self.assertTrue(refusal.rstrip().endswith("ORDER BY requested.[Ordinal];"))
 
     def test_lock_acquisition_rejects_empty_and_incomplete_results(self):
         resources = (ResourceRef("takeoff", "19", 19), ResourceRef("takeoff", "20", 19))

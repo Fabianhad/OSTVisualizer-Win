@@ -509,6 +509,20 @@ class UIAccessManager:
             can_edit_page_settings=can_edit_page_settings,
         )
 
+    def is_condition_edit_allowed(self, condition_uid: str) -> bool:
+        bid_ref = (
+            self._ui_state_manager.get_selected_bid_ref()
+            if self._ui_state_manager is not None
+            else None
+        )
+        if bid_ref is None or not condition_uid:
+            return False
+        bid_uid = int(bid_ref.bid_uid) if str(bid_ref.bid_uid).isdecimal() else None
+        return self.is_allowed(
+            Feature.EDIT_CONDITION,
+            ResourceRef("condition", str(condition_uid), bid_uid),
+        )
+
     def is_allowed(self, feature: Feature, resource: ResourceRef | None = None) -> bool:
         if resource is None:
             resource = self._current_resource_context(feature)

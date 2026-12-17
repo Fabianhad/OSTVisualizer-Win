@@ -81,7 +81,9 @@ class _FakeConditionsSidebar:
     def set_delete_enabled(self, _enabled):
         pass
 
-    def set_edit_enabled(self, _enabled, read_only_enabled=False):
+    def set_edit_enabled(
+        self, _enabled, read_only_enabled=False, condition_edit_allowed=None
+    ):
         pass
 
     def set_create_folder_enabled(self, enabled):

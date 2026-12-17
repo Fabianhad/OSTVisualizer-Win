@@ -28,8 +28,8 @@ class CurrentSqlWriteSchema:
         return table_name in self._columns
 
     def column_exists(self, table_name: str, column_name: str) -> bool:
-        self.require_column(table_name, column_name)
-        return True
+        self.require_table(table_name)
+        return column_name in self._columns[table_name]
 
     def require_table(self, table_name: str) -> None:
         if not self.table_exists(table_name):

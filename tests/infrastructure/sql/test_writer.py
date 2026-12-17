@@ -5483,7 +5483,10 @@ class WriterInsertValuesTests(unittest.TestCase):
 
     def test_a_value_for_an_unknown_column_is_refused_by_the_schema(self):
         connection = _ScriptedConnection()
-        with self.assertRaisesRegex(SqlInfrastructureError, "dbo.BidLayers.Nope"):
+        with self.assertRaisesRegex(
+            SqlInfrastructureError,
+            r"^The current SQL schema is missing BidLayers\.Nope\.$",
+        ):
             _plain_writer()._execute_insert_values(
                 connection.cursor(),
                 self._schema(),
@@ -8079,6 +8082,43 @@ class WriterSecondPassSurvivorTests(unittest.TestCase):
         self.assertEqual(validation[1], expected)
         self.assertEqual(finish[5], expected)
         self.assertEqual(len(finish), 14)
+
+    def test_a_retained_lease_token_is_validated_but_not_consumed(self):
+        writer, descriptor, server = _strict_writer()
+        resource, mutate = _record_database_update(descriptor)
+        lease = "AAAAAAAA-0000-0000-0000-000000000001"
+        transient = "bbbbbbbb-0000-0000-0000-000000000002"
+        request = self._request(
+            descriptor,
+            resources=(resource,),
+            required_lock_tokens=(lease, transient),
+            retained_lock_tokens=(lease.lower(),),
+        )
+        with server.patched():
+            result = writer.execute(request, mutate)
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(result.consumed_lock_tokens, (transient,))
+        finish = next(
+            params
+            for connection in server.connections
+            for cursor in connection.cursors
+            for sql, params in cursor.executed
+            if "DECLARE @Changes TABLE" in sql
+        )
+        validation = next(
+            params
+            for connection in server.connections
+            for cursor in connection.cursors
+            for sql, params in cursor.executed
+            if "DECLARE @MutationResources TABLE" in sql
+        )
+        # the selection's lock is still checked, but the commit keeps its row
+        self.assertEqual(
+            validation[1],
+            '["aaaaaaaa-0000-0000-0000-000000000001",'
+            '"bbbbbbbb-0000-0000-0000-000000000002"]',
+        )
+        self.assertEqual(finish[5], '["bbbbbbbb-0000-0000-0000-000000000002"]')
 
     def test_insert_refusals_name_every_missing_column_and_the_operation(self):
         schema = CurrentSqlWriteSchema(SQL_SCHEMA_V1.core_schema)

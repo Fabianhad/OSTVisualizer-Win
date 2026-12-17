@@ -55,6 +55,48 @@
 
 ### Fixed
 
+- **Delete Bid works on SQL Server.** Deleting a bid on a shared SQL database
+  failed with "The current SQL schema does not support
+  dbo.BidPageSettings.BidUID." and kept the bid. Delete Bid, Duplicate Bid and
+  reading a bid now work, and every row of the deleted bid is removed.
+- **Refusals name who is editing.** Deleting or changing the properties of
+  items another user is editing now shows "This item is being edited by
+  <name> on <computer>." (or how many items are taken
+  and who has the first one) instead of silently doing nothing. This also
+  applies in the annotation and view windows, where the message now goes away
+  only when you select something else, your next attempt succeeds, or the
+  other user is done.
+- **Editing more than you selected keeps your selection reserved.** When a
+  change or dialog covers the selected items plus others, the selected items
+  stay reserved for you the whole time, and the others are reserved only until
+  the change is saved or the dialog closes.
+- **A selected item stays yours on a shared SQL database.** After you moved a
+  selected takeoff, another user could select and move it while you still had
+  it selected. Now an item stays reserved for you through moves, resizing,
+  rotating, edits and undo until you deselect it, change pages or close the bid.
+- **Edit Condition opens while a takeoff is selected.** Edit Condition no
+  longer refuses with "A local edit already owns one of the requested
+  resources." because a takeoff on that Condition is selected, and the refusal
+  no longer stays after the other dialog closes. When another user is editing
+  an item, the message now names them and their computer ("This item is being
+  edited by <name> on <computer>.").
+- **Another user's Condition edit no longer takes your selection.** On a shared
+  SQL database, when another user edits the Condition, page or layer of a
+  takeoff you have selected, your selection and its reservation now stay; only
+  deleting them, or a change to the item itself, ends it.
+- **Changing properties keeps the item reserved.** Changing the color, style
+  or text of the selected item, and undoing or redoing that change, no longer
+  releases the item for a moment so another user could take it.
+- **You are told when someone else is editing an item.** Moving, resizing,
+  rotating or nudging an item another user is editing now shows "This item is
+  being edited by <name> on <computer>." in the status bar and the not-allowed
+  cursor over it, instead of silently doing nothing. For several items it names
+  the first user and how many are taken. The message shows once per attempt
+  and goes away when you select something else or the other user is done.
+- **Edit Condition follows the item you right-click.** The Edit Condition
+  button and menu items now follow whether that Condition is free at that
+  moment, so they no longer stay enabled for a Condition another user is
+  editing, and come back as soon as that user is done.
 - **Themes change the whole window.** After switching themes, the Page,
   Area and Scale lists and the menus of the annotation tools no longer keep the
   colors of an earlier theme, and the arrow that opens an annotation tool's

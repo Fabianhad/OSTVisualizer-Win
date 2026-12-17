@@ -881,6 +881,27 @@ class CtrlDragTests(unittest.TestCase):
         self.assertEqual(view._selected_uids, set())
         self.assertEqual(viewport.cursor, Qt.CursorShape.ArrowCursor)
 
+    def test_a_selection_another_session_holds_shows_the_not_allowed_cursor(self):
+        view = self._make_view({"t1"})
+        viewport = _interaction_support_FakeCursorViewport()
+        view.viewport = lambda: viewport
+        view._last_mouse_vp_pos = QtCore.QPoint(10, 10)
+        over_item = {"value": True}
+        view.find_selected_movable_at = lambda _scene_pos: (
+            "t1" if over_item["value"] else None
+        )
+        view._update_cursor = lambda vp_pos=None: InputHandlerMixin._update_cursor(
+            view, vp_pos
+        )
+        SelectionManagerMixin.set_geometry_edit_refused(view, True)
+        self.assertEqual(viewport.cursor, Qt.CursorShape.ForbiddenCursor)
+        over_item["value"] = False
+        view._update_cursor()
+        self.assertEqual(viewport.cursor, Qt.CursorShape.ArrowCursor)
+        over_item["value"] = True
+        SelectionManagerMixin.set_geometry_edit_refused(view, False)
+        self.assertEqual(viewport.cursor, Qt.CursorShape.SizeAllCursor)
+
     def _make_named_view_resize_view(self):
         view = _interaction_support_InputHandlerHarness()
         view._snap_increments = 0

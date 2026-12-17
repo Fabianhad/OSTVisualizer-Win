@@ -78,6 +78,9 @@ class _SessionRegistry:
         self.requests.append(("locks", database_id, resources))
         return self.tokens
 
+    def retained_lock_tokens(self, _database_id, _resources):
+        return ()
+
 
 class _ConcurrencyTokens:
     def __init__(self):

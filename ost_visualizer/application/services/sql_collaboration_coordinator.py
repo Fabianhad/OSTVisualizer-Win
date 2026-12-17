@@ -9,13 +9,14 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ...domain.services.file_error_reasons import file_error_reason
 from ...shared.texts import (
+    LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
     SQL_COLLABORATION_COORDINATOR_LOG_A_RELOAD_IS_ALREADY_PENDING,
     SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_IS_SCHEDULED,
     SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_WAS_STARTED,
@@ -23,6 +24,7 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_LOG_NO_RELOAD_WAS_STARTED,
     SQL_COLLABORATION_COORDINATOR_LOG_SQL_CHANGES_COULD_NOT_BE_SHOWN,
     SQL_COLLABORATION_COORDINATOR_LOG_SQL_COLLABORATION_WORKER_STOPPED_AFTER_AN,
+    SQL_COLLABORATION_COORDINATOR_LOG_SQL_EDIT_LOCK_EVENT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_DURABLE_SQL_OPERATION_DOES_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED,
@@ -36,7 +38,6 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE_2,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_ONE_OF_THE_REQUESTED_RESOURCES_IS,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RECOVERING_THE_AUTHORITATIVE_SQL_STATE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOAD_THE_DATABASE_TO_SHOW,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOADING_THE_LATEST_CHANGES_AGAIN,
@@ -130,6 +131,7 @@ from ..events.app_events import AppEvents
 from ..interfaces.i_database_catalog import DatabaseCatalogError
 from ..utils.non_cryptographic_random import NonCryptographicRandom
 from ..utils.user_text import shared_user_text, user_error_message
+from .local_draft_registry import new_draft
 from .synchronization_conflict_publisher import publish_synchronization_conflict
 
 if TYPE_CHECKING:
@@ -184,6 +186,34 @@ def _user_failure_text(error: BaseException) -> str:
     return user_error_message(
         error, SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
     )
+
+
+_LOCK_LOG_RESOURCES = 5
+
+
+def _lock_resources_text(resources) -> str:
+    names = [
+        f"{resource.resource_type}:{resource.resource_id}" for resource in resources
+    ]
+    shown = ",".join(names[:_LOCK_LOG_RESOURCES]) or "-"
+    extra = len(names) - _LOCK_LOG_RESOURCES
+    return f"{shown} (+{extra} more)" if extra > 0 else shown
+
+
+def _lock_refusal_reason(error: BaseException) -> str:
+    if isinstance(error, DatabaseCatalogError):
+        if error.session_expired:
+            return "session-expired"
+        if error.credential_required:
+            return "credentials"
+        if error.read_only_required:
+            return "read-only"
+        if error.retryable:
+            return "retryable"
+        return "held-by-another-session"
+    if isinstance(error, OSError):
+        return "connection"
+    return f"error:{type(error).__name__}"
 
 
 def _cleanup_error_text(error: BaseException) -> str:
@@ -1243,35 +1273,48 @@ class SqlCollaborationCoordinator:
             return
         first_resource = normalized_resources[0]
         try:
-            draft = self._local_drafts.begin(
-                draft_type=(
-                    resource_definition(first_resource.resource_type).family.value
-                    + "_editor"
-                ),
-                database_id=database_id,
-                bid_uid=next(
-                    (
-                        resource.bid_uid
-                        for resource in normalized_resources
-                        if resource.bid_uid is not None
+            draft = self._local_drafts.add(
+                new_draft(
+                    draft_type=(
+                        resource_definition(first_resource.resource_type).family.value
+                        + "_editor"
                     ),
-                    None,
+                    database_id=database_id,
+                    bid_uid=next(
+                        (
+                            resource.bid_uid
+                            for resource in normalized_resources
+                            if resource.bid_uid is not None
+                        ),
+                        None,
+                    ),
+                    page_uid=(
+                        int(first_resource.resource_id)
+                        if first_resource.resource_type == "page"
+                        and first_resource.resource_id.isdecimal()
+                        else None
+                    ),
+                    owning_surface=owning_surface,
+                    affected_resources=normalized_resources,
+                    dependency_resources=normalized_dependencies,
+                    base_tokens=self._concurrency_tokens.tokens_for_resources(
+                        database_id, normalized_resources
+                    ),
+                    operation_id=operation_id,
+                    writes_dependencies=False,
                 ),
-                page_uid=(
-                    int(first_resource.resource_id)
-                    if first_resource.resource_type == "page"
-                    and first_resource.resource_id.isdecimal()
-                    else None
+                shared_identities=self._identities_held_by_leases(
+                    runtime, normalized_resources, other_than_surface=owning_surface
                 ),
-                owning_surface=owning_surface,
-                affected_resources=normalized_resources,
-                dependency_resources=normalized_dependencies,
-                base_tokens=self._concurrency_tokens.tokens_for_resources(
-                    database_id, normalized_resources
-                ),
-                operation_id=operation_id,
             )
         except ValueError as exc:
+            self._log_lock_event(
+                "refused",
+                database_id,
+                normalized_resources,
+                surface=owning_surface,
+                reason="open-in-this-session",
+            )
             self._dispatch_lease_result(
                 callback,
                 EditLeaseResult(
@@ -1786,6 +1829,7 @@ class SqlCollaborationCoordinator:
             request.typed_request,
             PendingMutationState.EXECUTING,
         )
+        request = self._with_covering_edit_lease(runtime, request)
         prepared = self._prepare_mutation_draft(runtime, request)
         if prepared is None:
             return
@@ -1819,6 +1863,9 @@ class SqlCollaborationCoordinator:
                 outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
                 message=(
                     _os_error_message(exc) if isinstance(exc, OSError) else str(exc)
+                ),
+                lock_holder=(
+                    exc.lock_holder if isinstance(exc, DatabaseCatalogError) else None
                 ),
             )
         except (RuntimeError, ValueError) as exc:
@@ -1903,6 +1950,13 @@ class SqlCollaborationCoordinator:
                 lease_handle,
             )
             if draft is None:
+                self._log_lock_event(
+                    "refused",
+                    request.database_id,
+                    request.resources,
+                    surface=request.owning_surface,
+                    reason=f"lease-expired operation {request.operation_id}",
+                )
                 self._dispatch_mutation_result(
                     request.callback,
                     QueuedMutationResult(
@@ -1918,25 +1972,30 @@ class SqlCollaborationCoordinator:
                 return None
             return draft, list(lease_handle.locks)
         try:
-            draft = self._local_drafts.begin(
-                draft_type=(
-                    resource_definition(first_resource.resource_type).family.value
-                    + "_mutation"
-                ),
-                database_id=request.database_id,
-                bid_uid=next(
-                    (
-                        resource.bid_uid
-                        for resource in request.resources
-                        if resource.bid_uid is not None
+            draft = self._local_drafts.add(
+                new_draft(
+                    draft_type=(
+                        resource_definition(first_resource.resource_type).family.value
+                        + "_mutation"
                     ),
-                    None,
+                    database_id=request.database_id,
+                    bid_uid=next(
+                        (
+                            resource.bid_uid
+                            for resource in request.resources
+                            if resource.bid_uid is not None
+                        ),
+                        None,
+                    ),
+                    page_uid=None,
+                    owning_surface=request.owning_surface,
+                    affected_resources=request.resources,
+                    dependency_resources=request.dependency_resources,
+                    operation_id=request.operation_id,
                 ),
-                page_uid=None,
-                owning_surface=request.owning_surface,
-                affected_resources=request.resources,
-                dependency_resources=request.dependency_resources,
-                operation_id=request.operation_id,
+                shared_identities=self._identities_held_by_leases(
+                    runtime, request.resources
+                ),
             )
         except ValueError as exc:
             self._dispatch_mutation_result(
@@ -1972,14 +2031,21 @@ class SqlCollaborationCoordinator:
                     request.database_id, all_resources
                 ),
             )
-            acquired.extend(
-                self._store.acquire_locks(
-                    request.database_id,
-                    session.session_id,
-                    request.resources,
-                    request.operation_id,
-                )
+            held = self._identities_held_by_leases(runtime, request.resources)
+            to_acquire = tuple(
+                resource
+                for resource in request.resources
+                if resource.lease_identity not in held
             )
+            if to_acquire:
+                acquired.extend(
+                    self._store.acquire_locks(
+                        request.database_id,
+                        session.session_id,
+                        to_acquire,
+                        request.operation_id,
+                    )
+                )
             self._local_drafts.activate(
                 draft.draft_id,
                 tuple(acquired),
@@ -2121,15 +2187,7 @@ class SqlCollaborationCoordinator:
         acquired: list,
         attempt: _MutationAttempt,
     ) -> None:
-        lease_handle = request.edit_lease_handle
-        if lease_handle is not None:
-            cleanup_failure = self._consume_mutation_edit_lease(
-                runtime,
-                session,
-                lease_handle,
-                attempt.consumed_lock_tokens,
-            )
-        else:
+        if request.edit_lease_handle is None:
             cleanup_failure = self._release_queued_mutation_resources(
                 runtime,
                 session,
@@ -2137,8 +2195,8 @@ class SqlCollaborationCoordinator:
                 tuple(acquired),
                 attempt.consumed_lock_tokens,
             )
-        if cleanup_failure is not None:
-            attempt.failure = cleanup_failure
+            if cleanup_failure is not None:
+                attempt.failure = cleanup_failure
         if attempt.result.outcome_status == MutationOutcomeStatus.COMMITTED:
             self._enter_projecting_state(request, attempt)
         if (
@@ -2234,44 +2292,113 @@ class SqlCollaborationCoordinator:
         }
         return draft if owned_tokens == handle_tokens else None
 
-    def _consume_mutation_edit_lease(
+    def _identities_held_by_leases(
         self,
         runtime: _DatabaseRuntime,
-        session: DatabaseSession,
-        handle: EditLeaseHandle,
-        consumed_lock_tokens: tuple[str, ...] = (),
-    ) -> DatabaseCatalogError | OSError | ValueError | None:
-        resource_key = frozenset(
-            resource.lease_identity for resource in handle.resources
-        )
+        resources: tuple[ResourceRef, ...],
+        *,
+        other_than_surface: str | None = None,
+    ) -> frozenset[tuple[str, str]]:
         with runtime.lock:
-            if runtime.draft_ids.get(resource_key) == handle.draft_id:
-                runtime.draft_ids.pop(resource_key, None)
-            for resource in handle.resources:
-                stored = runtime.owned_locks.get(resource.lease_identity)
-                expected = next(
-                    (
-                        lock
-                        for lock in handle.locks
-                        if lock.resource.lease_identity == resource.lease_identity
-                    ),
-                    None,
-                )
-                if (
-                    stored is not None
-                    and expected is not None
-                    and stored.lock_token == expected.lock_token
-                ):
-                    runtime.owned_locks.pop(resource.lease_identity, None)
-            runtime.edit_depth = max(0, runtime.edit_depth - 1)
-            if runtime.edit_depth == 0:
-                runtime.mode = PresenceMode.VIEWING
-        return self._release_queued_mutation_resources(
-            runtime,
-            session,
-            handle.draft_id,
-            handle.locks,
-            consumed_lock_tokens,
+            holders = [
+                (key, draft_id)
+                for key, draft_id in runtime.draft_ids.items()
+                if any(resource.lease_identity in key for resource in resources)
+            ]
+            owned = frozenset(
+                resource.lease_identity
+                for resource in resources
+                if resource.lease_identity in runtime.owned_locks
+            )
+        leased: set[tuple[str, str]] = set()
+        own_surface: set[tuple[str, str]] = set()
+        for key, draft_id in holders:
+            draft = self._local_drafts.get(draft_id)
+            if draft is None:
+                continue
+            if other_than_surface is not None and (
+                draft.owning_surface == other_than_surface
+            ):
+                own_surface.update(key)
+            else:
+                leased.update(key)
+        return frozenset(owned & (leased - own_surface))
+
+    def _with_covering_edit_lease(
+        self, runtime: _DatabaseRuntime, request: _QueuedMutation
+    ) -> _QueuedMutation:
+        if request.edit_lease_handle is not None:
+            self._log_lock_event(
+                "borrowed",
+                runtime.database_id,
+                request.resources,
+                surface=request.edit_lease_handle.owning_surface,
+                reason=f"operation {request.operation_id}",
+                level=logging.DEBUG,
+            )
+            return request
+        wanted = frozenset(resource.lease_identity for resource in request.resources)
+        with runtime.lock:
+            candidates = [
+                draft_id
+                for resource_key, draft_id in runtime.draft_ids.items()
+                if wanted <= resource_key
+            ]
+        for draft_id in candidates:
+            draft = self._local_drafts.get(draft_id)
+            if (
+                draft is None
+                or draft.state != LocalDraftState.ACTIVE
+                or draft.runtime_generation != runtime.generation
+            ):
+                continue
+            handle = EditLeaseHandle(
+                database_id=draft.database_id,
+                draft_id=draft.draft_id,
+                runtime_generation=draft.runtime_generation,
+                operation_id=draft.operation_id,
+                owning_surface=draft.owning_surface,
+                resources=draft.affected_resources,
+                dependency_resources=draft.dependency_resources,
+                locks=draft.leases,
+            )
+            self._log_lock_event(
+                "borrowed",
+                runtime.database_id,
+                request.resources,
+                surface=draft.owning_surface,
+                reason=f"operation {request.operation_id}",
+                level=logging.DEBUG,
+            )
+            return replace(
+                request, edit_lease_handle=handle, owning_surface=draft.owning_surface
+            )
+        return request
+
+    def _log_lock_event(
+        self,
+        event: str,
+        database_id: str,
+        resources,
+        *,
+        session_id: str = "",
+        surface: str = "",
+        reason: str = "",
+        level: int = logging.INFO,
+    ) -> None:
+        if not logger.isEnabledFor(level):
+            return
+        logger.log(
+            level,
+            SQL_COLLABORATION_COORDINATOR_LOG_SQL_EDIT_LOCK_EVENT.format(
+                event=event,
+                resources=_lock_resources_text(resources),
+                surface=surface or "-",
+                session=session_id or "-",
+                client=self._client_instance_id,
+                database=database_id,
+                reason=reason or "-",
+            ),
         )
 
     def _release_queued_mutation_resources(
@@ -2608,21 +2735,47 @@ class SqlCollaborationCoordinator:
             except queue.Empty:
                 return
             draft_id = request.draft_id
+            shareable = self._identities_held_by_leases(
+                runtime, request.resources, other_than_surface=request.owning_surface
+            )
             with runtime.lock:
                 session = runtime.session
-                already_owned = any(
-                    resource.lease_identity in runtime.owned_locks
+                owned = {
+                    resource.lease_identity
                     for resource in request.resources
+                    if resource.lease_identity in runtime.owned_locks
+                }
+                borrowed = tuple(
+                    runtime.owned_locks[identity]
+                    for identity in sorted(owned & shareable)
                 )
+            already_owned = bool(owned - shareable)
+            to_acquire = tuple(
+                resource
+                for resource in request.resources
+                if resource.lease_identity not in owned
+            )
             editable = self._capabilities.is_editable(request.database_id)
             if session is None or already_owned or not editable:
+                self._log_lock_event(
+                    "refused",
+                    request.database_id,
+                    request.resources,
+                    session_id=session.session_id if session is not None else "",
+                    surface=request.owning_surface,
+                    reason=(
+                        "open-in-this-session"
+                        if already_owned
+                        else ("no-session" if session is None else "not-editable")
+                    ),
+                )
                 self._local_drafts.finish(draft_id)
                 self._dispatch_lease_result(
                     callback,
                     EditLeaseResult(
                         False,
                         (
-                            SQL_COLLABORATION_COORDINATOR_MESSAGE_ONE_OF_THE_REQUESTED_RESOURCES_IS
+                            LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR
                             if already_owned
                             else (
                                 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_SESSION_IS_NOT
@@ -2645,20 +2798,29 @@ class SqlCollaborationCoordinator:
                         request.database_id, request.resources
                     ),
                 )
-                acquired.extend(
-                    self._store.acquire_locks(
-                        request.database_id,
-                        session.session_id,
-                        request.resources,
-                        request.operation_id,
+                if to_acquire:
+                    acquired.extend(
+                        self._store.acquire_locks(
+                            request.database_id,
+                            session.session_id,
+                            to_acquire,
+                            request.operation_id,
+                        )
                     )
-                )
                 self._local_drafts.activate(
                     draft_id,
-                    tuple(acquired),
+                    tuple(acquired) + borrowed,
                     runtime_generation=runtime.generation,
                 )
             except DatabaseCatalogError as exc:
+                self._log_lock_event(
+                    "refused",
+                    request.database_id,
+                    request.resources,
+                    session_id=session.session_id,
+                    surface=request.owning_surface,
+                    reason=_lock_refusal_reason(exc),
+                )
                 self._deny_edit_request(
                     request, draft_id, callback, session, acquired, str(exc)
                 )
@@ -2666,6 +2828,14 @@ class SqlCollaborationCoordinator:
                     raise
                 continue
             except OSError as exc:
+                self._log_lock_event(
+                    "refused",
+                    request.database_id,
+                    request.resources,
+                    session_id=session.session_id,
+                    surface=request.owning_surface,
+                    reason=_lock_refusal_reason(exc),
+                )
                 self._deny_edit_request(
                     request,
                     draft_id,
@@ -2676,6 +2846,14 @@ class SqlCollaborationCoordinator:
                 )
                 raise
             except ValueError as exc:
+                self._log_lock_event(
+                    "refused",
+                    request.database_id,
+                    request.resources,
+                    session_id=session.session_id,
+                    surface=request.owning_surface,
+                    reason=_lock_refusal_reason(exc),
+                )
                 self._deny_edit_request(
                     request,
                     draft_id,
@@ -2700,7 +2878,10 @@ class SqlCollaborationCoordinator:
                 for lock in acquired:
                     runtime.owned_locks[lock.resource.lease_identity] = lock
                     self._sessions.register_lock(
-                        request.database_id, lock.resource, lock.lock_token
+                        request.database_id,
+                        lock.resource,
+                        lock.lock_token,
+                        retained=True,
                     )
                 runtime.edit_depth += 1
                 runtime.mode = PresenceMode.EDITING
@@ -2715,7 +2896,14 @@ class SqlCollaborationCoordinator:
                 owning_surface=request.owning_surface,
                 resources=request.resources,
                 dependency_resources=request.dependency_resources,
-                locks=tuple(acquired),
+                locks=tuple(acquired) + borrowed,
+            )
+            self._log_lock_event(
+                "acquired",
+                request.database_id,
+                request.resources,
+                session_id=session.session_id,
+                surface=request.owning_surface,
             )
             self._dispatch_runtime_lease_result(
                 runtime,
@@ -2798,6 +2986,14 @@ class SqlCollaborationCoordinator:
                 or draft.dependency_resources != handle.dependency_resources
                 or draft.leases != handle.locks
             ):
+                self._log_lock_event(
+                    "release-ignored",
+                    handle.database_id,
+                    handle.resources,
+                    surface=handle.owning_surface,
+                    reason="already-ended" if draft is None else "stale-handle",
+                    level=logging.DEBUG,
+                )
                 continue
             with runtime.lock:
                 if handle.runtime_generation != runtime.generation:
@@ -2821,17 +3017,30 @@ class SqlCollaborationCoordinator:
                     continue
                 runtime.draft_ids.pop(resource_key)
                 session = runtime.session
+                still_held = frozenset().union(*runtime.draft_ids)
+                released = tuple(
+                    resource
+                    for resource in handle.resources
+                    if resource.lease_identity not in still_held
+                )
                 locks = tuple(
                     runtime.owned_locks.pop(resource.lease_identity)
-                    for resource in handle.resources
+                    for resource in released
                     if resource.lease_identity in runtime.owned_locks
                 )
-                for resource in handle.resources:
+                for resource in released:
                     self._sessions.remove_lock(runtime.database_id, resource)
                 runtime.edit_depth = max(0, runtime.edit_depth - 1)
                 if runtime.edit_depth == 0:
                     runtime.mode = PresenceMode.VIEWING
             self._local_drafts.finish(handle.draft_id)
+            self._log_lock_event(
+                "released",
+                runtime.database_id,
+                handle.resources,
+                session_id=session.session_id if session is not None else "",
+                surface=handle.owning_surface,
+            )
             if session is None:
                 continue
             for lock in locks:
@@ -2925,6 +3134,13 @@ class SqlCollaborationCoordinator:
             for owned_lock in owned_locks
         ]
         if renewed_locks:
+            self._log_lock_event(
+                "renewed",
+                runtime.database_id,
+                tuple(lock.resource for lock in renewed_locks),
+                session_id=updated.session_id,
+                level=logging.DEBUG,
+            )
             with runtime.lock:
                 for renewed in renewed_locks:
                     runtime.owned_locks[renewed.resource.lease_identity] = renewed
@@ -2932,6 +3148,7 @@ class SqlCollaborationCoordinator:
                         runtime.database_id,
                         renewed.resource,
                         renewed.lock_token,
+                        retained=True,
                     )
         if bid_uid is not None:
             users = self._store.list_presence(
@@ -3740,6 +3957,15 @@ class SqlCollaborationCoordinator:
             runtime.healthy = False
         for draft_id in draft_ids:
             self._local_drafts.finish(draft_id)
+        for loss in losses:
+            self._log_lock_event(
+                "lost",
+                runtime.database_id,
+                loss.resources,
+                session_id=session.session_id if session is not None else "",
+                surface=loss.owning_surface,
+                reason=reason,
+            )
         if losses:
             try:
                 self._dispatcher.dispatch(

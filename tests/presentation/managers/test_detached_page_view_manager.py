@@ -14,6 +14,7 @@ import tests.integration.pages.test_set_scale_apply as scale_fixture
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
+    ResourceRef,
 )
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
@@ -53,6 +54,7 @@ from ost_visualizer.presentation.managers.detached_page_view_manager import (
     _DetachedPlanIdentity,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import (
+    Feature,
     PlanSurfaceAccessState,
     UIAccessManager,
 )
@@ -1169,6 +1171,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         self.assertNotIn("coord_system", factory_options[0])
         self.assertIs(manager._window, windows[0])
         self.assertIsNotNone(manager._window_undo_service)
+        self.assertEqual(windows[0].resource_edit_check, manager._resource_edit_allowed)
         self.assertEqual(
             manager._ui_access_manager.listeners, [manager._refresh_access_state]
         )
@@ -6228,6 +6231,26 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
         manager._access_listener_registered = True
         manager._release_access_tracking()
         self.assertFalse(manager._access_listener_registered)
+
+    def test_the_window_asks_the_main_window_rule_whether_an_item_is_editable(self):
+        resource = ResourceRef("annotation", "text/a1", 7)
+        asked = []
+
+        class Access:
+            allowed = False
+
+            def is_allowed(self, feature, item=None):
+                asked.append((feature, item))
+                return self.allowed
+
+        access = Access()
+        manager = self._new_manager(_ui_access_manager=access)
+        self.assertFalse(manager._resource_edit_allowed(resource))
+        access.allowed = True
+        self.assertTrue(manager._resource_edit_allowed(resource))
+        self.assertEqual(asked, [(Feature.EDIT_PLAN_ITEMS, resource)] * 2)
+        manager._ui_access_manager = None
+        self.assertFalse(manager._resource_edit_allowed(resource))
 
     def test_access_listener_registration_is_idempotent_and_needs_an_access_manager(
         self,

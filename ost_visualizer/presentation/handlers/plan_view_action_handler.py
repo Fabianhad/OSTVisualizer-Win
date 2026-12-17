@@ -117,6 +117,7 @@ from ..utils.annotation_paste import (
 )
 from ..utils.font_catalog import resolve_font_definition
 from ..utils.keyword_options import reject_unknown_options
+from ..utils.lock_refusal import show_lock_holder_refusal
 from ..utils.messagebox import confirm, show_warning
 from ..utils.named_view_validation import (
     named_view_name_exists,
@@ -235,6 +236,9 @@ class PlanViewActionHandler:
         self._geometry_edit_lease_handle: EditLeaseHandle | None = None
         self._geometry_edit_lease_request_id = ""
         self._geometry_edit_lease_selection: set[str] = set()
+        self._geometry_edit_lease_holds = 0
+        self._geometry_edit_refusal: tuple[frozenset[str], str] | None = None
+        self._geometry_edit_refused_resources: tuple[ResourceRef, ...] = ()
 
     def _is_allowed(self, feature: Feature) -> bool:
         return self._ui_access_manager.is_allowed(feature)
@@ -259,19 +263,15 @@ class PlanViewActionHandler:
         error: Exception,
         *,
         history_token=None,
-        lease_handle: EditLeaseHandle | None = None,
     ) -> None:
         def finish_token() -> None:
             if self._undo_svc.is_forward_mutation_current(history_token):
                 self._undo_svc.finish_forward_mutation(history_token)
 
-        steps = []
-        if lease_handle is not None:
-            steps.append(lambda: self._write_svc.end_plan_edit_lease(lease_handle))
-        steps.append(
-            lambda: complete(queue_submission_failure_result(database_id, error))
-        )
-        steps.append(finish_token)
+        steps = [
+            lambda: complete(queue_submission_failure_result(database_id, error)),
+            finish_token,
+        ]
         for step in steps:
             try:
                 step()
@@ -488,9 +488,24 @@ class PlanViewActionHandler:
         self._geometry_edit_lease_handle = None
         self._geometry_edit_lease_selection.clear()
         self._geometry_edit_lease_request_id = ""
+        self._geometry_edit_lease_holds = 0
         self._plan_view.disable_geometry_edit_leasing()
         if handle is not None:
             self._write_svc.end_plan_edit_lease(handle)
+
+    def _settle_geometry_edit_lease(self, handle: EditLeaseHandle | None) -> None:
+        if handle is None or handle is not self._geometry_edit_lease_handle:
+            return
+        self._geometry_edit_lease_holds = max(0, self._geometry_edit_lease_holds - 1)
+        if self._geometry_edit_lease_holds:
+            return
+        selection = {str(uid) for uid in self._plan_view.get_selected_uids() if uid}
+        if selection == self._geometry_edit_lease_selection and self._is_allowed(
+            Feature.EDIT_PLAN_ITEMS
+        ):
+            self._plan_view.set_geometry_edit_lease_granted(selection)
+            return
+        self._release_geometry_edit_lease()
 
     def on_edit_lease_lost(self, loss: EditLeaseLoss) -> None:
         handle = self._geometry_edit_lease_handle
@@ -504,6 +519,7 @@ class PlanViewActionHandler:
         self._geometry_edit_lease_handle = None
         self._geometry_edit_lease_selection.clear()
         self._geometry_edit_lease_request_id = ""
+        self._geometry_edit_lease_holds = 0
         self._plan_view.disable_geometry_edit_leasing()
 
     def prepare_for_authoritative_refresh(self) -> None:
@@ -513,9 +529,41 @@ class PlanViewActionHandler:
     def reconcile_geometry_edit_access(self, allowed: bool) -> None:
         if not allowed:
             self._release_geometry_edit_lease()
+        if self._geometry_edit_refusal is not None and all(
+            self._ui_access_manager.is_allowed(Feature.EDIT_PLAN_ITEMS, resource)
+            for resource in self._geometry_edit_refused_resources
+        ):
+            self._clear_geometry_edit_refusal()
+
+    def _show_geometry_edit_refusal(
+        self,
+        selection: set[str],
+        resources: tuple[ResourceRef, ...],
+        message: str,
+    ) -> None:
+        refusal = (frozenset(selection), message)
+        if refusal == self._geometry_edit_refusal:
+            return
+        self._geometry_edit_refusal = refusal
+        self._geometry_edit_refused_resources = resources
+        self._plan_view.set_geometry_edit_refused(True)
+        self._event_bus.publish(AppEvents.PLAN_EDIT_REFUSAL_CHANGED, message=message)
+
+    def _clear_geometry_edit_refusal(self) -> None:
+        if self._geometry_edit_refusal is None:
+            return
+        self._geometry_edit_refusal = None
+        self._geometry_edit_refused_resources = ()
+        self._plan_view.set_geometry_edit_refused(False)
+        self._event_bus.publish(AppEvents.PLAN_EDIT_REFUSAL_CHANGED, message="")
 
     def on_plan_item_selection_changed(self, selected_uids: list) -> None:
         selection = {str(uid) for uid in selected_uids if uid}
+        refusal = self._geometry_edit_refusal
+        if refusal is not None and selection != refusal[0]:
+            self._clear_geometry_edit_refusal()
+        if self._geometry_edit_lease_holds:
+            return
         if (
             self._geometry_edit_lease_selection
             and selection != self._geometry_edit_lease_selection
@@ -648,9 +696,19 @@ class PlanViewActionHandler:
             ):
                 if result.handle is not None:
                     handler._write_svc.end_plan_edit_lease(result.handle)
+                refused_by_holder = (
+                    not result.granted
+                    and bool(result.message)
+                    and current_selection == selection
+                )
                 handler._geometry_edit_lease_selection.clear()
                 handler._plan_view.set_geometry_edit_lease_pending(set())
+                if refused_by_holder:
+                    handler._show_geometry_edit_refusal(
+                        current_selection, resources, result.message
+                    )
                 return
+            handler._clear_geometry_edit_refusal()
             handler._geometry_edit_lease_handle = result.handle
             handler._plan_view.set_geometry_edit_lease_granted(selection)
 
@@ -1443,6 +1501,9 @@ class PlanViewActionHandler:
             handler._mark_sql_completion_applied(result)
             handler._undo_svc.finish_forward_mutation(history_token)
 
+        complete = self._settling_geometry_completion(
+            complete, handler_ref, edit_lease_handle
+        )
         try:
             self._write_svc.queue_plan_geometry(
                 bid_ref.file_path,
@@ -1457,8 +1518,6 @@ class PlanViewActionHandler:
             )
         except ActiveBidLockedError:
             logger.warning("SQL plan geometry blocked: the active bid is locked")
-            if edit_lease_handle is not None:
-                self._write_svc.end_plan_edit_lease(edit_lease_handle)
             complete(locked_bid_refusal_result(bid_ref.file_path))
         except Exception as error:
             self._unwind_failed_submission(
@@ -1466,9 +1525,28 @@ class PlanViewActionHandler:
                 bid_ref.file_path,
                 error,
                 history_token=history_token,
-                lease_handle=edit_lease_handle,
             )
             raise
+
+    @staticmethod
+    def _settling_geometry_completion(complete, handler_ref, edit_lease_handle):
+        settled = False
+
+        def settle_after(result: QueuedMutationResult) -> None:
+            nonlocal settled
+            terminal = result.outcome_status not in {
+                MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
+            }
+            try:
+                complete(result)
+            finally:
+                handler = handler_ref()
+                if terminal and not settled and handler is not None:
+                    settled = True
+                    handler._settle_geometry_edit_lease(edit_lease_handle)
+
+        return settle_after
 
     def _claim_geometry_edit_lease(self, resources, dependencies):
         edit_lease_handle = self._geometry_edit_lease_handle
@@ -1479,10 +1557,7 @@ class PlanViewActionHandler:
             self._release_geometry_edit_lease()
             edit_lease_handle = None
         elif edit_lease_handle is not None:
-            self._geometry_edit_lease_handle = None
-            self._geometry_edit_lease_selection.clear()
-            self._geometry_edit_lease_request_id = ""
-            self._plan_view.disable_geometry_edit_leasing()
+            self._geometry_edit_lease_holds += 1
         return edit_lease_handle
 
     def _restore_geometry_preview(
@@ -1628,7 +1703,7 @@ class PlanViewActionHandler:
         committed_updates = options.get("committed_updates")
         preserve_selection = options.get("preserve_selection", False)
         owner_is_current = options.get("owner_is_current")
-        self._release_geometry_edit_lease()
+        held_lease = self._hold_geometry_edit_lease_for_items(bid_ref)
         history_token = self._undo_svc.begin_forward_mutation(bid_ref)
         try:
             page_identities = self._capture_page_identities(page_uids)
@@ -1649,6 +1724,7 @@ class PlanViewActionHandler:
             self._unwind_failed_preparation(
                 bid_ref, plan_uids, takeoff_uids, annotation_identities, history_token
             )
+            self._settle_geometry_edit_lease(held_lease)
             raise
         handler_ref = weakref.ref(self)
         terminal_delivered = False
@@ -1704,6 +1780,7 @@ class PlanViewActionHandler:
                 handler._undo_svc.finish_forward_mutation(history_token)
                 return
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
+                show_lock_holder_refusal(handler._plan_view, result)
                 restore_failed_selection(handler)
                 handler._undo_svc.finish_forward_mutation(history_token)
                 return
@@ -1748,7 +1825,45 @@ class PlanViewActionHandler:
                 restore_failed_selection(self)
             self._undo_svc.finish_forward_mutation(history_token)
 
-        return complete, abort
+        return self._settling_lease_after(complete, abort, held_lease)
+
+    def _settling_lease_after(self, complete, abort, held_lease):
+        handler_ref = weakref.ref(self)
+        settled = False
+
+        def settle() -> None:
+            nonlocal settled
+            handler = handler_ref()
+            if settled or handler is None:
+                return
+            settled = True
+            handler._settle_geometry_edit_lease(held_lease)
+
+        def settling_complete(result: QueuedMutationResult) -> None:
+            try:
+                complete(result)
+            finally:
+                if result.outcome_status not in {
+                    MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                    MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
+                }:
+                    settle()
+
+        def settling_abort() -> None:
+            try:
+                abort()
+            finally:
+                settle()
+
+        return settling_complete, settling_abort
+
+    def _hold_geometry_edit_lease_for_items(self, bid_ref) -> EditLeaseHandle | None:
+        handle = self._geometry_edit_lease_handle
+        if handle is None or handle.database_id != bid_ref.file_path:
+            self._release_geometry_edit_lease()
+            return None
+        self._geometry_edit_lease_holds += 1
+        return handle
 
     def _push_sql_property_history(
         self,
@@ -4556,6 +4671,7 @@ class PlanViewActionHandler:
                 )
             )
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
+                show_lock_holder_refusal(handler._plan_view, result)
                 handler._restore_plan_selection_if_current(
                     bid_ref,
                     page_uids,
@@ -5446,6 +5562,7 @@ class PlanViewActionHandler:
                     MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
                     MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
                 }:
+                    show_lock_holder_refusal(handler._plan_view, result)
                     active_bid = handler._ui_state.get_selected_bid_ref()
                     if (
                         active_bid == bid_ref
