@@ -108,8 +108,8 @@ from ..texts import (
     MENU_BUILDER_MENU_NEW,
     MENU_BUILDER_MENU_PROJECT,
     MENU_BUILDER_MENU_ROTATE_FLIP,
-    MENU_BUILDER_MENU_TABS,
     MENU_BUILDER_MENU_TAKEOFF,
+    MENU_BUILDER_MENU_TAKEOFF_TABS,
     MENU_BUILDER_MENU_THEME,
     MENU_BUILDER_MENU_TOOLBARS,
     MENU_BUILDER_MENU_TOOLS,
@@ -339,7 +339,7 @@ class MenuBuilder:
                 ),
                 (
                     "cascade",
-                    MENU_BUILDER_MENU_TABS,
+                    MENU_BUILDER_MENU_TAKEOFF_TABS,
                     [
                         (
                             "check",

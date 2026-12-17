@@ -24,6 +24,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ReconciliationResult,
     ResourceLock,
     ResourceRef,
+    lock_holder_message,
     session_identities_equal,
 )
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
@@ -1035,11 +1036,7 @@ class _FakeSqlServerState:
                 held = live.get(resource.lease_identity)
                 if held is not None and held["owner"] != session_id:
                     raise SqlInfrastructureError(
-                        SqlErrorDetails(
-                            SqlErrorCode.LOCKED,
-                            f"{resource.resource_type} {resource.resource_id} "
-                            "is being edited by another session.",
-                        )
+                        SqlErrorDetails(SqlErrorCode.LOCKED, lock_holder_message(None))
                     )
             granted = []
             for resource in ordered:

@@ -1,5 +1,7 @@
 import importlib
+import sys
 import unittest
+from unittest.mock import patch
 
 from tests.helpers import skips
 
@@ -136,6 +138,37 @@ class ReasonCatalogTests(unittest.TestCase):
 
         with patch.dict("os.environ", {"OSTV_REFERENCE_MDB": "  D:/copies/ref.mdb "}):
             self.assertEqual(skips.reference_mdb_path().as_posix(), "D:/copies/ref.mdb")
+
+
+class RuffCommandTests(unittest.TestCase):
+    def command(self, which, spec):
+        with (
+            patch.object(skips.shutil, "which", return_value=which) as found,
+            patch.object(
+                skips.importlib.util, "find_spec", return_value=spec
+            ) as module,
+        ):
+            command = skips.ruff_command()
+        return command, found.call_args_list, module.call_args_list
+
+    def test_the_executable_on_path_is_used_first(self):
+        command, found, module = self.command("C:/tools/ruff.exe", object())
+        self.assertEqual(command, ("C:/tools/ruff.exe",))
+        self.assertEqual([call.args for call in found], [("ruff",)])
+        self.assertEqual(module, [])
+
+    def test_without_the_executable_this_python_runs_the_installed_module(self):
+        command, _found, module = self.command(None, object())
+        self.assertEqual(command, (sys.executable, "-m", "ruff"))
+        self.assertEqual([call.args for call in module], [("ruff",)])
+
+    def test_ruff_installed_nowhere_gives_no_command(self):
+        command, _found, _module = self.command(None, None)
+        self.assertIsNone(command)
+
+    def test_the_guard_skips_only_when_there_is_no_command(self):
+        self.assertIn("installed", skips.RUFF)
+        self.assertIn("python -m pip install ruff", skips.RUFF)
 
 
 if __name__ == "__main__":

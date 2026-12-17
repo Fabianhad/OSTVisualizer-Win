@@ -1531,6 +1531,27 @@ WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING = (
 WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED = (
     "This bid is actively being edited by {owner}."
 )
+WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY_ON = (
+    "This bid is being changed by {owner} on {computer}."
+)
+WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING_EDITED_BY_ON = (
+    "This bid contains an item being edited by {owner} on {computer}."
+)
+WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED_BY_ON = (
+    "This bid is actively being edited by {owner} on {computer}."
+)
+WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ANOTHER_USER = (
+    "This item is being edited by another user."
+)
+WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY_ANOTHER_USER = (
+    "This bid is being changed by another user."
+)
+WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING_EDITED_BY_ANOTHER_USER = (
+    "This bid contains an item being edited by another user."
+)
+WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED_BY_ANOTHER_USER = (
+    "This bid is actively being edited by another user."
+)
 WRITER_MESSAGE_A_REQUIRED_SQL_EDIT_LOCK_EXPIRED = (
     "A required SQL edit lock expired before the write."
 )

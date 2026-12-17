@@ -106,6 +106,7 @@ class LockDatabase:
         ("ostv", "Sessions"): (
             "SessionId",
             "DisplayName",
+            "MachineName",
             "DisconnectedAt",
             "LastHeartbeatAt",
         ),
@@ -149,6 +150,7 @@ class LockDatabase:
         session_id: str,
         display_name: str,
         *,
+        computer: str | None = None,
         heartbeat_age: float = 0,
         disconnected: bool = False,
     ) -> LockDatabase:
@@ -156,6 +158,7 @@ class LockDatabase:
             (
                 session_id,
                 display_name,
+                computer,
                 self.at(0) if disconnected else None,
                 self.at(-heartbeat_age),
             )
@@ -232,8 +235,8 @@ class LockDatabase:
         database.execute("ATTACH DATABASE ':memory:' AS dbo")
         nocase = "TEXT"
         database.execute(
-            "CREATE TABLE ostv.Sessions (SessionId TEXT, "
-            "DisplayName TEXT, DisconnectedAt TEXT, LastHeartbeatAt TEXT)"
+            "CREATE TABLE ostv.Sessions (SessionId TEXT, DisplayName TEXT, "
+            "MachineName TEXT, DisconnectedAt TEXT, LastHeartbeatAt TEXT)"
         )
         database.execute(
             f"CREATE TABLE ostv.Locks (ResourceType {nocase}, ResourceId {nocase}, "
@@ -256,7 +259,7 @@ class LockDatabase:
         database.execute("CREATE TABLE dbo.Bids (UID INTEGER, JobStatusUID INTEGER)")
         database.execute("CREATE TABLE dbo.JobStatuses (UID INTEGER, Locked INTEGER)")
         database.executemany(
-            "INSERT INTO ostv.Sessions VALUES (?,?,?,?)", self.sessions
+            "INSERT INTO ostv.Sessions VALUES (?,?,?,?,?)", self.sessions
         )
         database.executemany("INSERT INTO ostv.Locks VALUES (?,?,?,?,?,?)", self.locks)
         database.executemany("INSERT INTO ostv.Presence VALUES (?,?,?)", self.presence)
@@ -287,7 +290,7 @@ class LockDatabase:
         return sql
 
     def violation(self, sql: str, params: tuple) -> tuple | None:
-        """The single row (Kind, Owner, ExpectedOrdinal, ActualToken) the writer's
+        """The single row (Kind, Owner, ExpectedOrdinal, ActualToken, Computer) the writer's
         validation statement returns for these rows, or None. The statement is run
         in two parts: its preamble (the three table variables filled from the three
         OPENJSON parameters) and its Violations CTE; both come from the text the

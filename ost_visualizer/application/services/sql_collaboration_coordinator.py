@@ -114,6 +114,7 @@ from ..dtos.collaboration_dtos import (
     ResourceLock,
     ResourceRef,
     SynchronizationState,
+    lock_holder_message,
     queued_takeoff_preview_uid,
     rejection_reason_message,
 )
@@ -130,13 +131,18 @@ from ..errors import (
 from ..events.app_events import AppEvents
 from ..interfaces.i_database_catalog import DatabaseCatalogError
 from ..utils.non_cryptographic_random import NonCryptographicRandom
-from ..utils.user_text import shared_user_text, user_error_message
+from ..utils.user_text import (
+    shared_user_sentence,
+    shared_user_text,
+    user_error_message,
+)
 from .local_draft_registry import new_draft
 from .synchronization_conflict_publisher import publish_synchronization_conflict
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from ..dtos.collaboration_dtos import SynchronizationConflict
     from ..interfaces.i_collaboration_store import ICollaborationStore
     from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
     from ..interfaces.i_database_session_registry import IDatabaseSessionRegistry
@@ -186,6 +192,26 @@ def _user_failure_text(error: BaseException) -> str:
     return user_error_message(
         error, SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
     )
+
+
+def _lock_refusal_text(error: DatabaseCatalogError) -> str:
+    if error.lock_holder is not None:
+        return lock_holder_message(error.lock_holder)
+    return _user_failure_text(error)
+
+
+def _conflict_refusal_text(conflict: SynchronizationConflict) -> str:
+    if conflict.lock_holder is not None:
+        return lock_holder_message(conflict.lock_holder)
+    shared = shared_user_sentence(conflict.reason)
+    if shared is not None:
+        return shared
+    logger.warning(
+        "SQL collaboration replaced %s conflict text with a user sentence: %s",
+        conflict.kind.value,
+        conflict.reason,
+    )
+    return SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
 
 
 _LOCK_LOG_RESOURCES = 5
@@ -1862,7 +1888,9 @@ class SqlCollaborationCoordinator:
                 operation_id=request.operation_id,
                 outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
                 message=(
-                    _os_error_message(exc) if isinstance(exc, OSError) else str(exc)
+                    _os_error_message(exc)
+                    if isinstance(exc, OSError)
+                    else _lock_refusal_text(exc)
                 ),
                 lock_holder=(
                     exc.lock_holder if isinstance(exc, DatabaseCatalogError) else None
@@ -2104,6 +2132,13 @@ class SqlCollaborationCoordinator:
         work_result: MutationExecutionResult,
         attempt: _MutationAttempt,
     ) -> None:
+        conflict = work_result.conflict
+        if work_result.rejection_reason is not None:
+            message = rejection_reason_message(work_result.rejection_reason)
+        elif conflict is not None:
+            message = _conflict_refusal_text(conflict)
+        else:
+            message = work_result.message
         attempt.result = QueuedMutationResult(
             database_id=request.database_id,
             runtime_generation=request.runtime_generation,
@@ -2111,14 +2146,11 @@ class SqlCollaborationCoordinator:
             created_resource_ids=work_result.created_resource_ids,
             authoritative_result=work_result.authoritative_result,
             outcome_status=work_result.outcome_status,
-            message=(
-                rejection_reason_message(work_result.rejection_reason)
-                if work_result.rejection_reason is not None
-                else work_result.message
-            ),
-            conflict=work_result.conflict,
+            message=message,
+            conflict=conflict,
             commit_attempted=work_result.commit_attempted,
             rejection_reason=work_result.rejection_reason,
+            lock_holder=conflict.lock_holder if conflict is not None else None,
         )
         if work_result.outcome_status == MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN:
             with self._lock:
@@ -2822,7 +2854,12 @@ class SqlCollaborationCoordinator:
                     reason=_lock_refusal_reason(exc),
                 )
                 self._deny_edit_request(
-                    request, draft_id, callback, session, acquired, str(exc)
+                    request,
+                    draft_id,
+                    callback,
+                    session,
+                    acquired,
+                    _lock_refusal_text(exc),
                 )
                 if not self._is_plain_denial(exc):
                     raise
@@ -3184,6 +3221,11 @@ class SqlCollaborationCoordinator:
                 runtime.generation,
                 session_generation,
                 frozenset(lock.resource for lock in external_locks),
+                {
+                    lock.resource: lock.holder
+                    for lock in external_locks
+                    if lock.holder is not None
+                },
             ),
         )
 
@@ -4013,7 +4055,7 @@ class SqlCollaborationCoordinator:
         )
 
     def _publish_capability_change(self, payload) -> None:
-        database_id, generation, session_generation, locked_resources = payload
+        database_id, generation, session_generation, locked_resources, holders = payload
         if not self._is_session_current(
             database_id,
             generation,
@@ -4021,12 +4063,16 @@ class SqlCollaborationCoordinator:
         ):
             return
         current_status = self._capabilities.collaboration_status(database_id)
-        if current_status.locked_resources == locked_resources:
+        if (
+            current_status.locked_resources == locked_resources
+            and current_status.lock_holders == holders
+        ):
             return
         self._capabilities.update_collaboration_resources(
             database_id,
             locked_resources,
             current_status.conflicted_resources,
+            lock_holders=holders,
         )
         with self._publishing_own_event():
             self._event_bus.publish(

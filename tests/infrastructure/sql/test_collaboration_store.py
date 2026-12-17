@@ -1568,8 +1568,8 @@ class StoreStrictReadTests(unittest.TestCase):
             Reply.rows(("S1", "Ana", "1.0", 8, None, "editing")),
         )
         fixture.server.on(
-            "FROM [ostv].[Locks] l WHERE",
-            Reply.rows(("takeoff", "10", 8, "TOKEN")),
+            "FROM [ostv].[Locks] l LEFT JOIN [ostv].[Sessions] s",
+            Reply.rows(("takeoff", "10", 8, "TOKEN", "Ana", "PC-7")),
         )
         presence = fixture.run(lambda store: store.list_presence("db", 8, "me"))
         locks = fixture.run(lambda store: store.list_locks("db", "me", 8))
@@ -1578,11 +1578,26 @@ class StoreStrictReadTests(unittest.TestCase):
             [("S1", "Ana", None, PresenceMode.EDITING)],
         )
         self.assertEqual(
-            [(lock.resource, lock.lock_token) for lock in locks],
-            [(ResourceRef("takeoff", "10", 8), "TOKEN")],
+            [(lock.resource, lock.lock_token, lock.holder) for lock in locks],
+            [(ResourceRef("takeoff", "10", 8), "TOKEN", LockHolder("Ana", "PC-7"))],
         )
         self.assertEqual(
             [call["autocommit"] for call in fixture.server.connect_calls], [True, True]
+        )
+        fixture.server.assert_everything_closed()
+
+    def test_the_lock_listing_reads_each_holders_user_and_computer(self):
+        fixture = _StrictStoreFixture()
+        fixture.server.on(
+            "FROM [ostv].[Locks] l LEFT JOIN [ostv].[Sessions] s",
+            Reply.rows(("takeoff", "10", 8, "TOKEN", "Ana", "PC-7")),
+        )
+        fixture.run(lambda store: store.list_locks("db", "me", 8))
+        sql = " ".join(fixture.server.statements())
+        self.assertIn(
+            "s.[DisplayName], s.[MachineName] FROM [ostv].[Locks] l LEFT JOIN "
+            "[ostv].[Sessions] s ON s.[SessionId]=l.[OwnerSessionId] WHERE",
+            sql,
         )
         fixture.server.assert_everything_closed()
 
@@ -2115,7 +2130,7 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
         server.on("DELETE FROM [ostv].[Locks] WHERE [OwnerSessionId]=?", Reply.dml(1))
         server.on("DELETE FROM [ostv].[Locks] WHERE [LockToken]=?", Reply.dml(1))
         server.on("FROM [ostv].[Presence] p JOIN [ostv].[Sessions] s", Reply.rows())
-        server.on("FROM [ostv].[Locks] l WHERE", Reply.rows())
+        server.on("FROM [ostv].[Locks] l LEFT JOIN [ostv].[Sessions] s", Reply.rows())
         server.on("SELECT 1 FROM [ostv].[Sessions]", Reply.rows((1,)))
         server.on("UPDATE l SET [LastRenewedAt]", Reply.rows(("takeoff", "10", 8)))
         server.on(
@@ -2327,9 +2342,12 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
         fixture.server.rules.insert(
             0,
             (
-                lambda sql: "FROM [ostv].[Locks] l WHERE" in sql,
+                lambda sql: (
+                    "FROM [ostv].[Locks] l LEFT JOIN [ostv].[Sessions] s" in sql
+                ),
                 Reply.rows(
-                    ("takeoff", "10", 8, "TOKEN-1"), ("bid", "9", None, "TOKEN-2")
+                    ("takeoff", "10", 8, "TOKEN-1", "Ana", None),
+                    ("bid", "9", None, "TOKEN-2", None, None),
                 ),
             ),
         )
@@ -2353,10 +2371,10 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
         )
         locks = fixture.run(lambda s: s.list_locks("db", "me"))
         self.assertEqual(
-            [(lock.resource, lock.lock_token) for lock in locks],
+            [(lock.resource, lock.lock_token, lock.holder) for lock in locks],
             [
-                (ResourceRef("takeoff", "10", 8), "TOKEN-1"),
-                (ResourceRef("bid", "9"), "TOKEN-2"),
+                (ResourceRef("takeoff", "10", 8), "TOKEN-1", LockHolder("Ana", "")),
+                (ResourceRef("bid", "9"), "TOKEN-2", None),
             ],
         )
 

@@ -25,6 +25,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     EditLeaseLoss,
     EditLeaseResult,
     HydratedDatabaseChangeBatch,
+    LockHolder,
     MutationExecutionResult,
     MutationOutcomeStatus,
     MutationRejectionReason,
@@ -45,6 +46,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     SynchronizationConflict,
     canonical_mutation_request_hash,
     is_queued_takeoff_preview_uid,
+    lock_holder_message,
     ordered_lock_resources,
     queued_takeoff_preview_uid,
     rejection_reason_message,
@@ -2246,3 +2248,35 @@ class NonJsonNativePayloadValueTests(unittest.TestCase):
                     attempt(dt.time(8, 30))
                 with self.assertRaisesRegex(ValueError, "^Non-finite decimal"):
                     attempt(Decimal("NaN"))
+
+
+class LockHolderMessageTests(unittest.TestCase):
+    def test_the_refusal_names_the_holders_user_and_computer_when_known(self):
+        cases = (
+            (LockHolder("Ana", "PC-7"), "This item is being edited by Ana on PC-7."),
+            (LockHolder("Ana", ""), "This item is being edited by Ana."),
+            (
+                LockHolder("Ana", "PC-7", 3),
+                "3 of these items are being edited, the first by Ana on PC-7.",
+            ),
+            (
+                LockHolder("Ana", "", 2),
+                "2 of these items are being edited, the first by Ana.",
+            ),
+        )
+        for holder, message in cases:
+            with self.subTest(holder=holder):
+                self.assertEqual(lock_holder_message(holder), message)
+
+    def test_a_conflict_and_a_held_lock_carry_an_optional_holder(self):
+        resource = ResourceRef("takeoff", "10", 8)
+        self.assertIsNone(
+            SynchronizationConflict("db", resource, "changed").lock_holder
+        )
+        holder = LockHolder("Ana", "PC-7")
+        conflict = SynchronizationConflict("db", resource, "held", lock_holder=holder)
+        self.assertIs(conflict.lock_holder, holder)
+        lock = collaboration_dtos.ResourceLock("db", resource, "token")
+        self.assertIsNone(lock.holder)
+        held = collaboration_dtos.ResourceLock("db", resource, "token", holder)
+        self.assertIs(held.holder, holder)

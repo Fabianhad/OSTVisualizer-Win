@@ -15,7 +15,10 @@ from ..dtos.collaboration_dtos import (
     ExpectedResourceVersion,
     MutationOutcomeStatus,
     ResourceRef,
+    SynchronizationConflict,
+    SynchronizationConflictKind,
     canonical_mutation_request_hash,
+    lock_holder_message,
 )
 from ..events.app_events import AppEvents
 from ..interfaces.i_database_mutation_executor import (
@@ -53,6 +56,19 @@ class MutationGuards:
 
 
 _NO_MUTATION_GUARDS = MutationGuards()
+
+
+@dataclass(frozen=True)
+class _AdmittedMutation:
+    database_id: str
+    resources: tuple[ResourceRef, ...]
+    operation: Callable[[IMutationRecorder], object]
+    operation_id: str
+    mutation_type: str
+    request_hash: str
+    result_format_version: int
+    bid_lock_exempt: bool
+    guards: MutationGuards
 
 
 class BaseWriteService:
@@ -148,73 +164,119 @@ class DatabaseMutationWriteService(BaseWriteService):
             }
         )
         with self._concurrency_tokens.mutation_scope(database_id):
-            if not self._database_capability_service.is_editable(database_id):
-                self.logger.warning(
-                    BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_EDITING_IS
-                )
-                return DatabaseMutationResult(
-                    operation_id=operation_id,
-                    outcome_status=MutationOutcomeStatus.REJECTED,
-                )
-            for resource in resources:
-                if not self._database_capability_service.is_editable(
-                    database_id, resource
-                ):
-                    self.logger.warning(
-                        BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_ITS_RESOURCE
-                    )
-                    return DatabaseMutationResult(
+            result = self._local_refusal(database_id, resources, operation_id)
+            if result is None:
+                result = self._execute_admitted_mutation(
+                    _AdmittedMutation(
+                        database_id=database_id,
+                        resources=resources,
+                        operation=operation,
                         operation_id=operation_id,
-                        outcome_status=MutationOutcomeStatus.REJECTED,
+                        mutation_type=mutation_type,
+                        request_hash=request_hash,
+                        result_format_version=result_format_version,
+                        bid_lock_exempt=bid_lock_exempt,
+                        guards=guards,
                     )
-            session_id = self._session_registry.get(database_id)
-            self._concurrency_tokens.ensure_resources_loaded(database_id, resources)
-            expected_versions = self._concurrency_tokens.expected_versions(
-                database_id, resources
-            )
-            if guards.captured_versions:
-                versions = {item.resource: item for item in expected_versions}
-                versions.update(
-                    {item.resource: item for item in guards.captured_versions}
-                )
-                expected_versions = tuple(
-                    versions[resource] for resource in sorted(versions)
-                )
-            request = DatabaseMutationRequest(
-                database_id=database_id,
-                session_id=session_id,
-                operation_id=operation_id,
-                mutation_type=mutation_type,
-                request_hash=request_hash,
-                result_format_version=result_format_version,
-                resources=resources,
-                expected_versions=expected_versions,
-                required_lock_tokens=self._session_registry.lock_tokens(
-                    database_id, resources
-                ),
-                retained_lock_tokens=self._session_registry.retained_lock_tokens(
-                    database_id, resources
-                ),
-                block_bid_child_locks=guards.block_bid_child_locks,
-                block_bid_active_editors=guards.block_bid_active_editors,
-                bid_lock_exempt=bid_lock_exempt,
-            )
-            try:
-                result = self._mutation_executor.execute(request, operation)
-            except DatabaseConnectionUnavailableError as exc:
-                self.logger.warning(
-                    "Database mutation could not open its connection: %s",
-                    exc,
-                )
-                result = DatabaseMutationResult(
-                    operation_id=operation_id,
-                    outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
-                    failure_reason=str(exc),
-                )
-            if result.outcome_status == MutationOutcomeStatus.COMMITTED:
-                self._concurrency_tokens.apply_result(
-                    database_id, result.resulting_versions
                 )
         if result.conflict is not None and publish_conflict_event:
             publish_synchronization_conflict(self._event_bus, result.conflict)
+        return result
+
+    def _local_refusal(
+        self,
+        database_id: str,
+        resources: tuple[ResourceRef, ...],
+        operation_id: str,
+    ) -> DatabaseMutationResult | None:
+        if not self._database_capability_service.is_editable(database_id):
+            self.logger.warning(
+                BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_EDITING_IS
+            )
+            return DatabaseMutationResult(
+                operation_id=operation_id,
+                outcome_status=MutationOutcomeStatus.REJECTED,
+            )
+        for resource in resources:
+            if not self._database_capability_service.is_editable(database_id, resource):
+                self.logger.warning(
+                    BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_ITS_RESOURCE
+                )
+                return self._held_resource_refusal(database_id, resource, operation_id)
+        return None
+
+    def _held_resource_refusal(
+        self, database_id: str, resource: ResourceRef, operation_id: str
+    ) -> DatabaseMutationResult:
+        holder = self._database_capability_service.lock_holder(database_id, resource)
+        if holder is None:
+            return DatabaseMutationResult(
+                operation_id=operation_id,
+                outcome_status=MutationOutcomeStatus.REJECTED,
+            )
+        return DatabaseMutationResult(
+            operation_id=operation_id,
+            outcome_status=MutationOutcomeStatus.CONFLICT,
+            conflict=SynchronizationConflict(
+                database_id=database_id,
+                resource=resource,
+                reason=lock_holder_message(holder),
+                kind=SynchronizationConflictKind.LEASE,
+                lock_holder=holder,
+            ),
+        )
+
+    def _execute_admitted_mutation(
+        self, admitted: _AdmittedMutation
+    ) -> DatabaseMutationResult:
+        database_id = admitted.database_id
+        resources = admitted.resources
+        operation_id = admitted.operation_id
+        guards = admitted.guards
+        session_id = self._session_registry.get(database_id)
+        self._concurrency_tokens.ensure_resources_loaded(database_id, resources)
+        expected_versions = self._concurrency_tokens.expected_versions(
+            database_id, resources
+        )
+        if guards.captured_versions:
+            versions = {item.resource: item for item in expected_versions}
+            versions.update({item.resource: item for item in guards.captured_versions})
+            expected_versions = tuple(
+                versions[resource] for resource in sorted(versions)
+            )
+        request = DatabaseMutationRequest(
+            database_id=database_id,
+            session_id=session_id,
+            operation_id=operation_id,
+            mutation_type=admitted.mutation_type,
+            request_hash=admitted.request_hash,
+            result_format_version=admitted.result_format_version,
+            resources=resources,
+            expected_versions=expected_versions,
+            required_lock_tokens=self._session_registry.lock_tokens(
+                database_id, resources
+            ),
+            retained_lock_tokens=self._session_registry.retained_lock_tokens(
+                database_id, resources
+            ),
+            block_bid_child_locks=guards.block_bid_child_locks,
+            block_bid_active_editors=guards.block_bid_active_editors,
+            bid_lock_exempt=admitted.bid_lock_exempt,
+        )
+        try:
+            result = self._mutation_executor.execute(request, admitted.operation)
+        except DatabaseConnectionUnavailableError as exc:
+            self.logger.warning(
+                "Database mutation could not open its connection: %s",
+                exc,
+            )
+            result = DatabaseMutationResult(
+                operation_id=operation_id,
+                outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                failure_reason=str(exc),
+            )
+        if result.outcome_status == MutationOutcomeStatus.COMMITTED:
+            self._concurrency_tokens.apply_result(
+                database_id, result.resulting_versions
+            )
         return result

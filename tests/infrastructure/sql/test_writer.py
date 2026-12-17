@@ -24,6 +24,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     DatabaseMutationRequest,
     DatabaseMutationRequest as _DatabaseMutationRequest,
     ExpectedResourceVersion,
+    LockHolder,
     MutationOutcomeStatus,
     MutationRejectionReason,
     PlanTakeoffOwnership,
@@ -1037,7 +1038,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
             ("future_kind", None, "SQL edit-lock validation failed."),
         ):
             with self.subTest(kind=kind):
-                cursor = _Cursor((kind, owner, None, None))
+                cursor = _Cursor((kind, owner, None, None, None))
                 with self.assertRaises(SqlInfrastructureError) as raised:
                     SqlProjectWriter._validate_mutation_locks(
                         state, strict_cursor(cursor), {resource}
@@ -4121,7 +4122,9 @@ class WriterBidLockRuleTests(unittest.TestCase):
 
     def test_the_exemption_skips_only_the_bid_lock_check_not_the_other_violations(self):
         result, _request, _server, executed = self._run(
-            [self.TAKEOFF], exempt=True, violation=("item_owner", "Pat", None, None)
+            [self.TAKEOFF],
+            exempt=True,
+            violation=("item_owner", "Pat", None, None, None),
         )
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
         self.assertEqual(result.conflict.kind, SynchronizationConflictKind.LEASE)
@@ -4422,6 +4425,90 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
             database, [ResourceRef("takeoff", "10", 9)]
         )
         self._assert_committed(result, server, executed)
+
+    def test_a_held_item_or_dependency_names_the_holders_user_and_computer(self):
+        condition = ResourceRef("condition", "5", 8)
+        holder = LockHolder("Ana", "PC-A")
+
+        def database():
+            database = LockDatabase()
+            database.add_session(self.ME, "Me")
+            database.add_session("ana-session", "Ana", computer="PC-A")
+            return database.set_status(2, 0).set_bid(8, 2)
+
+        cases = (
+            (
+                "item",
+                database().add_lock(
+                    "takeoff", "10", "ana-session", self.LOCK_ID, bid_uid=8
+                ),
+                [self.TAKEOFF],
+                {},
+                "This item is being edited by Ana on PC-A.",
+            ),
+            (
+                "dependency",
+                database().add_lock(
+                    "condition", "5", "ana-session", self.LOCK_ID, bid_uid=8
+                ),
+                [self.TAKEOFF, condition],
+                {},
+                "This item is being edited by Ana on PC-A.",
+            ),
+            (
+                "parent bid",
+                database().add_lock("bid", "8", "ana-session", self.LOCK_ID),
+                [self.TAKEOFF],
+                {},
+                "This bid is being changed by Ana on PC-A.",
+            ),
+            (
+                "child of the bid",
+                database().add_lock(
+                    "takeoff", "10", "ana-session", self.LOCK_ID, bid_uid=8
+                ),
+                [self.BID],
+                {"block_bid_child_locks": True},
+                "This bid contains an item being edited by Ana on PC-A.",
+            ),
+            (
+                "active editor",
+                database().add_presence("ana-session", 8, "editing"),
+                [self.BID],
+                {"block_bid_active_editors": True},
+                "This bid is actively being edited by Ana on PC-A.",
+            ),
+        )
+        for label, rows, resources, kwargs, message in cases:
+            with self.subTest(case=label):
+                result, request, server, executed = self._run(rows, resources, **kwargs)
+                self._assert_lock_conflict(result, request, server, executed, message)
+                self.assertEqual(result.conflict.lock_holder, holder)
+
+    def test_a_holder_without_a_computer_name_is_named_by_user_alone(self):
+        database = self._database().add_lock("bid", "8", "ana-session", self.LOCK_ID)
+        result, request, server, executed = self._run(database, [self.TAKEOFF])
+        self._assert_lock_conflict(
+            result, request, server, executed, "This bid is being changed by Ana."
+        )
+        self.assertEqual(result.conflict.lock_holder, LockHolder("Ana", ""))
+
+    def test_other_writer_conflicts_carry_no_holder(self):
+        stale = self._database()
+        stale.add_version("takeoff", "10", b"\x00" * 7 + b"\x02")
+        result, _request, _server, _executed = self._run(
+            stale,
+            [self.TAKEOFF],
+            expected_versions=(
+                ExpectedResourceVersion(
+                    self.TAKEOFF, ConcurrencyToken.from_database(b"\x00" * 7 + b"\x01")
+                ),
+            ),
+        )
+        self.assertEqual(
+            result.conflict.kind, SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY
+        )
+        self.assertIsNone(result.conflict.lock_holder)
 
     def test_child_locks_block_a_bid_write_only_when_the_request_asks_for_it(self):
         database = self._database().add_lock(
@@ -6427,7 +6514,7 @@ class WriterPrepareAndValidationEdgeTests(unittest.TestCase):
                 {resource},
             )
 
-    def test_an_owner_conflict_without_a_display_name_still_reports_a_lock(self):
+    def test_an_owner_conflict_without_a_display_name_reports_a_plain_lock(self):
         resource = ResourceRef("takeoff", "10", 8)
         request = _DatabaseMutationRequest(
             database_id="database",
@@ -6443,14 +6530,17 @@ class WriterPrepareAndValidationEdgeTests(unittest.TestCase):
                 pass
 
             def fetchone(self):
-                return ("item_owner", None, None, None)
+                return ("item_owner", None, None, None, "PC-7")
 
         with self.assertRaises(SqlInfrastructureError) as raised:
             SqlProjectWriter._validate_mutation_locks(
                 SimpleNamespace(request=request), strict_cursor(_Cursor()), {resource}
             )
         self.assertEqual(raised.exception.details.code, SqlErrorCode.LOCKED)
-        self.assertEqual(str(raised.exception), "This item is being edited by .")
+        self.assertEqual(
+            str(raised.exception), "This item is being edited by another user."
+        )
+        self.assertIsNone(raised.exception.lock_holder)
 
 
 class WriterFinishChangePayloadTests(unittest.TestCase):
@@ -7115,8 +7205,8 @@ class WriterValidationPriorityTextTests(unittest.TestCase):
         sql = self._statement()
         self.assertTrue(
             sql.endswith(
-                "SELECT TOP (1) [Kind], [Owner], [ExpectedOrdinal], [ActualToken] "
-                "FROM Violations ORDER BY [Priority]"
+                "SELECT TOP (1) [Kind], [Owner], [ExpectedOrdinal], [ActualToken], "
+                "[Computer] FROM Violations ORDER BY [Priority]"
             )
         )
 
@@ -7745,8 +7835,8 @@ class _LockRulesOracle:
                         presence[1] == resource.bid_uid
                         and presence[2] == "editing"
                         and presence[0] != me
-                        and session[2] is None
-                        and session[3] >= alive_after
+                        and session[3] is None
+                        and session[4] >= alive_after
                     ):
                         found.append(
                             (ordinal * 10 + 3, "active_editor", {names[presence[0]]})

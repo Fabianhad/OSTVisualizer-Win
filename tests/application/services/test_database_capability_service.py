@@ -2,6 +2,7 @@ import unittest
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     CollaborationStatus,
+    LockHolder,
     ResourceRef,
     SynchronizationState,
 )
@@ -429,6 +430,54 @@ class DatabaseCapabilityBoundarySecondPassTests(unittest.TestCase):
             frozenset({ResourceRef("page", "9", 8)}),
         )
         self.assertIs(service.is_editable(descriptor.database_id), True)
+
+    def test_a_locked_resource_reports_the_holder_the_poll_saw(self):
+        service, _registry, descriptor, _probe = self._sql_service()
+        database_id = descriptor.database_id
+        service.mark_connected(database_id)
+        service.set_collaboration_state(database_id, SynchronizationState.HEALTHY)
+        takeoff = ResourceRef("takeoff", "10", 8)
+        bid = ResourceRef("bid", "9", 9)
+        conflicted = ResourceRef("page", "3", 8)
+        ana = LockHolder("Ana", "PC-7")
+        bob = LockHolder("Bob", "PC-9")
+        service.update_collaboration_resources(
+            database_id,
+            frozenset({takeoff, bid}),
+            frozenset({conflicted}),
+            lock_holders={takeoff: ana, bid: bob},
+        )
+        self.assertEqual(service.lock_holder(database_id, takeoff), ana)
+        self.assertEqual(
+            service.lock_holder(database_id, ResourceRef("page", "4", 9)), bob
+        )
+        self.assertIsNone(service.lock_holder(database_id, conflicted))
+        self.assertIsNone(
+            service.lock_holder(database_id, ResourceRef("takeoff", "11", 8))
+        )
+        service.add_collaboration_conflict(database_id, ResourceRef("page", "5", 8))
+        self.assertEqual(service.lock_holder(database_id, takeoff), ana)
+        service.clear_collaboration_conflicts(database_id)
+        self.assertEqual(service.lock_holder(database_id, takeoff), ana)
+        service.set_collaboration_state(database_id, SynchronizationState.HEALTHY)
+        self.assertEqual(service.lock_holder(database_id, takeoff), ana)
+        service.update_collaboration_resources(database_id, frozenset({takeoff}))
+        self.assertIsNone(service.lock_holder(database_id, takeoff))
+        self.assertFalse(service.is_editable(database_id, takeoff))
+
+    def test_an_access_or_unknown_database_has_no_lock_holder(self):
+        registry = DatabaseDescriptorRegistry()
+        access = DatabaseDescriptor.for_access(r"C:\data\holder.mdb")
+        registry.register(access)
+        service = DatabaseCapabilityService(registry, _PermissionProbe())
+        resource = ResourceRef("takeoff", "10", 8)
+        service.update_collaboration_resources(
+            access.database_id,
+            frozenset({resource}),
+            lock_holders={resource: LockHolder("bob", "PC-2")},
+        )
+        self.assertIsNone(service.lock_holder(access.database_id, resource))
+        self.assertIsNone(service.lock_holder("missing", resource))
 
     def test_resource_blocking_requires_matching_type_and_bid_scope(self):
         service, _registry, descriptor, _probe = self._sql_service()

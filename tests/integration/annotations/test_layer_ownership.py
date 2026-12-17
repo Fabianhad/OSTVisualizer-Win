@@ -58,6 +58,7 @@ from ost_visualizer.presentation.services.annotation_write_coordinator import (
 from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
 from ost_visualizer.presentation.windows.components.window import DetachedPageViewWindow
 from tests.helpers import skips
+from tests.integration.ai_takeoff.access_app_support import run_in_access_child
 from tests.integration.annotations.layer_ownership_support import (
     _AnnotationOps as _layer_ownership_support__AnnotationOps,
     _Connections as _layer_ownership_support__Connections,
@@ -376,6 +377,8 @@ class AnnotationLayerOwnershipTests(unittest.TestCase):
         self.assertEqual(annotation.layer_uid, "")
 
     def test_native_access_global_template_and_owned_layer_creation(self):
+        if run_in_access_child(self):
+            return
         pythoncom = importlib.import_module("pythoncom")
         importlib.import_module("win32com.client")
         win32com = importlib.import_module("win32com")

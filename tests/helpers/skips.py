@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import importlib
+import importlib.util
 import os
 import shutil
 import sys
@@ -54,8 +55,9 @@ NATIVE_WINDOWS_QT = (
 )
 NODE = "Requires Node.js on PATH: install Node.js to run the viewer script tests."
 RUFF = (
-    "Requires ruff on PATH: install it outside the app virtual environment "
-    "(python -m pip install ruff) to run the lint and format guard."
+    "Requires ruff installed on PATH or as a module of the Python running the "
+    "tests: install it with python -m pip install ruff to run the lint and "
+    "format guard."
 )
 POWERSHELL = "Requires Windows PowerShell (powershell.exe) on PATH: run it on Windows."
 ACCESS = (
@@ -219,6 +221,15 @@ def _posix_root() -> bool:
     return os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() == 0
 
 
+def ruff_command() -> tuple[str, ...] | None:
+    executable = shutil.which("ruff")
+    if executable is not None:
+        return (executable,)
+    if importlib.util.find_spec("ruff") is not None:
+        return (sys.executable, "-m", "ruff")
+    return None
+
+
 requires_slow_tests = unless(bool(os.environ.get("OSTV_SLOW_TESTS")), SLOW_TESTS)
 requires_sql_integration = unless(
     _environment_flag("OSTV_SQL_INTEGRATION")
@@ -246,7 +257,7 @@ requires_posix_root = unless(_posix_root(), POSIX_ROOT)
 requires_windows = unless(sys.platform == "win32", WINDOWS)
 requires_native_windows_qt = unless(_native_windows_qt, NATIVE_WINDOWS_QT)
 requires_node = unless(shutil.which("node") is not None, NODE)
-requires_ruff = unless(shutil.which("ruff") is not None, RUFF)
+requires_ruff = unless(ruff_command() is not None, RUFF)
 requires_powershell = unless(shutil.which("powershell.exe") is not None, POWERSHELL)
 requires_access = unless(_access, ACCESS)
 requires_access_driver = unless(_access_driver, ACCESS_DRIVER)

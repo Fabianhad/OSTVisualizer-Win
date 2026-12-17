@@ -3103,7 +3103,7 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
                 "takeoff",
                 "3d display mode",
                 "2d display mode",
-                "tabs",
+                "takeoff tabs",
                 "theme",
                 "dark themes",
                 "light themes",

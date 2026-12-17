@@ -15,6 +15,11 @@ from ...shared.texts import (
     COLLABORATION_DTOS_MESSAGE_A_GRANTED_EDIT_LEASE_REQUIRES_ITS,
     COLLABORATION_DTOS_MESSAGE_OBSERVED_AND_HYDRATED_SQL_CHANGE_BATCHES,
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
+    COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY,
+    COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY_ON,
+    COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON,
+    WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY,
+    WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ANOTHER_USER,
 )
 from ..errors import (
     database_mutation_operation_ids,
@@ -79,7 +84,7 @@ from .collaboration_resource_catalog import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
     from ...domain.entities.area import BidArea
     from ...domain.entities.cdn_type import CdnType
@@ -314,6 +319,7 @@ class ResourceLock:
     database_id: str
     resource: ResourceRef
     lock_token: str
+    holder: LockHolder | None = None
 
 
 @dataclass(frozen=True)
@@ -321,6 +327,28 @@ class LockHolder:
     user: str
     computer: str
     item_count: int = 1
+
+
+def lock_holder_message(holder: LockHolder | None) -> str:
+    if holder is None or not holder.user:
+        return WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ANOTHER_USER
+    if holder.item_count > 1:
+        if holder.computer:
+            return (
+                COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY_ON.format(
+                    item_count=holder.item_count,
+                    owner=holder.user,
+                    computer=holder.computer,
+                )
+            )
+        return COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY.format(
+            item_count=holder.item_count, owner=holder.user
+        )
+    if holder.computer:
+        return COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON.format(
+            owner=holder.user, computer=holder.computer
+        )
+    return WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY.format(owner=holder.user)
 
 
 @dataclass(frozen=True)
@@ -971,6 +999,7 @@ class SynchronizationConflict:
     kind: SynchronizationConflictKind = (
         SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY
     )
+    lock_holder: LockHolder | None = None
 
 
 @dataclass(frozen=True)
@@ -1099,6 +1128,7 @@ class CollaborationStatus:
     message: str = ""
     locked_resources: frozenset[ResourceRef] = frozenset()
     conflicted_resources: frozenset[ResourceRef] = frozenset()
+    lock_holders: Mapping[ResourceRef, LockHolder] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

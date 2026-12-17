@@ -21,14 +21,20 @@ class _EventBus:
 
 
 class _CapabilityService:
-    def __init__(self, editable: bool, denied_resource=None):
+    def __init__(self, editable: bool, denied_resource=None, holder=None):
         self.editable = editable
         self.denied_resource = denied_resource
+        self.holder = holder
         self.requests = []
+        self.holder_requests = []
 
     def is_editable(self, database_id, resource=None):
         self.requests.append((database_id, resource))
         return self.editable and (resource is None or resource != self.denied_resource)
+
+    def lock_holder(self, database_id, resource):
+        self.holder_requests.append((database_id, resource))
+        return self.holder if resource == self.denied_resource else None
 
 
 class _Recorder:

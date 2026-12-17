@@ -13,27 +13,61 @@ no SQL Server, settings or files are involved. The assertion messages carry
 the ostv.Locks rows and the local drafts at the failing step.
 """
 
+import contextlib
 import dataclasses
+import logging
 import unittest
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     COLLABORATION_LOCK_SECONDS,
     CollaborationMutationType,
     LockHolder,
+    MutationExecutionResult,
     MutationOutcomeStatus,
+    ResourceRef,
+    SynchronizationConflict,
+    SynchronizationConflictKind,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_catalog import (
+    DatabaseCatalogError,
+)
 from ost_visualizer.shared.texts import (
+    COLLABORATION_STORE_MESSAGE_ANOTHER_USER_IS_SAVING_A_CHANGE,
     COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON,
     LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+)
+from tests.helpers.sql.sqlite_v1_database import (
+    V1_MODEL,
+    V1SqliteDatabase,
+    bid_owned_tables,
+    seed_bid_tree,
+    seed_global_rows,
+    sql_writer_on,
 )
 from tests.helpers.sql.two_session_model import (
+    BID,
     TwoSessionModel,
+    convergence_violations,
     entity,
     residue_violations,
 )
 
 _ROUNDS = 40
+
+
+class _Records(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.DEBUG)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+    @property
+    def output(self) -> list[str]:
+        return [record.getMessage() for record in self.records]
 
 
 def _drafts(client) -> list[str]:
@@ -643,6 +677,292 @@ class HolderInRefusalTests(_LockLifecycleBase):
             client.deselect_all()
         self.rounds(lambda: not self.model.database.lock_rows())
         self.assertEqual(self.model.database.lock_rows(), {}, self.state())
+
+
+class PlainRefusalTextTests(_LockLifecycleBase):
+    """A refusal shows plain wording: the holder when known, else a plain
+    sentence; a raw database text is logged once and never shown."""
+
+    LOGGER = "ost_visualizer.application.services.sql_collaboration_coordinator"
+    HELD = "This item is being edited by bob on PC-2."
+    PLAIN = SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
+    RAW = (
+        "[42000] [Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Transaction "
+        "(Process ID 61) was deadlocked on lock resources (1205)"
+    )
+
+    def write(self, client, resource=None, **options):
+        resource = resource or self.resource
+        operation = client.submit(
+            "delete",
+            (resource,),
+            [("delete", resource.lease_identity, None)],
+            mutation_type=CollaborationMutationType.PLAN_ITEMS_DELETE,
+            **options,
+        )
+        self.rounds(lambda: bool(operation.results))
+        self.assertTrue(operation.results, self.state())
+        return operation.results[-1]
+
+    def raw_lines(self, logs) -> list[str]:
+        return [
+            record.getMessage()
+            for record in logs.records
+            if self.RAW in record.getMessage()
+            or (record.exc_info and self.RAW in str(record.exc_info[1]))
+        ]
+
+    @contextlib.contextmanager
+    def captured(self):
+        """Every record of the coordinator's logger, none required."""
+        handler = _Records()
+        log = logging.getLogger(self.LOGGER)
+        level = log.level
+        log.addHandler(handler)
+        log.setLevel(logging.DEBUG)
+        try:
+            yield handler
+        finally:
+            log.removeHandler(handler)
+            log.setLevel(level)
+
+    def test_a_raw_select_or_write_refusal_is_plain_and_logged_once(self):
+        a, _b = self.clients
+        before = self.model.database.snapshot()
+        for name in ("select", "write"):
+            with self.subTest(name), self.assertLogs(self.LOGGER, "DEBUG") as logs:
+                a.store.arm("acquire_locks", DatabaseCatalogError(self.RAW))
+                if name == "select":
+                    self.select(a)
+                    shown, holder = a.refusals[-1], None
+                else:
+                    result = self.write(a)
+                    self.assertEqual(
+                        result.outcome_status,
+                        MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                    )
+                    shown, holder = result.message, result.lock_holder
+                self.assertEqual(shown, self.PLAIN)
+                self.assertIsNone(holder)
+                self.assertEqual(len(self.raw_lines(logs)), 1, logs.output)
+        self.assertEqual(self.model.database.snapshot(), before)
+        self.assertEqual(self.model.database.lock_rows(), {}, self.state())
+
+    def test_a_raw_refusal_with_a_known_holder_names_the_holder(self):
+        a, _b = self.clients
+        holder = LockHolder("bob", "PC-2")
+        a.store.arm("acquire_locks", DatabaseCatalogError(self.RAW, lock_holder=holder))
+        self.select(a)
+        self.assertEqual(a.refusals[-1], self.HELD)
+        a.store.arm("acquire_locks", DatabaseCatalogError(self.RAW, lock_holder=holder))
+        result = self.write(a)
+        self.assertEqual((result.message, result.lock_holder), (self.HELD, holder))
+
+    def test_a_plain_refusal_is_shown_as_it_is_without_a_log(self):
+        a, _b = self.clients
+        plain = COLLABORATION_STORE_MESSAGE_ANOTHER_USER_IS_SAVING_A_CHANGE
+        a.store.arm("acquire_locks", DatabaseCatalogError(plain))
+        with self.assertNoLogs(self.LOGGER, "WARNING"):
+            self.select(a)
+        self.assertEqual(a.refusals[-1], plain)
+
+    def test_a_writer_refusal_names_the_holder_and_never_shows_raw_text(self):
+        a, _b = self.clients
+        holder = LockHolder("bob", "PC-2")
+        cases = (
+            ("held", self.HELD, holder, self.HELD, 0),
+            ("raw with holder", self.RAW, holder, self.HELD, 0),
+            ("raw", self.RAW, None, self.PLAIN, 1),
+        )
+        before = self.model.database.snapshot()
+        for index, (label, reason, refusal_holder, shown, logged) in enumerate(cases):
+            resource = entity("takeoff", f"90{index}")
+            with self.subTest(label), self.captured() as logs:
+                conflict = SynchronizationConflict(
+                    a.database_id,
+                    resource,
+                    reason,
+                    kind=SynchronizationConflictKind.LEASE,
+                    lock_holder=refusal_holder,
+                )
+                result = self.write(
+                    a,
+                    resource,
+                    writer_refusal=MutationExecutionResult(
+                        outcome_status=MutationOutcomeStatus.CONFLICT,
+                        message=reason,
+                        conflict=conflict,
+                    ),
+                )
+                self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+                self.assertEqual(result.message, shown)
+                self.assertEqual(result.lock_holder, refusal_holder)
+                self.assertEqual(len(self.raw_lines(logs)), logged, logs.output)
+            # A writer's lease conflict reloads the database before the next write.
+            self.assertTrue(self.model.settle(), self.state())
+        self.assertEqual(self.model.database.snapshot(), before)
+        self.rounds(lambda: not self.model.database.lock_rows())
+        self.assertEqual(self.model.database.lock_rows(), {}, self.state())
+
+
+class StalePollHolderTests(_LockLifecycleBase):
+    def test_the_poll_tells_the_other_session_who_holds_each_lock(self):
+        a, b = self.clients
+        self.select(b)
+        self.assertTrue(
+            self.rounds(
+                lambda: (
+                    a.capabilities.lock_holder(a.database_id, self.resource) is not None
+                )
+            ),
+            self.state(),
+        )
+        self.assertEqual(
+            a.capabilities.lock_holder(a.database_id, self.resource),
+            LockHolder("bob", "PC-2"),
+        )
+        self.assertFalse(a.capabilities.is_editable(a.database_id, self.resource))
+        b.deselect_all()
+        self.assertTrue(
+            self.rounds(
+                lambda: a.capabilities.lock_holder(a.database_id, self.resource) is None
+            ),
+            self.state(),
+        )
+        self.assertTrue(a.capabilities.is_editable(a.database_id, self.resource))
+
+
+class DeleteBidAcrossSessionsTests(unittest.TestCase):
+    """Delete Bid on two sessions: the real SqlProjectWriter deletes one bid's
+    rows of a generated v1 database inside the model commit, the other session
+    follows through the feed, and the other bid stays as it was."""
+
+    DELETED = 7
+    KEPT = 9
+
+    def setUp(self):
+        self.model = TwoSessionModel()
+        self.addCleanup(self._close)
+        for bid in (self.DELETED, self.KEPT):
+            self.model.seed_bid(takeoffs=2, bid=bid)
+        self.data = V1SqliteDatabase()
+        self.addCleanup(self.data.close)
+        shared = seed_global_rows(self.data)
+        self.trees = {
+            bid: seed_bid_tree(self.data, bid, shared)
+            for bid in (self.DELETED, self.KEPT)
+        }
+        self.writer = sql_writer_on(self.data)
+        self.a = self.model.add_client("A", user="alice", computer="PC-1")
+        self.b = self.model.add_client("B", user="bob", computer="PC-2")
+        for client in (self.a, self.b):
+            self.model.open(client)
+
+    def _close(self):
+        self.assertEqual(self.model.close(), [])
+
+    def takeoff_of(self, bid: int) -> ResourceRef:
+        uid = next(
+            key[1]
+            for key in sorted(self.model.database.bid_rows(bid))
+            if key[0] == "takeoff"
+        )
+        return ResourceRef("takeoff", uid, bid)
+
+    def delete_bid(self):
+        writes = []
+
+        def data_writer():
+            writes.append(self.data.rows("Bids"))
+            if not self.writer.delete_bids("db", [str(self.DELETED)]):
+                raise AssertionError(writes)
+
+        operation = self.a.submit(
+            "delete bid",
+            (ResourceRef("bid", str(self.DELETED), self.DELETED),),
+            [("delete_bid", self.DELETED)],
+            data_writer=data_writer,
+        )
+        for _ in range(40):
+            self.model.round()
+            if operation.results:
+                break
+        self.assertTrue(operation.results)
+        return operation.results[-1], writes
+
+    def test_the_writer_deletes_one_bid_and_the_other_session_follows(self):
+        kept_takeoff = self.takeoff_of(self.KEPT)
+        self.b.select(kept_takeoff)
+        for _ in range(10):
+            self.model.round()
+        self.assertIn(kept_takeoff.lease_identity, self.b.leases)
+        kept_rows = self.model.database.bid_rows(self.KEPT)
+        kept_data = {
+            table: self.data.rows(table, "UID=?", self.trees[self.KEPT][table])
+            for table in bid_owned_tables()
+        }
+        global_data = {
+            table.name: self.data.rows(table.name)
+            for table in V1_MODEL.tables
+            if table.name not in set(bid_owned_tables())
+        }
+        deleted_keys = set(self.model.database.bid_rows(self.DELETED))
+        self.assertIn(("bid", str(self.DELETED)), deleted_keys)
+        self.assertEqual(
+            set(self.b.reconciliation.local) & deleted_keys,
+            deleted_keys,
+            "B starts with the bid it will see deleted",
+        )
+
+        result, writes = self.delete_bid()
+
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(len(writes), 1, "the writer runs once, for one bid")
+        self.assertTrue(self.model.settle())
+        for table in bid_owned_tables():
+            with self.subTest(table=table):
+                self.assertEqual(
+                    self.data.count(table, "UID=?", self.trees[self.DELETED][table]),
+                    0,
+                )
+                self.assertEqual(
+                    self.data.rows(table, "UID=?", self.trees[self.KEPT][table]),
+                    kept_data[table],
+                )
+        for table, rows in global_data.items():
+            with self.subTest(global_table=table):
+                self.assertEqual(self.data.rows(table), rows)
+        feed = [
+            (change.resource.lease_identity, change.operation.value)
+            for change in self.model.database.changes
+        ]
+        self.assertEqual(
+            feed,
+            [
+                (("bid", str(self.DELETED)), "delete"),
+                (("projects_collection", "database"), "update"),
+            ],
+            "the feed carries what Delete Bid records",
+        )
+        self.assertEqual(self.model.database.bid_rows(self.DELETED), {})
+        self.assertLessEqual(deleted_keys, self.model.database.deleted)
+        self.assertEqual(set(self.b.reconciliation.local) & deleted_keys, set())
+        self.assertIn("remote", self.b.reconciliation.applied)
+        self.assertEqual(convergence_violations(self.model), [])
+        self.assertEqual(self.model.database.bid_rows(self.KEPT), kept_rows)
+        self.assertEqual(
+            self.model.database.lock_rows().keys(), {kept_takeoff.lease_identity}
+        )
+        self.assertEqual(
+            self.model.database.lock_rows()[kept_takeoff.lease_identity][0],
+            "bob@PC-2",
+        )
+        self.assertIn(kept_takeoff.lease_identity, self.b.leases)
+        self.b.deselect_all()
+        self.assertTrue(self.model.settle())
+        self.assertEqual(residue_violations(self.model), [])
+        self.assertEqual(self.model.database.lock_rows(), {})
+        self.assertNotEqual(self.DELETED, BID)
 
 
 class LockLoggingTests(_LockLifecycleBase):

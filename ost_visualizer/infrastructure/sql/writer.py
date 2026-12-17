@@ -18,12 +18,14 @@ from ...application.dtos.collaboration_dtos import (
     ConcurrencyToken,
     DatabaseMutationRequest,
     DatabaseMutationResult,
+    LockHolder,
     MutationOutcomeStatus,
     MutationRejectionReason,
     PlanTakeoffOwnership,
     ResourceRef,
     SynchronizationConflict,
     SynchronizationConflictKind,
+    lock_holder_message,
     resource_lock_sort_key,
 )
 from ...application.dtos.collaboration_resource_catalog import (
@@ -66,9 +68,14 @@ from ...shared.texts import (
     WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_4,
     WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
     WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING,
+    WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING_EDITED_BY_ANOTHER_USER,
+    WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING_EDITED_BY_ON,
     WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED,
+    WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED_BY_ANOTHER_USER,
+    WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED_BY_ON,
     WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY,
-    WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY,
+    WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY_ANOTHER_USER,
+    WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY_ON,
     WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
     WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE,
 )
@@ -333,6 +340,47 @@ class _OptimisticConflict(SqlInfrastructureError):
         self.resource = resource
         self.expected = expected
         self.actual = actual
+
+
+_BID_OWNER_MESSAGES = {
+    "bid_owner": (
+        WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY_ON,
+        WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY,
+        WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY_ANOTHER_USER,
+    ),
+    "child_owner": (
+        WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING_EDITED_BY_ON,
+        WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING,
+        WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING_EDITED_BY_ANOTHER_USER,
+    ),
+    "active_editor": (
+        WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED_BY_ON,
+        WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED,
+        WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED_BY_ANOTHER_USER,
+    ),
+}
+_OWNER_KINDS = frozenset({"item_owner", *_BID_OWNER_MESSAGES})
+
+
+def _held_by_another_session(kind: str, owner, computer) -> SqlInfrastructureError:
+    holder = LockHolder(
+        str(owner) if owner is not None else "",
+        str(computer) if computer is not None else "",
+    )
+    known = holder if holder.user else None
+    if kind == "item_owner":
+        message = lock_holder_message(known)
+    else:
+        with_computer, by_user, unknown = _BID_OWNER_MESSAGES[kind]
+        if known is None:
+            message = unknown
+        elif holder.computer:
+            message = with_computer.format(owner=holder.user, computer=holder.computer)
+        else:
+            message = by_user.format(owner=holder.user)
+    return SqlInfrastructureError(
+        SqlErrorDetails(SqlErrorCode.LOCKED, message, lock_holder=known)
+    )
 
 
 class _BidLockedRefusal(SqlInfrastructureError):
@@ -632,6 +680,7 @@ class SqlProjectWriter(MdbWriter):
                             else SynchronizationConflictKind.SESSION
                         )
                     ),
+                    lock_holder=exc.lock_holder,
                 ),
             )
 
@@ -868,7 +917,8 @@ class SqlProjectWriter(MdbWriter):
             "WITH Violations AS ("
             "SELECT resources.[Ordinal]*10 AS [Priority], N'item_owner' AS [Kind], "
             "sessions.[DisplayName] AS [Owner], NULL AS [ExpectedOrdinal], "
-            "CONVERT(varbinary(8), NULL) AS [ActualToken] "
+            "CONVERT(varbinary(8), NULL) AS [ActualToken], "
+            "sessions.[MachineName] AS [Computer] "
             "FROM @MutationResources resources "
             "JOIN [ostv].[Locks] locks ON "
             "locks.[ResourceType]=resources.[ResourceType] AND "
@@ -876,7 +926,8 @@ class SqlProjectWriter(MdbWriter):
             "sessions ON sessions.[SessionId]=locks.[OwnerSessionId] WHERE "
             "locks.[OwnerSessionId]<>? AND locks.[ExpiresAt]>SYSUTCDATETIME() "
             "UNION ALL SELECT resources.[Ordinal]*10+1, N'bid_owner', "
-            "sessions.[DisplayName], NULL, NULL FROM @MutationResources resources "
+            "sessions.[DisplayName], NULL, NULL, sessions.[MachineName] "
+            "FROM @MutationResources resources "
             "JOIN [ostv].[Locks] locks ON locks.[ResourceType]=N'bid' AND "
             "locks.[ResourceId]=CONVERT(nvarchar(128), resources.[BidUID]) "
             "JOIN [ostv].[Sessions] sessions ON "
@@ -885,14 +936,16 @@ class SqlProjectWriter(MdbWriter):
             "AND locks.[OwnerSessionId]<>? AND "
             "locks.[ExpiresAt]>SYSUTCDATETIME() "
             "UNION ALL SELECT resources.[Ordinal]*10+2, N'child_owner', "
-            "sessions.[DisplayName], NULL, NULL FROM @MutationResources resources "
+            "sessions.[DisplayName], NULL, NULL, sessions.[MachineName] "
+            "FROM @MutationResources resources "
             "JOIN [ostv].[Locks] locks ON locks.[BidUID]=resources.[BidUID] "
             "JOIN [ostv].[Sessions] sessions ON "
             "sessions.[SessionId]=locks.[OwnerSessionId] WHERE ?=1 AND "
             "resources.[ResourceType]=N'bid' AND locks.[OwnerSessionId]<>? "
             "AND locks.[ExpiresAt]>SYSUTCDATETIME() "
             "UNION ALL SELECT resources.[Ordinal]*10+3, N'active_editor', "
-            "sessions.[DisplayName], NULL, NULL FROM @MutationResources resources "
+            "sessions.[DisplayName], NULL, NULL, sessions.[MachineName] "
+            "FROM @MutationResources resources "
             "JOIN [ostv].[Presence] presence ON "
             "presence.[BidUID]=resources.[BidUID] JOIN [ostv].[Sessions] sessions "
             "ON sessions.[SessionId]=presence.[SessionId] WHERE ?=1 AND "
@@ -900,12 +953,12 @@ class SqlProjectWriter(MdbWriter):
             "presence.[ActivityMode]=N'editing' AND presence.[SessionId]<>? "
             "AND sessions.[DisconnectedAt] IS NULL AND "
             "sessions.[LastHeartbeatAt]>=DATEADD(second, ?, SYSUTCDATETIME()) "
-            "UNION ALL SELECT 100000, N'token_expired', NULL, NULL, NULL FROM "
+            "UNION ALL SELECT 100000, N'token_expired', NULL, NULL, NULL, NULL FROM "
             "@RequiredTokens tokens LEFT JOIN [ostv].[Locks] locks ON "
             "LOWER(CONVERT(nvarchar(36), locks.[LockToken]))=tokens.[LockToken] "
             "AND locks.[OwnerSessionId]=? AND "
             "locks.[ExpiresAt]>SYSUTCDATETIME() WHERE locks.[LockToken] IS NULL "
-            "UNION ALL SELECT 100001, N'token_resource', NULL, NULL, NULL FROM "
+            "UNION ALL SELECT 100001, N'token_resource', NULL, NULL, NULL, NULL FROM "
             "@RequiredTokens tokens JOIN [ostv].[Locks] locks ON "
             "LOWER(CONVERT(nvarchar(36), locks.[LockToken]))=tokens.[LockToken] "
             "AND locks.[OwnerSessionId]=? AND locks.[ExpiresAt]>SYSUTCDATETIME() "
@@ -913,7 +966,7 @@ class SqlProjectWriter(MdbWriter):
             "WHERE resources.[ResourceType]=locks.[ResourceType] AND "
             "resources.[ResourceId]=locks.[ResourceId]) "
             "UNION ALL SELECT 100010+resources.[Ordinal], N'owned_omitted', "
-            "NULL, NULL, NULL "
+            "NULL, NULL, NULL, NULL "
             "FROM @MutationResources resources JOIN [ostv].[Locks] locks ON "
             "locks.[ResourceType]=resources.[ResourceType] AND "
             "locks.[ResourceId]=resources.[ResourceId] AND "
@@ -922,18 +975,20 @@ class SqlProjectWriter(MdbWriter):
             "LOWER(CONVERT(nvarchar(36), locks.[LockToken])) "
             "WHERE tokens.[LockToken] IS NULL "
             "UNION ALL SELECT 200000+expected.[Ordinal], N'rowversion', NULL, "
-            "expected.[Ordinal], versions.[Token] FROM @ExpectedVersions expected "
+            "expected.[Ordinal], versions.[Token], NULL "
+            "FROM @ExpectedVersions expected "
             "LEFT JOIN [ostv].[EntityVersions] versions WITH (UPDLOCK, HOLDLOCK) "
             "ON versions.[ResourceType]=expected.[ResourceType] AND "
             "versions.[ResourceId]=expected.[ResourceId] WHERE "
             "versions.[Token] IS NULL OR versions.[Token]<>expected.[ExpectedToken] "
-            "UNION ALL SELECT -1, N'bid_locked', NULL, NULL, NULL FROM "
+            "UNION ALL SELECT -1, N'bid_locked', NULL, NULL, NULL, NULL FROM "
             "@MutationResources resources JOIN [dbo].[Bids] bids ON "
             "bids.[UID]=resources.[BidUID] JOIN [dbo].[JobStatuses] statuses ON "
             "statuses.[UID]=bids.[JobStatusUID] WHERE ?=0 AND "
             "resources.[ResourceType]<>N'bid' AND resources.[BidUID] IS NOT NULL "
             "AND (statuses.[Locked] IS NULL OR statuses.[Locked]=1)) "
-            "SELECT TOP (1) [Kind], [Owner], [ExpectedOrdinal], [ActualToken] "
+            "SELECT TOP (1) [Kind], [Owner], [ExpectedOrdinal], [ActualToken], "
+            "[Computer] "
             "FROM Violations ORDER BY [Priority]",
             resource_payload,
             token_payload,
@@ -969,12 +1024,9 @@ class SqlProjectWriter(MdbWriter):
                 else None
             )
             raise _OptimisticConflict(expected.resource, expected.expected, actual)
-        owner = str(violation[1]) if violation[1] is not None else ""
+        if kind in _OWNER_KINDS:
+            raise _held_by_another_session(kind, violation[1], violation[4])
         messages = {
-            "item_owner": WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY,
-            "bid_owner": WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY,
-            "child_owner": WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING,
-            "active_editor": WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED,
             "token_expired": WRITER_MESSAGE_A_REQUIRED_SQL_EDIT_LOCK_EXPIRED,
             "token_resource": WRITER_MESSAGE_A_SQL_EDIT_LOCK_DOES_NOT,
             "owned_omitted": WRITER_MESSAGE_THE_MUTATION_DID_NOT_PRESENT_ITS,
@@ -982,9 +1034,7 @@ class SqlProjectWriter(MdbWriter):
         raise SqlInfrastructureError(
             SqlErrorDetails(
                 SqlErrorCode.LOCKED,
-                messages.get(
-                    kind, WRITER_MESSAGE_SQL_EDIT_LOCK_VALIDATION_FAILED
-                ).format(owner=owner),
+                messages.get(kind, WRITER_MESSAGE_SQL_EDIT_LOCK_VALIDATION_FAILED),
             )
         )
 

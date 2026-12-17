@@ -5,7 +5,13 @@ thread, UI-thread dispatcher, local draft registry and event bus. They share
 one ModelDatabase: the ostv.Sessions/ostv.Locks model of _FakeSqlServerState
 plus entity rows, a Change Tracking style feed (one commit version per
 transaction), ChangeTransactions markers per operation ID and the
-initial-reconciliation snapshot.
+initial-reconciliation snapshot. Rows may belong to a seeded bid: the
+"delete_bid" step removes a bid and its rows and records only the bid DELETE
+and a projects_collection UPDATE, as production's Delete Bid does. A submit
+may pass a data_writer, called after planning, so a test can run the real
+SqlProjectWriter against its own database, or a writer_refusal, a result
+returned instead of committing, as the writer returns its refusals. Listed
+locks carry the holder's user and computer, as ostv.Sessions gives them.
 The run is deterministic: every worker waits on a Turnstile instead of its
 command event, so it runs exactly one loop iteration per `step()`; callbacks
 run only when the test pumps a client's dispatcher; the coordinator module's
@@ -19,6 +25,7 @@ production RemoteChangeReconciliationService.
 
 from __future__ import annotations
 
+import functools
 import importlib
 import itertools
 import json
@@ -46,6 +53,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationRequest,
     ReconciliationResult,
+    ResourceLock,
     ResourceRef,
     SynchronizationState,
 )
@@ -270,12 +278,25 @@ class ModelDatabase:
         self.epoch = "model-epoch"
         self._uids = itertools.count(1000)
 
-    def seed(self, resource_type: str, fields: dict, uid: str = "") -> str:
+    def seed(
+        self, resource_type: str, fields: dict, uid: str = "", bid: int | None = None
+    ) -> str:
         uid = uid or str(next(self._uids))
         if resource_type == "annotation" and "/" not in uid:
             uid = f"text/{uid}"
+        if bid is not None:
+            fields = dict(fields, _bid=bid)
         self.rows[(resource_type, uid)] = dict(fields, version=0)
         return uid
+
+    def bid_rows(self, bid: int) -> dict:
+        """Rows of one bid seeded with an explicit bid, and the bid row itself."""
+        with self.guard:
+            return {
+                key: dict(row)
+                for key, row in self.rows.items()
+                if row_bid(row) == bid or key == ("bid", str(bid))
+            }
 
     def owner_text(self, session_id: str) -> str:
         """The real store's refusal: the owner's DisplayName and MachineName."""
@@ -314,12 +335,15 @@ class ModelDatabase:
         steps,
         consumed=(),
         required=(),
+        data_writer=None,
     ):
         with self.guard:
             self._check_commit_allowed(session_id, request)
             self._check_required_tokens(session_id, required)
             planned, created = self._plan_steps(steps)
             self._plan_owner_cascade(planned)
+            if data_writer is not None:
+                data_writer()
             self.version += 1
             version = self.version
             changes = self._apply_planned(session_id, request, planned, version)
@@ -386,6 +410,8 @@ class ModelDatabase:
                 created.append(planned[-1][1][1])
             elif kind in {"update", "delete"}:
                 planned.append(self._plan_existing(kind, step))
+            elif kind == "delete_bid":
+                planned.extend(self._plan_bid_delete(step[1]))
             else:
                 raise _unknown_model_step(step)
         return planned, created
@@ -419,6 +445,27 @@ class ModelDatabase:
             )
         return (kind, key, step[2] if kind == "update" else None)
 
+    def _plan_bid_delete(self, bid: int) -> list:
+        """Delete Bid as SqlProjectWriter.delete_bids and the queued write record
+        it: every row of the bid goes, but the feed carries only the bid's DELETE
+        and the projects collection's UPDATE."""
+        key = ("bid", str(bid))
+        if key not in self.rows:
+            raise ModelRefusal(
+                MutationOutcomeStatus.REJECTED,
+                "The item was deleted by another session.",
+            )
+        children = [
+            ("silent_delete", row_key, None)
+            for row_key, row in sorted(self.rows.items())
+            if row_key != key and row_bid(row) == bid
+        ]
+        return [
+            *children,
+            ("delete", key, None),
+            ("touch", ("projects_collection", "database"), None),
+        ]
+
     def _plan_owner_cascade(self, planned: list) -> None:
         for kind, key, _fields in list(planned):
             if kind != "delete" or key[0] not in {"page", "condition"}:
@@ -441,16 +488,22 @@ class ModelDatabase:
     ) -> list:
         changes = []
         for kind, key, fields in planned:
+            bid = row_bid(self.rows.get(key, fields or {}))
             if kind == "create":
                 self.rows[key] = dict(fields, version=version)
                 operation = ChangeOperation.CREATE
             elif kind == "update":
                 self.rows[key] = dict(self.rows[key], **fields, version=version)
                 operation = ChangeOperation.UPDATE
+            elif kind == "touch":
+                bid = None
+                operation = ChangeOperation.UPDATE
             else:
                 del self.rows[key]
                 self.deleted.add(key)
                 operation = ChangeOperation.DELETE
+                if kind == "silent_delete":
+                    continue
             row = self.rows.get(key)
             changes.append(
                 DatabaseChange(
@@ -458,7 +511,7 @@ class ModelDatabase:
                     commit_version=version,
                     transaction_id=request.operation_id,
                     source_session_id=session_id,
-                    resource=ResourceRef(key[0], key[1], BID),
+                    resource=ResourceRef(key[0], key[1], bid),
                     operation=operation,
                     changed_fields=tuple(sorted(fields or ())),
                     payload=json.dumps(row, sort_keys=True) if row else "",
@@ -554,7 +607,24 @@ class ModelStore(_ServerBackedStore):
         self._fault("heartbeat")
         return super().heartbeat(*args)
 
+    def list_locks(self, database_id, excluding_session_id, bid_uid=None):
+        """The real listing joins ostv.Sessions: each lock names its holder."""
+        with self.database.guard:
+            identities = self.database.identities
+            return tuple(
+                ResourceLock(
+                    database_id,
+                    lock["resource"],
+                    "foreign-token",
+                    _holder(identities.get(lock["owner"])),
+                )
+                for _key, lock in sorted(self.database.server._live_locks().items())
+                if lock["owner"] != excluding_session_id
+                and (bid_uid is None or lock["resource"].bid_uid == bid_uid)
+            )
+
     def acquire_locks(self, database_id, session_id, resources, operation_description):
+        self._fault("acquire_locks")
         with self.database.guard:
             live = self.database.server._live_locks()
             for resource in sorted(set(resources)):
@@ -722,6 +792,15 @@ class ModelReconciliation:
                     self.local[key] = json.loads(change.payload)
                 else:
                     self.local.pop(key, None)
+                if (
+                    change.operation == ChangeOperation.DELETE
+                    and change.resource.resource_type == "bid"
+                ):
+                    # Stand-in for the real reconciliation closing a deleted bid.
+                    bid = int(change.resource.resource_id)
+                    for local_key, row in list(self.local.items()):
+                        if row_bid(row) == bid:
+                            del self.local[local_key]
         self.applied.append(kind)
         return ReconciliationResult(applied=True)
 
@@ -987,6 +1066,8 @@ class Client:
         *,
         mutation_type=CollaborationMutationType.PROJECT_WRITE,
         use_lease=None,
+        data_writer=None,
+        writer_refusal=None,
     ) -> Operation:
         fault, self.next_fault = self.next_fault, None
         operation_id = str(uuid.uuid4())
@@ -1021,6 +1102,8 @@ class Client:
             )
             if fault == "fail_after_lock":
                 raise OSError(10054, "model connection reset before commit")
+            if writer_refusal is not None:
+                return writer_refusal
             try:
                 created = database.commit(
                     session_id,
@@ -1028,6 +1111,7 @@ class Client:
                     steps,
                     consumed=consumed_tokens,
                     required=required,
+                    data_writer=data_writer,
                 )
             except ModelRefusal as refusal:
                 return MutationExecutionResult(
@@ -1154,17 +1238,21 @@ class TwoSessionModel:
         self.clients: list[Client] = []
         self.closed = False
 
-    def seed_bid(self, takeoffs: int = 3) -> None:
+    def seed_bid(self, takeoffs: int = 3, bid: int | None = None) -> None:
+        """Seed one bid; with `bid`, its rows carry that bid and a bid row."""
         database = self.database
-        pages = [database.seed("page", {"name": f"P{i}"}) for i in range(2)]
-        conditions = [database.seed("condition", {"name": f"C{i}"}) for i in range(2)]
+        seed = functools.partial(database.seed, bid=bid)
+        if bid is not None:
+            seed("bid", {"name": f"Bid {bid}"}, uid=str(bid))
+        pages = [seed("page", {"name": f"P{i}"}) for i in range(2)]
+        conditions = [seed("condition", {"name": f"C{i}"}) for i in range(2)]
         for index, name in enumerate(("Layer A", "Layer B")):
-            database.seed("layer", {"name": name, "order": index, "show": True})
-        database.seed("area", {"name": "Area 1"})
-        database.seed("annotation", {"page": pages[0], "text": "Note"})
-        database.seed("cover_sheet", {"estimator": "E"}, uid=str(BID))
+            seed("layer", {"name": name, "order": index, "show": True})
+        seed("area", {"name": "Area 1"})
+        seed("annotation", {"page": pages[0], "text": "Note"})
+        seed("cover_sheet", {"estimator": "E"}, uid=str(bid or BID))
         for index in range(takeoffs):
-            database.seed(
+            seed(
                 "takeoff",
                 {
                     "page": pages[index % 2],
@@ -1266,6 +1354,14 @@ class TwoSessionModel:
             for active in reversed(self._patches):
                 active.stop()
         return failures
+
+
+def row_bid(row: dict) -> int:
+    return int(row.get("_bid", BID))
+
+
+def _holder(identity: SessionIdentity | None) -> LockHolder | None:
+    return None if identity is None else LockHolder(identity.user, identity.computer)
 
 
 def collection(resource_type: str) -> ResourceRef:

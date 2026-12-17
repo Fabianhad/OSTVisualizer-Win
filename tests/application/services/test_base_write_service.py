@@ -6,6 +6,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     ConcurrencyToken,
     ExpectedResourceVersion,
+    LockHolder,
     MutationOutcomeStatus,
     ResourceRef,
     SynchronizationConflict,
@@ -180,6 +181,72 @@ class BaseWriteServiceCollaborationTests(_BoundaryFixture):
             SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY,
             publish=False,
         )
+        self.assertEqual(self.events.published, [])
+
+
+class LocalLockRefusalTests(_BoundaryFixture):
+    RESOURCE = ResourceRef("takeoff", "10", 8)
+    OTHER = ResourceRef("page", "3", 8)
+
+    def refuse(self, holder, **options):
+        self.capability = _CapabilityService(
+            editable=True, denied_resource=self.RESOURCE, holder=holder
+        )
+        with self.assertLogs("test.mutation_boundary", level="WARNING") as logs:
+            result = self.service()._execute_database_mutation(
+                "database",
+                (self.OTHER, self.RESOURCE),
+                self.forbidden_operation,
+                operation_id=OPERATION_ID,
+                **options,
+            )
+        self.assertEqual(self.executor.calls, 0)
+        self.assertEqual(self.tokens.applied, [])
+        self.assertEqual(len(logs.records), 1)
+        return result
+
+    def test_a_resource_the_poll_saw_locked_is_refused_naming_its_holder(self):
+        holder = LockHolder("Ana", "PC-7")
+        result = self.refuse(holder, publish_conflict_event=False)
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(result.operation_id, OPERATION_ID)
+        self.assertEqual(
+            result.conflict,
+            SynchronizationConflict(
+                "database",
+                self.RESOURCE,
+                "This item is being edited by Ana on PC-7.",
+                kind=SynchronizationConflictKind.LEASE,
+                lock_holder=holder,
+            ),
+        )
+        self.assertEqual(self.capability.holder_requests, [("database", self.RESOURCE)])
+        self.assertEqual(self.events.published, [])
+
+    def test_the_local_refusal_is_published_like_the_writers_when_asked(self):
+        result = self.refuse(LockHolder("Ana", ""))
+        self.assertEqual(
+            self.events.published,
+            [
+                (
+                    AppEvents.SYNCHRONIZATION_CONFLICT,
+                    {
+                        "database_id": "database",
+                        "resource_type": "takeoff",
+                        "resource_id": "10",
+                        "bid_uid": "8",
+                        "message": "This item is being edited by Ana.",
+                        "blocks_database": False,
+                    },
+                )
+            ],
+        )
+        self.assertEqual(result.conflict.lock_holder, LockHolder("Ana", ""))
+
+    def test_without_a_known_holder_the_local_refusal_stays_a_plain_rejection(self):
+        result = self.refuse(None)
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.REJECTED)
+        self.assertIsNone(result.conflict)
         self.assertEqual(self.events.published, [])
 
 

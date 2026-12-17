@@ -65,7 +65,11 @@
   and who has the first one) instead of silently doing nothing. This also
   applies in the annotation and view windows, where the message now goes away
   only when you select something else, your next attempt succeeds, or the
-  other user is done.
+  other user is done. The name also appears when the change is refused
+  because of something it depends on, such as the bid or another item
+  being edited, and when your copy had not yet seen the other user's
+  edit. A refusal never shows a raw database error: you see a plain
+  sentence, and the details go to the log.
 - **Editing more than you selected keeps your selection reserved.** When a
   change or dialog covers the selected items plus others, the selected items
   stay reserved for you the whole time, and the others are reserved only until

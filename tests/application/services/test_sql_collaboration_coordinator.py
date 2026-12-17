@@ -7927,11 +7927,7 @@ class SqlCollaborationLeaseExclusivityTests(_SecondPassBase):
         second._process_edit_requests(second_runtime)
         self.assertEqual(
             denied,
-            [
-                EditLeaseResult(
-                    False, "condition 43 is being edited by another session."
-                )
-            ],
+            [EditLeaseResult(False, "This item is being edited by another user.")],
         )
         self.assertEqual(state.live_lock_tokens(), first_tokens)
         self.assertIsNotNone(second_runtime.session)
@@ -7988,7 +7984,7 @@ class SqlCollaborationLeaseExclusivityTests(_SecondPassBase):
         )
         self.assertEqual(
             results[0].message,
-            "takeoffs_collection 8 is being edited by another session.",
+            "This item is being edited by another user.",
         )
         self.assertFalse(results[0].commit_attempted)
         self.assertIsNotNone(runtime.session)
@@ -10374,7 +10370,10 @@ class SqlCollaborationMutationFailureClassificationTests(_SecondPassBase):
                         "The file was not found. It may have been moved, renamed or "
                         "deleted."
                     ),
-                }.get(label, str(error))
+                }.get(
+                    label,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                )
                 self.assertEqual(
                     [
                         (r.outcome_status, r.message, r.commit_attempted)
@@ -14666,11 +14665,7 @@ class SqlCollaborationEditProcessingTests(_SecondPassBase):
                         [
                             EditLeaseResult(
                                 False,
-                                (
-                                    str(error)
-                                    if isinstance(error, DatabaseCatalogError)
-                                    else SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
-                                ),
+                                SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
                             )
                         ],
                     )
@@ -14679,11 +14674,7 @@ class SqlCollaborationEditProcessingTests(_SecondPassBase):
                     "A file or network error stopped the change before it was saved. "
                     "Check the network connection and try again."
                     if isinstance(error, OSError)
-                    else (
-                        str(error)
-                        if isinstance(error, DatabaseCatalogError)
-                        else SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
-                    )
+                    else SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
                 )
                 self.assertEqual(first, [EditLeaseResult(False, expected_message)])
                 self.assertEqual(
@@ -15178,18 +15169,21 @@ class SqlCollaborationLockPollingTests(_SecondPassBase):
                 runtime.generation,
                 runtime.session_generation + 1,
                 resource,
+                {},
             ),
             (
                 runtime.database_id,
                 runtime.generation + 1,
                 runtime.session_generation,
                 resource,
+                {},
             ),
             (
                 "another-database",
                 runtime.generation,
                 runtime.session_generation,
                 resource,
+                {},
             ),
         ):
             coordinator._publish_capability_change(stale)
@@ -16027,6 +16021,7 @@ class SqlCollaborationRestartRuleTests(_SecondPassBase):
                 runtime.generation,
                 runtime.session_generation,
                 frozenset({ResourceRef("condition", "42", 8)}),
+                {},
             )
         )
         # Positive controls: the coordinator did publish the event the handler
@@ -18766,7 +18761,7 @@ class SqlCollaborationTwoSessionSameUserTests(_SecondPassBase):
         self.assertTrue(self._wait(lambda: len(first.store.renewals) > renewals + 2))
         denied = self._lease(second)
         self.assertFalse(denied.granted)
-        self.assertIn("is being edited by another session", denied.message)
+        self.assertEqual("This item is being edited by another user.", denied.message)
         first.coordinator.end_edit_lease(grant.handle)
         self.assertTrue(
             self._wait(

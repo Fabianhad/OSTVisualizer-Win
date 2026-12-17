@@ -1,7 +1,6 @@
 import io
 import os
 import re
-import shutil
 import subprocess
 import tokenize
 import tomllib
@@ -76,7 +75,7 @@ def per_file_rule_tables(configuration: dict) -> list[str]:
 class RuffGuardTests(unittest.TestCase):
     def run_ruff(self, *arguments):
         return subprocess.run(
-            [shutil.which("ruff"), *arguments, "--no-cache", "--quiet", "."],
+            [*skips.ruff_command(), *arguments, "--no-cache", "--quiet", "."],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,

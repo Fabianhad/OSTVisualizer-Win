@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ..dtos.collaboration_dtos import (
     CollaborationStatus,
+    LockHolder,
     ResourceRef,
     SynchronizationState,
 )
@@ -13,6 +14,8 @@ from ..dtos.collaboration_resource_catalog import CollaborationResourceType
 from ..interfaces.i_database_catalog import DatabaseCatalogError
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
     from ..interfaces.i_database_permission_probe import IDatabasePermissionProbe
 
@@ -75,6 +78,7 @@ class DatabaseCapabilityService:
                 conflicted_resources=(
                     current.conflicted_resources if current is not None else frozenset()
                 ),
+                lock_holders=current.lock_holders if current is not None else {},
             )
 
     def collaboration_status(self, database_id: str) -> CollaborationStatus:
@@ -92,6 +96,8 @@ class DatabaseCapabilityService:
         database_id: str,
         locked_resources: frozenset[ResourceRef],
         conflicted_resources: frozenset[ResourceRef] = frozenset(),
+        *,
+        lock_holders: Mapping[ResourceRef, LockHolder] | None = None,
     ) -> None:
         with self._lock:
             current = self.collaboration_status(database_id)
@@ -101,6 +107,7 @@ class DatabaseCapabilityService:
                 message=current.message,
                 locked_resources=locked_resources,
                 conflicted_resources=conflicted_resources,
+                lock_holders=dict(lock_holders or {}),
             )
 
     def add_collaboration_conflict(
@@ -112,6 +119,7 @@ class DatabaseCapabilityService:
                 database_id,
                 current.locked_resources,
                 current.conflicted_resources | frozenset({resource}),
+                lock_holders=current.lock_holders,
             )
 
     def clear_collaboration_conflicts(self, database_id: str) -> None:
@@ -119,7 +127,9 @@ class DatabaseCapabilityService:
             current = self.collaboration_status(database_id)
             if current.conflicted_resources:
                 self.update_collaboration_resources(
-                    database_id, current.locked_resources
+                    database_id,
+                    current.locked_resources,
+                    lock_holders=current.lock_holders,
                 )
 
     def is_editable(self, locator: str, resource: ResourceRef | None = None) -> bool:
@@ -137,20 +147,38 @@ class DatabaseCapabilityService:
             if not editable or resource is None:
                 return editable
             blocked = status.locked_resources | status.conflicted_resources
-            return not any(
+            return not any(_blocks(candidate, resource) for candidate in blocked)
+
+    def lock_holder(self, locator: str, resource: ResourceRef) -> LockHolder | None:
+        descriptor = self._registry.resolve(locator)
+        if descriptor is None or descriptor.backend != DatabaseBackend.SQL_SERVER:
+            return None
+        with self._lock:
+            status = self.collaboration_status(descriptor.database_id)
+            return next(
                 (
-                    candidate.resource_type == resource.resource_type
-                    and candidate.resource_id == resource.resource_id
-                )
-                or (
-                    resource.resource_type == CollaborationResourceType.BID.value
-                    and resource.bid_uid is not None
-                    and candidate.bid_uid == resource.bid_uid
-                )
-                or (
-                    candidate.resource_type == CollaborationResourceType.BID.value
-                    and resource.bid_uid is not None
-                    and candidate.resource_id == str(resource.bid_uid)
-                )
-                for candidate in blocked
+                    status.lock_holders[candidate]
+                    for candidate in sorted(status.locked_resources)
+                    if candidate in status.lock_holders and _blocks(candidate, resource)
+                ),
+                None,
             )
+
+
+def _blocks(candidate: ResourceRef, resource: ResourceRef) -> bool:
+    return (
+        (
+            candidate.resource_type == resource.resource_type
+            and candidate.resource_id == resource.resource_id
+        )
+        or (
+            resource.resource_type == CollaborationResourceType.BID.value
+            and resource.bid_uid is not None
+            and candidate.bid_uid == resource.bid_uid
+        )
+        or (
+            candidate.resource_type == CollaborationResourceType.BID.value
+            and resource.bid_uid is not None
+            and candidate.resource_id == str(resource.bid_uid)
+        )
+    )

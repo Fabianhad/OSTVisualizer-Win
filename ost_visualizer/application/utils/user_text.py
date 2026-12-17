@@ -30,7 +30,11 @@ def _shared_sentences() -> tuple[frozenset[str], tuple[Pattern[str], ...]]:
 
 
 def shared_user_text(error: BaseException) -> str | None:
-    text = str(error).strip()
+    return shared_user_sentence(str(error))
+
+
+def shared_user_sentence(text: str) -> str | None:
+    text = text.strip()
     if not text:
         return None
     exact, templates = _shared_sentences()
