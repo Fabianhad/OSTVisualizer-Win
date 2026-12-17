@@ -4,9 +4,13 @@ import time
 import unittest
 import weakref
 
-from PySide6 import QtCore
+from PySide6 import QtCore, QtWidgets
 
+from ost_visualizer.application.dtos.remote_projection_dtos import (
+    ProjectionFailureCause,
+)
 from ost_visualizer.presentation.coordinators.remote_plan_update_pipeline import (
+    PlanProjectionHooks,
     RemotePlanUpdatePipeline,
 )
 
@@ -664,3 +668,291 @@ class RemotePlanUpdatePipelineOrderingAndOwnershipTests(unittest.TestCase):
         gc.collect()
         self.assertIsNone(in_flight_ref())
         self.assertIsNone(pending_ref())
+
+
+class _HeldSurface:
+    def __init__(self) -> None:
+        self.blocked = False
+        self.shown = False
+        self.settled = {}
+        self.marker = 0
+        self.quiet = True
+        self.applied = []
+        self.apply_result = True
+        self.apply_error = None
+        self.causes = []
+        self.retries = []
+
+    def hooks(self) -> PlanProjectionHooks:
+        return PlanProjectionHooks(
+            blocked=lambda: self.blocked,
+            shown=lambda _prepared: self.shown,
+            settled=self.settled.get,
+            marker=lambda: self.marker,
+            quiet=lambda: self.quiet,
+            apply_latest=self.apply_latest,
+            note_failure=lambda request, cause: self.causes.append((request, cause)),
+        )
+
+    def apply_latest(self, request):
+        if self.apply_error is not None:
+            raise self.apply_error
+        self.applied.append(request)
+        return self.apply_result
+
+    def schedule(self, _delay_ms, retry) -> None:
+        self.retries.append(retry)
+
+    def retry(self) -> None:
+        pending, self.retries[:] = list(self.retries), []
+        for retry in pending:
+            retry()
+
+
+class RemotePlanUpdatePipelineHeldProjectionTests(unittest.TestCase):
+    def pipeline(self, surface, **overrides):
+        bridge = _QueuedBridge()
+        pool = _ManualThreadPool()
+        options = {
+            "callback_bridge": bridge,
+            "thread_pool": pool,
+            "prepare": lambda value: value,
+            "apply": lambda _value: True,
+            "is_current": lambda _request: True,
+            "coalesce": lambda previous, current: f"{previous}+{current}",
+            "hooks": surface.hooks(),
+            "retry_scheduler": surface.schedule,
+            "retry_limit": 3,
+        }
+        options.update(overrides)
+        return RemotePlanUpdatePipeline(**options), bridge, pool
+
+    @staticmethod
+    def run_all(bridge, pool) -> None:
+        while pool.runnables or bridge.callbacks:
+            if pool.runnables:
+                pool.run_next()
+            while bridge.callbacks:
+                callback, payload = bridge.callbacks.pop(0)
+                callback(payload)
+
+    def test_a_superseded_submission_completes_with_the_pending_one(self):
+        surface = _HeldSurface()
+        stale = {"a"}
+        pipeline, bridge, pool = self.pipeline(
+            surface, is_current=lambda request: request not in stale
+        )
+        completed = []
+        pipeline.submit("a", lambda ok: completed.append(("a", ok)))
+        pipeline.submit("b", lambda ok: completed.append(("b", ok)))
+        pool.run_next()
+        callback, payload = bridge.callbacks.pop(0)
+        callback(payload)
+        self.assertEqual(completed, [])
+        self.run_all(bridge, pool)
+        self.assertEqual(completed, [("a", True), ("b", True)])
+        self.assertEqual(surface.causes, [])
+
+    def test_a_superseded_submission_without_a_successor_fails_superseded(self):
+        surface = _HeldSurface()
+        pipeline, bridge, pool = self.pipeline(
+            surface, is_current=lambda _request: False
+        )
+        completed = []
+        pipeline.submit("a", completed.append)
+        self.run_all(bridge, pool)
+        self.assertEqual(completed, [False])
+        self.assertEqual(surface.causes, [("a", ProjectionFailureCause.SUPERSEDED)])
+
+    def test_held_submissions_merge_and_apply_once_when_the_edit_ends(self):
+        surface = _HeldSurface()
+        surface.blocked = True
+        pipeline, bridge, pool = self.pipeline(surface)
+        completed = []
+        pipeline.submit("a", lambda ok: completed.append(("a", ok)))
+        self.run_all(bridge, pool)
+        pipeline.submit("b", lambda ok: completed.append(("b", ok)))
+        self.run_all(bridge, pool)
+        self.assertEqual((completed, len(surface.retries)), ([], 1))
+        surface.blocked = False
+        surface.retry()
+        self.assertEqual(surface.applied, ["a+b"])
+        self.assertEqual(completed, [("a", True), ("b", True)])
+        surface.retry()
+        self.assertEqual(surface.applied, ["a+b"])
+        self.assertEqual(surface.retries, [])
+
+    def test_a_held_submission_the_plan_comes_to_show_needs_no_apply(self):
+        surface = _HeldSurface()
+        surface.blocked = True
+        pipeline, bridge, pool = self.pipeline(surface)
+        completed = []
+        pipeline.submit("a", completed.append)
+        self.run_all(bridge, pool)
+        surface.shown = True
+        surface.retry()
+        self.assertEqual((completed, surface.applied), ([True], []))
+
+    def test_an_incompatible_hold_releases_the_older_one_by_its_settlement(self):
+        surface = _HeldSurface()
+        surface.blocked = True
+        pipeline, bridge, pool = self.pipeline(
+            surface, can_coalesce=lambda _previous, _current: False
+        )
+        completed = []
+        pipeline.submit("a", lambda ok: completed.append(("a", ok)))
+        self.run_all(bridge, pool)
+        surface.settled["a"] = True
+        pipeline.submit("b", lambda ok: completed.append(("b", ok)))
+        self.run_all(bridge, pool)
+        self.assertEqual(completed, [("a", True)])
+        surface.settled.clear()
+        pipeline.submit("c", lambda ok: completed.append(("c", ok)))
+        self.run_all(bridge, pool)
+        self.assertEqual(completed, [("a", True), ("b", False)])
+        self.assertEqual(surface.causes, [("b", ProjectionFailureCause.SUPERSEDED)])
+
+    def test_settlement_while_held_completes_without_applying(self):
+        for settled, cause in ((True, []), (False, [("a", "not-applied")])):
+            with self.subTest(settled=settled):
+                surface = _HeldSurface()
+                surface.blocked = True
+                pipeline, bridge, pool = self.pipeline(surface)
+                completed = []
+                pipeline.submit("a", completed.append)
+                self.run_all(bridge, pool)
+                surface.settled["a"] = settled
+                surface.retry()
+                self.assertEqual((completed, surface.applied), ([settled], []))
+                self.assertEqual(surface.causes, cause)
+
+    def test_a_late_apply_that_fails_or_raises_names_the_cause(self):
+        for outcome in ("false", "raise"):
+            with self.subTest(outcome=outcome):
+                surface = _HeldSurface()
+                surface.blocked = True
+                pipeline, bridge, pool = self.pipeline(surface)
+                completed = []
+                pipeline.submit("a", completed.append)
+                self.run_all(bridge, pool)
+                surface.blocked = False
+                if outcome == "false":
+                    surface.apply_result = False
+                    surface.retry()
+                    expected = ProjectionFailureCause.NOT_APPLIED
+                else:
+                    surface.apply_error = _prepare_failed()
+                    with self.assertLogs(_PIPELINE_LOGGER, level="ERROR"):
+                        surface.retry()
+                    expected = ProjectionFailureCause.PROJECTION_ERROR
+                self.assertEqual(completed, [False])
+                self.assertEqual(surface.causes, [("a", expected)])
+
+    def test_a_newer_local_edit_confirms_and_reapplies_once_quiet(self):
+        surface = _HeldSurface()
+        surface.blocked = True
+        pipeline, bridge, pool = self.pipeline(surface)
+        completed = []
+        pipeline.submit("a", completed.append)
+        self.run_all(bridge, pool)
+        surface.blocked = False
+        surface.marker = 1
+        surface.quiet = False
+        surface.retry()
+        self.assertEqual((completed, surface.applied), ([True], []))
+        surface.retry()
+        self.assertEqual(surface.applied, [])
+        surface.quiet = True
+        surface.retry()
+        self.assertEqual((completed, surface.applied), ([True], ["a"]))
+        self.assertEqual(surface.retries, [])
+
+    def test_a_newer_edit_that_never_settles_is_dropped_after_the_limit(self):
+        surface = _HeldSurface()
+        surface.blocked = True
+        pipeline, bridge, pool = self.pipeline(surface)
+        completed = []
+        pipeline.submit("a", completed.append)
+        self.run_all(bridge, pool)
+        surface.blocked = False
+        surface.marker = 1
+        surface.quiet = False
+        for _ in range(5):
+            surface.retry()
+        self.assertEqual((completed, surface.applied), ([True], []))
+        self.assertEqual((surface.retries, surface.causes), ([], []))
+
+    def test_failures_before_the_apply_name_their_cause(self):
+        def prepare(value):
+            if value == "broken":
+                raise _prepare_failed()
+            return value
+
+        surface = _HeldSurface()
+        pipeline, bridge, pool = self.pipeline(
+            surface,
+            prepare=prepare,
+            can_coalesce=lambda _previous, _current: False,
+        )
+        completed = []
+        with self.assertLogs(_PIPELINE_LOGGER, level="ERROR"):
+            pipeline.submit("broken", completed.append)
+            self.run_all(bridge, pool)
+        pipeline.submit("first", completed.append)
+        pipeline.submit("replaced", completed.append)
+        pipeline.submit("last", completed.append)
+        self.run_all(bridge, pool)
+        pipeline.cleanup()
+        pipeline.submit("closed", completed.append)
+        self.assertEqual(completed, [False, False, True, True, False])
+        self.assertEqual(
+            surface.causes,
+            [
+                ("broken", ProjectionFailureCause.PREPARATION_ERROR),
+                ("replaced", ProjectionFailureCause.SUPERSEDED),
+                ("closed", ProjectionFailureCause.SURFACE_CLOSED),
+            ],
+        )
+
+    def test_a_worker_that_cannot_start_names_the_cause(self):
+        surface = _HeldSurface()
+        pipeline, _bridge, _pool = self.pipeline(
+            surface, thread_pool=_FailingOnceThreadPool()
+        )
+        completed = []
+        with self.assertLogs(_PIPELINE_LOGGER, level="ERROR"):
+            pipeline.submit("a", completed.append)
+        self.assertEqual(completed, [False])
+        self.assertEqual(
+            surface.causes, [("a", ProjectionFailureCause.PREPARATION_ERROR)]
+        )
+        pipeline.cleanup()
+
+    def test_cleanup_fails_the_held_submission_once_and_stops_retrying(self):
+        surface = _HeldSurface()
+        surface.blocked = True
+        pipeline, bridge, pool = self.pipeline(surface)
+        completed = []
+        pipeline.submit("a", completed.append)
+        self.run_all(bridge, pool)
+        pipeline.cleanup()
+        surface.blocked = False
+        surface.retry()
+        self.assertEqual((completed, surface.applied), ([False], []))
+        self.assertEqual(surface.causes, [("a", ProjectionFailureCause.SURFACE_CLOSED)])
+
+    def test_the_default_retry_runs_on_the_qt_timer(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        surface = _HeldSurface()
+        surface.blocked = True
+        pipeline, bridge, pool = self.pipeline(surface, retry_scheduler=None)
+        self.addCleanup(pipeline.cleanup)
+        completed = []
+        pipeline.submit("a", completed.append)
+        self.run_all(bridge, pool)
+        surface.blocked = False
+        deadline = time.monotonic() + 2.0
+        while not completed and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.005)
+        self.assertEqual(completed, [True])

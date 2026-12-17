@@ -13789,6 +13789,66 @@ class PlanViewActionHandlerGeometryLeaseRequestTests(_PlanViewActionHandlerFixtu
         self.assertEqual(len(plan_view.disable_calls), disables)
         self.assertEqual(write.ended_edit_leases, [])
 
+    @staticmethod
+    def _lose(handler, handle):
+        handler.on_edit_lease_lost(
+            EditLeaseLoss(
+                database_id=handle.database_id,
+                draft_id=handle.draft_id,
+                runtime_generation=handle.runtime_generation,
+                operation_id=handle.operation_id,
+                owning_surface=handle.owning_surface,
+                resources=handle.resources,
+                reason="trust-lost",
+            )
+        )
+
+    def test_the_lock_of_a_still_selected_item_is_claimed_again(self):
+        # 2026-12-17: the reload's session reset ("trust-lost") dropped the
+        # lock of the annotation the user still had selected, and nothing
+        # claimed it again until the next drag.
+        handler, plan_view, write, _data, handle = self._held()
+        self._lose(handler, handle)
+        self.assertEqual(len(write.edit_lease_requests), 1)
+        handler.reclaim_geometry_edit_lease()
+        self.assertEqual(len(write.edit_lease_requests), 2)
+        renewed, callback = self._grant(write, draft="draft-2")
+        callback(EditLeaseResult(True, handle=renewed))
+        self.assertIs(handler._geometry_edit_lease_handle, renewed)
+        self.assertEqual(plan_view.geometry_lease_granted, {"t1"})
+        handler.reclaim_geometry_edit_lease()
+        self.assertEqual(len(write.edit_lease_requests), 2)
+
+    def test_the_lock_is_not_claimed_again_once_the_user_moved_on(self):
+        cases = {
+            "other selection": lambda handler, plan_view: (
+                setattr(plan_view, "selected", {"t3"}),
+                handler.on_plan_item_selection_changed(["t3"]),
+            ),
+            "nothing selected": lambda handler, plan_view: (
+                setattr(plan_view, "selected", set()),
+                handler.on_plan_item_selection_changed([]),
+            ),
+            "a newer request": lambda handler, _plan_view: (
+                handler.on_geometry_edit_lease_requested(["t1"])
+            ),
+            "selection left before the loss was seen": None,
+            "selection changed without a signal": lambda _handler, plan_view: setattr(
+                plan_view, "selected", {"t3"}
+            ),
+        }
+        for label, change in cases.items():
+            with self.subTest(case=label):
+                handler, plan_view, write, _data, handle = self._held()
+                if change is None:
+                    plan_view.selected = {"t3"}
+                self._lose(handler, handle)
+                if change is not None:
+                    change(handler, plan_view)
+                requests = len(write.edit_lease_requests)
+                handler.reclaim_geometry_edit_lease()
+                self.assertEqual(len(write.edit_lease_requests), requests)
+
     def test_a_loss_without_a_held_lease_changes_nothing(self):
         handler, plan_view, write, _data = self._handler()
         handler.on_geometry_edit_lease_requested(["t1"])

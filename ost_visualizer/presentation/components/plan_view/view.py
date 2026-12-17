@@ -4420,6 +4420,53 @@ class TakeoffPlanView(
             or self._paste_backout_preview_items
         )
 
+    def shows_overlay_state(
+        self,
+        page: Page,
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        *,
+        bid_ref: BidRef | None,
+        annotations: list[BidAnnotation],
+        page_area_selections: dict[str, str | None] | None,
+        hidden_layer_uids: set[str],
+    ) -> bool:
+        if self._current_bid_page_uid != page.uid:
+            return False
+        if {str(uid) for uid in hidden_layer_uids} != self._hidden_layer_uids:
+            return False
+        request = _OverlayRefreshRequest(
+            page=page,
+            takeoffs=takeoffs,
+            conditions=conditions,
+            color_map=color_map,
+            annotations=annotations,
+            page_area_selections=self._snapshot_page_area_selections(
+                page_area_selections
+            ),
+            bid_ref=bid_ref,
+            hidden_layer_uids=hidden_layer_uids,
+            changed_takeoff_uids=None,
+            changed_annotation_uids=None,
+            changed_annotation_types=None,
+        )
+        return self._overlay_refresh_models_match(
+            request
+        ) and self._incoming_annotations_match_current(annotations)
+
+    def overlay_state_marker(self) -> object:
+        return deepcopy(
+            (
+                self._current_bid_page_uid,
+                self._current_takeoffs,
+                self._current_annotations,
+            )
+        )
+
+    def has_pending_mutations(self) -> bool:
+        return bool(self._pending_mutation_uids)
+
     def _activate_overlay_move_preview_visuals(self, force: bool = False) -> None:
         if not force and not self._overlay_move_preview_base_ready():
             return

@@ -1210,6 +1210,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         ):
             with self.subTest(state=state):
                 panel = _CollaborationStatusPanel()
+                reclaims = []
                 coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
                 coordinator.ui_state_manager = SimpleNamespace(
                     selected_file_path="sql-database-id"
@@ -1228,7 +1229,10 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
                 coordinator._plan_view_handler = SimpleNamespace(
                     hide_pending_takeoff_placement_previews=lambda: self.fail(
                         "a recovering database must keep placement previews"
-                    )
+                    ),
+                    reclaim_geometry_edit_lease=lambda found=reclaims: found.append(
+                        True
+                    ),
                 )
                 coordinator._on_collaboration_state_changed(
                     database_id="sql-database-id",
@@ -1236,6 +1240,11 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
                     message="status",
                 )
                 self.assertEqual(panel.states, [(state.value, "status")])
+                # 2026-12-17: a healthy database claims the lock of the
+                # item that stayed selected through a reload again.
+                self.assertEqual(
+                    reclaims, [True] if state == SynchronizationState.HEALTHY else []
+                )
 
     def test_unselected_sql_mutation_state_is_not_projected(self):
         panel = _CollaborationStatusPanel()
@@ -25810,7 +25819,14 @@ class Sp3a5eCollaborationStatusTests(unittest.TestCase):
         )
         coordinator._placement = _sp3a5e_fake(log, "placement", ("force_exit",))
         coordinator._plan_view_handler = (
-            _sp3a5e_fake(log, "handler", ("hide_pending_takeoff_placement_previews",))
+            _sp3a5e_fake(
+                log,
+                "handler",
+                (
+                    "hide_pending_takeoff_placement_previews",
+                    "reclaim_geometry_edit_lease",
+                ),
+            )
             if handler
             else None
         )
@@ -25862,9 +25878,31 @@ class Sp3a5eCollaborationStatusTests(unittest.TestCase):
                 log = []
                 coordinator = self._coordinator(log)
                 coordinator._on_collaboration_state_changed("db-a", state, "ok")
-                self.assertEqual(
-                    log, [("panel.set_collaboration_state", (state, "ok"), {})]
+                reclaim = (
+                    [("handler.reclaim_geometry_edit_lease", (), {})]
+                    if state == SynchronizationState.HEALTHY.value
+                    else []
                 )
+                self.assertEqual(
+                    log,
+                    [("panel.set_collaboration_state", (state, "ok"), {}), *reclaim],
+                )
+
+    def test_a_healthy_other_or_unselected_database_claims_no_lock(self):
+        for selected, database_id in (("db-a", "db-b"), (None, "db-a")):
+            with self.subTest(selected=selected):
+                log = []
+                coordinator = self._coordinator(log, selected=selected)
+                coordinator._on_collaboration_state_changed(
+                    database_id, "healthy", "ok"
+                )
+                self.assertNotIn(
+                    "handler.reclaim_geometry_edit_lease", _sp3a5e_names(log)
+                )
+        log = []
+        coordinator = self._coordinator(log, handler=False)
+        coordinator._on_collaboration_state_changed("db-a", "healthy", "ok")
+        self.assertEqual(_sp3a5e_names(log), ["panel.set_collaboration_state"])
 
     def test_failed_synchronization_of_other_database_only_cancels_its_writes(self):
         log = []

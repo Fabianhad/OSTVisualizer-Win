@@ -238,6 +238,7 @@ class PlanViewActionHandler:
         self._geometry_edit_lease_request_id = ""
         self._geometry_edit_lease_selection: set[str] = set()
         self._geometry_edit_lease_holds = 0
+        self._geometry_edit_lease_reclaim: frozenset[str] = frozenset()
         self._geometry_edit_refusal: tuple[frozenset[str], str] | None = None
         self._geometry_edit_refused_resources: tuple[ResourceRef, ...] = ()
 
@@ -518,11 +519,29 @@ class PlanViewActionHandler:
             or loss.draft_id != handle.draft_id
         ):
             return
+        leased = frozenset(self._geometry_edit_lease_selection)
         self._geometry_edit_lease_handle = None
         self._geometry_edit_lease_selection.clear()
         self._geometry_edit_lease_request_id = ""
         self._geometry_edit_lease_holds = 0
         self._plan_view.disable_geometry_edit_leasing()
+        selection = {str(uid) for uid in self._plan_view.get_selected_uids() if uid}
+        self._geometry_edit_lease_reclaim = (
+            leased if leased and selection == leased else frozenset()
+        )
+
+    def reclaim_geometry_edit_lease(self) -> None:
+        reclaim = self._geometry_edit_lease_reclaim
+        self._geometry_edit_lease_reclaim = frozenset()
+        if (
+            not reclaim
+            or self._geometry_edit_lease_handle is not None
+            or self._geometry_edit_lease_request_id
+        ):
+            return
+        selection = {str(uid) for uid in self._plan_view.get_selected_uids() if uid}
+        if selection == reclaim:
+            self.on_geometry_edit_lease_requested(sorted(selection))
 
     def prepare_for_authoritative_refresh(self) -> None:
         self._release_geometry_edit_lease()
@@ -571,6 +590,8 @@ class PlanViewActionHandler:
 
     def on_plan_item_selection_changed(self, selected_uids: list) -> None:
         selection = {str(uid) for uid in selected_uids if uid}
+        if selection != self._geometry_edit_lease_reclaim:
+            self._geometry_edit_lease_reclaim = frozenset()
         refusal = self._geometry_edit_refusal
         if refusal is not None and selection != refusal[0]:
             self._clear_geometry_edit_refusal()

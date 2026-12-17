@@ -124,7 +124,10 @@ from ..dtos.collaboration_resource_catalog import (
     resource_definition,
 )
 from ..dtos.local_draft_dtos import LocalDraft, LocalDraftState
-from ..dtos.remote_projection_dtos import RemoteProjectionBarrier
+from ..dtos.remote_projection_dtos import (
+    ProjectionFailureCause,
+    RemoteProjectionBarrier,
+)
 from ..errors import (
     sqlcollaborationcoordinator_requires_operation_journal,
     sqlcollaborationcoordinator_requires_pending_mutations,
@@ -268,6 +271,7 @@ class _ProjectionFailure:
     error: BaseException | None = None
     operation_id: str = ""
     operation_kind: str = ""
+    cause: str = ""
 
     def signature(self, reason: str) -> tuple:
         return (
@@ -276,6 +280,7 @@ class _ProjectionFailure:
             self.operations,
             self.revision,
             self.operation_id,
+            self.cause,
             reason,
         )
 
@@ -287,7 +292,7 @@ class _ProjectionFailure:
         )
 
     @classmethod
-    def of_batch(cls, source, hydrated, error=None) -> _ProjectionFailure:
+    def of_batch(cls, source, hydrated, error=None, cause="") -> _ProjectionFailure:
         batch = hydrated.batch
         changes = tuple(batch.changes)
         return cls(
@@ -298,7 +303,20 @@ class _ProjectionFailure:
             operations=tuple(sorted({change.operation.value for change in changes})),
             revision=batch.delivered_through_version,
             error=error,
+            cause=cause,
         )
+
+    @staticmethod
+    def cause_of(barrier, attempt, errors=()) -> str:
+        if errors:
+            return ProjectionFailureCause.PROJECTION_ERROR
+        if attempt is not None and not attempt.applied:
+            if attempt.failure_kind == ReconciliationFailureKind.MALFORMED_PAYLOAD:
+                return ProjectionFailureCause.MALFORMED_PAYLOAD
+            return ProjectionFailureCause.NOT_APPLIED
+        if barrier is not None and barrier.failure_cause:
+            return barrier.failure_cause
+        return ProjectionFailureCause.UNSPECIFIED
 
     @classmethod
     def of_request(cls, source, request, error=None) -> _ProjectionFailure:
@@ -2577,7 +2595,9 @@ class SqlCollaborationCoordinator:
             )
             self._projection_failures[result.operation_id] = (
                 _ProjectionFailure.of_batch(
-                    "local completion after a new session", hydrated
+                    "local completion after a new session",
+                    hydrated,
+                    cause=ProjectionFailureCause.SESSION_CHANGED,
                 )
             )
             self._complete_mutation_request((callback, stale_result))
@@ -2587,7 +2607,9 @@ class SqlCollaborationCoordinator:
         ):
             self._projection_failures[result.operation_id] = (
                 _ProjectionFailure.of_batch(
-                    "local completion after navigation", hydrated
+                    "local completion after navigation",
+                    hydrated,
+                    cause=ProjectionFailureCause.NAVIGATION_CHANGED,
                 )
             )
             self._finish_local_mutation_result(callback, result, False)
@@ -2616,8 +2638,12 @@ class SqlCollaborationCoordinator:
             on_complete=lambda applied: self._finish_local_mutation_result(
                 callback,
                 result,
-                applied,
-                _ProjectionFailure.of_batch("local completion", hydrated),
+                applied or not barrier.is_current(),
+                _ProjectionFailure.of_batch(
+                    "local completion",
+                    hydrated,
+                    cause=_ProjectionFailure.cause_of(barrier, None),
+                ),
             ),
             resource_uid_aliases_by_family=resource_uid_aliases_by_family,
         )
@@ -2629,13 +2655,22 @@ class SqlCollaborationCoordinator:
             )
         except Exception as exc:
             self._projection_failures[result.operation_id] = (
-                _ProjectionFailure.of_batch("local completion", hydrated, exc)
+                _ProjectionFailure.of_batch(
+                    "local completion",
+                    hydrated,
+                    exc,
+                    cause=ProjectionFailureCause.PROJECTION_ERROR,
+                )
             )
             attempt = ReconciliationResult(applied=False)
         if not attempt.applied:
             self._projection_failures.setdefault(
                 result.operation_id,
-                _ProjectionFailure.of_batch("local completion", hydrated),
+                _ProjectionFailure.of_batch(
+                    "local completion",
+                    hydrated,
+                    cause=_ProjectionFailure.cause_of(None, attempt),
+                ),
             )
             barrier.fail()
         barrier.seal()
@@ -3482,7 +3517,10 @@ class SqlCollaborationCoordinator:
                     ),
                 ),
                 failure=_ProjectionFailure.of_batch(
-                    "session start", hydrated, errors[0] if errors else None
+                    "session start",
+                    hydrated,
+                    errors[0] if errors else None,
+                    cause=_ProjectionFailure.cause_of(None, attempt, errors),
                 ),
             )
             runtime.ready_event.set()
@@ -3727,7 +3765,10 @@ class SqlCollaborationCoordinator:
                 attempt.failure_kind,
                 projection_success,
                 _ProjectionFailure.of_batch(
-                    "remote batch", hydrated, errors[0] if errors else None
+                    "remote batch",
+                    hydrated,
+                    errors[0] if errors else None,
+                    cause=_ProjectionFailure.cause_of(barrier, attempt, errors),
                 ),
             ),
         )
@@ -3931,6 +3972,7 @@ class SqlCollaborationCoordinator:
                     if failure.operation_id
                     else "-"
                 ),
+                cause=failure.cause or "-",
                 recovery=recovery,
                 reason=reason,
             ),

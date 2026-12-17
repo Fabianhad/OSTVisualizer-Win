@@ -4117,6 +4117,12 @@ class UIEventCoordinator:
                 self._placement.force_exit()
         if self._status_panel and database_id == selected:
             self._status_panel.set_collaboration_state(state, message)
+        if (
+            database_id == selected
+            and state == SynchronizationState.HEALTHY.value
+            and self._plan_view_handler is not None
+        ):
+            self._plan_view_handler.reclaim_geometry_edit_lease()
 
     def _on_collaboration_mutation_state_changed(
         self,

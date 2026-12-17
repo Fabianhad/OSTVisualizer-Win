@@ -4,6 +4,7 @@ import unittest
 from types import SimpleNamespace
 
 from ost_visualizer.application.dtos.remote_projection_dtos import (
+    ProjectionFailureCause,
     RemoteProjectionBarrier,
 )
 from ost_visualizer.domain.entities.annotation import (
@@ -19,7 +20,7 @@ from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
 )
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.texts import (
-    VIEWER_SYNC_COORDINATOR_LOG_THE_PLAN_DID_NOT_SHOW_A_DATABASE_CHANGE,
+    REMOTE_PLAN_UPDATE_PIPELINE_LOG_THE_PLAN_WILL_SHOW_A_DATABASE_CHANGE,
 )
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
@@ -123,6 +124,9 @@ class _ViewerPlan:
         self.refreshes = 0
         self.blocks_remote_projection = False
         self.last_refresh_payload = None
+        self.shows_incoming_state = False
+        self.marker = 0
+        self.pending_mutations = False
 
     def refresh_current_page_overlays(self, *args, **call_options):
         self.refresh_threads.append(threading.get_ident())
@@ -138,6 +142,15 @@ class _ViewerPlan:
 
     def has_active_remote_projection_blocker(self):
         return self.blocks_remote_projection
+
+    def shows_overlay_state(self, *_args, **_options):
+        return self.shows_incoming_state
+
+    def overlay_state_marker(self):
+        return self.marker
+
+    def has_pending_mutations(self):
+        return self.pending_mutations
 
     def clear(self):
         pass
@@ -173,6 +186,7 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
                 return {}, {"condition-1": "#000000"}
 
         state = _ViewerState()
+        self.retries = []
         viewer = ViewerSyncCoordinator(
             ui_state_manager=state,
             ui_access_manager=None,
@@ -180,9 +194,16 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
             project_data=_ViewerProjectData(),
             callback_bridge=bridge,
             plan_update_thread_pool=pool,
+            projection_retry_scheduler=lambda _delay, retry: self.retries.append(retry),
+            projection_retry_limit=3,
         )
         viewer.plan_view = _ViewerPlan()
         return viewer, state, bridge, pool, preparation_threads
+
+    def _retry(self):
+        pending, self.retries[:] = list(self.retries), []
+        for retry in pending:
+            retry()
 
     def test_remote_preparation_is_off_thread_and_projection_is_on_callback_thread(
         self,
@@ -222,7 +243,7 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
         self.assertEqual(completed, [True])
         viewer.cleanup()
 
-    def test_page_switch_rejects_stale_worker_result(self):
+    def test_page_switch_confirms_worker_result_without_applying_it(self):
         viewer, state, bridge, pool, _threads = self._make_viewer()
         completed = []
         barrier = RemoteProjectionBarrier(
@@ -243,8 +264,11 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
         state.active_page_uid = "page-2"
         callback, payload = bridge.callbacks.pop(0)
         callback(payload)
+        # 2026-12-17: the changed page is no longer shown and loads from
+        # project data when it is shown again, so this is not a failure (it
+        # used to report False, which started a reload).
         self.assertEqual(viewer.plan_view.refreshes, 0)
-        self.assertEqual(completed, [False])
+        self.assertEqual(completed, [True])
         viewer.cleanup()
 
     def test_request_rejects_barrier_for_a_different_database(self):
@@ -270,7 +294,7 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
         self.assertEqual(completed, [])
         viewer.cleanup()
 
-    def test_active_local_edit_is_not_overwritten_by_remote_result(self):
+    def test_active_local_edit_holds_the_remote_result_until_it_ends(self):
         viewer, _state, bridge, pool, _threads = self._make_viewer()
         viewer.plan_view.blocks_remote_projection = True
         completed = []
@@ -290,20 +314,98 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
         )
         pool.finish()
         callback, payload = bridge.callbacks.pop(0)
-        # 2026-12-17: the refusal left no trace, so a reload that followed it
-        # could not be explained from the log.
+        # 2026-12-17: the refusal failed the barrier and the coordinator
+        # reloaded; now the change waits for the edit and is applied once.
         with self.assertLogs(
-            "ost_visualizer.presentation.coordinators.viewer_sync_coordinator",
+            "ost_visualizer.presentation.coordinators.remote_plan_update_pipeline",
             level="INFO",
         ) as logged:
             callback(payload)
         self.assertEqual(
             [record.getMessage() for record in logged.records],
-            [VIEWER_SYNC_COORDINATOR_LOG_THE_PLAN_DID_NOT_SHOW_A_DATABASE_CHANGE],
+            [REMOTE_PLAN_UPDATE_PIPELINE_LOG_THE_PLAN_WILL_SHOW_A_DATABASE_CHANGE],
         )
         self.assertEqual(viewer.plan_view.refreshes, 0)
-        self.assertEqual(completed, [False])
+        self.assertEqual(completed, [])
+        self._retry()
+        self.assertEqual((viewer.plan_view.refreshes, completed), (0, []))
+        viewer.plan_view.blocks_remote_projection = False
+        self._retry()
+        self.assertEqual(viewer.plan_view.refreshes, 1)
+        self.assertEqual(
+            viewer.plan_view.last_refresh_payload["changed_takeoff_uids"],
+            ["takeoff-1"],
+        )
+        self.assertEqual(completed, [True])
+        self.assertEqual(self.retries, [])
+        self.assertEqual(barrier.failure_cause, "")
         viewer.cleanup()
+
+    def test_active_local_edit_confirms_a_result_the_plan_already_shows(self):
+        viewer, _state, bridge, pool, _threads = self._make_viewer()
+        viewer.plan_view.blocks_remote_projection = True
+        viewer.plan_view.shows_incoming_state = True
+        completed = []
+        self._request_takeoffs(viewer, completed, ["takeoff-1"])
+        pool.finish()
+        callback, payload = bridge.callbacks.pop(0)
+        callback(payload)
+        self.assertEqual(viewer.plan_view.refreshes, 0)
+        self.assertEqual(completed, [True])
+        self.assertEqual(self.retries, [])
+        viewer.cleanup()
+
+    def test_an_edit_that_outlasts_the_retries_fails_with_its_cause(self):
+        viewer, _state, bridge, pool, _threads = self._make_viewer()
+        viewer.plan_view.blocks_remote_projection = True
+        completed = []
+        barrier = self._barrier()
+        self._request_takeoffs(viewer, completed, ["takeoff-1"], barrier)
+        pool.finish()
+        callback, payload = bridge.callbacks.pop(0)
+        callback(payload)
+        self._retry()
+        self._retry()
+        self.assertEqual(completed, [])
+        self._retry()
+        self.assertEqual(completed, [False])
+        self.assertEqual(barrier.failure_cause, ProjectionFailureCause.EDIT_IN_PROGRESS)
+        self.assertEqual((viewer.plan_view.refreshes, self.retries), (0, []))
+        viewer.cleanup()
+
+    def test_a_newer_local_edit_waits_until_its_own_save_settles(self):
+        viewer, _state, bridge, pool, _threads = self._make_viewer()
+        viewer.plan_view.blocks_remote_projection = True
+        completed = []
+        self._request_takeoffs(viewer, completed, ["takeoff-1"])
+        pool.finish()
+        callback, payload = bridge.callbacks.pop(0)
+        callback(payload)
+        viewer.plan_view.blocks_remote_projection = False
+        viewer.plan_view.marker = 1
+        viewer.plan_view.pending_mutations = True
+        self._retry()
+        self.assertEqual((completed, viewer.plan_view.refreshes), ([True], 0))
+        viewer.plan_view.pending_mutations = False
+        self._retry()
+        self.assertEqual((completed, viewer.plan_view.refreshes), ([True], 1))
+        self.assertEqual(self.retries, [])
+        viewer.cleanup()
+
+    def test_cleanup_fails_a_held_result_as_closed(self):
+        viewer, _state, bridge, pool, _threads = self._make_viewer()
+        viewer.plan_view.blocks_remote_projection = True
+        completed = []
+        barrier = self._barrier()
+        self._request_takeoffs(viewer, completed, ["takeoff-1"], barrier)
+        pool.finish()
+        callback, payload = bridge.callbacks.pop(0)
+        callback(payload)
+        viewer.cleanup()
+        self.assertEqual(completed, [False])
+        self.assertEqual(barrier.failure_cause, ProjectionFailureCause.SURFACE_CLOSED)
+        self._retry()
+        self.assertEqual(completed, [False])
 
     def test_annotation_resource_identity_uses_targeted_uid_and_type(self):
         viewer, _state, bridge, pool, _threads = self._make_viewer()
@@ -451,17 +553,20 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
         pool.run_next()
         callback, payload = bridge.callbacks.pop(0)
         callback(payload)
-        self.assertEqual(completions["first"], [False])
+        # 2026-12-17: the superseded first update used to report False, so
+        # two quick moves reloaded; it now completes with the newer one.
+        self.assertEqual(completions["first"], [])
         self.assertEqual(viewer.plan_view.refreshes, 0)
         pool.run_next()
         callback, payload = bridge.callbacks.pop(0)
         callback(payload)
+        self.assertEqual(completions["first"], [True])
         self.assertEqual(completions["second"], [True])
         self.assertEqual(completions["third"], [True])
         self.assertEqual(viewer.plan_view.refreshes, 1)
         self.assertEqual(
             viewer.plan_view.last_refresh_payload["changed_takeoff_uids"],
-            ["takeoff-2", "takeoff-3"],
+            ["takeoff-1", "takeoff-2", "takeoff-3"],
         )
         self.assertEqual(pool.runnables, [])
         viewer.cleanup()
@@ -507,7 +612,7 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
         self.assertEqual(completed, [False])
         viewer.cleanup()
 
-    def test_local_plan_update_invalidates_in_flight_remote_result(self):
+    def test_local_plan_update_confirms_in_flight_remote_result(self):
         viewer, _state, bridge, pool, _threads = self._make_viewer()
         completed = []
         self._request_takeoffs(viewer, completed, ["takeoff-1"])
@@ -516,9 +621,50 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
         self.assertEqual(viewer.plan_view.refreshes, 1)
         callback, payload = bridge.callbacks.pop(0)
         callback(payload)
+        # 2026-12-17: the local refresh read project data after the change,
+        # so it showed it; reporting False here started a reload.
         self.assertEqual(viewer.plan_view.refreshes, 1)
-        self.assertEqual(completed, [False])
+        self.assertEqual(completed, [True])
         viewer.cleanup()
+
+    def test_request_refusals_name_their_cause(self):
+        cases = {
+            "session": (
+                lambda _viewer, _state: None,
+                {"runtime_generation": 3},
+                ProjectionFailureCause.SESSION_CHANGED,
+            ),
+            "navigation": (
+                lambda _viewer, state: setattr(
+                    state, "bid_ref", BidRef("sql-db", "bid-2")
+                ),
+                {},
+                ProjectionFailureCause.NAVIGATION_CHANGED,
+            ),
+            "no page": (
+                lambda _viewer, state: setattr(state, "active_page_uid", None),
+                {},
+                ProjectionFailureCause.PAGE_MISSING,
+            ),
+            "unknown page": (
+                lambda _viewer, state: setattr(state, "active_page_uid", "missing"),
+                {},
+                ProjectionFailureCause.PAGE_MISSING,
+            ),
+            "closed": (
+                lambda viewer, _state: setattr(viewer, "plan_view", None),
+                {},
+                ProjectionFailureCause.SURFACE_CLOSED,
+            ),
+        }
+        for label, (change, barrier_values, cause) in cases.items():
+            with self.subTest(refusal=label):
+                viewer, state, _bridge, _pool, _threads = self._make_viewer()
+                change(viewer, state)
+                barrier = self._barrier(**barrier_values)
+                self.assertFalse(self._request_takeoffs(viewer, [], ["t"], barrier))
+                self.assertEqual(barrier.failure_cause, cause)
+                viewer.cleanup()
 
     def test_request_rejects_runtime_generation_mismatch(self):
         viewer, _state, _bridge, pool, _threads = self._make_viewer()

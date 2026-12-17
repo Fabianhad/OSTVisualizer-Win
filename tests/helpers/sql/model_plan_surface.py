@@ -1,0 +1,283 @@
+"""A main plan for a two-session model client: the real ViewerSyncCoordinator
+and its projection pipeline over a fake plan that shows the client's local
+rows. Preparations run inline; their results cross the client's UI-thread
+queue, so they land on a later pump as in the app. Held projections retry
+once per model round."""
+
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
+
+from ost_visualizer.application.dtos.collaboration_dtos import MutationOutcomeStatus
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
+    ViewerSyncCoordinator,
+)
+from tests.helpers.sql.two_session_model import BID, TERMINAL_STATUSES
+
+PLAN_PAGE = "plan-page"
+OTHER_PAGE = "other-page"
+_HIDDEN_FIELDS = frozenset({"version", "_bid"})
+
+
+def _plan_apply_failed() -> RuntimeError:
+    return RuntimeError("model plan apply failed")
+
+
+@dataclass(frozen=True)
+class PlanItem:
+    kind: str
+    uid: str
+    fields: tuple
+
+    @property
+    def annotation_type(self) -> str:
+        return self.uid.split("/", 1)[0]
+
+    def with_fields(self, changes: dict) -> "PlanItem":
+        merged = dict(self.fields)
+        merged.update(changes)
+        return replace(self, fields=tuple(sorted(merged.items())))
+
+
+def plan_item(kind: str, uid: str, row: dict) -> PlanItem:
+    return PlanItem(
+        kind,
+        uid,
+        tuple(
+            sorted(
+                (key, value) for key, value in row.items() if key not in _HIDDEN_FIELDS
+            )
+        ),
+    )
+
+
+def _keyed(items) -> dict:
+    return {(item.kind, item.uid): item for item in items}
+
+
+class ModelPlan:
+    """What TakeoffPlanView offers the viewer, over plain rows."""
+
+    def __init__(self) -> None:
+        self.current_page_uid = None
+        self.shown: dict[tuple[str, str], PlanItem] = {}
+        self.editing = False
+        self.pending: set[tuple[str, str]] = set()
+        self.applies = 0
+
+    def _show(self, page, takeoffs, annotations) -> None:
+        self.current_page_uid = page.uid
+        self.shown = _keyed([*takeoffs, *(annotations or ())])
+        self.applies += 1
+
+    def refresh_current_page_overlays(self, **options):
+        if self.current_page_uid != options["page"].uid:
+            return False
+        self._show(options["page"], options["takeoffs"], options.get("annotations"))
+        return True
+
+    def load_page(self, **options) -> None:
+        self._show(options["page"], options["takeoffs"], options.get("annotations"))
+
+    def clear(self) -> None:
+        self.current_page_uid = None
+        self.shown = {}
+
+    def set_snap_settings(self, *_settings) -> None:
+        return None
+
+    def prefetch_nearby_pages(self, *_args) -> None:
+        return None
+
+    def has_active_remote_projection_blocker(self) -> bool:
+        return self.editing
+
+    def shows_overlay_state(self, page, takeoffs, _conditions, _colors, **options):
+        return self.current_page_uid == page.uid and self.shown == _keyed(
+            [*takeoffs, *(options.get("annotations") or ())]
+        )
+
+    def overlay_state_marker(self) -> object:
+        return (self.current_page_uid, dict(self.shown))
+
+    def has_pending_mutations(self) -> bool:
+        return bool(self.pending)
+
+
+class _PlanData:
+    def __init__(self, client) -> None:
+        self._client = client
+        self.pages = {
+            PLAN_PAGE: Page(uid=PLAN_PAGE, name="Plan"),
+            OTHER_PAGE: Page(uid=OTHER_PAGE, name="Other"),
+        }
+
+    def _items(self, kind: str) -> list[PlanItem]:
+        return [
+            plan_item(kind, uid, row)
+            for (row_kind, uid), row in sorted(
+                self._client.reconciliation.local.items()
+            )
+            if row_kind == kind
+        ]
+
+    def get_page(self, page_uid):
+        return self.pages.get(page_uid)
+
+    def get_all_pages(self):
+        return list(self.pages.values())
+
+    def get_selected_page_uids(self):
+        return [PLAN_PAGE]
+
+    def get_bid_conditions(self):
+        return {}
+
+    def get_page_takeoffs(self, page_uid):
+        return self._items("takeoff") if page_uid == PLAN_PAGE else []
+
+    def get_page_annotations(self, page_uid):
+        return self._items("annotation") if page_uid == PLAN_PAGE else []
+
+    def get_page_area_selections(self):
+        return {}
+
+    def get_hidden_layer_uids(self):
+        return set()
+
+    def get_bid(self, _bid_ref):
+        return None
+
+
+class _Colors:
+    def get_color_mapping(self, *_args):
+        return {}, {}
+
+
+class _InlinePool:
+    def start(self, runnable) -> None:
+        runnable.run()
+
+
+class ModelPlanSurface:
+    def __init__(self, client, *, retry_limit: int = 1000) -> None:
+        self.client = client
+        self.plan = ModelPlan()
+        self.state = SimpleNamespace(
+            active_page_uid=PLAN_PAGE,
+            place_condition_uids=[],
+            state=SimpleNamespace(display_mode_2d="condition", grayscale_enabled=False),
+            get_selected_bid_ref=lambda: BidRef(client.database_id, str(BID)),
+        )
+        self.retries = []
+        self.viewer = ViewerSyncCoordinator(
+            self.state,
+            None,
+            _Colors(),
+            _PlanData(client),
+            client.dispatcher,
+            plan_update_thread_pool=_InlinePool(),
+            projection_retry_scheduler=lambda _delay, retry: self.retries.append(retry),
+            projection_retry_limit=retry_limit,
+        )
+        self.viewer.plan_view = self.plan
+        self.viewer.update_plan_view(PLAN_PAGE)
+        self.fail_next_projection = False
+        pipeline = self.viewer._remote_pipeline
+        pipeline._apply = self._failing(pipeline._apply)
+        pipeline._hooks = replace(
+            pipeline._hooks, apply_latest=self._failing(pipeline._hooks.apply_latest)
+        )
+        self.previews: list[tuple] = []
+        client.reconciliation.surface = self
+        client.round_hooks.append(self.tick)
+
+    def _failing(self, apply):
+        def apply_or_fail(value):
+            if self.fail_next_projection:
+                self.fail_next_projection = False
+                raise _plan_apply_failed()
+            return apply(value)
+
+        return apply_or_fail
+
+    def project(self, hydrated, barrier, kind: str) -> None:
+        if kind == "full" or barrier is None:
+            self.viewer.update_plan_view(self.state.active_page_uid)
+            return
+        changes = hydrated.batch.changes
+        families = {
+            "takeoffs": tuple(
+                change.resource.resource_id
+                for change in changes
+                if change.resource.resource_type == "takeoff"
+            ),
+            "annotations": tuple(
+                change.resource.resource_id
+                for change in changes
+                if change.resource.resource_type == "annotation"
+            ),
+        }
+        families = {family: uids for family, uids in families.items() if uids}
+        if not families:
+            return
+        token = barrier.register("main-plan")
+        accepted = self.viewer.request_remote_plan_update(
+            database_id=barrier.database_id,
+            runtime_generation=barrier.runtime_generation,
+            bid_uid=str(BID),
+            resource_uids_by_family=families,
+            barrier=barrier,
+            completion=token.complete,
+        )
+        if not accepted:
+            token.complete(False)
+
+    def preview(self, key: tuple[str, str], fields: dict, operation) -> None:
+        """The plan moves the item before the save, marks it pending, and puts
+        it back if the save does not commit."""
+        shown = self.plan.shown.get(key)
+        if shown is None:
+            return
+        self.plan.shown[key] = shown.with_fields(fields)
+        self.plan.pending.add(key)
+        self.previews.append((operation, key, shown))
+
+    def tick(self) -> None:
+        pending, self.retries[:] = list(self.retries), []
+        for retry in pending:
+            retry()
+        for entry in list(self.previews):
+            operation, key, before = entry
+            if (
+                not operation.results
+                or operation.results[-1].outcome_status not in TERMINAL_STATUSES
+            ):
+                continue
+            self.previews.remove(entry)
+            if not any(other_key == key for _op, other_key, _b in self.previews):
+                self.plan.pending.discard(key)
+            if operation.results[-1].outcome_status != MutationOutcomeStatus.COMMITTED:
+                self.plan.shown[key] = before
+
+    def switch_page(self, page_uid: str) -> None:
+        self.state.active_page_uid = page_uid
+        self.viewer.update_plan_view(page_uid)
+
+    def held(self) -> bool:
+        pipeline = self.viewer._remote_pipeline
+        return pipeline is not None and pipeline._held is not None
+
+    def expected(self) -> dict:
+        data = _PlanData(self.client)
+        return _keyed(
+            [
+                *data.get_page_takeoffs(self.state.active_page_uid),
+                *data.get_page_annotations(self.state.active_page_uid),
+            ]
+        )
+
+    def close(self) -> None:
+        if self.viewer._remote_pipeline is not None:
+            self.viewer.cleanup()

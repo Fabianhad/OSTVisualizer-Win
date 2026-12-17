@@ -2091,7 +2091,8 @@ SQL_COLLABORATION_COORDINATOR_LOG_SQL_EDIT_LOCK_EVENT = (
 SQL_COLLABORATION_COORDINATOR_LOG_SQL_CHANGES_COULD_NOT_BE_SHOWN = (
     "SQL changes could not be shown ({source}): entity types {entity_types}, "
     "operations {operations}, revision {revision}, local revision "
-    "{local_revision}, pending operation {operation}; {recovery}. Reason: {reason}"
+    "{local_revision}, pending operation {operation}, cause {cause}; {recovery}. "
+    "Reason: {reason}"
 )
 SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_WAS_STARTED = (
     "an automatic reload was started"

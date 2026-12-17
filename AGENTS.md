@@ -1520,16 +1520,43 @@ infrastructure ----------|
   (`_log_projection_failure`, `SQL_COLLABORATION_COORDINATOR_LOG_SQL_CHANGES_COULD_NOT_BE_SHOWN`):
   its source (local completion, remote batch, session start, completion
   callback), entity types, operations, revision, local revision, the pending
-  operation's id and kind ("-" for a remote batch), whether a reload was
-  started, and the exception with its traceback; never payloads or names. A
+  operation's id and kind ("-" for a remote batch), a cause code
+  (`ProjectionFailureCause` in `remote_projection_dtos.py`, noted on the
+  `RemoteProjectionBarrier` with `note_failure`, where the first cause wins, or
+  derived by `_ProjectionFailure.cause_of`: edit-in-progress,
+  session-changed, navigation-changed, page-missing, surface-closed, superseded,
+  preparation-error, projection-error, not-applied, malformed-payload,
+  unspecified), whether a reload was started, and the exception with its
+  traceback; never payloads or names. A
   failure that fails late in a local completion (the plan surface refused the
   projection) records its batch, so the log carries the batch revision instead
   of "-". The same failure arriving again while its reload is pending is not
   logged again (`_DatabaseRuntime.logged_failures`, cleared by each new
   incident). A projection failure no recovery picks up any more still logs
-  once. When the plan view refuses a remote projection because an edit on the
-  plan is in progress (`has_active_remote_projection_blocker`),
-  `ViewerSyncCoordinator` logs it at INFO before the SQL warning.
+  once.
+  Deferred projection (the user's own completion included): an edit in
+  progress on a plan surface (`has_active_remote_projection_blocker`: inline
+  text edit, held drag, unsaved positions; a plain selection is not one) never
+  fails a projection. `RemotePlanUpdatePipeline` takes `PlanProjectionHooks`
+  from `ViewerSyncCoordinator` and `DetachedPageViewManager`: a prepared result
+  the surface already shows (`TakeoffPlanView.shows_overlay_state`) completes
+  its barrier as shown and never costs a reload; otherwise it is held (one
+  INFO, `REMOTE_PLAN_UPDATE_PIPELINE_LOG_THE_PLAN_WILL_SHOW_A_DATABASE_CHANGE`),
+  later results join the held one, and a QTimer retry (250 ms, at most 2400
+  tries) applies the latest state once when the edit ends. A newer local edit
+  made meanwhile (`overlay_state_marker` changed) is never overwritten: the
+  held completions are confirmed and the reapply waits until the surface has no
+  pending mutation. Only an edit that outlasts the retries fails, with cause
+  edit-in-progress, and only then does the existing bounded reload start. A
+  result made obsolete by a page switch, a local refresh of the surface or a
+  closed detached window counts as shown (the newer load reads the database);
+  a newer request of the same surface takes over its completions instead of
+  failing them. A local completion refused after its session was replaced
+  (`barrier.is_current()` false) counts as shown, because the new session's
+  load already contains the commit. A reload never drops the lock of an item
+  that is still selected: `PlanViewActionHandler.on_edit_lease_lost` remembers
+  it and `UIEventCoordinator` calls `reclaim_geometry_edit_lease` when the
+  selected database is HEALTHY again; any other selection forgets it.
   Reload guarantee: Reload is always reachable and always returns to healthy
   from the final state. While the state is RECONCILIATION_REQUIRED the status
   bar shows "SQL: RELOAD REQUIRED" (clickable) even when an uncertain operation

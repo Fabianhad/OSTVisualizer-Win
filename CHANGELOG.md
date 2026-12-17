@@ -55,6 +55,16 @@
 
 ### Fixed
 
+- **Your own move no longer reloads a shared database.** When you moved an
+  item and then started editing on the plan before the save came back (for
+  example double-clicking a text annotation to edit its text), the plan
+  refused to show the saved move, the app reloaded the database and the
+  selected item lost its lock. A saved change the plan already shows is now
+  just confirmed. Any other change waits and appears once when your edit
+  ends, without overwriting a newer edit. A reload starts only if the edit
+  never ends. After any reload, an item that is still selected gets its lock
+  back, and the log names why a change could not be shown.
+
 - **A shared database no longer gets stuck on "Reload required".** Moving a
   takeoff on the plan while another user changed the same bid could start a
   chain of reloads that ended in "SQL: RELOAD REQUIRED" and needed a restart.

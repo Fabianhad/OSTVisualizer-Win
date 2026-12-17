@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from ..errors import (
@@ -13,6 +14,20 @@ from ..errors import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+
+class ProjectionFailureCause(StrEnum):
+    EDIT_IN_PROGRESS = "edit-in-progress"
+    SESSION_CHANGED = "session-changed"
+    NAVIGATION_CHANGED = "navigation-changed"
+    PAGE_MISSING = "page-missing"
+    SURFACE_CLOSED = "surface-closed"
+    SUPERSEDED = "superseded"
+    PREPARATION_ERROR = "preparation-error"
+    PROJECTION_ERROR = "projection-error"
+    NOT_APPLIED = "not-applied"
+    MALFORMED_PAYLOAD = "malformed-payload"
+    UNSPECIFIED = "unspecified"
 
 
 @dataclass(frozen=True)
@@ -47,6 +62,17 @@ class RemoteProjectionBarrier:
         self._sealed = False
         self._failed = False
         self._completed = False
+        self._failure_cause = ""
+
+    @property
+    def failure_cause(self) -> str:
+        with self._lock:
+            return self._failure_cause
+
+    def note_failure(self, cause: str) -> None:
+        with self._lock:
+            if not self._failure_cause:
+                self._failure_cause = str(cause)
 
     def is_current(self) -> bool:
         return self._is_runtime_current(self.database_id, self.runtime_generation)

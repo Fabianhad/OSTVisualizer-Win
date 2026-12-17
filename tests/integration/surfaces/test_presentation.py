@@ -4581,7 +4581,10 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     )
                     self.assertEqual(self.main_plan._current_page.image_show_mode, 0)
                     self.assertEqual(self.main_plan.current_page_uid, replacement.uid)
-                    self.assertEqual(results, [False] if newer_local else [False, True])
+                    # 2026-12-17: an obsolete result completes as shown (the
+                    # newer load reads the database) and a superseded one
+                    # completes with its successor; neither forces a reload.
+                    self.assertEqual(results, [True] if newer_local else [True, True])
 
     def test_pending_scene_and_image_results_preserve_independent_authoritative_state(
         self,

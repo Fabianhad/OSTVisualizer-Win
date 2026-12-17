@@ -23,6 +23,7 @@ from ...application.dtos.detached_view_navigation import (
 )
 from ...application.dtos.page_view_dto import PageViewDto
 from ...application.dtos.remote_projection_dtos import (
+    ProjectionFailureCause,
     RemoteProjectionBarrier,
     RemoteProjectionToken,
 )
@@ -45,7 +46,10 @@ from ...domain.repositories.i_annotation_view_repository import (
     IAnnotationViewRepository,
 )
 from ...domain.services.project_data_service import ProjectDataService
-from ..coordinators.remote_plan_update_pipeline import RemotePlanUpdatePipeline
+from ..coordinators.remote_plan_update_pipeline import (
+    PlanProjectionHooks,
+    RemotePlanUpdatePipeline,
+)
 from ..errors import detached_view_manager_initialization_cleanup_failed
 from ..services.annotation_write_coordinator import AnnotationWriteCoordinator
 from ..services.undo_redo_service import UndoRedoService
@@ -90,6 +94,7 @@ class _DetachedPlanIdentity:
     surface_id: str
     update_generation: int
     barrier: RemoteProjectionBarrier
+    local_refresh_generation: int = 0
 
 
 @dataclass(frozen=True)
@@ -160,6 +165,7 @@ class DetachedPageViewManager(IShutdownAware):
         self._visibility_changed_callback = None
         self._refresh_signaler = QtVoidCallback(self._refresh_window, parent_window)
         self._remote_update_generation = 0
+        self._local_refresh_generation = 0
         self._remote_surface_id = f"detached-plan:{id(self)}"
         self._remote_plan_pipeline = RemotePlanUpdatePipeline(
             callback_bridge=infrastructure_provider.get_thread_callback_bridge(),
@@ -168,6 +174,15 @@ class DetachedPageViewManager(IShutdownAware):
             is_current=self._is_remote_page_data_current,
             coalesce=lambda _previous, current: current,
             can_coalesce=self._can_coalesce_remote_page_data,
+            hooks=PlanProjectionHooks(
+                blocked=self._remote_projection_blocked,
+                shown=self._remote_projection_shown,
+                settled=self._remote_projection_settled,
+                marker=self._window_overlay_marker,
+                quiet=self._window_is_quiet,
+                apply_latest=self._apply_latest_remote_page_data,
+                note_failure=self._note_remote_projection_failure,
+            ),
         )
         subscriptions = (
             (AppEvents.DATABASE_REFRESHED, self._on_database_refreshed),
@@ -714,6 +729,7 @@ class DetachedPageViewManager(IShutdownAware):
             surface_id=self._remote_surface_id,
             update_generation=self._remote_update_generation,
             barrier=barrier,
+            local_refresh_generation=self._local_refresh_generation,
         )
         snapshot = self._capture_page_data(view, identity)
         if snapshot is None:
@@ -1295,6 +1311,7 @@ class DetachedPageViewManager(IShutdownAware):
 
     def _get_page_data(self, view: AnnotationView) -> PageViewDto:
         self._remote_update_generation += 1
+        self._local_refresh_generation += 1
         snapshot = self._capture_page_data(view)
         if snapshot is None:
             return PageViewDto(page=None, bid_ref=view.bid_ref)
@@ -1385,8 +1402,81 @@ class DetachedPageViewManager(IShutdownAware):
             and view.bid_ref.file_path == identity.database_id
             and view.bid_ref.bid_uid == identity.bid_uid
             and view.target_page_uid == identity.page_uid
-            and not self._window.plan_view.has_active_remote_projection_blocker()
         )
+
+    def _remote_projection_settled(
+        self, snapshot: _DetachedPlanSnapshot
+    ) -> bool | None:
+        identity = snapshot.identity
+        if identity is None:
+            return None
+        if not identity.barrier.is_current():
+            identity.barrier.note_failure(ProjectionFailureCause.SESSION_CHANGED)
+            return False
+        view = self.repository.get_active_view()
+        if (
+            self._window is None
+            or view is None
+            or view.uid != identity.view_uid
+            or view.bid_ref is None
+            or view.bid_ref.file_path != identity.database_id
+            or view.bid_ref.bid_uid != identity.bid_uid
+            or view.target_page_uid != identity.page_uid
+            or identity.local_refresh_generation != self._local_refresh_generation
+        ):
+            return True
+        return None
+
+    def _remote_projection_blocked(self) -> bool:
+        return bool(
+            self._window is not None
+            and self._window.plan_view.has_active_remote_projection_blocker()
+        )
+
+    def _remote_projection_shown(self, page_data: PageViewDto) -> bool:
+        if self._window is None or page_data.page is None:
+            return False
+        return bool(
+            self._window.plan_view.shows_overlay_state(
+                page_data.page,
+                list(page_data.takeoffs),
+                dict(page_data.conditions),
+                page_data.color_map,
+                bid_ref=page_data.bid_ref,
+                annotations=list(page_data.annotations),
+                page_area_selections=page_data.page_area_selections,
+                hidden_layer_uids=set(page_data.hidden_layer_uids),
+            )
+        )
+
+    def _window_overlay_marker(self) -> object:
+        if self._window is None:
+            return None
+        return self._window.plan_view.overlay_state_marker()
+
+    def _window_is_quiet(self) -> bool:
+        return (
+            self._window is None or not self._window.plan_view.has_pending_mutations()
+        )
+
+    def _apply_latest_remote_page_data(self, snapshot: _DetachedPlanSnapshot) -> bool:
+        view = self.repository.get_active_view()
+        latest = (
+            self._capture_page_data(view, snapshot.identity)
+            if view is not None
+            else None
+        )
+        if latest is None:
+            snapshot.identity.barrier.note_failure(ProjectionFailureCause.PAGE_MISSING)
+            return False
+        return self._apply_remote_page_data(self._prepare_page_data(latest))
+
+    @staticmethod
+    def _note_remote_projection_failure(
+        snapshot: _DetachedPlanSnapshot, cause: str
+    ) -> None:
+        if snapshot.identity is not None:
+            snapshot.identity.barrier.note_failure(cause)
 
     @staticmethod
     def _can_coalesce_remote_page_data(

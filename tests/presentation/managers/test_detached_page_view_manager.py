@@ -21,6 +21,7 @@ from ost_visualizer.application.dtos.collaboration_resource_catalog import (
 )
 from ost_visualizer.application.dtos.page_view_dto import PageViewDto
 from ost_visualizer.application.dtos.remote_projection_dtos import (
+    ProjectionFailureCause,
     RemoteProjectionBarrier,
 )
 from ost_visualizer.application.events.app_events import AppEvents
@@ -596,6 +597,7 @@ class DetachedRemotePlanUpdateTests(unittest.TestCase):
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager.project_data = SimpleNamespace(get_page=lambda _page_uid: object())
         manager._remote_update_generation = 0
+        manager._local_refresh_generation = 0
         manager._remote_surface_id = "detached:test"
         manager._capture_page_data = lambda _view, identity: ("snapshot", identity)
         manager._remote_plan_pipeline = SimpleNamespace(
@@ -683,6 +685,7 @@ class DetachedRemotePlanUpdateTests(unittest.TestCase):
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager.project_data = SimpleNamespace(get_page=lambda _page_uid: object())
         manager._remote_update_generation = 0
+        manager._local_refresh_generation = 0
         manager._remote_surface_id = "detached:test"
         manager._capture_page_data = lambda _view, identity: ("snapshot", identity)
         manager._remote_plan_pipeline = SimpleNamespace(
@@ -940,6 +943,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._opening = False
         manager._lifecycle_generation = 0
         manager._remote_update_generation = 0
+        manager._local_refresh_generation = 0
         manager._visibility_changed_callback = None
         manager._on_window_page_selected = lambda _page_uid: None
         manager._on_window_named_view_selected = lambda _page_uid, _named_view_uid: None
@@ -1410,6 +1414,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             get_active_view=lambda: active_view,
         )
         manager._remote_update_generation = 0
+        manager._local_refresh_generation = 0
         manager._create_window = create_window
         manager._notify_visibility_changed = lambda: calls.append("notify")
         first_result = manager.open_view(
@@ -1448,6 +1453,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._opening = False
         manager._lifecycle_generation = 0
         manager._remote_update_generation = 0
+        manager._local_refresh_generation = 0
         manager._ui_access_manager = _detached_support_FakePlanSurfaceAccessManager()
         manager._access_listener_registered = False
         manager._remote_surface_id = "detached-plan:test"
@@ -1829,6 +1835,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._opening = False
         manager._lifecycle_generation = 0
         manager._remote_update_generation = 0
+        manager._local_refresh_generation = 0
         manager._remote_surface_id = "detached-plan:test"
         manager._ui_access_manager = access
         manager._access_listener_registered = False
@@ -1869,6 +1876,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._opening = False
         manager._lifecycle_generation = 0
         manager._remote_update_generation = 0
+        manager._local_refresh_generation = 0
         manager._remote_plan_pipeline = None
         manager._refresh_signaler = None
         manager._visibility_changed_callback = None
@@ -1928,6 +1936,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager.event_bus = FailingEventBus()
         event_bus = manager.event_bus
         manager._remote_update_generation = 0
+        manager._local_refresh_generation = 0
         manager._remote_plan_pipeline = FailingPipeline()
         manager._refresh_signaler = FailingSignaler()
         manager._window = FailingWindow()
@@ -2015,6 +2024,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._opening = True
         manager._lifecycle_generation = 0
         manager._remote_update_generation = 0
+        manager._local_refresh_generation = 0
         manager._register_access_listener()
         access.set_text_annotation_edit_active(
             True, surface_id=manager._remote_surface_id
@@ -3296,6 +3306,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._window = object()
         manager._remote_surface_id = "detached-plan:test"
         manager._remote_update_generation = 0
+        manager._local_refresh_generation = 0
         manager.repository = SimpleNamespace(
             get_active_view=lambda: view,
             update_view=lambda updated: repository_updates.append(
@@ -3362,6 +3373,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._window = object()
         manager._remote_surface_id = "detached-plan:test"
         manager._remote_update_generation = 0
+        manager._local_refresh_generation = 0
         manager.repository = SimpleNamespace(
             get_active_view=lambda: view,
             update_view=lambda _updated: None,
@@ -3829,6 +3841,7 @@ class DetachedPlanProjectionTests(unittest.TestCase):
             get_color_mapping=get_color_mapping
         )
         self.manager._remote_update_generation = 0
+        self.manager._local_refresh_generation = 0
         self.manager._remote_surface_id = "detached-plan:test"
         self.manager.repository = SimpleNamespace(get_active_view=lambda: self.view)
         self.barrier = RemoteProjectionBarrier(
@@ -3860,6 +3873,7 @@ class DetachedPlanProjectionTests(unittest.TestCase):
 
     def _remote_snapshot(self, **overrides):
         self.manager._remote_update_generation = 1
+        self.manager._local_refresh_generation = 0
         return self.manager._capture_page_data(self.view, self._identity(**overrides))
 
     def test_local_capture_shares_domain_objects_but_remote_capture_copies_them(self):
@@ -3963,8 +3977,12 @@ class DetachedPlanProjectionTests(unittest.TestCase):
         self.assertFalse(self.manager._is_remote_page_data_current(snapshot))
         self.runtime_current[0] = True
         self.window_blocked[0] = True
-        self.assertFalse(self.manager._is_remote_page_data_current(snapshot))
+        # 2026-12-17: an edit on the window holds the projection instead of
+        # making it stale (stale meant a reload).
+        self.assertTrue(self.manager._is_remote_page_data_current(snapshot))
+        self.assertTrue(self.manager._remote_projection_blocked())
         self.window_blocked[0] = False
+        self.assertFalse(self.manager._remote_projection_blocked())
         self.assertTrue(self.manager._is_remote_page_data_current(snapshot))
         self.view.target_page_uid = "p1"
         self.assertFalse(self.manager._is_remote_page_data_current(snapshot))
@@ -3977,6 +3995,97 @@ class DetachedPlanProjectionTests(unittest.TestCase):
         self.assertFalse(self.manager._is_remote_page_data_current(local))
         self.manager._window = None
         self.assertFalse(self.manager._is_remote_page_data_current(snapshot))
+
+    def test_a_held_snapshot_settles_by_what_the_window_still_shows(self):
+        # 2026-12-17: each of these used to fail the shared barrier (a reload).
+        self.assertIsNone(
+            self.manager._remote_projection_settled(SimpleNamespace(identity=None))
+        )
+        self.assertIsNone(
+            self.manager._remote_projection_settled(self._remote_snapshot())
+        )
+        window = self.manager._window
+        changes = {
+            "closed window": lambda: setattr(self.manager, "_window", None),
+            "no view": lambda: setattr(
+                self.manager,
+                "repository",
+                SimpleNamespace(get_active_view=lambda: None),
+            ),
+            "other view": lambda: setattr(self.view, "uid", "view-2"),
+            "other page": lambda: setattr(self.view, "target_page_uid", "p1"),
+            "other bid": lambda: setattr(self.view, "bid_uid", "bid-2"),
+            "local refresh": lambda: self.manager._get_page_data(self.view),
+        }
+        for label, change in changes.items():
+            with self.subTest(change=label):
+                saved = (self.view.uid, self.view.target_page_uid, self.view.bid_uid)
+                snapshot = self._remote_snapshot()
+                change()
+                self.assertIs(self.manager._remote_projection_settled(snapshot), True)
+                self.manager._window = window
+                self.manager.repository = SimpleNamespace(
+                    get_active_view=lambda: self.view
+                )
+                self.view.uid, self.view.target_page_uid, self.view.bid_uid = saved
+        snapshot = self._remote_snapshot()
+        self.runtime_current[0] = False
+        self.assertIs(self.manager._remote_projection_settled(snapshot), False)
+        self.assertEqual(
+            self.barrier.failure_cause, ProjectionFailureCause.SESSION_CHANGED
+        )
+
+    def test_hooks_ask_the_window_plan_and_reapply_the_latest_page(self):
+        calls = []
+        plan_view = SimpleNamespace(
+            has_active_remote_projection_blocker=lambda: self.window_blocked[0],
+            shows_overlay_state=lambda *args, **options: (
+                calls.append((args, options)) or True
+            ),
+            overlay_state_marker=lambda: "marker",
+            has_pending_mutations=lambda: True,
+        )
+        self.manager._window = SimpleNamespace(plan_view=plan_view)
+        snapshot = self._remote_snapshot()
+        page_data = self.manager._prepare_page_data(snapshot)
+        self.window_blocked[0] = True
+        self.assertTrue(self.manager._remote_projection_blocked())
+        self.assertTrue(self.manager._remote_projection_shown(page_data))
+        ((args, options),) = calls
+        self.assertEqual(args[0], page_data.page)
+        self.assertEqual(
+            options,
+            {
+                "bid_ref": page_data.bid_ref,
+                "annotations": list(page_data.annotations),
+                "page_area_selections": page_data.page_area_selections,
+                "hidden_layer_uids": set(page_data.hidden_layer_uids),
+            },
+        )
+        self.assertFalse(
+            self.manager._remote_projection_shown(PageViewDto(page=None, bid_ref=None))
+        )
+        self.assertEqual(self.manager._window_overlay_marker(), "marker")
+        self.assertFalse(self.manager._window_is_quiet())
+        applied = []
+        self.manager._apply_remote_page_data = lambda data: applied.append(data) or True
+        self.assertTrue(self.manager._apply_latest_remote_page_data(snapshot))
+        self.assertEqual(applied[0].page, self.pages[1])
+        self.manager._note_remote_projection_failure(snapshot, "projection-error")
+        self.assertEqual(self.barrier.failure_cause, "projection-error")
+        self.manager._window = None
+        self.assertFalse(self.manager._remote_projection_blocked())
+        self.assertFalse(self.manager._remote_projection_shown(page_data))
+        self.assertIsNone(self.manager._window_overlay_marker())
+        self.assertTrue(self.manager._window_is_quiet())
+
+    def test_reapplying_a_page_that_is_gone_names_the_missing_page(self):
+        snapshot = self._remote_snapshot()
+        self.pages.pop()
+        self.assertFalse(self.manager._apply_latest_remote_page_data(snapshot))
+        self.assertEqual(
+            self.barrier.failure_cause, ProjectionFailureCause.PAGE_MISSING
+        )
 
     def test_apply_remote_page_data_updates_navigation_access_then_page(self):
         calls = []
@@ -4538,7 +4647,29 @@ class DetachedWorldLifecycleTests(unittest.TestCase):
                 "is_current",
                 "coalesce",
                 "can_coalesce",
+                "hooks",
             },
+        )
+        hooks = options["hooks"]
+        self.assertEqual(
+            (
+                hooks.blocked,
+                hooks.shown,
+                hooks.settled,
+                hooks.marker,
+                hooks.quiet,
+                hooks.apply_latest,
+                hooks.note_failure,
+            ),
+            (
+                manager._remote_projection_blocked,
+                manager._remote_projection_shown,
+                manager._remote_projection_settled,
+                manager._window_overlay_marker,
+                manager._window_is_quiet,
+                manager._apply_latest_remote_page_data,
+                manager._note_remote_projection_failure,
+            ),
         )
         self.assertIs(options["callback_bridge"], world.bridge)
         self.assertEqual(options["prepare"], manager._prepare_page_data)
@@ -5637,6 +5768,7 @@ class DetachedHandlerBranchTests(unittest.TestCase):
         submissions = []
         manager, calls = _handler_manager(view or _view(page="page-1"), window=window)
         manager._remote_update_generation = 0
+        manager._local_refresh_generation = 0
         manager._remote_surface_id = "detached:test"
         manager._capture_page_data = lambda _view, identity: SimpleNamespace(
             identity=identity
@@ -6803,6 +6935,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
     ):
         manager, _calls = _handler_manager(_view())
         manager._remote_update_generation = 5
+        manager._local_refresh_generation = 0
         manager._capture_page_data = lambda _view: None
         manager._get_page_data = DetachedPageViewManager._get_page_data.__get__(manager)
         manager._get_page_data(_view())
@@ -7290,6 +7423,7 @@ class DetachedSecondPassWiringTests(unittest.TestCase):
             manager = DetachedPageViewManager.__new__(DetachedPageViewManager)
             manager._window = object()
             manager._remote_update_generation = 0
+            manager._local_refresh_generation = 0
             manager._remote_surface_id = "detached:blank"
             manager.repository = SimpleNamespace(
                 get_active_view=lambda: view,

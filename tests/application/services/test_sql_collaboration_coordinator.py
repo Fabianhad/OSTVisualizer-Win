@@ -55,6 +55,9 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.dtos.local_draft_dtos import (
     LocalDraftState,
 )
+from ost_visualizer.application.dtos.remote_projection_dtos import (
+    ProjectionFailureCause,
+)
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
@@ -653,6 +656,85 @@ class SqlCollaborationCoordinatorCollaborationTests(
             ],
         )
         self.assertIs(results[0].authoritative_result, authoritative)
+
+    def test_local_projection_failure_names_its_cause(self):
+        # 2026-12-17: the WARNING named the change but not why it could not be
+        # shown, so an edit in progress and a projection error looked alike.
+        cases = {
+            "surface": (
+                _DeferredProjectionReconciliation,
+                ProjectionFailureCause.EDIT_IN_PROGRESS,
+            ),
+            "raise": (_RaisingReconciliation, ProjectionFailureCause.PROJECTION_ERROR),
+        }
+        for label, (reconciliation_type, cause) in cases.items():
+            with self.subTest(failure=label):
+                reconciliation = reconciliation_type()
+                coordinator, runtime = self.ready_coordinator(
+                    reconciliation=reconciliation
+                )
+                operation_id = str(uuid.uuid4())
+                result = QueuedMutationResult(
+                    database_id=runtime.database_id,
+                    runtime_generation=runtime.generation,
+                    operation_id=operation_id,
+                    outcome_status=MutationOutcomeStatus.COMMITTED,
+                )
+                hydrated = HydratedDatabaseChangeBatch(
+                    _batch(runtime.database_id, "epoch", 0, 1)
+                )
+                with self.assertLogs(
+                    "ost_visualizer.application.services.sql_collaboration_coordinator",
+                    level="WARNING",
+                ) as captured:
+                    coordinator._apply_local_mutation_result(
+                        (
+                            lambda _result: None,
+                            result,
+                            hydrated,
+                            runtime.session_generation,
+                            None,
+                        )
+                    )
+                    if label == "surface":
+                        barrier = reconciliation.projection_barriers[0]
+                        barrier.note_failure(cause)
+                        barrier.note_failure(ProjectionFailureCause.SUPERSEDED)
+                        reconciliation.token.complete(False)
+                (record,) = captured.records
+                self.assertIn(f", cause {cause};", record.getMessage())
+                self.assertIn("(local completion)", record.getMessage())
+
+    def test_own_completion_refused_after_a_new_session_counts_as_shown(self):
+        # 2026-12-17 (hunt seed 24): a reload started a new session while the
+        # plan held the own completion; the reload already shows the commit,
+        # but the refusal reported it as failed and nothing ever finished it.
+        reconciliation = _DeferredProjectionReconciliation()
+        coordinator, runtime = self.ready_coordinator(reconciliation=reconciliation)
+        delivered = []
+        result = QueuedMutationResult(
+            database_id=runtime.database_id,
+            runtime_generation=runtime.generation,
+            operation_id=str(uuid.uuid4()),
+            outcome_status=MutationOutcomeStatus.COMMITTED,
+        )
+        hydrated = HydratedDatabaseChangeBatch(
+            _batch(runtime.database_id, "epoch", 0, 1)
+        )
+        coordinator._apply_local_mutation_result(
+            (delivered.append, result, hydrated, runtime.session_generation, None)
+        )
+        with runtime.lock:
+            runtime.session_generation += 1
+        with self.assertNoLogs(
+            "ost_visualizer.application.services.sql_collaboration_coordinator",
+            level="WARNING",
+        ):
+            reconciliation.token.complete(False)
+        self.assertEqual(
+            [item.outcome_status for item in delivered],
+            [MutationOutcomeStatus.COMMITTED],
+        )
 
     def test_granted_lease_is_released_when_ui_callback_fails(self):
         store = _LockingStore()

@@ -1,4 +1,3 @@
-import logging
 from copy import deepcopy
 from dataclasses import dataclass, replace
 
@@ -6,13 +5,13 @@ from ...application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
     parse_annotation_resource_id,
 )
-from ...application.dtos.remote_projection_dtos import RemoteProjectionBarrier
+from ...application.dtos.remote_projection_dtos import (
+    ProjectionFailureCause,
+    RemoteProjectionBarrier,
+)
 from ...domain.entities.identity_refs import BidRef
 from ..managers.ui_access_manager import Feature
-from ..texts import VIEWER_SYNC_COORDINATOR_LOG_THE_PLAN_DID_NOT_SHOW_A_DATABASE_CHANGE
-from .remote_plan_update_pipeline import RemotePlanUpdatePipeline
-
-logger = logging.getLogger(__name__)
+from .remote_plan_update_pipeline import PlanProjectionHooks, RemotePlanUpdatePipeline
 
 
 @dataclass(frozen=True)
@@ -23,6 +22,7 @@ class _RemotePlanIdentity:
     surface_id: str
     update_generation: int
     barrier: RemoteProjectionBarrier
+    local_refresh_generation: int = 0
 
 
 @dataclass(frozen=True)
@@ -62,12 +62,15 @@ class ViewerSyncCoordinator:
         project_data,
         callback_bridge,
         plan_update_thread_pool=None,
+        projection_retry_scheduler=None,
+        projection_retry_limit=2400,
     ):
         self._ui_state = ui_state_manager
         self._access = ui_access_manager
         self._color_service = color_service
         self._project_data = project_data
         self._remote_update_generation = 0
+        self._local_refresh_generation = 0
         self._remote_pipeline = RemotePlanUpdatePipeline(
             callback_bridge=callback_bridge,
             prepare=self._prepare_plan_update,
@@ -76,11 +79,23 @@ class ViewerSyncCoordinator:
             coalesce=self._coalesce_remote_plan_updates,
             can_coalesce=self._can_coalesce_remote_plan_updates,
             thread_pool=plan_update_thread_pool,
+            hooks=PlanProjectionHooks(
+                blocked=self._remote_plan_projection_blocked,
+                shown=self._remote_plan_projection_shown,
+                settled=self._remote_plan_projection_settled,
+                marker=self._plan_overlay_marker,
+                quiet=self._plan_is_quiet,
+                apply_latest=self._apply_latest_remote_plan_update,
+                note_failure=self._note_remote_plan_failure,
+            ),
+            retry_scheduler=projection_retry_scheduler,
+            retry_limit=projection_retry_limit,
         )
         self.plan_view = None
 
     def clear_plan_view(self) -> None:
         self._remote_update_generation += 1
+        self._local_refresh_generation += 1
         if self.plan_view:
             self.plan_view.clear()
 
@@ -126,6 +141,7 @@ class ViewerSyncCoordinator:
             self.clear_plan_view()
             return
         self._remote_update_generation += 1
+        self._local_refresh_generation += 1
         self._apply_plan_update(self._prepare_plan_update(snapshot))
 
     def update_page_area_selection(self, page_uid: str) -> bool:
@@ -147,15 +163,12 @@ class ViewerSyncCoordinator:
         barrier: RemoteProjectionBarrier,
         completion,
     ) -> bool:
-        bid_ref = self._ui_state.get_selected_bid_ref()
         page_uid = self._ui_state.active_page_uid
-        if (
-            self.plan_view is None
-            or bid_ref != BidRef(database_id, bid_uid)
-            or not page_uid
-            or barrier.database_id != database_id
-            or barrier.runtime_generation != runtime_generation
-        ):
+        refusal = self._remote_request_refusal(
+            database_id, runtime_generation, bid_uid, barrier
+        )
+        if refusal:
+            barrier.note_failure(refusal)
             return False
         self._remote_update_generation += 1
         takeoff_uids = resource_uids_by_family.get(
@@ -183,12 +196,34 @@ class ViewerSyncCoordinator:
                 surface_id="main-plan",
                 update_generation=self._remote_update_generation,
                 barrier=barrier,
+                local_refresh_generation=self._local_refresh_generation,
             ),
         )
         if snapshot is None:
+            barrier.note_failure(ProjectionFailureCause.PAGE_MISSING)
             return False
         self._remote_pipeline.submit(snapshot, completion)
         return True
+
+    def _remote_request_refusal(
+        self,
+        database_id: str,
+        runtime_generation: int,
+        bid_uid: str,
+        barrier: RemoteProjectionBarrier,
+    ) -> str:
+        if self.plan_view is None:
+            return ProjectionFailureCause.SURFACE_CLOSED
+        if (
+            barrier.database_id != database_id
+            or barrier.runtime_generation != runtime_generation
+        ):
+            return ProjectionFailureCause.SESSION_CHANGED
+        if self._ui_state.get_selected_bid_ref() != BidRef(database_id, bid_uid):
+            return ProjectionFailureCause.NAVIGATION_CHANGED
+        if not self._ui_state.active_page_uid:
+            return ProjectionFailureCause.PAGE_MISSING
+        return ""
 
     def _capture_plan_update(
         self,
@@ -333,7 +368,7 @@ class ViewerSyncCoordinator:
         identity = snapshot.remote_identity
         if identity is None:
             return False
-        current = (
+        return (
             identity.update_generation == self._remote_update_generation
             and identity.surface_id == "main-plan"
             and identity.barrier.is_current()
@@ -342,12 +377,84 @@ class ViewerSyncCoordinator:
             and self._ui_state.active_page_uid == identity.page_uid
             and self.plan_view is not None
         )
-        if current and self.plan_view.has_active_remote_projection_blocker():
-            logger.info(
-                VIEWER_SYNC_COORDINATOR_LOG_THE_PLAN_DID_NOT_SHOW_A_DATABASE_CHANGE
-            )
+
+    def _remote_plan_projection_settled(
+        self, snapshot: _PlanUpdateSnapshot
+    ) -> bool | None:
+        identity = snapshot.remote_identity
+        if identity is None:
+            return None
+        cause = ""
+        if self.plan_view is None or self._ui_state is None:
+            cause = ProjectionFailureCause.SURFACE_CLOSED
+        elif not identity.barrier.is_current():
+            cause = ProjectionFailureCause.SESSION_CHANGED
+        elif self._ui_state.get_selected_bid_ref() != BidRef(
+            identity.database_id, identity.bid_uid
+        ):
+            cause = ProjectionFailureCause.NAVIGATION_CHANGED
+        if cause:
+            identity.barrier.note_failure(cause)
             return False
-        return current
+        if (
+            self._ui_state.active_page_uid != identity.page_uid
+            or identity.local_refresh_generation != self._local_refresh_generation
+        ):
+            return True
+        return None
+
+    def _remote_plan_projection_blocked(self) -> bool:
+        return bool(
+            self.plan_view is not None
+            and self.plan_view.has_active_remote_projection_blocker()
+        )
+
+    def _remote_plan_projection_shown(self, prepared: _PreparedPlanUpdate) -> bool:
+        snapshot = prepared.snapshot
+        if self.plan_view is None:
+            return False
+        page = self._project_data.get_page(snapshot.page.uid)
+        if page is None:
+            return False
+        return bool(
+            self.plan_view.shows_overlay_state(
+                page,
+                list(snapshot.takeoffs),
+                dict(snapshot.conditions),
+                prepared.color_map,
+                bid_ref=snapshot.bid_ref,
+                annotations=list(prepared.annotations),
+                page_area_selections=dict(snapshot.page_area_selections),
+                hidden_layer_uids=set(snapshot.hidden_layer_uids),
+            )
+        )
+
+    def _plan_overlay_marker(self) -> object:
+        if self.plan_view is None:
+            return None
+        return self.plan_view.overlay_state_marker()
+
+    def _plan_is_quiet(self) -> bool:
+        return self.plan_view is None or not self.plan_view.has_pending_mutations()
+
+    def _apply_latest_remote_plan_update(self, snapshot: _PlanUpdateSnapshot) -> bool:
+        identity = snapshot.remote_identity
+        latest = self._capture_plan_update(
+            identity.page_uid,
+            changed_takeoff_uids=list(snapshot.changed_takeoff_uids),
+            changed_annotation_uids=list(snapshot.changed_annotation_uids),
+            changed_annotation_types=list(snapshot.changed_annotation_types),
+            remote_identity=identity,
+        )
+        if latest is None:
+            identity.barrier.note_failure(ProjectionFailureCause.PAGE_MISSING)
+            return False
+        return self._apply_plan_update(self._prepare_plan_update(latest))
+
+    @staticmethod
+    def _note_remote_plan_failure(snapshot: _PlanUpdateSnapshot, cause: str) -> None:
+        if snapshot.remote_identity is not None:
+            snapshot.remote_identity.barrier.note_failure(cause)
 
     @staticmethod
     def _can_coalesce_remote_plan_updates(

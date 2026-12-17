@@ -2654,7 +2654,6 @@ UI_EVENT_COORDINATOR_LOG_RESETTING_STALE_PLACEMENT_STATE_AFTER_PAGE = (
     "Resetting stale placement state after page change because plan view cursor is "
     "{cursor_mode!r}"
 )
-VIEWER_SYNC_COORDINATOR_LOG_THE_PLAN_DID_NOT_SHOW_A_DATABASE_CHANGE = (
-    "The plan did not show a database change because an edit on the plan was in "
-    "progress; the SQL warning that follows names the change and the reload."
+REMOTE_PLAN_UPDATE_PIPELINE_LOG_THE_PLAN_WILL_SHOW_A_DATABASE_CHANGE = (
+    "The plan will show a database change when the edit on it ends."
 )

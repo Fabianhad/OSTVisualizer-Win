@@ -818,6 +818,7 @@ class ModelReconciliation:
         self.local: dict[tuple[str, str], dict] = {}
         self.fail_next: list[tuple[str, str]] = []
         self.applied: list[str] = []
+        self.surface = None
 
     def capture_navigation_owner(self, _database_id):
         return None
@@ -841,6 +842,8 @@ class ModelReconciliation:
         result = self._apply_rows(hydrated, local_completion=local_completion)
         if surface_fails and result.applied:
             projection_barrier.register("model-plan").complete(False)
+        if self.surface is not None and result.applied:
+            self.surface.project(hydrated, projection_barrier, kind)
         return result
 
     def _apply_rows(self, hydrated, *, local_completion):
@@ -970,6 +973,7 @@ class Client:
         self.background_dialogs: list[str] = []
         self.user_dialogs: list[str] = []
         self.next_fault: str | None = None
+        self.round_hooks: list = []
         self.events.subscribe(
             AppEvents.COLLABORATION_STATE_CHANGED,
             lambda database_id="", state="", message="", **_p: self.states.append(
@@ -1396,6 +1400,10 @@ class TwoSessionModel:
             client.pump()
             client.step()
             client.pump()
+            if client.round_hooks:
+                for hook in client.round_hooks:
+                    hook()
+                client.pump()
 
     def quiet(self, client: Client) -> bool:
         runtime = client.runtime()
