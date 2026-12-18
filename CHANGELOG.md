@@ -55,6 +55,14 @@
 
 ### Fixed
 
+- **Stopping the app while an Access connection fails to close keeps the
+  stop.** When the app was stopped (for example with Ctrl+C or at shutdown)
+  just as an Access database connection was being closed after an error, and
+  that close failed in an unexpected way, the close error replaced the stop.
+  The stop now always goes through, the failed close is written to the log
+  once as a warning, and the connection is closed again before it is used
+  next.
+
 - **Moving an annotation twice in a row in a detached window no longer
   flicks it back.** The fix for the main plan now covers the Annotation
   and View windows too: the window keeps showing your latest move, the

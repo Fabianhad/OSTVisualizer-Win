@@ -462,7 +462,10 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
     def test_failed_unhealthy_close_is_retried_before_connection_reuse(self):
         manager = MdbConnectionManager()
         close_attempts = []
-        with manager.connection("cursor-close-retry.mdb") as connection:
+        with (
+            self.assertLogs(_MANAGER_MODULE, level="WARNING"),
+            manager.connection("cursor-close-retry.mdb") as connection,
+        ):
             first_connection = connection._conn
             original_close = first_connection.close
 
@@ -490,6 +493,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         manager = MdbConnectionManager()
         close_attempts = []
         with (
+            self.assertLogs(_MANAGER_MODULE, level="WARNING"),
             self.assertRaisesRegex(pyodbc.OperationalError, "communication link"),
             manager.connection("double-close.mdb") as connection,
         ):
@@ -1842,6 +1846,7 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
         attempts = []
         self._fail_close_once(first_connection, attempts)
         with (
+            self.assertLogs(_MANAGER_MODULE, level="WARNING"),
             self.assertRaisesRegex(
                 pyodbc.OperationalError, "communication link"
             ) as raised,
@@ -2086,6 +2091,223 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
         self.assert_all_resources_released()
 
 
+def _eviction_close_errors():
+    return (
+        RuntimeError("close refused for DBQ=private.mdb"),
+        pyodbc.OperationalError("HY000", "close refused for DBQ=private.mdb"),
+    )
+
+
+class MdbConnectionManagerEvictionCloseFailureTests(unittest.TestCase):
+    # 2026-12-17: a close() failure of any Exception type during eviction is
+    # logged once and never replaces the error or interrupt in flight. Within
+    # one lease the eviction close always runs after the body, so "close
+    # failure first" means an earlier lease's eviction close failed.
+
+    def setUp(self) -> None:
+        self.connect = _FakeConnect()
+        patcher = patch(f"{_MANAGER_MODULE}.pyodbc.connect", self.connect)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def assert_all_resources_released(self) -> None:
+        counts = self.connect.counts
+        self.assertEqual(counts.connections_opened, counts.connections_closed)
+        self.assertEqual(counts.active_connections, 0)
+        self.assertEqual(counts.cursors_created, counts.cursors_closed)
+
+    @staticmethod
+    def _fail_closes(connection, error, times):
+        original = connection.close
+        attempts = []
+
+        def close():
+            attempts.append(type(error).__name__)
+            if len(attempts) <= times:
+                raise error
+            original()
+
+        connection.close = close
+        return attempts
+
+    def _assert_close_failure_logged_once(self, logged, error):
+        warnings = [
+            record for record in logged.records if record.levelname == "WARNING"
+        ]
+        expected = (
+            f"The MDB connection could not be closed ({type(error).__name__}); "
+            "it stays flagged and the next lease retries the close."
+        )
+        self.assertEqual([record.getMessage() for record in warnings], [expected])
+        self.assertIsNone(warnings[0].exc_info)
+        self.assertNotIn("private", warnings[0].getMessage())
+
+    def _assert_flagged_and_pooled(self, manager, pool, path, handle):
+        self.assertIs(pool[os.path.normcase(os.path.abspath(path))], handle)
+        self.assertFalse(handle.closed)
+        self.assertIn(id(handle), manager._unhealthy_connection_ids)
+        self.assertEqual(manager._active_leases, {})
+
+    def test_an_interrupt_outlives_a_failed_close_while_the_handle_is_condemned(self):
+        for interrupt_type in (KeyboardInterrupt, SystemExit):
+            for error in _eviction_close_errors():
+                with self.subTest(
+                    interrupt=interrupt_type.__name__, close=type(error).__name__
+                ):
+                    manager = MdbConnectionManager()
+                    writer = MdbWriter(conn_manager=manager)
+                    path = (
+                        f"condemn-{interrupt_type.__name__}-{type(error).__name__}.mdb"
+                    )
+                    with writer._connection(path) as connection:
+                        handle = connection._conn
+                    handle.rollback_error = pyodbc.OperationalError(
+                        "HY000", "rollback refused"
+                    )
+                    attempts = self._fail_closes(handle, error, times=1)
+                    interrupt = interrupt_type()
+                    with (
+                        self.assertLogs(writer.logger, level="ERROR"),
+                        self.assertLogs(_MANAGER_MODULE, level="WARNING") as logged,
+                        self.assertRaises(interrupt_type) as raised,
+                        writer._connection(path) as connection,
+                    ):
+                        connection.cursor().execute("INSERT_PENDING")
+                        raise interrupt
+                    self.assertIs(raised.exception, interrupt)
+                    self.assertEqual(len(attempts), 1)
+                    self._assert_close_failure_logged_once(logged, error)
+                    self._assert_flagged_and_pooled(
+                        manager, manager._write_conns, path, handle
+                    )
+                    manager.close()
+                    self.assertTrue(handle.closed)
+                    self.assertEqual(self.connect.counts.committed_rows, [])
+        self.assert_all_resources_released()
+
+    def test_an_interrupt_outlives_a_failed_close_of_a_deferred_eviction(self):
+        for error in _eviction_close_errors():
+            with self.subTest(close=type(error).__name__):
+                manager = MdbConnectionManager()
+                path = f"deferred-{type(error).__name__}.mdb"
+                interrupt = KeyboardInterrupt()
+                with (
+                    self.assertLogs(_MANAGER_MODULE, level="WARNING") as logged,
+                    self.assertRaises(KeyboardInterrupt) as raised,
+                    manager.connection(path) as connection,
+                ):
+                    handle = connection._conn
+                    attempts = self._fail_closes(handle, error, times=1)
+                    handle.fail_next_cursor_close = True
+                    connection.cursor().execute("SELECT")
+                    raise interrupt
+                self.assertIs(raised.exception, interrupt)
+                self.assertEqual(len(attempts), 1)
+                self._assert_close_failure_logged_once(logged, error)
+                self._assert_flagged_and_pooled(
+                    manager, manager._read_conns, path, handle
+                )
+                manager.close()
+                self.assertTrue(handle.closed)
+        self.assert_all_resources_released()
+
+    def test_a_failed_close_while_condemning_before_an_interrupt_replaces_nothing(
+        self,
+    ):
+        for error in _eviction_close_errors():
+            with self.subTest(close=type(error).__name__):
+                manager = MdbConnectionManager()
+                path = f"condemn-first-{type(error).__name__}.mdb"
+                with manager.connection(path) as connection:
+                    handle = connection._conn
+                attempts = self._fail_closes(handle, error, times=1)
+                with (
+                    self.assertLogs(_MANAGER_MODULE, level="WARNING") as logged,
+                    self.assertRaises(pyodbc.OperationalError) as raised,
+                    manager.connection(path) as connection,
+                ):
+                    connection.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
+                self.assertEqual(
+                    raised.exception.args, ("08S01", "communication link failed")
+                )
+                self._assert_close_failure_logged_once(logged, error)
+                self._assert_flagged_and_pooled(
+                    manager, manager._read_conns, path, handle
+                )
+                interrupt = KeyboardInterrupt()
+                with (
+                    self.assertRaises(KeyboardInterrupt) as raised,
+                    manager.connection(path) as connection,
+                ):
+                    self.assertIsNot(connection._conn, handle)
+                    raise interrupt
+                self.assertIs(raised.exception, interrupt)
+                self.assertEqual(len(attempts), 2)
+                self.assertTrue(handle.closed)
+                self.assertEqual(manager._active_leases, {})
+                manager.close()
+        self.assert_all_resources_released()
+
+    def test_a_failed_close_of_a_deferred_eviction_before_an_interrupt_replaces_nothing(
+        self,
+    ):
+        for error in _eviction_close_errors():
+            with self.subTest(close=type(error).__name__):
+                manager = MdbConnectionManager()
+                path = f"deferred-first-{type(error).__name__}.mdb"
+                with (
+                    self.assertLogs(_MANAGER_MODULE, level="WARNING") as logged,
+                    manager.connection(path) as connection,
+                ):
+                    handle = connection._conn
+                    attempts = self._fail_closes(handle, error, times=1)
+                    handle.fail_next_cursor_close = True
+                    connection.cursor().execute("SELECT")
+                self._assert_close_failure_logged_once(logged, error)
+                self._assert_flagged_and_pooled(
+                    manager, manager._read_conns, path, handle
+                )
+                interrupt = KeyboardInterrupt()
+                with (
+                    self.assertRaises(KeyboardInterrupt) as raised,
+                    manager.connection(path) as connection,
+                ):
+                    self.assertIsNot(connection._conn, handle)
+                    raise interrupt
+                self.assertIs(raised.exception, interrupt)
+                self.assertEqual(len(attempts), 2)
+                self.assertTrue(handle.closed)
+                self.assertEqual(manager._active_leases, {})
+                manager.close()
+        self.assert_all_resources_released()
+
+    def test_an_interrupt_raised_by_the_eviction_close_itself_propagates(self):
+        for kind in ("condemned", "deferred"):
+            with self.subTest(eviction=kind):
+                manager = MdbConnectionManager()
+                path = f"close-interrupted-{kind}.mdb"
+                interrupt = KeyboardInterrupt()
+                with (
+                    self.assertNoLogs(_MANAGER_MODULE, level="WARNING"),
+                    self.assertRaises(KeyboardInterrupt) as raised,
+                    manager.connection(path) as connection,
+                ):
+                    handle = connection._conn
+                    attempts = self._fail_closes(handle, interrupt, times=1)
+                    if kind == "condemned":
+                        connection.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
+                    handle.fail_next_cursor_close = True
+                    connection.cursor().execute("SELECT")
+                self.assertIs(raised.exception, interrupt)
+                self.assertEqual(len(attempts), 1)
+                self._assert_flagged_and_pooled(
+                    manager, manager._read_conns, path, handle
+                )
+                manager.close()
+                self.assertTrue(handle.closed)
+        self.assert_all_resources_released()
+
+
 class MdbConnectionManagerNestedLeaseEvictionTests(unittest.TestCase):
     """Decision D7: a failed cursor cleanup condemns the shared handle at once but
     the physical close waits for the outermost lease of that handle."""
@@ -2209,7 +2431,10 @@ class MdbConnectionManagerNestedLeaseEvictionTests(unittest.TestCase):
     def test_failed_deferred_close_stays_owned_and_is_retried_by_the_next_lease(self):
         manager = MdbConnectionManager()
         path_key = os.path.normcase(os.path.abspath("nested-retry.mdb"))
-        with manager.connection("nested-retry.mdb") as outer:
+        with (
+            self.assertLogs(_MANAGER_MODULE, level="WARNING"),
+            manager.connection("nested-retry.mdb") as outer,
+        ):
             shared = outer._conn
             closes = self._count_closes(shared, fail_first=True)
             with manager.connection("nested-retry.mdb") as inner:
@@ -2458,7 +2683,10 @@ class MdbConnectionManagerNestedLeaseFailureTests(unittest.TestCase):
                 manager = MdbConnectionManager()
                 path = f"nested-retry-{trigger}.mdb"
                 path_key = os.path.normcase(os.path.abspath(path))
-                with manager.connection(path) as outer:
+                with (
+                    self.assertLogs(_MANAGER_MODULE, level="WARNING"),
+                    manager.connection(path) as outer,
+                ):
                     shared = outer._conn
                     closes = self._count_closes(shared, fail_first=True)
                     self._trigger(
@@ -2494,6 +2722,9 @@ class MdbConnectionManagerNestedLeaseFailureTests(unittest.TestCase):
                 manager = MdbConnectionManager()
                 path_key = os.path.normcase(os.path.abspath("nested-propagate.mdb"))
                 with (
+                    self.assertLogs(_MANAGER_MODULE, level="WARNING")
+                    if fail_first
+                    else self.assertNoLogs(_MANAGER_MODULE, level="WARNING"),
                     self.assertRaisesRegex(pyodbc.OperationalError, "communication"),
                     manager.connection("nested-propagate.mdb") as outer,
                 ):
@@ -2804,6 +3035,7 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
 
         manager = MdbConnectionManager()
         with (
+            self.assertLogs(_MANAGER_MODULE, level="WARNING"),
             patch.object(ConnectionWrapper, "close_cursors", spying_close_cursors),
             manager.connection("annotated.mdb") as lease,
         ):

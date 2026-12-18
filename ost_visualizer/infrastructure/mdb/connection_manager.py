@@ -11,6 +11,7 @@ from ...application.interfaces.i_mdb_connection_manager import (
     DatabaseConnectionUnavailableError,
 )
 from ...shared.texts import (
+    CONNECTION_MANAGER_LOG_THE_MDB_CONNECTION_COULD_NOT_BE,
     CONNECTION_MANAGER_LOG_THE_MDB_READ_LEASE_ON_THE,
     CONNECTION_MANAGER_MESSAGE_CLOSE_ON_SCREEN_TAKEOFF_BEFORE_DATABASE,
     CONNECTION_MANAGER_MESSAGE_MICROSOFT_ACCESS_CANNOT_OPEN_ANOTHER_DATABASE,
@@ -51,6 +52,14 @@ def _rollback_borrowed_write_lease(wrapper: ConnectionWrapper, interrupt) -> Non
             ),
             exc_info=True,
         )
+
+
+def _log_eviction_close_failure(close_error: Exception) -> None:
+    logger.warning(
+        CONNECTION_MANAGER_LOG_THE_MDB_CONNECTION_COULD_NOT_BE.format(
+            error_type=type(close_error).__name__
+        )
+    )
 
 
 class MdbConnectionManager:
@@ -241,7 +250,8 @@ class MdbConnectionManager:
             self._unhealthy_connection_ids.add(id(conn))
             try:
                 self._close_single(pool, abs_path)
-            except pyodbc.Error as close_error:
+            except Exception as close_error:
+                _log_eviction_close_failure(close_error)
                 operation_error.add_note(
                     f"The invalid MDB connection could not be closed: {close_error}"
                 )
@@ -267,7 +277,8 @@ class MdbConnectionManager:
             if owned:
                 try:
                     self._close_single(pool, abs_path)
-                except pyodbc.Error as close_error:
+                except Exception as close_error:
+                    _log_eviction_close_failure(close_error)
                     if cursor_cleanup_errors:
                         cursor_cleanup_errors[0].add_note(
                             "The MDB connection with an unclosed "

@@ -3086,6 +3086,13 @@
       "proof": "DetachedOwnCompletionOverANewerPreviewTests failed first against HEAD 273eed7a (20 failures, 1 error); the seeded hunt finds 50 of 1,000 seeds with the detached rule off and found seeds 722, 880 and 4720 against the first versions of the fix",
       "fix": "PlanEditSaves (shared by the handler and the window) counts unanswered saves per item and reports newer ones; the window reports them to set_newer_local_edit_uids; same-page load_page keeps newer local edits; the manager's _projection_window treats a window without a plan as absent; detached annotation moves number their saves and, once an item's last save finishes, show the newest committed move when a later save failed, else the first failed save's old position; that restore applies only while the page is the one the save started on (HEAD's rule) or the plan still shows the item's newest move (kept through a projection). The main plan's per-save restore is unchanged (recorded as a known limit in AGENTS.md)",
       "round": "2026-12-17 detached window newer preview"
+    },
+    {
+      "file": "ost_visualizer/infrastructure/mdb/connection_manager.py, ost_visualizer/shared/texts.py",
+      "defect": "a non-driver Exception from conn.close() during eviction (_condemn_failed_lease_connection, _release_lease; guards except pyodbc.Error) replaced an in-flight interrupt or driver error, and escaped an otherwise successful lease on the deferred path; a failed eviction close was never logged",
+      "proof": "MdbConnectionManagerEvictionCloseFailureTests failed first against HEAD 35045138 (9 failures, 5 errors)",
+      "fix": "both guards catch Exception and log the failure once at WARNING with the exception type only (CONNECTION_MANAGER_LOG_THE_MDB_CONNECTION_COULD_NOT_BE); notes, pooling and the unhealthy flag are unchanged; an interrupt raised by close() itself still propagates",
+      "round": "2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180)"
     }
   ],
   "removed_tests": [
@@ -22547,10 +22554,14 @@
         "HierarchyReaderPersistenceTests.test_hierarchy_reader_rejects_duplicate_employee_uid": "NEW. Same contract for Employees.",
         "HierarchyReaderPersistenceTests.test_status_and_employee_maps_decode_names_and_tolerate_missing_tables": "NEW. Missing tables give {}; NULL status names and first/last name trimming/joining verified.",
         "HierarchyReaderPersistenceTests.test_parse_hierarchy_projects_bids_with_counts_status_and_estimator": "NEW. First successful _parse_hierarchy test: project name/description, bid fields, page and condition counts, status/estimator lookups, orphan bid (unknown project) defaults, database name from the file stem.",
-        "HierarchyRealSchemaTests.test_full_hierarchy_maps_every_bid_field_and_orders_bids_and_projects": "Updated 2026-11-19 (DBP-05, owner decision): bid 11 stores TakeoffIncrements 0 and now expects 0.0 (snap off) instead of 1.0; NULL still reads 1.0 (orphan bid of the parse test)."
+        "HierarchyRealSchemaTests.test_full_hierarchy_maps_every_bid_field_and_orders_bids_and_projects": "Updated 2026-11-19 (DBP-05, owner decision): bid 11 stores TakeoffIncrements 0 and now expects 0.0 (snap off) instead of 1.0; NULL still reads 1.0 (orphan bid of the parse test).",
+        "HierarchyRealSchemaTests.test_page_query_without_any_sort_column_reaches_the_uid_guard": "RECORDED 2026-12-17 (added in 465a549a on 2026-11-06; the ledger never listed it; author note, not independently reviewed): survivor #180. A BidPages table without Sequence, Name and UID, called directly through _get_bid_folder_page_structure: the ORDER BY falls back to [UID], which names the NULL alias of the SELECT, so the malformed-UID guard reports the page instead of an SQL error. Unreachable through _parse_hierarchy, which requires BidPages.UID first (hierarchy_reader.py:56)."
       },
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): ledger only, no test or code change: #180 recorded as decided and the existing test test_page_query_without_any_sort_column_reaches_the_uid_guard added to reviewed_tests."
       ]
     },
     "tests/infrastructure/mdb/components/test_identity_allocation.py": {
@@ -23378,7 +23389,12 @@
         "MdbConnectionManagerNestedLeaseFailureTests.test_nested_statement_error_and_plain_exception_leave_the_handle_healthy": "Added (D15 positive control): a nested statement error (42S02, probe passes) and a plain ValueError flag nothing and defer nothing; a further nested lease still gets the same handle and the handle stays pooled after the outermost lease (reader, writer, borrowed read).",
         "MdbConnectionManagerNestedLeaseFailureTests.test_nested_borrowed_writer_read_rollback_at_lease_end_condemns_the_writer": "Added (D15): the implicit rollback a borrowed-writer read lease runs at its end fails (HY000): the writer is flagged and deferred, not closed under the outer borrowed lease, closed once at the outermost release.",
         "MdbConnectionManagerNestedLeaseFailureTests.test_nested_error_on_a_handle_already_closed_by_someone_else_flags_nothing": "Added (D15): close_database() under an outer lease removes the handle (same-thread re-entrant path lock); a later nested connection-class error must not flag or defer a handle the manager no longer owns (no stale unhealthy/deferred id()s). Kills dropping the owned guard in the nested except branch.",
-        "MdbConnectionManagerLifecycleTests.test_failed_close_after_connection_error_is_attempted_once_per_release": "Added (F5/D15 residual): outermost lease, execute raises connection-class 08S01 and the cursor close fails (cursor-cleanup failure) while the handle close also fails once. Exactly ONE close attempt in that release (2 before the guard), the handle stays pooled and flagged unhealthy, and the NEXT lease retries the close (2 attempts in total) and gets a fresh handle. Killed by dropping the guard condition and by inverting it (the inversion also fails 10 other lifecycle/nested-lease tests)."
+        "MdbConnectionManagerLifecycleTests.test_failed_close_after_connection_error_is_attempted_once_per_release": "Added (F5/D15 residual): outermost lease, execute raises connection-class 08S01 and the cursor close fails (cursor-cleanup failure) while the handle close also fails once. Exactly ONE close attempt in that release (2 before the guard), the handle stays pooled and flagged unhealthy, and the NEXT lease retries the close (2 attempts in total) and gets a fresh handle. Killed by dropping the guard condition and by inverting it (the inversion also fails 10 other lifecycle/nested-lease tests).",
+        "MdbConnectionManagerEvictionCloseFailureTests.test_an_interrupt_outlives_a_failed_close_while_the_handle_is_condemned": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): Failed first against HEAD 35045138 (RuntimeError subtests: the close error replaced the interrupt; pyodbc.Error subtests: no WARNING). Writer lease, failed rollback, KeyboardInterrupt or SystemExit, close() fails once with RuntimeError or pyodbc.Error in _condemn_failed_lease_connection: the interrupt propagates, one WARNING with the type only (no exc_info, no message text), the handle stays pooled and flagged, no lease left, nothing committed. Killed by condemn_guard_driver_only, condemn_no_log, condemn_log_twice, log_level_*, log_with_exc_info, log_with_error_text.",
+        "MdbConnectionManagerEvictionCloseFailureTests.test_an_interrupt_outlives_a_failed_close_of_a_deferred_eviction": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): Failed first against HEAD 35045138 (same two causes). Read lease with a failed cursor cleanup, KeyboardInterrupt, close() fails once in _release_lease: the interrupt propagates, one WARNING, handle pooled and flagged, no lease left. Killed by release_guard_driver_only, release_no_log.",
+        "MdbConnectionManagerEvictionCloseFailureTests.test_a_failed_close_while_condemning_before_an_interrupt_replaces_nothing": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): Failed first against HEAD 35045138 (RuntimeError replaced the 08S01 error; pyodbc.Error: no WARNING). Close failure first: a connection-class error whose eviction close fails keeps the 08S01 error, logs once, leaves the handle pooled and flagged; the next lease retries the close, gets a fresh handle and its interrupt propagates.",
+        "MdbConnectionManagerEvictionCloseFailureTests.test_a_failed_close_of_a_deferred_eviction_before_an_interrupt_replaces_nothing": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): Failed first against HEAD 35045138 (RuntimeError escaped a successful lease; pyodbc.Error: no WARNING). Close failure first on the deferred path (failed cursor cleanup, no error): nothing raised, one WARNING; the next lease retries the close and its interrupt propagates.",
+        "MdbConnectionManagerEvictionCloseFailureTests.test_an_interrupt_raised_by_the_eviction_close_itself_propagates": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): Coverage (passed on HEAD): close() itself raising KeyboardInterrupt on both eviction paths propagates and logs nothing. Killed by condemn_guard_baseexception, release_guard_baseexception."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -23486,6 +23502,9 @@
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
         "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): MdbConnectionManagerEvictionCloseFailureTests (5 tests) added. Seven existing tests that inject a pyodbc close failure on an eviction path now wrap that lease in assertLogs(connection_manager, WARNING) (test_failed_unhealthy_close_is_retried_before_connection_reuse, test_failed_close_after_connection_error_is_attempted_once_per_release, test_connection_class_error_with_failed_close_stays_owned_and_is_retried, test_failed_close_after_failed_cursor_cleanup_annotates_the_cursor_error, both test_failed_deferred_close_stays_owned_and_is_retried_by_the_next_lease, and test_outer_connection_error_after_a_nested_one_closes_the_handle_once with assertNoLogs when the close succeeds), so the new WARNING is captured instead of printed and pinned on the nested and deferred paths; assertions otherwise unchanged. Mutants killed in memory: 15 of 15."
       ]
     },
     "tests/infrastructure/mdb/test_database_creator.py": {
@@ -46908,6 +46927,9 @@
       ],
       "changes_2026-12-16": [
         "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files. test_the_default_root_is_under_local_app_data_or_the_home_folder now compares the LOCALAPPDATA-less default with the child's own home (it compared with the parent's Path.home())."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): ledger only, no test or code change: the line-208 defect closed as fixed in 465a549a; the stale A4b/ids_c3.txt reference reworded (the 48-mutant list is gone; a fresh sweep is needed)."
       ]
     },
     "tests/tools/test_ai_takeoff_corpus_worker.py": {
@@ -50431,6 +50453,17 @@
       "hunt": "seeds 0-5999 with detached operations, run from a scratch folder on the final code: 0 failing; with the detached rule off 50 of 1,000 seeds fail (20, 38, 46, 146, 171, ...); seeds 722, 880 and 4720, found against earlier versions of the fix, pass; 20, 880 and 722 minimized into regression tests",
       "mutants": "16 of 16 killed in memory from a scratch working folder (shared class 7, window 6, view 1, manager 1, handler 1)",
       "affected_tests": "48 modules, Ran 4613 forward and 4613 reversed: OK (final code)",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies: clean; architecture tests 148 OK (skipped=2); compileall with bytecode in scratch: clean; git diff --check (cr-at-eol): clean; ruff check: clean; ruff format --check: 1638 files formatted",
+      "real_files": "8 real files (2 databases, app.log, 5 settings files) hashed before and after: unchanged"
+    },
+    "round_2026-12-17_owner_decisions": {
+      "date": "2026-12-17",
+      "base": "HEAD 35045138",
+      "full_suite": "discover -s tests -t . with -B -X faulthandler, offscreen, scratch TEMP and profile: Ran 20859 tests in 1445s, OK (skipped=53); no access to the real database or settings paths recorded",
+      "failing_first": "against the HEAD connection_manager: MdbConnectionManagerEvictionCloseFailureTests 9 failures and 5 errors (RuntimeError subtests: the close error replaced the interrupt or the 08S01 error, or escaped a successful lease; pyodbc.Error subtests: no WARNING); the close-raises-an-interrupt test passes on HEAD (coverage)",
+      "mutants": "15 of 15 killed in memory from a scratch working folder: guards narrowed back to pyodbc.Error (2), widened to BaseException (2), log removed (2), logged twice, level error, level info, exc_info, message text, note removed, and HEAD 35045138 with the recorded survivors applied (either guard or both widened, 3)",
+      "focused_tests": "test_connection_manager, test_hierarchy_reader, test_ai_takeoff_corpus: Ran 313 forward and reversed: OK (final code)",
+      "affected_tests": "83 modules (connection_manager and shared/texts import and integration references): Ran 7551 forward and 7551 reversed: OK (skipped=9)",
       "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies: clean; architecture tests 148 OK (skipped=2); compileall with bytecode in scratch: clean; git diff --check (cr-at-eol): clean; ruff check: clean; ruff format --check: 1638 files formatted",
       "real_files": "8 real files (2 databases, app.log, 5 settings files) hashed before and after: unchanged"
     }
@@ -54173,7 +54206,8 @@
         "auditor": "A4 then A4b",
         "status": "In Progress",
         "verifier": "V4 (first pass: Partial; not re-verified after A4b)",
-        "outstanding": "1) Re-run the final test file against the 48 non-killed mutants (ids in scratchpad A4b/ids_c3.txt; rc_3 got 12 of 48) and confirm the mutants listed as genuine test gap (lines 925, 1258, 1276, 1297, 1322, 1331; one of them was killed in the partial rc_3) are killed. 2) Optionally a final full 1446 sweep with --sync. 3) Decide on the line-208 defect."
+        "outstanding": "1) Re-run the final test file against the mutants the earlier sweep did not kill and confirm the mutants listed as genuine test gap (lines 925, 1258, 1276, 1297, 1322, 1331 of the test file at that time; one of them was killed in the partial rc_3) are killed. The list of those 48 mutants (scratchpad A4b/ids_c3.txt) was deleted with the scratch folder on 2026-11-06 (tests/AUDIT_HANDOFF_2026-11-06.md) and cannot be recovered: a fresh sweep must regenerate it. 2) Optionally a final full 1446 sweep with --sync. 3) CLOSED 2026-12-17 (owner decision): the line-208 defect (parse_scales accepted a mixed number with a zero denominator, '1 1/0\"=1'-0\"' as scale 1.0, at tools/ai_takeoff_corpus.py:207-208 of 78e82efa) is already fixed in 465a549a (2026-11-06): _fraction_value returns None for a zero denominator (today tools/ai_takeoff_corpus.py:223-228); pinned by ScaleParsingBoundaryTests (test_a_mixed_number_with_a_zero_denominator_is_not_a_scale). Status unchanged.",
+        "outstanding_before_2026-12-17": "1) Re-run the final test file against the 48 non-killed mutants (ids in scratchpad A4b/ids_c3.txt; rc_3 got 12 of 48) and confirm the mutants listed as genuine test gap (lines 925, 1258, 1276, 1297, 1322, 1331; one of them was killed in the partial rc_3) are killed. 2) Optionally a final full 1446 sweep with --sync. 3) Decide on the line-208 defect."
       },
       "tests/tools/test_ai_takeoff_corpus_worker.py": {
         "auditor": "A4 then A4b",
@@ -57944,7 +57978,7 @@
             }
           },
           "remaining_gaps": [
-            "REAL GAP: widening the two eviction close() guards (connection_manager L213 and L239, `pyodbc.Error` -> `Exception`) survives. That equals the owner-pending behaviour: a non-driver Exception from conn.close() during eviction replaces an in-flight interrupt (real pyodbc raises only pyodbc.Error; data safe: the handle is already flagged unhealthy). Pin or fix once the owner decides.",
+            "RESOLVED 2026-12-17 (owner decision: a close() failure during eviction never replaces the error or interrupt in flight): both eviction close() guards (today connection_manager._condemn_failed_lease_connection and _release_lease) catch Exception; the failure is logged once at WARNING with the exception type only (CONNECTION_MANAGER_LOG_THE_MDB_CONNECTION_COULD_NOT_BE), the existing notes stay, and the handle stays pooled, flagged unhealthy, with no lease left open. Pinned by MdbConnectionManagerEvictionCloseFailureTests (5 tests, RuntimeError and pyodbc.Error, both paths, both orders). The two recorded survivors are now the production code; rerun in memory: narrowing either guard back to pyodbc.Error is killed (5 and 4 failing tests), widening to BaseException is killed, and HEAD 35045138 with either or both guards widened is killed by the new tests. Previous text: REAL GAP: widening the two eviction close() guards (connection_manager L213 and L239, `pyodbc.Error` -> `Exception`) survives. That equals the owner-pending behaviour: a non-driver Exception from conn.close() during eviction replaces an in-flight interrupt (real pyodbc raises only pyodbc.Error; data safe: the handle is already flagged unhealthy). Pin or fix once the owner decides.",
             "UNCLASSIFIED (pre-existing lines this wave did not touch): L78 default argument (harness tooling), L110/L115 keep operand 1, L241 const 0 -> -1.",
             "The production fix (connection_wrapper, connection_manager, sql/writer) is Approved by V9b round 2; the 11 new manager/wrapper tests have exact assertions."
           ],
@@ -58669,7 +58703,7 @@
       "tests/infrastructure/mdb/components/test_hierarchy_reader.py": {
         "auditor": "A5b",
         "status": "In Progress",
-        "outstanding": "Write a test with two pages of equal Sequence and Name but different UIDs inserted in reverse order (survivor #179).; Decide #180 (ORDER BY fallback of the page query when BidPages lacks Sequence, Name and UID): test with such a table via a direct _get_bid_folder_page_structure call or argue unreachability.; Run the full hierarchy_reader sweep against the final tests, classify what remains, then set Awaiting Verification.",
+        "outstanding": "#179 done: test_pages_with_equal_sequence_and_name_are_ordered_by_uid.; #180 DECIDED 2026-12-17 (owner, no code change): the ORDER BY fallback of the page query (hierarchy_reader._get_bid_folder_page_structure, order_by_existing(\"BidPages\", (\"Sequence\", \"Name\", \"UID\"), \"[UID]\")) is unreachable through _parse_hierarchy, which requires BidPages.UID first (require_column at hierarchy_reader.py:56) and is the only production caller; for direct calls it is pinned by test_page_query_without_any_sort_column_reaches_the_uid_guard (added in 465a549a on 2026-11-06, not listed before), which reaches the malformed-UID guard instead of an SQL error.; Run the full hierarchy_reader sweep against the final tests, classify what remains, then set Awaiting Verification.",
         "mutation": {
           "total": 244,
           "killed": 233,
@@ -58677,7 +58711,8 @@
           "equivalent": 3,
           "excluded": 0,
           "timeouts": 0
-        }
+        },
+        "outstanding_before_2026-12-17": "Write a test with two pages of equal Sequence and Name but different UIDs inserted in reverse order (survivor #179).; Decide #180 (ORDER BY fallback of the page query when BidPages lacks Sequence, Name and UID): test with such a table via a direct _get_bid_folder_page_structure call or argue unreachability.; Run the full hierarchy_reader sweep against the final tests, classify what remains, then set Awaiting Verification."
       },
       "tests/infrastructure/mdb/components/test_settings_reader.py": {
         "status": "Verified",
@@ -64493,7 +64528,7 @@
       "curved_linear_area_sf": "DOCUMENT ONLY (owner decision 2026-11-06). pdf_exporter computes a curved linear takeoff's area_sf from chord x thickness, not the arc (pdf_exporter.py:744-745). The native PDF writer uses area_sf only as a '> 0' gate (pdf_writer.cpp:277, :313); it is not written to the PDF, not exposed in any API/report/MCP tool, and BluebeamPolygon.area_sf is never read. Captions and quantities use the arc. This does NOT understate the Bluebeam measurement (Bluebeam measures the polygon vertices); the earlier wording 'understates the Bluebeam measurement' was wrong. Only observable effect: a curved linear whose start and end coincide has area_sf 0 and gets no /Measure. Documented in AGENTS.md. Evidence: resolution/R3.md and RV3.md (not retained (deleted 2026-11-06); the ledger keeps the conclusions).",
       "uom_arc_orientation": "RESOLVED 2026-11-06: On-Screen Takeoff confirmed arc 0/250/251 at R=100 reads 438.1 (the 251 degree route), so the mod-2pi fix was applied in uom_service._advanced_curve_points and in linear_geom.cpp (arc_sweep helper, both sites) as its own change, with the owner's tie rule: a control point within 1e-9 of the chord length from an endpoint is a straight chord. Native extension ost_linear_geom rebuilt (git-ignored artefact). The two expectedFailure tests now pass and were unmarked. Independently reviewed: see resolution_2026-11-06. Previous text: (cross1+cross2)<0 heuristic picks the minor arc for sweeps >180 deg (arc 0/250/251 at r=100 measures 190.2, not 438.1); the same heuristic is in cpp_extensions/src/linear_geom/linear_geom.cpp. Pinned by two expectedFailure tests plus a test of today's values. Needs a decision on OST compatibility.",
       "other_findings_not_changed": [
-        "CLOSED 2026-11-07 (stale): tools/ai_takeoff_corpus.py _fraction_value already returns None when the denominator is 0. Original finding: ai_takeoff_corpus.py:208 parse_scales accepts a zero-denominator fraction with a whole part (smallest fix: _fraction_value returns None when float(denominator)==0)",
+        "CLOSED 2026-11-07 (stale): tools/ai_takeoff_corpus.py _fraction_value already returns None when the denominator is 0. Original finding: ai_takeoff_corpus.py:208 parse_scales accepts a zero-denominator fraction with a whole part (smallest fix: _fraction_value returns None when float(denominator)==0) Confirmed 2026-12-17 by the owner: closed as fixed in 465a549a (ScaleParsingBoundaryTests).",
         "deferred_persistence_manager.cancel_pages reads key[2]/key[3] before the len(key)>2 guard (unreachable through the typed schedule_* entry points)",
         "position_parser.py:67 replace(\" \",\" \") is a no-op (likely a lost no-break space)",
         "CLOSED 2026-11-07 (fixed in wave 3): update_layer_name now reports whether its guarded UPDATE matched a row. Original finding: update_layer_name returns True when no row matched",
@@ -65273,7 +65308,7 @@
           "status": "Partial",
           "tests": 137,
           "gaps": [
-            "REAL GAP: widening the two eviction close() guards (connection_manager L213 and L239, `pyodbc.Error` -> `Exception`) survives. That equals the owner-pending behaviour: a non-driver Exception from conn.close() during eviction replaces an in-flight interrupt (real pyodbc raises only pyodbc.Error; data safe: the handle is already flagged unhealthy). Pin or fix once the owner decides.",
+            "RESOLVED 2026-12-17 (owner decision: a close() failure during eviction never replaces the error or interrupt in flight): both eviction close() guards (today connection_manager._condemn_failed_lease_connection and _release_lease) catch Exception; the failure is logged once at WARNING with the exception type only (CONNECTION_MANAGER_LOG_THE_MDB_CONNECTION_COULD_NOT_BE), the existing notes stay, and the handle stays pooled, flagged unhealthy, with no lease left open. Pinned by MdbConnectionManagerEvictionCloseFailureTests (5 tests, RuntimeError and pyodbc.Error, both paths, both orders). The two recorded survivors are now the production code; rerun in memory: narrowing either guard back to pyodbc.Error is killed (5 and 4 failing tests), widening to BaseException is killed, and HEAD 35045138 with either or both guards widened is killed by the new tests. Previous text: REAL GAP: widening the two eviction close() guards (connection_manager L213 and L239, `pyodbc.Error` -> `Exception`) survives. That equals the owner-pending behaviour: a non-driver Exception from conn.close() during eviction replaces an in-flight interrupt (real pyodbc raises only pyodbc.Error; data safe: the handle is already flagged unhealthy). Pin or fix once the owner decides.",
             "UNCLASSIFIED (pre-existing lines this wave did not touch): L78 default argument (harness tooling), L110/L115 keep operand 1, L241 const 0 -> -1.",
             "The production fix (connection_wrapper, connection_manager, sql/writer) is Approved by V9b round 2; the 11 new manager/wrapper tests have exact assertions."
           ]
@@ -66223,7 +66258,7 @@
           "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
           "sha256_now": "ddc57b8b35af8fa2098529c4132122444030333d6f03faf8a55055604167b15e",
           "sha_vs_recorded": "no sha recorded",
-          "blocker": "The rerun against the 48 non-killed mutants needs scratch A4b/ids_c3.txt, which no longer exists, so it must be regenerated by a fresh sweep; the line-208 defect is an owner decision."
+          "blocker": "2026-12-17: the line-208 defect is closed as already fixed in 465a549a (owner decision). Still open, status unchanged: the 48-mutant list is gone (scratch A4b/ids_c3.txt, deleted 2026-11-06), so a fresh sweep is needed before the gap mutants can be confirmed killed. Previous text: The rerun against the 48 non-killed mutants needs scratch A4b/ids_c3.txt, which no longer exists, so it must be regenerated by a fresh sweep; the line-208 defect is an owner decision."
         },
         "tests/tools/test_ai_takeoff_corpus_worker.py": {
           "status": "In Progress",
@@ -66268,7 +66303,7 @@
           "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
           "sha256_now": "a3682650124b340d913e90bbd4c6e66abe0762d584df2bd9bf346d304c1f86e3",
           "sha_vs_recorded": "changed since the recorded sha",
-          "blocker": "Owner decision: whether a non-driver Exception from conn.close() during eviction (L213/L239, pyodbc.Error -> Exception survives) should replace an in-flight interrupt. The test or fix follows that decision; the file changed since the recorded sha."
+          "blocker": "2026-12-17: the owner decision is applied (eviction close failures of any Exception type are logged and never replace the interrupt; MdbConnectionManagerEvictionCloseFailureTests). Still open, status unchanged: the UNCLASSIFIED pre-existing survivors of wave 7/8 (L78 default argument, L110/L115 keep operand 1, L241 const 0 -> -1, line numbers of a2dd7c94) and an independent verification of the new tests. Previous text: Owner decision: whether a non-driver Exception from conn.close() during eviction (L213/L239, pyodbc.Error -> Exception survives) should replace an in-flight interrupt. The test or fix follows that decision; the file changed since the recorded sha."
         },
         "tests/infrastructure/mdb/test_raw_bid_integrity.py": {
           "status": "Awaiting Verification",
@@ -66304,7 +66339,7 @@
           "focused_run": "passed in both orders (19 open modules together, forward and reversed, offscreen, scratch TEMP)",
           "sha256_now": "bf634e0c87a5ea1f06bdf9597c004c4b3ad1993c2c6155e2ac84cc1c5a38d8c3",
           "sha_vs_recorded": "no sha recorded",
-          "blocker": "A test for #179 is present (test_pages_with_equal_sequence_and_name_are_ordered_by_uid); #180 (the ORDER BY fallback) is still to decide or argue, and the re-sweep has not run."
+          "blocker": "2026-12-17: #180 is decided (unreachable through _parse_hierarchy, which requires BidPages.UID at L56; pinned for direct calls by test_page_query_without_any_sort_column_reaches_the_uid_guard). Still open, status unchanged: the re-sweep has not run. Previous text: A test for #179 is present (test_pages_with_equal_sequence_and_name_are_ordered_by_uid); #180 (the ORDER BY fallback) is still to decide or argue, and the re-sweep has not run."
         },
         "tests/integration/navigation/test_bid_switch_last_page.py": {
           "status": "In Progress",

@@ -2024,6 +2024,10 @@ CONFIG_AGGREGATE_LOG_INVALID_OR_DUPLICATE_PDF_ANNOTATION_CAPTION = (
     "Invalid or duplicate PDF annotation caption identifiers in config; using the "
     "supported identifiers in canonical order"
 )
+CONNECTION_MANAGER_LOG_THE_MDB_CONNECTION_COULD_NOT_BE = (
+    "The MDB connection could not be closed ({error_type}); it stays flagged and "
+    "the next lease retries the close."
+)
 CONNECTION_MANAGER_LOG_THE_MDB_READ_LEASE_ON_THE = (
     "The MDB read lease on the writer connection could not be rolled back after "
     "{error_type}."
