@@ -92,6 +92,7 @@ from ..dtos.collaboration_dtos import (
     APPEND_LOCK_RETRY_SECONDS,
     APPEND_LOCK_WAIT_SECONDS,
     COLLABORATION_STALE_SECONDS,
+    LEASE_CATCH_UP_SECONDS,
     AuthoritativeMutationResult,
     CollaborationMetrics,
     CollaborationMutationType,
@@ -222,6 +223,7 @@ def _conflict_refusal_text(conflict: SynchronizationConflict) -> str:
 
 
 _LOCK_LOG_RESOURCES = 5
+_CATCH_UP_STEP_SECONDS = 0.05
 
 
 def _lock_resources_text(resources) -> str:
@@ -2971,6 +2973,7 @@ class SqlCollaborationCoordinator:
                             request.operation_id,
                         )
                     )
+                self._catch_up_before_grant(runtime, request)
                 self._local_drafts.activate(
                     draft_id,
                     tuple(acquired) + borrowed,
@@ -3083,6 +3086,62 @@ class SqlCollaborationCoordinator:
                     handle=handle,
                 ),
             )
+
+    def _catch_up_before_grant(
+        self, runtime: _DatabaseRuntime, request: EditLeaseRequest
+    ) -> None:
+        database_id = request.database_id
+        server = self._concurrency_tokens.read_server_tokens(
+            database_id, request.resources
+        )
+        cached = dict(
+            self._concurrency_tokens.tokens_for_resources(
+                database_id, request.resources
+            )
+        )
+        if all(cached.get(resource) == token for resource, token in server):
+            return
+        if not self._feed_caught_up(runtime):
+            logger.info(
+                "SQL edit lock %s on %s granted with cached versions: the change "
+                "feed had not caught up within %.1f s",
+                request.operation_id,
+                ", ".join(
+                    f"{resource.resource_type}/{resource.resource_id}"
+                    for resource, token in server
+                    if cached.get(resource) != token
+                ),
+                LEASE_CATCH_UP_SECONDS,
+            )
+            return
+        self._concurrency_tokens.adopt_server_tokens(database_id, server)
+        self._local_drafts.set_base_tokens(
+            request.draft_id,
+            self._concurrency_tokens.tokens_for_resources(
+                database_id, request.resources
+            ),
+        )
+
+    def _feed_caught_up(self, runtime: _DatabaseRuntime) -> bool:
+        deadline = self._clock() + LEASE_CATCH_UP_SECONDS
+        polled = False
+        while True:
+            with runtime.lock:
+                pending = runtime.pending_delivery
+                caught_up = (
+                    runtime.acknowledged_version >= runtime.observed_high_water_version
+                )
+            if polled and not pending and caught_up:
+                return True
+            if self._clock() >= deadline:
+                return False
+            if pending or polled:
+                if runtime.stop_event.wait(_CATCH_UP_STEP_SECONDS):
+                    return False
+                if pending:
+                    continue
+            self._poll(runtime)
+            polled = True
 
     def _deny_edit_request(
         self,

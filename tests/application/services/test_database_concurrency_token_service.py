@@ -49,6 +49,16 @@ class _VersionReader:
     def read_bid_versions(self, database_id, bid_uid):
         return self._read(database_id, int(bid_uid))
 
+    def read_resource_versions(self, database_id, resources):
+        self.calls.append((database_id, tuple(resources)))
+        if self.failure is not None:
+            raise self.failure
+        return {
+            resource: token
+            for resource, token in self.databases[database_id].items()
+            if resource in resources
+        }
+
 
 class DatabaseConcurrencyTokenServiceCollaborationTests(unittest.TestCase):
     def setUp(self):
@@ -75,6 +85,53 @@ class DatabaseConcurrencyTokenServiceCollaborationTests(unittest.TestCase):
             runtime_generation=1,
         )
         return self.drafts.get(draft.draft_id)
+
+    def test_server_tokens_are_read_for_the_requested_items_only(self):
+        """2026-12-18: a lock grant compares the server's version of the
+        locked items with the cached one, without reading the whole bid."""
+        other = ResourceRef("condition", "43", 8)
+        missing = ResourceRef("condition", "44", 8)
+        self.reader.databases["database"][other] = self.initial
+        self.tokens.load_bid("database", "8")
+        self.reader.databases["database"][self.resource] = self.current
+        self.reader.calls.clear()
+        self.assertEqual(
+            self.tokens.read_server_tokens("database", (self.resource, missing)),
+            ((self.resource, self.current),),
+        )
+        self.assertEqual(self.reader.calls, [("database", (self.resource, missing))])
+        self.assertEqual(
+            self.tokens.tokens_for_resources("database", (self.resource, other)),
+            ((self.resource, self.initial), (other, self.initial)),
+        )
+        self.assertEqual(self.tokens.read_server_tokens("database", ()), ())
+        self.assertEqual(len(self.reader.calls), 1)
+        self.reader.read_resource_versions = lambda _database, _resources: {
+            self.resource: self.current,
+            other: self.initial,
+        }
+        self.assertEqual(
+            self.tokens.read_server_tokens("database", (self.resource,)),
+            ((self.resource, self.current),),
+        )
+
+    def test_adopted_server_tokens_replace_only_those_cached_tokens(self):
+        other = ResourceRef("condition", "43", 8)
+        self.reader.databases["database"][other] = self.initial
+        self.tokens.load_bid("database", "8")
+        draft = self.begin_draft()
+        self.tokens.adopt_server_tokens("database", ((self.resource, self.current),))
+        self.assertEqual(
+            self.tokens.tokens_for_resources("database", (self.resource, other)),
+            ((self.resource, self.current), (other, self.initial)),
+        )
+        self.assertEqual(
+            self.drafts.get(draft.draft_id).base_tokens,
+            ((self.resource, self.initial),),
+        )
+        self.assertEqual(
+            self.tokens.tokens_for_resources("other", (self.resource,)), ()
+        )
 
     def test_remote_change_during_local_edit_returns_conflict(self):
         self.tokens.load_bid("database", "8")

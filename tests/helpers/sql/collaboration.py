@@ -287,6 +287,13 @@ class _TokenReader:
             if resource.bid_uid == int(bid_uid)
         }
 
+    def read_resource_versions(self, _database_id, resources):
+        return {
+            resource: token
+            for resource, token in self.resources.items()
+            if resource in resources
+        }
+
 
 def _token_service(reader=None):
     drafts = LocalDraftRegistry()

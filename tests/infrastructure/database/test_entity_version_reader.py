@@ -106,6 +106,43 @@ class EntityVersionReaderCollaborationTests(unittest.TestCase):
         self.assertEqual(reader.read_bid_versions(access.database_id, "8"), {})
         self.assertEqual(reader.read_database_versions("not-registered"), {})
         self.assertEqual(reader.read_bid_versions("not-registered", "8"), {})
+        resource = ResourceRef("condition", "42", 8)
+        self.assertEqual(
+            reader.read_resource_versions(access.database_id, (resource,)), {}
+        )
+        self.assertEqual(
+            reader.read_resource_versions("not-registered", (resource,)), {}
+        )
+
+    def test_item_versions_are_read_by_key_in_bounded_statements(self):
+        """2026-12-18: the lock grant reads only the locked items' versions,
+        a few hundred keys per statement so a large selection stays under the
+        SQL Server parameter limit; no items means no query."""
+        descriptors = DatabaseDescriptorRegistry()
+        descriptor = DatabaseDescriptor.for_sql_server(
+            SqlServerDatabaseLocation(server="localhost", database="OSTV"),
+            schema_version=SQL_SCHEMA_V1.version,
+        )
+        descriptors.register(descriptor)
+        token = (3).to_bytes(8, "big")
+        manager = _RecordingConnectionManager([("takeoff", "5", 8, token)])
+        reader = DatabaseEntityVersionReader(descriptors, _CredentialStore(), manager)
+        database_id = descriptor.database_id
+        self.assertEqual(reader.read_resource_versions(database_id, ()), {})
+        self.assertEqual(manager.statements, [])
+        resources = tuple(ResourceRef("takeoff", str(uid), 8) for uid in range(601))
+        self.assertEqual(
+            reader.read_resource_versions(database_id, resources),
+            {ResourceRef("takeoff", "5", 8): ConcurrencyToken(token)},
+        )
+        self.assertEqual(
+            [len(params) for _sql, params in manager.statements], [1000, 202]
+        )
+        self.assertEqual(manager.statements[0][1][:4], ("takeoff", "0", "takeoff", "1"))
+        self.assertEqual(len(manager.requests), 1)
+        request, autocommit = manager.requests[0]
+        self.assertTrue(request.read_only)
+        self.assertTrue(autocommit)
 
     def test_versioned_sql_reads_tokens_in_the_requested_scope(self):
         descriptors = DatabaseDescriptorRegistry()
@@ -231,3 +268,17 @@ class EntityVersionReaderCollaborationTests(unittest.TestCase):
             },
         )
         self.assertEqual(reader.read_bid_versions(descriptor.database_id, "77"), {})
+        self.assertEqual(
+            reader.read_resource_versions(
+                descriptor.database_id,
+                (
+                    ResourceRef("condition", "42", 8),
+                    ResourceRef("condition", "99", 9),
+                    ResourceRef("condition", "1", 8),
+                ),
+            ),
+            {
+                ResourceRef("condition", "42", 8): ConcurrencyToken(tokens[2]),
+                ResourceRef("condition", "99", 9): ConcurrencyToken(tokens[3]),
+            },
+        )

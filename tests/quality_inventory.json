@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
   "module_count": 718,
-  "method_count": 21067,
+  "method_count": 21076,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -22898,11 +22898,60 @@
       "duplicate_method_names": []
     },
     "tests/application/services/test_database_concurrency_token_service.py": {
-      "sha256": "a72920a2eb28fc86e1e6b3786917ae74ab565eabcd3ffb8bb5ab3a42461c83c7",
+      "sha256": "d613227b2afd167013d7a325ec1c7eb3ef4470886ef68a344ed84bf162caff4f",
       "methods": [
         {
+          "name": "DatabaseConcurrencyTokenServiceCollaborationTests.test_server_tokens_are_read_for_the_requested_items_only",
+          "line": 89,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ResourceRef",
+            "len",
+            "self.assertEqual",
+            "self.reader.calls.clear",
+            "self.tokens.load_bid",
+            "self.tokens.read_server_tokens",
+            "self.tokens.tokens_for_resources"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). Reads only the requested items (one reader call, none for no items), keeps request order, drops items the server lacks and anything the reader returns beyond the request, and leaves the cache unchanged. Kills tokens_read_everything.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DatabaseConcurrencyTokenServiceCollaborationTests.test_adopted_server_tokens_replace_only_those_cached_tokens",
+          "line": 118,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ResourceRef",
+            "self.assertEqual",
+            "self.begin_draft",
+            "self.drafts.get",
+            "self.tokens.adopt_server_tokens",
+            "self.tokens.load_bid",
+            "self.tokens.tokens_for_resources"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). Adopting replaces only the given cached tokens, in that database only, and leaves an active draft's base tokens alone. Kills tokens_adopt_nothing.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "DatabaseConcurrencyTokenServiceCollaborationTests.test_remote_change_during_local_edit_returns_conflict",
-          "line": 79,
+          "line": 136,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -22930,7 +22979,7 @@
         },
         {
           "name": "DatabaseConcurrencyTokenServiceCollaborationTests.test_authoritative_reload_uses_current_token_after_drafts_are_cancelled",
-          "line": 101,
+          "line": 158,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -22956,7 +23005,7 @@
         },
         {
           "name": "DatabaseConcurrencyTokenServiceCollaborationTests.test_new_session_reloads_bid_tokens_before_the_next_edit",
-          "line": 121,
+          "line": 178,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -22979,7 +23028,7 @@
         },
         {
           "name": "DatabaseConcurrencyTokenServiceCollaborationTests.test_successful_local_save_advances_active_draft_base_token",
-          "line": 142,
+          "line": 199,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23007,7 +23056,7 @@
         },
         {
           "name": "DatabaseConcurrencyTokenServiceCollaborationTests.test_bid_reload_replaces_exact_snapshot_without_touching_sibling_scopes",
-          "line": 169,
+          "line": 226,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23031,7 +23080,7 @@
         },
         {
           "name": "DatabaseConcurrencyTokenServiceCollaborationTests.test_failed_reads_preserve_tokens_and_loaded_marker_until_successful_retry",
-          "line": 206,
+          "line": 263,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -23062,7 +23111,7 @@
         },
         {
           "name": "DatabaseConcurrencyTokenServiceCollaborationTests.test_ensure_and_clear_are_database_scoped_and_read_each_missing_bid_once",
-          "line": 235,
+          "line": 292,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23084,7 +23133,7 @@
         },
         {
           "name": "DatabaseConcurrencyTokenServiceCollaborationTests.test_bid_snapshot_requires_loaded_owner_and_exact_resource_versions",
-          "line": 268,
+          "line": 325,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -23116,7 +23165,7 @@
         },
         {
           "name": "DatabaseConcurrencyTokenScopeTests.test_bid_snapshot_check_ignores_other_databases_and_other_bids",
-          "line": 302,
+          "line": 359,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -23140,7 +23189,7 @@
         },
         {
           "name": "DatabaseConcurrencyTokenScopeTests.test_scoped_operations_hold_the_database_scope_around_their_reads",
-          "line": 327,
+          "line": 384,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23164,7 +23213,7 @@
         },
         {
           "name": "DatabaseConcurrencyTokenScopeTests.test_database_scope_excludes_other_threads_for_the_same_database_only",
-          "line": 368,
+          "line": 425,
           "assertions": [
             "self.assertTrue",
             "self.assertIsNotNone",
@@ -23222,7 +23271,7 @@
         },
         {
           "name": "DatabaseConcurrencyTokenScopeTests.test_database_scope_is_reentrant_for_nested_loads_on_one_thread",
-          "line": 435,
+          "line": 492,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -23248,7 +23297,7 @@
         },
         {
           "name": "DatabaseConcurrencyTokenScopeTests.test_every_state_access_happens_under_the_state_lock",
-          "line": 451,
+          "line": 508,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -39207,7 +39256,7 @@
       "duplicate_method_names": []
     },
     "tests/application/services/test_sql_collaboration_coordinator.py": {
-      "sha256": "9e1e1eecb1fae78c325c8494c7bf2a3c2dfed8e200c11347da2ad6213dd5f6af",
+      "sha256": "9c499ac44a5c21593a31654dd523de97de827b4525561c6a28f7dfddf1ea4c9f",
       "methods": [
         {
           "name": "SqlCollaborationStartupCancellationTests.test_late_startup_result_does_not_start_more_work",
@@ -52077,6 +52126,162 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Guard, passes before and after: a delete or project write on the list is refused at once, and a retryable or session-expired failure is raised to the worker after one attempt; kills sqlc_any_write_waits and sqlc_waits_on_any_failure.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "LeaseCatchUpTests.test_a_current_item_is_granted_without_reading_the_feed",
+          "line": 19582,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.base_tokens",
+            "self.prepare",
+            "self.request",
+            "store.polled.is_set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Guard, passes before and after: server version equals the cached one, so the lease is granted with the cached base and no feed read; kills grant_always_catches_up.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "LeaseCatchUpTests.test_a_changed_item_is_delivered_before_the_lock_is_granted",
+          "line": 19592,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "coordinator._concurrency_tokens.tokens_for_resources",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.base_tokens",
+            "self.prepare",
+            "self.request",
+            "store.polled.is_set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). Server version newer: the feed is read, the remote batch is applied and acknowledged before the grant callback, and both the draft base and the cache hold the server token. Kills grant_never_checks, grant_no_catch_up_call, grant_no_adopt, grant_no_rebase, grant_adopts_without_catch_up and feed_no_poll.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "LeaseCatchUpTests.test_a_delivery_that_does_not_finish_keeps_the_cached_version",
+          "line": 19609,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "_DeferredProjectionReconciliation",
+            "len",
+            "patch.object",
+            "reconciliation.token.complete",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertLogs",
+            "self.assertTrue",
+            "self.base_tokens",
+            "self.prepare",
+            "self.request",
+            "store.polled.is_set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). (errored on the missing LEASE_CATCH_UP_SECONDS) A deferred projection keeps the delivery pending: after LEASE_CATCH_UP_SECONDS (patched to 0.2) the lease is granted with the cached base and one INFO line names condition/11. Kills grant_no_timeout_log; feed_no_deadline makes it hang (confirmed with a 20 s limit).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "LeaseCatchUpTests.test_a_delivery_already_in_flight_is_followed_by_a_fresh_read",
+          "line": 19633,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "events.append",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.base_tokens",
+            "self.prepare",
+            "self.request",
+            "threading.Timer",
+            "timer.start"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Guard added after the change, passes: a delivery pending when the lease is processed is waited out and followed by a fresh feed read before the grant; kills feed_polls_while_pending.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "LeaseCatchUpTests.test_a_pending_reload_is_not_mistaken_for_a_caught_up_feed",
+          "line": 19653,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertGreaterEqual",
+            "self.assertEqual",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "patch.object",
+            "self.assertEqual",
+            "self.assertGreaterEqual",
+            "self.assertLogs",
+            "self.assertTrue",
+            "self.base_tokens",
+            "self.prepare",
+            "self.request"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Guard added after the change, passes: after a feed-epoch reset the reload is pending while acknowledged >= high water; the lease falls back to the cached base instead of adopting the server token. Kills feed_ignores_pending.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "LeaseCatchUpTests.test_a_refused_lock_does_not_read_the_feed",
+          "line": 19673,
+          "assertions": [
+            "self.assertFalse",
+            "self.assertFalse",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_HeldListStore",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.prepare",
+            "self.request",
+            "store.polled.is_set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Guard, passes before and after: a refused lock reads no version and no feed; kills grant_checks_before_lock.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -102023,7 +102228,7 @@
       "duplicate_method_names": []
     },
     "tests/infrastructure/database/test_entity_version_reader.py": {
-      "sha256": "2d2f8cf7b1f592222ba7b0ecdb93454e396aa524f58c4b1d08e7b28b1ef4f2cb",
+      "sha256": "7d1c8bd9ee4c92f12aeddf605063160ffa2e906e91691d69c864184a188a3470",
       "methods": [
         {
           "name": "EntityVersionReaderCollaborationTests.test_unversioned_sql_does_not_read_collaboration_versions",
@@ -102057,28 +102262,70 @@
             "self.assertEqual",
             "self.assertEqual",
             "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
             "self.assertEqual"
           ],
           "calls": [
             "DatabaseDescriptor.for_access",
             "DatabaseDescriptorRegistry",
             "DatabaseEntityVersionReader",
+            "ResourceRef",
             "_NoConnectionManager",
             "descriptors.register",
             "object",
             "reader.read_bid_versions",
             "reader.read_database_versions",
+            "reader.read_resource_versions",
             "self.assertEqual"
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Added: Access and unregistered ids return {} without a connection (the other short-circuit branches).",
+          "review_note": "CHANGED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). Now also: read_resource_versions returns {} for Access and unregistered databases without a connection; kills reader_ignores_scope. Previous note: Added: Access and unregistered ids return {} without a connection (the other short-circuit branches).",
           "second_pass_status": "second pass reviewed",
           "second_pass_note": "Second pass: Own verdict: sound (Access and unregistered ids short-circuit). Agrees."
         },
         {
+          "name": "EntityVersionReaderCollaborationTests.test_item_versions_are_read_by_key_in_bounded_statements",
+          "line": 117,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "3 .to_bytes",
+            "ConcurrencyToken",
+            "DatabaseDescriptor.for_sql_server",
+            "DatabaseDescriptorRegistry",
+            "DatabaseEntityVersionReader",
+            "ResourceRef",
+            "SqlServerDatabaseLocation",
+            "_CredentialStore",
+            "_RecordingConnectionManager",
+            "descriptors.register",
+            "len",
+            "range",
+            "reader.read_resource_versions",
+            "self.assertEqual",
+            "self.assertTrue",
+            "str",
+            "tuple"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). No items, no query; 601 items read in two statements (1000 and 202 parameters, type then id), one read-only autocommit connection. Kills reader_one_statement and reader_queries_empty.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "EntityVersionReaderCollaborationTests.test_versioned_sql_reads_tokens_in_the_requested_scope",
-          "line": 110,
+          "line": 147,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -102117,7 +102364,7 @@
         },
         {
           "name": "EntityVersionReaderCollaborationTests.test_versioned_sql_rejects_a_malformed_version_token",
-          "line": 144,
+          "line": 181,
           "assertions": [
             "self.assertRaisesRegex"
           ],
@@ -102140,7 +102387,7 @@
         },
         {
           "name": "EntityVersionReaderCollaborationTests.test_default_connection_manager_is_a_real_sql_connection_manager",
-          "line": 156,
+          "line": 193,
           "assertions": [
             "self.assertIsInstance",
             "self.assertIs"
@@ -102161,8 +102408,9 @@
         },
         {
           "name": "EntityVersionReaderCollaborationTests.test_scope_predicate_text_selects_only_the_requested_scope",
-          "line": 169,
+          "line": 206,
           "assertions": [
+            "self.assertEqual",
             "self.assertEqual",
             "self.assertEqual",
             "self.assertEqual"
@@ -102182,6 +102430,7 @@
             "range",
             "reader.read_bid_versions",
             "reader.read_database_versions",
+            "reader.read_resource_versions",
             "self.assertEqual",
             "sqlite3.connect",
             "stored.execute",
@@ -102190,7 +102439,7 @@
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Added (second pass): production SQL evaluated on sqlite: database scope returns only unscoped rows, bid scope only that bid's rows, unknown bid {}; killed by changing OR/AND or dropping the IS NULL branch.",
+          "review_note": "CHANGED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). Now also evaluates the read_resource_versions statement on sqlite: only the requested (type, id) keys come back, across bids, and a missing key is absent; kills reader_any_type. Previous note: Added (second pass): production SQL evaluated on sqlite: database scope returns only unscoped rows, bid scope only that bid's rows, unknown bid {}; killed by changing OR/AND or dropping the IS NULL branch.",
           "second_pass_status": "second pass reviewed",
           "second_pass_note": "Second pass: Added (second pass): production SQL evaluated on sqlite: database scope returns only unscoped rows, bid scope only that bid's rows, unknown bid {}; killed by changing OR/AND or dropping the IS NULL branch."
         }
@@ -531734,7 +531983,7 @@
     }
   },
   "discovery": {
-    "count": 21098,
+    "count": 21107,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",

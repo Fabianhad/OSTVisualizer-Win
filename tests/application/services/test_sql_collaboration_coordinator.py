@@ -19513,3 +19513,169 @@ class AppendOnlyListLockTests(_SqlCollaborationCoordinatorCollaborationFixture):
                 )
                 self.assertEqual(calls, [])
                 self.assertEqual(store.attempts, [self.takeoffs])
+
+
+class _OrderedReconciliation(_Reconciliation):
+    def __init__(self, events):
+        super().__init__()
+        self.events = events
+
+    def apply(self, hydrated, projection_barrier=None, *, local_completion=False):
+        self.events.append("remote batch")
+        return super().apply(
+            hydrated, projection_barrier, local_completion=local_completion
+        )
+
+
+class LeaseCatchUpTests(_SqlCollaborationCoordinatorCollaborationFixture):
+    """2026-12-18: a lock was granted with the version this computer had
+    cached. When another user had just changed the item, the editor opened
+    on old values and the change arriving a moment later conflicted with it
+    (Reload / Discard Draft) or refused the save. Now the grant compares the
+    server's version of the locked item; when it is newer, the change is
+    delivered first and the draft starts from the server's version."""
+
+    resource = ResourceRef("condition", "11", 7)
+    cached = ConcurrencyToken((1).to_bytes(8, "big"))
+    server = ConcurrencyToken((2).to_bytes(8, "big"))
+
+    def prepare(self, *, server_moved, reconciliation=None, store=None):
+        events = []
+        store = store if store is not None else _LockingStore()
+        coordinator, runtime = self.ready_coordinator(
+            store=store,
+            reconciliation=(
+                reconciliation
+                if reconciliation is not None
+                else _OrderedReconciliation(events)
+            ),
+        )
+        reader = coordinator._concurrency_tokens._reader
+        reader.resources[self.resource] = self.cached
+        coordinator._concurrency_tokens.load_bid(runtime.database_id, "7")
+        if server_moved:
+            reader.resources[self.resource] = self.server
+            store.change = _change(runtime.database_id, self.resource, sequence=2)
+        return coordinator, runtime, store, events
+
+    def request(self, coordinator, runtime, events):
+        results = []
+
+        def granted(result):
+            events.append("granted" if result.granted else "refused")
+            results.append(result)
+
+        coordinator.request_local_edit(
+            runtime.database_id,
+            (self.resource,),
+            granted,
+            operation_id="edit-condition",
+            owning_surface="condition-sidebar",
+        )
+        coordinator._process_edit_requests(runtime)
+        self.assertEqual(len(results), 1)
+        return results[0]
+
+    def base_tokens(self, coordinator, result):
+        return coordinator._local_drafts.get(result.handle.draft_id).base_tokens
+
+    def test_a_current_item_is_granted_without_reading_the_feed(self):
+        coordinator, runtime, store, events = self.prepare(server_moved=False)
+        result = self.request(coordinator, runtime, events)
+        self.assertTrue(result.granted)
+        self.assertEqual(events, ["granted"])
+        self.assertFalse(store.polled.is_set())
+        self.assertEqual(
+            self.base_tokens(coordinator, result), ((self.resource, self.cached),)
+        )
+
+    def test_a_changed_item_is_delivered_before_the_lock_is_granted(self):
+        coordinator, runtime, store, events = self.prepare(server_moved=True)
+        result = self.request(coordinator, runtime, events)
+        self.assertTrue(result.granted)
+        self.assertTrue(store.polled.is_set())
+        self.assertEqual(events, ["remote batch", "granted"])
+        self.assertEqual(runtime.acknowledged_version, 2)
+        self.assertEqual(
+            self.base_tokens(coordinator, result), ((self.resource, self.server),)
+        )
+        self.assertEqual(
+            coordinator._concurrency_tokens.tokens_for_resources(
+                runtime.database_id, (self.resource,)
+            ),
+            ((self.resource, self.server),),
+        )
+
+    def test_a_delivery_that_does_not_finish_keeps_the_cached_version(self):
+        reconciliation = _DeferredProjectionReconciliation()
+        coordinator, runtime, store, events = self.prepare(
+            server_moved=True, reconciliation=reconciliation
+        )
+        with (
+            patch.object(module, "LEASE_CATCH_UP_SECONDS", 0.2),
+            self.assertLogs(module.logger, level="INFO") as logs,
+        ):
+            result = self.request(coordinator, runtime, events)
+        self.assertTrue(result.granted)
+        self.assertTrue(store.polled.is_set())
+        self.assertTrue(runtime.pending_delivery)
+        self.assertEqual(
+            self.base_tokens(coordinator, result), ((self.resource, self.cached),)
+        )
+        waited = [
+            record for record in logs.records if "not caught up" in record.message
+        ]
+        self.assertEqual(len(waited), 1)
+        self.assertEqual(waited[0].levelname, "INFO")
+        self.assertIn("condition/11", waited[0].message)
+        reconciliation.token.complete(True)
+
+    def test_a_delivery_already_in_flight_is_followed_by_a_fresh_read(self):
+        coordinator, runtime, _store, events = self.prepare(server_moved=True)
+        with runtime.lock:
+            runtime.pending_delivery = True
+
+        def earlier_delivery_finishes():
+            events.append("earlier delivery")
+            with runtime.lock:
+                runtime.pending_delivery = False
+
+        timer = threading.Timer(0.1, earlier_delivery_finishes)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        result = self.request(coordinator, runtime, events)
+        self.assertTrue(result.granted)
+        self.assertEqual(events, ["earlier delivery", "remote batch", "granted"])
+        self.assertEqual(
+            self.base_tokens(coordinator, result), ((self.resource, self.server),)
+        )
+
+    def test_a_pending_reload_is_not_mistaken_for_a_caught_up_feed(self):
+        coordinator, runtime, store, events = self.prepare(server_moved=True)
+        store.change = None
+        with runtime.lock:
+            runtime.feed_epoch = "an earlier epoch"
+        with (
+            patch.object(coordinator, "_on_session_reconciliation_required"),
+            patch.object(module, "LEASE_CATCH_UP_SECONDS", 0.2),
+            self.assertLogs(module.logger, level="INFO"),
+        ):
+            result = self.request(coordinator, runtime, events)
+        self.assertTrue(result.granted)
+        self.assertTrue(runtime.pending_delivery)
+        self.assertGreaterEqual(
+            runtime.acknowledged_version, runtime.observed_high_water_version
+        )
+        self.assertEqual(
+            self.base_tokens(coordinator, result), ((self.resource, self.cached),)
+        )
+
+    def test_a_refused_lock_does_not_read_the_feed(self):
+        store = _HeldListStore(refusals=1)
+        coordinator, runtime, store, events = self.prepare(
+            server_moved=True, store=store
+        )
+        result = self.request(coordinator, runtime, events)
+        self.assertFalse(result.granted)
+        self.assertFalse(store.polled.is_set())
+        self.assertEqual(events, ["refused"])

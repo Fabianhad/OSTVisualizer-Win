@@ -139,6 +139,25 @@ class DatabaseConcurrencyTokenService:
                     key = (database_id, change.resource)
                     self._tokens[key] = change.resulting_version
 
+    def read_server_tokens(
+        self, database_id: str, resources: tuple[ResourceRef, ...]
+    ) -> tuple[tuple[ResourceRef, ConcurrencyToken], ...]:
+        if not resources:
+            return ()
+        server = self._reader.read_resource_versions(database_id, resources)
+        return tuple(
+            (resource, server[resource]) for resource in resources if resource in server
+        )
+
+    def adopt_server_tokens(
+        self,
+        database_id: str,
+        tokens: tuple[tuple[ResourceRef, ConcurrencyToken], ...],
+    ) -> None:
+        with self.mutation_scope(database_id), self._lock:
+            for resource, token in tokens:
+                self._tokens[(database_id, resource)] = token
+
     def tokens_for_resources(
         self, database_id: str, resources: tuple[ResourceRef, ...]
     ) -> tuple[tuple[ResourceRef, ConcurrencyToken], ...]:

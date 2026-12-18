@@ -3156,6 +3156,13 @@
       "proof": "the new DTO, base write service and coordinator tests failed with production unchanged (the two coordinator guards passed); 18 in-memory mutants killed",
       "fix": "appends_to_collection marks the lists a TAKEOFF_PLACEMENT or PLAN_ITEMS_PASTE only adds to; BaseWriteService drops their expected versions (also a captured one) and keeps them in resources; the queued runner retries a plain lock denial for those writes every APPEND_LOCK_RETRY_SECONDS up to APPEND_LOCK_WAIT_SECONDS, stopping with the refusal on stop_event and logging one INFO line when the refusal stands; queued placements share one wait (_DatabaseRuntime.append_wait_deadline, cleared when a list lock is taken or the queue empties) so writes behind them are delayed by at most one wait without progress; the lock stays so bid delete and duplicate child-lock checks still hold",
       "round": "2026-12-18 placements stop colliding"
+    },
+    {
+      "file": "application/interfaces/i_entity_version_reader.py, infrastructure/database/entity_version_reader.py, application/services/database_concurrency_token_service.py, application/services/sql_collaboration_coordinator.py, application/dtos/collaboration_dtos.py",
+      "defect": "an edit lease was granted with the cached version of the item; when another user had changed it within a poll interval (or a coalesced bulk-refresh feed record had left the cached token stale), the editor started from old values and the change arriving next conflicted with the active draft (Reload / Discard Draft) or the save was refused as stale",
+      "proof": "the new reader, token service and coordinator tests failed with production unchanged (three coordinator guards pass before and after); 18 in-memory mutants killed (feed_no_deadline by a hang)",
+      "fix": "IEntityVersionReader.read_resource_versions reads the requested keys (500 per statement); after the locks are taken _catch_up_before_grant compares them with the cache and, when one is newer, _feed_caught_up reads the feed (never while a delivery is pending) and waits for the acknowledgement through the observed high water, at most LEASE_CATCH_UP_SECONDS; then the cache adopts the server tokens and the draft base is set from them, otherwise the lease keeps the cached tokens with one INFO line",
+      "round": "2026-12-18 catch up before granting a lock"
     }
   ],
   "removed_tests": [
@@ -17620,7 +17627,13 @@
         "AppendOnlyListLockTests.test_queued_placements_share_one_wait_for_a_held_list": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). Three placements queued behind a held list: the first tries for the full wait, the next two once each; after the queue drains a new placement waits again. Kills sqlc_own_budget_each and sqlc_drain_keeps_budget.",
         "AppendOnlyListLockTests.test_a_free_list_ends_the_shared_wait": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Guard, passes before and after: after the shared wait runs out, a placement that gets the list commits and the next placement waits again; kills sqlc_success_keeps_budget.",
         "AppendOnlyListLockTests.test_a_placement_that_stops_waiting_logs_one_info_line": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). A refusal that stands logs exactly one INFO line naming takeoffs_collection, 3 attempts and 3.0 s; kills sqlc_no_exhausted_log.",
-        "AppendOnlyListLockTests.test_other_writes_and_other_failures_are_not_retried": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Guard, passes before and after: a delete or project write on the list is refused at once, and a retryable or session-expired failure is raised to the worker after one attempt; kills sqlc_any_write_waits and sqlc_waits_on_any_failure."
+        "AppendOnlyListLockTests.test_other_writes_and_other_failures_are_not_retried": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Guard, passes before and after: a delete or project write on the list is refused at once, and a retryable or session-expired failure is raised to the worker after one attempt; kills sqlc_any_write_waits and sqlc_waits_on_any_failure.",
+        "LeaseCatchUpTests.test_a_current_item_is_granted_without_reading_the_feed": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Guard, passes before and after: server version equals the cached one, so the lease is granted with the cached base and no feed read; kills grant_always_catches_up.",
+        "LeaseCatchUpTests.test_a_changed_item_is_delivered_before_the_lock_is_granted": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). Server version newer: the feed is read, the remote batch is applied and acknowledged before the grant callback, and both the draft base and the cache hold the server token. Kills grant_never_checks, grant_no_catch_up_call, grant_no_adopt, grant_no_rebase, grant_adopts_without_catch_up and feed_no_poll.",
+        "LeaseCatchUpTests.test_a_delivery_that_does_not_finish_keeps_the_cached_version": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). (errored on the missing LEASE_CATCH_UP_SECONDS) A deferred projection keeps the delivery pending: after LEASE_CATCH_UP_SECONDS (patched to 0.2) the lease is granted with the cached base and one INFO line names condition/11. Kills grant_no_timeout_log; feed_no_deadline makes it hang (confirmed with a 20 s limit).",
+        "LeaseCatchUpTests.test_a_delivery_already_in_flight_is_followed_by_a_fresh_read": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Guard added after the change, passes: a delivery pending when the lease is processed is waited out and followed by a fresh feed read before the grant; kills feed_polls_while_pending.",
+        "LeaseCatchUpTests.test_a_pending_reload_is_not_mistaken_for_a_caught_up_feed": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Guard added after the change, passes: after a feed-epoch reset the reload is pending while acknowledged >= high water; the lease falls back to the cached base instead of adopting the server token. Kills feed_ignores_pending.",
+        "LeaseCatchUpTests.test_a_refused_lock_does_not_read_the_feed": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Guard, passes before and after: a refused lock reads no version and no feed; kills grant_checks_before_lock."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -17993,7 +18006,8 @@
       ],
       "changes_2026-12-18": [
         "2026-12-18 placements stop colliding: new _HeldListStore (refuses acquire_lock a set number of times and advances a fake clock one second per refusal) and class AppendOnlyListLockTests on the ready coordinator.",
-        "2026-12-18 placements stop colliding: test_mutation_lock_denial_leaves_the_worker_connected now queues a PROJECT_WRITE: its placement default would wait APPEND_LOCK_WAIT_SECONDS for the held takeoffs_collection, longer than the test's 2 s; the test is about a denial keeping the worker connected, which the new tests cover for placements."
+        "2026-12-18 placements stop colliding: test_mutation_lock_denial_leaves_the_worker_connected now queues a PROJECT_WRITE: its placement default would wait APPEND_LOCK_WAIT_SECONDS for the held takeoffs_collection, longer than the test's 2 s; the test is about a denial keeping the worker connected, which the new tests cover for placements.",
+        "2026-12-18 catch up before granting a lock: new _OrderedReconciliation (records the remote batch in the test's event list) and class LeaseCatchUpTests on the ready coordinator; tests/helpers/sql/collaboration.py _TokenReader gains read_resource_versions."
       ]
     },
     "tests/domain/aggregates/test_config_aggregate.py": {
@@ -19787,7 +19801,9 @@
         "DatabaseConcurrencyTokenScopeTests.test_scoped_operations_hold_the_database_scope_around_their_reads": "Added (second pass): deterministic trace. load_database/load_bid enter the mutation scope before the reader call and leave after it; apply_remote_changes and clear_database enter/exit once. Killed by replacing 'with self.mutation_scope' by 'if True' in each of the four methods.",
         "DatabaseConcurrencyTokenScopeTests.test_database_scope_excludes_other_threads_for_the_same_database_only": "Added (second pass): real threads. While one thread holds mutation_scope('database'), the lock is not acquirable by another thread, a second same-database entrant reuses that lock (counting guard proves it passed the guard without replacing the dict entry), another database's scope is entered immediately, and everything completes after release. Killed by RLock->Lock (hang bounded by watchdog), dropping the dict store and 'get -> None'.",
         "DatabaseConcurrencyTokenScopeTests.test_database_scope_is_reentrant_for_nested_loads_on_one_thread": "Added (second pass): nested scope plus load_bid/ensure inside it on one thread completes (RLock) under a watchdog join; with Lock the worker hangs and the test fails after 10 s without hanging the suite.",
-        "DatabaseConcurrencyTokenScopeTests.test_every_state_access_happens_under_the_state_lock": "Added (second pass): _tokens and _loaded_bids guarded by the state Lock (re-guarded after load_database/clear_database, which rebind the set); every public method driven; unlocked-access positive controls."
+        "DatabaseConcurrencyTokenScopeTests.test_every_state_access_happens_under_the_state_lock": "Added (second pass): _tokens and _loaded_bids guarded by the state Lock (re-guarded after load_database/clear_database, which rebind the set); every public method driven; unlocked-access positive controls.",
+        "DatabaseConcurrencyTokenServiceCollaborationTests.test_server_tokens_are_read_for_the_requested_items_only": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). Reads only the requested items (one reader call, none for no items), keeps request order, drops items the server lacks and anything the reader returns beyond the request, and leaves the cache unchanged. Kills tokens_read_everything.",
+        "DatabaseConcurrencyTokenServiceCollaborationTests.test_adopted_server_tokens_replace_only_those_cached_tokens": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). Adopting replaces only the given cached tokens, in that database only, and leaves an active draft's base tokens alone. Kills tokens_adopt_nothing."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -19810,6 +19826,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLR2004 magic values replaced by named module constants (values unchanged, AST-verified)."
+      ],
+      "changes_2026-12-18": [
+        "2026-12-18 catch up before granting a lock: _VersionReader gains read_resource_versions; two tests for read_server_tokens and adopt_server_tokens."
       ]
     },
     "tests/application/services/test_local_draft_registry.py": {
@@ -21863,11 +21882,12 @@
       "fixture_review": "Original used object() for the credential store and a connection manager that raises. Verified DatabaseEntityVersionReader/SqlDescriptorConnectionFactory only read the credential store for SQL authentication. New fakes (_RecordingConnectionManager/_VersionLease/_VersionCursor) mimic the SqlConnectionManager.connection context manager and cursor protocol; _CredentialStore raises if a password is read for Windows auth. ConcurrencyToken/ResourceRef are real DTOs.",
       "reviewed_tests": {
         "EntityVersionReaderCollaborationTests.test_unversioned_sql_does_not_read_collaboration_versions": "Sound: the connection manager raises AssertionError if touched, so passing proves no query for schema_version 0; both database-scope and bid-scope reads return {}. Fixture moved to a module-level class; behavior unchanged.",
-        "EntityVersionReaderCollaborationTests.test_access_and_unregistered_databases_have_no_collaboration_versions": "Added: Access and unregistered ids return {} without a connection (the other short-circuit branches).",
+        "EntityVersionReaderCollaborationTests.test_access_and_unregistered_databases_have_no_collaboration_versions": "CHANGED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). Now also: read_resource_versions returns {} for Access and unregistered databases without a connection; kills reader_ignores_scope. Previous note: Added: Access and unregistered ids return {} without a connection (the other short-circuit branches).",
         "EntityVersionReaderCollaborationTests.test_versioned_sql_reads_tokens_in_the_requested_scope": "Added the positive path that was entirely untested: tokens (bytes and bytearray) map to exact ResourceRef/ConcurrencyToken pairs, bid scope binds (8, 8), database scope binds (None, None), query targets [ostv].[EntityVersions], request is read-only and autocommit.",
         "EntityVersionReaderCollaborationTests.test_versioned_sql_rejects_a_malformed_version_token": "Added: a non-bytes token raises ValueError instead of being coerced.",
         "EntityVersionReaderCollaborationTests.test_default_connection_manager_is_a_real_sql_connection_manager": "Added (second pass): default manager is a SqlConnectionManager and an explicit one is used verbatim; kills dropping 'or SqlConnectionManager()'.",
-        "EntityVersionReaderCollaborationTests.test_scope_predicate_text_selects_only_the_requested_scope": "Added (second pass): production SQL evaluated on sqlite: database scope returns only unscoped rows, bid scope only that bid's rows, unknown bid {}; killed by changing OR/AND or dropping the IS NULL branch."
+        "EntityVersionReaderCollaborationTests.test_scope_predicate_text_selects_only_the_requested_scope": "CHANGED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). Now also evaluates the read_resource_versions statement on sqlite: only the requested (type, id) keys come back, across bids, and a missing key is absent; kills reader_any_type. Previous note: Added (second pass): production SQL evaluated on sqlite: database scope returns only unscoped rows, bid scope only that bid's rows, unknown bid {}; killed by changing OR/AND or dropping the IS NULL branch.",
+        "EntityVersionReaderCollaborationTests.test_item_versions_are_read_by_key_in_bounded_statements": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 catch up before granting a lock: Failed first with production unchanged (HEAD fe9e16ec). No items, no query; 601 items read in two statements (1000 and 202 parameters, type then id), one read-only autocommit connection. Kills reader_one_statement and reader_queries_empty."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -21883,6 +21903,9 @@
       },
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-18": [
+        "2026-12-18 catch up before granting a lock: read_resource_versions: scope, bounded statements and the real predicate on sqlite."
       ]
     },
     "tests/infrastructure/database/test_maintenance_router.py": {
@@ -50998,6 +51021,39 @@
       "native_modules": "fresh: all 13 installed modules newer than every file under cpp_extensions/src; no rebuild",
       "real_files": "8 files hashed before and after (app.log included): unchanged",
       "stray_folders": "snapshot before the first test run of the round, compare after the full suite: no stray folders"
+    },
+    "round_2026-12-18_catch_up_before_granting_a_lock": {
+      "round": "2026-12-18 catch up before granting a lock",
+      "base_commit": "fe9e16ec",
+      "failing_first": "new reader, token service and coordinator tests failed with production unchanged; the current-item and refused-lock coordinator tests are guards passing before and after; the in-flight and pending-reload tests were added after the change to kill two mutants",
+      "mutation": "18 in-memory mutants (grant check, feed catch-up loop, token service, SQL reader), all killed; feed_no_deadline by a hang past 20 s while the unmutated test passes",
+      "coordinator_module": {
+        "tests_run": 369,
+        "result": "OK"
+      },
+      "affected_modules": 99,
+      "affected_forward": {
+        "tests_run": 6800,
+        "skips": 20,
+        "result": "OK"
+      },
+      "affected_reverse": {
+        "tests_run": 6800,
+        "skips": 20,
+        "result": "OK"
+      },
+      "full_suite": {
+        "tests_run": 21046,
+        "skips": 57,
+        "seconds": 1500.2,
+        "result": "OK",
+        "command": "python -B -X faulthandler -m unittest discover -s tests -t . -v (offscreen, TEMP in scratch, PYTHONDONTWRITEBYTECODE=1)"
+      },
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, ruff check and ruff format --check (0.17.3, --no-cache, whole repository), compileall with a scratch pycache prefix, git -c core.whitespace=cr-at-eol diff --check, architecture tests 148 OK (2 skipped): all clean",
+      "real_files": "8 files hashed before and after (app.log included)",
+      "stray_folders": "snapshot before the first test run of the round, compare last",
+      "commit_verification": "ordered full suite before commit: stray-folder snapshot first and compared last, real files hashed before and after (8 files, app.log included, unchanged), native modules fresh (no rebuild), architecture tests 148 OK (2 skipped), cheap guards, control-character, .pyc and .ruff_cache scans clean",
+      "two_session_model_timing": "_catch_up_before_grant over 400 lock grants: median 5.7 us, p95 7.4 us (the model has no EntityVersions, so no catch-up ran; a real grant adds one SQL round trip)"
     }
   },
   "skip_observations": [

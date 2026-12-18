@@ -368,6 +368,24 @@ infrastructure ----------|
   checks) still cannot run during a placement. `conditions_collection` in a
   cross-Bid paste, deletes and every other write keep their version check and
   are not retried.
+  An edit lease is granted only after the locked items are known current:
+  once the locks are taken, `_catch_up_before_grant` reads the server's
+  version of the requested resources
+  (`IEntityVersionReader.read_resource_versions`, by key, 500 keys per
+  statement; dependencies are not read). When every one matches the cached
+  token the lease is granted at
+  once with no feed read. When one is newer, the worker reads the change feed
+  (it never polls while a delivery is pending, so the read starts after the
+  version check) and waits in `_CATCH_UP_STEP_SECONDS` steps for the delivery
+  to be acknowledged through the observed high water, at most
+  `LEASE_CATCH_UP_SECONDS`; the draft is still PENDING, so the delivered
+  change never conflicts with it. Caught up, the cache adopts the server
+  tokens and the draft's base tokens are set from them. Not caught up (a
+  deferred projection, a pending reload), the lease is granted with the
+  cached tokens as before and one INFO line names the operation and the
+  stale resources. This also corrects tokens a coalesced (bulk refresh) feed
+  record left stale. The wait runs on the worker thread like the append wait
+  above; a refused lock reads nothing.
   Local snapshot rejection returns the normal failed mutation result. Top-level-
   owned Plan menus validate their originating Plan's native lifetime and cleanup
   state before querying action state or dispatching commands.

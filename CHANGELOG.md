@@ -84,6 +84,14 @@
 
 ### Fixed
 
+- **Editing an item another person just changed no longer conflicts.**
+  When another computer had changed an item a moment before you selected or
+  opened it, this computer could start the edit from the old version: the
+  editor showed old values and you were then asked to Reload or Discard, or
+  the save was refused. Now, when this computer takes the item, it checks
+  the item's version on the server and first brings in the other person's
+  change, so the edit starts from the current version.
+
 - **Two people can place items in the same bid at once.** When two
   computers placed takeoffs or annotations, or pasted plan items, in the same
   bid within a second or so of each other, the second placement could be
