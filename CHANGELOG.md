@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Sharper plan in 3D.** The plan page on the ground of the 3D view and of
+  the 3D HTML export stays sharp up close: the part near the camera is drawn
+  with extra detail rendered on demand, and the far part is smoothed so it no
+  longer shimmers. Options has a new 3D plan quality setting (Low, Balanced or
+  High) for the memory the 3D view may use for it. The export embeds no extra
+  images; the browser renders the detail from the plan it already carries.
 - **Align an overlay by picking points.** Align Overlay Image, next to
   Move Overlay Image, lines the overlay up with the drawing: click a point on the
   overlay, then the same point on the drawing, up to three times. Numbered

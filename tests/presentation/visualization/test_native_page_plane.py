@@ -7,6 +7,7 @@ from PySide6 import QtGui
 
 from ost_visualizer.application.render_quality import (
     CONSTRAINED_RENDER_SCALE_FLOOR,
+    PLAN_BASE_MAX_RENDER_SCALE,
     RASTER_NATIVE_RENDER_SCALE,
 )
 from ost_visualizer.application.services.page_visualization_metadata_service import (
@@ -19,6 +20,7 @@ from ost_visualizer.domain.services.page_image_plane_transform import (
 from ost_visualizer.presentation.visualization.native_page_plane import (
     NATIVE_PLAN_TEXTURE_MAX_DIMENSION,
     NativePageImagePlaneProvider,
+    PlanTextureLimits,
     native_plan_texture_render_scale,
     qimage_to_rgba_bytes,
 )
@@ -122,11 +124,32 @@ class NativePageImagePlaneTests(unittest.TestCase):
         self.assertAlmostEqual(scale, 4096.0 / 9000.0, places=12)
         self.assertAlmostEqual(9000.0 * scale, 4096.0, places=9)
 
-    def test_render_scale_is_native_for_pages_within_limits_and_invalid_sizes(self):
+    def test_render_scale_reaches_the_base_ceiling_for_small_pages(self):
         self.assertEqual(
             native_plan_texture_render_scale(720.0, 360.0),
+            PLAN_BASE_MAX_RENDER_SCALE,
+        )
+
+    def test_render_scale_fills_the_pixel_budget_on_a_large_gpu(self):
+        limits = PlanTextureLimits(max_texture_size=32768, base_max_pixels=16_000_000)
+        scale = native_plan_texture_render_scale(3024.0, 2160.0, limits)
+        self.assertAlmostEqual(scale, (16_000_000 / (3024.0 * 2160.0)) ** 0.5)
+        self.assertGreater(scale, RASTER_NATIVE_RENDER_SCALE)
+        self.assertLessEqual(3024.0 * scale * 2160.0 * scale, 16_000_000 + 1)
+
+    def test_render_scale_stays_within_the_gpu_texture_limit(self):
+        limits = PlanTextureLimits(max_texture_size=2048, base_max_pixels=64_000_000)
+        scale = native_plan_texture_render_scale(3024.0, 2160.0, limits)
+        self.assertAlmostEqual(scale, 2048.0 / 3024.0)
+
+    def test_raster_sources_are_never_upscaled(self):
+        limits = PlanTextureLimits(max_texture_size=32768, base_max_pixels=16_000_000)
+        self.assertEqual(
+            native_plan_texture_render_scale(720.0, 360.0, limits, vector=False),
             RASTER_NATIVE_RENDER_SCALE,
         )
+
+    def test_render_scale_is_native_for_invalid_sizes(self):
         for size in ((0.0, 100.0), (100.0, 0.0), (-5.0, 100.0), (None, None)):
             with self.subTest(size=size):
                 self.assertEqual(
@@ -197,9 +220,46 @@ class NativePageImagePlaneTests(unittest.TestCase):
         self.assertFalse(data.visible)
         self.assertEqual(data.pixels_rgba, bytes([1, 2, 3, 4] * 2))
         self.assertEqual((data.opacity, data.flip_u, data.flip_v), (1.0, True, False))
-        # Plan texture is rendered unrotated from the page's source at the
-        # native scale (720 x 360 pt is well inside the texture limits).
-        self.assertEqual(cache.calls, [(source_path, 2, 1.0, 0)])
+        self.assertEqual(cache.calls, [(source_path, 2, PLAN_BASE_MAX_RENDER_SCALE, 0)])
+
+    def test_provider_uses_the_limits_it_is_given(self):
+        page = Page(
+            uid="page-1",
+            name="A1",
+            image_path=self.make_source_file(),
+            width_pts=3024.0,
+            height_pts=2160.0,
+        )
+        cache = _native_plane_support_FakePageCache(
+            _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 4))
+        )
+        project_data = _BidRefProjectData(page)
+        provider = NativePageImagePlaneProvider(
+            project_data,
+            SimpleNamespace(active_page_uid=page.uid),
+            cache,
+            PageVisualizationMetadataService(project_data),
+        )
+        limits = PlanTextureLimits(max_texture_size=2048, base_max_pixels=64_000_000)
+        provider.build_for_scene([page.uid], {page.uid: 0.0}, limits)
+        self.assertAlmostEqual(cache.calls[0][2], 2048.0 / 3024.0, places=3)
+
+    def test_provider_does_not_upscale_a_raster_page(self):
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as handle:
+            source_path = handle.name
+        self.addCleanup(lambda: os.path.exists(source_path) and os.remove(source_path))
+        page = Page(
+            uid="page-1",
+            name="A1",
+            image_path=source_path,
+            width_pts=720.0,
+            height_pts=360.0,
+        )
+        cache = _native_plane_support_FakePageCache(
+            _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 4))
+        )
+        self.build(page, None, cache=cache)
+        self.assertEqual(cache.calls[0][2], RASTER_NATIVE_RENDER_SCALE)
 
     def test_active_2d_page_cannot_supply_another_checked_pages_elevation(self):
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as handle:
@@ -469,13 +529,16 @@ class NativePageImagePlaneTests(unittest.TestCase):
             return cache.calls, composite.calls
 
         cache_calls, composite_calls = routed(page_for(0))
-        self.assertEqual(cache_calls, [(original, 4, 1.0, 0)])
+        self.assertEqual(cache_calls, [(original, 4, PLAN_BASE_MAX_RENDER_SCALE, 0)])
         self.assertEqual(composite_calls, [])
         cache_calls, composite_calls = routed(page_for(1))
         self.assertEqual(cache_calls, [])
         self.assertEqual(len(composite_calls), 1)
         kind, rendered_page, scale, extra = composite_calls[0]
-        self.assertEqual((kind, scale, extra), ("overlay", 1.0, {"tint_rgb": None}))
+        self.assertEqual(
+            (kind, scale, extra),
+            ("overlay", PLAN_BASE_MAX_RENDER_SCALE, {"tint_rgb": None}),
+        )
         self.assertEqual(
             (rendered_page.rotation, rendered_page.flip_x, rendered_page.flip_y),
             (0, False, False),
@@ -483,7 +546,10 @@ class NativePageImagePlaneTests(unittest.TestCase):
         cache_calls, composite_calls = routed(page_for(2))
         self.assertEqual(cache_calls, [])
         kind, rendered_page, scale, extra = composite_calls[0]
-        self.assertEqual((kind, scale, extra), ("composite", 1.0, (_BID_REF, 0)))
+        self.assertEqual(
+            (kind, scale, extra),
+            ("composite", PLAN_BASE_MAX_RENDER_SCALE, (_BID_REF, 0)),
+        )
         self.assertEqual((rendered_page.rotation, rendered_page.flip_x), (0, False))
         # Both selected but only an overlay exists: tinted overlay-only render.
         cache_calls, composite_calls = routed(page_for(2, image_path=""))
@@ -494,10 +560,71 @@ class NativePageImagePlaneTests(unittest.TestCase):
         )
         # Both selected but no overlay exists: original page only.
         cache_calls, composite_calls = routed(page_for(2, overlay_path=None))
-        self.assertEqual(cache_calls, [(original, 4, 1.0, 0)])
+        self.assertEqual(cache_calls, [(original, 4, PLAN_BASE_MAX_RENDER_SCALE, 0)])
         self.assertEqual(composite_calls, [])
 
+    def _tile_source(self, page, cache=None):
+        cache = cache or _native_plane_support_FakePageCache(
+            _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 255))
+        )
+        return self.build(page, None, cache=cache).tile_source
+
+    def _page(self, **changes):
+        values = {
+            "uid": "page-1",
+            "name": "A1",
+            "image_path": self.make_source_file(),
+            "width_pts": 720.0,
+            "height_pts": 360.0,
+            "page_index": 3,
+        }
+        values.update(changes)
+        return Page(**values)
+
+    def test_original_page_plane_carries_its_tile_source(self):
+        page = self._page(rotation=90, flip_x=True, invert=True, bitonal=True)
+        spec = self._tile_source(page)
+        self.assertIsNotNone(spec)
+        self.assertEqual(spec.source_path, page.image_path)
+        self.assertEqual(spec.page_index, 3)
+        self.assertTrue(spec.vector)
+        self.assertEqual(
+            (spec.unrotated_width_pts, spec.unrotated_height_pts), (720.0, 360.0)
+        )
+        self.assertEqual(spec.display_size_pts, (360.0, 720.0))
+        self.assertEqual((spec.rotation, spec.flip_x, spec.flip_y), (90, True, False))
+        self.assertEqual((spec.invert, spec.bitonal), (True, True))
+        self.assertEqual(spec.base_scale, PLAN_BASE_MAX_RENDER_SCALE)
+        self.assertEqual(spec.source_signature, ("signature", page.image_path))
+
+    def test_overlay_and_composite_planes_have_no_tile_source(self):
+        overlay = self.make_source_file()
+        for mode in (1, 2):
+            with self.subTest(mode=mode):
+                page = self._page(overlay_image_path=overlay, image_show_mode=mode)
+                cache = _native_plane_support_FakePageCache(
+                    _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 255))
+                )
+                composite = _FakeCompositeRenderer(
+                    _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 255))
+                )
+                data = self.build(page, None, cache=cache, composite=composite)
+                self.assertIsNone(data.tile_source)
+
+    def test_both_mode_without_an_overlay_keeps_the_tile_source(self):
+        page = self._page(overlay_image_path=None, image_show_mode=2)
+        self.assertIsNotNone(self._tile_source(page))
+
+    def test_free_rotation_or_an_unreadable_size_disables_tiles(self):
+        self.assertIsNone(self._tile_source(self._page(rotation=45)))
+        cache = _native_plane_support_FakePageCache(
+            _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 255))
+        )
+        cache.page_size = (0.0, 0.0)
+        self.assertIsNone(self._tile_source(self._page(), cache))
+
     def test_checked_page_without_geometry_does_not_create_origin_plane(self):
+
         provider = NativePageImagePlaneProvider(
             SimpleNamespace(get_selected_page_uids=lambda: ["page-a"]),
             SimpleNamespace(active_page_uid="page-a"),

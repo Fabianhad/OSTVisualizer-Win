@@ -683,8 +683,7 @@
     </script>
   <script>
     (function () {
-      var appTheme = {{ APP_THEME }
-    };
+      var appTheme = {{APP_THEME}};
     var theme =
       appTheme === "light" || appTheme === "dark"
         ? appTheme
@@ -3485,12 +3484,738 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
         camera.layers.set(OPAQUE_LAYER);
       }
     }
+    let planTiles = null;
+    let planTileRequest = 0;
+    let planTilesFailed = false;
+    const PLAN_TILE_WARNING =
+      "Plan tiles are unavailable; the 3D plan shows its base image only.";
+    const planTileMatrix = new THREE.Matrix4();
+    const planTileEye = new THREE.Vector3();
+    const planTileBufferSize = new THREE.Vector2();
+
+    function createPlanTileMath() {
+      const TILE_PX = 512;
+      const TILE_OVERLAP_PX = 2;
+      const TILE_TEXTURE_PX = TILE_PX + 2 * TILE_OVERLAP_PX;
+      const LEVEL_HALF_STEP = 0.5;
+      const MIN_TILE_DISTANCE = 1e-6;
+      const LEVEL_COUNT_EPSILON = 1e-9;
+
+      function makeKey(level, col, row) {
+        return { level, col, row };
+      }
+
+      function keyId(key) {
+        return `${key.level}/${key.col}/${key.row}`;
+      }
+
+      function compareKeys(a, b) {
+        return a.level - b.level || a.col - b.col || a.row - b.row;
+      }
+
+      function tileCount(fraction, level) {
+        return Math.max(
+          1,
+          Math.ceil(2 ** level * fraction - LEVEL_COUNT_EPSILON),
+        );
+      }
+
+      function createGrid(pageWidthPts, pageHeightPts, plane, maxRenderScale) {
+        const longest = Math.max(pageWidthPts, pageHeightPts);
+        const baseScale = TILE_PX / longest;
+        const ratio = Math.max(1, maxRenderScale / baseScale);
+        return {
+          pageWidthPts,
+          pageHeightPts,
+          plane,
+          longest,
+          baseScale,
+          maxLevel: Math.max(
+            0,
+            Math.ceil(Math.log2(ratio) - LEVEL_COUNT_EPSILON),
+          ),
+          pointsPerUnit: Math.max(
+            pageWidthPts / plane.width,
+            pageHeightPts / plane.height,
+          ),
+        };
+      }
+
+      function levelScale(grid, level) {
+        return grid.baseScale * 2 ** level;
+      }
+
+      function levelSizePx(grid, level) {
+        const scale = levelScale(grid, level);
+        return [grid.pageWidthPts * scale, grid.pageHeightPts * scale];
+      }
+
+      function columns(grid, level) {
+        return tileCount(grid.pageWidthPts / grid.longest, level);
+      }
+
+      function rows(grid, level) {
+        return tileCount(grid.pageHeightPts / grid.longest, level);
+      }
+
+      function children(grid, key) {
+        if (key.level >= grid.maxLevel) return [];
+        const level = key.level + 1;
+        const columnCount = columns(grid, level);
+        const rowCount = rows(grid, level);
+        const result = [];
+        [2 * key.row, 2 * key.row + 1].forEach((row) => {
+          [2 * key.col, 2 * key.col + 1].forEach((col) => {
+            if (col < columnCount && row < rowCount) {
+              result.push(makeKey(level, col, row));
+            }
+          });
+        });
+        return result;
+      }
+
+      function parent(key) {
+        if (key.level <= 0) return null;
+        return makeKey(
+          key.level - 1,
+          Math.floor(key.col / 2),
+          Math.floor(key.row / 2),
+        );
+      }
+
+      function tilePageRect(grid, key) {
+        const [widthPx, heightPx] = levelSizePx(grid, key.level);
+        return [
+          (key.col * TILE_PX) / widthPx,
+          (key.row * TILE_PX) / heightPx,
+          Math.min(1, ((key.col + 1) * TILE_PX) / widthPx),
+          Math.min(1, ((key.row + 1) * TILE_PX) / heightPx),
+        ];
+      }
+
+      function tileRenderFrame(grid, key) {
+        return {
+          scale: levelScale(grid, key.level),
+          xPx: key.col * TILE_PX - TILE_OVERLAP_PX,
+          yPx: key.row * TILE_PX - TILE_OVERLAP_PX,
+          sizePx: TILE_TEXTURE_PX,
+        };
+      }
+
+      function tileTextureRect(grid, key) {
+        const [widthPx, heightPx] = levelSizePx(grid, key.level);
+        const left = key.col * TILE_PX;
+        const top = key.row * TILE_PX;
+        const right = Math.min(left + TILE_PX, widthPx);
+        const bottom = Math.min(top + TILE_PX, heightPx);
+        return [
+          TILE_OVERLAP_PX / TILE_TEXTURE_PX,
+          TILE_OVERLAP_PX / TILE_TEXTURE_PX,
+          (right - left + TILE_OVERLAP_PX) / TILE_TEXTURE_PX,
+          (bottom - top + TILE_OVERLAP_PX) / TILE_TEXTURE_PX,
+        ];
+      }
+
+      function pagePointWorld(grid, s, t) {
+        const plane = grid.plane;
+        const u = plane.flipU ? 1 - s : s;
+        const v = plane.flipV ? 1 - t : t;
+        return [
+          plane.minX + u * plane.width,
+          plane.minY + v * plane.height,
+          plane.z,
+        ];
+      }
+
+      function tileWorldCorners(grid, key) {
+        const [s0, t0, s1, t1] = tilePageRect(grid, key);
+        return [
+          pagePointWorld(grid, s0, t0),
+          pagePointWorld(grid, s1, t0),
+          pagePointWorld(grid, s1, t1),
+          pagePointWorld(grid, s0, t1),
+        ];
+      }
+
+      function tileDistance(grid, key, eye) {
+        const corners = tileWorldCorners(grid, key);
+        const xs = corners.map((corner) => corner[0]);
+        const ys = corners.map((corner) => corner[1]);
+        const dx = Math.max(Math.min(...xs) - eye[0], 0, eye[0] - Math.max(...xs));
+        const dy = Math.max(Math.min(...ys) - eye[1], 0, eye[1] - Math.max(...ys));
+        const dz = eye[2] - grid.plane.z;
+        return Math.max(
+          MIN_TILE_DISTANCE,
+          Math.sqrt(dx * dx + dy * dy + dz * dz),
+        );
+      }
+
+      function clip(matrix, point) {
+        const result = [0, 0, 0, 0];
+        for (let row = 0; row < 4; row += 1) {
+          result[row] =
+            matrix[row] * point[0] +
+            matrix[4 + row] * point[1] +
+            matrix[8 + row] * point[2] +
+            matrix[12 + row];
+        }
+        return result;
+      }
+
+      function tileVisible(grid, key, view) {
+        const clips = tileWorldCorners(grid, key).map((corner) =>
+          clip(view.viewProjection, corner),
+        );
+        for (let axis = 0; axis < 3; axis += 1) {
+          if (clips.every((point) => point[axis] < -point[3])) return false;
+          if (clips.every((point) => point[axis] > point[3])) return false;
+        }
+        return true;
+      }
+
+      function texelsPerPixel(grid, key, view) {
+        const texelsPerUnit = levelScale(grid, key.level) * grid.pointsPerUnit;
+        return (texelsPerUnit * tileDistance(grid, key, view.eye)) / view.focalPx;
+      }
+
+      function compareEntries(a, b) {
+        for (let index = 0; index < a.length; index += 1) {
+          if (a[index] !== b[index]) return a[index] < b[index] ? -1 : 1;
+        }
+        return 0;
+      }
+
+      function heapPush(heap, entry) {
+        heap.push(entry);
+        let index = heap.length - 1;
+        while (index > 0) {
+          const up = (index - 1) >> 1;
+          if (compareEntries(heap[up], heap[index]) <= 0) break;
+          [heap[up], heap[index]] = [heap[index], heap[up]];
+          index = up;
+        }
+      }
+
+      function heapPop(heap) {
+        const top = heap[0];
+        const last = heap.pop();
+        if (heap.length) {
+          heap[0] = last;
+          let index = 0;
+          for (;;) {
+            const left = 2 * index + 1;
+            const right = left + 1;
+            let smallest = index;
+            if (left < heap.length && compareEntries(heap[left], heap[smallest]) < 0) {
+              smallest = left;
+            }
+            if (right < heap.length && compareEntries(heap[right], heap[smallest]) < 0) {
+              smallest = right;
+            }
+            if (smallest === index) break;
+            [heap[smallest], heap[index]] = [heap[index], heap[smallest]];
+            index = smallest;
+          }
+        }
+        return top;
+      }
+
+      function selectTiles(grid, view) {
+        const root = makeKey(0, 0, 0);
+        if (view.maxTiles < 1 || !tileVisible(grid, root, view)) return [];
+        const target = 2 ** (view.bias - LEVEL_HALF_STEP);
+        const selected = new Map([[keyId(root), root]]);
+        const frontier = [];
+        const consider = (key) => {
+          const ratio = texelsPerPixel(grid, key, view);
+          if (key.level < grid.maxLevel && ratio < target) {
+            heapPush(frontier, [ratio, key.level, key.row, key.col]);
+          }
+        };
+        consider(root);
+        while (frontier.length) {
+          const [, level, row, col] = heapPop(frontier);
+          const key = makeKey(level, col, row);
+          const visible = children(grid, key).filter((child) =>
+            tileVisible(grid, child, view),
+          );
+          if (selected.size - 1 + visible.length > view.maxTiles) break;
+          selected.delete(keyId(key));
+          visible.forEach((child) => {
+            selected.set(keyId(child), child);
+            consider(child);
+          });
+        }
+        return [...selected.values()].sort(compareKeys);
+      }
+
+      return {
+        TILE_TEXTURE_PX,
+        keyId,
+        compareKeys,
+        createGrid,
+        levelScale,
+        parent,
+        tileRenderFrame,
+        tileTextureRect,
+        tileWorldCorners,
+        tileVisible,
+        texelsPerPixel,
+        selectTiles,
+      };
+    }
+
+    function createPlanTileCache(budgetBytes) {
+      const entries = new Map();
+      const budget = Math.max(0, budgetBytes);
+      let used = 0;
+
+      function remove(id) {
+        if (!entries.has(id)) return false;
+        used -= entries.get(id);
+        entries.delete(id);
+        return true;
+      }
+
+      function evictOverBudget(guarded, newest) {
+        const evicted = [];
+        let kept = 0;
+        entries.forEach((size, id) => {
+          if (guarded.has(id)) kept += size;
+        });
+        if (entries.has(newest) && kept > budget) {
+          remove(newest);
+          return [newest];
+        }
+        for (const id of [...entries.keys()]) {
+          if (used <= budget) break;
+          if (guarded.has(id)) continue;
+          remove(id);
+          evicted.push(id);
+        }
+        if (used > budget && entries.has(newest)) {
+          remove(newest);
+          evicted.push(newest);
+        }
+        return evicted;
+      }
+
+      return {
+        has: (id) => entries.has(id),
+        ids: () => [...entries.keys()],
+        usedBytes: () => used,
+        touch(ids) {
+          ids.forEach((id) => {
+            if (!entries.has(id)) return;
+            const size = entries.get(id);
+            entries.delete(id);
+            entries.set(id, size);
+          });
+        },
+        put(id, sizeBytes, guardedIds) {
+          remove(id);
+          const size = Math.max(0, sizeBytes);
+          entries.set(id, size);
+          used += size;
+          const guarded = new Set(guardedIds);
+          guarded.add(id);
+          return evictOverBudget(guarded, id);
+        },
+        clear() {
+          const ids = [...entries.keys()];
+          entries.clear();
+          used = 0;
+          return ids;
+        },
+      };
+    }
+
+    function createPlanTileLoader(options) {
+      const { math, grid } = options;
+      const cache = createPlanTileCache(options.budgetBytes);
+      const tiles = new Map();
+      const running = new Map();
+      const loader = { disabled: false };
+      let queue = [];
+      let wanted = new Set();
+      let drawn = new Set();
+      let idleScheduled = false;
+      let closed = false;
+      let minLevel = 0;
+      while (
+        minLevel <= grid.maxLevel &&
+        math.levelScale(grid, minLevel) <= options.baseScale
+      ) {
+        minLevel += 1;
+      }
+
+      function changed() {
+        if (options.onChange) options.onChange();
+      }
+
+      function release(id) {
+        const tile = tiles.get(id);
+        if (!tile) return;
+        tiles.delete(id);
+        options.disposeTile(tile);
+      }
+
+      function releaseAll() {
+        const tasks = [...running.values()];
+        running.clear();
+        tasks.forEach((task) => task.cancel());
+        queue = [];
+        wanted = new Set();
+        drawn = new Set();
+        cache.clear();
+        [...tiles.keys()].forEach(release);
+      }
+
+      function loadedAncestor(key) {
+        let ancestor = math.parent(key);
+        while (ancestor && ancestor.level >= minLevel) {
+          if (tiles.has(math.keyId(ancestor))) return ancestor;
+          ancestor = math.parent(ancestor);
+        }
+        return null;
+      }
+
+      function scheduleStarts() {
+        if (idleScheduled || closed || loader.disabled) return;
+        if (!queue.length || running.size >= options.maxConcurrent) return;
+        idleScheduled = true;
+        options.scheduleIdle(() => {
+          idleScheduled = false;
+          startQueued();
+        });
+      }
+
+      function startQueued() {
+        while (
+          !closed &&
+          !loader.disabled &&
+          queue.length &&
+          running.size < options.maxConcurrent
+        ) {
+          const key = queue.shift();
+          const id = math.keyId(key);
+          if (running.has(id) || tiles.has(id) || !wanted.has(id)) continue;
+          const task = options.renderTile(key, math.tileRenderFrame(grid, key));
+          running.set(id, task);
+          task.promise.then(
+            (canvas) => finish(id, key, task, canvas),
+            (error) => fail(id, task, error),
+          );
+        }
+      }
+
+      function finish(id, key, task, canvas) {
+        if (running.get(id) !== task) return;
+        running.delete(id);
+        if (closed || loader.disabled) return;
+        tiles.set(id, options.createTile(key, canvas));
+        cache.put(id, options.tileBytes, drawn).forEach(release);
+        scheduleStarts();
+        changed();
+      }
+
+      function fail(id, task, error) {
+        if (running.get(id) !== task) return;
+        running.delete(id);
+        if (closed || loader.disabled) return;
+        if (error && error.name === "RenderingCancelledException") {
+          scheduleStarts();
+          return;
+        }
+        loader.disabled = true;
+        options.warn(options.warningText, error);
+        releaseAll();
+        changed();
+      }
+
+      loader.update = (view) => {
+        if (closed || loader.disabled || minLevel > grid.maxLevel) return [];
+        const draw = new Map();
+        const missing = [];
+        math.selectTiles(grid, view).forEach((key) => {
+          if (key.level < minLevel) return;
+          const id = math.keyId(key);
+          if (tiles.has(id)) {
+            draw.set(id, key);
+            return;
+          }
+          missing.push([math.texelsPerPixel(grid, key, view), key]);
+          const ancestor = loadedAncestor(key);
+          if (ancestor) draw.set(math.keyId(ancestor), ancestor);
+        });
+        const keys = [...draw.values()].sort(math.compareKeys);
+        drawn = new Set(draw.keys());
+        cache.touch(keys.map(math.keyId));
+        missing.sort((a, b) => a[0] - b[0] || math.compareKeys(a[1], b[1]));
+        const next = missing
+          .slice(0, options.maxQueued)
+          .map((entry) => entry[1]);
+        wanted = new Set(next.map(math.keyId));
+        [...running.entries()].forEach(([id, task]) => {
+          if (wanted.has(id)) return;
+          running.delete(id);
+          task.cancel();
+        });
+        queue = next.filter((key) => !running.has(math.keyId(key)));
+        scheduleStarts();
+        return keys;
+      };
+
+      loader.residentIds = () => cache.ids();
+      loader.residentBytes = () => cache.usedBytes();
+      loader.dispose = () => {
+        if (closed) return;
+        closed = true;
+        releaseAll();
+      };
+      return loader;
+    }
+
+    function planBaseCanvasScale(width, height, maxTextureSize) {
+      const BASE_SHARE_OF_PAGE_CANVAS = 2 / 3;
+      const BASE_MAX_PIXELS = 32000000;
+      if (!(width > 0) || !(height > 0) || !(maxTextureSize > 0)) return 0;
+      return Math.min(
+        BASE_SHARE_OF_PAGE_CANVAS,
+        maxTextureSize / Math.max(width, height),
+        Math.sqrt(BASE_MAX_PIXELS / (width * height)),
+      );
+    }
+
+    function planTileSettings() {
+      const budgetBytes = 128 * 1024 * 1024;
+      const textureBytes = 516 * 516 * 4;
+      const tileBytes = Math.ceil((textureBytes * 4) / 3);
+      return {
+        maxRenderScale: 8.0,
+        budgetBytes,
+        tileBytes,
+        maxConcurrent: 1,
+        maxQueued: 24,
+
+        bias: 0.0,
+        maxTiles: Math.max(4, Math.min(160, Math.floor(budgetBytes / tileBytes / 2))),
+      };
+    }
+
+    function createPlanTexture(canvas, flipY = true) {
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.flipY = flipY;
+      texture.generateMipmaps = true;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.wrapS = THREE.ClampToEdgeWrapping;
+      texture.wrapT = THREE.ClampToEdgeWrapping;
+      texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      texture.onUpdate = () => {
+        canvas.width = 0;
+        canvas.height = 0;
+      };
+      return texture;
+    }
+
+    function createPlanBaseCanvas(source) {
+      const scale = planBaseCanvasScale(
+        source.width,
+        source.height,
+        renderer.capabilities.maxTextureSize,
+      );
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(source.width * scale));
+      canvas.height = Math.max(1, Math.round(source.height * scale));
+      const context = canvas.getContext("2d");
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = "high";
+      context.drawImage(source, 0, 0, canvas.width, canvas.height);
+      return canvas;
+    }
+
+    function renderPdfTile(pdfPage, frame) {
+      const canvas = document.createElement("canvas");
+      canvas.width = frame.sizePx;
+      canvas.height = frame.sizePx;
+      const context = canvas.getContext("2d");
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, frame.sizePx, frame.sizePx);
+      const viewport = pdfPage.getViewport({
+        scale: frame.scale,
+        offsetX: -frame.xPx,
+        offsetY: -frame.yPx,
+      });
+      const task = pdfPage.render({ canvasContext: context, viewport });
+      task.onContinue = (proceed) => schedulePlanTileWork(proceed);
+      return {
+        promise: task.promise.then(() => canvas),
+        cancel: () => task.cancel(),
+      };
+    }
+
+    function schedulePlanTileWork(callback) {
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(callback, { timeout: 200 });
+      } else {
+        window.setTimeout(callback, 16);
+      }
+    }
+
+    function createPlanTileMesh(math, grid, key, canvas) {
+      const [u0, v0, u1, v1] = math.tileTextureRect(grid, key);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(math.tileWorldCorners(grid, key).flat(), 3),
+      );
+      geometry.setAttribute(
+        "uv",
+        new THREE.Float32BufferAttribute([u0, v0, u1, v0, u1, v1, u0, v1], 2),
+      );
+      geometry.setIndex([0, 1, 2, 0, 2, 3]);
+      const mesh = new THREE.Mesh(
+        geometry,
+        new THREE.MeshBasicMaterial({
+          map: createPlanTexture(canvas, false),
+          side: THREE.DoubleSide,
+          toneMapped: false,
+          depthTest: false,
+          depthWrite: false,
+        }),
+      );
+      mesh.renderOrder = pdfPlane.renderOrder + (key.level + 1) / 1000;
+      mesh.raycast = () => {};
+      mesh.visible = false;
+      mesh.userData.planTileId = math.keyId(key);
+      return mesh;
+    }
+
+    function disposePlanTiles() {
+      planTileRequest += 1;
+      if (!planTiles) return;
+      planTiles.loader.dispose();
+      planTiles = null;
+    }
+
+    function startPlanTiles(page, pdfPage, baseWidthPx) {
+      if (planTilesFailed || !pdfPlane || !pdfPage) return;
+      const settings = planTileSettings();
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      if (!(viewport.width > 0) || !(viewport.height > 0)) return;
+      const math = createPlanTileMath();
+      const grid = math.createGrid(
+        viewport.width,
+        viewport.height,
+        {
+          minX: -page.pageWidth / 2,
+          minY: -page.pageHeight / 2,
+          width: page.pageWidth,
+          height: page.pageHeight,
+          z: 0,
+          flipU: page.planeFlipU,
+          flipV: !page.planeFlipV,
+        },
+        settings.maxRenderScale,
+      );
+      const owner = pdfPlane;
+      const state = { math, settings, dirty: true, matrix: [], height: 0 };
+      state.loader = createPlanTileLoader({
+        math,
+        grid,
+        baseScale: baseWidthPx / viewport.width,
+        renderTile: (key, frame) => renderPdfTile(pdfPage, frame),
+        createTile: (key, canvas) => {
+          const mesh = createPlanTileMesh(math, grid, key, canvas);
+          owner.add(mesh);
+          return mesh;
+        },
+        disposeTile: (mesh) => {
+          owner.remove(mesh);
+          mesh.geometry.dispose();
+          mesh.material.map.dispose();
+          mesh.material.dispose();
+        },
+        scheduleIdle: schedulePlanTileWork,
+        warn: (...args) => {
+          planTilesFailed = true;
+          console.warn(...args);
+        },
+        budgetBytes: settings.budgetBytes,
+        tileBytes: settings.tileBytes,
+        maxConcurrent: settings.maxConcurrent,
+        maxQueued: settings.maxQueued,
+        warningText: PLAN_TILE_WARNING,
+        onChange: () => {
+          state.dirty = true;
+        },
+      });
+      planTiles = state;
+    }
+
+    function requestPlanTiles(page, baseWidthPx) {
+      disposePlanTiles();
+      const request = planTileRequest;
+      loadPdfDocument(page.pdfDocumentUid)
+        .then((doc) =>
+          doc ? doc.getPage(Math.min(page.pdfPageIndex + 1, doc.numPages)) : null,
+        )
+        .then((pdfPage) => {
+          if (request !== planTileRequest || page.uid !== activePageUid) return;
+          startPlanTiles(page, pdfPage, baseWidthPx);
+        })
+        .catch((error) => {
+          if (planTilesFailed) return;
+          planTilesFailed = true;
+          console.warn(PLAN_TILE_WARNING, error);
+        });
+    }
+
+    function updatePlanTiles() {
+      const state = planTiles;
+      if (!state || !pdfPlane || !pdfPlane.visible) return;
+      if (document.body.classList.contains("plan-mode")) return;
+      camera.updateMatrixWorld();
+      pdfPlane.updateMatrixWorld();
+      const height = renderer.getDrawingBufferSize(planTileBufferSize).y;
+      const elements = planTileMatrix
+        .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+        .multiply(pdfPlane.matrixWorld).elements;
+      const moved =
+        height !== state.height ||
+        elements.some((value, index) => value !== state.matrix[index]);
+      if (!moved && !state.dirty) return;
+      state.dirty = false;
+      state.height = height;
+      state.matrix = Array.from(elements);
+      const eye = pdfPlane.worldToLocal(planTileEye.copy(camera.position));
+      const drawn = new Set(
+        state.loader
+          .update({
+            viewProjection: state.matrix,
+            eye: [eye.x, eye.y, eye.z],
+            focalPx:
+              height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)),
+            bias: state.settings.bias,
+            maxTiles: state.settings.maxTiles,
+          })
+          .map(state.math.keyId),
+      );
+      pdfPlane.children.forEach((child) => {
+        if (child.userData.planTileId) {
+          child.visible = drawn.has(child.userData.planTileId);
+        }
+      });
+    }
+
     function updatePdfPlaneForActivePage() {
       const page = getActivePage();
       if (!page) return;
       renderPdfPageCanvas(page).then((off) => {
         if (page.uid !== activePageUid) return;
         if (!off || !(page.pageWidth > 0) || !(page.pageHeight > 0)) {
+          disposePlanTiles();
           if (pdfPlane) {
             pdfPlane.userData.baseVisible = false;
             setRenderedObjectVisible(pdfPlane, false);
@@ -3502,15 +4227,17 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
           !Number.isFinite(page.planeY) ||
           !Number.isFinite(page.planeZ)
         ) {
+          disposePlanTiles();
           if (pdfPlane) {
             pdfPlane.userData.baseVisible = false;
             setRenderedObjectVisible(pdfPlane, false);
           }
           return;
         }
-        const tex = new THREE.CanvasTexture(off);
-        tex.minFilter = THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
+        disposePlanTiles();
+        const baseCanvas = createPlanBaseCanvas(off);
+        const baseWidthPx = baseCanvas.width;
+        const tex = createPlanTexture(baseCanvas);
         const geo = new THREE.PlaneGeometry(page.pageWidth, page.pageHeight);
         if (!pdfPlane) {
           pdfPlane = new THREE.Mesh(
@@ -3559,6 +4286,7 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
         }
         uv.needsUpdate = true;
         setRenderedObjectVisible(pdfPlane, isObjectVisible(pdfPlane));
+        requestPlanTiles(page, baseWidthPx);
       });
     }
 
@@ -3764,6 +4492,7 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
         hoverState.pending = null;
         updateHoverTip(pointer);
       }
+      updatePlanTiles();
       renderScene();
     }
 

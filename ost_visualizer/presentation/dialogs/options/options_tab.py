@@ -1,5 +1,7 @@
 from PySide6 import QtGui, QtWidgets
 
+from ....application.render_quality import MEBIBYTE, PLAN_TEXTURE_QUALITIES
+from ....domain.entities.config import Config
 from ...components.color_button import ColorButton
 from ...config import (
     COMPACT_SPACING,
@@ -41,6 +43,10 @@ from ...texts import (
     OPTIONS_LABEL_PDF_PAGE_NAMING,
     OPTIONS_LABEL_PDF_PAGE_NAMING_EXTRACTED,
     OPTIONS_LABEL_PDF_PAGE_NAMING_FILE_NAME,
+    OPTIONS_LABEL_PLAN_QUALITY,
+    OPTIONS_LABEL_PLAN_QUALITY_BALANCED,
+    OPTIONS_LABEL_PLAN_QUALITY_HIGH,
+    OPTIONS_LABEL_PLAN_QUALITY_LOW,
     OPTIONS_LABEL_ROPING_INCLUSIVE,
     OPTIONS_LABEL_ROPING_METHOD,
     OPTIONS_LABEL_ROPING_TOUCHING,
@@ -59,6 +65,7 @@ from ...texts import (
     OPTIONS_TAB_TITLE_CROSSHAIR_COLOR,
     OPTIONS_TOOLTIP_EDGES,
     OPTIONS_TOOLTIP_PDF_PAGE_NAMING,
+    OPTIONS_TOOLTIP_PLAN_QUALITY,
     OPTIONS_TOOLTIP_TOWER_CRANE,
 )
 from .components import disabled_check
@@ -171,6 +178,21 @@ class OptionsTab(QtWidgets.QWidget):
             view_toggles_row.addWidget(check)
         view_toggles_row.addStretch()
         left_column.addLayout(view_toggles_row)
+        self.plan_quality_combo = QtWidgets.QComboBox()
+        self.plan_quality_combo.setToolTip(OPTIONS_TOOLTIP_PLAN_QUALITY)
+        for quality, label in (
+            (Config.PLAN_TEXTURE_QUALITY_LOW, OPTIONS_LABEL_PLAN_QUALITY_LOW),
+            (Config.PLAN_TEXTURE_QUALITY_BALANCED, OPTIONS_LABEL_PLAN_QUALITY_BALANCED),
+            (Config.PLAN_TEXTURE_QUALITY_HIGH, OPTIONS_LABEL_PLAN_QUALITY_HIGH),
+        ):
+            memory_mb = PLAN_TEXTURE_QUALITIES[quality].tile_memory_budget_bytes
+            self.plan_quality_combo.addItem(
+                label.format(memory_mb=memory_mb // MEBIBYTE), quality
+            )
+        self._add_labeled_widget_row(
+            left_column, OPTIONS_LABEL_PLAN_QUALITY, self.plan_quality_combo
+        )
+
         self.roping_touching_radio = QtWidgets.QRadioButton(
             OPTIONS_LABEL_ROPING_TOUCHING
         )

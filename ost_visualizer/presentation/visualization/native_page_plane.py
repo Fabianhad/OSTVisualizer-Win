@@ -10,23 +10,47 @@ from PySide6 import QtGui
 from ...application.dtos.mesh_geometry_dto import normalize_scene_page_uids
 from ...application.render_quality import (
     CONSTRAINED_RENDER_SCALE_FLOOR,
+    PLAN_BASE_MAX_RENDER_SCALE,
+    PLAN_TEXTURE_QUALITIES,
     RASTER_NATIVE_RENDER_SCALE,
 )
+from ...domain.entities.config import Config
+from ...domain.entities.file_extensions import is_pdf_suffix
 from ...domain.services.page_image_plane_transform import native_page_plane_transform
 from ..utils.image_show_mode import mode_to_flags
-from .pdf.page_cache import PageCache
+from .native_plan_tiles import PlanTileSourceSpec
 from .pdf.services.composite_renderer import CompositeRenderer
 from .utils.image_effects import apply_page_image_effects
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from .pdf.page_cache import PageCache
+
+
 NATIVE_PLAN_TEXTURE_MAX_DIMENSION = 4096
-NATIVE_PLAN_TEXTURE_MAX_PIXELS = min(
-    PageCache.BASE_RASTER_MAX_PIXELS,
-    NATIVE_PLAN_TEXTURE_MAX_DIMENSION * NATIVE_PLAN_TEXTURE_MAX_DIMENSION,
-)
+NATIVE_PLAN_TEXTURE_DIMENSION_CEILING = 16384
 NATIVE_PLAN_TEXTURE_OPACITY = 1.0
+FULL_TURN_DEGREES = 360
+QUARTER_TURN_DEGREES = 90
+
+
+@dataclass(frozen=True)
+class PlanTextureLimits:
+    max_texture_size: int = NATIVE_PLAN_TEXTURE_MAX_DIMENSION
+    base_max_pixels: int = PLAN_TEXTURE_QUALITIES[
+        Config.DEFAULT_PLAN_TEXTURE_QUALITY
+    ].base_max_pixels
+
+    @property
+    def max_dimension(self) -> int:
+        return max(
+            1,
+            min(int(self.max_texture_size), NATIVE_PLAN_TEXTURE_DIMENSION_CEILING),
+        )
+
+
+DEFAULT_PLAN_TEXTURE_LIMITS = PlanTextureLimits()
 
 
 @dataclass(frozen=True)
@@ -44,6 +68,7 @@ class NativePageImagePlaneData:
     visible: bool
     flip_u: bool
     flip_v: bool
+    tile_source: PlanTileSourceSpec | None = None
 
 
 class NativePageImagePlaneProvider:
@@ -64,6 +89,7 @@ class NativePageImagePlaneProvider:
         self,
         scene_page_uids: Sequence[str],
         page_floor_elevations: Mapping[str, float],
+        limits: PlanTextureLimits = DEFAULT_PLAN_TEXTURE_LIMITS,
     ) -> NativePageImagePlaneData | None:
         rendered_page_uid = self._rendered_page_uid(scene_page_uids)
         if rendered_page_uid not in page_floor_elevations:
@@ -97,8 +123,11 @@ class NativePageImagePlaneProvider:
         render_scale = native_plan_texture_render_scale(
             float(page_entry["width"] or 0.0),
             float(page_entry["height"] or 0.0),
+            limits,
+            vector=is_pdf_suffix(os.path.splitext(source_path)[1]),
         )
         unrotated_page = replace(page, rotation=0, flip_x=False, flip_y=False)
+        tile_source = None
         if show_original and page.image_path:
             if show_overlay and page.overlay_image_path:
                 image = self._composite_renderer.render_composite(
@@ -111,6 +140,7 @@ class NativePageImagePlaneProvider:
                 image = self._page_cache.get_page(
                     page.image_path, page.page_index, render_scale, 0
                 )
+                tile_source = self._tile_source(page, render_scale)
         elif show_overlay and page.overlay_image_path:
             image = self._composite_renderer.render_overlay_only(
                 unrotated_page,
@@ -146,6 +176,29 @@ class NativePageImagePlaneProvider:
             visible=visible,
             flip_u=transform.flip_u,
             flip_v=transform.flip_v,
+            tile_source=tile_source,
+        )
+
+    def _tile_source(self, page, render_scale: float) -> PlanTileSourceSpec | None:
+        rotation = int(page.rotation or 0) % FULL_TURN_DEGREES
+        if rotation % QUARTER_TURN_DEGREES:
+            return None
+        width, height = self._page_cache.get_page_size(page.image_path, page.page_index)
+        if width <= 0.0 or height <= 0.0:
+            return None
+        return PlanTileSourceSpec(
+            source_path=page.image_path,
+            page_index=int(page.page_index or 0),
+            vector=is_pdf_suffix(os.path.splitext(page.image_path)[1]),
+            unrotated_width_pts=float(width),
+            unrotated_height_pts=float(height),
+            rotation=rotation,
+            flip_x=bool(page.flip_x),
+            flip_y=bool(page.flip_y),
+            invert=bool(page.invert),
+            bitonal=bool(page.bitonal),
+            base_scale=float(render_scale),
+            source_signature=self._page_cache.file_signature(page.image_path),
         )
 
     def _rendered_page_uid(self, scene_page_uids: Sequence[str]) -> str:
@@ -157,21 +210,24 @@ class NativePageImagePlaneProvider:
 
 
 def native_plan_texture_render_scale(
-    page_width_pts: float, page_height_pts: float
+    page_width_pts: float,
+    page_height_pts: float,
+    limits: PlanTextureLimits = DEFAULT_PLAN_TEXTURE_LIMITS,
+    *,
+    vector: bool = True,
 ) -> float:
     page_width_pts = max(0.0, float(page_width_pts or 0.0))
     page_height_pts = max(0.0, float(page_height_pts or 0.0))
     if page_width_pts <= 0.0 or page_height_pts <= 0.0:
         return RASTER_NATIVE_RENDER_SCALE
-    max_dimension_scale = NATIVE_PLAN_TEXTURE_MAX_DIMENSION / max(
-        page_width_pts, page_height_pts
-    )
+    max_dimension_scale = limits.max_dimension / max(page_width_pts, page_height_pts)
     max_pixels_scale = math.sqrt(
-        NATIVE_PLAN_TEXTURE_MAX_PIXELS / (page_width_pts * page_height_pts)
+        max(1, int(limits.base_max_pixels)) / (page_width_pts * page_height_pts)
     )
+    ceiling = PLAN_BASE_MAX_RENDER_SCALE if vector else RASTER_NATIVE_RENDER_SCALE
     return max(
         CONSTRAINED_RENDER_SCALE_FLOOR,
-        min(RASTER_NATIVE_RENDER_SCALE, max_dimension_scale, max_pixels_scale),
+        min(ceiling, max_dimension_scale, max_pixels_scale),
     )
 
 

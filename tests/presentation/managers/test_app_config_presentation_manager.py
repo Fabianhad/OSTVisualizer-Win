@@ -41,29 +41,45 @@ class AppConfigPresentationManagerPreferenceTests(unittest.TestCase):
             def set_tower_crane_visible(self, visible):
                 calls.append((self.name, "crane", visible))
 
+            def set_plan_texture_quality(self, quality):
+                calls.append((self.name, "quality", quality))
+
         detached = {"window": None}
         window = SimpleNamespace(
             opengl_viewer=View("embedded"),
             get_mesh_window=lambda: detached["window"],
         )
         manager.apply_native_3d_config(
-            window, SimpleNamespace(show_edges=True, show_tower_crane=False)
+            window,
+            SimpleNamespace(
+                show_edges=True, show_tower_crane=False, plan_texture_quality="low"
+            ),
         )
         self.assertEqual(
-            calls, [("embedded", "edges", True), ("embedded", "crane", False)]
+            calls,
+            [
+                ("embedded", "edges", True),
+                ("embedded", "crane", False),
+                ("embedded", "quality", "low"),
+            ],
         )
         calls.clear()
         detached["window"] = View("detached")
         manager.apply_native_3d_config(
-            window, SimpleNamespace(show_edges=False, show_tower_crane=True)
+            window,
+            SimpleNamespace(
+                show_edges=False, show_tower_crane=True, plan_texture_quality="high"
+            ),
         )
         self.assertEqual(
             calls,
             [
                 ("embedded", "edges", False),
                 ("embedded", "crane", True),
+                ("embedded", "quality", "high"),
                 ("detached", "edges", False),
                 ("detached", "crane", True),
+                ("detached", "quality", "high"),
             ],
         )
 

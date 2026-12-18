@@ -108,6 +108,7 @@ _CONFIG_FIELD_READERS = (
     ("inactive_object_color", _read_value),
     ("theme", _read_str),
     ("pdf_page_naming", _read_str),
+    ("plan_texture_quality", _read_str),
 )
 
 
@@ -124,6 +125,11 @@ class Config:
     PDF_PAGE_NAMING_EXTRACTED: ClassVar[str] = "extracted"
     PDF_PAGE_NAMING_FILE_NAME: ClassVar[str] = "file_name"
     DEFAULT_PDF_PAGE_NAMING: ClassVar[str] = PDF_PAGE_NAMING_EXTRACTED
+    PLAN_TEXTURE_QUALITY_LOW: ClassVar[str] = "low"
+    PLAN_TEXTURE_QUALITY_BALANCED: ClassVar[str] = "balanced"
+    PLAN_TEXTURE_QUALITY_HIGH: ClassVar[str] = "high"
+    DEFAULT_PLAN_TEXTURE_QUALITY: ClassVar[str] = PLAN_TEXTURE_QUALITY_BALANCED
+
     THEME_SYSTEM: ClassVar[str] = "system"
     THEME_DARK: ClassVar[str] = "dark"
     THEME_LIGHT: ClassVar[str] = "light"
@@ -245,6 +251,7 @@ class Config:
     inactive_object_color: str = DEFAULT_INACTIVE_OBJECT_COLOR
     theme: str = DEFAULT_THEME
     pdf_page_naming: str = DEFAULT_PDF_PAGE_NAMING
+    plan_texture_quality: str = DEFAULT_PLAN_TEXTURE_QUALITY
 
     @staticmethod
     def normalize_hidden_toolbar_items(values) -> tuple[str, ...]:
@@ -328,6 +335,7 @@ class Config:
             "inactive_object_color": self.inactive_object_color,
             "theme": self.theme,
             "pdf_page_naming": self.pdf_page_naming,
+            "plan_texture_quality": self.plan_texture_quality,
         }
 
     def elevation_callout_settings(self) -> ElevationCalloutSettings:

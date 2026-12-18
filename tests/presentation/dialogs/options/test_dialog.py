@@ -50,6 +50,9 @@ from ost_visualizer.presentation.texts import (
     OPTIONS_LABEL_INCLUDE_HTML_ELEVATION_CALLOUTS,
     OPTIONS_LABEL_INCLUDE_PDF_ELEVATION_CALLOUTS,
     OPTIONS_LABEL_OST_OSP_DROP_ELEVATION,
+    OPTIONS_LABEL_PLAN_QUALITY_BALANCED,
+    OPTIONS_LABEL_PLAN_QUALITY_HIGH,
+    OPTIONS_LABEL_PLAN_QUALITY_LOW,
     OPTIONS_LABEL_RESET_ALL_SETTINGS,
     OPTIONS_LABEL_TOWER_CRANE,
     OPTIONS_MOUSE_SNAP_ANGLE_LABELS,
@@ -59,6 +62,7 @@ from ost_visualizer.presentation.texts import (
     OPTIONS_TAB_OPTIONS,
     OPTIONS_TAB_TAKEOFF_TOOLBAR,
     OPTIONS_TOOLTIP_PDF_PAGE_NAMING,
+    OPTIONS_TOOLTIP_PLAN_QUALITY,
     OPTIONS_TOOLTIP_TOWER_CRANE,
     OPTIONS_WARNING_CSV_DROP_ELEVATION,
     OPTIONS_WARNING_OST_OSP_DROP_ELEVATION,
@@ -474,6 +478,36 @@ class DialogPreferenceTests(unittest.TestCase):
         self.assertTrue(apply_button.isEnabled())
         apply_button.click()
         self.assertEqual(applied, [Config(show_tower_crane=False)])
+        dialog.close()
+
+    def test_options_dialog_applies_the_plan_quality_preference(self):
+        applied = []
+        dialog = OptionsDialog(Config(), apply_callback=applied.append)
+        apply_button = _preferences_support__apply_button(dialog)
+        combo = dialog._plan_quality_combo
+        self.assertEqual(
+            [combo.itemText(index) for index in range(combo.count())],
+            [
+                OPTIONS_LABEL_PLAN_QUALITY_LOW.format(memory_mb=128),
+                OPTIONS_LABEL_PLAN_QUALITY_BALANCED.format(memory_mb=256),
+                OPTIONS_LABEL_PLAN_QUALITY_HIGH.format(memory_mb=512),
+            ],
+        )
+        self.assertEqual(combo.toolTip(), OPTIONS_TOOLTIP_PLAN_QUALITY)
+        self.assertEqual(combo.currentData(), Config.PLAN_TEXTURE_QUALITY_BALANCED)
+        self.assertFalse(apply_button.isEnabled())
+        combo.setCurrentIndex(combo.findData(Config.PLAN_TEXTURE_QUALITY_HIGH))
+        self.assertTrue(apply_button.isEnabled())
+        apply_button.click()
+        self.assertEqual(applied, [Config(plan_texture_quality="high")])
+        dialog.close()
+
+    def test_options_dialog_loads_the_saved_plan_quality(self):
+        dialog = OptionsDialog(Config(plan_texture_quality="low"))
+        self.assertEqual(
+            dialog._plan_quality_combo.currentData(), Config.PLAN_TEXTURE_QUALITY_LOW
+        )
+        self.assertFalse(_preferences_support__apply_button(dialog).isEnabled())
         dialog.close()
 
     def test_options_dialog_loads_saved_edges_and_tower_crane_settings(self):

@@ -147,8 +147,33 @@ namespace ost_renderer
         void *gl_hdc_ = nullptr;
         void *gl_hglrc_ = nullptr;
     };
+    struct PlanTextureState
+    {
+        bool ready = false;
+        bool visible = false;
+        int width = 0;
+        int height = 0;
+        int mip_levels = 0;
+        int min_filter = 0;
+        int mag_filter = 0;
+        float anisotropy = 1.0f;
+        float max_anisotropy = 1.0f;
+        int max_texture_size = 0;
+        int tile_count = 0;
+        size_t tile_bytes = 0;
+        int drawn_tiles = 0;
+    };
+    struct PlanViewState
+    {
+        float view_projection[16] = {};
+        float eye[3] = {};
+        float focal_px = 0.0f;
+        int viewport_width = 0;
+        int viewport_height = 0;
+    };
     class Renderer
     {
+
     public:
         explicit Renderer(uintptr_t native_window_handle);
         ~Renderer();
@@ -176,6 +201,21 @@ namespace ost_renderer
             bool flip_u,
             bool flip_v);
         void clear_plan_texture();
+        PlanTextureState plan_texture_state() const;
+        int max_texture_size() const;
+        PlanViewState plan_view_state() const;
+
+        void upload_plan_tile(
+            int64_t tile_id,
+            const std::string &pixels_rgba,
+            int width_px,
+            int height_px,
+            const std::vector<float> &corners,
+            const std::vector<float> &texcoords);
+        void remove_plan_tile(int64_t tile_id);
+        void clear_plan_tiles();
+        void set_plan_tile_draw_list(const std::vector<int64_t> &tile_ids);
+
         void set_plan_texture_visibility(bool visible);
         void set_plan_texture_opacity(float opacity);
         void set_edges_visible(bool visible);

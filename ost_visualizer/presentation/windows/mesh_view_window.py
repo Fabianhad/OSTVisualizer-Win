@@ -451,6 +451,10 @@ class MeshViewWindow(QtWidgets.QMainWindow):
         if self.viewer:
             self.viewer.set_tower_crane_visible(visible)
 
+    def set_plan_texture_quality(self, quality: str) -> None:
+        if self.viewer:
+            self.viewer.set_plan_texture_quality(quality)
+
     def set_selected_takeoffs(self, takeoff_uids: list) -> None:
         if self.viewer:
             self.viewer.set_selected_takeoffs(takeoff_uids)

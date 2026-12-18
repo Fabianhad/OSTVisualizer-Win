@@ -8,6 +8,8 @@ from PySide6.QtTest import QTest
 from ost_visualizer.application.dtos.mesh_geometry_dto import (
     MeshSceneIdentity,
 )
+from ost_visualizer.application.render_quality import plan_texture_quality
+from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer, ost_renderer
 from ost_visualizer.presentation.modes.cursor import (
@@ -17,6 +19,10 @@ from ost_visualizer.presentation.modes.cursor import (
 )
 from ost_visualizer.presentation.visualization.native_page_plane import (
     NativePageImagePlaneData,
+    PlanTextureLimits,
+)
+from ost_visualizer.presentation.visualization.native_plan_tiles import (
+    NativePlanTileController,
 )
 from tests.presentation.components.mesh_support import (
     FailingInitializationRenderer as _mesh_support_FailingInitializationRenderer,
@@ -294,8 +300,8 @@ class TestMeshViewLifecycle(unittest.TestCase):
             convert_to_rgba=lambda _color: (1, 1, 1, 1)
         )
         texture_iter = iter(textures)
-        viewer._plan_texture_provider = lambda _scene_pages, _elevations: next(
-            texture_iter
+        viewer._plan_texture_provider = lambda _scene_pages, _elevations, _limits=None: (
+            next(texture_iter)
         )
         viewer.mesh_clicked = _mesh_support_FakeMeshSignal()
         viewer.zoom_changed = SimpleNamespace(emit=lambda _value: None)
@@ -828,7 +834,7 @@ class TestMeshViewLifecycle(unittest.TestCase):
             max=SimpleNamespace(x=100.0, y=100.0, z=100.0),
         )
 
-        def build_texture(_scene_pages, elevations):
+        def build_texture(_scene_pages, elevations, _limits=None):
             requested_elevations.append(dict(elevations))
             return self._page_texture(
                 "page-a",
@@ -909,7 +915,7 @@ class TestMeshViewLifecycle(unittest.TestCase):
         viewer._current_bid_ref = old_ref
         requested_elevations = []
 
-        def build_texture(scene_pages, page_elevations):
+        def build_texture(scene_pages, page_elevations, _limits=None):
             requested_elevations.append((tuple(scene_pages), dict(page_elevations)))
             return self._page_texture("p-new")
 
@@ -978,7 +984,7 @@ class TestMeshViewLifecycle(unittest.TestCase):
 
     def test_switching_bids_during_mesh_load_accepts_only_latest_bid(self):
         viewer, renderer = self._make_page_plane_viewer([])
-        viewer._plan_texture_provider = lambda _scene_pages, _elevations: (
+        viewer._plan_texture_provider = lambda _scene_pages, _elevations, _limits=None: (
             self._page_texture("p-new")
         )
         first_ref = BidRef("a.mdb", "bid-first")
@@ -1014,7 +1020,7 @@ class TestMeshViewLifecycle(unittest.TestCase):
         first_ref = BidRef("a.mdb", "bid-first")
         second_ref = BidRef("a.mdb", "bid-second")
         viewer, renderer = self._make_page_plane_viewer([])
-        viewer._plan_texture_provider = lambda _scene_pages, _elevations: (
+        viewer._plan_texture_provider = lambda _scene_pages, _elevations, _limits=None: (
             self._page_texture("p-current")
         )
         viewer._current_bid_ref = first_ref
@@ -1049,7 +1055,7 @@ class TestMeshViewLifecycle(unittest.TestCase):
     def test_empty_mesh_bid_does_not_invent_an_origin_elevation_page_plane(self):
         viewer, renderer = self._make_page_plane_viewer([])
         provider_calls = []
-        viewer._plan_texture_provider = lambda _scene_pages, elevations: (
+        viewer._plan_texture_provider = lambda _scene_pages, elevations, _limits=None: (
             provider_calls.append(dict(elevations))
             or (self._page_texture("p-empty") if elevations else None)
         )
@@ -1074,7 +1080,9 @@ class TestMeshViewLifecycle(unittest.TestCase):
 
     def test_bid_with_no_mesh_or_plan_remains_suspended_without_camera_fit(self):
         viewer, renderer = self._make_page_plane_viewer([])
-        viewer._plan_texture_provider = lambda _scene_pages, _elevations: None
+        viewer._plan_texture_provider = lambda _scene_pages, _elevations, _limits=None: (
+            None
+        )
         new_ref = BidRef("a.mdb", "contentless-bid")
         OpenGLViewer.begin_scene_load(viewer, new_ref)
         OpenGLViewer.prepare_scene_refresh(viewer, new_ref, ["page-empty"])
@@ -1096,7 +1104,7 @@ class TestMeshViewLifecycle(unittest.TestCase):
     def test_failed_initial_scene_stays_hidden_until_retry_frames_final_scene(self):
         viewer, renderer = self._make_page_plane_viewer([])
         requested_elevations = []
-        viewer._plan_texture_provider = lambda _scene_pages, elevations: (
+        viewer._plan_texture_provider = lambda _scene_pages, elevations, _limits=None: (
             requested_elevations.append(dict(elevations))
             or self._page_texture("page-a")
         )
@@ -1140,7 +1148,9 @@ class TestMeshViewLifecycle(unittest.TestCase):
     def test_failed_same_bid_refresh_keeps_last_accepted_scene_visible(self):
         viewer, renderer = self._make_page_plane_viewer([])
         authoritative_texture = viewer._current_plan_texture
-        viewer._plan_texture_provider = lambda _pages, _floors: authoritative_texture
+        viewer._plan_texture_provider = lambda _pages, _floors, _limits=None: (
+            authoritative_texture
+        )
         renderer.scene.takeoff_uids = ["takeoff-existing"]
         renderer.scene.condition_uids = ["condition-existing"]
         bid_ref = viewer._current_bid_ref
@@ -1211,7 +1221,7 @@ class TestMeshViewLifecycle(unittest.TestCase):
 
     def test_duplicate_scene_generation_is_not_published_to_renderer_twice(self):
         viewer, renderer = self._make_page_plane_viewer([])
-        viewer._plan_texture_provider = lambda _scene_pages, _elevations: (
+        viewer._plan_texture_provider = lambda _scene_pages, _elevations, _limits=None: (
             self._page_texture("p-final")
         )
         bid_ref = BidRef("a.mdb", "bid-1")
@@ -1252,7 +1262,7 @@ class TestMeshViewLifecycle(unittest.TestCase):
 
     def test_late_other_bid_result_after_final_scene_cannot_move_camera(self):
         viewer, renderer = self._make_page_plane_viewer([])
-        viewer._plan_texture_provider = lambda _scene_pages, _elevations: (
+        viewer._plan_texture_provider = lambda _scene_pages, _elevations, _limits=None: (
             self._page_texture("p-final")
         )
         active_ref = BidRef("a.mdb", "active")
@@ -1714,11 +1724,13 @@ class TestMeshViewLifecycle(unittest.TestCase):
         other_ref = BidRef("a.mdb", "bid-2")
         main_viewer, main_renderer = self._make_page_plane_viewer([])
         detached_viewer, detached_renderer = self._make_page_plane_viewer([])
-        main_viewer._plan_texture_provider = lambda _scene_pages, _elevations: (
-            self._page_texture("p-main")
+        main_viewer._plan_texture_provider = (
+            lambda _scene_pages, _elevations, _limits=None: self._page_texture("p-main")
         )
-        detached_viewer._plan_texture_provider = lambda _scene_pages, _elevations: (
-            self._page_texture("p-detached")
+        detached_viewer._plan_texture_provider = (
+            lambda _scene_pages, _elevations, _limits=None: self._page_texture(
+                "p-detached"
+            )
         )
         main_renderer.camera.position.x = 101.0
         detached_renderer.camera.position.x = 202.0
@@ -2070,7 +2082,9 @@ class TestMeshViewLifecycle(unittest.TestCase):
     def test_hidden_view_stays_suspended_when_same_scene_refresh_fails(self):
         viewer, renderer = self._make_page_plane_viewer([])
         authoritative_texture = viewer._current_plan_texture
-        viewer._plan_texture_provider = lambda _pages, _floors: authoritative_texture
+        viewer._plan_texture_provider = lambda _pages, _floors, _limits=None: (
+            authoritative_texture
+        )
         renderer.scene.takeoff_uids = ["takeoff-existing"]
         renderer.scene.condition_uids = ["condition-existing"]
         bid_ref = viewer._current_bid_ref
@@ -2215,6 +2229,143 @@ class TestMeshViewLifecycle(unittest.TestCase):
                     self.assertEqual(renderer.camera.pan_calls, [(4.0, 3.0)])
                     self.assertEqual(renderer.camera.rotate_calls, [])
                 self.assertEqual(viewer._last_mouse_pos, QtCore.QPointF(14.0, 23.0))
+
+
+class _FakePlanTiles:
+    def __init__(self, calls=None):
+        self.calls = calls if calls is not None else []
+        self.planes = []
+        self.qualities = []
+
+    def set_plane(self, data):
+        self.planes.append(data)
+        self.calls.append("set_plane")
+
+    def prepare_frame(self):
+        self.calls.append("prepare_frame")
+
+    def configure(self, quality):
+        self.qualities.append(quality)
+        self.calls.append("configure")
+
+    def shutdown(self):
+        self.calls.append("tiles_shutdown")
+
+
+class MeshViewPlanTileTests(unittest.TestCase):
+    _page_texture = staticmethod(TestMeshViewLifecycle._page_texture)
+    _make_page_plane_viewer = TestMeshViewLifecycle._make_page_plane_viewer
+
+    def _viewer(self, texture=None):
+        texture = texture or self._page_texture("page-1")
+        viewer, renderer = self._make_page_plane_viewer([])
+        limits = []
+
+        def provider(_pages, _elevations, plan_limits):
+            limits.append(plan_limits)
+            return texture
+
+        viewer._plan_texture_provider = provider
+        tiles = _FakePlanTiles()
+        viewer._plan_tiles = tiles
+        return viewer, renderer, tiles, limits
+
+    def test_the_provider_gets_the_gpu_limit_and_the_quality_budget(self):
+        viewer, renderer, _tiles, limits = self._viewer()
+        renderer.max_texture_size = lambda: 8192
+        viewer._plan_texture_quality = Config.PLAN_TEXTURE_QUALITY_HIGH
+        viewer._replace_plan_texture()
+        self.assertEqual(
+            limits,
+            [
+                PlanTextureLimits(
+                    max_texture_size=8192,
+                    base_max_pixels=plan_texture_quality(
+                        Config.PLAN_TEXTURE_QUALITY_HIGH
+                    ).base_max_pixels,
+                )
+            ],
+        )
+
+    def test_an_unknown_gpu_limit_falls_back_to_the_safe_size(self):
+        viewer, renderer, _tiles, limits = self._viewer()
+        renderer.max_texture_size = lambda: 0
+        viewer._replace_plan_texture()
+        self.assertEqual(
+            limits[0].max_texture_size, PlanTextureLimits().max_texture_size
+        )
+
+    def test_a_new_plan_reaches_the_tile_controller(self):
+        texture = self._page_texture("page-1")
+        viewer, _renderer, tiles, _limits = self._viewer(texture)
+        viewer._replace_plan_texture()
+        self.assertEqual(tiles.planes, [texture])
+
+    def test_every_plan_clear_also_clears_the_tiles(self):
+        for clear in ("clear_scene", "begin_scene_load"):
+            with self.subTest(clear=clear):
+                viewer, renderer, tiles, _limits = self._viewer()
+                viewer._save_current_camera = lambda: None
+                viewer._cancel_scene_pointer_interaction = lambda: None
+                viewer._stop_native_camera_inertia = lambda: None
+                viewer.suspend_rendering = lambda: None
+                if clear == "clear_scene":
+                    viewer.clear_scene()
+                else:
+                    viewer.begin_scene_load(BidRef("b.mdb", "bid-2"))
+                self.assertEqual(tiles.planes, [None])
+                self.assertEqual(renderer.clear_plan_texture_calls, 1)
+
+    def test_a_missing_plan_clears_the_tiles(self):
+        viewer, renderer, tiles, _limits = self._viewer()
+        viewer._plan_texture_provider = lambda _pages, _elevations, _limits: None
+        viewer._replace_plan_texture()
+        self.assertEqual(tiles.planes, [None])
+        self.assertEqual(renderer.clear_plan_texture_calls, 1)
+
+    def test_paint_prepares_the_tiles_before_rendering(self):
+        viewer, renderer, tiles, _limits = self._viewer()
+        renderer.render = lambda: tiles.calls.append("render")
+        viewer.paintEvent()
+        self.assertEqual(tiles.calls, ["prepare_frame", "render"])
+
+    def test_a_quality_change_reconfigures_the_tiles_and_rebuilds_the_plan(self):
+        viewer, _renderer, tiles, limits = self._viewer()
+        viewer._renderer.max_texture_size = lambda: 16384
+        viewer.set_plan_texture_quality(Config.PLAN_TEXTURE_QUALITY_LOW)
+        low = plan_texture_quality(Config.PLAN_TEXTURE_QUALITY_LOW)
+        self.assertEqual(tiles.qualities, [low])
+        self.assertEqual(limits[-1].base_max_pixels, low.base_max_pixels)
+        viewer.set_plan_texture_quality(Config.PLAN_TEXTURE_QUALITY_LOW)
+        self.assertEqual(tiles.qualities, [low])
+
+    def test_cleanup_stops_the_tiles_before_the_renderer(self):
+        _app()
+        viewer = OpenGLViewer(None, SimpleNamespace())
+        calls = []
+        viewer._plan_tiles = _FakePlanTiles(calls)
+        viewer._renderer = SimpleNamespace(shutdown=lambda: calls.append("shutdown"))
+        viewer.cleanup()
+        self.assertEqual(calls, ["tiles_shutdown", "shutdown"])
+        self.assertIsNone(viewer._plan_tiles)
+
+    def test_a_new_renderer_gets_a_tile_controller_with_the_quality(self):
+        _app()
+        viewer = OpenGLViewer(None, SimpleNamespace())
+        try:
+            viewer.set_plan_texture_quality(Config.PLAN_TEXTURE_QUALITY_HIGH)
+            with patch(
+                "ost_visualizer.presentation.components.mesh_view.ost_renderer.Renderer"
+            ):
+                self.assertTrue(viewer._ensure_renderer())
+            self.assertIsInstance(viewer._plan_tiles, NativePlanTileController)
+            self.assertEqual(
+                viewer._plan_tiles._quality,
+                plan_texture_quality(Config.PLAN_TEXTURE_QUALITY_HIGH),
+            )
+        finally:
+            viewer.cleanup()
+        self.assertIsNone(viewer._plan_tiles)
 
 
 class MeshViewNativeSurfaceOwnerTests(unittest.TestCase):

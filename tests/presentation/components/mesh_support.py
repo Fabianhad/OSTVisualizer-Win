@@ -7,6 +7,8 @@ from ost_visualizer.presentation.visualization.assets.tower_crane_asset import (
     tower_crane_kit_parts,
 )
 
+FAKE_MAX_TEXTURE_SIZE = 16384
+
 
 class _PlanTextureCall(NamedTuple):
     pixels_rgba: object
@@ -223,6 +225,9 @@ class FakeMeshRenderer:
 
     def clear_plan_texture(self):
         self.clear_plan_texture_calls += 1
+
+    def max_texture_size(self):
+        return FAKE_MAX_TEXTURE_SIZE
 
     def set_plan_texture(self, *args, **call_options):
         self.plan_texture_calls.append(_PlanTextureCall(*args, **call_options))

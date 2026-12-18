@@ -27,6 +27,9 @@ SECTION_CUT_EAST_WEST_TOOLTIP = (
 SECTION_CUT_OFF_TEXT = "off"
 EDGES_TOGGLE_LABEL = "Edges"
 EDGES_TOGGLE_TOOLTIP = "Draw object edges in the 3D view and in HTML exports."
+PLAN_TILES_LOG_TILE_FAILED = (
+    "Plan tile rendering failed for '{file_name}'; the coarser plan stays visible"
+)
 TOWER_CRANE_TOGGLE_LABEL = "Tower crane"
 TOWER_CRANE_TOGGLE_TOOLTIP = (
     "Show the tower crane on count takeoffs whose condition notes contain "
@@ -161,7 +164,16 @@ OPTIONS_TOOLTIP_TOWER_CRANE = (
     "Show the tower crane on count takeoffs whose condition notes contain "
     '"[crane]" in the 3D view and in HTML exports.'
 )
+OPTIONS_LABEL_PLAN_QUALITY = "3D plan quality:"
+OPTIONS_LABEL_PLAN_QUALITY_LOW = "Low ({memory_mb} MB)"
+OPTIONS_LABEL_PLAN_QUALITY_BALANCED = "Balanced ({memory_mb} MB)"
+OPTIONS_LABEL_PLAN_QUALITY_HIGH = "High ({memory_mb} MB)"
+OPTIONS_TOOLTIP_PLAN_QUALITY = (
+    "How sharp the drawing under the 3D model stays when you zoom in; "
+    "higher quality uses more graphics memory."
+)
 OPTIONS_LABEL_ROPING_METHOD = "Roping method for object selection:"
+
 OPTIONS_LABEL_ROPING_TOUCHING = "Touching"
 OPTIONS_LABEL_ROPING_INCLUSIVE = "Inclusive"
 OPTIONS_LABEL_HOTLINK_TARGET = "Open hotlinks in:"

@@ -12,10 +12,12 @@ from ...application.dtos.mesh_geometry_dto import (
     MeshSceneIdentity,
     normalize_scene_page_uids,
 )
+from ...application.render_quality import plan_texture_quality
 from ...domain.dtos.tower_crane_placement_dto import (
     INCHES_PER_METRE,
     TowerCranePlacement,
 )
+from ...domain.entities.config import Config
 from ...domain.entities.file_state import normalize_path
 from ..actions.action_ids import (
     ACTION_DELETE,
@@ -58,6 +60,8 @@ from ..visualization.assets.tower_crane_models import (
     tower_crane_kit,
     tower_crane_layout,
 )
+from ..visualization.native_page_plane import PlanTextureLimits
+from ..visualization.native_plan_tiles import NativePlanTileController
 from ..visualization.render_surface_metrics import RenderSurfaceMetrics
 from . import ost_renderer
 
@@ -113,6 +117,8 @@ class OpenGLViewer(QtWidgets.QWidget):
     edges_visibility_requested = Signal(bool)
     tower_crane_visibility_requested = Signal(bool)
     _mesh_data_ready = Signal(object)
+    _plan_tiles: NativePlanTileController | None = None
+    _plan_texture_quality: str = Config.DEFAULT_PLAN_TEXTURE_QUALITY
 
     def __init__(self, parent: QtWidgets.QWidget | None, color_service) -> None:
         super().__init__(parent)
@@ -253,6 +259,11 @@ class OpenGLViewer(QtWidgets.QWidget):
             if self._pending_camera_reset:
                 self._renderer.camera.reset()
                 self._pending_camera_reset = False
+            self._plan_tiles = NativePlanTileController(
+                self._renderer,
+                self.update,
+                plan_texture_quality(self._plan_texture_quality),
+            )
         except Exception:
             renderer = self._renderer
             self._renderer = None
@@ -270,6 +281,8 @@ class OpenGLViewer(QtWidgets.QWidget):
 
     def paintEvent(self, event: QtGui.QPaintEvent | None = None) -> None:
         if self._ensure_renderer():
+            if self._plan_tiles is not None:
+                self._plan_tiles.prepare_frame()
             self._renderer.render()
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
@@ -1113,6 +1126,30 @@ class OpenGLViewer(QtWidgets.QWidget):
     ) -> None:
         self._plan_texture_provider = provider
 
+    def set_plan_texture_quality(self, quality: str) -> None:
+        if quality == self._plan_texture_quality:
+            return
+        self._plan_texture_quality = quality
+        if self._plan_tiles is not None:
+            self._plan_tiles.configure(plan_texture_quality(quality))
+        self.update_plan_texture()
+
+    def _plan_texture_limits(self) -> PlanTextureLimits:
+        max_texture_size = int(self._renderer.max_texture_size() or 0)
+        if max_texture_size <= 0:
+            max_texture_size = PlanTextureLimits().max_texture_size
+        return PlanTextureLimits(
+            max_texture_size=max_texture_size,
+            base_max_pixels=plan_texture_quality(
+                self._plan_texture_quality
+            ).base_max_pixels,
+        )
+
+    def _clear_plan_texture(self) -> None:
+        self._renderer.clear_plan_texture()
+        if self._plan_tiles is not None:
+            self._plan_tiles.set_plane(None)
+
     def update_plan_texture(self) -> None:
         if (
             not self._renderer
@@ -1361,7 +1398,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         else:
             self._current_plan_texture = None
             self._has_visible_plan_texture = False
-            self._renderer.clear_plan_texture()
+            self._clear_plan_texture()
 
     def _present_applied_scene(self, *, is_same_bid: bool, was_loading: bool) -> None:
         if not self._has_renderable_content():
@@ -1402,7 +1439,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._tower_crane_count = 0
         if self._renderer:
             self._renderer.scene.clear()
-            self._renderer.clear_plan_texture()
+            self._clear_plan_texture()
         self.suspend_rendering()
         if self._renderer:
             self._renderer.clear_frame()
@@ -1442,7 +1479,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._stop_native_camera_inertia()
         if self._renderer:
             self._renderer.scene.clear()
-            self._renderer.clear_plan_texture()
+            self._clear_plan_texture()
         self._current_plan_texture = None
         self._has_visible_plan_texture = False
         self.suspend_rendering()
@@ -1542,14 +1579,15 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._current_plan_texture = None
         self._has_visible_plan_texture = False
         if not self._plan_texture_provider:
-            self._renderer.clear_plan_texture()
+            self._clear_plan_texture()
             return
         data = self._plan_texture_provider(
             self._requested_scene_page_uids or (),
             self._page_floor_elevations,
+            self._plan_texture_limits(),
         )
         if data is None:
-            self._renderer.clear_plan_texture()
+            self._clear_plan_texture()
             return
         self._renderer.set_plan_texture(
             data.pixels_rgba,
@@ -1567,6 +1605,8 @@ class OpenGLViewer(QtWidgets.QWidget):
         )
         self._current_plan_texture = data
         self._has_visible_plan_texture = bool(data.visible)
+        if self._plan_tiles is not None:
+            self._plan_tiles.set_plane(data)
 
     @property
     def has_renderable_content(self) -> bool:
@@ -1644,7 +1684,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._camera_initialized_for_scene = False
         if self._renderer:
             self._renderer.scene.clear()
-            self._renderer.clear_plan_texture()
+            self._clear_plan_texture()
             self._renderer.camera.reset()
         else:
             self._pending_camera_reset = True
@@ -1713,11 +1753,19 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._surface_metrics_timer.timeout.disconnect(self._refresh_surface_metrics)
         self._surface_metrics_timer.deleteLater()
         self._surface_metrics_timer = None
+        plan_tiles = self._plan_tiles
+        self._plan_tiles = None
+        if plan_tiles is not None:
+            try:
+                plan_tiles.shutdown()
+            except Exception:
+                logger.exception("Failed to stop the plan tile worker during cleanup")
         renderer = self._renderer
         self._renderer = None
         if renderer is not None:
             try:
                 renderer.shutdown()
+
             except Exception:
                 logger.exception("Failed to shut down ost_renderer during cleanup")
         self._render_surface_size = None

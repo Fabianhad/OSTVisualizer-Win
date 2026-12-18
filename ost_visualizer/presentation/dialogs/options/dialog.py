@@ -169,6 +169,7 @@ class OptionsDialog(QtWidgets.QDialog):
         self._grayscale_check = tab.grayscale_check
         self._edges_check = tab.edges_check
         self._tower_crane_check = tab.tower_crane_check
+        self._plan_quality_combo = tab.plan_quality_combo
         self._roping_touching_radio = tab.roping_touching_radio
         self._roping_inclusive_radio = tab.roping_inclusive_radio
         self._hotlink_view_radio = tab.hotlink_view_radio
@@ -221,6 +222,14 @@ class OptionsDialog(QtWidgets.QDialog):
         self._grayscale_check.setChecked(self._applied_config.grayscale_enabled)
         self._edges_check.setChecked(self._applied_config.show_edges)
         self._tower_crane_check.setChecked(self._applied_config.show_tower_crane)
+        self._plan_quality_combo.setCurrentIndex(
+            max(
+                0,
+                self._plan_quality_combo.findData(
+                    self._applied_config.plan_texture_quality
+                ),
+            )
+        )
         self._roping_inclusive_radio.setChecked(
             self._applied_config.roping_selection_method
             == Config.ROPING_SELECTION_INCLUSIVE
@@ -443,6 +452,7 @@ class OptionsDialog(QtWidgets.QDialog):
             self._update_apply_enabled
         )
         self._auto_zoom_spin.valueChanged.connect(self._update_apply_enabled)
+        self._plan_quality_combo.currentIndexChanged.connect(self._update_apply_enabled)
 
     def _collect_widget_config(self) -> Config:
         display_mode_3d = self._selected_display_mode("3d")
@@ -458,6 +468,7 @@ class OptionsDialog(QtWidgets.QDialog):
             grayscale_enabled=self._grayscale_check.isChecked(),
             show_edges=self._edges_check.isChecked(),
             show_tower_crane=self._tower_crane_check.isChecked(),
+            plan_texture_quality=self._plan_quality_combo.currentData(),
             show_toolbar_text=self._toolbar_text_check.isChecked(),
             hidden_takeoff_toolbar_items=self._takeoff_toolbar_tab.hidden_items(),
             roping_selection_method=(

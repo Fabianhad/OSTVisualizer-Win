@@ -24,7 +24,15 @@ namespace ost_renderer
 {
     namespace
     {
-        void unpack_vec3(std::vector<Vec3> &out, const std::vector<float> &flat)
+        constexpr GLenum GL_TEXTURE_MAX_ANISOTROPY_VALUE = 0x84FE;
+        constexpr GLenum GL_MAX_TEXTURE_MAX_ANISOTROPY_VALUE = 0x84FF;
+        constexpr float PLAN_TEXTURE_MAX_ANISOTROPY = 16.0f;
+        constexpr int PLAN_TEXTURE_LEVEL_PROBE_LIMIT = 32;
+        constexpr size_t PLAN_TILE_CORNER_VALUES = 12;
+        constexpr size_t PLAN_TILE_TEXCOORD_VALUES = 8;
+        constexpr int PLAN_TILE_VERTEX_VALUES = 20;
+        void unpack_vec3(
+std::vector<Vec3> &out, const std::vector<float> &flat)
         {
             out.clear();
             out.reserve(flat.size() / 3);
@@ -1027,6 +1035,20 @@ void main() {
         GLuint scene_fbo = 0, scene_texture = 0;
         GLuint sel_mask_fbo = 0, sel_mask_texture = 0;
         GLuint plan_texture = 0;
+        int plan_texture_width = 0;
+        int plan_texture_height = 0;
+        GLint max_texture_size_px = 0;
+        float max_texture_anisotropy = 1.0f;
+        struct PlanTile
+        {
+            GLuint texture = 0;
+            GLuint vao = 0;
+            GLuint vbo = 0;
+            size_t bytes = 0;
+        };
+        std::unordered_map<int64_t, PlanTile> plan_tiles;
+        std::vector<int64_t> plan_tile_draw_list;
+        size_t plan_tile_bytes = 0;
         GLuint plan_vao = 0;
         GLuint plan_vbo = 0;
         GLuint plan_ebo = 0;
@@ -1124,6 +1146,23 @@ void main() {
         void set_plan_texture_visibility(bool visible);
         void set_plan_texture_opacity(float opacity);
         bool has_visible_plan_texture() const;
+        PlanTextureState plan_texture_state() const;
+        PlanViewState plan_view_state() const;
+        void upload_plan_tile(
+            int64_t tile_id,
+            const std::string &pixels_rgba,
+            int width_px,
+            int height_px,
+            const std::vector<float> &corners,
+            const std::vector<float> &texcoords);
+        void release_plan_tile(PlanTile &tile);
+        void remove_plan_tile(int64_t tile_id);
+        void clear_plan_tiles();
+        void set_plan_tile_draw_list(const std::vector<int64_t> &tile_ids);
+        int drawn_plan_tile_count() const;
+        void render_plan_tiles();
+        void query_texture_limits();
+        void apply_plan_texture_filtering();
         void render_plan_texture();
         void render_opaque();
         void render_transparent();
@@ -1256,6 +1295,7 @@ void main() {
 #endif
         if (!gladLoadGL())
             return false;
+        query_texture_limits();
         glEnable(GL_MULTISAMPLE);
         glEnable(GL_LINE_SMOOTH);
         glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
@@ -2166,9 +2206,7 @@ void main() {
 #ifdef _WIN32
         ContextGuard guard(hdc, hglrc);
 #endif
-        GLint max_texture_size = 0;
-        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);
-        if (max_texture_size > 0 && (width_px > max_texture_size || height_px > max_texture_size))
+        if (max_texture_size_px > 0 && (width_px > max_texture_size_px || height_px > max_texture_size_px))
             throw std::invalid_argument("Plan texture exceeds GPU maximum texture size");
         if (!plan_texture)
             glGenTextures(1, &plan_texture);
@@ -2184,10 +2222,9 @@ void main() {
             GL_RGBA,
             GL_UNSIGNED_BYTE,
             reinterpret_cast<const unsigned char *>(pixels_rgba.data()));
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        apply_plan_texture_filtering();
+        plan_texture_width = width_px;
+        plan_texture_height = height_px;
         const float half_width = page_width * 0.5f;
         const float half_height = page_height * 0.5f;
         const float min_x = plane_x - half_width;
@@ -2244,6 +2281,9 @@ void main() {
             glDeleteTextures(1, &plan_texture);
             plan_texture = 0;
         }
+        plan_texture_width = 0;
+        plan_texture_height = 0;
+        clear_plan_tiles();
         if (plan_vao)
         {
             glDeleteVertexArrays(1, &plan_vao);
@@ -2271,6 +2311,244 @@ void main() {
     {
         plan_texture_opacity = glm::clamp(opacity, 0.0f, 1.0f);
     }
+    void Renderer::Impl::query_texture_limits()
+    {
+        max_texture_size_px = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size_px);
+        max_texture_anisotropy = 1.0f;
+        GLint extension_count = 0;
+        glGetIntegerv(GL_NUM_EXTENSIONS, &extension_count);
+        bool supported = false;
+        for (GLint index = 0; index < extension_count && !supported; ++index)
+        {
+            const char *name = reinterpret_cast<const char *>(glGetStringi(GL_EXTENSIONS, static_cast<GLuint>(index)));
+            if (!name)
+                continue;
+            supported = std::strcmp(name, "GL_ARB_texture_filter_anisotropic") == 0 ||
+                        std::strcmp(name, "GL_EXT_texture_filter_anisotropic") == 0;
+        }
+        if (!supported)
+            return;
+        GLfloat limit = 1.0f;
+        glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_VALUE, &limit);
+        if (glGetError() == GL_NO_ERROR && std::isfinite(limit) && limit >= 1.0f)
+            max_texture_anisotropy = limit;
+    }
+    void Renderer::Impl::apply_plan_texture_filtering()
+    {
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        if (max_texture_anisotropy > 1.0f)
+            glTexParameterf(
+                GL_TEXTURE_2D,
+                GL_TEXTURE_MAX_ANISOTROPY_VALUE,
+                std::min(max_texture_anisotropy, PLAN_TEXTURE_MAX_ANISOTROPY));
+    }
+    void Renderer::Impl::upload_plan_tile(
+        int64_t tile_id,
+        const std::string &pixels_rgba,
+        int width_px,
+        int height_px,
+        const std::vector<float> &corners,
+        const std::vector<float> &texcoords)
+    {
+        if (width_px <= 0 || height_px <= 0)
+            throw std::invalid_argument("Plan tile dimensions must be positive");
+        const size_t expected_size = static_cast<size_t>(width_px) * static_cast<size_t>(height_px) * 4;
+        if (pixels_rgba.size() != expected_size)
+            throw std::invalid_argument("Plan tile RGBA buffer length does not match dimensions");
+        if (corners.size() != PLAN_TILE_CORNER_VALUES || texcoords.size() != PLAN_TILE_TEXCOORD_VALUES)
+            throw std::invalid_argument("Plan tile needs four corners and four texture coordinates");
+        for (float value : corners)
+            if (!std::isfinite(value))
+                throw std::invalid_argument("Plan tile corners must be finite");
+        if (max_texture_size_px > 0 && (width_px > max_texture_size_px || height_px > max_texture_size_px))
+            throw std::invalid_argument("Plan tile exceeds GPU maximum texture size");
+        if (!initialized)
+            return;
+#ifdef _WIN32
+        ContextGuard guard(hdc, hglrc);
+#endif
+        PlanTile &tile = plan_tiles[tile_id];
+        release_plan_tile(tile);
+        glGenTextures(1, &tile.texture);
+        glBindTexture(GL_TEXTURE_2D, tile.texture);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(
+            GL_TEXTURE_2D,
+            0,
+            GL_RGBA8,
+            width_px,
+            height_px,
+            0,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            reinterpret_cast<const unsigned char *>(pixels_rgba.data()));
+        apply_plan_texture_filtering();
+        glBindTexture(GL_TEXTURE_2D, 0);
+        size_t bytes = 0;
+        for (int level_width = width_px, level_height = height_px;; level_width /= 2, level_height /= 2)
+        {
+            level_width = std::max(1, level_width);
+            level_height = std::max(1, level_height);
+            bytes += static_cast<size_t>(level_width) * static_cast<size_t>(level_height) * 4;
+            if (level_width == 1 && level_height == 1)
+                break;
+        }
+        tile.bytes = bytes;
+        plan_tile_bytes += bytes;
+        float vertices[PLAN_TILE_VERTEX_VALUES];
+        for (int corner = 0; corner < 4; ++corner)
+        {
+            vertices[corner * 5 + 0] = corners[corner * 3 + 0];
+            vertices[corner * 5 + 1] = corners[corner * 3 + 1];
+            vertices[corner * 5 + 2] = corners[corner * 3 + 2];
+            vertices[corner * 5 + 3] = texcoords[corner * 2 + 0];
+            vertices[corner * 5 + 4] = texcoords[corner * 2 + 1];
+        }
+        glGenVertexArrays(1, &tile.vao);
+        glGenBuffers(1, &tile.vbo);
+        glBindVertexArray(tile.vao);
+        glBindBuffer(GL_ARRAY_BUFFER, tile.vbo);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), 0);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)(3 * sizeof(float)));
+        glBindVertexArray(0);
+    }
+    PlanViewState Renderer::Impl::plan_view_state() const
+    {
+        PlanViewState state;
+        glm::mat4 view;
+        camera->get_view_matrix(glm::value_ptr(view));
+        const glm::mat4 view_projection = projection_matrix() * view;
+        const float *values = glm::value_ptr(view_projection);
+        for (int index = 0; index < 16; ++index)
+            state.view_projection[index] = values[index];
+        state.eye[0] = camera->position.x;
+        state.eye[1] = camera->position.y;
+        state.eye[2] = camera->position.z;
+        state.viewport_width = width;
+        state.viewport_height = height;
+        const float half_fov = glm::radians(camera->fov) * 0.5f;
+        state.focal_px = static_cast<float>(height) / (2.0f * std::tan(half_fov));
+        return state;
+    }
+    void Renderer::Impl::release_plan_tile(PlanTile &tile)
+    {
+        if (tile.texture)
+            glDeleteTextures(1, &tile.texture);
+        if (tile.vao)
+            glDeleteVertexArrays(1, &tile.vao);
+        if (tile.vbo)
+            glDeleteBuffers(1, &tile.vbo);
+        plan_tile_bytes -= std::min(plan_tile_bytes, tile.bytes);
+        tile = PlanTile();
+    }
+    void Renderer::Impl::remove_plan_tile(int64_t tile_id)
+    {
+        auto found = plan_tiles.find(tile_id);
+        if (found == plan_tiles.end())
+            return;
+        if (initialized)
+        {
+#ifdef _WIN32
+            ContextGuard guard(hdc, hglrc);
+#endif
+            release_plan_tile(found->second);
+        }
+        plan_tiles.erase(found);
+    }
+    void Renderer::Impl::clear_plan_tiles()
+    {
+        if (initialized && !plan_tiles.empty())
+        {
+#ifdef _WIN32
+            ContextGuard guard(hdc, hglrc);
+#endif
+            for (auto &entry : plan_tiles)
+                release_plan_tile(entry.second);
+        }
+        plan_tiles.clear();
+        plan_tile_draw_list.clear();
+        plan_tile_bytes = 0;
+    }
+    void Renderer::Impl::set_plan_tile_draw_list(const std::vector<int64_t> &tile_ids)
+    {
+        plan_tile_draw_list = tile_ids;
+    }
+    int Renderer::Impl::drawn_plan_tile_count() const
+    {
+        int count = 0;
+        for (int64_t tile_id : plan_tile_draw_list)
+            if (plan_tiles.count(tile_id))
+                ++count;
+        return count;
+    }
+    void Renderer::Impl::render_plan_tiles()
+    {
+        if (plan_tile_draw_list.empty())
+            return;
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        for (int64_t tile_id : plan_tile_draw_list)
+        {
+            auto found = plan_tiles.find(tile_id);
+            if (found == plan_tiles.end() || !found->second.texture)
+                continue;
+            glBindTexture(GL_TEXTURE_2D, found->second.texture);
+            glBindVertexArray(found->second.vao);
+            glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+        }
+        glBindVertexArray(0);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+    }
+    PlanTextureState Renderer::Impl::plan_texture_state() const
+    {
+        PlanTextureState state;
+        state.tile_count = static_cast<int>(plan_tiles.size());
+        state.tile_bytes = plan_tile_bytes;
+        state.drawn_tiles = drawn_plan_tile_count();
+        state.max_texture_size = max_texture_size_px;
+        state.max_anisotropy = max_texture_anisotropy;
+        state.ready = plan_texture_ready && plan_texture != 0;
+        state.visible = plan_texture_visible;
+        state.width = plan_texture_width;
+        state.height = plan_texture_height;
+        if (!initialized || !state.ready)
+            return state;
+#ifdef _WIN32
+        ContextGuard guard(hdc, hglrc);
+#endif
+        glBindTexture(GL_TEXTURE_2D, plan_texture);
+        GLint min_filter = 0;
+        GLint mag_filter = 0;
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &min_filter);
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &mag_filter);
+        state.min_filter = min_filter;
+        state.mag_filter = mag_filter;
+        GLfloat anisotropy = 1.0f;
+        if (max_texture_anisotropy > 1.0f)
+            glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_VALUE, &anisotropy);
+        state.anisotropy = anisotropy;
+        int levels = 0;
+        for (int level = 0; level < PLAN_TEXTURE_LEVEL_PROBE_LIMIT; ++level)
+        {
+            GLint level_width = 0;
+            glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_WIDTH, &level_width);
+            if (level_width <= 0)
+                break;
+            levels = level + 1;
+        }
+        state.mip_levels = levels;
+        glBindTexture(GL_TEXTURE_2D, 0);
+        return state;
+    }
     bool Renderer::Impl::has_visible_plan_texture() const
     {
         return plan_texture_ready && plan_texture_visible && plan_texture != 0 && plan_vao != 0;
@@ -2292,6 +2570,7 @@ void main() {
         glBindVertexArray(plan_vao);
         glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
         glBindVertexArray(0);
+        render_plan_tiles();
     }
     void Renderer::Impl::render_opaque()
     {
@@ -2577,6 +2856,28 @@ void main() {
             flip_v);
     }
     void Renderer::clear_plan_texture() { pImpl->clear_plan_texture(); }
+    PlanTextureState Renderer::plan_texture_state() const { return pImpl->plan_texture_state(); }
+    void Renderer::upload_plan_tile(
+        int64_t tile_id,
+        const std::string &pixels_rgba,
+        int width_px,
+        int height_px,
+        const std::vector<float> &corners,
+        const std::vector<float> &texcoords)
+    {
+        pImpl->upload_plan_tile(tile_id, pixels_rgba, width_px, height_px, corners, texcoords);
+    }
+    PlanViewState Renderer::plan_view_state() const { return pImpl->plan_view_state(); }
+    void Renderer::remove_plan_tile(int64_t tile_id) { pImpl->remove_plan_tile(tile_id); }
+
+    void Renderer::clear_plan_tiles() { pImpl->clear_plan_tiles(); }
+    void Renderer::set_plan_tile_draw_list(const std::vector<int64_t> &tile_ids)
+    {
+        pImpl->set_plan_tile_draw_list(tile_ids);
+    }
+
+    int Renderer::max_texture_size() const { return pImpl->plan_texture_state().max_texture_size; }
+
     void Renderer::set_plan_texture_visibility(bool visible)
     {
         pImpl->set_plan_texture_visibility(visible);

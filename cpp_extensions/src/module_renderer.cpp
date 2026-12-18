@@ -172,6 +172,71 @@ NB_MODULE(ost_renderer, m)
             "flip_u"_a,
             "flip_v"_a)
         .def("clear_plan_texture", &Renderer::clear_plan_texture)
+        .def(
+            "plan_texture_state",
+            [](const Renderer &renderer)
+            {
+                const PlanTextureState state = renderer.plan_texture_state();
+                nb::dict result;
+                result["ready"] = state.ready;
+                result["visible"] = state.visible;
+                result["width"] = state.width;
+                result["height"] = state.height;
+                result["mip_levels"] = state.mip_levels;
+                result["min_filter"] = state.min_filter;
+                result["mag_filter"] = state.mag_filter;
+                result["anisotropy"] = state.anisotropy;
+                result["max_anisotropy"] = state.max_anisotropy;
+                result["max_texture_size"] = state.max_texture_size;
+                result["tile_count"] = state.tile_count;
+                result["tile_bytes"] = state.tile_bytes;
+                result["drawn_tiles"] = state.drawn_tiles;
+                return result;
+            })
+        .def("max_texture_size", &Renderer::max_texture_size)
+        .def(
+            "plan_view_state",
+            [](const Renderer &renderer)
+            {
+                const PlanViewState state = renderer.plan_view_state();
+                std::vector<float> view_projection(state.view_projection, state.view_projection + 16);
+                nb::dict result;
+                result["view_projection"] = view_projection;
+                result["eye"] = nb::make_tuple(state.eye[0], state.eye[1], state.eye[2]);
+                result["focal_px"] = state.focal_px;
+                result["viewport"] = nb::make_tuple(state.viewport_width, state.viewport_height);
+                return result;
+            })
+
+        .def(
+            "upload_plan_tile",
+            [](Renderer &renderer,
+               int64_t tile_id,
+               nb::bytes pixels_rgba,
+               int width_px,
+               int height_px,
+               const std::vector<float> &corners,
+               const std::vector<float> &texcoords)
+            {
+                renderer.upload_plan_tile(
+                    tile_id,
+                    bytes_to_string(pixels_rgba, "pixels_rgba"),
+                    width_px,
+                    height_px,
+                    corners,
+                    texcoords);
+            },
+            "tile_id"_a,
+            "pixels_rgba"_a,
+            "width_px"_a,
+            "height_px"_a,
+            "corners"_a,
+            "texcoords"_a)
+        .def("remove_plan_tile", &Renderer::remove_plan_tile, "tile_id"_a)
+        .def("clear_plan_tiles", &Renderer::clear_plan_tiles)
+        .def("set_plan_tile_draw_list", &Renderer::set_plan_tile_draw_list, "tile_ids"_a)
+
+
         .def("set_plan_texture_visibility", &Renderer::set_plan_texture_visibility, "visible")
         .def("set_plan_texture_opacity", &Renderer::set_plan_texture_opacity, "opacity")
         .def("set_edges_visible", &Renderer::set_edges_visible, "visible")

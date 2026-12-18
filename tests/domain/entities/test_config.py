@@ -295,6 +295,7 @@ def custom_config():
         inactive_object_color="#1c1d1e",
         theme="dark",
         pdf_page_naming="file_name",
+        plan_texture_quality="high",
     )
 
 
@@ -374,7 +375,13 @@ class LegacyConfigDictTests(unittest.TestCase):
         del legacy["theme"]
         self.assertEqual(Config.from_dict(legacy).theme, "system")
 
+    def test_a_config_saved_before_the_plan_quality_setting_is_balanced(self):
+        legacy = Config().to_dict()
+        del legacy["plan_texture_quality"]
+        self.assertEqual(Config.from_dict(legacy).plan_texture_quality, "balanced")
+
     def test_a_config_saved_before_the_setting_keeps_extracted_names(self):
+
         legacy = Config().to_dict()
         del legacy["pdf_page_naming"]
         self.assertEqual(Config.from_dict(legacy).pdf_page_naming, "extracted")

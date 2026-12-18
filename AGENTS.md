@@ -504,6 +504,49 @@ infrastructure ----------|
   blend one or two MSAA samples of a hidden line (a line has one depth across
   its width); `tests/integration/native/test_renderer_edge_depth.py` (real GL,
   `QT_QPA_PLATFORM=windows`) holds both bounds.
+- Plan tile pyramid (both viewers). The plan page on the ground plane is a
+  mipmapped base texture (`LINEAR_MIPMAP_LINEAR`, the GPU's maximum
+  anisotropy up to 16, clamp to edge) plus tiles of more detail near the
+  camera. The tile math lives once in `domain/services/plan_tile_pyramid.py`
+  (512 px tiles with a 2 px overlap in 516 px textures, levels of 2x, edge
+  quads clipped to the page, refine while texels per screen pixel are below
+  2^(bias - 0.5), distance to the tile's closest point, clip-space frustum
+  culling, a cap on selected tiles) and `viewer.html`'s `createPlanTileMath`
+  mirrors it line for line: `tests/integration/rendering/test_export_plan_tiles.py`
+  runs the script under Node against the Python reference, so change both
+  together. Tiles draw after the base in coarse-to-fine order with depth test
+  and depth writes off, so the base alone writes the plan's depth (the depth
+  and edge rule above holds) and a missing tile shows its nearest loaded
+  ancestor or the base, never a hole. Only tiles finer than the base are
+  requested, and an LRU cache never evicts a tile being drawn.
+- Native plan tiles: `NativePlanTileController`
+  (`presentation/visualization/native_plan_tiles.py`) selects in
+  `MeshView.paintEvent`, uploads at most 4 tiles a frame and keeps
+  `PlanTileCache` under the GPU budget of the Options "3D plan quality" preset
+  (`application/render_quality.py` `PLAN_TEXTURE_QUALITIES`, Low, Balanced
+  (default) or High, which also set the base pixel limit and the finest tile
+  scale). Tiles render on one worker thread (`PlanTileWorker`, its own
+  `PageRenderer`, so one pdfium job at a time and one tile per `pdfium_lock`
+  hold); a `RenderCancelToken` stops a job the camera no longer wants and
+  results reach the GUI thread through a queued signal. Tiles exist only in
+  original-only display mode for PDF or raster pages turned by multiples of 90
+  degrees; overlay and composite modes keep the single texture, so overlay
+  alignment does not change. A new page, source file or finest scale starts a
+  new generation that drops older results; a failed tile logs once per
+  generation and keeps its parent; closing the view stops the worker and
+  releases every tile. `tests/integration/rendering/test_plan_tile_hunt.py`
+  is the seeded hunt (`OSTV_SLOW_TESTS=1` runs 3000 seeds) and
+  `tests/integration/native/test_renderer_plan_tiles.py` the real-GL seam,
+  hole, order and depth checks.
+- Export plan tiles: nothing is baked and the PDF stays embedded once (the 2D
+  plan view draws it). The 3D base is a high-quality downscale of the 216 dpi
+  page canvas to about 144 dpi (`planBaseCanvasScale`, capped by the GPU
+  texture size and 32 Mpx). Tiles render on demand with the loaded pdf.js
+  (`getViewport` offsets, one render at a time, started and continued in idle
+  callbacks, cancelled when the camera moves on, a 128 MiB LRU), and the first
+  pdf.js failure warns once in the console and leaves only the base. Texture
+  canvases are freed after upload. The size check in that test file keeps the
+  export from embedding images or a second copy of the PDF.
 - The HTML export (`threejs/templates/viewer.html`) copies the native shading:
   the Lambert lights of `renderer.cpp` mapped from Z-up to Y-up as (x, z, -y),
   no tone mapping or color conversion, the `alpha < 0.99` transparency split
@@ -1012,6 +1055,8 @@ infrastructure ----------|
   values without treating the safety floor as ordinary low quality. Zoom-based
   high-resolution rendering remains a separate dynamic policy. Raster prefetch
   admission uses native source pixel dimensions, not plan point geometry.
+  The 3D plan presets (`PlanTextureQuality`) are separate again: a base pixel
+  limit, a tile GPU budget and a finest tile scale per Options choice.
 - PDF export requests snapshot their authoritative page, takeoff, condition,
   annotation, page-area, and display-mode state on the Qt thread after the
   destination is chosen. Export workers must not read live project entities.

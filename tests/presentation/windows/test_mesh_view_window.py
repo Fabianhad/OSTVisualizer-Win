@@ -410,6 +410,17 @@ class MeshWindowTowerCraneTests(unittest.TestCase):
         self.assertEqual(calls, [cranes, ("visible", False)])
 
 
+class MeshWindowPlanQualityTests(unittest.TestCase):
+    def test_the_plan_quality_reaches_the_viewer_while_one_exists(self):
+        calls = []
+        window = MeshViewWindow.__new__(MeshViewWindow)
+        window.viewer = SimpleNamespace(set_plan_texture_quality=calls.append)
+        MeshViewWindow.set_plan_texture_quality(window, "high")
+        window.viewer = None
+        MeshViewWindow.set_plan_texture_quality(window, "low")
+        self.assertEqual(calls, ["high"])
+
+
 def _native_renderer_off(_viewer):
     return False
 

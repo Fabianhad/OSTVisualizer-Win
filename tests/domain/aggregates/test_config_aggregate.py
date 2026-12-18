@@ -1144,3 +1144,38 @@ class PdfPageNamingConfigTests(unittest.TestCase):
             ],
         )
         self.assertEqual(repository.saved[-1].pdf_page_naming, "extracted")
+
+
+class PlanTextureQualityConfigTests(unittest.TestCase):
+    def test_the_choices_are_low_balanced_and_high_with_balanced_by_default(self):
+        self.assertEqual(
+            ConfigAggregate.VALID_PLAN_TEXTURE_QUALITIES, {"low", "balanced", "high"}
+        )
+        self.assertEqual(Config().plan_texture_quality, "balanced")
+        for value in ("low", "balanced", "high"):
+            with self.subTest(value=value):
+                config = replace(Config(), plan_texture_quality=value)
+                self.assertEqual(
+                    Config.from_dict(config.to_dict()).plan_texture_quality, value
+                )
+                aggregate, repository = _loaded(config)
+                self.assertEqual(aggregate.snapshot().plan_texture_quality, value)
+                self.assertEqual(aggregate.plan_texture_quality, value)
+                self.assertEqual(repository.saved, [])
+
+    def test_an_unknown_value_falls_back_to_balanced_with_one_warning(self):
+        data = Config().to_dict()
+        data["plan_texture_quality"] = "ultra"
+        logger = _RecordingLogger()
+        aggregate, repository = _loaded(Config.from_dict(data), logger)
+        self.assertEqual(aggregate.snapshot().plan_texture_quality, "balanced")
+        self.assertEqual(
+            logger.messages(),
+            [
+                (
+                    "Invalid plan_texture_quality 'ultra' in config; using default "
+                    "'balanced'"
+                )
+            ],
+        )
+        self.assertEqual(repository.saved[-1].plan_texture_quality, "balanced")

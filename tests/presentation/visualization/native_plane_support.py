@@ -23,7 +23,14 @@ class FakePageCache:
     def __init__(self, image):
         self.image = image
         self.calls = []
+        self.page_size = (720.0, 360.0)
 
     def get_page(self, file_path, page_index=0, scale=1.0, rotation=0):
         self.calls.append((file_path, page_index, scale, rotation))
         return self.image
+
+    def get_page_size(self, _file_path, _page_index=0):
+        return self.page_size
+
+    def file_signature(self, file_path):
+        return ("signature", file_path)

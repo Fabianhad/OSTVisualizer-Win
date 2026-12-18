@@ -37,6 +37,13 @@ class ConfigAggregate:
     VALID_PDF_PAGE_NAMINGS = frozenset(
         {Config.PDF_PAGE_NAMING_EXTRACTED, Config.PDF_PAGE_NAMING_FILE_NAME}
     )
+    VALID_PLAN_TEXTURE_QUALITIES = frozenset(
+        {
+            Config.PLAN_TEXTURE_QUALITY_LOW,
+            Config.PLAN_TEXTURE_QUALITY_BALANCED,
+            Config.PLAN_TEXTURE_QUALITY_HIGH,
+        }
+    )
     VALID_THEMES = frozenset(
         {
             Config.THEME_SYSTEM,
@@ -118,6 +125,10 @@ class ConfigAggregate:
     @property
     def show_tower_crane(self) -> bool:
         return self._config.show_tower_crane
+
+    @property
+    def plan_texture_quality(self) -> str:
+        return self._config.plan_texture_quality
 
     @property
     def default_auto_zoom_level(self) -> int:
@@ -316,6 +327,7 @@ class ConfigAggregate:
         validated = Config(
             theme=choices["theme"],
             pdf_page_naming=choices["pdf_page_naming"],
+            plan_texture_quality=choices["plan_texture_quality"],
             display_modes_synced=display_modes_synced,
             display_mode_3d=display_mode_3d,
             display_mode_2d=display_mode_2d,
@@ -452,11 +464,23 @@ class ConfigAggregate:
             )
             pdf_page_naming = Config.DEFAULT_PDF_PAGE_NAMING
             changed = True
+        plan_texture_quality = config.plan_texture_quality
+        if plan_texture_quality not in self.VALID_PLAN_TEXTURE_QUALITIES:
+            self.logger.warning(
+                CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
+                    field_name="plan_texture_quality",
+                    configured_value=config.plan_texture_quality,
+                    default=Config.DEFAULT_PLAN_TEXTURE_QUALITY,
+                )
+            )
+            plan_texture_quality = Config.DEFAULT_PLAN_TEXTURE_QUALITY
+            changed = True
         return {
             "roping_selection_method": roping_selection_method,
             "hotlink_target": hotlink_target,
             "theme": theme,
             "pdf_page_naming": pdf_page_naming,
+            "plan_texture_quality": plan_texture_quality,
         }, changed
 
     @staticmethod

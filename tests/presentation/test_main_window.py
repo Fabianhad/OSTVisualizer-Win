@@ -2507,6 +2507,9 @@ class MainWindowPreferenceTests(unittest.TestCase):
             def set_tower_crane_visible(self, visible):
                 pass
 
+            def set_plan_texture_quality(self, quality):
+                pass
+
         class FakeWindow:
             def __init__(self):
                 self._config_model = config_model
@@ -6725,10 +6728,14 @@ class MainWindowA3PageAndAreaContextTests(unittest.TestCase):
         window._workspace_state_model = SimpleNamespace(state=state)
         edge_calls = []
         crane_calls = []
+        quality_calls = []
         mesh_window = SimpleNamespace(
             set_edges_visible=lambda visible: edge_calls.append(("detached", visible)),
             set_tower_crane_visible=lambda visible: crane_calls.append(
                 ("detached", visible)
+            ),
+            set_plan_texture_quality=lambda quality: quality_calls.append(
+                ("detached", quality)
             ),
         )
         window.opengl_viewer = SimpleNamespace(
@@ -6736,8 +6743,13 @@ class MainWindowA3PageAndAreaContextTests(unittest.TestCase):
             set_tower_crane_visible=lambda visible: crane_calls.append(
                 ("embedded", visible)
             ),
+            set_plan_texture_quality=lambda quality: quality_calls.append(
+                ("embedded", quality)
+            ),
         )
-        window._config_model = SimpleNamespace(show_edges=True, show_tower_crane=False)
+        window._config_model = SimpleNamespace(
+            show_edges=True, show_tower_crane=False, plan_texture_quality="low"
+        )
         window.handlers = SimpleNamespace(
             ui_event=SimpleNamespace(
                 set_mesh_window_visible=lambda visible, **kwargs: calls.append(
@@ -6768,6 +6780,8 @@ class MainWindowA3PageAndAreaContextTests(unittest.TestCase):
         self.assertTrue(visible)
         self.assertEqual(edge_calls, [("embedded", True), ("detached", True)])
         self.assertEqual(crane_calls, [("embedded", False), ("detached", False)])
+        self.assertEqual(quality_calls, [("embedded", "low"), ("detached", "low")])
+
         self.assertEqual(bytes(kwargs["initial_geometry"]), b"saved")
         self.assertIs(kwargs["initial_is_maximized"], False)
         self.assertTrue(window._mesh_window_action.isChecked())
