@@ -472,6 +472,7 @@ namespace ost_renderer
             mesh.positions.push_back(v.x);
             mesh.positions.push_back(v.y);
             mesh.positions.push_back(v.z);
+            mesh.bounds.expand(v);
         }
         mesh.indices = data.indices;
         struct Vertex
@@ -580,6 +581,15 @@ out float vTinted;
 uniform mat4 model;
 uniform mat4 view;
 uniform mat4 projection;
+#ifdef EDGE_DEPTH_PULL
+uniform float edgePixelSpan;
+const float EDGE_DEPTH_PULL_LIMIT = 0.5;
+float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
+    if (eyeDepth <= 0.0) return 1.0;
+    float pull = min(pixelSpan * eyeDepth, EDGE_DEPTH_PULL_LIMIT);
+    return (eyeDepth - pull) / eyeDepth;
+}
+#endif
 void main() {
     vec4 local = vec4(aPos, 1.0);
     vec3 placed = vec3(dot(aRow0, local), dot(aRow1, local), dot(aRow2, local));
@@ -591,7 +601,11 @@ void main() {
     normal = mat3(transpose(inverse(model))) * placedNormal;
     vertexColor = aTint.a > 0.0 ? vec4(aTint.rgb, aColor.a) : aColor;
     vTinted = aTint.a > 0.0 ? 1.0 : 0.0;
-    gl_Position = projection * view * worldPosition;
+    vec4 viewPosition = view * worldPosition;
+#ifdef EDGE_DEPTH_PULL
+    viewPosition.xyz *= edgeDepthPullScale(-viewPosition.z, edgePixelSpan);
+#endif
+    gl_Position = projection * viewPosition;
 }
 )";
     const char *opaque_fragment_shader = R"(
@@ -634,6 +648,7 @@ in vec3 worldPos;
 layout(location = 0) out vec4 accumColor;
 layout(location = 1) out float revealage;
 uniform vec4 sectionCut;
+uniform vec4 clipPlanes;
 bool sectionCutRemoved(vec3 p) {
     return (sectionCut.x > 0.5 && p.y > sectionCut.y) || (sectionCut.z > 0.5 && p.x > sectionCut.w);
 }
@@ -660,7 +675,10 @@ void main() {
     vec3 lighting = ambient + keyDiffuse + fillDiffuse + rimDiffuse;
     vec3 color = lighting * vertexColor.rgb;
     float alpha = vertexColor.a;
-    float z = gl_FragCoord.z;
+    float eyeDepth = clipPlanes.x * clipPlanes.y / (clipPlanes.y - gl_FragCoord.z * (clipPlanes.y - clipPlanes.x));
+    float weightNdc = (clipPlanes.w + clipPlanes.z) / (clipPlanes.w - clipPlanes.z)
+        - 2.0 * clipPlanes.w * clipPlanes.z / ((clipPlanes.w - clipPlanes.z) * eyeDepth);
+    float z = clamp(weightNdc * 0.5 + 0.5, 0.0, 1.0);
     float w = weight(alpha, z);
     accumColor = vec4(color * alpha, alpha) * w;
     revealage = alpha * w;
@@ -1053,7 +1071,10 @@ void main() {
         GLsizei instance_total = 0;
         uint64_t instance_upload_revision = UINT64_MAX;
         bool show_instances = true;
+        float frame_near_plane = 0.0f;
         float frame_far_plane = 0.0f;
+        Box3 plan_bounds;
+        void fit_frame_clip_planes();
         bool caps_dirty = true;
         uint64_t caps_scene_revision = UINT64_MAX;
         bool pick_initialized = false;
@@ -1122,6 +1143,7 @@ void main() {
         void draw_instances(bool transparent);
         void draw_instance_edges(GLint color_location);
         Box3 instance_bounds() const;
+        void visit_instance_boxes(const std::function<void(const Box3 &)> &visit) const;
         void place_components(const ModelInstance &instance, std::vector<PlacedComponent> &placed) const;
         glm::mat4 projection_matrix() const;
         void composite();
@@ -1271,6 +1293,12 @@ void main() {
         glUniformMatrix4fv(glGetUniformLocation(shader, "model"), 1, GL_FALSE, glm::value_ptr(model));
         glUniformMatrix4fv(glGetUniformLocation(shader, "view"), 1, GL_FALSE, glm::value_ptr(view));
         glUniformMatrix4fv(glGetUniformLocation(shader, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
+        GLint pixelSpanLoc = glGetUniformLocation(shader, "edgePixelSpan");
+        if (pixelSpanLoc >= 0)
+            glUniform1f(pixelSpanLoc, 2.0f * std::tan(glm::radians(camera->fov) * 0.5f) / static_cast<float>(std::max(height, 1)));
+        GLint clipLoc = glGetUniformLocation(shader, "clipPlanes");
+        if (clipLoc >= 0)
+            glUniform4f(clipLoc, frame_near_plane, frame_far_plane, camera->near_plane, camera->far_plane);
         GLint cutLoc = glGetUniformLocation(shader, "sectionCut");
         if (cutLoc >= 0)
             glUniform4f(cutLoc, cut_enabled[1] ? 1.0f : 0.0f, cut_position[1], cut_enabled[0] ? 1.0f : 0.0f,
@@ -1373,12 +1401,49 @@ void main() {
 
     glm::mat4 Renderer::Impl::projection_matrix() const
     {
-        glm::mat4 projection;
-        camera->get_projection_matrix(glm::value_ptr(projection));
-        if (frame_far_plane > camera->far_plane)
-            projection = glm::perspective(glm::radians(camera->fov), camera->aspect_ratio, camera->near_plane,
-                                          frame_far_plane);
-        return projection;
+        if (frame_near_plane <= 0.0f || frame_far_plane <= frame_near_plane)
+        {
+            glm::mat4 projection;
+            camera->get_projection_matrix(glm::value_ptr(projection));
+            return projection;
+        }
+        return glm::perspective(glm::radians(camera->fov), camera->aspect_ratio, frame_near_plane, frame_far_plane);
+    }
+    void Renderer::Impl::fit_frame_clip_planes()
+    {
+        frame_near_plane = camera->near_plane;
+        frame_far_plane = camera->far_plane;
+        glm::vec3 eye = camera->position.to_glm();
+        float nearest = Box3::kMaxFloat;
+        float farthest = 0.0f;
+        auto consider = [&eye, &nearest, &farthest](const Box3 &box)
+        {
+            if (box.is_empty())
+                return;
+            glm::vec3 low = box.min.to_glm();
+            glm::vec3 high = box.max.to_glm();
+            nearest = std::min(nearest, glm::length(glm::clamp(eye, low, high) - eye));
+            for (int corner = 0; corner < 8; ++corner)
+            {
+                glm::vec3 p((corner & 1) ? high.x : low.x, (corner & 2) ? high.y : low.y, (corner & 4) ? high.z : low.z);
+                farthest = std::max(farthest, glm::length(p - eye));
+            }
+        };
+        for (const auto &mesh : scene->get_meshes())
+            consider(mesh.bounds);
+        if (instances_drawable())
+            visit_instance_boxes(consider);
+        if (has_visible_plan_texture())
+            consider(plan_bounds);
+        if (farthest <= 0.0f)
+            return;
+        float half_diagonal = std::atan(std::tan(glm::radians(camera->fov) * 0.5f) *
+                                        std::sqrt(1.0f + camera->aspect_ratio * camera->aspect_ratio));
+        float near_factor = std::min(0.5f, std::cos(half_diagonal) * 0.9f);
+        frame_near_plane = std::max(camera->near_plane, nearest * near_factor);
+        frame_far_plane = std::max(camera->far_plane, farthest * 1.25f);
+        if (frame_far_plane < frame_near_plane * 2.0f)
+            frame_far_plane = frame_near_plane * 2.0f;
     }
     void Renderer::Impl::clear_instanced_model()
     {
@@ -1629,8 +1694,16 @@ void main() {
     Box3 Renderer::Impl::instance_bounds() const
     {
         Box3 bounds;
+        visit_instance_boxes([&bounds](const Box3 &box)
+                             {
+            bounds.expand(box.min);
+            bounds.expand(box.max); });
+        return bounds;
+    }
+    void Renderer::Impl::visit_instance_boxes(const std::function<void(const Box3 &)> &visit) const
+    {
         if (!show_instances || model_parts.empty())
-            return bounds;
+            return;
         std::vector<PlacedComponent> placed;
         for (const auto &instance : scene->model_instances())
         {
@@ -1642,17 +1715,18 @@ void main() {
                 if (local.is_empty())
                     continue;
                 const float *m = item.rows;
+                Box3 placed_box;
                 for (int corner = 0; corner < 8; ++corner)
                 {
                     float x = (corner & 1) ? local.max.x : local.min.x;
                     float y = (corner & 2) ? local.max.y : local.min.y;
                     float z = (corner & 4) ? local.max.z : local.min.z;
-                    bounds.expand(Vec3(m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7],
-                                       m[8] * x + m[9] * y + m[10] * z + m[11]));
+                    placed_box.expand(Vec3(m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7],
+                                           m[8] * x + m[9] * y + m[10] * z + m[11]));
                 }
+                visit(placed_box);
             }
         }
-        return bounds;
     }
 
     void Renderer::Impl::shutdown()
@@ -1858,7 +1932,10 @@ void main() {
         if (pick_initialized)
             return;
         pick_shader_prog = create_shader(mesh_vertex_shader, pick_fragment_shader);
-        flat_color_shader_prog = create_shader(mesh_vertex_shader, flat_color_fragment_shader);
+        std::string edge_vertex_shader(mesh_vertex_shader);
+        edge_vertex_shader.insert(edge_vertex_shader.find('\n', edge_vertex_shader.find("#version")) + 1,
+                                  "#define EDGE_DEPTH_PULL\n");
+        flat_color_shader_prog = create_shader(edge_vertex_shader.c_str(), flat_color_fragment_shader);
         selection_post_shader_prog = create_shader(quad_vertex_shader, selection_post_fragment_shader);
         glGenFramebuffers(1, &scene_fbo);
         glGenTextures(1, &scene_texture);
@@ -2117,6 +2194,9 @@ void main() {
         const float max_x = plane_x + half_width;
         const float min_y = plane_y - half_height;
         const float max_y = plane_y + half_height;
+        plan_bounds = Box3();
+        plan_bounds.expand(Vec3(min_x, min_y, plane_z));
+        plan_bounds.expand(Vec3(max_x, max_y, plane_z));
         const float u_min = flip_u ? 1.0f : 0.0f;
         const float u_max = flip_u ? 0.0f : 1.0f;
         const float v_min = flip_v ? 1.0f : 0.0f;
@@ -2224,11 +2304,6 @@ void main() {
         render_plan_texture();
         glUseProgram(opaque_shader);
         upload_matrices(opaque_shader);
-        if (show_edges)
-        {
-            glEnable(GL_POLYGON_OFFSET_FILL);
-            glPolygonOffset(1.0f, 1.0f);
-        }
         for (auto &m : scene->get_meshes())
         {
             if (m.transparent)
@@ -2240,10 +2315,7 @@ void main() {
         glBindVertexArray(0);
         draw_instances(false);
         if (show_edges)
-        {
-            glDisable(GL_POLYGON_OFFSET_FILL);
             render_edges();
-        }
         if (opaque_ms_fbo != 0)
         {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, opaque_ms_fbo);
@@ -2348,20 +2420,7 @@ void main() {
         }
         reset_instance_attributes();
         upload_instances();
-        frame_far_plane = 0.0f;
-        if (instances_drawable())
-        {
-            Box3 extra = instance_bounds();
-            glm::vec3 eye = camera->position.to_glm();
-            float farthest = 0.0f;
-            for (int corner = 0; corner < 8; ++corner)
-            {
-                glm::vec3 p((corner & 1) ? extra.max.x : extra.min.x, (corner & 2) ? extra.max.y : extra.min.y,
-                            (corner & 4) ? extra.max.z : extra.min.z);
-                farthest = std::max(farthest, glm::length(p - eye));
-            }
-            frame_far_plane = farthest * 1.25f;
-        }
+        fit_frame_clip_planes();
         ensure_caps();
         if (scene->empty())
             pick_buffer.clear();

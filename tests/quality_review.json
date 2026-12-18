@@ -3093,6 +3093,13 @@
       "proof": "MdbConnectionManagerEvictionCloseFailureTests failed first against HEAD 35045138 (9 failures, 5 errors)",
       "fix": "both guards catch Exception and log the failure once at WARNING with the exception type only (CONNECTION_MANAGER_LOG_THE_MDB_CONNECTION_COULD_NOT_BE); notes, pooling and the unhealthy flag are unchanged; an interrupt raised by close() itself still propagates",
       "round": "2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180)"
+    },
+    {
+      "file": "cpp_extensions/src/renderer/renderer.cpp, cpp_extensions/src/renderer/renderer.hpp, ost_visualizer/presentation/visualization/renderers/threejs/templates/viewer.html",
+      "defect": "Zoomed out with Edges on, edges of elements below a slab or area element showed through it in the 3D view and the HTML export: fills carried polygonOffset(1, 1) (export always, native while Edges are on), whose slope term grows with the pixel footprint and passed hidden edges within about one pixel of face depth; further out (native) and inside the padded scene box (export, near = radius / 10000) depth precision also let hidden faces through with Edges off.",
+      "proof": "Native: test_renderer_edge_depth failed first against the HEAD binary (3 of 4 tests). Export: the four new Node/text tests and the crane test failed first on the HEAD template. Scratch pixel probes (generated scenes, not in the repo): HEAD native strong edge leaks 12183 px and face leaks 10213 px over 120 frames, all kinds from 100% zoom; export on the GPU through headless Edge leaked 169-3580 px per frame when the covering element is drawn first.",
+      "fix": "No fill offset in either viewer; edge lines move toward the eye by min(one pixel's width at their depth, 0.5 in) (edgeDepthPullScale, same GLSL in both); the near plane follows the nearest drawn object box each frame (native fit_frame_clip_planes over per-mesh boxes, crane parts and the plan quad; export getNearestDrawnDistance in updateCameraClipping), times min(0.5, 0.9 cos(half-diagonal field of view)). The native transparent weight converts back to the camera's own planes, so it is unchanged.",
+      "round": "2026-12-17 hidden edges and faces through slabs when zoomed out"
     }
   ],
   "removed_tests": [
@@ -39302,7 +39309,11 @@
         "HtmlExportBooleanRuleTests.test_negative_of_another_condition_type_does_not_cut_the_positive": "Added 2026-11-16 (passed before and after: HTML already used the rule): an Attachment negative leaves the Count positive whole; the reference behaviour OBJ/DXF now match.",
         "HtmlExportBooleanRuleTests.test_negative_cuts_the_positive_of_the_same_condition_type": "Added 2026-11-16 (passed before and after: HTML already used the rule): a same-type negative cuts the positive to x -10..0.",
         "HtmlExportBooleanRuleTests.test_fully_consumed_positive_is_dropped": "Added 2026-11-16 (passed before and after: HTML already used the rule): only the survivor's geometry is in the scene.",
-        "HtmlExportBooleanRuleTests.test_negative_only_export_fails_without_writing": "Added 2026-11-16 (passed before and after: HTML already used the rule): returns None and writes nothing, the outcome OBJ/DXF now share."
+        "HtmlExportBooleanRuleTests.test_negative_only_export_fails_without_writing": "Added 2026-11-16 (passed before and after: HTML already used the rule): returns None and writes nothing, the outcome OBJ/DXF now share.",
+        "ThreejsViewerScriptTests.test_camera_near_plane_follows_the_nearest_drawn_object": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Errored first on the HEAD template (no getNearestDrawnDistance; there the near plane stayed at radius / 10000 = 0.13 with the camera inside the padded scene box): the real updateCameraClipping under Node puts near at 0.5 x the nearest visible mesh box distance (500, 24-bit depth step < 0.001 in at 1258), below distance x cos(half-diagonal) for a 6:1 window, at minNear inside a box or without meshes, ignores hidden meshes and refreshes the edge pixel span on every call.",
+        "ThreejsViewerScriptTests.test_edge_lines_move_toward_the_eye_by_at_most_half_an_inch": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Errored first on the HEAD template: updateEdgePixelSpan gives 2 tan(fov/2) / drawing-buffer height; withEdgeDepthPull shares the uniform object, puts the shipped GLSL before main and moves gl_Position after the clipping chunk (clipping keeps the unmoved position); the shipped edgeDepthPullScale, run as JS, pulls min(span x depth, 0.5) and nothing at or behind the eye.",
+        "EdgeDepthRuleTests.test_edge_depth_pull_glsl_matches_the_native_renderer": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Errored first on HEAD: the EDGE_DEPTH_PULL block of renderer.cpp and EDGE_DEPTH_PULL_GLSL of viewer.html are the same lines.",
+        "EdgeDepthRuleTests.test_fills_carry_no_depth_offset_and_every_edge_line_is_pulled": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Failed first on HEAD: no polygonOffset in the export, no glPolygonOffset in renderer.cpp, and every LineBasicMaterial goes through withEdgeDepthPull."
       },
       "changes_2026-11-26": [
         "2026-11-26: wording consistency round: hard-coded texts that changed wording now use the texts.py constant (or the new wording where the production text is still a literal); asserted behaviour unchanged, no assertion removed.",
@@ -39317,6 +39328,9 @@
       ],
       "changes_2026-12-16": [
         "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 hidden edges and faces through slabs when zoomed out: imports math and tests.paths.REPO_ROOT for the renderer.cpp text check; no existing test changed."
       ]
     },
     "tests/presentation/visualization/renderers/threejs/test_two_d_takeoff_processor.py": {
@@ -48548,6 +48562,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
+      ],
+      "changes_2026-12-17": [
+        "2026-12-17 hidden edges and faces through slabs when zoomed out: test_placing_reports_the_count_and_shares_edge_materials now loads the viewer's withEdgeDepthPull next to placeTowerCranes (placing failed with a ReferenceError otherwise) and asserts both shared crane edge materials are pulled."
       ]
     },
     "tests/tools/test_check_stray_folders.py": {
@@ -49149,6 +49166,16 @@
       "changes_2026-12-17": [
         "2026-12-17 detached window newer preview: new module mirroring presentation/utils/plan_edit_saves.py (10 tests)."
       ]
+    },
+    "tests/integration/native/test_renderer_edge_depth.py": {
+      "status": "added 2026-12-17 (2026-12-17 hidden edges and faces through slabs when zoomed out); author notes, not independently reviewed",
+      "fixture_review": "Real ost_renderer in a native 640x400 window (requires_native_windows_qt, QT_QPA_PLATFORM=windows); generated boxes only: a yellow 4 in slab over blue lower elements (area 6 in and 1 in tiles, walls, beams, footings, columns, counts, linear strips, mixed), camera from (0, 1, 1.5) at fixed distances; pixels read from GL_FRONT; the upper-face mask comes from an upper-only render eroded by 2 px.",
+      "reviewed_tests": {
+        "NativeEdgeDepthTests.test_hidden_edges_stay_hidden_for_every_element_type_and_distance": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Failed first against the HEAD 30ff1feb ost_renderer binary loaded in memory (area at 3000 already 117 lower-dominated pixels, every kind at 6000): no pixel of the face is lower-dominated (blue > red, green) at 1500, 3000 and 6000 for all nine layouts.",
+        "NativeEdgeDepthTests.test_hidden_edges_never_show_at_full_strength_below_pixel_size": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Failed first against the HEAD binary (area 339 solid pixels at 12000): where half a pixel of face slope exceeds the cover, no hidden edge pixel is solid (red, green < 32, blue > 64); the documented residual of one to three blended MSAA samples is allowed.",
+        "NativeEdgeDepthTests.test_hidden_faces_stay_hidden_far_away": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Failed first against the HEAD binary (396 lower-face pixels at 12000 with Edges off, near = 0.001 x size): the per-frame near plane keeps hidden faces hidden at 12000 and 16000.",
+        "NativeEdgeDepthTests.test_close_up_keeps_own_edges_and_the_face_unchanged": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Guard, passes on HEAD and now: at 1500 the slab's own edges are drawn and every face pixel is identical with Edges on and off (no fill offset)."
+      }
     }
   },
   "subsystems": {
@@ -50466,6 +50493,20 @@
       "affected_tests": "83 modules (connection_manager and shared/texts import and integration references): Ran 7551 forward and 7551 reversed: OK (skipped=9)",
       "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies: clean; architecture tests 148 OK (skipped=2); compileall with bytecode in scratch: clean; git diff --check (cr-at-eol): clean; ruff check: clean; ruff format --check: 1638 files formatted",
       "real_files": "8 real files (2 databases, app.log, 5 settings files) hashed before and after: unchanged"
+    },
+    "round_2026-12-17_edge_depth": {
+      "date": "2026-12-17",
+      "base": "HEAD 30ff1feb",
+      "scope": "2026-12-17 hidden edges and faces through slabs when zoomed out (native ost_renderer and HTML export)",
+      "failing_first": "native: test_renderer_edge_depth against the HEAD ost_renderer binary loaded in memory: 3 of 4 tests failed (the close-up guard passes on both); export: EdgeDepthRuleTests (2), test_camera_near_plane_follows_the_nearest_drawn_object, test_edge_lines_move_toward_the_eye_by_at_most_half_an_inch and the crane edge-material test failed or errored on the HEAD template served in memory",
+      "mutants": "15 of 15 killed in memory (template text and renderer.cpp text served to the tests): fill polygon offset restored (export, native), crane edge material not pulled, pull limit changed (export 5 in, native 1 in), pull pushes away, near factor without the frustum, near ignoring drawn objects, near without the minNear floor, clip update without the pixel span, pull before the clipping chunk, unshared pixel span uniform, fov read as radians, fixed drawing height, hidden meshes counted for near. C++ behaviour mutants need a rebuild and were not run (rule: in-memory only); the HEAD binary run is the behavioural check of the whole native fix",
+      "focused_tests": "test_renderer_edge_depth (QT_QPA_PLATFORM=windows) and the new export tests: OK on the final build and template",
+      "affected_tests": "offscreen: 49 modules (threejs renderer, hover text, crane scene, exporters, mesh view, section-cut and crane toggles, crane asset, visualization provider, theme choice, uncut winding, native pdf tests, text wording tool, architecture tests): Ran 692 forward and 692 reversed: OK (skipped=3); QT_QPA_PLATFORM=windows: test_renderer_edge_depth, test_renderer_boundaries, test_renderer_section_cuts, test_renderer_tower_crane, test_native_binding_contract: Ran 52 forward and 52 reversed: OK",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies: clean; compileall with bytecode in scratch: clean; git diff --check (cr-at-eol): clean; ruff check: clean; ruff format --check: clean",
+      "full_suite": "discover -s tests -t . with -B -X faulthandler, offscreen, scratch TEMP and profile: Ran 20863 tests in 1244s, FAILED (failures=8, skipped=52); all 8 came from a manual reformat of viewer.html during the run that split the {{APP_THEME}} placeholder (HtmlExportThemeTests 7 subtests, test_every_inline_script_parses). The placeholder was restored with the owner's formatting kept; the affected suites then ran 692 forward and reversed: OK (skipped=3), and the 15 mutants were killed again",
+      "real_files": "OST Projects.mdb, config.json, file_state.json, license_cache.json, pending_sql_operations.json, workspace_state.json and app.log: SHA-256 and write times unchanged from the start of the round",
+      "build": "cmake --build cpp_extensions/build --config Release --target ost_renderer (no new native module); test_native_binding_contract detects a stale binary",
+      "scans": "control characters in the changed files: none; .ruff_cache: none; 330 .pyc files written by child processes of the architecture tests were removed (381 older ones left as they were); stray folders: none since the start snapshot"
     }
   },
   "skip_observations": [

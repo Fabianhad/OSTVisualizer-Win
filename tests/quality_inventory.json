@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 709,
-  "method_count": 20873,
+  "module_count": 710,
+  "method_count": 20881,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -208515,6 +208515,84 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "Retained: index list of length 2 and an out-of-range index 3 raise ValueError before any GL work; set_vertices with a valid triangle succeeds first.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
+    "tests/integration/native/test_renderer_edge_depth.py": {
+      "sha256": "af22ae8c891ca3bbae5df66b06f45f6a984545fc8256fb0d8de4d083de42217f",
+      "methods": [
+        {
+          "name": "NativeEdgeDepthTests.test_hidden_edges_stay_hidden_for_every_element_type_and_distance",
+          "line": 257,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "leaks.items",
+            "self._lower_pixels_over_the_face",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Failed first against the HEAD 30ff1feb ost_renderer binary loaded in memory (area at 3000 already 117 lower-dominated pixels, every kind at 6000): no pixel of the face is lower-dominated (blue > red, green) at 1500, 3000 and 6000 for all nine layouts.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NativeEdgeDepthTests.test_hidden_edges_never_show_at_full_strength_below_pixel_size",
+          "line": 265,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "leaks.items",
+            "self._lower_pixels_over_the_face",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Failed first against the HEAD binary (area 339 solid pixels at 12000): where half a pixel of face slope exceeds the cover, no hidden edge pixel is solid (red, green < 32, blue > 64); the documented residual of one to three blended MSAA samples is allowed.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NativeEdgeDepthTests.test_hidden_faces_stay_hidden_far_away",
+          "line": 274,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._lower_pixels_over_the_face",
+            "self.assertEqual",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Failed first against the HEAD binary (396 lower-face pixels at 12000 with Edges off, near = 0.001 x size): the per-frame near plane keeps hidden faces hidden at 12000 and 16000.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NativeEdgeDepthTests.test_close_up_keeps_own_edges_and_the_face_unchanged",
+          "line": 281,
+          "assertions": [
+            "self.assertGreater",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_is_own_edge",
+            "self._render",
+            "self._upper_face_mask",
+            "self.assertEqual",
+            "self.assertGreater",
+            "sum"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Guard, passes on HEAD and now: at 1500 the slab's own edges are drawn and every face pixel is identical with Edges on and off (no fill offset).",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -492362,11 +492440,11 @@
       "duplicate_method_names": []
     },
     "tests/presentation/visualization/renderers/threejs/test_threejs_renderer.py": {
-      "sha256": "32f704714363855f6358b8a5b70518dad17c01ff778a9f81947b616116f2a4a3",
+      "sha256": "5d1e661cd1e840d23dbc357078e8b13c91d8acb0577b51083d010678363059b2",
       "methods": [
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_offers_section_cut_sliders_next_to_edges",
-          "line": 72,
+          "line": 87,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -492405,7 +492483,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_html_generation_escapes_title_and_script_terminators",
-          "line": 114,
+          "line": 129,
           "assertions": [
             "self.assertIn",
             "self.assertNotIn",
@@ -492429,7 +492507,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_html_generation_does_not_expand_template_placeholders_in_user_text",
-          "line": 141,
+          "line": 156,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -492453,7 +492531,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_renders_elevation_callouts_in_plan_svg_only",
-          "line": 162,
+          "line": 177,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
@@ -492504,7 +492582,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_uses_bounds_aware_dynamic_camera_clipping",
-          "line": 241,
+          "line": 256,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -492540,7 +492618,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_uses_layer_panel_visibility_wiring",
-          "line": 492,
+          "line": 507,
           "assertions": [],
           "calls": [
             "_generate_html",
@@ -492557,7 +492635,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_combines_layer_condition_and_area_visibility",
-          "line": 499,
+          "line": 514,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -492579,7 +492657,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_transparent_mesh_render_respects_visibility_filters",
-          "line": 526,
+          "line": 541,
           "assertions": [
             "self.assertCodeNotIn",
             "self.assertCodeIn",
@@ -492604,7 +492682,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_scene_json_includes_split_display_modes",
-          "line": 572,
+          "line": 587,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
@@ -492625,7 +492703,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_transparency_split_uses_3d_geometry_opacity_only",
-          "line": 605,
+          "line": 620,
           "assertions": [
             "self.assertCodeIn",
             "self.assertCodeIn",
@@ -492647,7 +492725,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_shading_matches_the_native_renderer",
-          "line": 667,
+          "line": 682,
           "assertions": [
             "self.assertCodeIn",
             "self.assertCodeIn",
@@ -492680,7 +492758,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_header_shows_escaped_title_and_subtitle",
-          "line": 702,
+          "line": 717,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -492700,7 +492778,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_offers_edges_toggle_initialized_from_view_options",
-          "line": 722,
+          "line": 737,
           "assertions": [
             "self.assertCodeIn",
             "self.assertCodeIn",
@@ -492721,7 +492799,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_visibility_panel_shows_one_group_chosen_by_show_by",
-          "line": 733,
+          "line": 748,
           "assertions": [
             "self.assertCodeIn",
             "self.assertCodeIn",
@@ -492745,7 +492823,7 @@
         },
         {
           "name": "ThreejsExportLayerTests.test_html_scene_adds_callouts_without_changing_3d_geometry_data",
-          "line": 760,
+          "line": 775,
           "assertions": [
             "self.assertEqual",
             "browser_open.assert_called_once_with",
@@ -492797,7 +492875,7 @@
         },
         {
           "name": "ThreejsExportLayerTests.test_html_scene_omits_callout_data_and_resolution_when_disabled",
-          "line": 893,
+          "line": 908,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -492834,7 +492912,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_nothing_to_visualize_returns_none_without_running_any_stage",
-          "line": 1109,
+          "line": 1124,
           "assertions": [
             "self.assertIsNone",
             "run.process_meshes.assert_not_called",
@@ -492856,7 +492934,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_empty_mesh_result_returns_none_without_writing_html",
-          "line": 1121,
+          "line": 1136,
           "assertions": [
             "self.assertIsNone",
             "run.process_meshes.assert_called_once",
@@ -492882,7 +492960,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_display_modes_flags_and_mesh_options_are_forwarded",
-          "line": 1129,
+          "line": 1144,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -492906,7 +492984,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_page_floor_elevations_are_the_lowest_mesh_vertex_of_each_page",
-          "line": 1156,
+          "line": 1171,
           "assertions": [
             "self.assertEqual"
           ],
@@ -492923,7 +493001,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_exported_pages_set_selection_and_resolve_the_active_page",
-          "line": 1176,
+          "line": 1191,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -492948,7 +493026,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_scene_without_exported_pages_has_no_page_keys",
-          "line": 1196,
+          "line": 1211,
           "assertions": [
             "self.assertNotIn"
           ],
@@ -492964,7 +493042,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_html_is_written_to_a_temp_file_and_opened_only_when_requested",
-          "line": 1208,
+          "line": 1223,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -492990,7 +493068,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_every_inline_script_parses",
-          "line": 1258,
+          "line": 1273,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -493022,7 +493100,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_object_visibility_combines_base_page_layer_condition_and_area",
-          "line": 1291,
+          "line": 1306,
           "assertions": [
             "self.assertEqual"
           ],
@@ -493046,7 +493124,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_only_visible_transparent_meshes_enter_the_weighted_pass",
-          "line": 1350,
+          "line": 1365,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -493067,7 +493145,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_transparency_weight_uses_native_clip_planes",
-          "line": 1367,
+          "line": 1382,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -493088,8 +493166,78 @@
           "second_pass_note": ""
         },
         {
+          "name": "ThreejsViewerScriptTests.test_camera_near_plane_follows_the_nearest_drawn_object",
+          "line": 1402,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertLess",
+            "self.assertGreater",
+            "self.assertLess",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "'\\n'.join",
+            "_extract_js_function",
+            "_generate_html",
+            "_run_node",
+            "_run_node(script).splitlines",
+            "int",
+            "json.loads",
+            "math.atan",
+            "math.cos",
+            "math.hypot",
+            "math.radians",
+            "math.tan",
+            "self.assertEqual",
+            "self.assertGreater",
+            "self.assertLess"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Errored first on the HEAD template (no getNearestDrawnDistance; there the near plane stayed at radius / 10000 = 0.13 with the camera inside the padded scene box): the real updateCameraClipping under Node puts near at 0.5 x the nearest visible mesh box distance (500, 24-bit depth step < 0.001 in at 1258), below distance x cos(half-diagonal) for a 6:1 window, at minNear inside a box or without meshes, ignores hidden meshes and refreshes the edge pixel span on every call.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThreejsViewerScriptTests.test_edge_lines_move_toward_the_eye_by_at_most_half_an_inch",
+          "line": 1468,
+          "assertions": [
+            "self.assertAlmostEqual",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertAlmostEqual"
+          ],
+          "calls": [
+            "'\\n'.join",
+            "_edge_depth_pull_glsl",
+            "_extract_js_function",
+            "_generate_html",
+            "_run_node",
+            "glsl.replace",
+            "glsl.replace('uniform float edgePixelSpan;', '').replace",
+            "glsl.replace('uniform float edgePixelSpan;', '').replace('const float', 'const').replace",
+            "glsl.replace('uniform float edgePixelSpan;', '').replace('const float', 'const').replace('float edgeDepthPullScale(float eyeDepth, float pixelSpan)', 'function edgeDepthPullScale(eyeDepth, pixelSpan)').replace",
+            "glsl.replace('uniform float edgePixelSpan;', '').replace('const float', 'const').replace('float edgeDepthPullScale(float eyeDepth, float pixelSpan)', 'function edgeDepthPullScale(eyeDepth, pixelSpan)').replace('float pull', 'const pull').replace",
+            "json.loads",
+            "min",
+            "result['shader'].endswith",
+            "result['shader'].startswith",
+            "self.assertAlmostEqual",
+            "self.assertTrue",
+            "zip"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Errored first on the HEAD template: updateEdgePixelSpan gives 2 tan(fov/2) / drawing-buffer height; withEdgeDepthPull shares the uniform object, puts the shipped GLSL before main and moves gl_Position after the clipping chunk (clipping keeps the unmoved position); the shipped edgeDepthPullScale, run as JS, pulls min(span x depth, 0.5) and nothing at or behind the eye.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "ThreejsViewerScriptTests.test_show_all_and_hide_all_change_only_the_shown_group",
-          "line": 1387,
+          "line": 1534,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -493111,7 +493259,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_section_slice_of_a_closed_box_is_one_filled_loop",
-          "line": 1494,
+          "line": 1641,
           "assertions": [
             "self.assertEqual",
             "self.assertAlmostEqual",
@@ -493139,7 +493287,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_section_loops_inside_others_become_holes_and_open_meshes_are_skipped",
-          "line": 1521,
+          "line": 1668,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -493165,7 +493313,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_section_cut_positions_use_native_axes_and_feet",
-          "line": 1546,
+          "line": 1693,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -493193,7 +493341,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_clearing_caps_disposes_every_material_once_even_after_fallback_rendering",
-          "line": 1584,
+          "line": 1731,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -493212,8 +493360,52 @@
           "second_pass_note": ""
         },
         {
+          "name": "EdgeDepthRuleTests.test_edge_depth_pull_glsl_matches_the_native_renderer",
+          "line": 1776,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_NATIVE_RENDERER_SOURCE.read_text",
+            "_edge_depth_pull_glsl",
+            "_generate_html",
+            "_glsl_lines",
+            "native.split",
+            "native.split('#ifdef EDGE_DEPTH_PULL', 1)[1].split",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Errored first on HEAD: the EDGE_DEPTH_PULL block of renderer.cpp and EDGE_DEPTH_PULL_GLSL of viewer.html are the same lines.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "EdgeDepthRuleTests.test_fills_carry_no_depth_offset_and_every_edge_line_is_pulled",
+          "line": 1784,
+          "assertions": [
+            "self.assertNotIn",
+            "self.assertNotIn",
+            "self.assertGreater",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_NATIVE_RENDERER_SOURCE.read_text",
+            "_generate_html",
+            "self.assertEqual",
+            "self.assertGreater",
+            "self.assertNotIn",
+            "viewer_html.count"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 hidden edges and faces through slabs when zoomed out: Failed first on HEAD: no polygonOffset in the export, no glPolygonOffset in renderer.cpp, and every LineBasicMaterial goes through withEdgeDepthPull.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "HtmlExportBooleanRuleTests.test_negative_of_another_condition_type_does_not_cut_the_positive",
-          "line": 1629,
+          "line": 1798,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -493235,7 +493427,7 @@
         },
         {
           "name": "HtmlExportBooleanRuleTests.test_negative_cuts_the_positive_of_the_same_condition_type",
-          "line": 1637,
+          "line": 1806,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -493257,7 +493449,7 @@
         },
         {
           "name": "HtmlExportBooleanRuleTests.test_fully_consumed_positive_is_dropped",
-          "line": 1645,
+          "line": 1814,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -493279,7 +493471,7 @@
         },
         {
           "name": "HtmlExportBooleanRuleTests.test_negative_only_export_fails_without_writing",
-          "line": 1651,
+          "line": 1820,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual"
@@ -493304,7 +493496,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/visualization/renderers/threejs/test_tower_crane_scene.py": {
-      "sha256": "8cc0bea726f196b7d840cc8d2fe6c1cefce90c00d83e4c81a506205f2fc2d54e",
+      "sha256": "01850c10479da140e857e5eac05e973d44cb6d26f22eff4a8e1ab4d32ea73e65",
       "methods": [
         {
           "name": "TowerCraneSceneDataTests.test_bids_without_crane_footings_get_no_crane_data",
@@ -493779,6 +493971,7 @@
           "line": 732,
           "assertions": [
             "self.assertEqual",
+            "self.assertEqual",
             "self.assertEqual"
           ],
           "calls": [
@@ -493795,7 +493988,7 @@
         },
         {
           "name": "TowerCraneScriptTests.test_a_kit_that_fails_to_load_drops_only_its_own_cranes",
-          "line": 826,
+          "line": 835,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -493817,7 +494010,7 @@
         },
         {
           "name": "TowerCraneScriptTests.test_crane_controls_show_only_when_a_crane_was_placed",
-          "line": 850,
+          "line": 859,
           "assertions": [
             "self.assertNotIn",
             "self.assertIn"
@@ -493836,7 +494029,7 @@
         },
         {
           "name": "TowerCraneScriptTests.test_clip_bounds_union_ignores_missing_or_bad_crane_bounds",
-          "line": 860,
+          "line": 869,
           "assertions": [
             "self.assertEqual"
           ],
@@ -526955,7 +527148,7 @@
     }
   },
   "discovery": {
-    "count": 20904,
+    "count": 20912,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",

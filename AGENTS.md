@@ -489,8 +489,21 @@ infrastructure ----------|
   re-projects every view. `view_options_changed` moves each view's checkbox.
   `ost_renderer` builds edge lines from quantized vertex positions (boundary
   edges plus creases over 15 degrees, never triangulation diagonals), draws them
-  in the opaque pass at mesh color x 0.45 with depth test on, and offsets opaque
-  fills while edges are on. The selection outline uses the same lines.
+  in the opaque pass at mesh color x 0.45 with depth test on and depth writes
+  off. The selection outline uses the same lines. Depth and edge rule (both
+  viewers): fills never get a polygon offset (a slope-scaled offset grows with
+  distance and let the edges of elements under a slab show through it);
+  instead every edge line is moved toward the eye by one pixel's width at its
+  depth, at most `EDGE_DEPTH_PULL_LIMIT` (0.5 in), the `edgeDepthPullScale`
+  GLSL, kept identical in `renderer.cpp` and `viewer.html`. Each frame fits
+  the near plane to the nearest drawn object box (meshes, crane parts, plan
+  page; native `fit_frame_clip_planes`, export `updateCameraClipping`):
+  near = distance x min(0.5, 0.9 cos(half-diagonal field of view)), never
+  below the camera's own near, so 24-bit depth keeps hidden faces hidden when
+  zoomed out. Covers thinner than about half a pixel's footprint can still
+  blend one or two MSAA samples of a hidden line (a line has one depth across
+  its width); `tests/integration/native/test_renderer_edge_depth.py` (real GL,
+  `QT_QPA_PLATFORM=windows`) holds both bounds.
 - The HTML export (`threejs/templates/viewer.html`) copies the native shading:
   the Lambert lights of `renderer.cpp` mapped from Z-up to Y-up as (x, z, -y),
   no tone mapping or color conversion, the `alpha < 0.99` transparency split

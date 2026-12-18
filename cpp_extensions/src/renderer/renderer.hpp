@@ -119,6 +119,7 @@ namespace ost_renderer
             bool transparent = false;
             int mesh_index = -1;
             Color color;
+            Box3 bounds;
             std::string condition_uid;
             std::string takeoff_uid;
             std::vector<float> positions;

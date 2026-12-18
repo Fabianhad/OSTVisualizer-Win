@@ -731,8 +731,10 @@ class TowerCraneScriptTests(unittest.TestCase):
 
     def test_placing_reports_the_count_and_shares_edge_materials(self):
         function = _extract_js_function(self.html, "placeTowerCranes")
+        pull = _extract_js_function(self.html, "withEdgeDepthPull")
         script = f"""
         let lineMaterials = 0;
+        const createdLineMaterials = [];
         class Vector3 {{
           constructor(x, y, z) {{ this.x = x; this.y = y; this.z = z; }}
           copy(v) {{ this.x = v.x; this.y = v.y; this.z = v.z; return this; }}
@@ -748,7 +750,9 @@ class TowerCraneScriptTests(unittest.TestCase):
           }}
         }}
         class LineSegments extends Mesh {{}}
-        class LineBasicMaterial {{ constructor() {{ lineMaterials += 1; }} }}
+        class LineBasicMaterial {{
+          constructor() {{ lineMaterials += 1; createdLineMaterials.push(this); }}
+        }}
         class Color {{ constructor() {{}} }}
         const THREE = {{Vector3, Group, Mesh, LineSegments, LineBasicMaterial, Color}};
         const readVector3 = (v, fallback) =>
@@ -764,18 +768,23 @@ class TowerCraneScriptTests(unittest.TestCase):
         const OPAQUE_LAYER = 0, TRANSPARENT_LAYER = 1, EDGE_LAYER = 2;
         const sectionPlanes = [];
         const hoverMeshes = [];
+        {pull}
         {function}
         const part = (color) => ({{geometry: {{}}, edgesGeometry: {{}}, color, alpha: 1}});
         const layouts = [[part([1, 0, 0]), part([0, 1, 0]), part([1, 0, 0])]];
         const at = (layout) => ({{position: [0, 0, 0], rotation_y: 0, layout}});
         const placed = placeTowerCranes(layouts, [at(0), at(0)]);
         const skipped = placeTowerCranes(layouts, [at(5), {{position: [], rotation_y: 0, layout: 0}}]);
-        console.log(JSON.stringify([placed, skipped, lineMaterials]));
+        const pulled = createdLineMaterials.filter(
+          (material) => typeof material.onBeforeCompile === "function",
+        ).length;
+        console.log(JSON.stringify([placed, skipped, lineMaterials, pulled]));
         """
-        placed, skipped, line_materials = json.loads(_run_node(script))
+        placed, skipped, line_materials, pulled = json.loads(_run_node(script))
         self.assertEqual((placed, skipped), (2, 0))
         # Two cranes of three parts in two colours share two edge materials.
         self.assertEqual(line_materials, 2)
+        self.assertEqual(pulled, 2)
 
     def _load_with(self, kits, layouts, placements):
         """Run the viewer's own loadTowerCranes with a stand-in GLTFLoader that

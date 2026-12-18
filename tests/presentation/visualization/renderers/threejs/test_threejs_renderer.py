@@ -1,5 +1,6 @@
 import copy
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -27,6 +28,7 @@ from ost_visualizer.presentation.visualization.services.color_service import (
 )
 from tests.helpers import skips
 from tests.helpers.child_environment import isolated_child_environment
+from tests.paths import REPO_ROOT
 from tests.presentation.visualization.exporters.boolean_rule_support import (
     POSITIVE_SPAN,
     SAME_TYPE_CUT_SPAN,
@@ -55,6 +57,19 @@ def _embedded_scene(rendered_html):
         .strip()
     )
     return json.loads(encoded_scene)
+
+
+_NATIVE_RENDERER_SOURCE = (
+    REPO_ROOT / "cpp_extensions" / "src" / "renderer" / "renderer.cpp"
+)
+
+
+def _edge_depth_pull_glsl(viewer_html):
+    return viewer_html.split("const EDGE_DEPTH_PULL_GLSL = `", 1)[1].split("`;", 1)[0]
+
+
+def _glsl_lines(text):
+    return [line.strip() for line in text.strip().splitlines() if line.strip()]
 
 
 def _compact_code(text: str) -> str:
@@ -1384,6 +1399,138 @@ class ThreejsViewerScriptTests(unittest.TestCase):
         self.assertEqual(planes[2], {"near": 2, "far": 40000})
         self.assertEqual(planes[3], {"near": 0.1, "far": 10000})
 
+    def test_camera_near_plane_follows_the_nearest_drawn_object(self):
+        viewer_html = _generate_html(_MINIMAL_SCENE, "Viewer")
+        functions = "\n".join(
+            _extract_js_function(viewer_html, name)
+            for name in ("getNearestDrawnDistance", "updateCameraClipping")
+        )
+        script = f"""
+        const THREE = {{ MathUtils: {{ degToRad: (degrees) => (degrees * Math.PI) / 180 }} }};
+        const sceneClippingBounds = {{
+          minNear: 0.13, radius: 1299, center: null, depthPadding: 65,
+        }};
+        let spanUpdates = 0;
+        function updateEdgePixelSpan() {{ spanUpdates += 1; }}
+        function getSceneDepthRange() {{ return null; }}
+        let meshes = [];
+        let hidden = [];
+        const scene = {{
+          traverse: (visit) => [...meshes, ...hidden].forEach(visit),
+          traverseVisible: (visit) => meshes.forEach(visit),
+        }};
+        const camera = {{
+          fov: 45, aspect: 1.6, near: 0.13, far: 3897,
+          position: {{ distanceTo: () => 1258 }},
+          updateProjectionMatrix() {{}},
+        }};
+        function slabAt(distance) {{
+          const box = {{ isEmpty: () => false, distanceToPoint: () => distance }};
+          return {{
+            isMesh: true,
+            geometry: {{ boundingBox: {{ clone: () => ({{ applyMatrix4: () => box }}) }} }},
+            matrixWorld: {{ clone: () => ({{ equals: () => true }}) }},
+            userData: {{}},
+          }};
+        }}
+        {functions}
+        const planes = [];
+        meshes = [slabAt(1500), slabAt(1000), {{ isMesh: false }}];
+        hidden = [slabAt(10)];
+        updateCameraClipping(true);
+        updateCameraClipping(true);
+        planes.push([camera.near, camera.far]);
+        camera.aspect = 6;
+        updateCameraClipping(true);
+        planes.push([camera.near, camera.far]);
+        meshes = [slabAt(0)];
+        updateCameraClipping(true);
+        planes.push([camera.near, camera.far]);
+        meshes = [];
+        updateCameraClipping(true);
+        planes.push([camera.near, camera.far]);
+        console.log(JSON.stringify(planes));
+        console.log(spanUpdates);
+        """
+        output = _run_node(script).splitlines()
+        planes = json.loads(output[0])
+        self.assertEqual(int(output[1]), 5)
+        near, far = planes[0]
+        self.assertEqual(near, 500)
+        depth_step = 1258**2 * (far - near) / (far * near * 2**24)
+        self.assertLess(depth_step, 0.001)
+        half_diagonal = math.atan(math.tan(math.radians(22.5)) * math.hypot(1, 6))
+        self.assertGreater(planes[1][0], 0.13)
+        self.assertLess(planes[1][0], 1000 * math.cos(half_diagonal))
+        self.assertEqual(planes[2][0], 0.13)
+        self.assertEqual(planes[3][0], 0.13)
+
+    def test_edge_lines_move_toward_the_eye_by_at_most_half_an_inch(self):
+        viewer_html = _generate_html(_MINIMAL_SCENE, "Viewer")
+        glsl = _edge_depth_pull_glsl(viewer_html)
+        pull_function = (
+            glsl.replace("uniform float edgePixelSpan;", "")
+            .replace("const float", "const")
+            .replace(
+                "float edgeDepthPullScale(float eyeDepth, float pixelSpan)",
+                "function edgeDepthPullScale(eyeDepth, pixelSpan)",
+            )
+            .replace("float pull", "const pull")
+            .replace("min(", "Math.min(")
+        )
+        rewrite = "\n".join(
+            _extract_js_function(viewer_html, name)
+            for name in ("withEdgeDepthPull", "updateEdgePixelSpan")
+        )
+        script = f"""
+        const EDGE_DEPTH_PULL_GLSL = `{glsl}`;
+        const edgePixelSpanUniform = {{ value: 0 }};
+        const THREE = {{
+          Vector2: class {{}},
+          MathUtils: {{ degToRad: (degrees) => (degrees * Math.PI) / 180 }},
+        }};
+        const camera = {{ fov: 45 }};
+        const renderer = {{ getDrawingBufferSize: (target) => Object.assign(target, {{ y: 800 }}) }};
+        updateEdgePixelSpan();
+        const drawnSpan = edgePixelSpanUniform.value;
+        {rewrite}
+        {pull_function}
+        const material = withEdgeDepthPull({{}});
+        const shader = {{
+          uniforms: {{}},
+          vertexShader:
+            "void main() {{\\n#include <project_vertex>\\n#include <clipping_planes_vertex>\\n}}",
+        }};
+        material.onBeforeCompile(shader);
+        const span = (2 * Math.tan(Math.PI / 8)) / 800;
+        const pulls = [-1, 0, 10, 100, 862.6, 3354, 28844].map(
+          (eye) => eye - eye * edgeDepthPullScale(eye, span),
+        );
+        console.log(JSON.stringify({{
+          shared: shader.uniforms.edgePixelSpan === edgePixelSpanUniform,
+          shader: shader.vertexShader,
+          pulls: pulls,
+          span: span,
+          drawnSpan: drawnSpan,
+        }}));
+        """
+        result = json.loads(_run_node(script))
+        self.assertAlmostEqual(result["drawnSpan"], result["span"], places=12)
+        self.assertTrue(result["shared"])
+        self.assertTrue(result["shader"].startswith(glsl + "void main() {"))
+        self.assertTrue(
+            result["shader"].endswith(
+                "#include <clipping_planes_vertex>\n\tgl_Position = projectionMatrix"
+                " * vec4(mvPosition.xyz * edgeDepthPullScale(-mvPosition.z,"
+                " edgePixelSpan), 1.0);\n}"
+            )
+        )
+        expected = [0, 0] + [
+            min(result["span"] * eye, 0.5) for eye in (10, 100, 862.6, 3354, 28844)
+        ]
+        for pull, want in zip(result["pulls"], expected, strict=True):
+            self.assertAlmostEqual(pull, want, places=9)
+
     def test_show_all_and_hide_all_change_only_the_shown_group(self):
         viewer_html = _generate_html(_MINIMAL_SCENE, "Viewer")
         functions = "\n".join(
@@ -1623,6 +1770,28 @@ class ThreejsViewerScriptTests(unittest.TestCase):
             result["disposed"], ["accum", "fallback", "opaque", "revealage"]
         )
         self.assertEqual(result["left"], [0, 0, 0])
+
+
+class EdgeDepthRuleTests(unittest.TestCase):
+    def test_edge_depth_pull_glsl_matches_the_native_renderer(self):
+        native = _NATIVE_RENDERER_SOURCE.read_text(encoding="utf-8")
+        native_block = native.split("#ifdef EDGE_DEPTH_PULL", 1)[1].split("#endif", 1)[
+            0
+        ]
+        export_block = _edge_depth_pull_glsl(_generate_html(_MINIMAL_SCENE, "Viewer"))
+        self.assertEqual(_glsl_lines(export_block), _glsl_lines(native_block))
+
+    def test_fills_carry_no_depth_offset_and_every_edge_line_is_pulled(self):
+        viewer_html = _generate_html(_MINIMAL_SCENE, "Viewer")
+        native = _NATIVE_RENDERER_SOURCE.read_text(encoding="utf-8")
+        self.assertNotIn("polygonOffset", viewer_html)
+        self.assertNotIn("glPolygonOffset", native)
+        materials = viewer_html.count("new THREE.LineBasicMaterial(")
+        self.assertGreater(materials, 0)
+        self.assertEqual(
+            viewer_html.count("withEdgeDepthPull(new THREE.LineBasicMaterial("),
+            materials,
+        )
 
 
 class HtmlExportBooleanRuleTests(unittest.TestCase):

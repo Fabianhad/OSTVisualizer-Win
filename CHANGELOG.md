@@ -55,6 +55,15 @@
 
 ### Fixed
 
+- **Edges of hidden elements no longer show through slabs when zoomed out.**
+  With Edges on, the outlines of elements below a slab or area element (areas,
+  walls, beams, footings, columns, counts and linear elements) showed as dark
+  grids on the slab top once the view was zoomed out, in the 3D view and in
+  the 3D HTML export. Hidden edges now stay hidden, and when zoomed far out
+  the faces of hidden elements no longer show through either, with Edges on
+  or off. Close-up views look the same as before; only when looking along a
+  slab at a low angle can its far outline look slightly thinner.
+
 - **Stopping the app while an Access connection fails to close keeps the
   stop.** When the app was stopped (for example with Ctrl+C or at shutdown)
   just as an Access database connection was being closed after an error, and
