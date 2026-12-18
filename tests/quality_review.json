@@ -3149,6 +3149,13 @@
       "proof": "4 of the 6 new StaleWriteWithoutDraftTests failed with production unchanged (the 3 guards passed); 8 in-memory mutants all killed",
       "fix": "owner decision 2026-12-18: silent, not a second status notice. _stale_write_recoveries marks a database from the resource conflict (quiet or Reload dialog) or the quietly refused result until HEALTHY; _queued_behind_stale_write logs those two results at INFO and present_queued_mutation_error opens no message box",
       "round": "2026-12-18 silent writes queued behind a stale write"
+    },
+    {
+      "file": "application/dtos/collaboration_dtos.py, application/services/base_write_service.py, application/services/sql_collaboration_coordinator.py",
+      "defect": "two users placing takeoffs or annotations (or pasting) in one bid within a poll interval: the second write sent the cached version of the bid's takeoffs_collection or annotations_collection, which the first had just bumped, and was refused as an optimistic conflict (then a reload); a queued placement whose list lock was held by the other placement's save was refused at once",
+      "proof": "the new DTO, base write service and coordinator tests failed with production unchanged (the two coordinator guards passed); 18 in-memory mutants killed",
+      "fix": "appends_to_collection marks the lists a TAKEOFF_PLACEMENT or PLAN_ITEMS_PASTE only adds to; BaseWriteService drops their expected versions (also a captured one) and keeps them in resources; the queued runner retries a plain lock denial for those writes every APPEND_LOCK_RETRY_SECONDS up to APPEND_LOCK_WAIT_SECONDS, stopping with the refusal on stop_event and logging one INFO line when the refusal stands; queued placements share one wait (_DatabaseRuntime.append_wait_deadline, cleared when a list lock is taken or the queue empties) so writes behind them are delayed by at most one wait without progress; the lock stays so bid delete and duplicate child-lock checks still hold",
+      "round": "2026-12-18 placements stop colliding"
     }
   ],
   "removed_tests": [
@@ -17606,7 +17613,14 @@
         "SqlCollaborationSessionStartProjectionTests.test_a_non_creating_operation_recovers_its_true_result": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; a recovered plan_geometry (and the other non-creating types) with a stored true result is delivered COMMITTED with its resources as updated (deleted for plan item delete), no reload. Killed by p4_true_result_rejected.",
         "SqlCollaborationSessionStartProjectionTests.test_an_unreadable_journal_is_kept_aside_once_and_the_start_goes_on": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; an unreadable pending-operations journal is kept aside once with one WARNING, the session start goes on with the in-memory operations and the status says the saved change could not be confirmed. Killed by p6_journal_not_kept_aside.",
         "SqlCollaborationCoordinatorCollaborationTests.test_local_projection_failure_names_its_cause": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Proof: an in-memory mutant restoring the old behaviour fails it (the test needs the new API, so it cannot load against HEAD); the local-completion WARNING names its cause (edit-in-progress noted on the barrier, first cause kept; projection-error for a raising reconciliation). Killed by cause_not_logged.",
-        "SqlCollaborationCoordinatorCollaborationTests.test_own_completion_refused_after_a_new_session_counts_as_shown": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Failed first against the first version of this fix, not reachable at HEAD (there the plan refused the completion at once); hunt seed 24 as a unit: a local completion refused after its session was replaced is delivered COMMITTED with no WARNING (the new session's load contains it). Killed by stale_completion_failed."
+        "SqlCollaborationCoordinatorCollaborationTests.test_own_completion_refused_after_a_new_session_counts_as_shown": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 own completion projection: Failed first against the first version of this fix, not reachable at HEAD (there the plan refused the completion at once); hunt seed 24 as a unit: a local completion refused after its session was replaced is delivered COMMITTED with no WARNING (the new session's load contains it). Killed by stale_completion_failed.",
+        "AppendOnlyListLockTests.test_a_placement_waits_for_a_list_another_placement_holds": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). A placement and a paste whose list is refused twice commit on the third try; kills sqlc_never_waits.",
+        "AppendOnlyListLockTests.test_a_placement_stops_waiting_after_a_few_seconds": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). An always-held list fails before commit with the store's own 'Another user is saving a change' text after APPEND_LOCK_WAIT_SECONDS tries; kills sqlc_no_deadline.",
+        "AppendOnlyListLockTests.test_a_placement_pauses_between_tries_and_stops_with_the_session": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Added after the change to kill sqlc_no_wait_between: the retry waits on the runtime stop event for APPEND_LOCK_RETRY_SECONDS, and a stop during the wait ends the write before commit with one attempt.",
+        "AppendOnlyListLockTests.test_queued_placements_share_one_wait_for_a_held_list": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). Three placements queued behind a held list: the first tries for the full wait, the next two once each; after the queue drains a new placement waits again. Kills sqlc_own_budget_each and sqlc_drain_keeps_budget.",
+        "AppendOnlyListLockTests.test_a_free_list_ends_the_shared_wait": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Guard, passes before and after: after the shared wait runs out, a placement that gets the list commits and the next placement waits again; kills sqlc_success_keeps_budget.",
+        "AppendOnlyListLockTests.test_a_placement_that_stops_waiting_logs_one_info_line": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). A refusal that stands logs exactly one INFO line naming takeoffs_collection, 3 attempts and 3.0 s; kills sqlc_no_exhausted_log.",
+        "AppendOnlyListLockTests.test_other_writes_and_other_failures_are_not_retried": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Guard, passes before and after: a delete or project write on the list is refused at once, and a retryable or session-expired failure is raised to the worker after one attempt; kills sqlc_any_write_waits and sqlc_waits_on_any_failure."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -17976,6 +17990,10 @@
       ],
       "changes_2026-12-17": [
         "2026-12-17 SQL recovery loop: test_a_malformed_recovered_result_is_reported_and_does_not_block_later_operations now pins the quarantine (one WARNING, COMMITTED with the confirmation message, no reload, empty journal); module-level _UnreadableJournal."
+      ],
+      "changes_2026-12-18": [
+        "2026-12-18 placements stop colliding: new _HeldListStore (refuses acquire_lock a set number of times and advances a fake clock one second per refusal) and class AppendOnlyListLockTests on the ready coordinator.",
+        "2026-12-18 placements stop colliding: test_mutation_lock_denial_leaves_the_worker_connected now queues a PROJECT_WRITE: its placement default would wait APPEND_LOCK_WAIT_SECONDS for the held takeoffs_collection, longer than the test's 2 s; the test is about a denial keeping the worker connected, which the new tests cover for placements."
       ]
     },
     "tests/domain/aggregates/test_config_aggregate.py": {
@@ -19102,7 +19120,10 @@
         "CanonicalSetOrderingTests.test_set_members_are_ordered_by_their_ascii_escaped_json_text": "ADDED 2026-12-15 (wave 12, A12b; verified by V12b): FIXED private coupling: dropped the _canonical_mutation_value assertion; the remaining exact-hash assertion of the escaped order pins the same behaviour publicly.",
         "CanonicalSetSeparatorOrderingTests.test_set_members_compare_using_compact_json_text": "ADDED 2026-12-15 (wave 12, A12b; verified by V12b): FIXED private coupling: now asserts the hash of {(1, 2), (1.5,)} equals SHA-256 of '[[1,2],[1.5]]' (compact separator order) instead of reading _canonical_mutation_value.",
         "LockHolderMessageTests.test_the_refusal_names_the_holders_user_and_computer_when_known": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: New helper lock_holder_message, shared by the store, the writer and the local refusal: one item by user and computer or user alone; several items by count and first holder, with and without the computer. The 'another user' sentence for no holder is pinned by the writer tests.",
-        "LockHolderMessageTests.test_a_conflict_and_a_held_lock_carry_an_optional_holder": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: SynchronizationConflict.lock_holder and ResourceLock.holder default to None and keep the holder given."
+        "LockHolderMessageTests.test_a_conflict_and_a_held_lock_carry_an_optional_holder": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: SynchronizationConflict.lock_holder and ResourceLock.holder default to None and keep the holder given.",
+        "AppendOnlyCollectionTests.test_a_placement_or_paste_only_appends_to_the_plan_item_lists": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). Rule table: placement appends to takeoffs_collection only; paste to takeoffs_collection and annotations_collection; never conditions_collection, an item or a page; the enum value works as well as the member. Kills rule_never, rule_paste_no_annotations, rule_placement_annotations_too and rule_conditions_too.",
+        "AppendOnlyCollectionTests.test_every_other_write_keeps_the_list_check": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). Every other CollaborationMutationType keeps the check on all three lists; kills rule_always.",
+        "AppendOnlyCollectionTests.test_a_held_list_is_waited_for_a_few_seconds": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). The wait is 1 to 5 seconds and the retry interval is shorter; kills rule_wait_long."
       },
       "second_pass": {
         "status": "second pass reviewed 2026-12-15 (wave 12: auditor A12b, independent verifier V12b)",
@@ -19207,6 +19228,9 @@
       "changes_2026-12-15": [
         "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt.",
         "2026-12-15 second ruff round: SLOT000: the str subclass declares __slots__."
+      ],
+      "changes_2026-12-18": [
+        "2026-12-18 placements stop colliding: new class AppendOnlyCollectionTests for appends_to_collection and the APPEND_LOCK_* wait constants."
       ]
     },
     "tests/application/dtos/test_collaboration_resource_catalog.py": {
@@ -19631,7 +19655,8 @@
         "MutationRequestConstructionTests.test_defaults_generate_distinct_operation_ids_and_content_hash": "Added (second pass): default operation ids are distinct UUID4s, request_hash is a 64-hex content hash equal for equal content and different for different resources/mutation type (and equal to an independently written canonical dict), session id, flags and defaults exact; kills hash dict key and default mutants.",
         "MutationRequestConstructionTests.test_explicit_identity_is_forwarded_unchanged_to_executor_and_result": "Added (second pass): explicit operation id/hash/type/format version reach the executor unchanged and the result carries the operation id.",
         "MutationRequestConstructionTests.test_versions_and_lock_tokens_are_requested_for_the_exact_database_and_resources": "Added (second pass): token load, expected-version lookup and lock-token lookup receive the exact (database, resources) in the documented order; kills argument-swap mutants (automut 52, 55).",
-        "LocalLockRefusalTests": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: Failed first (item 2): the local pre-check on a stale poll answers a held resource with a known holder with a LEASE CONFLICT naming the holder (published only when asked, like the writer's); without a holder it stays REJECTED."
+        "LocalLockRefusalTests": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: Failed first (item 2): the local pre-check on a stale poll answers a held resource with a known holder with a LEASE CONFLICT naming the holder (published only when asked, like the writer's); without a holder it stays REJECTED.",
+        "UIAccessPlanEditingTests.test_a_placement_or_paste_sends_no_version_for_the_lists_it_adds_to": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). Placement and paste keep the list in resources but send no expected version for it, even when a captured version names it; conditions_collection, pages and conditions keep theirs; PLAN_ITEMS_DELETE and PROJECT_WRITE keep the list version. Kills base_no_filter, base_filter_everything and base_filter_before_captured (the captured version was added to the test to kill that survivor)."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -19662,6 +19687,9 @@
       ],
       "changes_2026-12-16": [
         "2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: test_the_local_refusal_like_the_writers_publishes_no_reload_conflict (renamed): the local holder refusal is a CONFLICT naming the holder and publishes no reload conflict (item 2)."
+      ],
+      "changes_2026-12-18": [
+        "2026-12-18 placements stop colliding: one new test on the boundary fixture for the expected versions a placement or paste sends."
       ]
     },
     "tests/application/services/test_database_capability_service.py": {
@@ -50941,6 +50969,35 @@
       "guards": "check_architecture, architecture tests (148, 2 skipped), check_ui_texts, check_text_wording, check_dependencies, compileall to scratch, diff --check (cr-at-eol), ruff 0.17.3 check and format --check --no-cache, control characters, .ruff_cache: all clean",
       "real_files": "real database files and settings (including app.log) hashed before and after: unchanged",
       "stray_folders": "snapshot taken before any test run; compared after the run"
+    },
+    "round_2026-12-18_placements_stop_colliding": {
+      "round": "2026-12-18 placements stop colliding",
+      "base_commit": "4d549c71",
+      "failing_first": "new DTO, base write service and coordinator tests failed with production unchanged; test_a_free_list_ends_the_shared_wait and test_other_writes_and_other_failures_are_not_retried are guards that pass before and after",
+      "mutation": "18 in-memory mutants (rule, base filter, coordinator wait, shared wait budget, INFO line), all killed; sqlc_no_deadline confirmed alone against test_a_placement_stops_waiting_after_a_few_seconds",
+      "affected_modules": 96,
+      "affected_forward": {
+        "tests_run": 6750,
+        "skips": 20,
+        "result": "OK"
+      },
+      "affected_reverse": {
+        "tests_run": 6750,
+        "skips": 20,
+        "result": "OK"
+      },
+      "affected_note": "a first affected run failed SqlCollaborationLeaseExclusivityTests.test_mutation_lock_denial_leaves_the_worker_connected (its placement default now waits longer than its 2 s); the test now queues a PROJECT_WRITE. That first reverse run also had a broken module list (two names joined), rebuilt before the rerun above",
+      "full_suite": {
+        "tests_run": 21037,
+        "skips": 57,
+        "seconds": 1468.8,
+        "result": "OK",
+        "command": "python -B -X faulthandler -m unittest discover -s tests -t . -v (offscreen, TEMP in scratch, PYTHONDONTWRITEBYTECODE=1)"
+      },
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, ruff check and ruff format --check (0.17.3, --no-cache), compileall with a scratch pycache prefix, git -c core.whitespace=cr-at-eol diff --check, architecture tests 148 OK (2 skipped): all clean",
+      "native_modules": "fresh: all 13 installed modules newer than every file under cpp_extensions/src; no rebuild",
+      "real_files": "8 files hashed before and after (app.log included): unchanged",
+      "stray_folders": "snapshot before the first test run of the round, compare after the full suite: no stray folders"
     }
   },
   "skip_observations": [

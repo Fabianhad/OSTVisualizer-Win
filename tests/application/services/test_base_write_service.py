@@ -4,6 +4,7 @@ import uuid
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
+    CollaborationMutationType,
     ConcurrencyToken,
     ExpectedResourceVersion,
     LockHolder,
@@ -341,6 +342,66 @@ class UIAccessPlanEditingTests(_BoundaryFixture):
         self.assertTrue(request.block_bid_child_locks)
         self.assertTrue(request.block_bid_active_editors)
         self.assertEqual(self.tokens.expected, (latest, other))
+
+    def test_a_placement_or_paste_sends_no_version_for_the_lists_it_adds_to(self):
+        """2026-12-18: the second of two quick placements in one bid was
+        refused as stale because both checked the bid's takeoff list. The
+        list stays among the resources (it is still locked and checked for a
+        holder or a deleted bid); only its version is not compared."""
+        takeoffs = ResourceRef("takeoffs_collection", "7", 7)
+        annotations = ResourceRef("annotations_collection", "7", 7)
+        conditions = ResourceRef("conditions_collection", "7", 7)
+        page = ResourceRef("page", "20", 7)
+        condition = ResourceRef("condition", "10", 7)
+
+        def version(resource, byte):
+            return ExpectedResourceVersion(
+                resource, ConcurrencyToken(bytes([byte]) * 8)
+            )
+
+        cases = (
+            (
+                CollaborationMutationType.TAKEOFF_PLACEMENT,
+                (condition, page, takeoffs),
+                (condition, page),
+            ),
+            (
+                CollaborationMutationType.PLAN_ITEMS_PASTE,
+                (annotations, conditions, page, takeoffs),
+                (conditions, page),
+            ),
+            (
+                CollaborationMutationType.PLAN_ITEMS_DELETE,
+                (page, takeoffs),
+                (page, takeoffs),
+            ),
+            (
+                CollaborationMutationType.PROJECT_WRITE,
+                (annotations, takeoffs),
+                (annotations, takeoffs),
+            ),
+        )
+        for mutation_type, resources, checked in cases:
+            with self.subTest(mutation_type=mutation_type):
+                self.executor.requests.clear()
+                self.tokens.expected = tuple(
+                    version(resource, index + 1)
+                    for index, resource in enumerate(resources)
+                )
+                self.service()._execute_database_mutation(
+                    "sql-db",
+                    resources,
+                    lambda _recorder: True,
+                    operation_id=OPERATION_ID,
+                    mutation_type=mutation_type.value,
+                    guards=MutationGuards(captured_versions=(version(takeoffs, 9),)),
+                )
+                request = self.executor.requests[0]
+                self.assertEqual(request.resources, resources)
+                self.assertEqual(
+                    tuple(item.resource for item in request.expected_versions),
+                    checked,
+                )
 
     def test_noncommitted_outcomes_never_advance_tokens_or_trigger_reload(self):
         for status in (

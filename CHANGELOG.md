@@ -84,6 +84,13 @@
 
 ### Fixed
 
+- **Two people can place items in the same bid at once.** When two
+  computers placed takeoffs or annotations, or pasted plan items, in the same
+  bid within a second or so of each other, the second placement could be
+  refused as out of date or because the other computer was saving. Now a
+  placement only checks the items it depends on, and it waits up to a few
+  seconds for the other computer's save to finish instead of failing.
+
 - **Only the computer that holds an item can edit its text.** With two
   computers on the same bid, selecting a text, the text of a dimension or a
   Condition label showed the text toolbar on both, and the second computer

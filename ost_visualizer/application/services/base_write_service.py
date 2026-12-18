@@ -17,6 +17,7 @@ from ..dtos.collaboration_dtos import (
     ResourceRef,
     SynchronizationConflict,
     SynchronizationConflictKind,
+    appends_to_collection,
     canonical_mutation_request_hash,
     lock_holder_message,
 )
@@ -244,6 +245,11 @@ class DatabaseMutationWriteService(BaseWriteService):
             expected_versions = tuple(
                 versions[resource] for resource in sorted(versions)
             )
+        expected_versions = tuple(
+            item
+            for item in expected_versions
+            if not appends_to_collection(admitted.mutation_type, item.resource)
+        )
         request = DatabaseMutationRequest(
             database_id=database_id,
             session_id=session_id,

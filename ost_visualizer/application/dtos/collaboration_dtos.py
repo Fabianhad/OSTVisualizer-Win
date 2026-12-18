@@ -107,6 +107,8 @@ _SHA256_HEX_LENGTH = 64
 BID_LOCKED_MESSAGE = COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED
 COLLABORATION_STALE_SECONDS = 45
 COLLABORATION_LOCK_SECONDS = 45
+APPEND_LOCK_WAIT_SECONDS = 3.0
+APPEND_LOCK_RETRY_SECONDS = 0.25
 
 
 def _reject_foreign_mutation_type(member: Enum) -> NoReturn:
@@ -137,6 +139,24 @@ class CollaborationMutationType(StrEnum):
     PAGE_SETTINGS = "page_settings"
     PROJECT_WRITE = "project_write"
     PROJECT_IMPORT = "project_import"
+
+
+_APPENDED_COLLECTIONS = {
+    CollaborationMutationType.TAKEOFF_PLACEMENT: frozenset(
+        {CollaborationResourceType.TAKEOFFS_COLLECTION.value}
+    ),
+    CollaborationMutationType.PLAN_ITEMS_PASTE: frozenset(
+        {
+            CollaborationResourceType.TAKEOFFS_COLLECTION.value,
+            CollaborationResourceType.ANNOTATIONS_COLLECTION.value,
+        }
+    ),
+}
+
+
+def appends_to_collection(mutation_type: str, resource: ResourceRef) -> bool:
+    appended = _APPENDED_COLLECTIONS.get(mutation_type, frozenset())
+    return resource.resource_type in appended
 
 
 class MutationOutcomeStatus(StrEnum):

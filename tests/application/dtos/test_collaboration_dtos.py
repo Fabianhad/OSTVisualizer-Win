@@ -2280,3 +2280,63 @@ class LockHolderMessageTests(unittest.TestCase):
         self.assertIsNone(lock.holder)
         held = collaboration_dtos.ResourceLock("db", resource, "token", holder)
         self.assertIs(held.holder, holder)
+
+
+class AppendOnlyCollectionTests(unittest.TestCase):
+    """2026-12-18: two users placing takeoffs or annotations in one bid each
+    change the bid's takeoff or annotation list, so checking that list's
+    version made the second placement stale. A placement or paste only adds
+    to those lists; every other write and every other list keeps its check."""
+
+    def test_a_placement_or_paste_only_appends_to_the_plan_item_lists(self):
+        takeoffs = ResourceRef("takeoffs_collection", "8", 8)
+        annotations = ResourceRef("annotations_collection", "8", 8)
+        conditions = ResourceRef("conditions_collection", "8", 8)
+        takeoff = ResourceRef("takeoff", "10", 8)
+        page = ResourceRef("page", "20", 8)
+        placement = CollaborationMutationType.TAKEOFF_PLACEMENT
+        paste = CollaborationMutationType.PLAN_ITEMS_PASTE
+        for mutation_type, resource, appends in (
+            (placement, takeoffs, True),
+            (placement.value, takeoffs, True),
+            (placement, annotations, False),
+            (placement, page, False),
+            (paste, takeoffs, True),
+            (paste, annotations, True),
+            (paste, conditions, False),
+            (paste, takeoff, False),
+            (paste, page, False),
+        ):
+            with self.subTest(mutation_type=mutation_type, resource=resource):
+                self.assertIs(
+                    collaboration_dtos.appends_to_collection(mutation_type, resource),
+                    appends,
+                )
+
+    def test_every_other_write_keeps_the_list_check(self):
+        for mutation_type in CollaborationMutationType:
+            if mutation_type in {
+                CollaborationMutationType.TAKEOFF_PLACEMENT,
+                CollaborationMutationType.PLAN_ITEMS_PASTE,
+            }:
+                continue
+            for resource_type in (
+                "takeoffs_collection",
+                "annotations_collection",
+                "conditions_collection",
+            ):
+                with self.subTest(mutation_type=mutation_type, type=resource_type):
+                    self.assertFalse(
+                        collaboration_dtos.appends_to_collection(
+                            mutation_type, ResourceRef(resource_type, "8", 8)
+                        )
+                    )
+
+    def test_a_held_list_is_waited_for_a_few_seconds(self):
+        self.assertGreaterEqual(collaboration_dtos.APPEND_LOCK_WAIT_SECONDS, 1)
+        self.assertLessEqual(collaboration_dtos.APPEND_LOCK_WAIT_SECONDS, 5)
+        self.assertGreater(collaboration_dtos.APPEND_LOCK_RETRY_SECONDS, 0)
+        self.assertLess(
+            collaboration_dtos.APPEND_LOCK_RETRY_SECONDS,
+            collaboration_dtos.APPEND_LOCK_WAIT_SECONDS,
+        )

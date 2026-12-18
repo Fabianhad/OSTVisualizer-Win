@@ -89,6 +89,8 @@ from ...shared.texts import (
 )
 from ..dtos.application_info import APPLICATION_VERSION
 from ..dtos.collaboration_dtos import (
+    APPEND_LOCK_RETRY_SECONDS,
+    APPEND_LOCK_WAIT_SECONDS,
     COLLABORATION_STALE_SECONDS,
     AuthoritativeMutationResult,
     CollaborationMetrics,
@@ -115,6 +117,7 @@ from ..dtos.collaboration_dtos import (
     ResourceLock,
     ResourceRef,
     SynchronizationState,
+    appends_to_collection,
     lock_holder_message,
     queued_takeoff_preview_uid,
     rejection_reason_message,
@@ -387,6 +390,7 @@ class _DatabaseRuntime:
     recovery_attempted: bool = False
     recovery_retry_count: int = 0
     recovery_retry_at: float | None = None
+    append_wait_deadline: float | None = None
     logged_failures: set[tuple] = field(default_factory=set)
     quarantine_notice: bool = False
     bid_uid: int | None = None
@@ -1878,6 +1882,8 @@ class SqlCollaborationCoordinator:
         finally:
             if not runtime.mutation_requests.empty():
                 runtime.command_event.set()
+            else:
+                runtime.append_wait_deadline = None
 
     def _execute_queued_mutation(
         self, runtime: _DatabaseRuntime, request: _QueuedMutation
@@ -2093,6 +2099,59 @@ class SqlCollaborationCoordinator:
             return None
         return draft, []
 
+    def _acquire_mutation_locks(
+        self,
+        runtime: _DatabaseRuntime,
+        request: _QueuedMutation,
+        session: DatabaseSession,
+        resources: tuple[ResourceRef, ...],
+    ):
+        mutation_type = request.typed_request.mutation_type
+        waits = any(
+            appends_to_collection(mutation_type, resource) for resource in resources
+        )
+        started = self._clock()
+        attempts = 0
+        while True:
+            attempts += 1
+            try:
+                locks = self._store.acquire_locks(
+                    request.database_id,
+                    session.session_id,
+                    resources,
+                    request.operation_id,
+                )
+            except DatabaseCatalogError as exc:
+                if not (waits and self._is_plain_denial(exc)):
+                    raise
+                if runtime.append_wait_deadline is None:
+                    runtime.append_wait_deadline = started + APPEND_LOCK_WAIT_SECONDS
+                if self._clock() >= runtime.append_wait_deadline:
+                    logger.info(
+                        "SQL mutation %s stopped waiting for %s after %d attempts "
+                        "in %.1f s",
+                        request.operation_id,
+                        ", ".join(
+                            f"{resource.resource_type}/{resource.resource_id}"
+                            for resource in resources
+                        ),
+                        attempts,
+                        self._clock() - started,
+                    )
+                    raise
+                logger.debug(
+                    "SQL mutation %s waits for a held list: %s",
+                    request.operation_id,
+                    exc,
+                )
+                refusal = exc
+            else:
+                if waits:
+                    runtime.append_wait_deadline = None
+                return locks
+            if runtime.stop_event.wait(APPEND_LOCK_RETRY_SECONDS):
+                raise refusal
+
     def _run_queued_mutation(
         self,
         runtime: _DatabaseRuntime,
@@ -2121,12 +2180,7 @@ class SqlCollaborationCoordinator:
             )
             if to_acquire:
                 acquired.extend(
-                    self._store.acquire_locks(
-                        request.database_id,
-                        session.session_id,
-                        to_acquire,
-                        request.operation_id,
-                    )
+                    self._acquire_mutation_locks(runtime, request, session, to_acquire)
                 )
             self._local_drafts.activate(
                 draft.draft_id,

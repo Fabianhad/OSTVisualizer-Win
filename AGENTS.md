@@ -348,6 +348,26 @@ infrastructure ----------|
   scoped to that Bid's `takeoffs_collection` or `annotations_collection`
   resource, not database-session failures. An unmapped annotation type remains
   a session-level failure on the database resource.
+  A takeoff placement (`takeoffs_collection`) and a plan paste
+  (`takeoffs_collection`, `annotations_collection`) only add to those lists, so
+  `appends_to_collection` in `collaboration_dtos.py` keeps the list in the
+  write's resources (its lock, holder, missing-Bid and locked-Bid checks stay)
+  but `BaseWriteService` sends no expected version for it, even a captured one:
+  another user's placement in the same Bid no longer makes it stale. A queued
+  placement or paste whose list lock is held by another session (a plain
+  denial) retries every `APPEND_LOCK_RETRY_SECONDS` for up to
+  `APPEND_LOCK_WAIT_SECONDS` before the refusal stands; a stop ends the wait
+  with that refusal, and a refusal that stands logs one INFO line (operation,
+  resource type/id, attempts, elapsed seconds). The wait runs on the database's
+  worker thread, which takes one queued write per pass before its heartbeat and
+  lock renewal, so it delays them by at most that wait plus the write. Queued
+  placements share one wait (`_DatabaseRuntime.append_wait_deadline`): once it
+  has run out, the next ones try once until a list lock is taken or the queue
+  empties, so writes queued behind them never wait longer than one wait with
+  no write getting through. The lock is kept so a Bid delete or duplicate (child-lock
+  checks) still cannot run during a placement. `conditions_collection` in a
+  cross-Bid paste, deletes and every other write keep their version check and
+  are not retried.
   Local snapshot rejection returns the normal failed mutation result. Top-level-
   owned Plan menus validate their originating Plan's native lifetime and cleanup
   state before querying action state or dispatching commands.

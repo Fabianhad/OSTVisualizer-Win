@@ -125,6 +125,7 @@ from ost_visualizer.presentation.visualization.pdf import (
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
+    COLLABORATION_STORE_MESSAGE_ANOTHER_USER_IS_SAVING_A_CHANGE,
     COLLABORATION_STORE_MESSAGE_THE_EDIT_LOCK_EXPIRED_AND_CAN,
     FILE_ERROR_REASONS_MESSAGE_THE_NETWORK_LOCATION_IS_NOT_AVAILABLE,
     LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
@@ -8120,6 +8121,7 @@ class SqlCollaborationLeaseExclusivityTests(_SecondPassBase):
             lambda: _committed_execution("501"),
             lambda result: (results.append(result), denied.set()),
             operation_id="worker-denied",
+            mutation_type=CollaborationMutationType.PROJECT_WRITE,
         )
         self.assertTrue(denied.wait(2))
         self.assertEqual(
@@ -19284,3 +19286,230 @@ class SqlCollaborationWorkerFailureTextTests(_SecondPassBase):
         self.assertEqual(
             failures, [PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE]
         )
+
+
+class _HeldListStore(_LockingStore):
+    def __init__(self, refusals, error=None):
+        super().__init__()
+        self.refusals = refusals
+        self.error = error
+        self.now = 0.0
+        self.attempts = []
+
+    def acquire_lock(self, database_id, session_id, resource, description):
+        self.attempts.append(resource)
+        if self.refusals:
+            self.refusals -= 1
+            self.now += 1.0
+            raise self.error or DatabaseCatalogError(
+                COLLABORATION_STORE_MESSAGE_ANOTHER_USER_IS_SAVING_A_CHANGE
+            )
+        return super().acquire_lock(database_id, session_id, resource, description)
+
+
+class AppendOnlyListLockTests(_SqlCollaborationCoordinatorCollaborationFixture):
+    """2026-12-18: two users placing items in one bid at once both lock the
+    bid's takeoff or annotation list for the length of one save. The second
+    placement waits a few seconds for the list instead of being refused; the
+    lock itself stays so a bid delete still cannot run during a placement."""
+
+    takeoffs = ResourceRef("takeoffs_collection", "8", 8)
+    annotations = ResourceRef("annotations_collection", "8", 8)
+
+    def run_write(self, store, resources, mutation_type, *, escalates=False):
+        coordinator, runtime = self.ready_coordinator(store=store)
+        coordinator._clock = lambda: store.now
+        calls = []
+        results = []
+
+        def operation():
+            calls.append("write")
+            return _committed_execution()
+
+        _queue_test_mutation(
+            coordinator,
+            runtime.database_id,
+            resources,
+            operation,
+            results.append,
+            mutation_type=mutation_type,
+            expected_id_count=0,
+        )
+        if escalates:
+            with self.assertRaises(DatabaseCatalogError):
+                coordinator._process_mutation_requests(runtime)
+            return calls, None
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(len(results), 1)
+        return calls, results[0]
+
+    def test_a_placement_waits_for_a_list_another_placement_holds(self):
+        for mutation_type, resources in (
+            (CollaborationMutationType.TAKEOFF_PLACEMENT, (self.takeoffs,)),
+            (
+                CollaborationMutationType.PLAN_ITEMS_PASTE,
+                (self.annotations, self.takeoffs),
+            ),
+        ):
+            with self.subTest(mutation_type=mutation_type):
+                store = _HeldListStore(refusals=2)
+                calls, result = self.run_write(store, resources, mutation_type)
+                self.assertEqual(calls, ["write"])
+                self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+                self.assertEqual(
+                    store.attempts, [resources[0], resources[0], *resources]
+                )
+
+    def test_a_placement_stops_waiting_after_a_few_seconds(self):
+        store = _HeldListStore(refusals=100)
+        calls, result = self.run_write(
+            store, (self.takeoffs,), CollaborationMutationType.TAKEOFF_PLACEMENT
+        )
+        self.assertEqual(calls, [])
+        self.assertEqual(
+            result.outcome_status, MutationOutcomeStatus.FAILED_BEFORE_COMMIT
+        )
+        self.assertEqual(
+            result.message, COLLABORATION_STORE_MESSAGE_ANOTHER_USER_IS_SAVING_A_CHANGE
+        )
+        self.assertEqual(len(store.attempts), int(module.APPEND_LOCK_WAIT_SECONDS))
+
+    def test_a_placement_pauses_between_tries_and_stops_with_the_session(self):
+        store = _HeldListStore(refusals=2)
+        coordinator, runtime = self.ready_coordinator(store=store)
+        coordinator._clock = lambda: store.now
+        pauses = []
+
+        def stop_while_waiting(timeout):
+            pauses.append(timeout)
+            return True
+
+        runtime.stop_event.wait = stop_while_waiting
+        calls = []
+        results = []
+        _queue_test_mutation(
+            coordinator,
+            runtime.database_id,
+            (self.takeoffs,),
+            lambda: calls.append("write") or _committed_execution(),
+            results.append,
+            expected_id_count=0,
+        )
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(pauses, [module.APPEND_LOCK_RETRY_SECONDS])
+        self.assertEqual(calls, [])
+        self.assertEqual(store.attempts, [self.takeoffs])
+        self.assertEqual(
+            results[0].outcome_status, MutationOutcomeStatus.FAILED_BEFORE_COMMIT
+        )
+
+    def test_queued_placements_share_one_wait_for_a_held_list(self):
+        """2026-12-18: each placement waiting its own few seconds would delay
+        a write queued behind several of them by that much per placement.
+        Placements already queued share one wait; the next burst, after the
+        queue drains, waits again."""
+        store = _HeldListStore(refusals=100)
+        coordinator, runtime = self.ready_coordinator(store=store)
+        coordinator._clock = lambda: store.now
+        results = []
+        for _ in range(3):
+            _queue_test_mutation(
+                coordinator,
+                runtime.database_id,
+                (self.takeoffs,),
+                _committed_execution,
+                results.append,
+                expected_id_count=0,
+            )
+        attempts = []
+        for _ in range(3):
+            before = len(store.attempts)
+            coordinator._process_mutation_requests(runtime)
+            attempts.append(len(store.attempts) - before)
+        wait = int(module.APPEND_LOCK_WAIT_SECONDS)
+        self.assertEqual(attempts, [wait, 1, 1])
+        self.assertEqual(
+            [result.outcome_status for result in results],
+            [MutationOutcomeStatus.FAILED_BEFORE_COMMIT] * 3,
+        )
+        _queue_test_mutation(
+            coordinator,
+            runtime.database_id,
+            (self.takeoffs,),
+            _committed_execution,
+            results.append,
+            expected_id_count=0,
+        )
+        before = len(store.attempts)
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(len(store.attempts) - before, wait)
+
+    def test_a_free_list_ends_the_shared_wait(self):
+        store = _HeldListStore(refusals=3)
+        coordinator, runtime = self.ready_coordinator(store=store)
+        coordinator._clock = lambda: store.now
+        results = []
+        for _ in range(3):
+            _queue_test_mutation(
+                coordinator,
+                runtime.database_id,
+                (self.takeoffs,),
+                _committed_execution,
+                results.append,
+                expected_id_count=0,
+            )
+        coordinator._process_mutation_requests(runtime)
+        coordinator._process_mutation_requests(runtime)
+        store.refusals = 2
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(
+            [result.outcome_status for result in results],
+            [
+                MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                MutationOutcomeStatus.COMMITTED,
+                MutationOutcomeStatus.COMMITTED,
+            ],
+        )
+
+    def test_a_placement_that_stops_waiting_logs_one_info_line(self):
+        store = _HeldListStore(refusals=100)
+        with self.assertLogs(module.logger, level="INFO") as logs:
+            self.run_write(
+                store, (self.takeoffs,), CollaborationMutationType.TAKEOFF_PLACEMENT
+            )
+        stopped = [
+            record for record in logs.records if "stopped waiting" in record.message
+        ]
+        self.assertEqual(len(stopped), 1)
+        self.assertEqual(stopped[0].levelname, "INFO")
+        self.assertIn("takeoffs_collection", stopped[0].message)
+        self.assertIn("3 attempts", stopped[0].message)
+        self.assertIn("3.0 s", stopped[0].message)
+
+    def test_other_writes_and_other_failures_are_not_retried(self):
+        for mutation_type in (
+            CollaborationMutationType.PLAN_ITEMS_DELETE,
+            CollaborationMutationType.PROJECT_WRITE,
+        ):
+            with self.subTest(mutation_type=mutation_type):
+                store = _HeldListStore(refusals=1)
+                calls, result = self.run_write(store, (self.takeoffs,), mutation_type)
+                self.assertEqual(calls, [])
+                self.assertEqual(
+                    result.outcome_status, MutationOutcomeStatus.FAILED_BEFORE_COMMIT
+                )
+                self.assertEqual(store.attempts, [self.takeoffs])
+        for error in (
+            DatabaseCatalogError("The server did not answer", retryable=True),
+            DatabaseCatalogError("Session expired", session_expired=True),
+        ):
+            with self.subTest(error=error):
+                store = _HeldListStore(refusals=1, error=error)
+                calls, _result = self.run_write(
+                    store,
+                    (self.takeoffs,),
+                    CollaborationMutationType.TAKEOFF_PLACEMENT,
+                    escalates=True,
+                )
+                self.assertEqual(calls, [])
+                self.assertEqual(store.attempts, [self.takeoffs])
