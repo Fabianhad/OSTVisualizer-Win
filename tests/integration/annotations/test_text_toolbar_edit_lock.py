@@ -1,0 +1,421 @@
+"""The text toolbar, inline editing and placement on the real plan view, with
+the real plan handler and a SQL lease service that answers when told."""
+
+import os
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import uuid
+
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtTest import QTest
+
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    AuthoritativeMutationResult,
+    EditLeaseHandle,
+    EditLeaseLoss,
+    EditLeaseResult,
+    MutationOutcomeStatus,
+    QueuedMutationResult,
+    SynchronizationState,
+)
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.domain.entities.annotation import ANNOTATION_TYPE_NAMED_VIEW
+from ost_visualizer.presentation.handlers.plan_view_action_handler import (
+    PlanViewActionHandler,
+)
+from ost_visualizer.presentation.managers.ui_access_manager import Feature
+from ost_visualizer.presentation.utils import lock_refusal
+from tests.integration.surfaces.test_own_completion_projection import (
+    _ALL_KINDS,
+    _annotation,
+    _DetachedHarness,
+    _Harness,
+)
+from tests.presentation.handlers.test_plan_view_action_handler import (
+    FakeAccess,
+    FakeAnnotationWriteService,
+    FakeDeferredPersistence,
+    FakeEventBus,
+    FakePageSettingsBar,
+    FakeUndoService,
+    FakeWriteService,
+)
+
+HELD = "This item is being edited by Alice on PC-7."
+
+
+class _Surface:
+    def __init__(self, case, annotations, *, sql=True):
+        self.harness = _Harness(case, annotations=annotations)
+        self.harness.data.get_takeoff = self._takeoff
+        self.plan = self.harness.plan
+        self.plan.set_editing_enabled(True)
+        self.write = FakeWriteService()
+        self.write.sql_collaboration_mutations = sql
+        annotation_writes = FakeAnnotationWriteService()
+        self.write.annotation_write_service = annotation_writes
+        self.handler = PlanViewActionHandler(
+            plan_view=self.plan,
+            ui_state_manager=self.harness.state,
+            project_data_svc=self.harness.data,
+            project_write_svc=self.write,
+            annotation_write_svc=annotation_writes,
+            page_settings_bar=FakePageSettingsBar(),
+            undo_svc=FakeUndoService(),
+            event_bus=FakeEventBus(),
+            deferred_persistence_manager=FakeDeferredPersistence(),
+            ui_access_manager=FakeAccess(set(Feature)),
+        )
+        self.plan.geometry_edit_lease_requested.connect(
+            self.handler.on_geometry_edit_lease_requested
+        )
+        self.plan.plan_item_selection_changed.connect(
+            self.handler.on_plan_item_selection_changed
+        )
+
+    def _takeoff(self, uid):
+        return next(
+            (row for row in self.harness.data.takeoffs if row.uid == str(uid)), None
+        )
+
+    def toolbar_visible(self):
+        return not self.plan._condition_text_toolbar.isHidden()
+
+    def requested(self, index=-1):
+        return {
+            resource.resource_id
+            for resource in self.write.edit_lease_requests[index][1]
+        }
+
+    def answer(self, granted, message="", index=-1):
+        database_id, resources, dependencies, options, callback = (
+            self.write.edit_lease_requests[index]
+        )
+        if not granted:
+            callback(EditLeaseResult(False, message))
+            return None
+        handle = EditLeaseHandle(
+            database_id=database_id,
+            draft_id=f"draft-{len(self.write.edit_lease_requests)}",
+            runtime_generation=3,
+            operation_id=options["operation_id"],
+            owning_surface=options["owning_surface"],
+            resources=resources,
+            dependency_resources=dependencies,
+        )
+        callback(EditLeaseResult(True, handle=handle))
+        return handle
+
+    def select_text(self, uid):
+        self.plan.set_selected_uids({uid})
+        self.plan._select_text_annotation_label(uid)
+
+    def editing(self):
+        return self.plan.is_text_annotation_inline_edit_active()
+
+
+class _Case(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        warning = patch.object(lock_refusal, "show_warning")
+        self.warning = warning.start()
+        self.addCleanup(warning.stop)
+
+    def surface(self, *annotations, sql=True):
+        return _Surface(
+            self,
+            annotations
+            or (_annotation("text", "42"), _annotation("dimension", "43", 120)),
+            sql=sql,
+        )
+
+
+class TextToolbarWaitsForTheLockTests(_Case):
+    """2026-12-18: on two computers with one bid, selecting a text showed the
+    text toolbar on both; the second only learned of the lock when its first
+    change was refused (Editing Unavailable six seconds later)."""
+
+    def test_a_selected_text_shows_the_toolbar_only_once_its_lock_is_granted(self):
+        surface = self.surface()
+        surface.select_text("42")
+        self.assertFalse(surface.toolbar_visible())
+        self.assertEqual(surface.requested(), {"text/42"})
+        surface.answer(True)
+        self.assertTrue(surface.toolbar_visible())
+
+    def test_clicking_a_text_never_flashes_the_toolbar_before_the_reply(self):
+        surface = self.surface()
+        plan = surface.plan
+        plan.resize(800, 600)
+        plan.show()
+        item = plan._text_annotation_item("42")
+        point = plan.mapFromScene(item.sceneBoundingRect().center())
+        shown = []
+        toolbar = plan._condition_text_toolbar
+        show = toolbar.show
+        toolbar.show = lambda: (shown.append("show"), show())
+        QTest.mouseClick(plan.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=point)
+        self.assertEqual(set(plan.get_selected_uids()), {"42"})
+        self.assertFalse(surface.toolbar_visible())
+        self.assertEqual(shown, [])
+        surface.answer(False, HELD)
+        self.assertEqual(shown, [])
+        self.assertEqual(set(plan.get_selected_uids()), set())
+        self.assertEqual(self.warning.call_count, 1)
+
+    def test_a_dimension_text_waits_for_the_lock_of_its_dimension(self):
+        surface = self.surface()
+        label = surface.plan._dimension_label_text_item("43")
+        self.assertTrue(surface.plan._select_dimension_text_label(label))
+        self.assertFalse(surface.toolbar_visible())
+        self.assertEqual(surface.requested(), {"dimension/43"})
+        handle = surface.answer(True)
+        self.assertTrue(surface.toolbar_visible())
+        surface.plan._clear_text_selection()
+        self.assertEqual(surface.write.ended_edit_leases, [handle])
+        self.assertFalse(surface.toolbar_visible())
+
+    def test_a_refused_text_shows_one_message_and_nothing_to_edit(self):
+        surface = self.surface()
+        surface.select_text("42")
+        surface.plan._begin_text_annotation_edit("42")
+        surface.answer(False, HELD)
+        self.assertFalse(surface.toolbar_visible())
+        self.assertFalse(surface.editing())
+        self.assertEqual(set(surface.plan.get_selected_uids()), set())
+        self.assertEqual(surface.plan._selection_items, [])
+        self.assertIsNone(surface.plan._selected_text_item)
+        self.assertEqual(self.warning.call_count, 1)
+        self.assertEqual(self.warning.call_args.args[2], HELD)
+        surface.answer(True)
+        self.assertFalse(surface.toolbar_visible())
+        self.assertFalse(surface.editing())
+
+    def test_inline_editing_starts_only_once_the_lock_is_granted(self):
+        surface = self.surface()
+        surface.select_text("42")
+        surface.plan._begin_text_annotation_edit("42")
+        self.assertFalse(surface.editing())
+        surface.answer(True)
+        self.assertTrue(surface.editing())
+        self.assertTrue(surface.toolbar_visible())
+
+    def test_renaming_a_named_view_waits_for_its_lock(self):
+        surface = self.surface(_annotation(ANNOTATION_TYPE_NAMED_VIEW, "50"))
+        surface.plan.set_selected_uids({"50"})
+        self.assertFalse(surface.plan._begin_named_view_rename("50"))
+        self.assertFalse(surface.editing())
+        surface.answer(True)
+        self.assertTrue(surface.editing())
+
+    def test_a_lost_lock_ends_editing_and_the_reclaim_brings_it_back(self):
+        surface = self.surface()
+        surface.select_text("42")
+        surface.plan._begin_text_annotation_edit("42")
+        handle = surface.answer(True)
+        self.assertTrue(surface.editing())
+        surface.handler.on_edit_lease_lost(
+            EditLeaseLoss(
+                database_id=handle.database_id,
+                draft_id=handle.draft_id,
+                runtime_generation=handle.runtime_generation,
+                operation_id=handle.operation_id,
+                owning_surface=handle.owning_surface,
+                resources=handle.resources,
+                reason="trust-lost",
+            )
+        )
+        self.assertFalse(surface.toolbar_visible())
+        self.assertFalse(surface.editing())
+        self.assertEqual(set(surface.plan.get_selected_uids()), {"42"})
+        count = len(surface.write.edit_lease_requests)
+        surface.handler.reclaim_geometry_edit_lease()
+        self.assertEqual(len(surface.write.edit_lease_requests), count + 1)
+        surface.answer(True)
+        surface.plan._select_text_annotation_label("42")
+        self.assertTrue(surface.toolbar_visible())
+        self.assertEqual(len(surface.write.edit_lease_requests), count + 1)
+        self.warning.assert_not_called()
+
+    def test_editing_after_a_dimension_text_waits_for_the_text_alone(self):
+        """Hunt seed 171 (2026-12-18): a dimension text shown beside the
+        selected text locks both; editing the text moves the toolbar back to
+        it, which asks again for the text alone, so editing waits for that."""
+        surface = self.surface(
+            _annotation("text", "44"), _annotation("dimension", "43", 120)
+        )
+        surface.select_text("44")
+        surface.answer(True)
+        label = surface.plan._dimension_label_text_item("43")
+        surface.plan._select_dimension_text_label(label)
+        self.assertEqual(surface.requested(), {"text/44", "dimension/43"})
+        surface.answer(True)
+        surface.plan._begin_text_annotation_edit("44")
+        self.assertEqual(surface.requested(), {"text/44"})
+        self.assertFalse(surface.editing())
+        self.assertFalse(surface.toolbar_visible())
+        surface.answer(True)
+        self.assertTrue(surface.editing())
+        self.assertTrue(surface.toolbar_visible())
+
+    def test_access_needs_no_lock_and_shows_the_toolbar_at_once(self):
+        surface = self.surface(sql=False)
+        surface.select_text("42")
+        self.assertTrue(surface.toolbar_visible())
+        surface.plan._begin_text_annotation_edit("42")
+        self.assertTrue(surface.editing())
+        self.assertEqual(surface.write.edit_lease_requests, [])
+
+
+class PlacedItemIsLockedTests(_Case):
+    """2026-12-18: after placing an annotation the new item was selected but
+    unlocked, so the other computer could select and move it."""
+
+    def test_every_annotation_type_selected_after_placement_requests_its_lock(self):
+        for kind in _ALL_KINDS:
+            with self.subTest(kind=kind):
+                surface = self.surface(_annotation(kind, "77"))
+                surface.plan.set_selected_uids({"77"})
+                self.assertEqual(surface.requested(), {f"{kind}/77"})
+                surface.answer(True)
+                self.assertTrue(surface.plan.request_geometry_edit_lease({"77"}))
+
+    def test_a_placed_text_is_selected_and_locked_by_its_placer(self):
+        """The first text placed in a session takes the same path as every
+        later one: the draft goes, the insert commits, the new text is selected
+        and that selection asks for its lock."""
+        surface = self.surface()
+        plan = surface.plan
+        plan.text_annotation_created.connect(surface.handler.on_text_annotation_created)
+        self.assertTrue(
+            plan.begin_text_annotation_draft([5.0, 5.0, 80.0, 24.0], "page-1")
+        )
+        plan._active_inline_text_item().setPlainText("New text")
+        plan._finish_active_inline_text_edit(commit=True)
+        _database, payload, _options, complete = surface.write.queued_pastes[-1]
+        placed = _annotation("text", "88", 200)
+        surface.harness.data.annotations.append(placed)
+        surface.harness.viewer.update_plan_view(surface.harness.data.page.uid)
+        self.assertIsNotNone(plan.get_annotation("88"))
+        requests = len(surface.write.edit_lease_requests)
+        complete(
+            QueuedMutationResult(
+                database_id=surface.harness.bid_ref.file_path,
+                runtime_generation=1,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.COMMITTED,
+                authoritative_result=AuthoritativeMutationResult(
+                    created_resource_ids=("88",),
+                    created_uid_maps=(
+                        ("annotations", ((payload.annotation_source_uids[0], "88"),)),
+                    ),
+                ),
+            )
+        )
+        self.assertEqual(set(plan.get_selected_uids()), {"88"})
+        self.assertEqual(len(surface.write.edit_lease_requests), requests + 1)
+        self.assertEqual(surface.requested(), {"text/88"})
+        surface.answer(True)
+        self.assertTrue(plan.request_geometry_edit_lease({"88"}))
+
+    def test_deselecting_the_placed_item_releases_its_lock(self):
+        surface = self.surface(_annotation("line", "77"))
+        surface.plan.set_selected_uids({"77"})
+        handle = surface.answer(True)
+        surface.plan.set_selected_uids(set())
+        self.assertEqual(surface.write.ended_edit_leases, [handle])
+
+    def test_a_text_draft_is_never_locked_until_it_exists(self):
+        surface = self.surface()
+        self.assertTrue(
+            surface.plan.begin_text_annotation_draft([5.0, 5.0, 80.0, 24.0], "page-1")
+        )
+        self.assertTrue(surface.toolbar_visible())
+        self.assertTrue(surface.editing())
+        self.assertTrue(
+            all(
+                not resources
+                for _db, resources, *_rest in surface.write.edit_lease_requests
+            )
+        )
+
+
+class DetachedWindowTextLockTests(_Case):
+    """2026-12-18: the detached window shows the same text toolbar and places
+    the same annotations; it follows the same lock rules."""
+
+    def window(self):
+        harness = _DetachedHarness(
+            self,
+            annotations=[_annotation("text", "42"), _annotation("line", "43", 120)],
+        )
+        harness.write.sql_collaboration_mutations = True
+        harness.window._file_path = harness.bid_ref.file_path
+        harness.toolbar_visible = lambda: (
+            not harness.plan._condition_text_toolbar.isHidden()
+        )
+        harness.lock_requests = harness.write.edit_lease_requests
+        return harness
+
+    def answer(self, harness, granted, message=""):
+        surface = _Surface.__new__(_Surface)
+        surface.write = harness.write
+        return surface.answer(granted, message)
+
+    def test_the_toolbar_waits_for_the_lock_and_a_refusal_drops_the_text(self):
+        harness = self.window()
+        harness.plan.set_selected_uids({"42"})
+        harness.plan._select_text_annotation_label("42")
+        self.assertFalse(harness.toolbar_visible())
+        self.assertEqual(
+            [ref.resource_id for ref in harness.lock_requests[-1][1]], ["text/42"]
+        )
+        self.assertEqual(
+            harness.lock_requests[-1][3]["owning_surface"], "detached-plan"
+        )
+        self.answer(harness, False, HELD)
+        self.assertFalse(harness.toolbar_visible())
+        self.assertEqual(set(harness.plan.get_selected_uids()), set())
+        self.assertEqual(self.warning.call_count, 1)
+        self.assertIs(self.warning.call_args.args[0], harness.window)
+
+    def test_a_placed_item_is_locked_and_reclaimed_after_a_lost_lock(self):
+        harness = self.window()
+        harness.plan.set_selected_uids({"43"})
+        handle = self.answer(harness, True)
+        harness.bus.publish(
+            AppEvents.EDIT_LEASE_LOST,
+            loss=EditLeaseLoss(
+                database_id=handle.database_id,
+                draft_id=handle.draft_id,
+                runtime_generation=handle.runtime_generation,
+                operation_id=handle.operation_id,
+                owning_surface=handle.owning_surface,
+                resources=handle.resources,
+                reason="trust-lost",
+            ),
+        )
+        self.assertTrue(harness.plan._geometry_edit_lease_required)
+        self.assertEqual(harness.plan._geometry_edit_lease_uids, set())
+        count = len(harness.lock_requests)
+        harness.window._on_collaboration_state_changed(
+            database_id=harness.bid_ref.file_path,
+            state=SynchronizationState.CATCHING_UP.value,
+        )
+        self.assertEqual(len(harness.lock_requests), count)
+        harness.window._on_collaboration_state_changed(
+            database_id=harness.bid_ref.file_path,
+            state=SynchronizationState.HEALTHY.value,
+        )
+        self.assertEqual(len(harness.lock_requests), count + 1)
+        self.answer(harness, True)
+        self.assertTrue(harness.plan.request_geometry_edit_lease({"43"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

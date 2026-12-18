@@ -50,6 +50,16 @@ class FakeDetachedPlanView:
     def get_selected_uids(self):
         return sorted(self.selected_uids)
 
+    def edit_lease_uids(self):
+        return set(self.selected_uids)
+
+    def refuse_edit_lease(self, uids):
+        self.refused_edit_leases = [
+            *getattr(self, "refused_edit_leases", []),
+            set(uids),
+        ]
+        self.selected_uids = set(self.selected_uids) - set(uids)
+
     def set_geometry_edit_lease_pending(self, uids):
         self.geometry_lease_pending = set(uids)
         self.geometry_lease_granted = set()

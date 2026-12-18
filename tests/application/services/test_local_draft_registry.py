@@ -788,7 +788,14 @@ class ReferencedDependencyConflictTests(unittest.TestCase):
             (self.condition, ChangeOperation.DELETE, True),
             (self.takeoff, ChangeOperation.UPDATE, False),
             (self.takeoff, ChangeOperation.DELETE, True),
-            (ResourceRef("takeoffs_collection", "8", 8), ChangeOperation.UPDATE, True),
+            # 2026-12-18: every create or delete in the bid also updates its
+            # collection; a selection is told about its own item instead.
+            (ResourceRef("takeoffs_collection", "8", 8), ChangeOperation.UPDATE, False),
+            (
+                ResourceRef("takeoffs_collection", "8", 8),
+                ChangeOperation.BULK_REFRESH,
+                True,
+            ),
         )
         for resource, operation, conflicts in cases:
             with self.subTest(resource=resource, operation=operation):
@@ -801,6 +808,70 @@ class ReferencedDependencyConflictTests(unittest.TestCase):
                 self.assertEqual(
                     registry.get(draft.draft_id).state,
                     LocalDraftState.CONFLICTED if conflicts else LocalDraftState.ACTIVE,
+                )
+
+    def test_a_selection_ignores_the_collection_update_of_a_placement_or_delete(
+        self,
+    ):
+        """2026-12-18: the other computer placed an item in the bid while this
+        one had another item selected. The placement's collection UPDATE made
+        the selection stale, which opened Reload / Discard Draft; a selection
+        shows nothing of the collection, and a coalesced BULK_REFRESH (which
+        can hide a delete of the item) still conflicts."""
+        annotation = ResourceRef("annotation", "text/42", 8)
+        layer = ResourceRef("layer", "3", 8)
+        for surface in ("main-plan", "detached-plan"):
+            for collection_type in (
+                "annotations_collection",
+                "takeoffs_collection",
+                "pages_collection",
+                "layers_collection",
+            ):
+                with self.subTest(surface=surface, collection=collection_type):
+                    registry = LocalDraftRegistry()
+                    draft = registry.begin(
+                        draft_type="annotations_editor",
+                        database_id="database",
+                        bid_uid=8,
+                        page_uid=None,
+                        owning_surface=surface,
+                        affected_resources=(annotation,),
+                        dependency_resources=(layer,),
+                        writes_dependencies=False,
+                    )
+                    registry.activate(draft.draft_id, (), runtime_generation=1)
+                    incoming = ResourceRef(collection_type, "8", 8)
+                    self.assertEqual(
+                        self._conflicts(registry, incoming, ChangeOperation.UPDATE),
+                        [],
+                    )
+                    self.assertEqual(
+                        registry.get(draft.draft_id).state, LocalDraftState.ACTIVE
+                    )
+                    expected = (
+                        [draft.draft_id]
+                        if collection_type == "annotations_collection"
+                        else []
+                    )
+                    self.assertEqual(
+                        self._conflicts(
+                            registry, incoming, ChangeOperation.BULK_REFRESH
+                        ),
+                        expected,
+                    )
+        for surface in ("condition-sidebar", "main-window-dialog"):
+            with self.subTest(surface=surface):
+                registry = LocalDraftRegistry()
+                draft = self._draft(
+                    registry, writes_dependencies=False, surface=surface
+                )
+                self.assertEqual(
+                    self._conflicts(
+                        registry,
+                        ResourceRef("takeoffs_collection", "8", 8),
+                        ChangeOperation.UPDATE,
+                    ),
+                    [draft.draft_id],
                 )
 
     def test_a_selection_takes_an_update_of_its_item_in_place(self):

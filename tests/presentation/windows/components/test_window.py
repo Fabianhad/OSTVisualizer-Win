@@ -464,8 +464,10 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         )
         self.assertIs(window.event_bus, event_bus)
         DetachedPageViewWindow.cleanup(window)
-        self.assertEqual(event_bus.attempts, 2)
-        self.assertEqual(event_bus.assert_event_type, AppEvents.EDIT_LEASE_LOST)
+        self.assertEqual(event_bus.attempts, 3)
+        self.assertEqual(
+            event_bus.assert_event_type, AppEvents.COLLABORATION_STATE_CHANGED
+        )
         self.assertIsNone(window.event_bus)
 
 
@@ -532,6 +534,7 @@ class _DetachedPageViewManagerLifecycleFixture(unittest.TestCase):
         window._geometry_edit_lease_request_id = ""
         window._geometry_edit_lease_holds = 0
         window._geometry_edit_lease_selection = set()
+        window._geometry_edit_lease_reclaim = frozenset()
         window._geometry_edit_refusal = None
         window._geometry_edit_refused_resources = ()
         window._resource_edit_check = None
@@ -5112,7 +5115,14 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
 
         window = _recording_window(self, event_bus=Bus())
         self.assertEqual(
-            subscriptions[-1], (AppEvents.EDIT_LEASE_LOST, window._on_edit_lease_lost)
+            subscriptions[-2:],
+            [
+                (AppEvents.EDIT_LEASE_LOST, window._on_edit_lease_lost),
+                (
+                    AppEvents.COLLABORATION_STATE_CHANGED,
+                    window._on_collaboration_state_changed,
+                ),
+            ],
         )
         self.assertEqual(
             len(window.plan_view.calls_named("set_context_menu_command_handlers")), 1
@@ -7783,9 +7793,9 @@ class DetachedWindowCleanupSecondPassTests(unittest.TestCase):
         )
         window.cleanup()
         self.assertIsNone(window.event_bus)
-        self.assertEqual(bus.calls, 2)
+        self.assertEqual(bus.calls, 3)
         window.cleanup()
-        self.assertEqual(bus.calls, 2)
+        self.assertEqual(bus.calls, 3)
 
 
 class DetachedWindowDestroyedOwnerAndHotlinkHistoryTests(
@@ -9018,6 +9028,14 @@ class DetachedWindowGestureLeaseLifecycleTests(
             disabled.append(1),
             original(),
         )
+        pending = plan_view.set_geometry_edit_lease_pending
+
+        def released_or_pending(uids):
+            if not uids:
+                disabled.append(1)
+            pending(uids)
+
+        plan_view.set_geometry_edit_lease_pending = released_or_pending
         window._on_plan_item_selection_changed(["a2"])
         window._on_plan_item_selection_changed([])
         self.assertEqual(disabled, [])
@@ -9200,23 +9218,50 @@ class DetachedWindowScaleAndTakeoffProjectionTests(
         window.statusBar = lambda: bar
         posted = []
         bar.messageChanged.connect(posted.append)
+        lock_warning = patch.object(lock_refusal_module, "show_warning")
+        self.lock_warning = lock_warning.start()
+        self.addCleanup(lock_warning.stop)
         return window, plan_view, queued, bar, posted
 
     @staticmethod
-    def _refuse(window, queued, message):
+    def _refuse_selection(window, queued, message):
         window._on_geometry_edit_lease_requested(sorted(window.plan_view.selected_uids))
         queued.edit_lease_requests[-1][4](EditLeaseResult(False, message))
 
-    def test_a_refused_gesture_is_said_once_in_the_status_bar(self):
+    @staticmethod
+    def _refuse(window, queued, message):
+        changes = [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
+        window._on_positions_flushed([], changes)
+        queued.geometry_calls[-1][0][2](
+            QueuedMutationResult(
+                database_id="bid.mdb",
+                runtime_generation=2,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.CONFLICT,
+                message=message,
+                lock_holder=LockHolder("Alice", "PC-7"),
+            )
+        )
+
+    def test_a_refused_selection_is_said_once_and_dropped(self):
+        """2026-12-18: a lock refused on selection shows one Editing
+        Unavailable message and leaves nothing selected to edit."""
         held = "This item is being edited by Alice on PC-7."
-        window, plan_view, queued, bar, posted = self._refusing_window()
+        window, plan_view, queued, _bar, posted = self._refusing_window()
         with patch(f"{_WINDOW_MODULE}.show_warning") as warning:
+            self._refuse_selection(window, queued, held)
             for _attempt in range(3):
-                self._refuse(window, queued, held)
+                window._on_geometry_edit_lease_requested(
+                    sorted(plan_view.selected_uids)
+                )
         warning.assert_not_called()
-        self.assertEqual(bar.currentMessage(), held)
-        self.assertEqual(posted, [held])
-        self.assertTrue(plan_view.geometry_edit_refused)
+        self.assertEqual(self.lock_warning.call_count, 1)
+        self.assertEqual(self.lock_warning.call_args.args[0], window)
+        self.assertEqual(self.lock_warning.call_args.args[2], held)
+        self.assertEqual(plan_view.selected_uids, set())
+        self.assertEqual(plan_view.refused_edit_leases, [{"a1"}])
+        self.assertEqual(posted, [])
+        self.assertFalse(getattr(plan_view, "geometry_edit_refused", False))
 
     def test_the_refusal_clears_on_another_selection(self):
         held = "This item is being edited by Alice on PC-7."
@@ -12167,6 +12212,26 @@ class DetachedWindowA3GapTests(_DetachedPageViewManagerLifecycleFixture):
         self.assertEqual(queued.ended_edit_leases, [handle])
         self.assertIsNone(window._geometry_edit_lease_handle)
         self.assertEqual(plan_view.geometry_lease_granted, set())
+
+    def test_a_selection_asked_for_during_the_write_is_locked_after_it(self):
+        """2026-12-18: as in the main plan, a selection's lock request made
+        while a write holds the old lease waits for the write to settle."""
+        window, plan_view, queued, _undo = (
+            DetachedWindowGestureLeaseLifecycleTests._fixture(self)
+        )
+        window._on_geometry_edit_lease_requested(["a1"])
+        handle = DetachedWindowGestureLeaseLifecycleTests._grant(window, queued)
+        window._on_positions_flushed([], [("a1", "text", [1.0, 1.0], [2.0, 2.0])])
+        requests = len(queued.edit_lease_requests)
+        plan_view.set_selected_uids({"a3"})
+        window._on_plan_item_selection_changed(["a3"])
+        window._on_geometry_edit_lease_requested(["a3"])
+        self.assertEqual(queued.ended_edit_leases, [])
+        self.assertEqual(len(queued.edit_lease_requests), requests)
+        queued.geometry_calls[0][0][2](_committed())
+        queued.geometry_calls[0][0][2](_committed())
+        self.assertEqual(queued.ended_edit_leases, [handle])
+        self.assertEqual(len(queued.edit_lease_requests), requests + 1)
 
     def test_an_empty_selection_requests_no_geometry_lease(self):
         window, _plan_view, queued, _undo = DetachedWindowSqlQueueTests._fixture(self)

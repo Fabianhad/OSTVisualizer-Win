@@ -685,6 +685,7 @@ class SelectionManagerMixin:
             if emit:
                 self.plan_item_selection_changed.emit([])
                 self.takeoff_selection_changed.emit([])
+                self.request_edit_lease()
             return
         if len(valid) == 1:
             uid = next(iter(valid))
@@ -702,6 +703,7 @@ class SelectionManagerMixin:
         if emit:
             self.plan_item_selection_changed.emit(list(valid))
             self.takeoff_selection_changed.emit(list(valid_takeoffs))
+            self.request_edit_lease()
 
     def _create_single_handles(self, uid: str) -> list:
         cs = self._scene_builder.get_coordinate_system()

@@ -1758,7 +1758,15 @@ infrastructure ----------|
   between the worker's poll and the UI projection, or the lock was refused)
   holds no lock and no edit, so it never conflicts: a selection without the
   lock and without an uncommitted edit never forces a reload, and the remote
-  change applies in place. The recovery hunt
+  change applies in place. A collection UPDATE (`annotations_collection`,
+  `takeoffs_collection` and every other `collection=True` resource, which each
+  placement, paste and delete in the bid also writes) never conflicts a plan
+  selection (`_selection_ignores`): another user placing an item is not a change
+  of the selected one. Before 2026-12-18 it did, so placing on one computer
+  opened Reload / Discard Draft on the other, and Reload replaced its session
+  and lost every lock as trust-lost. A coalesced BULK_REFRESH still conflicts,
+  since it can hide a delete of the item (`test_lock_lifecycle.py`
+  `test_a_remote_placement_keeps_every_selection_and_its_lock`). The recovery hunt
   (`tests/integration/sql/test_recovery_loop.py`) counts reload starts against
   injected failures, Reloads asked for and deletes of a selected item. A queued write (`writes_dependencies=True`, the default) also
   conflicts on any change to its dependencies. A refusal names the owner and
@@ -1766,8 +1774,32 @@ infrastructure ----------|
   (`COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON`); when others
   hold several of the requested items the -3 query returns each of them and the
   refusal names the first holder with the count
-  (`COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY_ON`). A refused
-  move, resize, rotate or nudge on the plan is never a dialog: the handler (and
+  (`COLLABORATION_STORE_MESSAGE_ITEMS_ARE_BEING_EDITED_FIRST_BY_ON`). Selecting
+  is locking: every selection change of the plan view (`update_selection_visuals`
+  with emit) and every text toolbar target asks for the lock of
+  `TakeoffPlanView.edit_lease_uids()` (the selection plus the toolbar's item: a
+  text, a dimension, or the takeoff of a Condition label; never a text or Named
+  View draft), and the handler and the detached window compare grants and
+  settles with that same set. A placed item is selected by its placer, so it is
+  locked from the moment it is selected after the commit until it is
+  deselected, the page changes or the window closes (in the short gap between
+  the commit and the grant another user may still take it first; the placer is
+  then refused). The text toolbar (color, size, font, alignment) and inline
+  editing (text and Named View rename) start only once that lock is granted
+  (`_holds_edit_lease`; drafts and Access need none): before, the toolbar stays
+  hidden and a double-click waits (`_inline_edit_waiting_for_lease`) and starts
+  editing at the grant. A lost lock hides the toolbar and ends the edit without
+  saving; on SQL a released or lost lock leaves the view waiting
+  (`set_geometry_edit_lease_pending(set())`), never unlocked, and both surfaces
+  claim it again when the database is HEALTHY (the detached window listens to
+  `COLLABORATION_STATE_CHANGED` itself). A write in flight keeps its lease: a
+  selection change meanwhile waits and is asked for when the write settles. A
+  lock refused on selection shows one message through `show_lock_refusal` in
+  `presentation/utils/lock_refusal.py` ("Editing Unavailable", the holder
+  sentence) and drops the refused items (`refuse_edit_lease`): no toolbar,
+  handles, edit mode or inline editor remain
+  (`tests/integration/annotations/test_text_toolbar_edit_lock.py`). A refused
+  write of a move, resize, rotate or nudge is never a dialog: the handler (and
   the detached window) shows the refusal once in the status bar
   (`AppEvents.PLAN_EDIT_REFUSAL_CHANGED`, `StatusPanel.set_plan_edit_notice`;
   the detached window's own status bar) and sets the not-allowed cursor over

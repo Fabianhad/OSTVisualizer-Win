@@ -481,6 +481,8 @@ class ModelDatabase:
                 planned.append(self._plan_existing(kind, step))
             elif kind == "delete_bid":
                 planned.extend(self._plan_bid_delete(step[1]))
+            elif kind == "touch":
+                planned.append(("touch", tuple(step[1]), None))
             else:
                 raise _unknown_model_step(step)
         return planned, created
@@ -565,7 +567,7 @@ class ModelDatabase:
                 self.rows[key] = dict(self.rows[key], **fields, version=version)
                 operation = ChangeOperation.UPDATE
             elif kind == "touch":
-                bid = None
+                bid = int(key[1]) if str(key[1]).isdecimal() else None
                 operation = ChangeOperation.UPDATE
             else:
                 del self.rows[key]

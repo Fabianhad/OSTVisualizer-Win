@@ -118,7 +118,7 @@ from ..utils.annotation_paste import (
 )
 from ..utils.font_catalog import resolve_font_definition
 from ..utils.keyword_options import reject_unknown_options
-from ..utils.lock_refusal import show_lock_holder_refusal
+from ..utils.lock_refusal import show_lock_holder_refusal, show_lock_refusal
 from ..utils.messagebox import confirm, show_warning
 from ..utils.named_view_validation import (
     named_view_name_exists,
@@ -518,9 +518,19 @@ class PlanViewActionHandler:
         self._geometry_edit_lease_selection.clear()
         self._geometry_edit_lease_request_id = ""
         self._geometry_edit_lease_holds = 0
-        self._plan_view.disable_geometry_edit_leasing()
+        self._project_released_geometry_edit_lease()
         if handle is not None:
             self._write_svc.end_plan_edit_lease(handle)
+
+    def _project_released_geometry_edit_lease(self) -> None:
+        bid_ref = self._ui_state.get_selected_bid_ref()
+        if bid_ref is not None and self._uses_sql_mutation_queue(bid_ref.file_path):
+            self._plan_view.set_geometry_edit_lease_pending(set())
+            return
+        self._plan_view.disable_geometry_edit_leasing()
+
+    def _edit_lease_uids(self) -> set[str]:
+        return {str(uid) for uid in self._plan_view.edit_lease_uids() if uid}
 
     def _settle_geometry_edit_lease(self, handle: EditLeaseHandle | None) -> None:
         if handle is None or handle is not self._geometry_edit_lease_handle:
@@ -528,13 +538,15 @@ class PlanViewActionHandler:
         self._geometry_edit_lease_holds = max(0, self._geometry_edit_lease_holds - 1)
         if self._geometry_edit_lease_holds:
             return
-        selection = {str(uid) for uid in self._plan_view.get_selected_uids() if uid}
+        selection = self._edit_lease_uids()
         if selection == self._geometry_edit_lease_selection and self._is_allowed(
             Feature.EDIT_PLAN_ITEMS
         ):
             self._plan_view.set_geometry_edit_lease_granted(selection)
             return
         self._release_geometry_edit_lease()
+        if selection:
+            self.on_geometry_edit_lease_requested(sorted(selection))
 
     def on_edit_lease_lost(self, loss: EditLeaseLoss) -> None:
         handle = self._geometry_edit_lease_handle
@@ -550,8 +562,8 @@ class PlanViewActionHandler:
         self._geometry_edit_lease_selection.clear()
         self._geometry_edit_lease_request_id = ""
         self._geometry_edit_lease_holds = 0
-        self._plan_view.disable_geometry_edit_leasing()
-        selection = {str(uid) for uid in self._plan_view.get_selected_uids() if uid}
+        self._project_released_geometry_edit_lease()
+        selection = self._edit_lease_uids()
         self._geometry_edit_lease_reclaim = (
             leased if leased and selection == leased else frozenset()
         )
@@ -565,7 +577,7 @@ class PlanViewActionHandler:
             or self._geometry_edit_lease_request_id
         ):
             return
-        selection = {str(uid) for uid in self._plan_view.get_selected_uids() if uid}
+        selection = self._edit_lease_uids()
         if selection == reclaim:
             self.on_geometry_edit_lease_requested(sorted(selection))
 
@@ -700,6 +712,11 @@ class PlanViewActionHandler:
 
     def on_geometry_edit_lease_requested(self, selected_uids: list) -> None:
         selection = {str(uid) for uid in selected_uids if uid}
+        if (
+            self._geometry_edit_lease_holds
+            and selection != self._geometry_edit_lease_selection
+        ):
+            return
         bid_ref = self._ui_state.get_selected_bid_ref()
         if (
             not selection
@@ -755,7 +772,7 @@ class PlanViewActionHandler:
                     handler._write_svc.end_plan_edit_lease(result.handle)
                 return
             handler._geometry_edit_lease_request_id = ""
-            current_selection = set(handler._plan_view.get_selected_uids())
+            current_selection = handler._edit_lease_uids()
             if (
                 not result.granted
                 or current_selection != selection
@@ -776,9 +793,8 @@ class PlanViewActionHandler:
                 handler._geometry_edit_lease_selection.clear()
                 handler._plan_view.set_geometry_edit_lease_pending(set())
                 if refused_by_holder:
-                    handler._show_geometry_edit_refusal(
-                        current_selection, resources, result.message
-                    )
+                    handler._plan_view.refuse_edit_lease(current_selection)
+                    show_lock_refusal(handler._plan_view, result.message)
                 return
             handler._clear_geometry_edit_refusal()
             handler._geometry_edit_lease_handle = result.handle

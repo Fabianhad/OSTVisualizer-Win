@@ -21,6 +21,7 @@ from ....application.dtos.collaboration_dtos import (
     PlanItemsPastePayload,
     QueuedMutationResult,
     ResourceRef,
+    SynchronizationState,
     lock_holder_message,
 )
 from ....application.dtos.collaboration_resource_catalog import annotation_resource_id
@@ -124,7 +125,7 @@ from ...utils.annotation_style_controls import (
     create_annotation_tool_split_button,
 )
 from ...utils.keyword_options import reject_unknown_options
-from ...utils.lock_refusal import show_lock_holder_refusal
+from ...utils.lock_refusal import show_lock_holder_refusal, show_lock_refusal
 from ...utils.messagebox import confirm, show_error, show_warning
 from ...utils.named_view_focus import focus_plan_view_on_named_view
 from ...utils.named_view_validation import (
@@ -352,7 +353,14 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         )
         self._create_show_timers()
         self.load_view(view, navigation_source=options.get("navigation_source"))
+        self._subscribe_edit_lease_events()
+
+    def _subscribe_edit_lease_events(self) -> None:
         self.event_bus.subscribe(AppEvents.EDIT_LEASE_LOST, self._on_edit_lease_lost)
+        self.event_bus.subscribe(
+            AppEvents.COLLABORATION_STATE_CHANGED,
+            self._on_collaboration_state_changed,
+        )
 
     def _init_runtime_state(self, config: DetachedPageViewWindowConfig) -> None:
         self._annotation_edit_saves = PlanEditSaves()
@@ -361,6 +369,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._geometry_edit_lease_request_id = ""
         self._geometry_edit_lease_selection: set[str] = set()
         self._geometry_edit_lease_holds = 0
+        self._geometry_edit_lease_reclaim: frozenset[str] = frozenset()
         self._geometry_edit_refusal: tuple[frozenset[str], str] | None = None
         self._geometry_edit_refused_resources: tuple[ResourceRef, ...] = ()
         self._resource_edit_check: Callable[[ResourceRef], bool] | None = None
@@ -1444,11 +1453,23 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._geometry_edit_lease_selection = set()
         self._geometry_edit_lease_holds = 0
         try:
-            if self.plan_view is not None:
-                self.plan_view.disable_geometry_edit_leasing()
+            self._project_released_geometry_edit_lease()
         finally:
             if handle is not None and self._project_write_svc is not None:
                 self._project_write_svc.end_plan_edit_lease(handle)
+
+    def _project_released_geometry_edit_lease(self) -> None:
+        if self.plan_view is None:
+            return
+        if self._uses_sql_mutation_queue():
+            self.plan_view.set_geometry_edit_lease_pending(set())
+            return
+        self.plan_view.disable_geometry_edit_leasing()
+
+    def _edit_lease_uids(self) -> set[str]:
+        if self.plan_view is None:
+            return set()
+        return {str(uid) for uid in self.plan_view.edit_lease_uids() if uid}
 
     def _on_edit_lease_lost(self, loss: EditLeaseLoss) -> None:
         handle = self._geometry_edit_lease_handle
@@ -1459,12 +1480,38 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             or loss.draft_id != handle.draft_id
         ):
             return
+        leased = frozenset(self._geometry_edit_lease_selection)
         self._geometry_edit_lease_handle = None
         self._geometry_edit_lease_request_id = ""
         self._geometry_edit_lease_selection.clear()
         self._geometry_edit_lease_holds = 0
-        if self.plan_view is not None:
-            self.plan_view.disable_geometry_edit_leasing()
+        self._project_released_geometry_edit_lease()
+        self._geometry_edit_lease_reclaim = (
+            leased if leased and self._edit_lease_uids() == leased else frozenset()
+        )
+
+    def _on_collaboration_state_changed(
+        self,
+        database_id: str = "",
+        state: str = "",
+        message: str = "",
+    ) -> None:
+        bid_ref = self.view.bid_ref if self.view else None
+        if (
+            bid_ref is None
+            or database_id != bid_ref.file_path
+            or state != SynchronizationState.HEALTHY.value
+        ):
+            return
+        reclaim = self._geometry_edit_lease_reclaim
+        self._geometry_edit_lease_reclaim = frozenset()
+        if (
+            reclaim
+            and self._geometry_edit_lease_handle is None
+            and not self._geometry_edit_lease_request_id
+            and self._edit_lease_uids() == reclaim
+        ):
+            self._on_geometry_edit_lease_requested(sorted(reclaim))
 
     def _settle_geometry_edit_lease(self, handle: EditLeaseHandle | None) -> None:
         if handle is None or handle is not self._geometry_edit_lease_handle:
@@ -1472,11 +1519,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._geometry_edit_lease_holds = max(0, self._geometry_edit_lease_holds - 1)
         if self._geometry_edit_lease_holds:
             return
-        selection = (
-            {str(uid) for uid in self.plan_view.get_selected_uids() if uid}
-            if self.plan_view is not None
-            else set()
-        )
+        selection = self._edit_lease_uids()
         if (
             selection
             and selection == self._geometry_edit_lease_selection
@@ -1485,6 +1528,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             self.plan_view.set_geometry_edit_lease_granted(selection)
             return
         self._release_geometry_edit_lease()
+        if selection:
+            self._on_geometry_edit_lease_requested(sorted(selection))
 
     def _hold_geometry_edit_lease_for_annotations(
         self, bid_ref
@@ -1609,6 +1654,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
     def _on_plan_item_selection_changed(self, selected_uids: list) -> None:
         selection = {str(uid) for uid in selected_uids if uid}
+        if selection != self._geometry_edit_lease_reclaim:
+            self._geometry_edit_lease_reclaim = frozenset()
         refusal = self._geometry_edit_refusal
         if refusal is not None and selection != refusal[0]:
             self._clear_geometry_edit_refusal()
@@ -1663,6 +1710,11 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
     def _on_geometry_edit_lease_requested(self, selected_uids: list) -> None:
         selection = {str(uid) for uid in selected_uids if uid}
+        if (
+            self._geometry_edit_lease_holds
+            and selection != self._geometry_edit_lease_selection
+        ):
+            return
         bid_ref = self.view.bid_ref if self.view else None
         if (
             not selection
@@ -1718,7 +1770,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                     window._project_write_svc.end_plan_edit_lease(result.handle)
                 return
             window._geometry_edit_lease_request_id = ""
-            current_selection = set(window.plan_view.get_selected_uids())
+            current_selection = window._edit_lease_uids()
             if (
                 not result.granted
                 or current_selection != selection
@@ -1739,9 +1791,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 window._geometry_edit_lease_selection.clear()
                 window.plan_view.set_geometry_edit_lease_pending(set())
                 if refused_by_holder:
-                    window._show_geometry_edit_refusal(
-                        current_selection, resources, result.message
-                    )
+                    window.plan_view.refuse_edit_lease(current_selection)
+                    show_lock_refusal(window, result.message)
                 return
             window._clear_geometry_edit_refusal()
             window._geometry_edit_lease_handle = result.handle
@@ -3709,6 +3760,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 event_bus.unsubscribe(
                     AppEvents.EDIT_LEASE_LOST,
                     self._on_edit_lease_lost,
+                )
+                event_bus.unsubscribe(
+                    AppEvents.COLLABORATION_STATE_CHANGED,
+                    self._on_collaboration_state_changed,
                 )
             except Exception:
                 self.logger.exception(

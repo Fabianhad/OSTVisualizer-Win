@@ -51,6 +51,7 @@ from tests.helpers.sql.sqlite_v1_database import (
 from tests.helpers.sql.two_session_model import (
     BID,
     TwoSessionModel,
+    collection,
     convergence_violations,
     entity,
     residue_violations,
@@ -416,6 +417,80 @@ class RemoteChangeConflictTests(_LockLifecycleBase):
         self.assertEqual(
             self.move(a, 80).outcome_status, MutationOutcomeStatus.COMMITTED
         )
+
+    def place(self, client, resource_type, fields):
+        """A placement as production queues it: the new item's CREATE and its
+        bid collection's UPDATE in one transaction."""
+        kind = collection(resource_type)
+        self.commit_steps(
+            client,
+            kind,
+            [("create", resource_type, fields), ("touch", kind.lease_identity, None)],
+        )
+
+    def commit_steps(self, client, resource, steps):
+        operation = client.submit(
+            "remote placement",
+            (resource,),
+            steps,
+            mutation_type=CollaborationMutationType.PLAN_ITEMS_PASTE,
+        )
+        self.rounds(lambda: bool(operation.results))
+        self.assertTrue(operation.results, self.state())
+        result = operation.results[-1]
+        self.assertEqual(
+            result.outcome_status, MutationOutcomeStatus.COMMITTED, result.message
+        )
+
+    def test_a_remote_placement_keeps_every_selection_and_its_lock(self):
+        """2026-12-18: user 1 has an item selected (and locked) while user 2
+        places another one in the same bid. The placement's collection UPDATE
+        reached user 1 as a conflict with the selection, which opened Reload /
+        Discard Draft; Reload replaced the session and every lock was lost as
+        trust-lost. A placement is not a change of the selected item."""
+        a, b = self.clients
+        annotation = entity("annotation", self.model.database.live("annotation")[0])
+        layer = entity("layer", self.model.database.live("layer")[0])
+        page = self.model.database.live("page")[0]
+        cases = (
+            (
+                "annotation selected, annotation placed",
+                annotation,
+                (layer,),
+                "annotation",
+                {"page": page, "text": "New", "_requires": [("page", page)]},
+            ),
+            (
+                "takeoff selected, takeoff placed",
+                self.resource,
+                self.dependencies,
+                "takeoff",
+                {
+                    "page": page,
+                    "condition": self.dependencies[0].resource_id,
+                    "x": 1,
+                },
+            ),
+        )
+        for name, selected, dependencies, placed_type, fields in cases:
+            with self.subTest(name):
+                self.conflicts["A"].clear()
+                identity = selected.lease_identity
+                a.select(selected, dependencies)
+                self.rounds(lambda identity=identity: identity in a.leases)
+                self.assertIn(identity, a.leases, self.state())
+                self.place(b, placed_type, fields)
+                self.assertTrue(self.model.settle(), self.state())
+                self.assertEqual(self.conflicts["A"], [], self.state())
+                self.assertIn(
+                    identity, a.leases, f"A lost its selection; {self.state()}"
+                )
+                self.assertEqual(
+                    self.model.database.lock_rows()[identity][0], "alice@PC-1"
+                )
+                self.assertEqual(a.state(), SynchronizationState.HEALTHY)
+                a.deselect(identity)
+                self.rounds(count=3)
 
     def test_a_remote_delete_of_the_selected_item_still_conflicts(self):
         a, b = self.clients

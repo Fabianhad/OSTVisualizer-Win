@@ -24,5 +24,9 @@ def show_lock_holder_refusal(
         or not result.message
     ):
         return False
-    show_warning(parent, UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE, result.message)
+    show_lock_refusal(parent, result.message)
     return True
+
+
+def show_lock_refusal(parent: QtWidgets.QWidget | None, message: str) -> None:
+    show_warning(parent, UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE, message)

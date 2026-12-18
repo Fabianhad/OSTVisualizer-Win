@@ -38,6 +38,15 @@ def _selection_takes_update(draft: LocalDraft, change: DatabaseChange) -> bool:
     )
 
 
+def _selection_ignores(draft: LocalDraft, change: DatabaseChange) -> bool:
+    return (
+        not draft.writes_dependencies
+        and draft.owning_surface in _SELECTION_SURFACES
+        and change.operation == ChangeOperation.UPDATE
+        and resource_definition(change.resource.resource_type).collection
+    )
+
+
 def _with_base_token(draft: LocalDraft, change: DatabaseChange) -> LocalDraft:
     if change.resulting_version is None:
         return draft
@@ -274,6 +283,8 @@ class LocalDraftRegistry:
                         continue
                     if _selection_takes_update(draft, change):
                         self._drafts[draft_id] = _with_base_token(draft, change)
+                        continue
+                    if _selection_ignores(draft, change):
                         continue
                     if not _draft_conflicts_with(draft, change):
                         continue

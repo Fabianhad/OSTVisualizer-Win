@@ -649,6 +649,7 @@ class TakeoffPlanView(
         self._pending_mutation_uids: set[str] = set()
         self._geometry_edit_lease_required = False
         self._geometry_edit_lease_uids: set[str] = set()
+        self._inline_edit_waiting_for_lease: tuple[str, str] | None = None
         self._selection_items: list = []
         self._handle_infos: list[HandleInfo] = []
         self._current_takeoffs: dict[str, Takeoff] = {}
@@ -1108,14 +1109,15 @@ class TakeoffPlanView(
             annotation_uid is None or self._is_dimension_text_label_item(item)
         )
         self._sync_condition_text_controls(item)
-        self._condition_text_toolbar.show()
-        self._condition_text_toolbar.raise_()
+        self.request_edit_lease()
+        self._project_edit_lease()
 
     def _clear_text_selection(self) -> None:
         self._finish_active_inline_text_edit(commit=True)
         self._clear_text_toolbar_target()
 
     def _clear_text_toolbar_target(self) -> None:
+        owner = self._text_toolbar_lease_uid()
         if self._selected_text_item is not None:
             self._selected_text_item.setSelected(False)
         self._selected_text_item = None
@@ -1123,6 +1125,75 @@ class TakeoffPlanView(
         self._selected_text_model_font_size = None
         self._selected_text_annotation_font_scale = 1.0
         self._condition_text_toolbar.hide()
+        if owner is not None and owner not in self._selected_uids:
+            self.request_edit_lease()
+
+    def _text_toolbar_lease_uid(self) -> str | None:
+        item = self._selected_text_item
+        if item is None:
+            return None
+        uid = self._selected_text_annotation_uid
+        if uid is None:
+            owner = item.data(0)
+            return None if owner is None else str(owner)
+        return uid
+
+    def _is_draft_uid(self, uid: str) -> bool:
+        return self._is_text_annotation_draft_uid(uid) or self._is_named_view_draft_uid(
+            uid
+        )
+
+    def _holds_edit_lease(self, uid: str | None) -> bool:
+        return (
+            uid is None
+            or not self._geometry_edit_lease_required
+            or uid in self._geometry_edit_lease_uids
+            or self._is_draft_uid(uid)
+        )
+
+    def edit_lease_uids(self) -> set[str]:
+        uids = {str(uid) for uid in self._selected_uids if uid}
+        owner = self._text_toolbar_lease_uid()
+        if owner is not None:
+            uids.add(owner)
+        return {uid for uid in uids if not self._is_draft_uid(uid)}
+
+    def request_edit_lease(self) -> None:
+        self.geometry_edit_lease_requested.emit(sorted(self.edit_lease_uids()))
+
+    def refuse_edit_lease(self, uids: Collection[str]) -> None:
+        refused = {str(uid) for uid in uids if uid}
+        self._inline_edit_waiting_for_lease = None
+        if self._text_toolbar_lease_uid() in refused:
+            self._finish_active_inline_text_edit(commit=False)
+            self._clear_text_toolbar_target()
+        remaining = self._selected_uids - refused
+        if remaining != self._selected_uids:
+            self._flush_dirty_positions()
+            self._selected_uids = remaining
+            self._on_selection_changed()
+            self.update_selection_visuals()
+
+    def _project_edit_lease(self) -> None:
+        waiting = self._inline_edit_waiting_for_lease
+        if waiting is not None and self._holds_edit_lease(waiting[1]):
+            self._inline_edit_waiting_for_lease = None
+            if waiting[1] in self._selected_uids:
+                if waiting[0] == "text":
+                    self._begin_text_annotation_edit(waiting[1])
+                else:
+                    self._begin_named_view_rename(waiting[1])
+        editing = self._editing_text_annotation_uid or self._editing_named_view_uid
+        if editing is not None and not self._holds_edit_lease(editing):
+            self._finish_active_inline_text_edit(commit=False)
+        if self._selected_text_item is None:
+            return
+        if self._holds_edit_lease(self._text_toolbar_lease_uid()):
+            if self._condition_text_toolbar.isHidden():
+                self._condition_text_toolbar.show()
+                self._condition_text_toolbar.raise_()
+        else:
+            self._condition_text_toolbar.hide()
 
     def _clear_deleted_text_toolbar_target(self, uids: Collection[str]) -> None:
         item = self._selected_text_item
@@ -1533,6 +1604,9 @@ class TakeoffPlanView(
         was_inactive = self._editing_text_annotation_uid is None
         if not self._select_text_annotation_label(uid):
             return False
+        if not self._holds_edit_lease(uid):
+            self._inline_edit_waiting_for_lease = ("text", uid)
+            return False
         item = self._selected_text_item
         ann = self._current_annotations.get(uid)
         if item is None or ann is None:
@@ -1784,6 +1858,9 @@ class TakeoffPlanView(
 
     def _begin_named_view_rename(self, uid: str) -> bool:
         if not self._can_begin_text_annotation_inline_edit():
+            return False
+        if not self._holds_edit_lease(uid):
+            self._inline_edit_waiting_for_lease = ("named_view", uid)
             return False
         self._finish_text_annotation_edit(commit=True)
         if (
@@ -3726,14 +3803,17 @@ class TakeoffPlanView(
     def set_geometry_edit_lease_pending(self, _uids: set[str]) -> None:
         self._geometry_edit_lease_required = True
         self._geometry_edit_lease_uids = set()
+        self._project_edit_lease()
 
     def set_geometry_edit_lease_granted(self, uids: set[str]) -> None:
         self._geometry_edit_lease_required = True
         self._geometry_edit_lease_uids = {str(uid) for uid in uids if uid}
+        self._project_edit_lease()
 
     def disable_geometry_edit_leasing(self) -> None:
         self._geometry_edit_lease_required = False
         self._geometry_edit_lease_uids.clear()
+        self._project_edit_lease()
 
     def request_geometry_edit_lease(self, uids: set[str]) -> bool:
         requested = {str(uid) for uid in uids if uid}
@@ -3745,6 +3825,9 @@ class TakeoffPlanView(
 
     def _on_selection_changed(self) -> None:
         self._selection_revision += 1
+        waiting = self._inline_edit_waiting_for_lease
+        if waiting is not None and waiting[1] not in self._selected_uids:
+            self._inline_edit_waiting_for_lease = None
         pending_uids = set(self._intelligent_paste_pending_uids)
         if pending_uids and not pending_uids.issubset(self._selected_uids):
             self.finish_intelligent_paste_placement()

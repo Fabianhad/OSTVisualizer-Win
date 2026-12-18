@@ -61,6 +61,23 @@
 
 ### Fixed
 
+- **Only the computer that holds an item can edit its text.** With two
+  computers on the same bid, selecting a text, the text of a dimension or a
+  Condition label showed the text toolbar on both, and the second computer
+  only learned the item was taken when its first change was refused. Now the
+  toolbar and text editing appear only once this computer holds the item; on
+  the other computer one "This item is being edited by ..." message shows and
+  the item is not selected.
+
+- **Placing an item no longer asks the other computer to reload.** When one
+  computer placed an annotation or a takeoff while the other had something
+  selected, the other computer was asked to Reload or Discard, and reloading
+  dropped all of its locks.
+
+- **A newly placed item stays yours.** After placing an annotation or a
+  takeoff, the new item is selected and now also locked for as long as it stays
+  selected, so the other computer can no longer select or move it.
+
 - **Edges of hidden elements no longer show through slabs when zoomed out.**
   With Edges on, the outlines of elements below a slab or area element (areas,
   walls, beams, footings, columns, counts and linear elements) showed as dark
