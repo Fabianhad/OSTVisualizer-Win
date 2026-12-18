@@ -28,11 +28,13 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     EditLeaseHandle,
     EditLeaseLoss,
     EditLeaseResult,
+    LockHolder,
     MutationOutcomeStatus,
     MutationRejectionReason,
     QueuedMutationResult,
     ResourceRef,
     SynchronizationConflict,
+    SynchronizationConflictKind,
     SynchronizationState,
 )
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
@@ -103,6 +105,7 @@ from ost_visualizer.infrastructure.events.event_bus import (
 from ost_visualizer.presentation.components.condition_summary import ConditionSummaryTab
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
 from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
+from ost_visualizer.presentation.components.status_panel import StatusPanel
 from ost_visualizer.presentation.config import (
     TAB_INDEX_PROJECTS,
     TAB_INDEX_SUMMARY,
@@ -202,10 +205,10 @@ from ost_visualizer.presentation.texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_BID_HAS_NO_LAYERS_OF_ITS,
     UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER,
     UI_EVENT_COORDINATOR_TITLE_DELETE_PAGE,
-    UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE,
     UI_EVENT_COORDINATOR_TITLE_LAYER_VISIBILITY,
     UI_EVENT_COORDINATOR_TITLE_MOVE_LAYER,
     UI_EVENT_COORDINATOR_TITLE_OPEN_SQL_BID,
@@ -215,6 +218,7 @@ from ost_visualizer.presentation.texts import (
     UI_EVENT_COORDINATOR_TITLE_SET_SCALE,
     UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION,
 )
+from ost_visualizer.presentation.utils import messagebox as messagebox_module
 from ost_visualizer.presentation.utils.messagebox import (
     DB_LOCKED_HINT,
 )
@@ -227,6 +231,8 @@ from ost_visualizer.presentation.visualization.assets.tower_crane_models import 
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from tests.helpers.raised import Raised
@@ -1593,7 +1599,8 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             {
                 "enter_resource_conflict": lambda _self, *_args: sequence.append(
                     "conflict"
-                )
+                ),
+                "has_unsaved_local_drafts": lambda _self, _database_id: True,
             },
         )()
         coordinator._icon_provider = object()
@@ -2848,6 +2855,45 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         self.assertEqual(calls[0], "reload")
         self.assertEqual(calls[1], ("sql-database", "Delete Layer", result))
 
+    def test_a_refusal_naming_the_holder_is_a_status_message_not_a_dialog(self):
+        """2026-12-18: a sidebar rename, bulk edit, layer or hierarchy write
+        refused because another session holds the item opened a dialog with
+        the operation's title; it is now the short status message, logged at
+        INFO, and the plan is not reset as it was before a modal dialog."""
+        held = "This item is being edited by Alice on PC-7."
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator.main_window = object()
+        coordinator._is_cleaning_up = False
+        coordinator._prepare_for_modal_mutation_error = lambda _database_id: self.fail(
+            "a lock refusal opens no dialog, so the plan is not reset for one"
+        )
+        coordinator._status_panel = SimpleNamespace(notices=[])
+        coordinator._status_panel.show_lock_refusal_notice = (
+            coordinator._status_panel.notices.append
+        )
+        ui_event_coordinator = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
+        result = QueuedMutationResult(
+            database_id="db",
+            runtime_generation=1,
+            operation_id=str(uuid.uuid4()),
+            outcome_status=MutationOutcomeStatus.CONFLICT,
+            message=held,
+            lock_holder=LockHolder("Alice", "PC-7"),
+        )
+        with (
+            patch.object(ui_event_coordinator, "show_warning") as warning,
+            patch.object(ui_event_coordinator, "show_error") as critical,
+            self.assertLogs("ost_visualizer.presentation.utils.lock_refusal") as logs,
+        ):
+            coordinator.present_queued_mutation_error("db", "Rename Condition", result)
+        warning.assert_not_called()
+        critical.assert_not_called()
+        self.assertEqual(coordinator._status_panel.notices, [held])
+        self.assertEqual([record.levelname for record in logs.records], ["INFO"])
+        self.assertIn("Rename Condition", logs.output[0])
+
     def test_projection_recovery_does_not_open_a_premature_modal_error(self):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._is_cleaning_up = False
@@ -2880,12 +2926,17 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
 
         def outcome(status, message=""):
             return SimpleNamespace(
-                outcome_status=status, message=message, rejection_reason=None
+                outcome_status=status,
+                message=message,
+                rejection_reason=None,
+                lock_holder=None,
+                conflict=None,
             )
 
         with (
             patch.object(ui_event_coordinator, "show_warning") as warning,
             patch.object(ui_event_coordinator, "show_error") as critical,
+            patch.object(ui_event_coordinator, "log_user_notice") as notice,
         ):
             coordinator.present_queued_mutation_error(
                 "db",
@@ -2916,12 +2967,18 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             )
         self.assertEqual(prepared, ["db", "db", "db", "db"])
         self.assertEqual(
-            [call.args[1:] for call in warning.call_args_list],
+            [call.args for call in notice.call_args_list],
             [
                 (
+                    logging.WARNING,
                     UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION,
                     "The committed update requires authoritative SQL recovery.",
-                ),
+                )
+            ],
+        )
+        self.assertEqual(
+            [call.args[1:] for call in warning.call_args_list],
+            [
                 (LAYERS_DIALOG_TITLE_LAYER_UPDATE, "changed elsewhere"),
                 (
                     LAYERS_DIALOG_TITLE_LAYER_UPDATE,
@@ -6082,6 +6139,10 @@ class UIEventCoordinatorRequestCollaborationEditTests(
     """UIEventCoordinator.request_collaboration_edit."""
 
     def test_denied_collaboration_lease_reports_the_store_message(self):
+        """2026-12-18: opening an editor (Edit Condition, Cover Sheet, Set
+        Scale, Rename Page and the other leased dialogs) on an item another
+        session holds showed an Editing Unavailable dialog; it is now the
+        short status message and no plan reset."""
         sequence = []
         callbacks = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
@@ -6112,6 +6173,11 @@ class UIEventCoordinatorRequestCollaborationEditTests(
             "ost_visualizer.presentation.coordinators.ui_event_coordinator"
         )
 
+        coordinator._status_panel = SimpleNamespace(
+            show_lock_refusal_notice=lambda message: sequence.append(
+                ("notice", message)
+            )
+        )
         with patch.object(
             ui_event_coordinator,
             "show_warning",
@@ -6127,18 +6193,7 @@ class UIEventCoordinatorRequestCollaborationEditTests(
             callbacks, [EditLeaseResult(False, "The resource is already being edited.")]
         )
         self.assertEqual(
-            sequence,
-            [
-                ("prepare", "database"),
-                (
-                    "warning",
-                    (
-                        coordinator.main_window,
-                        UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE,
-                        "The resource is already being edited.",
-                    ),
-                ),
-            ],
+            sequence, [("notice", "The resource is already being edited.")]
         )
 
     def test_collaboration_lease_outcomes_in_current_context_are_delivered(self):
@@ -6184,6 +6239,10 @@ class UIEventCoordinatorRequestCollaborationEditTests(
             "ost_visualizer.presentation.coordinators.ui_event_coordinator"
         )
 
+        notices = []
+        coordinator._status_panel = SimpleNamespace(
+            show_lock_refusal_notice=notices.append
+        )
         with patch.object(ui_event_coordinator, "show_warning") as show_warning:
             for _ in range(3):
                 coordinator.request_collaboration_edit(
@@ -6192,16 +6251,8 @@ class UIEventCoordinatorRequestCollaborationEditTests(
         self.assertEqual(len(delivered), 3)
         self.assertTrue(delivered[2].granted)
         self.assertEqual(prepared, [])
-        self.assertEqual(
-            [call.args[1:] for call in show_warning.call_args_list],
-            [
-                (
-                    UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE,
-                    "The edit lease could not be acquired.",
-                ),
-                (UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE, "Busy"),
-            ],
-        )
+        show_warning.assert_not_called()
+        self.assertEqual(notices, ["The edit lease could not be acquired.", "Busy"])
 
     def test_late_collaboration_lease_grant_is_denied_during_cleanup(self):
         callbacks = []
@@ -20607,6 +20658,8 @@ class Sp3a5cSubscriptionTests(unittest.TestCase):
         ("ANNOTATION_LIFETIMES_DELETED", "_on_annotation_lifetimes_deleted"),
         ("PENDING_PLAN_MUTATIONS_CHANGED", "_on_pending_plan_mutations_changed"),
         ("PLAN_EDIT_REFUSAL_CHANGED", "_on_plan_edit_refusal_changed"),
+        ("LOCK_REFUSAL_NOTICE", "_on_lock_refusal_notice"),
+        ("STATUS_NOTICE", "_on_status_notice"),
         ("CONDITIONS_CHANGED", "_on_conditions_changed"),
         ("REMOTE_AREAS_CHANGED", "_on_remote_areas_changed"),
         ("BID_AREAS_DELETED", "_on_bid_areas_deleted"),
@@ -23407,37 +23460,32 @@ class Sp3a5dModalMutationErrorTests(unittest.TestCase):
             ],
         )
 
-    def test_unknown_commit_status_warns_with_the_server_message_or_recovery_text(
+    def test_unknown_commit_status_is_logged_and_left_to_the_status_panel(
         self,
     ):
+        """2026-12-18: an unknown commit opened a SQL Synchronization dialog
+        although the status panel already shows SQL: COMMIT UNKNOWN; it is
+        now only logged (WARNING) with the server message or recovery text."""
         env = self._present_coordinator()
-        self._present(
-            env,
-            self._result(MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN, "Please wait"),
-        )
-        self.assertEqual(
-            env.warnings,
-            [
-                (
-                    env.window,
-                    UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION,
-                    "Please wait",
-                )
-            ],
-        )
-        env.warnings.clear()
-        self._present(env, self._result(MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN))
-        self.assertEqual(
-            env.warnings,
-            [
-                (
-                    env.window,
-                    UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION,
-                    "The committed update requires authoritative SQL recovery.",
-                )
-            ],
-        )
+        with self.assertLogs(level="WARNING") as logs:
+            self._present(
+                env,
+                self._result(
+                    MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN, "Please wait"
+                ),
+            )
+            self._present(
+                env, self._result(MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN)
+            )
+        self.assertEqual(env.warnings, [])
         self.assertEqual(env.criticals, [])
+        self.assertEqual(len(logs.records), 2)
+        self.assertIn(UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION, logs.output[0])
+        self.assertIn("Please wait", logs.output[0])
+        self.assertIn(
+            "The committed update requires authoritative SQL recovery.",
+            logs.output[1],
+        )
         self.assertEqual(env.prepared, ["db.ost", "db.ost"])
 
 
@@ -26792,6 +26840,7 @@ class Sp3a5eSynchronizationConflictTests(unittest.TestCase):
             log,
             "sql",
             ("enter_conflict", "enter_resource_conflict", "discard_local_draft"),
+            has_unsaved_local_drafts=lambda _database_id: True,
         )
         coordinator._icon_provider = "icons"
         coordinator.main_window = "window"
@@ -26938,6 +26987,429 @@ class Sp3a5eSynchronizationConflictTests(unittest.TestCase):
         names = _sp3a5e_names(log)
         self.assertNotIn("sql.discard_local_draft", names)
         self.assertNotIn("_reload_sql_database", names)
+
+
+class StaleWriteWithoutDraftTests(unittest.TestCase):
+    """2026-12-18: a write refused for a stale token opened the SQL Edit
+    Conflict dialog (Reload / Cancel) even when nothing local could be lost;
+    it now reloads through the bounded recovery and says so briefly in the
+    status bar. A real draft conflict and a lost session keep the dialog."""
+
+    STALE = "This SQL item changed in another session. Reload the database."
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.dialogs = []
+        self.created = []
+        report = patch.object(
+            messagebox_module,
+            "_report",
+            side_effect=lambda *args, **_kwargs: self.dialogs.append(args),
+        )
+        report.start()
+        self.addCleanup(report.stop)
+        for name in ("warning", "critical", "information", "question", "exec"):
+            box = patch.object(
+                QtWidgets.QMessageBox,
+                name,
+                side_effect=lambda *args, _name=name, **_kwargs: self.dialogs.append(
+                    (_name, args)
+                ),
+            )
+            box.start()
+            self.addCleanup(box.stop)
+
+        class Dialog:
+            def __init__(dialog, _icons, message, actions, _parent):
+                self.created.append((message, actions))
+
+            @staticmethod
+            def selected_action():
+                return ConflictResolutionAction.CANCEL_READ_ONLY
+
+        for target, value in (
+            ("SynchronizationConflictDialog", Dialog),
+            ("exec_with_ost_blocking", lambda *_args: None),
+            ("delete_later_if_valid", lambda *_args: None),
+            ("isValid", lambda *_args: True),
+        ):
+            patcher = patch(f"{_SP3A5E_MODULE}.{target}", value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _coordinator(self, *, drafts=False):
+        log = []
+        panel = StatusPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.set_collaboration_state("healthy", "")
+        shown = []
+        label = panel.plan_edit_notice_label
+        set_text = label.setText
+        label.setText = lambda text: (shown.append(text), set_text(text))
+
+        def enter(database_id, resource, message=""):
+            log.append(("enter_resource_conflict", database_id, resource))
+            panel.set_collaboration_state("conflicted", message)
+
+        def reload(database_id):
+            log.append(("request_reload", database_id))
+            panel.set_collaboration_state("connecting", "Recovering")
+            return True
+
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator._sql_collaboration = SimpleNamespace(
+            enter_resource_conflict=enter,
+            enter_conflict=lambda *args: log.append(("enter_conflict", *args)),
+            request_reload=reload,
+            discard_local_draft=lambda *args: log.append(("discard", *args)),
+            has_unsaved_local_drafts=lambda _database_id: drafts,
+        )
+        coordinator._deferred_persistence = SimpleNamespace(
+            cancel_for_file=lambda database_id: log.append(("cancel", database_id))
+        )
+        coordinator._prepare_for_modal_mutation_error = lambda database_id: log.append(
+            ("prepare", database_id)
+        )
+        coordinator._status_panel = panel
+        coordinator._icon_provider = "icons"
+        coordinator.main_window = "window"
+        coordinator.event_bus = EventBus()
+        coordinator.ui_state_manager = SimpleNamespace(selected_file_path="db")
+        coordinator._plan_view_handler = None
+        coordinator._placement = SimpleNamespace(force_exit=lambda: None)
+        return coordinator, panel, log, shown
+
+    def _stale(self, coordinator, **kwargs):
+        values = {
+            "database_id": "db",
+            "resource_type": "takeoff",
+            "resource_id": "t1",
+            "bid_uid": "8",
+            "message": self.STALE,
+            "blocks_database": False,
+        }
+        values.update(kwargs)
+        coordinator._on_synchronization_conflict(**values)
+
+    @staticmethod
+    def _notice(panel):
+        label = panel.plan_edit_notice_label
+        return "" if label.isHidden() else label.text()
+
+    def test_a_stale_write_without_a_draft_reloads_with_a_short_notice(self):
+        coordinator, panel, log, shown = self._coordinator()
+        self._stale(coordinator)
+        self.assertEqual(self.created, [])
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(
+            log,
+            [
+                ("enter_resource_conflict", "db", ResourceRef("takeoff", "t1", 8)),
+                ("prepare", "db"),
+                ("cancel", "db"),
+                ("request_reload", "db"),
+            ],
+        )
+        self.assertEqual(
+            self._notice(panel),
+            UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION,
+        )
+        self.assertEqual(
+            shown,
+            [UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION],
+        )
+        panel._lock_refusal_notice_timer.timeout.emit()
+        self.assertEqual(self._notice(panel), "")
+
+    def test_a_burst_of_stale_writes_reloads_once_and_says_it_once(self):
+        coordinator, _panel, log, shown = self._coordinator()
+        for _write in range(3):
+            self._stale(coordinator)
+        self.assertEqual([entry[0] for entry in log].count("request_reload"), 1)
+        self.assertEqual(
+            [entry[0] for entry in log].count("enter_resource_conflict"), 1
+        )
+        self.assertEqual(len([text for text in shown if text]), 1)
+        coordinator._deferred_persistence = SimpleNamespace(
+            cancel_for_file=lambda _database_id: None
+        )
+        coordinator._on_collaboration_state_changed(
+            database_id="db", state=SynchronizationState.HEALTHY.value
+        )
+        self._stale(coordinator)
+        self.assertEqual([entry[0] for entry in log].count("request_reload"), 2)
+        self.assertEqual(self.created, [])
+
+    def test_the_notice_never_covers_a_more_important_status(self):
+        coordinator, panel, log, _shown = self._coordinator()
+        panel.set_collaboration_mutation_state("uncertain", 1, "Unknown")
+        self._stale(coordinator)
+        self.assertEqual(self._notice(panel), "")
+        self.assertIn(("request_reload", "db"), log)
+        self.assertEqual(self.created, [])
+        self.assertEqual(self.dialogs, [])
+
+    def test_an_open_editor_draft_keeps_the_dialog(self):
+        coordinator, panel, log, _shown = self._coordinator(drafts=True)
+        self._stale(coordinator)
+        self.assertEqual(len(self.created), 1)
+        self.assertNotIn(("request_reload", "db"), log)
+        self.assertEqual(self._notice(panel), "")
+
+    def test_a_draft_conflict_from_a_remote_change_keeps_the_dialog(self):
+        coordinator, _panel, log, _shown = self._coordinator()
+        self._stale(
+            coordinator,
+            draft_id="draft-1",
+            allowed_actions=["reload", "discard_draft", "cancel_read_only"],
+        )
+        self.assertEqual(
+            self.created[0][1],
+            (
+                ConflictResolutionAction.RELOAD,
+                ConflictResolutionAction.DISCARD_DRAFT,
+                ConflictResolutionAction.CANCEL_READ_ONLY,
+            ),
+        )
+        self.assertNotIn(("request_reload", "db"), log)
+
+    def test_draft_choices_without_a_draft_id_keep_the_dialog(self):
+        coordinator, _panel, log, _shown = self._coordinator()
+        self._stale(coordinator, allowed_actions=["reload", "cancel_read_only"])
+        self.assertEqual(len(self.created), 1)
+        self.assertNotIn(("request_reload", "db"), log)
+
+    def test_a_refused_reload_is_tried_again_on_the_next_stale_write(self):
+        coordinator, _panel, log, _shown = self._coordinator()
+        answers = [False, True]
+
+        def reload(database_id):
+            log.append(("request_reload", database_id))
+            return answers.pop(0)
+
+        coordinator._sql_collaboration.request_reload = reload
+        self._stale(coordinator)
+        self._stale(coordinator)
+        self.assertEqual([entry[0] for entry in log].count("request_reload"), 2)
+        self.assertEqual(self.created, [])
+        self.assertEqual(self.dialogs, [])
+
+    def test_a_lost_session_keeps_the_dialog(self):
+        coordinator, _panel, log, _shown = self._coordinator()
+        self._stale(coordinator, blocks_database=True)
+        self.assertEqual(len(self.created), 1)
+        self.assertEqual(log[0][0], "enter_conflict")
+
+    def _refused(self, coordinator, kind):
+        coordinator._is_cleaning_up = False
+        coordinator.present_queued_mutation_error(
+            "db",
+            "Rename Page",
+            QueuedMutationResult(
+                database_id="db",
+                runtime_generation=1,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.CONFLICT,
+                message=self.STALE,
+                conflict=SynchronizationConflict(
+                    "db", ResourceRef("page", "p1", 8), self.STALE, kind=kind
+                ),
+            ),
+        )
+
+    def test_the_refused_write_itself_opens_no_warning_box(self):
+        coordinator, _panel, log, _shown = self._coordinator()
+        self._refused(coordinator, SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY)
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(log, [])
+
+    def test_the_refused_write_keeps_its_warning_when_something_local_is_at_risk(
+        self,
+    ):
+        for drafts, kind in (
+            (True, SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY),
+            (False, SynchronizationConflictKind.SESSION),
+        ):
+            with self.subTest(drafts=drafts, kind=kind):
+                self.dialogs.clear()
+                coordinator, _panel, log, _shown = self._coordinator(drafts=drafts)
+                self._refused(coordinator, kind)
+                self.assertEqual(len(self.dialogs), 1)
+                self.assertEqual(log, [("prepare", "db")])
+
+    def _queued_behind(self, coordinator, *, critical=False):
+        """Present the two results a write queued behind the stale one gets
+        while the database recovers: cancelled before it started, and
+        rejected because collaboration is not ready for editing."""
+        coordinator._is_cleaning_up = False
+        for status, message in (
+            (
+                MutationOutcomeStatus.CANCELLED_BEFORE_START,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED,
+            ),
+            (
+                MutationOutcomeStatus.CANCELLED_BEFORE_START,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
+            ),
+            (
+                MutationOutcomeStatus.REJECTED,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
+            ),
+        ):
+            coordinator.present_queued_mutation_error(
+                "db",
+                "Rename Page",
+                QueuedMutationResult(
+                    database_id="db",
+                    runtime_generation=1,
+                    operation_id=str(uuid.uuid4()),
+                    outcome_status=status,
+                    message=message,
+                ),
+                critical=critical,
+            )
+
+    def _healthy(self, coordinator):
+        coordinator._deferred_persistence = SimpleNamespace(
+            cancel_for_file=lambda _database_id: None
+        )
+        coordinator._on_collaboration_state_changed(
+            database_id="db", state=SynchronizationState.HEALTHY.value
+        )
+
+    def test_writes_queued_behind_a_quiet_reload_open_no_warning_box(self):
+        for critical in (False, True):
+            with self.subTest(critical=critical):
+                self.dialogs.clear()
+                coordinator, _panel, log, shown = self._coordinator()
+                self._stale(coordinator)
+                log.clear()
+                self._queued_behind(coordinator, critical=critical)
+                self.assertEqual(self.dialogs, [])
+                self.assertEqual(log, [])
+                self.assertEqual(
+                    shown,
+                    [
+                        UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION
+                    ],
+                )
+
+    def test_writes_queued_behind_the_refused_write_itself_open_no_warning_box(
+        self,
+    ):
+        coordinator, _panel, log, _shown = self._coordinator()
+        self._refused(coordinator, SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY)
+        self._queued_behind(coordinator)
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(log, [])
+
+    def test_writes_queued_behind_the_reload_dialog_open_no_warning_box(self):
+        coordinator, _panel, log, _shown = self._coordinator(drafts=True)
+        self._stale(coordinator)
+        self.assertEqual(len(self.created), 1)
+        log.clear()
+        self._queued_behind(coordinator)
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(log, [])
+
+    def test_a_healthy_database_warns_about_cancelled_and_refused_writes_again(
+        self,
+    ):
+        coordinator, _panel, _log, _shown = self._coordinator()
+        self._stale(coordinator)
+        self._healthy(coordinator)
+        self._queued_behind(coordinator)
+        self.assertEqual(len(self.dialogs), 3)
+
+    def test_other_refusals_during_recovery_keep_their_warning(self):
+        coordinator, _panel, _log, _shown = self._coordinator()
+        self._stale(coordinator)
+        coordinator._is_cleaning_up = False
+        coordinator.present_queued_mutation_error(
+            "db",
+            "Rename Page",
+            QueuedMutationResult(
+                database_id="db",
+                runtime_generation=1,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.REJECTED,
+                message="The page name is already used.",
+            ),
+        )
+        self.assertEqual(len(self.dialogs), 1)
+
+    def test_another_database_still_warns_while_one_recovers(self):
+        coordinator, _panel, _log, _shown = self._coordinator()
+        self._stale(coordinator)
+        coordinator._is_cleaning_up = False
+        coordinator.present_queued_mutation_error(
+            "other",
+            "Rename Page",
+            QueuedMutationResult(
+                database_id="other",
+                runtime_generation=1,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.REJECTED,
+                message=SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
+            ),
+        )
+        self.assertEqual(len(self.dialogs), 1)
+
+
+class StatusNoticeTests(unittest.TestCase):
+    """2026-12-18: the Database Operation Pending and Takeoff Placement
+    messages and the stale-write reload reach the status bar through
+    STATUS_NOTICE: shown once for a few seconds, never over a more important
+    status."""
+
+    TEXT = "1 takeoff was not placed."
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _coordinator(self):
+        panel = StatusPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.set_collaboration_state("healthy", "")
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator._status_panel = panel
+        shown = []
+        label = panel.plan_edit_notice_label
+        set_text = label.setText
+        label.setText = lambda text: (shown.append(text), set_text(text))
+        return coordinator, panel, shown
+
+    def test_a_notice_shows_once_and_clears(self):
+        coordinator, panel, shown = self._coordinator()
+        for _repeat in range(3):
+            coordinator._on_status_notice(message=self.TEXT)
+        self.assertEqual(shown, [self.TEXT])
+        self.assertFalse(panel.plan_edit_notice_label.isHidden())
+        panel._lock_refusal_notice_timer.timeout.emit()
+        self.assertTrue(panel.plan_edit_notice_label.isHidden())
+
+    def test_a_notice_never_covers_a_more_important_status(self):
+        for state, pending in (("recovering", 1), ("uncertain", 1)):
+            with self.subTest(state=state):
+                coordinator, panel, shown = self._coordinator()
+                panel.set_collaboration_mutation_state(state, pending, "x")
+                before = panel.collaboration_label.text()
+                coordinator._on_status_notice(message=self.TEXT)
+                self.assertEqual(shown, [])
+                self.assertEqual(panel.collaboration_label.text(), before)
+        coordinator, panel, shown = self._coordinator()
+        panel.set_collaboration_state("reconciliation_required", "x")
+        coordinator._on_status_notice(message=self.TEXT)
+        self.assertEqual(shown, [])
+
+    def test_without_a_status_panel_the_notice_is_dropped(self):
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator._status_panel = None
+        coordinator._on_status_notice(message=self.TEXT)
 
 
 _SP3A5F_MODULE = "ost_visualizer.presentation.coordinators.ui_event_coordinator"

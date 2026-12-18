@@ -3,6 +3,7 @@ the real plan handler and a SQL lease service that answers when told."""
 
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -16,17 +17,22 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     EditLeaseHandle,
     EditLeaseLoss,
     EditLeaseResult,
+    LockHolder,
     MutationOutcomeStatus,
     QueuedMutationResult,
     SynchronizationState,
 )
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.annotation import ANNOTATION_TYPE_NAMED_VIEW
+from ost_visualizer.presentation.components.status_panel import StatusPanel
+from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
+    UIEventCoordinator,
+)
 from ost_visualizer.presentation.handlers.plan_view_action_handler import (
     PlanViewActionHandler,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
-from ost_visualizer.presentation.utils import lock_refusal
+from ost_visualizer.presentation.utils import messagebox
 from tests.integration.surfaces.test_own_completion_projection import (
     _ALL_KINDS,
     _annotation,
@@ -46,6 +52,21 @@ from tests.presentation.handlers.test_plan_view_action_handler import (
 HELD = "This item is being edited by Alice on PC-7."
 
 
+class _NoticeBus(FakeEventBus):
+    def __init__(self, panel):
+        super().__init__()
+        self.panel = panel
+        self.notices = []
+
+    def publish(self, event_name, **event_payload):
+        super().publish(event_name, **event_payload)
+        if event_name is getattr(AppEvents, "LOCK_REFUSAL_NOTICE", None):
+            self.notices.append(event_payload["message"])
+            UIEventCoordinator._on_lock_refusal_notice(
+                SimpleNamespace(_status_panel=self.panel), **event_payload
+            )
+
+
 class _Surface:
     def __init__(self, case, annotations, *, sql=True):
         self.harness = _Harness(case, annotations=annotations)
@@ -56,6 +77,14 @@ class _Surface:
         self.write.sql_collaboration_mutations = sql
         annotation_writes = FakeAnnotationWriteService()
         self.write.annotation_write_service = annotation_writes
+        self.status = StatusPanel()
+        case.addCleanup(self.status.deleteLater)
+        self.status.set_collaboration_state("healthy", "Connected")
+        self.shown_notices = []
+        label = self.status.plan_edit_notice_label
+        set_text = label.setText
+        label.setText = lambda text: (self.shown_notices.append(text), set_text(text))
+        self.bus = _NoticeBus(self.status)
         self.handler = PlanViewActionHandler(
             plan_view=self.plan,
             ui_state_manager=self.harness.state,
@@ -64,7 +93,7 @@ class _Surface:
             annotation_write_svc=annotation_writes,
             page_settings_bar=FakePageSettingsBar(),
             undo_svc=FakeUndoService(),
-            event_bus=FakeEventBus(),
+            event_bus=self.bus,
             deferred_persistence_manager=FakeDeferredPersistence(),
             ui_access_manager=FakeAccess(set(Feature)),
         )
@@ -115,6 +144,19 @@ class _Surface:
     def editing(self):
         return self.plan.is_text_annotation_inline_edit_active()
 
+    def notice(self):
+        label = self.status.plan_edit_notice_label
+        return "" if label.isHidden() else label.text()
+
+    def click(self, uid, *, double=False):
+        plan = self.plan
+        plan.resize(800, 600)
+        plan.show()
+        item = plan._text_annotation_item(uid)
+        point = plan.mapFromScene(item.sceneBoundingRect().center())
+        press = QTest.mouseDClick if double else QTest.mouseClick
+        press(plan.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=point)
+
 
 class _Case(unittest.TestCase):
     @classmethod
@@ -122,9 +164,24 @@ class _Case(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self):
-        warning = patch.object(lock_refusal, "show_warning")
-        self.warning = warning.start()
-        self.addCleanup(warning.stop)
+        self.dialogs = []
+        report = patch.object(
+            messagebox,
+            "_report",
+            side_effect=lambda *args, **_kwargs: self.dialogs.append(args),
+        )
+        report.start()
+        self.addCleanup(report.stop)
+        for name in ("warning", "critical", "information", "question", "exec"):
+            box = patch.object(
+                QtWidgets.QMessageBox,
+                name,
+                side_effect=lambda *args, _name=name, **_kwargs: self.dialogs.append(
+                    (_name, args)
+                ),
+            )
+            box.start()
+            self.addCleanup(box.stop)
 
     def surface(self, *annotations, sql=True):
         return _Surface(
@@ -166,7 +223,8 @@ class TextToolbarWaitsForTheLockTests(_Case):
         surface.answer(False, HELD)
         self.assertEqual(shown, [])
         self.assertEqual(set(plan.get_selected_uids()), set())
-        self.assertEqual(self.warning.call_count, 1)
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(surface.notice(), HELD)
 
     def test_a_dimension_text_waits_for_the_lock_of_its_dimension(self):
         surface = self.surface()
@@ -190,8 +248,8 @@ class TextToolbarWaitsForTheLockTests(_Case):
         self.assertEqual(set(surface.plan.get_selected_uids()), set())
         self.assertEqual(surface.plan._selection_items, [])
         self.assertIsNone(surface.plan._selected_text_item)
-        self.assertEqual(self.warning.call_count, 1)
-        self.assertEqual(self.warning.call_args.args[2], HELD)
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(surface.shown_notices, [HELD])
         surface.answer(True)
         self.assertFalse(surface.toolbar_visible())
         self.assertFalse(surface.editing())
@@ -240,7 +298,8 @@ class TextToolbarWaitsForTheLockTests(_Case):
         surface.plan._select_text_annotation_label("42")
         self.assertTrue(surface.toolbar_visible())
         self.assertEqual(len(surface.write.edit_lease_requests), count + 1)
-        self.warning.assert_not_called()
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(surface.bus.notices, [])
 
     def test_editing_after_a_dimension_text_waits_for_the_text_alone(self):
         """Hunt seed 171 (2026-12-18): a dimension text shown beside the
@@ -270,6 +329,80 @@ class TextToolbarWaitsForTheLockTests(_Case):
         surface.plan._begin_text_annotation_edit("42")
         self.assertTrue(surface.editing())
         self.assertEqual(surface.write.edit_lease_requests, [])
+
+
+class LockRefusalIsAStatusMessageTests(_Case):
+    """2026-12-18: a refused lock opened an Editing Unavailable dialog; it is
+    now one short status message naming the holder and nothing is selected."""
+
+    def test_a_refused_click_shows_no_dialog_and_one_status_message(self):
+        surface = self.surface()
+        surface.click("42")
+        self.assertEqual(surface.requested(), {"text/42"})
+        surface.answer(False, HELD)
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(surface.notice(), HELD)
+        self.assertEqual(surface.shown_notices, [HELD])
+        self.assertEqual(set(surface.plan.get_selected_uids()), set())
+        self.assertFalse(surface.toolbar_visible())
+        self.assertEqual(surface.plan._selection_items, [])
+
+    def test_repeated_clicks_on_the_same_item_neither_repeat_nor_stack(self):
+        surface = self.surface()
+        for _click in range(4):
+            surface.click("42")
+            surface.answer(False, HELD)
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(surface.shown_notices, [HELD])
+        self.assertEqual(surface.notice(), HELD)
+        self.assertEqual(surface.status.findChildren(QtWidgets.QMessageBox), [])
+
+    def test_the_message_clears_after_a_few_seconds(self):
+        surface = self.surface()
+        surface.status._lock_refusal_notice_timer.setInterval(20)
+        surface.click("42")
+        surface.answer(False, HELD)
+        self.assertEqual(surface.notice(), HELD)
+        QTest.qWait(150)
+        self.assertEqual(surface.notice(), "")
+
+    def test_a_more_important_status_is_never_overwritten(self):
+        surface = self.surface()
+        surface.status.set_collaboration_mutation_state("recovering", 1, "Busy")
+        before = surface.status.collaboration_label.text()
+        surface.click("42")
+        surface.answer(False, HELD)
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(surface.notice(), "")
+        self.assertEqual(surface.status.collaboration_label.text(), before)
+        self.assertFalse(surface.status.collaboration_label.isHidden())
+
+    def test_double_click_on_a_locked_text_opens_no_dialog_and_no_editor(self):
+        surface = self.surface()
+        surface.click("42", double=True)
+        self.assertFalse(surface.editing())
+        surface.answer(False, HELD)
+        self.assertEqual(self.dialogs, [])
+        self.assertFalse(surface.editing())
+        self.assertFalse(surface.toolbar_visible())
+        self.assertEqual(set(surface.plan.get_selected_uids()), set())
+        self.assertEqual(surface.notice(), HELD)
+
+    def test_a_refused_write_is_a_status_message_too(self):
+        surface = self.surface()
+        surface.handler._notify_lock_refusal(
+            QueuedMutationResult(
+                database_id=surface.harness.bid_ref.file_path,
+                runtime_generation=1,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.CONFLICT,
+                message=HELD,
+                lock_holder=LockHolder("Alice", "PC-7"),
+            ),
+            ("42",),
+        )
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(surface.notice(), HELD)
 
 
 class PlacedItemIsLockedTests(_Case):
@@ -381,8 +514,22 @@ class DetachedWindowTextLockTests(_Case):
         self.answer(harness, False, HELD)
         self.assertFalse(harness.toolbar_visible())
         self.assertEqual(set(harness.plan.get_selected_uids()), set())
-        self.assertEqual(self.warning.call_count, 1)
-        self.assertIs(self.warning.call_args.args[0], harness.window)
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(harness.window.statusBar().currentMessage(), HELD)
+
+    def test_a_refused_selection_is_one_short_status_message(self):
+        harness = self.window()
+        posted = []
+        harness.window.statusBar().messageChanged.connect(posted.append)
+        harness.window._lock_refusal_notice_timer.setInterval(20)
+        for _click in range(3):
+            harness.plan.set_selected_uids({"42"})
+            self.answer(harness, False, HELD)
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(posted, [HELD])
+        self.assertEqual(set(harness.plan.get_selected_uids()), set())
+        QTest.qWait(150)
+        self.assertEqual(harness.window.statusBar().currentMessage(), "")
 
     def test_a_placed_item_is_locked_and_reclaimed_after_a_lost_lock(self):
         harness = self.window()

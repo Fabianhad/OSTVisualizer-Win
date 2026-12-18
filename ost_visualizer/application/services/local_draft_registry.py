@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 
 _SELECTION_SURFACES = frozenset({"main-plan", "detached-plan"})
+_EDITOR_DRAFT_SUFFIX = "_editor"
 
 
 def _selection_takes_update(draft: LocalDraft, change: DatabaseChange) -> bool:
@@ -205,6 +206,15 @@ class LocalDraftRegistry:
     def get(self, draft_id: str) -> LocalDraft | None:
         with self._lock:
             return self._drafts.get(draft_id)
+
+    def has_unsaved_editor_drafts(self, database_id: str) -> bool:
+        with self._lock:
+            return any(
+                draft.database_id == database_id
+                and draft.draft_type.endswith(_EDITOR_DRAFT_SUFFIX)
+                and draft.owning_surface not in _SELECTION_SURFACES
+                for draft in self._drafts.values()
+            )
 
     def base_token(
         self, database_id: str, resource: ResourceRef

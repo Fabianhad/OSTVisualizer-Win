@@ -16,7 +16,13 @@ the ostv.Locks rows and the local drafts at the failing step.
 import contextlib
 import dataclasses
 import logging
+import os
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     COLLABORATION_LOCK_SECONDS,
@@ -33,6 +39,14 @@ from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
 )
+from ost_visualizer.presentation.components.status_panel import StatusPanel
+from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
+    UIEventCoordinator,
+)
+from ost_visualizer.presentation.texts import (
+    UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION,
+)
+from ost_visualizer.presentation.utils import messagebox
 from ost_visualizer.shared.texts import (
     COLLABORATION_STORE_MESSAGE_ANOTHER_USER_IS_SAVING_A_CHANGE,
     COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON,
@@ -973,6 +987,108 @@ class LockRefusalWithoutReloadTests(_LockLifecycleBase):
         self.assertEqual(len(seen), 1, seen)
         self.assertFalse(seen[0]["blocks_database"])
         self.assertTrue(self.model.settle(), self.state())
+
+
+class StaleWriteReloadsQuietlyTests(_LockLifecycleBase):
+    """2026-12-18: on two real coordinators, a write refused for a stale
+    revision with nothing local to lose reloads through the bounded recovery
+    with a short status message and no dialog; with an open editor the
+    Reload / Cancel dialog stays."""
+
+    refused_move = LockRefusalWithoutReloadTests.refused_move
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        super().setUp()
+        self.dialogs = []
+        self.created = []
+        report = patch.object(
+            messagebox,
+            "_report",
+            side_effect=lambda *args, **_kwargs: self.dialogs.append(args),
+        )
+        report.start()
+        self.addCleanup(report.stop)
+        module = "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+
+        class Dialog:
+            def __init__(dialog, _icons, message, actions, _parent):
+                self.created.append((message, actions))
+
+            @staticmethod
+            def selected_action():
+                return None
+
+        for target, value in (
+            ("SynchronizationConflictDialog", Dialog),
+            ("exec_with_ost_blocking", lambda *_args: None),
+            ("delete_later_if_valid", lambda *_args: None),
+            ("isValid", lambda *_args: True),
+        ):
+            patcher = patch(f"{module}.{target}", value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def ui(self, client):
+        panel = StatusPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.set_collaboration_state("healthy", "")
+        ui = UIEventCoordinator.__new__(UIEventCoordinator)
+        ui._sql_collaboration = client.coordinator
+        ui._status_panel = panel
+        ui._icon_provider = None
+        ui.main_window = None
+        ui.event_bus = client.events
+        ui._prepare_for_modal_mutation_error = lambda _database_id: None
+        ui._deferred_persistence = SimpleNamespace(cancel_for_file=lambda _id: None)
+        ui.ui_state_manager = SimpleNamespace(selected_file_path=client.database_id)
+        ui._plan_view_handler = None
+        ui._placement = SimpleNamespace(force_exit=lambda: None)
+        client.events.subscribe(
+            AppEvents.SYNCHRONIZATION_CONFLICT, ui._on_synchronization_conflict
+        )
+        client.events.subscribe(
+            AppEvents.COLLABORATION_STATE_CHANGED, ui._on_collaboration_state_changed
+        )
+        return panel
+
+    def test_a_stale_write_without_a_draft_reloads_without_a_dialog(self):
+        a, _b = self.clients
+        self.assertTrue(self.select(a), self.state())
+        panel = self.ui(a)
+        shown = []
+        panel.plan_edit_notice_label.setText = shown.append
+        result = self.refused_move(
+            a, SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY
+        )
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(self.created, [])
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(
+            shown,
+            [UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION],
+        )
+        self.assertTrue(
+            self.rounds(lambda: a.state() == SynchronizationState.HEALTHY),
+            a.states[-5:],
+        )
+        self.assertTrue(self.model.settle(), self.state())
+        self.assertEqual(convergence_violations(self.model), [])
+
+    def test_an_open_editor_keeps_the_dialog(self):
+        a, _b = self.clients
+        self.assertTrue(self.select(a), self.state())
+        a.open_dialog("edit condition", (self.conditions[0],))
+        self.rounds(lambda: "edit condition" in a.dialogs)
+        self.assertIn("edit condition", a.dialogs, self.state())
+        self.ui(a)
+        self.refused_move(a, SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY)
+        self.assertEqual(len(self.created), 1)
+        self.assertEqual(self.dialogs, [])
+        a.close_dialog("edit condition")
 
 
 class StalePollHolderTests(_LockLifecycleBase):

@@ -1438,6 +1438,9 @@ class SqlCollaborationCoordinator:
         runtime.release_requests.put(handle)
         runtime.command_event.set()
 
+    def has_unsaved_local_drafts(self, database_id: str) -> bool:
+        return self._local_drafts.has_unsaved_editor_drafts(database_id)
+
     def discard_local_draft(self, database_id: str, draft_id: str) -> None:
         draft = self._local_drafts.get(draft_id)
         if draft is None or draft.database_id != database_id:

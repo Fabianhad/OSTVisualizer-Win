@@ -1794,11 +1794,30 @@ infrastructure ----------|
   claim it again when the database is HEALTHY (the detached window listens to
   `COLLABORATION_STATE_CHANGED` itself). A write in flight keeps its lease: a
   selection change meanwhile waits and is asked for when the write settles. A
-  lock refused on selection shows one message through `show_lock_refusal` in
-  `presentation/utils/lock_refusal.py` ("Editing Unavailable", the holder
-  sentence) and drops the refused items (`refuse_edit_lease`): no toolbar,
-  handles, edit mode or inline editor remain
-  (`tests/integration/annotations/test_text_toolbar_edit_lock.py`). A refused
+  lock refusal is never a dialog (decided 2026-12-18), on any surface: plain
+  selection, double-click to edit a text, the text toolbar, dimension text,
+  Condition label, Named View rename, detached windows, takeoffs, the
+  Conditions sidebar, bulk edits and the leased editor dialogs. The refused
+  items are dropped (`refuse_edit_lease`): no toolbar, handles, edit mode or
+  inline editor. The feedback is one short status message naming the holder
+  (the store's sentence, "This item is being edited by Alice on PC-7."):
+  `AppEvents.LOCK_REFUSAL_NOTICE` from the plan handler, and direct calls from
+  `UIEventCoordinator.request_collaboration_edit` and
+  `present_queued_mutation_error`, reach `StatusPanel.show_lock_refusal_notice`,
+  and the detached window shows it in its own status bar
+  (`_report_lock_refusal`). It clears after `LOCK_REFUSAL_NOTICE_MS`
+  (`presentation/config.py`, 4 seconds). The same text while it is shown is
+  neither repeated nor extended, and another holder's sentence replaces it.
+  It is never shown while the collaboration label shows a more important
+  status (SQL: COMMIT UNKNOWN, SQL: RECOVERING or a terminal state such as
+  RELOAD REQUIRED): such a status removes a shown notice. A write refusal
+  notice (below) returns once the short notice clears. Each refusal is
+  logged once at INFO by `log_lock_refusal` in
+  `presentation/utils/lock_refusal.py`, with the reason code
+  (`edit_lease_refused` or the outcome status), the resources and the
+  holder sentence and nothing more
+  (`tests/integration/annotations/test_text_toolbar_edit_lock.py`,
+  `tests/presentation/components/test_status_panel.py`). A refused
   write of a move, resize, rotate or nudge is never a dialog: the handler (and
   the detached window) shows the refusal once in the status bar
   (`AppEvents.PLAN_EDIT_REFUSAL_CHANGED`, `StatusPanel.set_plan_edit_notice`;
@@ -1828,13 +1847,47 @@ infrastructure ----------|
   on the `LOCKED` error (`SqlErrorDetails.lock_holder`,
   `DatabaseCatalogError.lock_holder`), and the coordinator copies it to
   `QueuedMutationResult.lock_holder` with the store's sentence as the message.
-  Explicit commands show it in a warning dialog through
-  `presentation/utils/lock_refusal.py` `show_lock_holder_refusal` ("Editing
-  Unavailable"): plan delete and bulk delete, plan property edits and paste in
-  the main window, annotation delete and property edits in the detached window;
-  dialog openers and Edit Condition already show the lease refusal message, and
-  Condition writes go through `present_queued_mutation_error`. Gestures (move,
-  resize, rotate, nudge) keep the status-bar notice. A locked bid stays silent.
+  Explicit commands show it as the same short status message
+  (`lock_holder_refusal_message`, then the surface's `_notify_lock_refusal`):
+  plan delete and bulk delete, plan property edits and paste in the main
+  window, and annotation delete and property edits in the detached window.
+  Dialog openers and Edit Condition (lease refused in
+  `request_collaboration_edit`) and every write through
+  `present_queued_mutation_error` that names a holder (Conditions sidebar,
+  bulk field updates, layers, hierarchy, cover sheet) do the same, with no plan
+  reset (`_prepare_for_modal_mutation_error` runs only before a dialog).
+  Gestures (move, resize, rotate, nudge) keep the sticky status-bar notice. A
+  locked bid stays silent. An unknown commit status is not a dialog either:
+  the status panel already shows SQL: COMMIT UNKNOWN and the message is logged
+  at WARNING (`log_user_notice`). Dialogs stay only where the user decides
+  (`SynchronizationConflictDialog`: Reload, Discard Draft, Cancel) or where a
+  user action failed and its details are needed (submit failures, open, save
+  and shutdown failures).
+- Other short messages use the same status-bar notice through
+  `AppEvents.STATUS_NOTICE` (`UIEventCoordinator._on_status_notice`), with
+  the same rules: a few seconds, no repeat, never over a more important
+  status. A write refused for a stale revision (an optimistic-concurrency
+  conflict) with nothing local to lose (no draft id, no draft actions and
+  `SqlCollaborationCoordinator.has_unsaved_local_drafts` false: no open
+  editor outside the plan selection) opens no dialog: the coordinator enters
+  the resource conflict, reloads through the bounded recovery once per
+  database until it is HEALTHY again (`_quiet_conflict_reloads`), and only
+  then shows the notice, so the CONFLICTED state does not hide it.
+  `present_queued_mutation_error` stays silent for that same refused result.
+  Writes queued behind it stay silent too (decided 2026-12-18: silent, not a
+  second notice, since the reload notice already says the change was not
+  applied): from the resource conflict, quiet or through the Reload dialog,
+  until the database is HEALTHY again (`_stale_write_recoveries`), a
+  CANCELLED_BEFORE_START result, or a REJECTED one without a rejection reason
+  whose message is `SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR`,
+  is logged at INFO and opens no message box (`_queued_behind_stale_write`;
+  `test_ui_event_coordinator.py` `StaleWriteWithoutDraftTests`). Other
+  refusals and other databases keep their warning.
+  An open editor, a reconciliation draft conflict and a lost session
+  (`blocks_database`) keep `SynchronizationConflictDialog`. "Database
+  operation pending" and a rejected takeoff placement (with the count of
+  takeoffs not placed) are status notices too; the placement details go to
+  the log at INFO, and a locked bid stays silent.
   The writer's lock validation names the holder too: its `Violations` row
   carries `[Owner]` and `[Computer]` (`ostv.Sessions.MachineName`) for a held
   item, dependency, bid, child of a bid or active editor, and the CONFLICT

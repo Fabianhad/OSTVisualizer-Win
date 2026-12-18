@@ -98,7 +98,6 @@ from ost_visualizer.presentation.texts import (
     PLAN_VIEW_ACTION_HANDLER_TITLE_DELETE_NAMED_VIEW,
     PLAN_VIEW_ACTION_HANDLER_TITLE_HOT_LINK_HISTORY,
     PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE,
-    PLAN_VIEW_ACTION_HANDLER_TITLE_TAKEOFF_PLACEMENT,
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE,
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE,
     UNDO_REDO_SERVICE_TITLE_REDO,
@@ -203,19 +202,18 @@ def _rect_annotation(uid: str) -> BidAnnotation:
     )
 
 
-def _placement_failure_log(reason, takeoff_count=1):
-    if takeoff_count == 1:
-        shown = PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED.format(
-            reason=reason
-        )
-    else:
-        shown = PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED.format(
-            takeoff_count=takeoff_count, reason=reason
-        )
+def _placement_failure_log(reason, takeoff_count=1, status="conflict"):
     return (
-        f"SQL takeoff placement failed: {reason} [shown: "
-        f"{PLAN_VIEW_ACTION_HANDLER_TITLE_TAKEOFF_PLACEMENT}: {shown}]"
+        f"SQL takeoff placement failed ({status}, {takeoff_count} takeoffs): {reason}"
     )
+
+
+def _status_notices(handler):
+    return [
+        payload["message"]
+        for name, payload in handler._event_bus.events
+        if name == AppEvents.STATUS_NOTICE
+    ]
 
 
 class FakePlanView:
@@ -7580,7 +7578,7 @@ class PlanViewActionHandlerOnTakeoffCreatedTests(_PlanViewActionHandlerFixture):
         operation_id, callback = write.queued_takeoff_callbacks[1]
         with self.assertLogs(
             "ost_visualizer.presentation.handlers.plan_view_action_handler",
-            level="WARNING",
+            level="INFO",
         ) as captured:
             callback(
                 QueuedMutationResult(
@@ -7591,7 +7589,10 @@ class PlanViewActionHandlerOnTakeoffCreatedTests(_PlanViewActionHandlerFixture):
                     message="conflict",
                 )
             )
-        self.assertIn("SQL takeoff placement failed: conflict", captured.output[0])
+        self.assertIn(
+            "SQL takeoff placement failed (conflict, 1 takeoffs): conflict",
+            captured.output[0],
+        )
         self.assertEqual(data.takeoffs, {})
 
     def test_stale_runtime_completion_cannot_remove_pending_preview(self):
@@ -11113,7 +11114,7 @@ class PlanViewActionHandlerStaleTerminalDeliveryTests(_PlanViewActionHandlerFixt
             operation_id=first_operation_id,
             outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
         )
-        with self.assertLogs(handler_module.logger, level="WARNING") as logged:
+        with self.assertLogs(handler_module.logger, level="INFO") as logged:
             first_callback(failure_a)
             self.assertEqual(set(data.takeoffs), previews - {first_preview})
             self.assertEqual(
@@ -11875,18 +11876,22 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
                 kind=SynchronizationConflictKind.LEASE,
             ),
         )
-        with patch.object(handler_module, "show_warning") as notice:
+        with (
+            patch.object(messagebox_module, "_report") as dialog,
+            self.assertLogs(handler_module.logger, "INFO") as logged,
+        ):
             callback(refusal)
             callback(refusal)
-        notice.assert_called_once_with(
-            placer.plan_view,
-            PLAN_VIEW_ACTION_HANDLER_TITLE_TAKEOFF_PLACEMENT,
-            PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED.format(
-                reason=reason
-            ),
-            context=f"SQL takeoff placement failed: {reason}",
-            modal=False,
+        dialog.assert_not_called()
+        self.assertEqual(
+            _status_notices(placer.handler),
+            [PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED],
         )
+        self.assertEqual(
+            [record.getMessage() for record in logged.records],
+            [_placement_failure_log(reason)],
+        )
+        self.assertEqual([record.levelname for record in logged.records], ["INFO"])
         self.assertEqual(placer.data.takeoffs, {})
         self.assertEqual(placer.plan_view.selected, {"t-kept"})
         self._assert_state_freed(placer.plan_view, placer.undo)
@@ -11905,7 +11910,10 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
             ],
         )
         operation_id, callback = placer.write.queued_takeoff_callbacks[0]
-        with patch.object(handler_module, "show_warning") as notice:
+        with (
+            patch.object(messagebox_module, "_report") as dialog,
+            self.assertLogs(handler_module.logger, "INFO") as logged,
+        ):
             callback(
                 QueuedMutationResult(
                     database_id="bid.mdb",
@@ -11914,16 +11922,24 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
                     outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
                 )
             )
-        notice.assert_called_once_with(
-            placer.plan_view,
-            PLAN_VIEW_ACTION_HANDLER_TITLE_TAKEOFF_PLACEMENT,
-            PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED.format(
-                takeoff_count=2,
-                reason=PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
-            ),
-            context="SQL takeoff placement failed: "
-            + PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
-            modal=False,
+        dialog.assert_not_called()
+        self.assertEqual(
+            _status_notices(placer.handler),
+            [
+                PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED.format(
+                    takeoff_count=2
+                )
+            ],
+        )
+        self.assertEqual(
+            [record.getMessage() for record in logged.records],
+            [
+                _placement_failure_log(
+                    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+                    2,
+                    "failed_before_commit",
+                )
+            ],
         )
         self.assertEqual(placer.data.takeoffs, {})
         self._assert_state_freed(placer.plan_view, placer.undo)
@@ -11932,9 +11948,10 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
         placer = self._placing_session()
         placer.handler.on_takeoff_created("c1", [1.0, 2.0], "9")
         operation_id, callback = placer.write.queued_takeoff_callbacks[0]
-        with patch.object(handler_module, "show_warning") as notice:
+        with patch.object(messagebox_module, "_report") as dialog:
             callback(_writer_bid_locked_rejection(operation_id))
-        notice.assert_not_called()
+        dialog.assert_not_called()
+        self.assertEqual(_status_notices(placer.handler), [])
         self._assert_state_freed(placer.plan_view, placer.undo)
 
     def test_a_placement_rejected_for_another_reason_still_logs_its_failure(self):
@@ -11953,16 +11970,19 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
             outcome_status=MutationOutcomeStatus.REJECTED,
             message="busy",
         )
-        with patch.object(handler_module, "show_warning") as notice:
+        with (
+            patch.object(messagebox_module, "_report") as dialog,
+            self.assertLogs(handler_module.logger, "INFO") as logged,
+        ):
             callback(plain)
-        notice.assert_called_once_with(
-            plan_view,
-            PLAN_VIEW_ACTION_HANDLER_TITLE_TAKEOFF_PLACEMENT,
-            PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED.format(
-                reason="busy"
-            ),
-            context="SQL takeoff placement failed: busy",
-            modal=False,
+        dialog.assert_not_called()
+        self.assertEqual(
+            _status_notices(handler),
+            [PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED],
+        )
+        self.assertEqual(
+            [record.getMessage() for record in logged.records],
+            [_placement_failure_log("busy", status="rejected")],
         )
         self.assertEqual(data.takeoffs, {})
 
@@ -13254,8 +13274,8 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
                     pending_uid,
                 ) = self._placed()
                 with (
-                    patch.object(messagebox_module, "_non_modal_warning"),
-                    self.assertLogs(handler_module.logger, "WARNING") as logged,
+                    patch.object(messagebox_module, "_report") as dialog,
+                    self.assertLogs(handler_module.logger, "INFO") as logged,
                 ):
                     callback(
                         self._result(
@@ -13264,6 +13284,7 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
                             message=message,
                         )
                     )
+                dialog.assert_not_called()
                 self.assertEqual(
                     [record.getMessage() for record in logged.records], [expected]
                 )
@@ -13290,7 +13311,7 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
             active_page_uid="9", get_selected_bid_ref=lambda: BidRef("other.mdb", "8")
         )
         events_before = len(self._changed_events(handler))
-        with self.assertLogs(handler_module.logger, "WARNING"):
+        with self.assertLogs(handler_module.logger, "INFO"):
             callback(
                 self._result(operation_id, MutationOutcomeStatus.CONFLICT, message="x")
             )
@@ -13422,8 +13443,8 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
         first, second = list(data.takeoffs)
         handler.on_elements_deleted([first])
         with (
-            patch.object(messagebox_module, "_non_modal_warning"),
-            self.assertLogs(handler_module.logger, "WARNING") as logged,
+            patch.object(messagebox_module, "_report") as dialog,
+            self.assertLogs(handler_module.logger, "INFO") as logged,
         ):
             callback(
                 self._result(
@@ -13432,9 +13453,10 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
                     message="cancelled",
                 )
             )
+        dialog.assert_not_called()
         self.assertEqual(
             [record.getMessage() for record in logged.records],
-            [_placement_failure_log("cancelled", 2)],
+            [_placement_failure_log("cancelled", 2, "cancelled_before_start")],
         )
         self.assertEqual(data.takeoffs, {})
         self.assertEqual(
@@ -14811,21 +14833,37 @@ class PlanViewActionHandlerLockHolderRefusalTests(_PlanViewActionHandlerFixture)
             ("paste", self._paste, "queued_pastes"),
         )
 
-    def test_a_write_refused_by_another_session_names_the_holder_in_a_dialog(self):
+    @staticmethod
+    def _lock_notices(handler):
+        return [
+            payload["message"]
+            for name, payload in handler._event_bus.events
+            if name == AppEvents.LOCK_REFUSAL_NOTICE
+        ]
+
+    def test_a_write_refused_by_another_session_names_the_holder_in_the_status(self):
+        """2026-12-18: a refused delete, bulk edit, property edit or paste was
+        an Editing Unavailable dialog; it is now one status message naming
+        the holder and an INFO log line, never a dialog."""
         for name, start, queue in self._cases():
             for message, count in ((self.HELD, 1), (self.HELD_TWO, 2)):
                 with self.subTest(name, count=count):
-                    handler, plan_view, write = self._handler()
+                    handler, _plan_view, write = self._handler()
                     start(handler)
-                    with patch.object(lock_refusal_module, "show_warning") as warning:
+                    with (
+                        patch.object(messagebox_module, "_report") as dialog,
+                        self.assertLogs(lock_refusal_module.logger, "INFO") as logs,
+                    ):
                         getattr(write, queue)[-1][-1](
                             self._held(message, item_count=count)
                         )
-                    warning.assert_called_once_with(
-                        plan_view,
-                        texts.UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE,
-                        message,
+                    dialog.assert_not_called()
+                    self.assertEqual(self._lock_notices(handler), [message])
+                    self.assertEqual(
+                        [record.levelname for record in logs.records], ["INFO"]
                     )
+                    self.assertIn(message, logs.output[0])
+                    self.assertIn("failed_before_commit", logs.output[0])
 
     def test_other_failures_and_a_locked_bid_show_no_holder_dialog(self):
         results = (
@@ -14842,9 +14880,10 @@ class PlanViewActionHandlerLockHolderRefusalTests(_PlanViewActionHandlerFixture)
                 with self.subTest(name, result=result.outcome_status):
                     handler, _plan_view, write = self._handler()
                     start(handler)
-                    with patch.object(lock_refusal_module, "show_warning") as warning:
+                    with patch.object(messagebox_module, "_report") as dialog:
                         getattr(write, queue)[-1][-1](result)
-                    warning.assert_not_called()
+                    dialog.assert_not_called()
+                    self.assertEqual(self._lock_notices(handler), [])
 
 
 class PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests(
@@ -14883,39 +14922,46 @@ class PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests(
         else:
             callback(EditLeaseResult(False, message))
 
+    @staticmethod
+    def _lock_notices(handler):
+        return [
+            payload["message"]
+            for name, payload in handler._event_bus.events
+            if name == AppEvents.LOCK_REFUSAL_NOTICE
+        ]
+
     def test_a_refused_selection_names_the_holder_once_and_is_dropped(self):
-        """2026-12-18: a lock refused on selection shows one Editing
-        Unavailable message through the lock-refusal helper and leaves the
-        item unselected, so no toolbar, handle or edit mode remains."""
+        """2026-12-18: a lock refused on selection is one status message naming
+        the holder (no dialog) and an INFO log line with the holder, the
+        resource and the reason; the item is left unselected, so no toolbar,
+        handle or edit mode remains."""
         handler, plan_view, write = self._handler()
         with (
-            patch.object(lock_refusal_module, "show_warning") as warning,
-            patch.object(handler_module, "show_warning") as handler_warning,
+            patch.object(messagebox_module, "_report") as dialog,
+            self.assertLogs(lock_refusal_module.logger, "INFO") as logs,
         ):
             self._attempt(handler, write, False, self.HELD)
             self.assertEqual(plan_view.selected, set())
             for _repeat in range(3):
                 handler.on_geometry_edit_lease_requested(sorted(plan_view.selected))
-        handler_warning.assert_not_called()
-        self.assertEqual(warning.call_count, 1)
-        self.assertEqual(
-            warning.call_args.args[1:],
-            (
-                texts.UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE,
-                self.HELD,
-            ),
-        )
+        dialog.assert_not_called()
+        self.assertEqual(self._lock_notices(handler), [self.HELD])
+        self.assertEqual([record.levelname for record in logs.records], ["INFO"])
+        self.assertIn(self.HELD, logs.output[0])
+        self.assertIn("edit_lease_refused", logs.output[0])
+        self.assertIn("takeoff:t1", logs.output[0])
         self.assertEqual(plan_view.refused_edit_leases, [{"t1"}])
         self.assertEqual(self._notices(handler), [])
         self.assertFalse(getattr(plan_view, "geometry_edit_refused", False))
 
     def test_each_refused_selection_shows_its_own_message(self):
         handler, plan_view, write = self._handler()
-        with patch.object(lock_refusal_module, "show_warning") as warning:
+        with patch.object(messagebox_module, "_report") as dialog:
             self._attempt(handler, write, False, self.HELD)
             plan_view.selected = {"t2"}
             self._attempt(handler, write, False, self.HELD)
-        self.assertEqual(warning.call_count, 2)
+        dialog.assert_not_called()
+        self.assertEqual(self._lock_notices(handler), [self.HELD, self.HELD])
         self.assertEqual(plan_view.refused_edit_leases, [{"t1"}, {"t2"}])
 
     def test_a_granted_selection_or_the_owners_release_clears_a_write_refusal(self):
@@ -17333,7 +17379,7 @@ class PlanViewActionHandlerPlacementPreviewTests(_PlanViewActionHandlerFixture):
                         if e[0] == AppEvents.TAKEOFFS_CHANGED
                     ]
                 )
-                with self.assertLogs(handler_module.logger, "WARNING"):
+                with self.assertLogs(handler_module.logger, "INFO"):
                     callback(
                         QueuedMutationResult(
                             database_id="bid.mdb",
@@ -17408,15 +17454,17 @@ class PlanViewActionHandlerSynchronousRejectionTests(_PlanViewActionHandlerFixtu
             with self.subTest(runtime_generation=generation):
                 write = _SynchronousRejectionWriteService(generation=generation)
                 with (
-                    patch.object(messagebox_module, "_non_modal_warning"),
-                    self.assertLogs(handler_module.logger, "WARNING") as logged,
+                    patch.object(messagebox_module, "_report") as dialog,
+                    self.assertLogs(handler_module.logger, "INFO") as logged,
                 ):
                     handler, data, plan_view, undo = self._place(write)
+                dialog.assert_not_called()
                 self.assertEqual(
                     [record.getMessage() for record in logged.records],
                     [
                         _placement_failure_log(
-                            "SQL collaboration is not ready for editing."
+                            "SQL collaboration is not ready for editing.",
+                            status="rejected",
                         )
                     ],
                 )
@@ -17431,13 +17479,13 @@ class PlanViewActionHandlerSynchronousRejectionTests(_PlanViewActionHandlerFixtu
         history.set_active_bid(BidRef("bid.mdb", "7"))
         history.push_local(lambda: True, lambda: True)
         write = _SynchronousRejectionWriteService()
-        with self.assertLogs(handler_module.logger, "WARNING"):
+        with self.assertLogs(handler_module.logger, "INFO"):
             self._place(write, history)
         self.assertTrue(history.can_undo())
 
     def test_a_synchronous_bid_locked_rejection_is_silent(self):
         write = _SynchronousRejectionWriteService(bid_locked=True)
-        with self.assertNoLogs(handler_module.logger, "WARNING"):
+        with self.assertNoLogs(handler_module.logger, "INFO"):
             _handler, data, plan_view, undo = self._place(write)
         self.assertEqual(data.takeoffs, {})
         self.assertEqual(plan_view.pending_mutation_uids, set())
@@ -18526,14 +18574,15 @@ class PlanViewActionHandlerPlacementCompletionGapTests(_PlanViewActionHandlerFix
         self.assertEqual(write.cancelled_mutations, [("bid.mdb", operation_id)])
         before = len(self._changed_events(handler))
         with (
-            patch.object(messagebox_module, "_non_modal_warning"),
-            self.assertLogs(handler_module.logger, "WARNING") as logged,
+            patch.object(messagebox_module, "_report") as dialog,
+            self.assertLogs(handler_module.logger, "INFO") as logged,
         ):
             callback(
                 self._result(
                     operation_id, MutationOutcomeStatus.CONFLICT, message="conflict"
                 )
             )
+        dialog.assert_not_called()
         self.assertEqual(
             [record.getMessage() for record in logged.records],
             [_placement_failure_log("conflict")],

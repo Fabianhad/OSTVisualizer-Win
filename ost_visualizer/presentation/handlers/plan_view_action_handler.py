@@ -1,7 +1,7 @@
 import logging
 import uuid
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, TypedDict, Unpack
@@ -103,7 +103,6 @@ from ..texts import (
     PLAN_VIEW_ACTION_HANDLER_TITLE_DELETE_NAMED_VIEW,
     PLAN_VIEW_ACTION_HANDLER_TITLE_HOT_LINK_HISTORY,
     PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE,
-    PLAN_VIEW_ACTION_HANDLER_TITLE_TAKEOFF_PLACEMENT,
 )
 from ..utils.annotation_defaults import build_placed_annotation_spec
 from ..utils.annotation_delete import (
@@ -118,7 +117,11 @@ from ..utils.annotation_paste import (
 )
 from ..utils.font_catalog import resolve_font_definition
 from ..utils.keyword_options import reject_unknown_options
-from ..utils.lock_refusal import show_lock_holder_refusal, show_lock_refusal
+from ..utils.lock_refusal import (
+    EDIT_LEASE_REFUSED,
+    lock_holder_refusal_message,
+    log_lock_refusal,
+)
 from ..utils.messagebox import confirm, show_warning
 from ..utils.named_view_validation import (
     named_view_name_exists,
@@ -626,6 +629,19 @@ class PlanViewActionHandler:
         self._plan_view.set_geometry_edit_refused(False)
         self._event_bus.publish(AppEvents.PLAN_EDIT_REFUSAL_CHANGED, message="")
 
+    def _notify_lock_refusal(
+        self, result: QueuedMutationResult, resources: Iterable[object]
+    ) -> None:
+        message = lock_holder_refusal_message(result)
+        if message:
+            self._report_lock_refusal(message, result.outcome_status.value, resources)
+
+    def _report_lock_refusal(
+        self, message: str, reason: str, resources: Iterable[object]
+    ) -> None:
+        log_lock_refusal(message, reason, resources)
+        self._event_bus.publish(AppEvents.LOCK_REFUSAL_NOTICE, message=message)
+
     def on_plan_item_selection_changed(self, selected_uids: list) -> None:
         selection = {str(uid) for uid in selected_uids if uid}
         if selection != self._geometry_edit_lease_reclaim:
@@ -794,7 +810,9 @@ class PlanViewActionHandler:
                 handler._plan_view.set_geometry_edit_lease_pending(set())
                 if refused_by_holder:
                     handler._plan_view.refuse_edit_lease(current_selection)
-                    show_lock_refusal(handler._plan_view, result.message)
+                    handler._report_lock_refusal(
+                        result.message, EDIT_LEASE_REFUSED, resources
+                    )
                 return
             handler._clear_geometry_edit_refusal()
             handler._geometry_edit_lease_handle = result.handle
@@ -1869,7 +1887,7 @@ class PlanViewActionHandler:
                 handler._undo_svc.finish_forward_mutation(history_token)
                 return
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                show_lock_holder_refusal(handler._plan_view, result)
+                handler._notify_lock_refusal(result, plan_uids)
                 restore_failed_selection(handler)
                 handler._undo_svc.finish_forward_mutation(history_token)
                 return
@@ -3211,23 +3229,19 @@ class PlanViewActionHandler:
             or (result.conflict.reason if result.conflict is not None else "")
             or PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT
         )
+        logger.info(
+            "SQL takeoff placement failed (%s, %d takeoffs): %s",
+            result.outcome_status.value,
+            takeoff_count,
+            reason,
+        )
         if takeoff_count == 1:
-            message = (
-                PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED.format(
-                    reason=reason
-                )
-            )
+            message = PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED
         else:
             message = PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED.format(
-                takeoff_count=takeoff_count, reason=reason
+                takeoff_count=takeoff_count
             )
-        show_warning(
-            self._plan_view,
-            PLAN_VIEW_ACTION_HANDLER_TITLE_TAKEOFF_PLACEMENT,
-            message,
-            context=f"SQL takeoff placement failed: {reason}",
-            modal=False,
-        )
+        self._event_bus.publish(AppEvents.STATUS_NOTICE, message=message)
 
     def _complete_queued_takeoff_placement(self, result: QueuedMutationResult) -> None:
         if self._sql_completion_was_applied(result):
@@ -4760,7 +4774,7 @@ class PlanViewActionHandler:
                 )
             )
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                show_lock_holder_refusal(handler._plan_view, result)
+                handler._notify_lock_refusal(result, plan_uids)
                 handler._restore_plan_selection_if_current(
                     bid_ref,
                     page_uids,
@@ -5651,7 +5665,7 @@ class PlanViewActionHandler:
                     MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
                     MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
                 }:
-                    show_lock_holder_refusal(handler._plan_view, result)
+                    handler._notify_lock_refusal(result, (page_uid,))
                     active_bid = handler._ui_state.get_selected_bid_ref()
                     if (
                         active_bid == bid_ref

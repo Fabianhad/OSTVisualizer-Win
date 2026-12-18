@@ -2,7 +2,7 @@ from datetime import datetime
 
 from PySide6 import QtCore, QtWidgets
 
-from ..config import INLINE_MARGINS, NO_SPACING
+from ..config import INLINE_MARGINS, LOCK_REFUSAL_NOTICE_MS, NO_SPACING
 from ..texts import (
     STATUS_PANEL_STATUS_ACTIVATED,
     STATUS_PANEL_STATUS_NOT_ACTIVATED,
@@ -52,6 +52,16 @@ _PENDING_MUTATION_LABELS = {
     "executing": STATUS_PANEL_STATUS_SQL_SAVING,
 }
 _RELOADABLE_COLLABORATION_STATE = "reconciliation_required"
+_NOTICE_OUTRANKING_STATUSES = frozenset(
+    {
+        STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN,
+        STATUS_PANEL_STATUS_SQL_RECOVERING,
+        *(
+            _COLLABORATION_STATE_LABELS[state]
+            for state in _TERMINAL_COLLABORATION_STATES
+        ),
+    }
+)
 
 
 class StatusPanel(QtWidgets.QWidget):
@@ -71,6 +81,12 @@ class StatusPanel(QtWidgets.QWidget):
         )
         self.plan_edit_notice_label = QtWidgets.QLabel("")
         self.plan_edit_notice_label.hide()
+        self._plan_edit_notice = ""
+        self._lock_refusal_notice = ""
+        self._lock_refusal_notice_timer = QtCore.QTimer(self)
+        self._lock_refusal_notice_timer.setSingleShot(True)
+        self._lock_refusal_notice_timer.setInterval(LOCK_REFUSAL_NOTICE_MS)
+        self._lock_refusal_notice_timer.timeout.connect(self._clear_lock_refusal_notice)
         self.collaboration_label = QtWidgets.QLabel("")
         self.collaboration_label.hide()
         self.collaboration_label.installEventFilter(self)
@@ -108,9 +124,37 @@ class StatusPanel(QtWidgets.QWidget):
             self.page_info_label.setText(message)
 
     def set_plan_edit_notice(self, message: str) -> None:
+        self._plan_edit_notice = message
+        self._render_plan_edit_notice()
+
+    def show_lock_refusal_notice(self, message: str) -> None:
+        if not message or self._collaboration_outranks_notices():
+            return
+        if (
+            message == self._lock_refusal_notice
+            and self._lock_refusal_notice_timer.isActive()
+        ):
+            return
+        self._lock_refusal_notice = message
+        self._lock_refusal_notice_timer.start()
+        self._render_plan_edit_notice()
+
+    def _clear_lock_refusal_notice(self) -> None:
+        self._lock_refusal_notice_timer.stop()
+        if not self._lock_refusal_notice:
+            return
+        self._lock_refusal_notice = ""
+        self._render_plan_edit_notice()
+
+    def _render_plan_edit_notice(self) -> None:
+        message = self._lock_refusal_notice or self._plan_edit_notice
         if self.plan_edit_notice_label.text() != message:
             self.plan_edit_notice_label.setText(message)
         self.plan_edit_notice_label.setVisible(bool(message))
+
+    def _collaboration_outranks_notices(self) -> bool:
+        text, _tooltip, visible = self._collaboration_projection()
+        return visible and text in _NOTICE_OUTRANKING_STATUSES
 
     def set_collaboration_state(self, state: str, message: str = "") -> None:
         self._collaboration_state = state
@@ -140,6 +184,8 @@ class StatusPanel(QtWidgets.QWidget):
         return super().eventFilter(watched, event)
 
     def _render_collaboration_state(self) -> None:
+        if self._collaboration_outranks_notices():
+            self._clear_lock_refusal_notice()
         projection = self._collaboration_projection()
         if projection == self._rendered_collaboration:
             return

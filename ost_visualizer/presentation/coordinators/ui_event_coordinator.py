@@ -1,6 +1,6 @@
 import contextlib
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import NamedTuple
@@ -24,6 +24,7 @@ from ...application.dtos.collaboration_dtos import (
     MutationRejectionReason,
     QueuedMutationResult,
     ResourceRef,
+    SynchronizationConflictKind,
     SynchronizationState,
 )
 from ...application.dtos.collaboration_resource_catalog import (
@@ -71,6 +72,7 @@ from ...shared.texts import (
     PROJECT_OPERATIONS_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
     PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_BID_COULD_NOT_BE_OPENED,
     PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from ..config import TAB_INDEX_PROJECTS, TAB_INDEX_SUMMARY, TAB_INDEX_TAKEOFF
@@ -144,6 +146,7 @@ from ..texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION,
     UI_EVENT_COORDINATOR_MESSAGE_THE_SELECTED_PAGE_CHANGED_WHILE_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_BID_HAS_NO_LAYERS_OF_ITS,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
@@ -155,7 +158,6 @@ from ..texts import (
     UI_EVENT_COORDINATOR_TITLE_DELETE_DEFAULT_LAYER,
     UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER,
     UI_EVENT_COORDINATOR_TITLE_DELETE_PAGE,
-    UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE,
     UI_EVENT_COORDINATOR_TITLE_EMPLOYEES,
     UI_EVENT_COORDINATOR_TITLE_JOB_STATUSES,
     UI_EVENT_COORDINATOR_TITLE_LAYER_CREATION,
@@ -173,9 +175,15 @@ from ..texts import (
     UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION,
 )
 from ..utils.image_show_mode import SHOW_BOTH, SHOW_ORIGINAL, SHOW_OVERLAY
+from ..utils.lock_refusal import (
+    EDIT_LEASE_REFUSED,
+    lock_holder_refusal_message,
+    log_lock_refusal,
+)
 from ..utils.messagebox import (
     DB_LOCKED_HINT,
     confirm_delete_page_with_contents,
+    log_user_notice,
     queued_change_failure_message,
     show_error,
     show_warning,
@@ -322,6 +330,8 @@ class UIEventCoordinatorServices:
 
 class UIEventCoordinator:
     _last_mesh_scene: _MeshScenePublication | None = None
+    _quiet_conflict_reloads: frozenset[str] = frozenset()
+    _stale_write_recoveries: frozenset[str] = frozenset()
     _tower_crane_tagged: tuple[BidRef, Mapping[str, TowerCraneSpec]] | None = None
     _tower_crane_warnings_logged: set | None = None
 
@@ -1932,6 +1942,8 @@ class UIEventCoordinator:
             AppEvents.PLAN_EDIT_REFUSAL_CHANGED,
             self._on_plan_edit_refusal_changed,
         )
+        self._subscribe(AppEvents.LOCK_REFUSAL_NOTICE, self._on_lock_refusal_notice)
+        self._subscribe(AppEvents.STATUS_NOTICE, self._on_status_notice)
         self._subscribe(
             AppEvents.CONDITIONS_CHANGED,
             self._on_conditions_changed,
@@ -2038,13 +2050,11 @@ class UIEventCoordinator:
                 )
                 return
             if not result.granted:
-                if owning_surface == "main-plan":
-                    self._prepare_for_modal_mutation_error(database_id)
-                show_warning(
-                    self.main_window,
-                    UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE,
+                self._report_lock_refusal(
                     result.message
                     or UI_EVENT_COORDINATOR_MESSAGE_THE_EDIT_LEASE_COULD_NOT_BE,
+                    EDIT_LEASE_REFUSED,
+                    resources,
                 )
             callback(result)
 
@@ -3249,10 +3259,25 @@ class UIEventCoordinator:
             return
         if result.rejection_reason == MutationRejectionReason.BID_LOCKED:
             return
+        holder_message = lock_holder_refusal_message(result)
+        if holder_message:
+            self._report_lock_refusal(
+                holder_message, result.outcome_status.value, (title,)
+            )
+            return
+        if self._stale_write_reloads_quietly(database_id, result):
+            self._stale_write_recoveries = self._stale_write_recoveries | {database_id}
+            return
+        if self._queued_behind_stale_write(database_id, result):
+            logger.info(
+                "Write queued behind a stale SQL write was not applied: %s",
+                result.message,
+            )
+            return
         self._prepare_for_modal_mutation_error(database_id)
         if result.outcome_status == MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN:
-            show_warning(
-                self.main_window,
+            log_user_notice(
+                logging.WARNING,
                 UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION,
                 result.message
                 or UI_EVENT_COORDINATOR_MESSAGE_THE_COMMITTED_UPDATE_REQUIRES_AUTHORITATIVE_SQL,
@@ -3640,6 +3665,20 @@ class UIEventCoordinator:
     def _on_plan_edit_refusal_changed(self, message: str = "") -> None:
         if self._status_panel:
             self._status_panel.set_plan_edit_notice(message)
+
+    def _on_lock_refusal_notice(self, message: str = "") -> None:
+        if self._status_panel:
+            self._status_panel.show_lock_refusal_notice(message)
+
+    def _on_status_notice(self, message: str = "") -> None:
+        if self._status_panel:
+            self._status_panel.show_lock_refusal_notice(message)
+
+    def _report_lock_refusal(
+        self, message: str, reason: str, resources: Iterable[object]
+    ) -> None:
+        log_lock_refusal(message, reason, resources)
+        self._on_lock_refusal_notice(message)
 
     def _on_pending_plan_mutations_changed(
         self,
@@ -4115,6 +4154,9 @@ class UIEventCoordinator:
             self._deferred_persistence.cancel_for_file(database_id)
             if database_id == selected:
                 self._placement.force_exit()
+        if state == SynchronizationState.HEALTHY.value:
+            self._quiet_conflict_reloads = self._quiet_conflict_reloads - {database_id}
+            self._stale_write_recoveries = self._stale_write_recoveries - {database_id}
         if self._status_panel and database_id == selected:
             self._status_panel.set_collaboration_state(state, message)
         if (
@@ -4396,14 +4438,21 @@ class UIEventCoordinator:
         if blocks_database:
             self._sql_collaboration.enter_conflict(database_id, message)
         else:
+            resource = ResourceRef(
+                resource_type,
+                resource_id,
+                int(bid_uid) if bid_uid else None,
+            )
+            self._stale_write_recoveries = self._stale_write_recoveries | {database_id}
+            if not (
+                draft_id
+                or allowed_actions
+                or self._sql_collaboration.has_unsaved_local_drafts(database_id)
+            ):
+                self._reload_after_stale_write(database_id, resource, message)
+                return
             self._sql_collaboration.enter_resource_conflict(
-                database_id,
-                ResourceRef(
-                    resource_type,
-                    resource_id,
-                    int(bid_uid) if bid_uid else None,
-                ),
-                message,
+                database_id, resource, message
             )
         actions = tuple(
             ConflictResolutionAction(action) for action in (allowed_actions or ())
@@ -4435,6 +4484,51 @@ class UIEventCoordinator:
             if draft_id:
                 self._sql_collaboration.discard_local_draft(database_id, draft_id)
             self._reload_sql_database(database_id)
+
+    def _queued_behind_stale_write(
+        self, database_id: str, result: QueuedMutationResult
+    ) -> bool:
+        if database_id not in self._stale_write_recoveries:
+            return False
+        if result.outcome_status == MutationOutcomeStatus.CANCELLED_BEFORE_START:
+            return True
+        return (
+            result.outcome_status == MutationOutcomeStatus.REJECTED
+            and result.message
+            == SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR
+        )
+
+    def _stale_write_reloads_quietly(
+        self, database_id: str, result: QueuedMutationResult
+    ) -> bool:
+        conflict = result.conflict
+        return (
+            conflict is not None
+            and conflict.kind == SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY
+            and not self._sql_collaboration.has_unsaved_local_drafts(database_id)
+        )
+
+    def _reload_after_stale_write(
+        self, database_id: str, resource: ResourceRef, message: str
+    ) -> None:
+        logger.info(
+            "Stale SQL write of %s:%s reloads without a dialog: %s",
+            resource.resource_type,
+            resource.resource_id,
+            message,
+        )
+        if database_id not in self._quiet_conflict_reloads:
+            self._sql_collaboration.enter_resource_conflict(
+                database_id, resource, message
+            )
+            self._prepare_for_modal_mutation_error(database_id)
+            if self._reload_sql_database(database_id):
+                self._quiet_conflict_reloads = self._quiet_conflict_reloads | {
+                    database_id
+                }
+        self._on_status_notice(
+            UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION
+        )
 
     def _restore_project_tree_bid_selection_if_needed(self) -> None:
         bid_ref = self.ui_state_manager.get_selected_bid_ref()

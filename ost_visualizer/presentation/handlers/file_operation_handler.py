@@ -70,7 +70,7 @@ from ..texts import (
     PROGRESS_DIALOG_LABEL_COMPACTING_REPAIRING,
     PROGRESS_DIALOG_LABEL_OPENING_SQL_DATABASE,
 )
-from ..utils.messagebox import confirm, show_info, show_warning
+from ..utils.messagebox import confirm, log_user_notice, show_info, show_warning
 from ..utils.qt_lifecycle import delete_later_if_valid
 
 logger = logging.getLogger(__name__)
@@ -1127,8 +1127,12 @@ class FileOperationHandler:
         return True
 
     def _warn_file_operation_pending(self) -> None:
-        show_warning(
-            self.window,
+        log_user_notice(
+            logging.INFO,
             FILE_OPERATION_HANDLER_TITLE_DATABASE_OPERATION_PENDING,
             FILE_OPERATION_HANDLER_MESSAGE_WAIT_FOR_THE_CURRENT_DATABASE_OPERATION,
+        )
+        self.event_bus.publish(
+            AppEvents.STATUS_NOTICE,
+            message=FILE_OPERATION_HANDLER_MESSAGE_WAIT_FOR_THE_CURRENT_DATABASE_OPERATION,
         )

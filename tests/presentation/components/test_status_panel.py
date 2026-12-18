@@ -3,9 +3,10 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtWidgets
+from PySide6 import QtTest, QtWidgets
 
 from ost_visualizer.presentation.components.status_panel import StatusPanel
+from ost_visualizer.presentation.config import LOCK_REFUSAL_NOTICE_MS
 from ost_visualizer.presentation.texts import (
     STATUS_PANEL_STATUS_ACTIVATED,
     STATUS_PANEL_STATUS_NOT_ACTIVATED,
@@ -280,6 +281,108 @@ class StatusPanelTests(unittest.TestCase):
         self.assertEqual(license_label.text_updates, 1)
         self.assertEqual(license_label.text(), STATUS_PANEL_STATUS_ACTIVATED)
         panel.deleteLater()
+
+
+class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
+    """2026-12-18: a refused lock is one short status message that clears by
+    itself, never stacks and never replaces a more important status."""
+
+    HELD = "This item is being edited by Alice on PC-7."
+    OTHER = "This item is being edited by Bob on PC-9."
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _panel(self):
+        panel = StatusPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.set_collaboration_state("healthy", "Connected")
+        return panel
+
+    def _shown(self, panel):
+        label = panel.plan_edit_notice_label
+        return "" if label.isHidden() else label.text()
+
+    def test_the_notice_names_the_holder_for_a_few_seconds(self):
+        panel = self._panel()
+        panel.show_lock_refusal_notice(self.HELD)
+        self.assertEqual(self._shown(panel), self.HELD)
+        self.assertTrue(panel._lock_refusal_notice_timer.isActive())
+        self.assertTrue(panel._lock_refusal_notice_timer.isSingleShot())
+        self.assertEqual(
+            panel._lock_refusal_notice_timer.interval(), LOCK_REFUSAL_NOTICE_MS
+        )
+        self.assertGreaterEqual(LOCK_REFUSAL_NOTICE_MS, 2000)
+        self.assertLessEqual(LOCK_REFUSAL_NOTICE_MS, 6000)
+        self.assertEqual(
+            panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_CONNECTED
+        )
+
+    def test_the_notice_clears_by_itself(self):
+        panel = self._panel()
+        panel._lock_refusal_notice_timer.setInterval(20)
+        panel.show_lock_refusal_notice(self.HELD)
+        QtTest.QTest.qWait(150)
+        self.assertEqual(self._shown(panel), "")
+        self.assertFalse(panel._lock_refusal_notice_timer.isActive())
+
+    def test_repeated_refusals_of_the_same_item_neither_repeat_nor_extend(self):
+        panel = self._panel()
+        label = _CountingLabel()
+        panel.plan_edit_notice_label = label
+        panel.show_lock_refusal_notice(self.HELD)
+        remaining = panel._lock_refusal_notice_timer.remainingTime()
+        QtTest.QTest.qWait(30)
+        for _click in range(5):
+            panel.show_lock_refusal_notice(self.HELD)
+        self.assertEqual(label.text(), self.HELD)
+        self.assertEqual(label.text_updates, 1)
+        self.assertLess(panel._lock_refusal_notice_timer.remainingTime(), remaining)
+
+    def test_another_holder_replaces_the_notice_instead_of_stacking(self):
+        panel = self._panel()
+        panel.show_lock_refusal_notice(self.HELD)
+        panel.show_lock_refusal_notice(self.OTHER)
+        self.assertEqual(self._shown(panel), self.OTHER)
+
+    def test_the_notice_never_replaces_a_more_important_status(self):
+        for state, pending in (
+            ("uncertain", 1),
+            ("recovering", 1),
+        ):
+            with self.subTest(state=state):
+                panel = self._panel()
+                panel.set_collaboration_mutation_state(state, pending, "Busy")
+                before = panel.collaboration_label.text()
+                panel.show_lock_refusal_notice(self.HELD)
+                self.assertEqual(self._shown(panel), "")
+                self.assertEqual(panel.collaboration_label.text(), before)
+        for state in ("reconciliation_required", "conflicted", "disconnected"):
+            with self.subTest(state=state):
+                panel = self._panel()
+                panel.set_collaboration_state(state, "Reload")
+                before = panel.collaboration_label.text()
+                panel.show_lock_refusal_notice(self.HELD)
+                self.assertEqual(self._shown(panel), "")
+                self.assertEqual(panel.collaboration_label.text(), before)
+
+    def test_a_more_important_status_removes_a_shown_notice(self):
+        panel = self._panel()
+        panel.show_lock_refusal_notice(self.HELD)
+        panel.set_collaboration_mutation_state("uncertain", 1, "Unknown")
+        self.assertEqual(self._shown(panel), "")
+        self.assertFalse(panel._lock_refusal_notice_timer.isActive())
+
+    def test_a_write_refusal_returns_once_the_short_notice_clears(self):
+        panel = self._panel()
+        written = "This bid contains an item being edited by Bob on PC-9."
+        panel.set_plan_edit_notice(written)
+        panel._lock_refusal_notice_timer.setInterval(20)
+        panel.show_lock_refusal_notice(self.HELD)
+        self.assertEqual(self._shown(panel), self.HELD)
+        QtTest.QTest.qWait(150)
+        self.assertEqual(self._shown(panel), written)
 
 
 if __name__ == "__main__":

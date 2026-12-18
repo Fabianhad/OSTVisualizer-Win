@@ -1108,12 +1108,11 @@ IMPORT_HANDLER_MESSAGE_SUCCESSFULLY_IMPORTED_BUT_THE_DATABASE_VIEW = (
     "refreshed. Reopen the database to see the imported project."
 )
 # Handlers, module handlers.plan_view_action_handler
-PLAN_VIEW_ACTION_HANDLER_TITLE_TAKEOFF_PLACEMENT = "Takeoff Placement"
 PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED = (
-    "1 takeoff was not placed. {reason}"
+    "1 takeoff was not placed."
 )
 PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED = (
-    "{takeoff_count} takeoffs were not placed. {reason}"
+    "{takeoff_count} takeoffs were not placed."
 )
 PLAN_VIEW_ACTION_HANDLER_TITLE_DATABASE_WRITE = "Database Write"
 PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATIONS_COULD_NOT_BE_SAVED = (
@@ -1520,6 +1519,9 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE = (
     "The page was deleted, but the page list could not be refreshed. Reopen the "
     "database to see the change."
 )
+UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION = (
+    "The plan was updated in another session, so your last change was not applied."
+)
 UI_EVENT_COORDINATOR_TITLE_OVERLAY_SELECTION_CANCELLED = "Overlay Selection Cancelled"
 UI_EVENT_COORDINATOR_MESSAGE_THE_SELECTED_PAGE_CHANGED_WHILE_THE = (
     "The selected page changed while the file dialog was open. Please choose the "
@@ -1532,7 +1534,6 @@ UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYER = (
 UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYERS = (
     "Failed to delete {layer_count} layers. No layer was deleted. {db_locked_hint}"
 )
-UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE = "Editing Unavailable"
 UI_EVENT_COORDINATOR_TITLE_BID_AREAS = "Bid Areas"
 UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES = "Condition Types"
 UI_EVENT_COORDINATOR_TITLE_OPEN_SQL_BID = "Open SQL Bid"

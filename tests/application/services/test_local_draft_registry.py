@@ -710,6 +710,46 @@ class DraftConflictScopeTests(unittest.TestCase):
         self.assertEqual(registry.get(unrelated.draft_id).state, LocalDraftState.ACTIVE)
 
 
+class UnsavedEditorDraftTests(unittest.TestCase):
+    """2026-12-18: a stale write reloads without asking only when nothing
+    local could be lost: an open editor (a dialog, the Conditions sidebar, the
+    cover sheet) counts; a plan selection and a queued write do not."""
+
+    TAKEOFF = ResourceRef("takeoff", "395", 8)
+
+    def _registry(self, draft_type, surface, database_id="database"):
+        registry = LocalDraftRegistry()
+        draft = registry.begin(
+            draft_type=draft_type,
+            database_id=database_id,
+            bid_uid=8,
+            page_uid=None,
+            owning_surface=surface,
+            affected_resources=(self.TAKEOFF,),
+        )
+        return registry, draft
+
+    def test_an_open_editor_is_an_unsaved_draft(self):
+        for surface in ("main-window-dialog", "condition-sidebar", "cover-sheet"):
+            with self.subTest(surface=surface):
+                registry, draft = self._registry("takeoffs_editor", surface)
+                self.assertTrue(registry.has_unsaved_editor_drafts("database"))
+                self.assertFalse(registry.has_unsaved_editor_drafts("other"))
+                registry.finish(draft.draft_id)
+                self.assertFalse(registry.has_unsaved_editor_drafts("database"))
+
+    def test_a_selection_or_a_queued_write_is_not(self):
+        for draft_type, surface in (
+            ("takeoffs_editor", "main-plan"),
+            ("takeoffs_editor", "detached-plan"),
+            ("takeoffs_mutation", "main-window-dialog"),
+            ("takeoffs_mutation", "main-plan"),
+        ):
+            with self.subTest(draft_type=draft_type, surface=surface):
+                registry, _draft = self._registry(draft_type, surface)
+                self.assertFalse(registry.has_unsaved_editor_drafts("database"))
+
+
 class ReferencedDependencyConflictTests(unittest.TestCase):
     takeoff = ResourceRef("takeoff", "7", 8)
     condition = ResourceRef("condition", "3", 8)

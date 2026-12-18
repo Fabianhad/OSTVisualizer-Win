@@ -52,7 +52,6 @@ from ost_visualizer.domain.entities.workspace_state import (
     DetachedWindowState,
 )
 from ost_visualizer.infrastructure.events.event_bus import EventBus
-from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.actions.action_ids import ACTION_COPY, ACTION_PASTE
 from ost_visualizer.presentation.components.page_combo import _ITEM_ROLE_PRECHECK_ICON
 from ost_visualizer.presentation.components.plan_view.components import (
@@ -64,6 +63,7 @@ from ost_visualizer.presentation.config import (
     COMPACT_SPACING,
     DEFAULT_ICON_SIZE,
     INLINE_MARGINS,
+    LOCK_REFUSAL_NOTICE_MS,
     NO_MARGINS,
     NO_SPACING,
     VIEWER_SCALE_COMBO_WIDTH,
@@ -118,7 +118,10 @@ from ost_visualizer.presentation.texts import (
     VIEW_LABEL,
     VIEW_WINDOW_TITLE,
 )
-from ost_visualizer.presentation.utils import lock_refusal as lock_refusal_module
+from ost_visualizer.presentation.utils import (
+    lock_refusal as lock_refusal_module,
+    messagebox as messagebox_module,
+)
 from ost_visualizer.presentation.utils.annotation_defaults import (
     get_annotation_style_for_tool,
     set_annotation_style_for_tool,
@@ -537,6 +540,14 @@ class _DetachedPageViewManagerLifecycleFixture(unittest.TestCase):
         window._geometry_edit_lease_reclaim = frozenset()
         window._geometry_edit_refusal = None
         window._geometry_edit_refused_resources = ()
+        window._lock_refusal_notice = ""
+        window._lock_refusal_notice_timer = QtCore.QTimer()
+        window._lock_refusal_notice_timer.setSingleShot(True)
+        window._lock_refusal_notice_timer.setInterval(LOCK_REFUSAL_NOTICE_MS)
+        window._lock_refusal_notice_timer.timeout.connect(
+            window._clear_lock_refusal_notice
+        )
+        self.addCleanup(window._lock_refusal_notice_timer.stop)
         window._resource_edit_check = None
         project_data, event_bus = self._attach_annotation_write_coordinator(
             window, window._ann_write_svc, annotations
@@ -2489,16 +2500,25 @@ class DetachedPageViewWindowOnElementsDeletedTests(
         return (("delete", delete), ("property edit", properties))
 
     def test_detached_writes_refused_by_another_session_name_the_holder(self):
+        """2026-12-18: the holder is named in the window's status bar for a
+        few seconds and logged at INFO; no dialog opens."""
         for name, start in self._holder_cases():
             with self.subTest(name):
                 window, queued_write = self._holder_window()
+                bar = QtWidgets.QStatusBar()
+                self.addCleanup(bar.deleteLater)
+                window.statusBar = lambda bar=bar: bar
                 callback = start(window, queued_write)
-                with patch.object(lock_refusal_module, "show_warning") as warning:
+                with (
+                    patch.object(messagebox_module, "_report") as dialog,
+                    self.assertLogs(lock_refusal_module.logger, "INFO") as logs,
+                ):
                     callback(self._holder_result())
-                warning.assert_called_once_with(
-                    window,
-                    texts.UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE,
-                    self.HELD,
+                dialog.assert_not_called()
+                self.assertEqual(bar.currentMessage(), self.HELD)
+                self.assertTrue(window._lock_refusal_notice_timer.isActive())
+                self.assertEqual(
+                    [record.levelname for record in logs.records], ["INFO"]
                 )
 
     def test_detached_other_failures_and_a_locked_bid_show_no_holder_dialog(self):
@@ -2514,9 +2534,10 @@ class DetachedPageViewWindowOnElementsDeletedTests(
                 with self.subTest(name, result=result.outcome_status):
                     window, queued_write = self._holder_window()
                     callback = start(window, queued_write)
-                    with patch.object(lock_refusal_module, "show_warning") as warning:
+                    with patch.object(messagebox_module, "_report") as dialog:
                         callback(result)
-                    warning.assert_not_called()
+                    dialog.assert_not_called()
+                    self.assertEqual(window._lock_refusal_notice, "")
 
     def test_detached_sql_annotation_delete_failure_restores_selection(self):
         annotation = BidAnnotation(uid="a1", annotation_type="text", page_uid="p1")
@@ -9218,9 +9239,9 @@ class DetachedWindowScaleAndTakeoffProjectionTests(
         window.statusBar = lambda: bar
         posted = []
         bar.messageChanged.connect(posted.append)
-        lock_warning = patch.object(lock_refusal_module, "show_warning")
-        self.lock_warning = lock_warning.start()
-        self.addCleanup(lock_warning.stop)
+        report = patch.object(messagebox_module, "_report")
+        self.dialog = report.start()
+        self.addCleanup(report.stop)
         return window, plan_view, queued, bar, posted
 
     @staticmethod
@@ -9244,24 +9265,44 @@ class DetachedWindowScaleAndTakeoffProjectionTests(
         )
 
     def test_a_refused_selection_is_said_once_and_dropped(self):
-        """2026-12-18: a lock refused on selection shows one Editing
-        Unavailable message and leaves nothing selected to edit."""
+        """2026-12-18: a lock refused on selection is one short status message
+        naming the holder, no dialog, and leaves nothing selected to edit."""
         held = "This item is being edited by Alice on PC-7."
-        window, plan_view, queued, _bar, posted = self._refusing_window()
-        with patch(f"{_WINDOW_MODULE}.show_warning") as warning:
-            self._refuse_selection(window, queued, held)
-            for _attempt in range(3):
-                window._on_geometry_edit_lease_requested(
-                    sorted(plan_view.selected_uids)
-                )
-        warning.assert_not_called()
-        self.assertEqual(self.lock_warning.call_count, 1)
-        self.assertEqual(self.lock_warning.call_args.args[0], window)
-        self.assertEqual(self.lock_warning.call_args.args[2], held)
+        window, plan_view, queued, bar, posted = self._refusing_window()
+        self._refuse_selection(window, queued, held)
+        for _attempt in range(3):
+            window._on_geometry_edit_lease_requested(sorted(plan_view.selected_uids))
+        self.dialog.assert_not_called()
         self.assertEqual(plan_view.selected_uids, set())
         self.assertEqual(plan_view.refused_edit_leases, [{"a1"}])
-        self.assertEqual(posted, [])
+        self.assertEqual(posted, [held])
         self.assertFalse(getattr(plan_view, "geometry_edit_refused", False))
+        window._lock_refusal_notice_timer.timeout.emit()
+        self.assertEqual(bar.currentMessage(), "")
+        self.assertEqual(posted, [held, ""])
+
+    def test_repeated_refusals_of_one_item_do_not_extend_the_notice(self):
+        held = "This item is being edited by Alice on PC-7."
+        window, plan_view, queued, _bar, posted = self._refusing_window()
+        self._refuse_selection(window, queued, held)
+        first = window._lock_refusal_notice_timer.remainingTime()
+        QtCore.QThread.msleep(40)
+        plan_view.selected_uids = {"a1"}
+        self._refuse_selection(window, queued, held)
+        self.assertLess(window._lock_refusal_notice_timer.remainingTime(), first)
+        self.assertEqual(posted, [held])
+
+    def test_the_short_notice_gives_way_back_to_a_write_refusal(self):
+        held = "This item is being edited by Alice on PC-7."
+        other = "This item is being edited by Bob on PC-9."
+        window, plan_view, queued, bar, _posted = self._refusing_window()
+        self._refuse(window, queued, held)
+        self.assertEqual(bar.currentMessage(), held)
+        window._report_lock_refusal(other, "edit_lease_refused", ("a2",))
+        self.assertEqual(bar.currentMessage(), other)
+        window._lock_refusal_notice_timer.timeout.emit()
+        self.assertEqual(bar.currentMessage(), held)
+        self.assertTrue(plan_view.geometry_edit_refused)
 
     def test_the_refusal_clears_on_another_selection(self):
         held = "This item is being edited by Alice on PC-7."

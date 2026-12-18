@@ -196,6 +196,16 @@ class PlanEditRefusalChangedEvent:
 
 
 @dataclass
+class LockRefusalNoticeEvent:
+    message: str = ""
+
+
+@dataclass
+class StatusNoticeEvent:
+    message: str = ""
+
+
+@dataclass
 class PendingPlanMutationsChangedEvent:
     database_id: str
     bid_uid: str
@@ -287,6 +297,8 @@ class AppEvents:
     ANNOTATION_LIFETIMES_DELETED = AnnotationLifetimesDeletedEvent
     PENDING_PLAN_MUTATIONS_CHANGED = PendingPlanMutationsChangedEvent
     PLAN_EDIT_REFUSAL_CHANGED = PlanEditRefusalChangedEvent
+    LOCK_REFUSAL_NOTICE = LockRefusalNoticeEvent
+    STATUS_NOTICE = StatusNoticeEvent
     FILE_UNLOADED = FileUnloadedEvent
     FILE_SELECTED = FileSelectedEvent
     APP_CONFIG_UPDATED = AppConfigUpdatedEvent

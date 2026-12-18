@@ -94,6 +94,7 @@ from ost_visualizer.presentation.texts import (
     PROGRESS_DIALOG_LABEL_COMPACTING_REPAIRING,
     PROGRESS_DIALOG_LABEL_OPENING_SQL_DATABASE,
 )
+from ost_visualizer.presentation.utils import messagebox as messagebox_module
 from ost_visualizer.shared.texts import (
     CONNECTION_MANAGER_MESSAGE_THE_DATABASE_HAS_ACTIVE_OPERATIONS_TRY,
     DATABASE_MAINTENANCE_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_DATABASE,
@@ -1181,15 +1182,33 @@ class FileOperationHandlerCreationDialogIdentityTests(unittest.TestCase):
         handler._file_operation_serial = 4
         handler._sql_creation_active = False
         handler._create_sql_database = lambda: self.fail("creation must not start")
-        with patch(
-            "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
-        ) as warning:
+        notices = []
+        handler.event_bus = SimpleNamespace(
+            publish=lambda event, **payload: notices.append((event, payload))
+        )
+        with (
+            patch.object(messagebox_module, "_report") as dialog,
+            self.assertLogs(
+                "ost_visualizer.presentation.handlers.file_operation_handler", "INFO"
+            ) as logs,
+        ):
             self.assertIs(handler.create_sql_database(), False)
-        warning.assert_called_once_with(
-            None,
-            FILE_OPERATION_HANDLER_TITLE_DATABASE_OPERATION_PENDING,
-            "Wait for the current database operation to finish before changing "
-            "Open Files again.",
+        dialog.assert_not_called()
+        self.assertEqual(
+            notices,
+            [
+                (
+                    AppEvents.STATUS_NOTICE,
+                    {
+                        "message": "Wait for the current database operation to "
+                        "finish before changing Open Files again."
+                    },
+                )
+            ],
+        )
+        self.assertEqual([record.levelname for record in logs.records], ["INFO"])
+        self.assertIn(
+            FILE_OPERATION_HANDLER_TITLE_DATABASE_OPERATION_PENDING, logs.output[0]
         )
         self.assertTrue(handler._file_operation_pending)
         self.assertEqual(handler._file_operation_serial, 4)
@@ -1834,15 +1853,21 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         self.assertEqual(len(drain_callbacks), 1)
         self.assertEqual(drain_callbacks[0][0], descriptor.database_id)
         self.assertEqual(handler._file_state_model.file_entries, [original])
-        with patch(
-            "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
-        ) as warning:
+        notices = []
+        handler.event_bus = SimpleNamespace(
+            publish=lambda event, **payload: notices.append((event, payload))
+        )
+        with patch.object(messagebox_module, "_report") as dialog:
             handler.open_files()
-        warning.assert_called_once_with(
-            None,
-            FILE_OPERATION_HANDLER_TITLE_DATABASE_OPERATION_PENDING,
-            "Wait for the current database operation to finish before changing "
-            "Open Files again.",
+        dialog.assert_not_called()
+        self.assertEqual(
+            [payload["message"] for _event, payload in notices],
+            [
+                (
+                    "Wait for the current database operation to finish before changing "
+                    "Open Files again."
+                )
+            ],
         )
         self.assertEqual(unloads, [])
         drain_callbacks[0][1](True, "")
@@ -2007,18 +2032,27 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 ),
             ),
         )
-        with patch(
-            "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
-        ) as warning:
+        notices = []
+        handler.event_bus = SimpleNamespace(
+            publish=lambda event, **payload: notices.append((event, payload))
+        )
+        with patch.object(messagebox_module, "_report") as dialog:
             handler.unload_file()
             handler.unload_file()
         self.assertEqual(len(drain_callbacks), 1)
         self.assertEqual(unloads, [])
-        warning.assert_called_once_with(
-            None,
-            FILE_OPERATION_HANDLER_TITLE_DATABASE_OPERATION_PENDING,
-            "Wait for the current database operation to finish before changing "
-            "Open Files again.",
+        dialog.assert_not_called()
+        self.assertEqual(
+            notices,
+            [
+                (
+                    AppEvents.STATUS_NOTICE,
+                    {
+                        "message": "Wait for the current database operation to "
+                        "finish before changing Open Files again."
+                    },
+                )
+            ],
         )
         self.assertTrue(handler._file_operation_pending)
         drain_callbacks[0](True, "")
@@ -5007,14 +5041,24 @@ class FileOperationHandlerWarningOwnerTests(_FlowFixture):
                     FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE, message
                 )
 
-    def test_a_second_file_operation_is_refused_with_a_warning_on_the_window(self):
+    def test_a_second_file_operation_is_refused_with_a_status_message(self):
+        """2026-12-18: a second file operation while one is pending opened a
+        Database Operation Pending dialog; it is now a short status message."""
         handler = self.handler(_FlowState([]))
         handler._begin_pending_file_operation()
-        handler.open_files()
-        self.assert_single_warning(
-            FILE_OPERATION_HANDLER_TITLE_DATABASE_OPERATION_PENDING,
-            "Wait for the current database operation to finish before changing "
-            "Open Files again.",
+        with patch.object(messagebox_module, "_report") as dialog:
+            handler.open_files()
+        dialog.assert_not_called()
+        self.assertEqual(self.warnings, [])
+        self.assertIn(
+            (
+                AppEvents.STATUS_NOTICE,
+                {
+                    "message": "Wait for the current database operation to finish "
+                    "before changing Open Files again."
+                },
+            ),
+            self.published,
         )
 
 

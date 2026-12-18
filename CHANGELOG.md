@@ -58,6 +58,29 @@
 - **About wording.** Help > About OST Visualizer now quotes model titles with
   straight quotes, labels the last library column Author/Notice and drops the
   serial comma in the highlights.
+- **An item someone else is editing no longer interrupts you.** Clicking,
+  double-clicking or editing an item that another computer holds, opening an
+  editor for it, or deleting, pasting or changing it in bulk no longer opens
+  an Editing Unavailable message box. The item is simply not selected, and the
+  status bar says for a few seconds who holds it ("This item is being edited
+  by Alice on PC-7."). Clicking it again does not repeat the message, and the
+  message never covers a more important status such as SQL: RECOVERING,
+  SQL: RELOAD REQUIRED or SQL: COMMIT UNKNOWN. An unknown commit also no
+  longer opens a SQL Synchronization message box: the status bar already
+  shows SQL: COMMIT UNKNOWN.
+- **Fewer message boxes for routine SQL events.** When another session
+  updated the plan first and your last change could not be applied, the
+  visualizer no longer asks whether to reload if you had nothing open to
+  lose: it reloads the plan on its own and the status bar says for a few
+  seconds "The plan was updated in another session, so your last change was
+  not applied." With an editor open, the Reload / Cancel choice still
+  appears. Changes made just after it, which the reload set aside, no longer
+  open a warning box each (a two-session test counted about 480 such boxes
+  per 1,000 runs); the same status-bar message covers them. Starting a
+  second database operation while one is still running,
+  and takeoffs the database would not place ("3 takeoffs were not placed."),
+  are now short status-bar messages instead of message boxes. Like the
+  lock messages, they never cover a more important SQL status.
 
 ### Fixed
 

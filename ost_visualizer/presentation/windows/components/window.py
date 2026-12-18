@@ -1,7 +1,7 @@
 import logging
 import uuid
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import TypedDict, Unpack, cast
@@ -61,6 +61,7 @@ from ...config import (
     COMPACT_SPACING,
     DEFAULT_ICON_SIZE,
     INLINE_MARGINS,
+    LOCK_REFUSAL_NOTICE_MS,
     NO_MARGINS,
     NO_SPACING,
     VIEWER_SCALE_COMBO_WIDTH,
@@ -125,7 +126,11 @@ from ...utils.annotation_style_controls import (
     create_annotation_tool_split_button,
 )
 from ...utils.keyword_options import reject_unknown_options
-from ...utils.lock_refusal import show_lock_holder_refusal, show_lock_refusal
+from ...utils.lock_refusal import (
+    EDIT_LEASE_REFUSED,
+    lock_holder_refusal_message,
+    log_lock_refusal,
+)
 from ...utils.messagebox import confirm, show_error, show_warning
 from ...utils.named_view_focus import focus_plan_view_on_named_view
 from ...utils.named_view_validation import (
@@ -372,6 +377,11 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._geometry_edit_lease_reclaim: frozenset[str] = frozenset()
         self._geometry_edit_refusal: tuple[frozenset[str], str] | None = None
         self._geometry_edit_refused_resources: tuple[ResourceRef, ...] = ()
+        self._lock_refusal_notice = ""
+        self._lock_refusal_notice_timer = QtCore.QTimer(self)
+        self._lock_refusal_notice_timer.setSingleShot(True)
+        self._lock_refusal_notice_timer.setInterval(LOCK_REFUSAL_NOTICE_MS)
+        self._lock_refusal_notice_timer.timeout.connect(self._clear_lock_refusal_notice)
         self._resource_edit_check: Callable[[ResourceRef], bool] | None = None
         self._lock_holder_lookup: Callable[[ResourceRef], LockHolder | None] | None = (
             None
@@ -1621,7 +1631,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._geometry_edit_refusal = refusal
         self._geometry_edit_refused_resources = resources
         self.plan_view.set_geometry_edit_refused(True)
-        self.statusBar().showMessage(message)
+        self._render_status_notice()
 
     def _show_geometry_write_refusal(
         self,
@@ -1639,7 +1649,42 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._geometry_edit_refusal = None
         self._geometry_edit_refused_resources = ()
         self.plan_view.set_geometry_edit_refused(False)
-        self.statusBar().clearMessage()
+        self._render_status_notice()
+
+    def _notify_lock_refusal(
+        self, result: QueuedMutationResult, resources: Iterable[object]
+    ) -> None:
+        message = lock_holder_refusal_message(result)
+        if message:
+            self._report_lock_refusal(message, result.outcome_status.value, resources)
+
+    def _report_lock_refusal(
+        self, message: str, reason: str, resources: Iterable[object]
+    ) -> None:
+        log_lock_refusal(message, reason, resources)
+        if (
+            message == self._lock_refusal_notice
+            and self._lock_refusal_notice_timer.isActive()
+        ):
+            return
+        self._lock_refusal_notice = message
+        self._lock_refusal_notice_timer.start()
+        self._render_status_notice()
+
+    def _clear_lock_refusal_notice(self) -> None:
+        self._lock_refusal_notice_timer.stop()
+        if not self._lock_refusal_notice:
+            return
+        self._lock_refusal_notice = ""
+        self._render_status_notice()
+
+    def _render_status_notice(self) -> None:
+        refusal = self._geometry_edit_refusal
+        message = self._lock_refusal_notice or (refusal[1] if refusal else "")
+        if message:
+            self.statusBar().showMessage(message)
+        else:
+            self.statusBar().clearMessage()
 
     def _clear_geometry_edit_refusal_on_access_change(self) -> None:
         check = self._resource_edit_check
@@ -1792,7 +1837,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 window.plan_view.set_geometry_edit_lease_pending(set())
                 if refused_by_holder:
                     window.plan_view.refuse_edit_lease(current_selection)
-                    show_lock_refusal(window, result.message)
+                    window._report_lock_refusal(
+                        result.message, EDIT_LEASE_REFUSED, resources
+                    )
                 return
             window._clear_geometry_edit_refusal()
             window._geometry_edit_lease_handle = result.handle
@@ -2254,7 +2301,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             current_keys = window._annotation_keys_for_identities(identities)
             window._set_annotation_items_pending(bid_ref, identities, False)
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                show_lock_holder_refusal(window, result)
+                window._notify_lock_refusal(result, identities)
                 if window._editing_enabled() and window._annotation_context_is_current(
                     bid_ref,
                     page_uids,
@@ -2643,7 +2690,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 failure_delivered = True
             window._set_annotation_items_pending(bid_ref, pending_identities, False)
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                show_lock_holder_refusal(window, result)
+                window._notify_lock_refusal(result, pending_identities)
                 if (
                     window._annotation_context_is_current(
                         bid_ref,
