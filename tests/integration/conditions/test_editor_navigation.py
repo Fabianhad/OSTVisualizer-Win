@@ -1753,7 +1753,7 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
         self.assertEqual(harness.lease_requests, [])
         self.assertEqual(harness.ended_leases, [])
 
-    def test_initial_lease_denial_or_owner_change_never_opens_the_dialog(self):
+    def test_a_denied_lease_never_opens_and_a_replaced_family_opens_on_it(self):
         for case in ("denied", "family replaced"):
             with self.subTest(case=case):
                 harness = self._make_harness(sql=True)
@@ -1782,10 +1782,15 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                             for uid, condition in harness.data.conditions.items()
                         }
                         request_lease(database_id, resources, callback, **options)
-                execute.assert_not_called()
                 if case == "denied":
+                    execute.assert_not_called()
                     self.assertEqual(harness.ended_leases, [])
                 else:
+                    execute.assert_called_once()
+                    dialog = execute.call_args.args[0]
+                    self.assertIs(
+                        dialog._conditions_map["c1"], harness.data.conditions["c1"]
+                    )
                     self.assertEqual(harness.ended_leases, harness.lease_handles)
 
     def test_committed_creation_refresh_failure_is_not_reported_for_replaced_bid(

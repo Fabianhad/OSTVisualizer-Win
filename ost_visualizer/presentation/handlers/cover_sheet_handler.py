@@ -37,6 +37,7 @@ from ..texts import (
     COVER_SHEET_HANDLER_TITLE_NEW_PROJECT,
     COVER_SHEET_HANDLER_TITLE_PAYROLL_CLASSES,
 )
+from ..utils.lock_refusal import notify_values_may_be_stale
 from ..utils.messagebox import (
     DB_LOCKED_HINT,
     confirm,
@@ -149,60 +150,12 @@ class CoverSheetHandler:
         bid_uid = bid_ref.bid_uid
         file_path = bid_ref.file_path
         uses_sql_queue = self._write_service.uses_sql_collaboration_mutations(file_path)
-        data = (
-            self._project_data.get_cover_sheet_snapshot(file_path, bid_uid)
-            if uses_sql_queue
-            else self._read_service.get_cover_sheet_data(file_path, bid_uid)
-        )
-        if data is None:
-            show_error(
-                self.window,
-                COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
-                COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_LOAD_COVER_SHEET_DATA.format(
-                    db_locked_hint=DB_LOCKED_HINT
-                ),
-            )
+        values = self._read_cover_sheet_values(file_path, bid_uid, uses_sql_queue)
+        if values is None:
             return
-        if uses_sql_queue:
-            data.job_statuses = self._project_data.get_job_status_snapshot(file_path)
-            data.employees = self._project_data.get_employee_snapshot(file_path)
-            data.pay_classes = self._project_data.get_pay_class_snapshot(file_path)
-            data.used_job_status_uids = self._project_data.get_used_job_status_uids(
-                file_path
-            )
-            bid_areas = self._project_data.get_bid_area_snapshot()
-        else:
-            bid_areas = []
-        pages_with_takeoffs = (
-            {
-                page.uid
-                for page in self._project_data.get_all_pages()
-                if self._project_data.get_page_takeoffs(page.uid)
-            }
-            if uses_sql_queue
-            else self._read_service.get_pages_with_takeoffs(file_path, bid_uid)
+        data, bid_areas, pages_with_takeoffs, pages_requiring_delete_confirmation = (
+            values
         )
-        pages_requiring_delete_confirmation = (
-            self._project_data.get_page_delete_content_snapshot(file_path, bid_uid)
-            if uses_sql_queue
-            else self._read_service.get_pages_with_delete_content(file_path, bid_uid)
-        )
-        if uses_sql_queue:
-            pages_requiring_delete_confirmation.update(pages_with_takeoffs)
-            pages_requiring_delete_confirmation.update(
-                page.uid
-                for page in self._project_data.get_all_pages()
-                if self._project_data.get_page_annotations(page.uid)
-            )
-        if pages_requiring_delete_confirmation is None:
-            show_error(
-                self.window,
-                COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
-                COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_VERIFY_PAGE_CONTENTS.format(
-                    db_locked_hint=DB_LOCKED_HINT
-                ),
-            )
-            return
         context = CoverSheetContext(
             project_read_service=self._read_service,
             project_write_service=self._write_service,
@@ -243,132 +196,143 @@ class CoverSheetHandler:
                 event_bus=self._event_bus,
                 dependency_resources=dependencies,
             )
-        dialog = CoverSheetDialog(
-            self.icon_provider,
-            self.window,
-            data,
-            sources=CoverSheetDialogSources(
-                event_bus=self._event_bus,
-                database_id=file_path,
-                employee_usage_fn=lambda: (
-                    self._project_data if uses_sql_queue else self._read_service
-                ).get_master_data_uids_in_use(file_path, "employees"),
-                pay_class_usage_fn=lambda: (
-                    self._project_data if uses_sql_queue else self._read_service
-                ).get_master_data_uids_in_use(file_path, "pay_classes"),
-                job_status_usage_fn=lambda: (
-                    self._project_data if uses_sql_queue else self._read_service
-                ).get_master_data_uids_in_use(file_path, "job_statuses"),
-                save_job_statuses_async_fn=(
-                    lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_master_data_async(
-                            file_path,
-                            COVER_SHEET_HANDLER_TITLE_JOB_STATUSES,
-                            self._write_service.queue_job_statuses_save,
-                            changes,
-                            lease_completed,
-                            "job_statuses",
-                            edit_lease_handle=handle,
-                        ),
-                        completed,
+        dialog = None
+
+        def build_dialog():
+            nonlocal dialog
+            dialog = CoverSheetDialog(
+                self.icon_provider,
+                self.window,
+                data,
+                sources=CoverSheetDialogSources(
+                    event_bus=self._event_bus,
+                    database_id=file_path,
+                    employee_usage_fn=lambda: (
+                        self._project_data if uses_sql_queue else self._read_service
+                    ).get_master_data_uids_in_use(file_path, "employees"),
+                    pay_class_usage_fn=lambda: (
+                        self._project_data if uses_sql_queue else self._read_service
+                    ).get_master_data_uids_in_use(file_path, "pay_classes"),
+                    job_status_usage_fn=lambda: (
+                        self._project_data if uses_sql_queue else self._read_service
+                    ).get_master_data_uids_in_use(file_path, "job_statuses"),
+                    save_job_statuses_async_fn=(
+                        lambda changes, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_master_data_async(
+                                    file_path,
+                                    COVER_SHEET_HANDLER_TITLE_JOB_STATUSES,
+                                    self._write_service.queue_job_statuses_save,
+                                    changes,
+                                    lease_completed,
+                                    "job_statuses",
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            completed,
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-                reload_job_statuses_fn=(
-                    lambda: self._project_data.get_job_status_snapshot(file_path)
-                )
-                if uses_sql_queue
-                else None,
-                save_employees_async_fn=(
-                    lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_master_data_async(
-                            file_path,
-                            COVER_SHEET_HANDLER_TITLE_EMPLOYEES,
-                            self._write_service.queue_employees_save,
-                            changes,
-                            lease_completed,
-                            "employees",
-                            edit_lease_handle=handle,
-                        ),
-                        completed,
+                    if uses_sql_queue
+                    else None,
+                    reload_job_statuses_fn=(
+                        lambda: self._project_data.get_job_status_snapshot(file_path)
                     )
-                )
-                if uses_sql_queue
-                else None,
-                save_pay_classes_async_fn=(
-                    lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_master_data_async(
-                            file_path,
-                            COVER_SHEET_HANDLER_TITLE_PAYROLL_CLASSES,
-                            self._write_service.queue_pay_classes_save,
-                            changes,
-                            lease_completed,
-                            "pay_classes",
-                            edit_lease_handle=handle,
-                        ),
-                        completed,
+                    if uses_sql_queue
+                    else None,
+                    save_employees_async_fn=(
+                        lambda changes, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_master_data_async(
+                                    file_path,
+                                    COVER_SHEET_HANDLER_TITLE_EMPLOYEES,
+                                    self._write_service.queue_employees_save,
+                                    changes,
+                                    lease_completed,
+                                    "employees",
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            completed,
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-                reload_employees_fn=(
-                    lambda: (
-                        self._project_data.get_employee_snapshot(file_path),
-                        self._project_data.get_pay_class_snapshot(file_path),
+                    if uses_sql_queue
+                    else None,
+                    save_pay_classes_async_fn=(
+                        lambda changes, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_master_data_async(
+                                    file_path,
+                                    COVER_SHEET_HANDLER_TITLE_PAYROLL_CLASSES,
+                                    self._write_service.queue_pay_classes_save,
+                                    changes,
+                                    lease_completed,
+                                    "pay_classes",
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            completed,
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-                save_bid_areas_async_fn=(
-                    lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_bid_areas_async(
-                            bid_ref,
-                            changes,
-                            lease_completed,
-                            edit_lease_handle=handle,
-                        ),
-                        completed,
+                    if uses_sql_queue
+                    else None,
+                    reload_employees_fn=(
+                        lambda: (
+                            self._project_data.get_employee_snapshot(file_path),
+                            self._project_data.get_pay_class_snapshot(file_path),
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-                reload_bid_areas_fn=self._reload_bid_area_snapshot
-                if uses_sql_queue
-                else None,
-                save_cover_sheet_async_fn=(
-                    lambda updates, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: (
-                            self._save_locked_bid_status_async(
+                    if uses_sql_queue
+                    else None,
+                    save_bid_areas_async_fn=(
+                        lambda changes, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: self._save_bid_areas_async(
                                 bid_ref,
-                                data.job_status_uid,
-                                updates,
-                                lambda success: lease_completed(success, None),
+                                changes,
+                                lease_completed,
                                 edit_lease_handle=handle,
-                            )
-                            if locked_at_open
-                            else self._save_cover_sheet_async(
-                                bid_ref,
-                                updates,
-                                lambda success: lease_completed(success, None),
-                                edit_lease_handle=handle,
-                            )
-                        ),
-                        lambda success, _value: completed(success),
+                            ),
+                            completed,
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-                get_used_area_uids_fn=self._project_data.get_assigned_area_uids_with_stored_takeoff,
-                pdf_page_sizes_fn=self._infrastructure_provider.get_pdf_page_sizes,
-                pdf_page_naming_fn=self._pdf_page_naming,
-                pages_with_takeoffs=pages_with_takeoffs,
-                pages_requiring_delete_confirmation=pages_requiring_delete_confirmation,
-            ),
-            has_license=self._ui_access_manager.has_license(),
-            context=context,
-            workspace_state_model=self._workspace_state_model,
-        )
+                    if uses_sql_queue
+                    else None,
+                    reload_bid_areas_fn=self._reload_bid_area_snapshot
+                    if uses_sql_queue
+                    else None,
+                    save_cover_sheet_async_fn=(
+                        lambda updates, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_locked_bid_status_async(
+                                    bid_ref,
+                                    data.job_status_uid,
+                                    updates,
+                                    lambda success: lease_completed(success, None),
+                                    edit_lease_handle=handle,
+                                )
+                                if locked_at_open
+                                else self._save_cover_sheet_async(
+                                    bid_ref,
+                                    updates,
+                                    lambda success: lease_completed(success, None),
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            lambda success, _value: completed(success),
+                        )
+                    )
+                    if uses_sql_queue
+                    else None,
+                    get_used_area_uids_fn=self._project_data.get_assigned_area_uids_with_stored_takeoff,
+                    pdf_page_sizes_fn=self._infrastructure_provider.get_pdf_page_sizes,
+                    pdf_page_naming_fn=self._pdf_page_naming,
+                    pages_with_takeoffs=pages_with_takeoffs,
+                    pages_requiring_delete_confirmation=pages_requiring_delete_confirmation,
+                ),
+                has_license=self._ui_access_manager.has_license(),
+                context=context,
+                workspace_state_model=self._workspace_state_model,
+            )
+            return dialog
 
         def execute_dialog() -> None:
             try:
@@ -396,18 +360,93 @@ class CoverSheetHandler:
                 dialog.deleteLater()
 
         if lease_session is None:
+            build_dialog()
             execute_dialog()
             return
 
-        def release_denied_lease() -> None:
-            lease_session.close()
-            dialog.deleteLater()
+        def granted(result) -> None:
+            nonlocal data, bid_areas, pages_with_takeoffs
+            nonlocal pages_requiring_delete_confirmation, locked_at_open
+            if not result.granted:
+                lease_session.close()
+                return
+            fresh = self._read_cover_sheet_values(file_path, bid_uid, uses_sql_queue)
+            if fresh is None:
+                lease_session.close()
+                return
+            (
+                data,
+                bid_areas,
+                pages_with_takeoffs,
+                pages_requiring_delete_confirmation,
+            ) = fresh
+            locked_at_open = self._project_data.is_current_bid_locked()
+            notify_values_may_be_stale(self._event_bus, result)
+            lease_session.bind_dialog(build_dialog())
+            execute_dialog()
 
-        lease_session.bind_dialog(dialog)
-        lease_session.request_initial(
-            lambda result: (
-                execute_dialog() if result.granted else release_denied_lease()
+        lease_session.request_initial(granted)
+
+    def _read_cover_sheet_values(self, file_path, bid_uid, uses_sql_queue):
+        data = (
+            self._project_data.get_cover_sheet_snapshot(file_path, bid_uid)
+            if uses_sql_queue
+            else self._read_service.get_cover_sheet_data(file_path, bid_uid)
+        )
+        if data is None:
+            show_error(
+                self.window,
+                COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
+                COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_LOAD_COVER_SHEET_DATA.format(
+                    db_locked_hint=DB_LOCKED_HINT
+                ),
             )
+            return None
+        if uses_sql_queue:
+            data.job_statuses = self._project_data.get_job_status_snapshot(file_path)
+            data.employees = self._project_data.get_employee_snapshot(file_path)
+            data.pay_classes = self._project_data.get_pay_class_snapshot(file_path)
+            data.used_job_status_uids = self._project_data.get_used_job_status_uids(
+                file_path
+            )
+            bid_areas = self._project_data.get_bid_area_snapshot()
+        else:
+            bid_areas = []
+        pages_with_takeoffs = (
+            {
+                page.uid
+                for page in self._project_data.get_all_pages()
+                if self._project_data.get_page_takeoffs(page.uid)
+            }
+            if uses_sql_queue
+            else self._read_service.get_pages_with_takeoffs(file_path, bid_uid)
+        )
+        pages_requiring_delete_confirmation = (
+            self._project_data.get_page_delete_content_snapshot(file_path, bid_uid)
+            if uses_sql_queue
+            else self._read_service.get_pages_with_delete_content(file_path, bid_uid)
+        )
+        if uses_sql_queue:
+            pages_requiring_delete_confirmation.update(pages_with_takeoffs)
+            pages_requiring_delete_confirmation.update(
+                page.uid
+                for page in self._project_data.get_all_pages()
+                if self._project_data.get_page_annotations(page.uid)
+            )
+        if pages_requiring_delete_confirmation is None:
+            show_error(
+                self.window,
+                COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
+                COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_VERIFY_PAGE_CONTENTS.format(
+                    db_locked_hint=DB_LOCKED_HINT
+                ),
+            )
+            return None
+        return (
+            data,
+            bid_areas,
+            pages_with_takeoffs,
+            pages_requiring_delete_confirmation,
         )
 
     def _save_master_data_async(

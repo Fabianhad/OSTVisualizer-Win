@@ -1519,9 +1519,34 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE = (
     "The page was deleted, but the page list could not be refreshed. Reopen the "
     "database to see the change."
 )
-UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION = (
-    "The plan was updated in another session, so your last change was not applied."
+UI_EVENT_COORDINATOR_LOG_STALE_SQL_WRITE_WAS_DROPPED = (
+    "Stale SQL write of %s:%s was dropped; the change feed catches up: %s"
 )
+UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE = (
+    "Your change was not saved because the connection to the database was interrupted."
+)
+UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED = (
+    "Your change to {item} was not applied because it was changed in another "
+    "session first. The newer version is shown now."
+)
+UI_EVENT_COORDINATOR_LABEL_THIS_ITEM = "this item"
+UI_EVENT_COORDINATOR_LABEL_A_TAKEOFF = "a takeoff"
+UI_EVENT_COORDINATOR_LABEL_AN_ANNOTATION = "an annotation"
+UI_EVENT_COORDINATOR_LABEL_A_CONDITION = "a condition"
+UI_EVENT_COORDINATOR_LABEL_A_CONDITION_FOLDER = "a condition folder"
+UI_EVENT_COORDINATOR_LABEL_A_PAGE = "a page"
+UI_EVENT_COORDINATOR_LABEL_A_LAYER = "a layer"
+UI_EVENT_COORDINATOR_LABEL_THE_LAYER_ORDER = "the layer order"
+UI_EVENT_COORDINATOR_LABEL_THE_DEFAULT_LAYERS = "the default layers"
+UI_EVENT_COORDINATOR_LABEL_AN_AREA = "an area"
+UI_EVENT_COORDINATOR_LABEL_THE_COVER_SHEET = "the cover sheet"
+UI_EVENT_COORDINATOR_LABEL_THE_BID = "the bid"
+UI_EVENT_COORDINATOR_LABEL_A_PROJECT = "a project"
+UI_EVENT_COORDINATOR_LABEL_A_JOB_STATUS = "a job status"
+UI_EVENT_COORDINATOR_LABEL_AN_EMPLOYEE = "an employee"
+UI_EVENT_COORDINATOR_LABEL_A_PAYROLL_CLASS = "a payroll class"
+UI_EVENT_COORDINATOR_LABEL_A_CONDITION_TYPE = "a condition type"
+
 UI_EVENT_COORDINATOR_TITLE_OVERLAY_SELECTION_CANCELLED = "Overlay Selection Cancelled"
 UI_EVENT_COORDINATOR_MESSAGE_THE_SELECTED_PAGE_CHANGED_WHILE_THE = (
     "The selected page changed while the file dialog was open. Please choose the "
@@ -1710,7 +1735,13 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_EDIT_WAS_CANCELLED_WHILE_THE = (
 UI_EVENT_COORDINATOR_MESSAGE_THE_EDIT_WAS_CANCELLED_BECAUSE_ITS = (
     "The edit was cancelled because its original context changed."
 )
+# Utils, module utils.lock_refusal
+LOCK_REFUSAL_MESSAGE_THE_NEWEST_CHANGES_HAD_NOT_ARRIVED = (
+    "The newest changes had not arrived when this editor opened, so some values "
+    "may be out of date."
+)
 # Services, module services.modal_edit_lease_session
+
 MODAL_EDIT_LEASE_SESSION_MESSAGE_THE_EDIT_WAS_CANCELLED_WHILE_THE = (
     "The edit was cancelled while the dialog was closing."
 )
@@ -1862,6 +1893,8 @@ STATUS_PANEL_STATUS_SQL_RECOVERING = "SQL: RECOVERING"
 STATUS_PANEL_STATUS_SQL_COMMITTED_SYNCING = "SQL: COMMITTED, SYNCING"
 STATUS_PANEL_STATUS_SQL_SAVING = "SQL: SAVING"
 STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN = "SQL: COMMIT UNKNOWN"
+STATUS_PANEL_STATUS_SQL_ONE_CHANGE_WAITING = "{state}, 1 change waiting to be saved"
+STATUS_PANEL_STATUS_SQL_CHANGES_WAITING = "{state}, {count} changes waiting to be saved"
 STATUS_PANEL_STATUS_SQL_VIEWING_EDITING = (
     "SQL: {viewer_count} VIEWING / {editor_count} EDITING"
 )

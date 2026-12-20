@@ -94,6 +94,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         self._timer.setSingleShot(True)
         self._timer.setInterval(self.DEBOUNCE_MS)
         self._timer.timeout.connect(self.flush)
+        self._held_files: set[str] = set()
 
     @property
     def pending_count(self) -> int:
@@ -1239,15 +1240,35 @@ class DeferredPersistenceManager(QtCore.QObject):
         ):
             item.project_value()
 
+    def hold_file(self, db_path: str) -> None:
+        if db_path:
+            self._held_files.add(str(db_path))
+
+    def release_file(self, db_path: str) -> None:
+        if str(db_path) not in self._held_files:
+            return
+        self._held_files.discard(str(db_path))
+        if self.held_count(db_path) and not self._timer.isActive():
+            self._timer.start()
+
+    def held_count(self, db_path: str) -> int:
+        return sum(
+            1 for key in self._pending if len(key) > 1 and str(key[1]) == str(db_path)
+        )
+
+    def _is_held(self, key: DeferredPersistenceKey) -> bool:
+        return len(key) > 1 and str(key[1]) in self._held_files
+
     def flush(self) -> bool:
         if self._flushing:
             return True
-        if not self._pending:
+        keys = [key for key in self._pending if not self._is_held(key)]
+        if not keys:
             return True
         self._timer.stop()
         self._flushing = True
         try:
-            failed = self._flush_keys(list(self._pending))
+            failed = self._flush_keys(keys)
         finally:
             self._flushing = False
         return not failed
@@ -1255,8 +1276,9 @@ class DeferredPersistenceManager(QtCore.QObject):
     def flush_for_file(self, db_path: str) -> bool:
         if not db_path:
             return self.flush()
-        if self._flushing:
+        if self._flushing or str(db_path) in self._held_files:
             return True
+
         matching = {
             key: item
             for key, item in self._pending.items()

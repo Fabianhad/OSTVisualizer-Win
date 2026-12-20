@@ -1256,7 +1256,7 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         ):
             handler.open_cover_sheet()
         self.assertEqual(requested, ["sql-database"])
-        self.assertTrue(FakeDialog.instance.deleted)
+        self.assertIsNone(FakeDialog.instance)
         self.assertEqual(event_bus.live_subscriptions, [])
 
 
@@ -2244,8 +2244,10 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
                 ("pay_classes", ("sql-database",)),
                 ("used_statuses", ("sql-database",)),
                 ("delete_content", ("sql-database", "7")),
-            ],
+            ]
+            * 2,
         )
+
         self.assertEqual(
             harness.calls_named(
                 "read_cover_sheet", "read_takeoffs", "read_delete_content"

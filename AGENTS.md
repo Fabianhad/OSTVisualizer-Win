@@ -386,6 +386,34 @@ infrastructure ----------|
   stale resources. This also corrects tokens a coalesced (bulk refresh) feed
   record left stale. The wait runs on the worker thread like the append wait
   above; a refused lock reads nothing.
+  `EditLeaseResult.values_may_be_stale` is true when that wait ran out;
+  `presentation/utils/lock_refusal.notify_values_may_be_stale` then shows
+  one status-bar notice that some values may be out of date, and the editor
+  still opens.
+- Editors lock first (2026-12-18): every editor that edits shared data
+  requests its lease, waits for the grant (which brings newer changes in
+  first) and only then reads the values and builds the dialog or fills the
+  controls. `UIEventCoordinator._exec_with_collaboration_lease` takes a
+  `build_dialog` callable that runs after the grant (Bid Areas, Employees,
+  Job Statuses, Condition Types, Payroll Classes, Default Layers, Adjust
+  Images, Set Scale, Rename Page); Edit Condition
+  (`ConditionActionHandler._build_condition_edit_dialog`) re-resolves its
+  Conditions by id after the grant, never by object identity, because the
+  catch-up replaces the bid's Condition objects; the Cover Sheet re-reads its
+  form in the grant callback; the text toolbar (main plan and detached
+  window) fills its controls when the lease arrives. A refusal shows only
+  the status-bar notice naming the holder and builds nothing; a lost lease
+  rejects the bound dialog without saving. The Layers sub-dialog of Edit
+  Condition reads the layers when it opens (`_reload_layers`), after the
+  grant, so it takes no layer lock. New Bid builds no lease (its cover sheet
+  edits a bid that does not exist yet) and stays as it was.
+- Editors save only the fields the user changed: Adjust Images keeps the
+  values shown after the grant and, for each field the user left as shown,
+  saves the page's current value
+  (`UIEventCoordinator._image_adjustments_to_save`), so a concurrent change to
+  another field survives; Set Scale saves only a changed scale and Rename Page
+  only a changed name. The Cover Sheet saves its whole form under its
+  cover-sheet and bid locks, refused when stale.
   Local snapshot rejection returns the normal failed mutation result. Top-level-
   owned Plan menus validate their originating Plan's native lifetime and cleanup
   state before querying action state or dispatching commands.
@@ -1904,28 +1932,80 @@ infrastructure ----------|
 - Other short messages use the same status-bar notice through
   `AppEvents.STATUS_NOTICE` (`UIEventCoordinator._on_status_notice`), with
   the same rules: a few seconds, no repeat, never over a more important
-  status. A write refused for a stale revision (an optimistic-concurrency
-  conflict) with nothing local to lose (no draft id, no draft actions and
-  `SqlCollaborationCoordinator.has_unsaved_local_drafts` false: no open
-  editor outside the plan selection) opens no dialog: the coordinator enters
-  the resource conflict, reloads through the bounded recovery once per
-  database until it is HEALTHY again (`_quiet_conflict_reloads`), and only
-  then shows the notice, so the CONFLICTED state does not hide it.
-  `present_queued_mutation_error` stays silent for that same refused result.
-  Writes queued behind it stay silent too (decided 2026-12-18: silent, not a
-  second notice, since the reload notice already says the change was not
-  applied): from the resource conflict, quiet or through the Reload dialog,
-  until the database is HEALTHY again (`_stale_write_recoveries`), a
-  CANCELLED_BEFORE_START result, or a REJECTED one without a rejection reason
-  whose message is `SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR`,
-  is logged at INFO and opens no message box (`_queued_behind_stale_write`;
-  `test_ui_event_coordinator.py` `StaleWriteWithoutDraftTests`). Other
-  refusals and other databases keep their warning.
-  An open editor, a reconciliation draft conflict and a lost session
-  (`blocks_database`) keep `SynchronizationConflictDialog`. "Database
+  status.
+- Stale write rule (decided 2026-12-18): a write refused for a stale
+  revision (an optimistic-concurrency conflict) is DROPPED, never retried or
+  replayed, because a replay could overwrite the other person's change.
+  `UIEventCoordinator._report_dropped_stale_write` shows one status notice
+  naming the kind of item (`_STALE_ITEM_LABELS`, "this item" otherwise; the
+  writer does not know who made the newer change), and
+  `present_queued_mutation_error` stays silent for the refused result
+  (`_is_stale_write`). There is no session reset and no reload: the other
+  queued writes, open editors, selections and their locks and delayed saves
+  stay. The worker catches the change feed up before it serves anything else
+  (`SqlCollaborationCoordinator._catch_up_after_stale_write`, flagged in
+  `_finish_queued_mutation`), waiting at most `STALE_WRITE_CATCH_UP_SECONDS`
+  (5 s) for the delivery to be acknowledged. A write queued before the
+  refusal that touches the same item is dropped with it
+  (`_drop_queued_behind_stale_write`, `stale_items` keyed by lease identity
+  against each request's queue `sequence`), because a write that takes its
+  version from the cache when it runs would otherwise pass after the
+  catch-up and overwrite the newer change; writes on other items run with
+  their own checks. A full reload stays only as the fallback: the catch-up
+  not acknowledged within the bound or a recovery already requested
+  (`_feed_caught_up` stops waiting then) dispatches
+  `_on_session_reconciliation_required` into the bounded recovery, and a
+  feed reset, a gap in the change history, a failed projection and a lost
+  session reload as before. A draft that truly conflicts with the caught-up
+  change (a reconciliation conflict with a draft id or draft actions) and a
+  lost session (`blocks_database`) keep `SynchronizationConflictDialog`
+  (Reload / Discard Draft / Cancel); writes cancelled behind that dialog's
+  reload stay silent (`_stale_write_recoveries`,
+  `_queued_behind_stale_write`). An open editor on other items no longer
+  opens the dialog. "Database
   operation pending" and a rejected takeoff placement (with the count of
   takeoffs not placed) are status notices too; the placement details go to
   the log at INFO, and a locked bid stays silent.
+- Network drop rule (decided 2026-12-18): a lost connection never opens a
+  message box and keeps the user's waiting changes. A lost connection or a
+  stale worker loop ends the session with `keep_queued=True`
+  (`_handle_worker_failure` -> `_reset_session` -> `_keep_queued_writes`): the
+  queued writes stay in their queue, their cached versions are snapshotted
+  (`tokens_before_drop`) and `drop_started_at` starts the bound; writes made
+  during the drop join the same queue (`_enqueue_mutation`,
+  `kept_for_reconnect`), and execution re-checks editability. After the
+  reconnect `_settle_kept_writes` reads the server versions of the waiting
+  items, marks every item that changed meanwhile in `stale_items` (so its
+  waiting write is dropped alone, like a stale write, with one status notice)
+  and strips edit-lease handles whose draft is no longer active
+  (`_renew_lost_lease_handles`), so those writes take fresh locks or the
+  reclaimed selection; a lock now held by someone else refuses only that
+  write. The other writes then run in their original order with their own
+  version and lock checks. The reconnect also reloads the versions of the
+  bids that were open (`loaded_bid_uids` before `load_database`), so a later
+  write never adopts the server's newest version at execution time. Any
+  queued write whose item another session changed while it waited is dropped
+  as stale too (`_mark_items_changed_remotely` on each polled batch, own
+  operations excluded through `own_operation_ids`). Bounds: the waiting
+  writes are given up after `KEPT_WRITES_MAX_SECONDS` (600 s) from the drop,
+  checked while reconnecting and at the reconnect, and at most
+  `_MAX_QUEUED_MUTATIONS` (64) wait; either gives one status notice
+  (`connection_lost=True`), no box. A write already being sent when the
+  connection dropped (FAILED_BEFORE_COMMIT with `connection_lost`) and every
+  refusal because the session is down (`_lost_to_the_connection`) are one
+  status notice too. Delayed saves are held, not cancelled, while the state is
+  connecting, disconnected, conflicted or reload required
+  (`_HELD_SAVE_STATES`, `DeferredPersistenceManager.hold_file`), counted in
+  the status bar ("N changes waiting to be saved",
+  `StatusPanel.set_waiting_saves`, only in the connecting and disconnected
+  states and never over commit unknown or recovering), and written once the
+  state is healthy (`release_file`); stopped, read-only and sign-in required
+  still cancel them. A dropped connection no longer hides status notices.
+  Limits: a write that was being sent when the connection dropped is not
+  re-sent (no transition back to QUEUED), and the journal
+  (`pending_sql_operations.json`) holds no payload, so waiting writes are not
+  replayed after an app restart; restart recovery skips the operations that
+  are still waiting in memory.
   The writer's lock validation names the holder too: its `Violations` row
   carries `[Owner]` and `[Computer]` (`ostv.Sessions.MachineName`) for a held
   item, dependency, bid, child of a bid or active editor, and the CONFLICT

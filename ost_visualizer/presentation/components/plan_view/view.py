@@ -1190,6 +1190,7 @@ class TakeoffPlanView(
             return
         if self._holds_edit_lease(self._text_toolbar_lease_uid()):
             if self._condition_text_toolbar.isHidden():
+                self._sync_condition_text_controls(self._selected_text_item)
                 self._condition_text_toolbar.show()
                 self._condition_text_toolbar.raise_()
         else:

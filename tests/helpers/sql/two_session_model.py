@@ -42,6 +42,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     CollaborationMutationType,
     CollaborationPollingPolicy,
+    ConcurrencyToken,
     DatabaseChange,
     DatabaseChangeBatch,
     DatabaseChangePollResult,
@@ -300,6 +301,9 @@ class ModelDatabase:
         self.markers: dict[str, dict] = {}
         self.commit_attempts: dict[str, int] = {}
         self.epoch = "model-epoch"
+        self.stale_conflicts_for = ""
+        self.overwrites: list[str] = []
+        self.minimum_valid_version = 0
         self._uids = itertools.count(1000)
 
     def seed(
@@ -510,10 +514,19 @@ class ModelDatabase:
             )
         base = step[3] if kind == "update" else step[2]
         if base is not None and self.rows[key]["version"] != base:
+            message = "The item changed in another session."
             raise ModelRefusal(
                 MutationOutcomeStatus.CONFLICT,
-                "The item changed in another session.",
+                message,
+                (
+                    SynchronizationConflict(
+                        self.stale_conflicts_for, entity(*key), message
+                    )
+                    if self.stale_conflicts_for
+                    else None
+                ),
             )
+
         return (kind, key, step[2] if kind == "update" else None)
 
     def _plan_bid_delete(self, bid: int) -> list:
@@ -642,6 +655,21 @@ class ModelStore(_ServerBackedStore):
         self.user = user
         self.computer = computer
         self.faults: dict[str, list] = {}
+        self.offline_until = 0.0
+        self.clock = None
+        self.offline_gate = None
+
+    def go_offline(self, seconds: float) -> None:
+        """The network stays down for `seconds` of model time: a reconnect
+        attempt waits, parked between rounds, until it is back."""
+        self.offline_until = self.clock.monotonic() + seconds
+
+    def _wait_while_offline(self) -> None:
+        while self.clock is not None and self.clock.monotonic() < self.offline_until:
+            gate = self.offline_gate()
+            if gate is None:
+                return
+            gate.wait()
 
     def arm(self, name: str, error) -> None:
         self.faults.setdefault(name, []).append(error)
@@ -653,6 +681,7 @@ class ModelStore(_ServerBackedStore):
 
     def start_session(self, database_id, session_id, *args, **kwargs):
         self._fault("start_session")
+        self._wait_while_offline()
         client_instance_id, _user, _computer, *rest = args
         super().start_session(
             database_id,
@@ -727,7 +756,7 @@ class ModelStore(_ServerBackedStore):
             return DatabaseChangeBatch(
                 database_id=database_id,
                 feed_epoch=self.database.epoch,
-                minimum_valid_version=0,
+                minimum_valid_version=self.database.minimum_valid_version,
                 high_water_version=high_water,
                 delivered_through_version=delivered,
                 changes=tuple(changes),
@@ -805,6 +834,40 @@ class ModelRemoteReader:
         )
 
 
+class ModelVersionReader:
+    """The server's row versions, as the entity version reader returns them:
+    only keyed reads; the bulk reads stay empty as with the plain token
+    reader, so only a lock grant compares cached and server versions."""
+
+    def __init__(self, database: ModelDatabase, *, bulk: bool = False) -> None:
+        self.database = database
+        self.bulk = bulk
+
+    def _all_versions(self):
+        if not self.bulk:
+            return {}
+        with self.database.guard:
+            return {
+                entity(*key): ConcurrencyToken(int(row["version"]).to_bytes(8, "big"))
+                for key, row in self.database.rows.items()
+            }
+
+    def read_database_versions(self, _database_id):
+        return self._all_versions()
+
+    def read_bid_versions(self, _database_id, _bid_uid):
+        return self._all_versions()
+
+    def read_resource_versions(self, _database_id, resources):
+        with self.database.guard:
+            rows = {key: row["version"] for key, row in self.database.rows.items()}
+        return {
+            resource: ConcurrencyToken(int(rows[key]).to_bytes(8, "big"))
+            for resource in resources
+            if (key := resource.lease_identity) in rows
+        }
+
+
 class ModelReconciliation:
     """Projects model rows into `local`; keeps the real draft-conflict refusal.
     `fail_next` holds (kind, how) pairs: kind is "local", "remote", "full" or
@@ -821,6 +884,7 @@ class ModelReconciliation:
         self.fail_next: list[tuple[str, str]] = []
         self.applied: list[str] = []
         self.surface = None
+        self.after_apply = None
 
     def capture_navigation_owner(self, _database_id):
         return None
@@ -892,6 +956,8 @@ class ModelReconciliation:
                     for local_key, row in list(self.local.items()):
                         if row_bid(row) == bid:
                             del self.local[local_key]
+        if self.after_apply is not None:
+            self.after_apply(hydrated, full)
         self.applied.append(kind)
         return ReconciliationResult(applied=True)
 
@@ -901,6 +967,13 @@ class Operation:
     name: str
     operation_id: str
     results: list = field(default_factory=list)
+    results_hook: object = None
+    views: dict = field(default_factory=dict)
+
+    def answer(self, result) -> None:
+        self.results.append(result)
+        if self.results_hook is not None:
+            self.results_hook(result)
 
 
 class Client:
@@ -916,8 +989,12 @@ class Client:
         user="",
         computer="",
         read_only=False,
+        server_versions=False,
+        cached_versions=False,
     ) -> None:
         self.name = name
+        self.server_versions = server_versions or cached_versions
+        self.cached_versions = cached_versions
         self.user = user or name
         self.computer = computer or f"PC-{name}"
         self.read_only = read_only
@@ -941,10 +1018,19 @@ class Client:
             descriptors, _DeniedPermissionProbe() if read_only else _PermissionProbe()
         )
         self.capabilities.mark_connected(self.database_id)
-        tokens, self.drafts = _token_service()
+        tokens, self.drafts = _token_service(
+            ModelVersionReader(database, bulk=cached_versions)
+            if server_versions or cached_versions
+            else None
+        )
+        self.tokens = tokens
         self.store = ModelStore(database, self.user, self.computer)
         self.sessions = DatabaseSessionRegistry()
         self.reconciliation = ModelReconciliation(self.drafts, self.events)
+        if cached_versions:
+            self.reconciliation.after_apply = self._follow_versions
+        self.store.clock = clock
+        self.store.offline_gate = self._offline_gate
         self.pending = PendingMutationRegistry()
         self.journal = _PendingOperationJournal()
         self.coordinator = coordinator_module.SqlCollaborationCoordinator(
@@ -985,6 +1071,28 @@ class Client:
         self.events.subscribe(AppEvents.EDIT_LEASE_LOST, self._on_lease_lost)
         ui_handlers(self)
 
+    def _offline_gate(self):
+        runtime = self.runtime()
+        return None if runtime is None else runtime.command_event
+
+    def _follow_versions(self, hydrated, full) -> None:
+        """The token cache follows each applied change, as the real
+        reconciliation's apply_remote_changes does."""
+        if full:
+            rows = list(self.reconciliation.local.items())
+        else:
+            rows = [
+                (change.resource.lease_identity, json.loads(change.payload))
+                for change in hydrated.batch.changes
+                if change.payload
+            ]
+        tokens = self.tokens
+        with tokens._lock:
+            for key, row in rows:
+                tokens._tokens[(self.database_id, entity(*key))] = ConcurrencyToken(
+                    int(row["version"]).to_bytes(8, "big")
+                )
+
     def runtime(self):
         return self.coordinator._runtime(self.database_id)
 
@@ -1024,7 +1132,9 @@ class Client:
         while time.monotonic() < deadline:
             if not self.worker_alive():
                 return
-            if runtime.ready_event.waiting and not runtime.ready_event.is_set():
+            if (runtime.ready_event.waiting and not runtime.ready_event.is_set()) or (
+                self.server_versions and runtime.pending_delivery
+            ):
                 self.pump()
             if turnstile.is_parked():
                 return
@@ -1162,6 +1272,7 @@ class Client:
         use_lease=None,
         data_writer=None,
         writer_refusal=None,
+        cache_checked=False,
     ) -> Operation:
         fault, self.next_fault = self.next_fault, None
         if fault == "malformed_result":
@@ -1172,7 +1283,14 @@ class Client:
             stored_value = _CREATED_IDS
         operation_id = str(uuid.uuid4())
         record = Operation(name, operation_id)
+        record.views = {
+            tuple(step[1]): self.local_version(*step[1])
+            for step in steps
+            if step[0] == "update"
+        }
         self.operations[operation_id] = record
+        tokens = self.tokens
+        user = self.user
         request = QueuedMutationRequest(
             database_id=self.database_id,
             operation_id=operation_id,
@@ -1204,11 +1322,16 @@ class Client:
                 raise OSError(10054, "model connection reset before commit")
             if writer_refusal is not None:
                 return writer_refusal
+            checked_steps = (
+                _cache_checked_steps(tokens, database_id, steps)
+                if cache_checked
+                else steps
+            )
             try:
                 created = database.commit(
                     session_id,
                     request,
-                    steps,
+                    checked_steps,
                     consumed=consumed_tokens,
                     required=required,
                     data_writer=data_writer,
@@ -1220,6 +1343,8 @@ class Client:
                     message=str(refusal),
                     conflict=refusal.conflict,
                 )
+            if cache_checked:
+                _record_overwrites(database, user, record)
             if fault == "lost_reply":
                 return MutationExecutionResult(
                     outcome_status=MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
@@ -1235,7 +1360,7 @@ class Client:
                 consumed_lock_tokens=consumed_tokens,
             )
 
-        coordinator.queue_request(request, operation, record.results.append)
+        coordinator.queue_request(request, operation, record.answer)
         return record
 
 
@@ -1250,7 +1375,9 @@ def model_ui_handlers(ui_event_type):
         )
 
         ui = SimpleNamespace(
-            _deferred_persistence=SimpleNamespace(cancel_for_file=lambda _id: None),
+            _deferred_persistence=SimpleNamespace(
+                cancel_for_file=lambda _id: None, hold_file=lambda _id: None
+            ),
             _sql_collaboration=client.coordinator,
             project_data=SimpleNamespace(
                 get_current_file_path=lambda: client.database_id
@@ -1288,6 +1415,8 @@ def model_ui_handlers(ui_event_type):
             draft_id="",
             **_payload,
         ):
+            if not (blocks_database or draft_id):
+                return
             if blocks_database:
                 client.coordinator.enter_conflict(database_id, message)
             else:
@@ -1365,7 +1494,14 @@ class TwoSessionModel:
             )
 
     def add_client(
-        self, name: str, *, user: str = "", computer: str = "", read_only=False
+        self,
+        name: str,
+        *,
+        user: str = "",
+        computer: str = "",
+        read_only=False,
+        server_versions=False,
+        cached_versions=False,
     ) -> Client:
         client = Client(
             name,
@@ -1375,7 +1511,10 @@ class TwoSessionModel:
             user=user,
             computer=computer,
             read_only=read_only,
+            server_versions=server_versions,
+            cached_versions=cached_versions,
         )
+
         self.clients.append(client)
         return client
 
@@ -1387,6 +1526,10 @@ class TwoSessionModel:
             # keeps its heartbeat and a scheduled recovery retry can come due.
             self.round()
             if client.state() == client.settled_state:
+                if client.cached_versions:
+                    # The bid's versions load when it opens, as
+                    # LoadBidUseCase does; later writes use this cache.
+                    client.tokens.load_bid(client.database_id, str(BID))
                 return
         raise _never_became_healthy_states(
             client.name, describe(client), client.states[-6:]
@@ -1615,6 +1758,44 @@ def random_sequence(seed: int, length: int = 30) -> list[tuple]:
         )
         for _ in range(length)
     ]
+
+
+def _cache_checked_steps(tokens, database_id, steps) -> list:
+    """An update without its own base takes the cached version when it runs,
+    as BaseWriteService does with expected_versions."""
+    checked = []
+    for step in steps:
+        if step[0] == "update" and step[3] is None:
+            resource = entity(*step[1])
+            token = dict(tokens.tokens_for_resources(database_id, (resource,))).get(
+                resource
+            )
+            base = int.from_bytes(token.value, "big") if token is not None else None
+            checked.append((step[0], step[1], step[2], base))
+        else:
+            checked.append(step)
+    return checked
+
+
+def _record_overwrites(database, user, record) -> None:
+    """A committed write overwrote a newer change from another computer that
+    its user had not seen when the write was made."""
+    with database.guard:
+        for key, view in record.views.items():
+            if view is None:
+                continue
+            for change in database.changes:
+                identity = database.identities.get(change.source_session_id)
+                if (
+                    change.resource.lease_identity == tuple(key)
+                    and change.commit_version > view
+                    and change.transaction_id != record.operation_id
+                    and identity is not None
+                    and identity.user != user
+                ):
+                    database.overwrites.append(
+                        f"{record.name} over {key} v{change.commit_version}"
+                    )
 
 
 def _pick(items, choice):

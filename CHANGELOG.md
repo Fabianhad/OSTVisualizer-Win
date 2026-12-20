@@ -84,6 +84,39 @@
 
 ### Fixed
 
+- **A dropped network connection no longer loses your changes.** When the
+  connection to the shared database dropped, every waiting change was
+  cancelled with its own message box and the delayed saves (page view, layer
+  visibility and similar) were thrown away. Now the status bar shows the
+  connection state and how many changes are waiting to be saved, and nothing
+  pops up. The waiting changes, including ones you make while the connection
+  is down, are sent in their original order once it is back. A change to an
+  item that someone else changed in the meantime, or that someone else now
+  holds, is not saved, and the status bar says so once. After 10 minutes
+  without a connection the waiting changes are given up with one status
+  message. A change being sent at the very moment the connection dropped is
+  not sent again; the status bar says it was not saved.
+
+- **A change someone else made first no longer reloads the bid.** When your
+  change could not be saved because another person changed the same item
+  first, the whole bid used to reload: your other waiting changes were
+  cancelled, open editors closed and selections were lost. Now only that
+  change is dropped, the status bar says which kind of item was not saved,
+  and the other person's version appears at once. Everything else you were
+  doing carries on.
+
+- **Editors open on the newest values.** Edit Condition now opens right after
+  another computer changed the Condition; before, nothing opened. Every editor
+  (Bid Areas, Employees, Job Statuses, Condition Types, Payroll Classes,
+  Default Layers, Adjust Images, Set Scale, Rename Page, Cover Sheet and the
+  text toolbar) waits for its lock and then shows the current values. If the
+  newest changes have not arrived in time, the editor still opens and the
+  status bar says some values may be out of date. A refused editor shows
+  only the status-bar message naming who is editing.
+- **Adjust Images no longer overwrites another person's change.** It saves
+  only the settings you changed; a setting someone else changed meanwhile
+  stays as they left it.
+
 - **Editing an item another person just changed no longer conflicts.**
   When another computer had changed an item a moment before you selected or
   opened it, this computer could start the edit from the old version: the

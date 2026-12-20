@@ -249,6 +249,10 @@ class _CollaborationStatusPanel:
         self.presence_states = []
         self.page_info = ""
         self.page_info_states = []
+        self.waiting_saves = []
+
+    def set_waiting_saves(self, count):
+        self.waiting_saves.append(count)
 
     def set_page_info(self, message):
         self.page_info = message

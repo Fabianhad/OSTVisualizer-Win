@@ -702,6 +702,45 @@ class DeferredPersistenceManagerTests(_DeferredPersistenceManagerFixture):
         )
 
 
+class DeferredPersistenceManagerHeldFileTests(_DeferredPersistenceManagerFixture):
+    """2026-12-18: while a database's connection is down its delayed saves
+    are held, not cancelled, and written once it is back."""
+
+    def test_a_held_file_keeps_its_saves_and_the_others_still_write(self):
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.manager.schedule_page_bitonal("b.mdb", "p1", False)
+        self.manager.hold_file("a.mdb")
+        self.assertTrue(self.manager.flush())
+        self.assertTrue(self.manager.flush_for_file("a.mdb"))
+        self.assertEqual(self.service.calls, [("page_bitonal", "b.mdb", "p1", False)])
+        self.assertEqual(self.manager.held_count("a.mdb"), 1)
+        self.assertEqual(self.manager.pending_count, 1)
+
+    def test_releasing_the_file_writes_its_saves_once(self):
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.manager.hold_file("a.mdb")
+        self.manager.schedule_page_bitonal("a.mdb", "p1", False)
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(self.service.calls, [])
+        self.manager.release_file("a.mdb")
+        self.assertTrue(self.manager._timer.isActive())
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(self.service.calls, [("page_bitonal", "a.mdb", "p1", False)])
+        self.assertEqual(self.manager.held_count("a.mdb"), 0)
+        self.manager.release_file("a.mdb")
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(len(self.service.calls), 1)
+
+    def test_holding_never_cancels(self):
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.manager.hold_file("a.mdb")
+        self.manager.hold_file("a.mdb")
+        self.assertEqual(self.manager.pending_count, 1)
+        self.manager.release_file("a.mdb")
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(self.service.calls, [("page_bitonal", "a.mdb", "p1", True)])
+
+
 class DeferredPersistenceManagerSchedulePageViewStateTests(
     _DeferredPersistenceManagerFixture
 ):

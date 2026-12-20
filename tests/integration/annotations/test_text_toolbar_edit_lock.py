@@ -205,6 +205,19 @@ class TextToolbarWaitsForTheLockTests(_Case):
         surface.answer(True)
         self.assertTrue(surface.toolbar_visible())
 
+    def test_the_toolbar_is_filled_from_the_text_as_it_is_when_the_lock_arrives(self):
+        surface = self.surface()
+        plan = surface.plan
+        surface.select_text("42")
+        self.assertFalse(plan._condition_text_bold_btn.isChecked())
+        item = plan._text_annotation_item("42")
+        font = item.font()
+        font.setBold(True)
+        item.setFont(font)
+        surface.answer(True)
+        self.assertTrue(surface.toolbar_visible())
+        self.assertTrue(plan._condition_text_bold_btn.isChecked())
+
     def test_clicking_a_text_never_flashes_the_toolbar_before_the_reply(self):
         surface = self.surface()
         plan = surface.plan
@@ -517,7 +530,21 @@ class DetachedWindowTextLockTests(_Case):
         self.assertEqual(self.dialogs, [])
         self.assertEqual(harness.window.statusBar().currentMessage(), HELD)
 
+    def test_the_detached_toolbar_is_filled_when_the_lock_arrives(self):
+        harness = self.window()
+        plan = harness.plan
+        plan.set_selected_uids({"42"})
+        plan._select_text_annotation_label("42")
+        item = plan._text_annotation_item("42")
+        font = item.font()
+        font.setItalic(True)
+        item.setFont(font)
+        self.answer(harness, True)
+        self.assertTrue(harness.toolbar_visible())
+        self.assertTrue(plan._condition_text_italic_btn.isChecked())
+
     def test_a_refused_selection_is_one_short_status_message(self):
+
         harness = self.window()
         posted = []
         harness.window.statusBar().messageChanged.connect(posted.append)

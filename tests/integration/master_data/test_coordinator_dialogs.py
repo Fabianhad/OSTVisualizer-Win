@@ -107,7 +107,8 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
         coordinator._workspace_state_model = make_workspace_state_model()
         interacted = []
 
-        def interact(dialog, *args):
+        def interact(build_dialog, *args, **kwargs):
+            dialog = build_dialog()
             interacted.append(dialog)
             try:
                 item = dialog.tree.topLevelItem(0)
@@ -736,9 +737,10 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
         coordinator.ui_state_manager = SimpleNamespace(
             get_selected_bid_ref=lambda: None
         )
-        coordinator._exec_with_collaboration_lease = lambda dialog, *_args, **_kwargs: (
-            dialogs.append(dialog)
+        coordinator._exec_with_collaboration_lease = (
+            lambda build_dialog, *_args, **_kwargs: dialogs.append(build_dialog())
         )
+
         try:
             coordinator.open_employees_dialog()
             coordinator.open_job_statuses_dialog()

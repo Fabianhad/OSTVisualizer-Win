@@ -8289,10 +8289,7 @@ class SqlCollaborationLeaseExpiryTests(_SecondPassBase):
                 coordinator,
                 database_id,
                 (ResourceRef("takeoffs_collection", "8", 8),),
-                lambda: (
-                    mutation_writes.append("unexpected write")
-                    or _committed_execution("501")
-                ),
+                lambda: mutation_writes.append("write") or _committed_execution("501"),
                 mutation_results.append,
                 operation_id="queued-behind-the-trust-loss",
             ),
@@ -8322,8 +8319,10 @@ class SqlCollaborationLeaseExpiryTests(_SecondPassBase):
             mutation_writes=mutation_writes,
         )
 
-    def _assert_trust_loss_cleanup(self, run):
-        """What every trust loss must leave behind, whichever way it reconnects."""
+    def _assert_trust_loss_cleanup(self, run, *, kept=False):
+        """What every trust loss must leave behind, whichever way it reconnects.
+        `kept`: the connection itself was lost (2026-12-18 network drop rule),
+        so the queued mutation waited and ran once on the new session."""
         coordinator = run.coordinator
         # The session was closed once, with the trust-lost reason, and the server
         # lease went with it.
@@ -8343,6 +8342,17 @@ class SqlCollaborationLeaseExpiryTests(_SecondPassBase):
         self.assertEqual(
             coordinator._sessions.lock_tokens(run.database_id, (run.resource,)), ()
         )
+        if kept:
+            self.assertEqual(run.mutation_writes, ["write"])
+            self.assertEqual(
+                [result.outcome_status for result in run.mutation_results],
+                [MutationOutcomeStatus.COMMITTED],
+            )
+            self.assertEqual(
+                coordinator._pending_mutations.for_database(run.database_id), ()
+            )
+            self.assertEqual(run.journal.records, {})
+            return
         # The queued mutation never ran: it was cancelled before start and both
         # its pending entry and its journal record were dropped.
         self.assertEqual(run.mutation_writes, [])
@@ -8583,7 +8593,13 @@ class SqlCollaborationLeaseExpiryTests(_SecondPassBase):
         self.assertEqual(
             coordinator.status(database_id).state, SynchronizationState.HEALTHY
         )
-        self._assert_trust_loss_cleanup(run)
+        if dispatcher is None:
+            deadline = time.monotonic() + 3
+            while not run.mutation_results and time.monotonic() < deadline:
+                time.sleep(0.02)
+        else:
+            dispatcher.pump_until(lambda: bool(run.mutation_results), 3)
+        self._assert_trust_loss_cleanup(run, kept=True)
         # The new session is usable: the resource is granted again as a NEW lease.
         regrant = threading.Event()
         regrants = []
@@ -19218,7 +19234,7 @@ class SqlCollaborationWorkerFailureTextTests(_SecondPassBase):
         coordinator, runtime = self._fresh()
         failures, dispatched = [], []
 
-        def handle(runtime_arg, message, *state):
+        def handle(runtime_arg, message, *state, **_options):
             failures.append(message)
             runtime_arg.stop_event.set()
 
@@ -19270,7 +19286,7 @@ class SqlCollaborationWorkerFailureTextTests(_SecondPassBase):
         coordinator, runtime = self._fresh()
         failures = []
 
-        def handle(runtime_arg, message, *state):
+        def handle(runtime_arg, message, *state, **_options):
             failures.append(message)
             runtime_arg.stop_event.set()
 
@@ -19583,6 +19599,7 @@ class LeaseCatchUpTests(_SqlCollaborationCoordinatorCollaborationFixture):
         coordinator, runtime, store, events = self.prepare(server_moved=False)
         result = self.request(coordinator, runtime, events)
         self.assertTrue(result.granted)
+        self.assertFalse(result.values_may_be_stale)
         self.assertEqual(events, ["granted"])
         self.assertFalse(store.polled.is_set())
         self.assertEqual(
@@ -19593,6 +19610,7 @@ class LeaseCatchUpTests(_SqlCollaborationCoordinatorCollaborationFixture):
         coordinator, runtime, store, events = self.prepare(server_moved=True)
         result = self.request(coordinator, runtime, events)
         self.assertTrue(result.granted)
+        self.assertFalse(result.values_may_be_stale)
         self.assertTrue(store.polled.is_set())
         self.assertEqual(events, ["remote batch", "granted"])
         self.assertEqual(runtime.acknowledged_version, 2)
@@ -19617,8 +19635,10 @@ class LeaseCatchUpTests(_SqlCollaborationCoordinatorCollaborationFixture):
         ):
             result = self.request(coordinator, runtime, events)
         self.assertTrue(result.granted)
+        self.assertTrue(result.values_may_be_stale)
         self.assertTrue(store.polled.is_set())
         self.assertTrue(runtime.pending_delivery)
+
         self.assertEqual(
             self.base_tokens(coordinator, result), ((self.resource, self.cached),)
         )
@@ -19679,3 +19699,73 @@ class LeaseCatchUpTests(_SqlCollaborationCoordinatorCollaborationFixture):
         self.assertFalse(result.granted)
         self.assertFalse(store.polled.is_set())
         self.assertEqual(events, ["refused"])
+
+
+class QueuedWriteMeetsARemoteChangeTests(
+    _SqlCollaborationCoordinatorCollaborationFixture
+):
+    """2026-12-18: a write still waiting in the queue when another session's
+    change to the same item arrives is dropped as stale instead of running
+    with the version the change brought (it would overwrite a change its user
+    never saw). The session's own earlier writes, seen again in the feed after
+    a reconnect, never count."""
+
+    RESOURCE = ResourceRef("takeoff", "7", 8)
+
+    def _queued(self, coordinator, runtime, writes, results):
+        _queue_test_mutation(
+            coordinator,
+            runtime.database_id,
+            (self.RESOURCE,),
+            lambda: writes.append("write") or _committed_execution(),
+            results.append,
+            expected_id_count=0,
+            mutation_type=CollaborationMutationType.TAKEOFF_PROPERTIES,
+        )
+        with runtime.mutation_requests.mutex:
+            return runtime.mutation_requests.queue[-1]
+
+    def _feed(self, runtime, *changes):
+        return _batch(runtime.database_id, "epoch", 0, len(changes), changes)
+
+    def test_a_remote_change_drops_the_waiting_write_on_that_item(self):
+        coordinator, runtime = self.ready_coordinator()
+        writes, results = [], []
+        request = self._queued(coordinator, runtime, writes, results)
+        coordinator._mark_items_changed_remotely(
+            runtime, self._feed(runtime, _change(runtime.database_id, self.RESOURCE))
+        )
+        self.assertTrue(coordinator._drop_queued_behind_stale_write(runtime, request))
+        self.assertEqual(
+            [result.outcome_status for result in results],
+            [MutationOutcomeStatus.CONFLICT],
+        )
+        self.assertEqual(results[0].conflict.resource, self.RESOURCE)
+        self.assertEqual(writes, [])
+
+    def test_a_change_to_another_item_or_before_the_write_drops_nothing(self):
+        coordinator, runtime = self.ready_coordinator()
+        other = ResourceRef("takeoff", "8", 8)
+        coordinator._mark_items_changed_remotely(
+            runtime, self._feed(runtime, _change(runtime.database_id, self.RESOURCE))
+        )
+        writes, results = [], []
+        request = self._queued(coordinator, runtime, writes, results)
+        coordinator._mark_items_changed_remotely(
+            runtime, self._feed(runtime, _change(runtime.database_id, other))
+        )
+        self.assertFalse(coordinator._drop_queued_behind_stale_write(runtime, request))
+        self.assertEqual(results, [])
+
+    def test_the_sessions_own_write_seen_again_drops_nothing(self):
+        coordinator, runtime = self.ready_coordinator()
+        writes, results = [], []
+        earlier = self._queued(coordinator, runtime, writes, results)
+        request = self._queued(coordinator, runtime, writes, results)
+        own = replace(
+            _change(runtime.database_id, self.RESOURCE),
+            transaction_id=earlier.operation_id,
+        )
+        coordinator._mark_items_changed_remotely(runtime, self._feed(runtime, own))
+        self.assertFalse(coordinator._drop_queued_behind_stale_write(runtime, request))
+        self.assertEqual(results, [])

@@ -73,6 +73,7 @@ from ...shared.texts import (
     PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_BID_COULD_NOT_BE_OPENED,
     PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from ..config import TAB_INDEX_PROJECTS, TAB_INDEX_SUMMARY, TAB_INDEX_TAKEOFF
@@ -119,8 +120,26 @@ from ..texts import (
     LAYERS_DIALOG_TITLE_RENAME_LAYER,
     UI_EVENT_COORDINATOR_ACTION_REMOVE_OVERLAY_IMAGE,
     UI_EVENT_COORDINATOR_ACTION_REPLACE_OVERLAY_IMAGE,
+    UI_EVENT_COORDINATOR_LABEL_A_CONDITION,
+    UI_EVENT_COORDINATOR_LABEL_A_CONDITION_FOLDER,
+    UI_EVENT_COORDINATOR_LABEL_A_CONDITION_TYPE,
+    UI_EVENT_COORDINATOR_LABEL_A_JOB_STATUS,
+    UI_EVENT_COORDINATOR_LABEL_A_LAYER,
+    UI_EVENT_COORDINATOR_LABEL_A_PAGE,
+    UI_EVENT_COORDINATOR_LABEL_A_PAYROLL_CLASS,
+    UI_EVENT_COORDINATOR_LABEL_A_PROJECT,
+    UI_EVENT_COORDINATOR_LABEL_A_TAKEOFF,
+    UI_EVENT_COORDINATOR_LABEL_AN_ANNOTATION,
+    UI_EVENT_COORDINATOR_LABEL_AN_AREA,
+    UI_EVENT_COORDINATOR_LABEL_AN_EMPLOYEE,
+    UI_EVENT_COORDINATOR_LABEL_THE_BID,
+    UI_EVENT_COORDINATOR_LABEL_THE_COVER_SHEET,
+    UI_EVENT_COORDINATOR_LABEL_THE_DEFAULT_LAYERS,
+    UI_EVENT_COORDINATOR_LABEL_THE_LAYER_ORDER,
+    UI_EVENT_COORDINATOR_LABEL_THIS_ITEM,
     UI_EVENT_COORDINATOR_LOG_DISCARDING_STALE_MESH_REPLAY_FOR_ACTIVE,
     UI_EVENT_COORDINATOR_LOG_RESETTING_STALE_PLACEMENT_STATE_AFTER_PAGE,
+    UI_EVENT_COORDINATOR_LOG_STALE_SQL_WRITE_WAS_DROPPED,
     UI_EVENT_COORDINATOR_MESSAGE_CANNOT_DELETE_THE_LAST_PAGE_IN,
     UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYER,
     UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYERS,
@@ -146,11 +165,12 @@ from ..texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE,
-    UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION,
     UI_EVENT_COORDINATOR_MESSAGE_THE_SELECTED_PAGE_CHANGED_WHILE_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_BID_HAS_NO_LAYERS_OF_ITS,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_LAYER_IS_A_LOCKED_TEMPLATE,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
     UI_EVENT_COORDINATOR_TITLE_ADJUST_IMAGES,
     UI_EVENT_COORDINATOR_TITLE_BID_AREAS,
     UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES,
@@ -179,6 +199,7 @@ from ..utils.lock_refusal import (
     EDIT_LEASE_REFUSED,
     lock_holder_refusal_message,
     log_lock_refusal,
+    notify_values_may_be_stale,
 )
 from ..utils.messagebox import (
     DB_LOCKED_HINT,
@@ -208,6 +229,86 @@ from .viewer_sync_coordinator import ViewerSyncCoordinator
 
 logger = logging.getLogger(__name__)
 _BID_PAGES_LOADING_STATUS = UI_EVENT_COORDINATOR_MESSAGE_LOADING_BID_PAGES
+
+
+def _image_adjustment_values(source) -> dict[str, object]:
+    return {
+        "rotation": source.rotation,
+        "flip_x": source.flip_x,
+        "flip_y": source.flip_y,
+        "invert": source.invert,
+        "bitonal": source.bitonal,
+    }
+
+
+_STALE_ITEM_LABELS = {
+    CollaborationResourceType.TAKEOFF.value: UI_EVENT_COORDINATOR_LABEL_A_TAKEOFF,
+    CollaborationResourceType.ANNOTATION.value: UI_EVENT_COORDINATOR_LABEL_AN_ANNOTATION,
+    CollaborationResourceType.CONDITION.value: UI_EVENT_COORDINATOR_LABEL_A_CONDITION,
+    CollaborationResourceType.CONDITION_FOLDER.value: (
+        UI_EVENT_COORDINATOR_LABEL_A_CONDITION_FOLDER
+    ),
+    CollaborationResourceType.PAGE.value: UI_EVENT_COORDINATOR_LABEL_A_PAGE,
+    CollaborationResourceType.LAYER.value: UI_EVENT_COORDINATOR_LABEL_A_LAYER,
+    CollaborationResourceType.LAYERS_COLLECTION.value: (
+        UI_EVENT_COORDINATOR_LABEL_THE_LAYER_ORDER
+    ),
+    CollaborationResourceType.DEFAULT_LAYERS_COLLECTION.value: (
+        UI_EVENT_COORDINATOR_LABEL_THE_DEFAULT_LAYERS
+    ),
+    CollaborationResourceType.AREA.value: UI_EVENT_COORDINATOR_LABEL_AN_AREA,
+    CollaborationResourceType.COVER_SHEET.value: (
+        UI_EVENT_COORDINATOR_LABEL_THE_COVER_SHEET
+    ),
+    CollaborationResourceType.BID.value: UI_EVENT_COORDINATOR_LABEL_THE_BID,
+    CollaborationResourceType.PROJECT.value: UI_EVENT_COORDINATOR_LABEL_A_PROJECT,
+    CollaborationResourceType.JOB_STATUS.value: UI_EVENT_COORDINATOR_LABEL_A_JOB_STATUS,
+    CollaborationResourceType.EMPLOYEE.value: UI_EVENT_COORDINATOR_LABEL_AN_EMPLOYEE,
+    CollaborationResourceType.PAY_CLASS.value: (
+        UI_EVENT_COORDINATOR_LABEL_A_PAYROLL_CLASS
+    ),
+    CollaborationResourceType.CONDITION_TYPE.value: (
+        UI_EVENT_COORDINATOR_LABEL_A_CONDITION_TYPE
+    ),
+}
+
+
+_HELD_SAVE_STATES = frozenset(
+    {
+        SynchronizationState.CONNECTING.value,
+        SynchronizationState.DISCONNECTED.value,
+        SynchronizationState.CONFLICTED.value,
+        SynchronizationState.RECONCILIATION_REQUIRED.value,
+    }
+)
+_CONNECTION_REFUSALS = frozenset(
+    {
+        SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
+        SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
+    }
+)
+
+
+def _lost_to_the_connection(result: QueuedMutationResult) -> bool:
+    return result.connection_lost or (
+        result.outcome_status
+        in {
+            MutationOutcomeStatus.CANCELLED_BEFORE_START,
+            MutationOutcomeStatus.REJECTED,
+        }
+        and result.rejection_reason is None
+        and result.message in _CONNECTION_REFUSALS
+    )
+
+
+def _is_stale_write(result: QueuedMutationResult) -> bool:
+    conflict = result.conflict
+    return (
+        conflict is not None
+        and conflict.kind == SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY
+    )
+
+
 MeshRenderBuffers = tuple[
     list[list[float]],
     list[list[float]],
@@ -330,7 +431,6 @@ class UIEventCoordinatorServices:
 
 class UIEventCoordinator:
     _last_mesh_scene: _MeshScenePublication | None = None
-    _quiet_conflict_reloads: frozenset[str] = frozenset()
     _stale_write_recoveries: frozenset[str] = frozenset()
     _tower_crane_tagged: tuple[BidRef, Mapping[str, TowerCraneSpec]] | None = None
     _tower_crane_warnings_logged: set | None = None
@@ -1242,8 +1342,24 @@ class UIEventCoordinator:
             self._reload_sql_database(database_id)
 
     def _reload_sql_database(self, database_id: str) -> bool:
-        self._deferred_persistence.cancel_for_file(database_id)
+        self._deferred_persistence.hold_file(database_id)
         return self._sql_collaboration.request_reload(database_id)
+
+    def _hold_delayed_saves(self, database_id: str) -> None:
+        self._deferred_persistence.hold_file(database_id)
+        self._show_waiting_saves(database_id)
+
+    def _release_delayed_saves(self, database_id: str) -> None:
+        self._deferred_persistence.release_file(database_id)
+        self._show_waiting_saves(database_id)
+
+    def _show_waiting_saves(self, database_id: str) -> None:
+        if self._status_panel and database_id == (
+            self.ui_state_manager.selected_file_path or ""
+        ):
+            self._status_panel.set_waiting_saves(
+                self._deferred_persistence.held_count(database_id)
+            )
 
     def set_tab_widget(self, tab_widget) -> None:
         self._tab_widget = tab_widget
@@ -2102,12 +2218,13 @@ class UIEventCoordinator:
 
     def _exec_with_collaboration_lease(
         self,
-        dialog: QtWidgets.QDialog,
+        build_dialog: Callable[[], QtWidgets.QDialog | None],
         database_id: str,
         resources: tuple[ResourceRef, ...],
-        cleanup: Callable[[], None],
-        after_close: Callable[[bool], None] | None = None,
+        after_close: Callable[[QtWidgets.QDialog, bool], None] | None = None,
         lease_session: ModalEditLeaseSession | None = None,
+        *,
+        operation_id: str,
     ) -> None:
         database_owner = next(
             (
@@ -2140,11 +2257,17 @@ class UIEventCoordinator:
             terminal_delivered = True
             handled_lease = result.handle
             executed = False
+            dialog = None
             try:
                 if result.granted:
                     if lease_session is not None:
                         lease_session.accept_initial_lease(result)
-                    if database_owner_is_current() and isValid(dialog):
+                    if database_owner_is_current():
+                        notify_values_may_be_stale(self.event_bus, result)
+                        dialog = build_dialog()
+                    if dialog is not None and isValid(dialog):
+                        if lease_session is not None:
+                            lease_session.bind_dialog(dialog)
                         exec_with_ost_blocking(dialog, self.event_bus)
                         executed = isValid(dialog)
             finally:
@@ -2152,20 +2275,21 @@ class UIEventCoordinator:
                     lease_session.close()
                 elif result.handle is not None:
                     self.end_collaboration_edit(result.handle)
-                try:
-                    if after_close is not None:
-                        after_close(executed)
-                finally:
+                if dialog is not None:
                     try:
-                        cleanup()
+                        if after_close is not None:
+                            after_close(dialog, executed)
                     finally:
-                        delete_later_if_valid(dialog)
+                        try:
+                            dialog.cleanup()
+                        finally:
+                            delete_later_if_valid(dialog)
 
         self.request_collaboration_edit(
             database_id,
             resources,
             resolved,
-            operation_id=type(dialog).__name__,
+            operation_id=operation_id,
             owning_surface="main-window-dialog",
         )
 
@@ -2184,13 +2308,17 @@ class UIEventCoordinator:
         uses_sql_queue = self._project_write_service.uses_sql_collaboration_mutations(
             bid_ref.file_path
         )
-        areas = (
-            self.project_data.get_bid_area_snapshot()
-            if uses_sql_queue
-            else self._project_read_service.get_bid_areas(
-                bid_ref.file_path, bid_ref.bid_uid
+
+        def read_areas():
+            return (
+                self.project_data.get_bid_area_snapshot()
+                if uses_sql_queue
+                else self._project_read_service.get_bid_areas(
+                    bid_ref.file_path, bid_ref.bid_uid
+                )
             )
-        )
+
+        areas = read_areas()
         area_bid_uid = (
             int(bid_ref.bid_uid) if str(bid_ref.bid_uid).isdecimal() else None
         )
@@ -2218,35 +2346,34 @@ class UIEventCoordinator:
         def save_fn(changes):
             return self._save_bid_areas_from_dialog(bid_ref, changes)
 
-        dialog = BidAreasDialog(
-            self._icon_provider,
-            parent=self.main_window,
-            bid_areas=areas,
-            save_callbacks=BidAreasSaveCallbacks(
-                save_fn=save_fn,
-                save_async_fn=(
-                    lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_bid_areas_async(
-                            bid_ref,
-                            changes,
-                            lease_completed,
-                            edit_lease_handle=handle,
-                        ),
-                        completed,
+        def build_dialog():
+            return BidAreasDialog(
+                self._icon_provider,
+                parent=self.main_window,
+                bid_areas=read_areas(),
+                save_callbacks=BidAreasSaveCallbacks(
+                    save_fn=save_fn,
+                    save_async_fn=(
+                        lambda changes, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: self._save_bid_areas_async(
+                                bid_ref,
+                                changes,
+                                lease_completed,
+                                edit_lease_handle=handle,
+                            ),
+                            completed,
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-            ),
-            used_uids_fn=self.project_data.get_area_uids_with_takeoff,
-            has_license=True,
-            bid_ref=bid_ref,
-            workspace_state_model=self._workspace_state_model,
-        )
-        if lease_session is not None:
-            lease_session.bind_dialog(dialog)
+                    if uses_sql_queue
+                    else None,
+                ),
+                used_uids_fn=self.project_data.get_area_uids_with_takeoff,
+                has_license=True,
+                bid_ref=bid_ref,
+                workspace_state_model=self._workspace_state_model,
+            )
 
-        def after_close(executed: bool) -> None:
+        def after_close(dialog, executed: bool) -> None:
             if (
                 executed
                 and dialog.has_saved_changes()
@@ -2260,12 +2387,12 @@ class UIEventCoordinator:
                 )
 
         self._exec_with_collaboration_lease(
-            dialog,
+            build_dialog,
             bid_ref.file_path,
             area_resources,
-            dialog.cleanup,
             after_close,
             lease_session,
+            operation_id="BidAreasDialog",
         )
 
     def _save_bid_areas_from_dialog(self, bid_ref, changes):
@@ -2353,13 +2480,16 @@ class UIEventCoordinator:
         uses_sql_queue = self._project_write_service.uses_sql_collaboration_mutations(
             file_path
         )
-        if uses_sql_queue:
-            employees = self.project_data.get_employee_snapshot(file_path)
-            pay_classes = self.project_data.get_pay_class_snapshot(file_path)
-        else:
-            employees, pay_classes = (
-                self._project_read_service.get_employees_and_pay_classes(file_path)
-            )
+
+        def read_values():
+            if uses_sql_queue:
+                return (
+                    self.project_data.get_employee_snapshot(file_path),
+                    self.project_data.get_pay_class_snapshot(file_path),
+                )
+            return self._project_read_service.get_employees_and_pay_classes(file_path)
+
+        employees, pay_classes = read_values()
         resources = (
             ResourceRef(
                 CollaborationResourceType.EMPLOYEES_COLLECTION.value, "database"
@@ -2381,76 +2511,90 @@ class UIEventCoordinator:
             if uses_sql_queue
             else None
         )
-        dialog = EmployeesDialog(
-            self._icon_provider,
-            parent=self.main_window,
-            employees=employees,
-            sources=EmployeesDialogSources(
-                event_bus=self.event_bus,
-                database_id=file_path,
-                reload_employees_fn=lambda: (
-                    (
-                        self.project_data.get_employee_snapshot(file_path),
-                        self.project_data.get_pay_class_snapshot(file_path),
+
+        def build_dialog():
+            employees, pay_classes = read_values()
+            return EmployeesDialog(
+                self._icon_provider,
+                parent=self.main_window,
+                employees=employees,
+                sources=EmployeesDialogSources(
+                    event_bus=self.event_bus,
+                    database_id=file_path,
+                    reload_employees_fn=lambda: (
+                        (
+                            self.project_data.get_employee_snapshot(file_path),
+                            self.project_data.get_pay_class_snapshot(file_path),
+                        )
+                        if uses_sql_queue
+                        else self._project_read_service.get_employees_and_pay_classes(
+                            file_path
+                        )
+                    ),
+                    used_uids_fn=lambda: (
+                        self.project_data
+                        if uses_sql_queue
+                        else self._project_read_service
+                    ).get_master_data_uids_in_use(file_path, "employees"),
+                    pay_class_usage_fn=lambda: (
+                        self.project_data
+                        if uses_sql_queue
+                        else self._project_read_service
+                    ).get_master_data_uids_in_use(file_path, "pay_classes"),
+                    save_fn=lambda changes: self._save_master_employees_result(
+                        file_path, changes
+                    ),
+                    save_async_fn=(
+                        lambda changes, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_master_data_async(
+                                    file_path,
+                                    UI_EVENT_COORDINATOR_TITLE_EMPLOYEES,
+                                    self._project_write_service.queue_employees_save,
+                                    changes,
+                                    lease_completed,
+                                    "employees",
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            completed,
+                        )
                     )
                     if uses_sql_queue
-                    else self._project_read_service.get_employees_and_pay_classes(
-                        file_path
+                    else None,
+                    pay_classes_save_fn=lambda changes: self._save_master_pay_classes(
+                        file_path, changes
+                    ),
+                    pay_classes_save_async_fn=(
+                        lambda changes, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_master_data_async(
+                                    file_path,
+                                    UI_EVENT_COORDINATOR_TITLE_PAYROLL_CLASSES,
+                                    self._project_write_service.queue_pay_classes_save,
+                                    changes,
+                                    lease_completed,
+                                    "pay_classes",
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            completed,
+                        )
                     )
+                    if uses_sql_queue
+                    else None,
                 ),
-                used_uids_fn=lambda: (
-                    self.project_data if uses_sql_queue else self._project_read_service
-                ).get_master_data_uids_in_use(file_path, "employees"),
-                pay_class_usage_fn=lambda: (
-                    self.project_data if uses_sql_queue else self._project_read_service
-                ).get_master_data_uids_in_use(file_path, "pay_classes"),
-                save_fn=lambda changes: self._save_master_employees_result(
-                    file_path, changes
-                ),
-                save_async_fn=(
-                    lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_master_data_async(
-                            file_path,
-                            UI_EVENT_COORDINATOR_TITLE_EMPLOYEES,
-                            self._project_write_service.queue_employees_save,
-                            changes,
-                            lease_completed,
-                            "employees",
-                            edit_lease_handle=handle,
-                        ),
-                        completed,
-                    )
-                )
-                if uses_sql_queue
-                else None,
-                pay_classes_save_fn=lambda changes: self._save_master_pay_classes(
-                    file_path, changes
-                ),
-                pay_classes_save_async_fn=(
-                    lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_master_data_async(
-                            file_path,
-                            UI_EVENT_COORDINATOR_TITLE_PAYROLL_CLASSES,
-                            self._project_write_service.queue_pay_classes_save,
-                            changes,
-                            lease_completed,
-                            "pay_classes",
-                            edit_lease_handle=handle,
-                        ),
-                        completed,
-                    )
-                )
-                if uses_sql_queue
-                else None,
-            ),
-            pay_classes=pay_classes,
-            menu_mode=True,
-            workspace_state_model=self._workspace_state_model,
-        )
-        if lease_session is not None:
-            lease_session.bind_dialog(dialog)
+                pay_classes=pay_classes,
+                menu_mode=True,
+                workspace_state_model=self._workspace_state_model,
+            )
+
         self._exec_with_collaboration_lease(
-            dialog, file_path, resources, dialog.cleanup, lease_session=lease_session
+            build_dialog,
+            file_path,
+            resources,
+            lease_session=lease_session,
+            operation_id="EmployeesDialog",
         )
 
     def open_job_statuses_dialog(self) -> None:
@@ -2460,9 +2604,10 @@ class UIEventCoordinator:
         uses_sql_queue = self._project_write_service.uses_sql_collaboration_mutations(
             file_path
         )
-        if uses_sql_queue:
-            job_statuses = self.project_data.get_job_status_snapshot(file_path)
-        else:
+
+        def read_job_statuses():
+            if uses_sql_queue:
+                return self.project_data.get_job_status_snapshot(file_path)
             bid_ref = self.ui_state_manager.get_selected_bid_ref()
             data = (
                 self._project_read_service.get_cover_sheet_data(
@@ -2472,11 +2617,13 @@ class UIEventCoordinator:
                 and normalize_path(bid_ref.file_path) == normalize_path(file_path)
                 else None
             )
-            job_statuses = (
+            return (
                 data.job_statuses
                 if data
                 else self._project_read_service.get_job_statuses(file_path)
             )
+
+        job_statuses = read_job_statuses()
         resources = (
             ResourceRef(
                 CollaborationResourceType.JOB_STATUSES_COLLECTION.value,
@@ -2495,45 +2642,51 @@ class UIEventCoordinator:
             if uses_sql_queue
             else None
         )
-        dialog = JobStatusesDialog(
-            self._icon_provider,
-            parent=self.main_window,
-            job_statuses=job_statuses,
-            callbacks=JobStatusesDialogCallbacks(
-                used_uids_fn=lambda: (
-                    self.project_data if uses_sql_queue else self._project_read_service
-                ).get_master_data_uids_in_use(file_path, "job_statuses"),
-                save_fn=lambda changes: self._save_master_job_statuses(
-                    file_path, changes
-                ),
-                save_async_fn=(
-                    lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_master_data_async(
-                            file_path,
-                            UI_EVENT_COORDINATOR_TITLE_JOB_STATUSES,
-                            self._project_write_service.queue_job_statuses_save,
-                            changes,
-                            lease_completed,
-                            "job_statuses",
-                            edit_lease_handle=handle,
-                        ),
-                        completed,
+
+        def build_dialog():
+            job_statuses = read_job_statuses()
+            return JobStatusesDialog(
+                self._icon_provider,
+                parent=self.main_window,
+                job_statuses=job_statuses,
+                callbacks=JobStatusesDialogCallbacks(
+                    used_uids_fn=lambda: (
+                        self.project_data
+                        if uses_sql_queue
+                        else self._project_read_service
+                    ).get_master_data_uids_in_use(file_path, "job_statuses"),
+                    save_fn=lambda changes: self._save_master_job_statuses(
+                        file_path, changes
+                    ),
+                    save_async_fn=(
+                        lambda changes, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_master_data_async(
+                                    file_path,
+                                    UI_EVENT_COORDINATOR_TITLE_JOB_STATUSES,
+                                    self._project_write_service.queue_job_statuses_save,
+                                    changes,
+                                    lease_completed,
+                                    "job_statuses",
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            completed,
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-            ),
-            menu_mode=True,
-            workspace_state_model=self._workspace_state_model,
-        )
-        if lease_session is not None:
-            lease_session.bind_dialog(dialog)
+                    if uses_sql_queue
+                    else None,
+                ),
+                menu_mode=True,
+                workspace_state_model=self._workspace_state_model,
+            )
+
         self._exec_with_collaboration_lease(
-            dialog,
+            build_dialog,
             file_path,
             resources,
-            dialog.cleanup,
             lease_session=lease_session,
+            operation_id="JobStatusesDialog",
         )
 
     def open_condition_types_dialog(self) -> None:
@@ -2549,13 +2702,17 @@ class UIEventCoordinator:
                 "database",
             ),
         )
-        condition_types = list(
-            (
-                self.project_data.get_cdn_types()
-                if uses_sql_queue
-                else self._project_read_service.get_cdn_types(file_path)
-            ).values()
-        )
+
+        def read_condition_types():
+            return list(
+                (
+                    self.project_data.get_cdn_types()
+                    if uses_sql_queue
+                    else self._project_read_service.get_cdn_types(file_path)
+                ).values()
+            )
+
+        condition_types = read_condition_types()
         resources = (
             *resources,
             *(ResourceRef("condition_type", str(item.uid)) for item in condition_types),
@@ -2571,58 +2728,60 @@ class UIEventCoordinator:
             if uses_sql_queue
             else None
         )
-        dialog = ConditionTypesDialog(
-            self._icon_provider,
-            parent=self.main_window,
-            condition_types=condition_types,
-            callbacks=ConditionTypesDialogCallbacks(
-                save_fn=lambda changes: self._save_master_condition_types(
-                    file_path, changes
-                ),
-                save_async_fn=(
-                    lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: (
-                            self._save_master_condition_types_async(
-                                file_path,
-                                changes,
-                                lease_completed,
-                                edit_lease_handle=handle,
-                            )
-                        ),
-                        completed,
+
+        def build_dialog():
+            condition_types = read_condition_types()
+            return ConditionTypesDialog(
+                self._icon_provider,
+                parent=self.main_window,
+                condition_types=condition_types,
+                callbacks=ConditionTypesDialogCallbacks(
+                    save_fn=lambda changes: self._save_master_condition_types(
+                        file_path, changes
+                    ),
+                    save_async_fn=(
+                        lambda changes, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_master_condition_types_async(
+                                    file_path,
+                                    changes,
+                                    lease_completed,
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            completed,
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-                blocked_delete_uids_fn=(lambda _uids: set())
-                if uses_sql_queue
-                else lambda uids: {
-                    str(uid)
-                    for uid in self._project_write_service.validate_condition_types_delete(
+                    if uses_sql_queue
+                    else None,
+                    blocked_delete_uids_fn=(lambda _uids: set())
+                    if uses_sql_queue
+                    else lambda uids: {
+                        str(uid)
+                        for uid in self._project_write_service.validate_condition_types_delete(
+                            file_path, uids
+                        ).blocked_uids
+                    },
+                    delete_fn=lambda uids: self._delete_master_condition_types(
                         file_path, uids
-                    ).blocked_uids
-                },
-                delete_fn=lambda uids: self._delete_master_condition_types(
-                    file_path, uids
+                    ),
+                    reload_fn=(lambda: list(self.project_data.get_cdn_types().values()))
+                    if uses_sql_queue
+                    else lambda: list(
+                        self._project_read_service.get_cdn_types(file_path).values()
+                    ),
                 ),
-                reload_fn=(lambda: list(self.project_data.get_cdn_types().values()))
-                if uses_sql_queue
-                else lambda: list(
-                    self._project_read_service.get_cdn_types(file_path).values()
-                ),
-            ),
-            has_license=True,
-            menu_mode=True,
-            workspace_state_model=self._workspace_state_model,
-        )
-        if lease_session is not None:
-            lease_session.bind_dialog(dialog)
+                has_license=True,
+                menu_mode=True,
+                workspace_state_model=self._workspace_state_model,
+            )
+
         self._exec_with_collaboration_lease(
-            dialog,
+            build_dialog,
             file_path,
             resources,
-            dialog.cleanup,
             lease_session=lease_session,
+            operation_id="ConditionTypesDialog",
         )
 
     def open_payroll_classes_dialog(self) -> None:
@@ -2632,12 +2791,15 @@ class UIEventCoordinator:
         uses_sql_queue = self._project_write_service.uses_sql_collaboration_mutations(
             file_path
         )
-        if uses_sql_queue:
-            pay_classes = self.project_data.get_pay_class_snapshot(file_path)
-        else:
-            _, pay_classes = self._project_read_service.get_employees_and_pay_classes(
-                file_path
-            )
+
+        def read_pay_classes():
+            if uses_sql_queue:
+                return self.project_data.get_pay_class_snapshot(file_path)
+            return self._project_read_service.get_employees_and_pay_classes(file_path)[
+                1
+            ]
+
+        pay_classes = read_pay_classes()
         resources = (
             ResourceRef(
                 CollaborationResourceType.PAY_CLASSES_COLLECTION.value,
@@ -2656,54 +2818,60 @@ class UIEventCoordinator:
             if uses_sql_queue
             else None
         )
-        dialog = PayrollClassListDialog(
-            self._icon_provider,
-            parent=self.main_window,
-            pay_classes=pay_classes,
-            sources=PayrollClassDialogSources(
-                event_bus=self.event_bus,
-                database_id=file_path,
-                reload_pay_classes_fn=lambda: (
-                    self.project_data.get_pay_class_snapshot(file_path)
-                    if uses_sql_queue
-                    else self._project_read_service.get_employees_and_pay_classes(
-                        file_path
-                    )[1]
-                ),
-                used_uids_fn=lambda: (
-                    self.project_data if uses_sql_queue else self._project_read_service
-                ).get_master_data_uids_in_use(file_path, "pay_classes"),
-                save_fn=lambda changes: self._save_master_pay_classes(
-                    file_path, changes
-                ),
-                save_async_fn=(
-                    lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_master_data_async(
-                            file_path,
-                            UI_EVENT_COORDINATOR_TITLE_PAYROLL_CLASSES,
-                            self._project_write_service.queue_pay_classes_save,
-                            changes,
-                            lease_completed,
-                            "pay_classes",
-                            edit_lease_handle=handle,
-                        ),
-                        completed,
+
+        def build_dialog():
+            pay_classes = read_pay_classes()
+            return PayrollClassListDialog(
+                self._icon_provider,
+                parent=self.main_window,
+                pay_classes=pay_classes,
+                sources=PayrollClassDialogSources(
+                    event_bus=self.event_bus,
+                    database_id=file_path,
+                    reload_pay_classes_fn=lambda: (
+                        self.project_data.get_pay_class_snapshot(file_path)
+                        if uses_sql_queue
+                        else self._project_read_service.get_employees_and_pay_classes(
+                            file_path
+                        )[1]
+                    ),
+                    used_uids_fn=lambda: (
+                        self.project_data
+                        if uses_sql_queue
+                        else self._project_read_service
+                    ).get_master_data_uids_in_use(file_path, "pay_classes"),
+                    save_fn=lambda changes: self._save_master_pay_classes(
+                        file_path, changes
+                    ),
+                    save_async_fn=(
+                        lambda changes, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_master_data_async(
+                                    file_path,
+                                    UI_EVENT_COORDINATOR_TITLE_PAYROLL_CLASSES,
+                                    self._project_write_service.queue_pay_classes_save,
+                                    changes,
+                                    lease_completed,
+                                    "pay_classes",
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            completed,
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-            ),
-            menu_mode=True,
-            workspace_state_model=self._workspace_state_model,
-        )
-        if lease_session is not None:
-            lease_session.bind_dialog(dialog)
+                    if uses_sql_queue
+                    else None,
+                ),
+                menu_mode=True,
+                workspace_state_model=self._workspace_state_model,
+            )
+
         self._exec_with_collaboration_lease(
-            dialog,
+            build_dialog,
             file_path,
             resources,
-            dialog.cleanup,
             lease_session=lease_session,
+            operation_id="PayrollClassListDialog",
         )
 
     def open_default_layers_dialog(self) -> None:
@@ -2712,11 +2880,6 @@ class UIEventCoordinator:
             return
         uses_sql_queue = self._project_write_service.uses_sql_collaboration_mutations(
             file_path
-        )
-        layers = (
-            self.project_data.get_default_layer_snapshot(file_path)
-            if uses_sql_queue
-            else self._project_read_service.get_default_layers(file_path)
         )
         reload_layers = (
             (lambda: self.project_data.get_default_layer_snapshot(file_path))
@@ -2740,157 +2903,165 @@ class UIEventCoordinator:
             if uses_sql_queue
             else None
         )
-        dialog = LayersDialog(
-            self._icon_provider,
-            parent=self.main_window,
-            layers=layers,
-            callbacks=LayersDialogCallbacks(
-                reload_fn=reload_layers,
-                insert_fn=lambda name, after_sequence: (
-                    self._insert_default_layer_from_dialog(
-                        file_path, name, after_sequence
-                    )
-                ),
-                delete_many_fn=lambda layer_uids: (
-                    self._delete_default_layers_from_dialog(file_path, layer_uids)
-                ),
-                update_show_fn=lambda layer_uid, show: (
-                    self._update_default_layer_show_from_dialog(
-                        file_path, layer_uid, show
-                    )
-                ),
-                update_all_show_fn=lambda show: (
-                    self._update_all_default_layers_show_from_dialog(file_path, show)
-                ),
-                update_name_fn=lambda layer_uid, name: (
-                    self._update_default_layer_name_from_dialog(
-                        file_path, layer_uid, name
-                    )
-                ),
-                move_fn=lambda layer_uid, neighbor_uid: (
-                    self._move_default_layer_from_dialog(
-                        file_path, layer_uid, neighbor_uid
-                    )
-                ),
-                insert_async_fn=(
-                    lambda name, sequence, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_default_layer_async(
-                            file_path,
-                            UI_EVENT_COORDINATOR_TITLE_NEW_DEFAULT_LAYER,
-                            lambda callback: (
-                                self._project_write_service.queue_default_layer_insert(
+
+        def build_dialog():
+            layers = reload_layers()
+            return LayersDialog(
+                self._icon_provider,
+                parent=self.main_window,
+                layers=layers,
+                callbacks=LayersDialogCallbacks(
+                    reload_fn=reload_layers,
+                    insert_fn=lambda name, after_sequence: (
+                        self._insert_default_layer_from_dialog(
+                            file_path, name, after_sequence
+                        )
+                    ),
+                    delete_many_fn=lambda layer_uids: (
+                        self._delete_default_layers_from_dialog(file_path, layer_uids)
+                    ),
+                    update_show_fn=lambda layer_uid, show: (
+                        self._update_default_layer_show_from_dialog(
+                            file_path, layer_uid, show
+                        )
+                    ),
+                    update_all_show_fn=lambda show: (
+                        self._update_all_default_layers_show_from_dialog(
+                            file_path, show
+                        )
+                    ),
+                    update_name_fn=lambda layer_uid, name: (
+                        self._update_default_layer_name_from_dialog(
+                            file_path, layer_uid, name
+                        )
+                    ),
+                    move_fn=lambda layer_uid, neighbor_uid: (
+                        self._move_default_layer_from_dialog(
+                            file_path, layer_uid, neighbor_uid
+                        )
+                    ),
+                    insert_async_fn=(
+                        lambda name, sequence, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_default_layer_async(
                                     file_path,
-                                    name,
-                                    sequence,
-                                    callback,
+                                    UI_EVENT_COORDINATOR_TITLE_NEW_DEFAULT_LAYER,
+                                    lambda callback: (
+                                        self._project_write_service.queue_default_layer_insert(
+                                            file_path,
+                                            name,
+                                            sequence,
+                                            callback,
+                                            edit_lease_handle=handle,
+                                        )
+                                    ),
+                                    lease_completed,
+                                    "default_layers",
+                                )
+                            ),
+                            completed,
+                        )
+                    )
+                    if uses_sql_queue
+                    else None,
+                    delete_many_async_fn=(
+                        lambda uids, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_default_layer_async(
+                                    file_path,
+                                    UI_EVENT_COORDINATOR_TITLE_DELETE_DEFAULT_LAYER,
+                                    lambda callback: (
+                                        self._project_write_service.queue_default_layers_delete(
+                                            file_path,
+                                            uids,
+                                            callback,
+                                            edit_lease_handle=handle,
+                                        )
+                                    ),
+                                    lease_completed,
+                                )
+                            ),
+                            completed,
+                        )
+                    )
+                    if uses_sql_queue
+                    else None,
+                    update_name_async_fn=(
+                        lambda uid, name, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_default_layer_update_async(
+                                    file_path,
+                                    "rename",
+                                    {"layer_uid": uid, "name": name},
+                                    lease_completed,
                                     edit_lease_handle=handle,
                                 )
                             ),
-                            lease_completed,
-                            "default_layers",
-                        ),
-                        completed,
+                            completed,
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-                delete_many_async_fn=(
-                    lambda uids, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_default_layer_async(
-                            file_path,
-                            UI_EVENT_COORDINATOR_TITLE_DELETE_DEFAULT_LAYER,
-                            lambda callback: (
-                                self._project_write_service.queue_default_layers_delete(
+                    if uses_sql_queue
+                    else None,
+                    move_async_fn=(
+                        lambda uid, neighbor, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_default_layer_update_async(
                                     file_path,
-                                    uids,
-                                    callback,
+                                    "reorder",
+                                    {"layer_uid": uid, "neighbor_uid": neighbor},
+                                    lease_completed,
                                     edit_lease_handle=handle,
                                 )
                             ),
-                            lease_completed,
-                        ),
-                        completed,
+                            completed,
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-                update_name_async_fn=(
-                    lambda uid, name, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: (
-                            self._save_default_layer_update_async(
-                                file_path,
-                                "rename",
-                                {"layer_uid": uid, "name": name},
-                                lease_completed,
-                                edit_lease_handle=handle,
-                            )
-                        ),
-                        completed,
+                    if uses_sql_queue
+                    else None,
+                    update_show_async_fn=(
+                        lambda uid, show, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_default_layer_update_async(
+                                    file_path,
+                                    "show",
+                                    {"layer_uid": uid, "show": show},
+                                    lease_completed,
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            completed,
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-                move_async_fn=(
-                    lambda uid, neighbor, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: (
-                            self._save_default_layer_update_async(
-                                file_path,
-                                "reorder",
-                                {"layer_uid": uid, "neighbor_uid": neighbor},
-                                lease_completed,
-                                edit_lease_handle=handle,
-                            )
-                        ),
-                        completed,
+                    if uses_sql_queue
+                    else None,
+                    update_all_show_async_fn=(
+                        lambda show, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_default_layer_update_async(
+                                    file_path,
+                                    "show_all",
+                                    {"show": show},
+                                    lease_completed,
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            completed,
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None,
-                update_show_async_fn=(
-                    lambda uid, show, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: (
-                            self._save_default_layer_update_async(
-                                file_path,
-                                "show",
-                                {"layer_uid": uid, "show": show},
-                                lease_completed,
-                                edit_lease_handle=handle,
-                            )
-                        ),
-                        completed,
-                    )
-                )
-                if uses_sql_queue
-                else None,
-                update_all_show_async_fn=(
-                    lambda show, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: (
-                            self._save_default_layer_update_async(
-                                file_path,
-                                "show_all",
-                                {"show": show},
-                                lease_completed,
-                                edit_lease_handle=handle,
-                            )
-                        ),
-                        completed,
-                    )
-                )
-                if uses_sql_queue
-                else None,
-            ),
-            has_license=True,
-            mode=LayersDialogMode.DEFAULT_LAYERS,
-            workspace_state_model=self._workspace_state_model,
-        )
-        if lease_session is not None:
-            lease_session.bind_dialog(dialog)
+                    if uses_sql_queue
+                    else None,
+                ),
+                has_license=True,
+                mode=LayersDialogMode.DEFAULT_LAYERS,
+                workspace_state_model=self._workspace_state_model,
+            )
+
         self._exec_with_collaboration_lease(
-            dialog,
+            build_dialog,
             file_path,
             resources,
-            dialog.cleanup,
             lease_session=lease_session,
+            operation_id="LayersDialog",
         )
 
     def _save_master_data_async(
@@ -3265,13 +3436,22 @@ class UIEventCoordinator:
                 holder_message, result.outcome_status.value, (title,)
             )
             return
-        if self._stale_write_reloads_quietly(database_id, result):
-            self._stale_write_recoveries = self._stale_write_recoveries | {database_id}
+        if _is_stale_write(result):
             return
         if self._queued_behind_stale_write(database_id, result):
             logger.info(
                 "Write queued behind a stale SQL write was not applied: %s",
                 result.message,
+            )
+            return
+        if _lost_to_the_connection(result):
+            logger.info(
+                "SQL write %s was not saved while the connection was down: %s",
+                result.operation_id,
+                result.message,
+            )
+            self._on_status_notice(
+                UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE
             )
             return
         self._prepare_for_modal_mutation_error(database_id)
@@ -4151,12 +4331,15 @@ class UIEventCoordinator:
             SynchronizationState.HEALTHY.value,
             SynchronizationState.CATCHING_UP.value,
         }:
-            self._deferred_persistence.cancel_for_file(database_id)
+            if state in _HELD_SAVE_STATES:
+                self._hold_delayed_saves(database_id)
+            else:
+                self._deferred_persistence.cancel_for_file(database_id)
             if database_id == selected:
                 self._placement.force_exit()
         if state == SynchronizationState.HEALTHY.value:
-            self._quiet_conflict_reloads = self._quiet_conflict_reloads - {database_id}
             self._stale_write_recoveries = self._stale_write_recoveries - {database_id}
+            self._release_delayed_saves(database_id)
         if self._status_panel and database_id == selected:
             self._status_panel.set_collaboration_state(state, message)
         if (
@@ -4233,7 +4416,8 @@ class UIEventCoordinator:
         self, database_id: str = "", reason: str = ""
     ) -> None:
         del reason
-        self._deferred_persistence.cancel_for_file(database_id)
+        self._deferred_persistence.hold_file(database_id)
+
         self._sql_collaboration.resume_controlled_recovery(database_id)
 
     def _on_remote_hierarchy_changed(
@@ -4443,14 +4627,10 @@ class UIEventCoordinator:
                 resource_id,
                 int(bid_uid) if bid_uid else None,
             )
-            self._stale_write_recoveries = self._stale_write_recoveries | {database_id}
-            if not (
-                draft_id
-                or allowed_actions
-                or self._sql_collaboration.has_unsaved_local_drafts(database_id)
-            ):
-                self._reload_after_stale_write(database_id, resource, message)
+            if not (draft_id or allowed_actions):
+                self._report_dropped_stale_write(resource, message)
                 return
+            self._stale_write_recoveries = self._stale_write_recoveries | {database_id}
             self._sql_collaboration.enter_resource_conflict(
                 database_id, resource, message
             )
@@ -4498,36 +4678,19 @@ class UIEventCoordinator:
             == SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR
         )
 
-    def _stale_write_reloads_quietly(
-        self, database_id: str, result: QueuedMutationResult
-    ) -> bool:
-        conflict = result.conflict
-        return (
-            conflict is not None
-            and conflict.kind == SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY
-            and not self._sql_collaboration.has_unsaved_local_drafts(database_id)
-        )
-
-    def _reload_after_stale_write(
-        self, database_id: str, resource: ResourceRef, message: str
-    ) -> None:
+    def _report_dropped_stale_write(self, resource: ResourceRef, message: str) -> None:
         logger.info(
-            "Stale SQL write of %s:%s reloads without a dialog: %s",
+            UI_EVENT_COORDINATOR_LOG_STALE_SQL_WRITE_WAS_DROPPED,
             resource.resource_type,
             resource.resource_id,
             message,
         )
-        if database_id not in self._quiet_conflict_reloads:
-            self._sql_collaboration.enter_resource_conflict(
-                database_id, resource, message
-            )
-            self._prepare_for_modal_mutation_error(database_id)
-            if self._reload_sql_database(database_id):
-                self._quiet_conflict_reloads = self._quiet_conflict_reloads | {
-                    database_id
-                }
         self._on_status_notice(
-            UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION
+            UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED.format(
+                item=_STALE_ITEM_LABELS.get(
+                    resource.resource_type, UI_EVENT_COORDINATOR_LABEL_THIS_ITEM
+                )
+            )
         )
 
     def _restore_project_tree_bid_selection_if_needed(self) -> None:
@@ -5748,47 +5911,100 @@ class UIEventCoordinator:
                 page = current_page
             return True
 
-        dialog = AdjustImagesDialog(
-            self._icon_provider,
-            self.main_window,
-            page.rotation,
-            page.flip_x,
-            page.flip_y,
-            page.invert,
-            page.bitonal,
-            save_fn=save,
-            save_async_fn=(
-                (
-                    lambda settings, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: (
-                            self._save_image_adjustments_async(
-                                bid_ref,
-                                page_uid,
-                                settings,
-                                lambda success: lease_completed(success, None),
-                                edit_lease_handle=handle,
-                            )
-                        ),
-                        lambda success, _value: completed(success),
+        shown: dict[str, object] = {}
+
+        def unchanged_fields_from_page(
+            settings: ImageAdjustmentSettings,
+        ) -> ImageAdjustmentSettings:
+            return self._image_adjustments_to_save(page_uid, shown, settings)
+
+        def build_dialog():
+            nonlocal page
+            current = self.project_data.get_page(page_uid)
+            if current is None:
+                return None
+            page = current
+            shown.clear()
+            shown.update(_image_adjustment_values(page))
+            return AdjustImagesDialog(
+                self._icon_provider,
+                self.main_window,
+                page.rotation,
+                page.flip_x,
+                page.flip_y,
+                page.invert,
+                page.bitonal,
+                save_fn=lambda settings: save(unchanged_fields_from_page(settings)),
+                save_async_fn=(
+                    (
+                        lambda settings, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_image_adjustments_async(
+                                    bid_ref,
+                                    page_uid,
+                                    unchanged_fields_from_page(settings),
+                                    lambda success: lease_completed(success, None),
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            lambda success, _value: completed(success),
+                        )
                     )
-                )
-                if uses_sql_queue
-                else None
-            ),
+                    if uses_sql_queue
+                    else None
+                ),
+            )
+
+        self._exec_page_dialog(
+            build_dialog,
+            bid_ref.file_path,
+            resources,
+            lease_session,
+            "AdjustImagesDialog",
         )
+
+    def _exec_page_dialog(
+        self,
+        build_dialog: Callable[[], QtWidgets.QDialog | None],
+        database_id: str,
+        resources: tuple[ResourceRef, ...],
+        lease_session: ModalEditLeaseSession | None,
+        operation_id: str,
+    ) -> None:
         if lease_session is None:
+            dialog = build_dialog()
+            if dialog is None:
+                return
             try:
                 exec_with_ost_blocking(dialog, self.event_bus)
             finally:
                 delete_later_if_valid(dialog)
             return
-        lease_session.bind_dialog(dialog)
         self._exec_with_collaboration_lease(
-            dialog,
-            bid_ref.file_path,
+            build_dialog,
+            database_id,
             resources,
-            dialog.cleanup,
             lease_session=lease_session,
+            operation_id=operation_id,
+        )
+
+    def _image_adjustments_to_save(
+        self,
+        page_uid: str,
+        shown: dict[str, object],
+        settings: ImageAdjustmentSettings,
+    ) -> ImageAdjustmentSettings:
+        current = self.project_data.get_page(page_uid)
+        if settings.apply_to_all_pages or current is None or not shown:
+            return settings
+        kept = _image_adjustment_values(current)
+        return replace(
+            settings,
+            **{
+                field: kept[field]
+                for field, value in _image_adjustment_values(settings).items()
+                if value == shown[field]
+            },
         )
 
     def _page_dialog_resources(
@@ -5971,42 +6187,40 @@ class UIEventCoordinator:
                 page = current_page
             return True
 
-        dialog = SetScaleDialog(
-            self._icon_provider,
-            self.main_window,
-            page.scale_factor1,
-            page.scale_factor2,
-            save_fn=save,
-            save_async_fn=(
-                (
-                    lambda settings, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_scale_settings_async(
-                            bid_ref,
-                            page_uid,
-                            settings,
-                            lambda success: lease_completed(success, None),
-                            edit_lease_handle=handle,
-                        ),
-                        lambda success, _value: completed(success),
+        def build_dialog():
+            nonlocal page
+            current = self.project_data.get_page(page_uid)
+            if current is None:
+                return None
+            page = current
+            return SetScaleDialog(
+                self._icon_provider,
+                self.main_window,
+                page.scale_factor1,
+                page.scale_factor2,
+                save_fn=save,
+                save_async_fn=(
+                    (
+                        lambda settings, completed: lease_session.submit_mutation(
+                            lambda handle, lease_completed: (
+                                self._save_scale_settings_async(
+                                    bid_ref,
+                                    page_uid,
+                                    settings,
+                                    lambda success: lease_completed(success, None),
+                                    edit_lease_handle=handle,
+                                )
+                            ),
+                            lambda success, _value: completed(success),
+                        )
                     )
-                )
-                if lease_session is not None
-                else None
-            ),
-        )
-        if lease_session is None:
-            try:
-                exec_with_ost_blocking(dialog, self.event_bus)
-            finally:
-                delete_later_if_valid(dialog)
-            return
-        lease_session.bind_dialog(dialog)
-        self._exec_with_collaboration_lease(
-            dialog,
-            file_path,
-            resources,
-            dialog.cleanup,
-            lease_session=lease_session,
+                    if lease_session is not None
+                    else None
+                ),
+            )
+
+        self._exec_page_dialog(
+            build_dialog, file_path, resources, lease_session, "SetScaleDialog"
         )
 
     def _save_scale_settings(
@@ -6140,12 +6354,8 @@ class UIEventCoordinator:
             return
         if not any(page.uid == page_uid for page in pages):
             return
-        active_page = self.project_data.get_page(page_uid)
-        if active_page is None:
+        if self.project_data.get_page(page_uid) is None:
             return
-        page_owners = {
-            target.uid: self.project_data.get_page(target.uid) for target in pages
-        }
         uses_sql_queue = self._project_write_service.uses_sql_collaboration_mutations(
             bid_ref.file_path
         )
@@ -6162,51 +6372,58 @@ class UIEventCoordinator:
             if uses_sql_queue
             else None
         )
-        dialog = RenamePageDialog(
-            self._icon_provider,
-            self.main_window,
-            pages,
-            page_uid,
-            save_fn=lambda target_page_uid, new_name: self._save_page_name(
-                bid_ref,
+
+        def build_dialog():
+            targets = self._rename_page_targets()
+            active_page = self.project_data.get_page(page_uid)
+            if active_page is None or not any(
+                target.uid == page_uid for target in targets
+            ):
+                return None
+            page_owners = {
+                target.uid: self.project_data.get_page(target.uid) for target in targets
+            }
+            return RenamePageDialog(
+                self._icon_provider,
+                self.main_window,
+                targets,
                 page_uid,
-                active_page,
-                page_owners,
-                target_page_uid,
-                new_name,
-            ),
-            save_async_fn=(
-                (
-                    lambda target_page_uid, new_name, completed: (
-                        lease_session.submit_mutation(
-                            lambda handle, lease_completed: self._save_page_name_async(
-                                bid_ref,
-                                target_page_uid,
-                                new_name,
-                                lambda success: lease_completed(success, None),
-                                edit_lease_handle=handle,
-                            ),
-                            lambda success, _value: completed(success),
+                save_fn=lambda target_page_uid, new_name: self._save_page_name(
+                    bid_ref,
+                    page_uid,
+                    active_page,
+                    page_owners,
+                    target_page_uid,
+                    new_name,
+                ),
+                save_async_fn=(
+                    (
+                        lambda target_page_uid, new_name, completed: (
+                            lease_session.submit_mutation(
+                                lambda handle, lease_completed: (
+                                    self._save_page_name_async(
+                                        bid_ref,
+                                        target_page_uid,
+                                        new_name,
+                                        lambda success: lease_completed(success, None),
+                                        edit_lease_handle=handle,
+                                    )
+                                ),
+                                lambda success, _value: completed(success),
+                            )
                         )
                     )
-                )
-                if uses_sql_queue
-                else None
-            ),
-        )
-        if lease_session is None:
-            try:
-                exec_with_ost_blocking(dialog, self.event_bus)
-            finally:
-                delete_later_if_valid(dialog)
-            return
-        lease_session.bind_dialog(dialog)
-        self._exec_with_collaboration_lease(
-            dialog,
+                    if uses_sql_queue
+                    else None
+                ),
+            )
+
+        self._exec_page_dialog(
+            build_dialog,
             bid_ref.file_path,
             resources,
-            dialog.cleanup,
-            lease_session=lease_session,
+            lease_session,
+            "RenamePageDialog",
         )
 
     def _rename_page_targets(self) -> list[PageRenameTarget]:

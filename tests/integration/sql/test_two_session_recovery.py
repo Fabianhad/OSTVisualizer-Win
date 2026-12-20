@@ -131,7 +131,9 @@ class SecondRecoveryRequestDuringTheAutomaticAttemptTests(_SecondPassBase):
         database_id = descriptor.database_id
         dialogs = []
         ui = SimpleNamespace(
-            _deferred_persistence=SimpleNamespace(cancel_for_file=lambda _id: None),
+            _deferred_persistence=SimpleNamespace(
+                cancel_for_file=lambda _id: None, hold_file=lambda _id: None
+            ),
             _sql_collaboration=coordinator,
             project_data=SimpleNamespace(get_current_file_path=lambda: database_id),
             _prepare_for_modal_mutation_error=lambda _id: None,
@@ -736,7 +738,8 @@ class StatusBarReloadTests(unittest.TestCase):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator.ui_state_manager = SimpleNamespace(selected_file_path="db-a")
         coordinator._deferred_persistence = SimpleNamespace(
-            cancel_for_file=lambda database_id: calls.append(("cancel", database_id))
+            cancel_for_file=lambda database_id: calls.append(("cancel", database_id)),
+            hold_file=lambda database_id: calls.append(("hold", database_id)),
         )
         coordinator._sql_collaboration = SimpleNamespace(
             request_reload=lambda database_id: (
@@ -744,7 +747,8 @@ class StatusBarReloadTests(unittest.TestCase):
             )
         )
         coordinator._on_status_reload_requested()
-        self.assertEqual(calls, [("cancel", "db-a"), ("reload", "db-a")])
+        self.assertEqual(calls, [("hold", "db-a"), ("reload", "db-a")])
+
         coordinator.ui_state_manager = SimpleNamespace(selected_file_path=None)
         coordinator._on_status_reload_requested()
         self.assertEqual(len(calls), 2)

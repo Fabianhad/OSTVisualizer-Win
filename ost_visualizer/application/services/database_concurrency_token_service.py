@@ -54,9 +54,20 @@ class DatabaseConcurrencyTokenService:
                 for resource, token in loaded.items():
                     self._tokens[(database_id, resource)] = token
 
+    def loaded_bid_uids(self, database_id: str) -> tuple[int, ...]:
+        with self._lock:
+            return tuple(
+                sorted(
+                    bid_uid
+                    for owner, bid_uid in self._loaded_bids
+                    if owner == database_id
+                )
+            )
+
     def load_bid(
         self, database_id: str, bid_uid: str
     ) -> tuple[tuple[ResourceRef, ConcurrencyToken], ...]:
+
         with self.mutation_scope(database_id):
             loaded = self._reader.read_bid_versions(database_id, bid_uid)
             parsed_bid_uid = int(bid_uid)

@@ -92,6 +92,7 @@ from ..texts import (
     CONDITION_ACTION_HANDLER_TITLE_SAVE_CONDITION,
     CONDITION_ACTION_HANDLER_TITLE_UPDATE_CONDITIONS,
 )
+from ..utils.lock_refusal import notify_values_may_be_stale
 from ..utils.messagebox import (
     DB_LOCKED_HINT,
     confirm,
@@ -142,6 +143,19 @@ class _ConditionEditState:
     condition_values: dict
     lease_session: ModalEditLeaseSession | None
     dialog: EditConditionDialog | None = None
+
+
+@dataclass(frozen=True)
+class _ConditionEditRequest:
+    bid_ref: object
+    write_service: object
+    sidebar: object
+    bid_owner: object
+    requested_uids: tuple[str, ...]
+    ordered_uids: tuple[str, ...]
+    bid_locked: bool
+    uses_sql_queue: bool
+    lease_session: ModalEditLeaseSession | None
 
 
 @dataclass(frozen=True)
@@ -2095,21 +2109,19 @@ class ConditionActionHandler:
         sidebar = self._coordinator.conditions_sidebar
         if not sidebar:
             return
-        conditions = self._project_data.get_bid_conditions()
-        selected_conds = [
-            conditions[uid] for uid in condition_uids if uid in conditions
+        requested_uids = [
+            str(uid)
+            for uid in condition_uids
+            if str(uid) in self._project_data.get_bid_conditions()
         ]
-        if not selected_conds:
+        if not requested_uids:
             return
         ordered_uids = sidebar.collect_ordered_condition_uids()
-        condition_owners = self._capture_resource_owners(
-            self._project_data.get_bid_conditions(), ordered_uids
-        )
-        if condition_owners == {}:
+        if not ordered_uids or any(
+            str(uid) not in self._project_data.get_bid_conditions()
+            for uid in ordered_uids
+        ):
             return
-        condition_values = {
-            uid: replace(condition) for uid, condition in condition_owners.items()
-        }
         bid_uid = int(bid_ref.bid_uid) if str(bid_ref.bid_uid).isdecimal() else None
         edit_resources = tuple(
             ResourceRef("condition", uid, bid_uid) for uid in ordered_uids
@@ -2127,18 +2139,77 @@ class ConditionActionHandler:
             if uses_sql_queue
             else None
         )
-        state = _ConditionEditState(
+        request = _ConditionEditRequest(
             bid_ref=bid_ref,
             write_service=write_service,
             sidebar=sidebar,
             bid_owner=bid_owner,
+            requested_uids=tuple(requested_uids),
+            ordered_uids=tuple(ordered_uids),
+            bid_locked=bid_locked,
+            uses_sql_queue=uses_sql_queue,
+            lease_session=lease_session,
+        )
+
+        def resolved(result: EditLeaseResult) -> None:
+            dialog = None
+            try:
+                if result.granted and self._bid_owner_is_current(bid_ref, bid_owner):
+                    notify_values_may_be_stale(self._coordinator.event_bus, result)
+                    dialog = self._build_condition_edit_dialog(request)
+                if dialog is not None and isValid(dialog):
+                    exec_with_ost_blocking(dialog, self._coordinator.event_bus)
+
+            finally:
+                if lease_session is not None:
+                    lease_session.close()
+                if dialog is not None:
+                    delete_later_if_valid(dialog)
+
+        if lease_session is not None:
+            lease_session.request_initial(resolved)
+        else:
+            self._coordinator.request_collaboration_edit(
+                bid_ref.file_path,
+                edit_resources,
+                resolved,
+                operation_id="edit-condition-dialog",
+                owning_surface="condition-sidebar",
+            )
+
+    def _build_condition_edit_dialog(self, request: _ConditionEditRequest):
+        if not isValid(request.sidebar):
+            return None
+        bid_ref = request.bid_ref
+        conditions = self._project_data.get_bid_conditions()
+
+        selected_conds = [
+            conditions[uid] for uid in request.requested_uids if uid in conditions
+        ]
+        if not selected_conds:
+            return None
+        condition_owners = self._capture_resource_owners(
+            conditions, request.ordered_uids
+        )
+        if condition_owners == {}:
+            return None
+        condition_values = {
+            uid: replace(condition) for uid, condition in condition_owners.items()
+        }
+        lease_session = request.lease_session
+        state = _ConditionEditState(
+            bid_ref=bid_ref,
+            write_service=request.write_service,
+            sidebar=request.sidebar,
+            bid_owner=request.bid_owner,
             condition_owners=condition_owners,
             condition_values=condition_values,
             lease_session=lease_session,
         )
+        uses_sql_queue = request.uses_sql_queue
         cdn_types = self._dialog_cdn_types(bid_ref, uses_sql_queue)
         condition_type_callbacks = self._condition_type_dialog_callbacks(
-            bid_ref, write_service, uses_sql_queue
+            bid_ref, request.write_service, uses_sql_queue
         )
         all_bid_layers = self._dialog_bid_layers(bid_ref, uses_sql_queue)
         layers = {
@@ -2159,24 +2230,22 @@ class ConditionActionHandler:
 
         dialog = EditConditionDialog(
             icon_provider=self._coordinator.main_window.icon_provider,
-            parent=sidebar.window(),
+            parent=request.sidebar.window(),
             condition=selected_conds[0],
-            condition_uids=ordered_uids,
+            condition_uids=list(request.ordered_uids),
             conditions_map=conditions,
             dependencies=EditConditionDialogDependencies(
                 cdn_types=cdn_types,
                 layers=layers,
                 has_takeoffs_fn=has_takeoffs,
                 save_fn=save_condition,
-                save_async_fn=(
-                    save_condition_async if self._uses_sql_queue(bid_ref) else None
-                ),
+                save_async_fn=save_condition_async if uses_sql_queue else None,
                 **condition_type_callbacks,
-                **self._layer_dialog_callbacks(bid_ref, write_service),
+                **self._layer_dialog_callbacks(bid_ref, request.write_service),
                 read_service=self._read_service,
             ),
             flags=EditConditionDialogFlags(
-                read_only=bid_locked, metric=self._is_metric()
+                read_only=request.bid_locked, metric=self._is_metric()
             ),
             workspace_state_model=self._workspace_state_model,
         )
@@ -2197,30 +2266,7 @@ class ConditionActionHandler:
         if lease_session is not None:
             lease_session.bind_dialog(dialog)
             dialog.destroyed.connect(lease_session.close)
-
-        def resolved(result: EditLeaseResult) -> None:
-            try:
-                if (
-                    result.granted
-                    and isValid(dialog)
-                    and self._edit_dialog_owner_is_current(state)
-                ):
-                    exec_with_ost_blocking(dialog, self._coordinator.event_bus)
-            finally:
-                if lease_session is not None:
-                    lease_session.close()
-                delete_later_if_valid(dialog)
-
-        if lease_session is not None:
-            lease_session.request_initial(resolved)
-        else:
-            self._coordinator.request_collaboration_edit(
-                bid_ref.file_path,
-                edit_resources,
-                resolved,
-                operation_id="edit-condition-dialog",
-                owning_surface="condition-sidebar",
-            )
+        return dialog
 
     def _edit_dialog_owner_is_current(self, state: _ConditionEditState) -> bool:
         return bool(

@@ -230,7 +230,7 @@ class MasterDataActionUsageTests(unittest.TestCase):
                     interacted = []
 
                     def interact(
-                        dialog,
+                        build_dialog,
                         *_args,
                         _data=data,
                         _employees=employees,
@@ -239,7 +239,9 @@ class MasterDataActionUsageTests(unittest.TestCase):
                         _sql=sql,
                         **_kwargs,
                     ):
+                        dialog = build_dialog()
                         _interacted.append(dialog)
+
                         try:
                             self.assertEqual(_reader.usage_calls, 0)
                             dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))

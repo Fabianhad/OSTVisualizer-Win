@@ -6,12 +6,14 @@ from ..config import INLINE_MARGINS, LOCK_REFUSAL_NOTICE_MS, NO_SPACING
 from ..texts import (
     STATUS_PANEL_STATUS_ACTIVATED,
     STATUS_PANEL_STATUS_NOT_ACTIVATED,
+    STATUS_PANEL_STATUS_SQL_CHANGES_WAITING,
     STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN,
     STATUS_PANEL_STATUS_SQL_COMMITTED_SYNCING,
     STATUS_PANEL_STATUS_SQL_CONFLICT,
     STATUS_PANEL_STATUS_SQL_CONNECTED,
     STATUS_PANEL_STATUS_SQL_CONNECTING,
     STATUS_PANEL_STATUS_SQL_DISCONNECTED,
+    STATUS_PANEL_STATUS_SQL_ONE_CHANGE_WAITING,
     STATUS_PANEL_STATUS_SQL_READ_ONLY,
     STATUS_PANEL_STATUS_SQL_RECOVERING,
     STATUS_PANEL_STATUS_SQL_RELOAD_REQUIRED,
@@ -52,13 +54,15 @@ _PENDING_MUTATION_LABELS = {
     "executing": STATUS_PANEL_STATUS_SQL_SAVING,
 }
 _RELOADABLE_COLLABORATION_STATE = "reconciliation_required"
+_DROP_STATES = frozenset({"connecting", "disconnected"})
+
 _NOTICE_OUTRANKING_STATUSES = frozenset(
     {
         STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN,
         STATUS_PANEL_STATUS_SQL_RECOVERING,
         *(
             _COLLABORATION_STATE_LABELS[state]
-            for state in _TERMINAL_COLLABORATION_STATES
+            for state in _TERMINAL_COLLABORATION_STATES - {"disconnected"}
         ),
     }
 )
@@ -96,6 +100,7 @@ class StatusPanel(QtWidgets.QWidget):
         self._mutation_state = ""
         self._mutation_message = ""
         self._pending_mutation_count = 0
+        self._waiting_saves = 0
         self._rendered_collaboration = ("", "", False)
         layout.addWidget(self.date_label, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
         layout.addStretch()
@@ -186,7 +191,7 @@ class StatusPanel(QtWidgets.QWidget):
     def _render_collaboration_state(self) -> None:
         if self._collaboration_outranks_notices():
             self._clear_lock_refusal_notice()
-        projection = self._collaboration_projection()
+        projection = self._with_waiting_changes(self._collaboration_projection())
         if projection == self._rendered_collaboration:
             return
         self._rendered_collaboration = projection
@@ -199,7 +204,38 @@ class StatusPanel(QtWidgets.QWidget):
         else:
             self.collaboration_label.unsetCursor()
 
+    def set_waiting_saves(self, count: int) -> None:
+        self._waiting_saves = max(0, int(count))
+        self._render_collaboration_state()
+
+    def _with_waiting_changes(
+        self, projection: tuple[str, str, bool]
+    ) -> tuple[str, str, bool]:
+        text, tooltip, visible = projection
+        waiting = self._waiting_saves + (
+            self._pending_mutation_count if self._mutation_state == "queued" else 0
+        )
+
+        if (
+            not visible
+            or not waiting
+            or self._collaboration_state not in _DROP_STATES
+            or text
+            in {
+                STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN,
+                STATUS_PANEL_STATUS_SQL_RECOVERING,
+            }
+        ):
+            return projection
+        template = (
+            STATUS_PANEL_STATUS_SQL_ONE_CHANGE_WAITING
+            if waiting == 1
+            else STATUS_PANEL_STATUS_SQL_CHANGES_WAITING
+        )
+        return template.format(state=text, count=waiting), tooltip, visible
+
     def _collaboration_projection(self) -> tuple[str, str, bool]:
+
         if self._collaboration_state == "stopped":
             return "", "", False
         if (
@@ -224,7 +260,10 @@ class StatusPanel(QtWidgets.QWidget):
                 ),
                 True,
             )
-        if self._pending_mutation_count:
+        if self._pending_mutation_count and not (
+            self._mutation_state == "queued"
+            and self._collaboration_state in _DROP_STATES
+        ):
             return (
                 _PENDING_MUTATION_LABELS[self._mutation_state],
                 self._mutation_message or self._collaboration_message,

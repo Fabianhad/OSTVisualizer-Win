@@ -7482,7 +7482,8 @@ class ConditionActionHandlerSecondPassEditDialogTests(unittest.TestCase):
         harness.coordinator.request_collaboration_edit = deny
         dialog, executed = self._edit(harness)
         self.assertEqual(executed, [])
-        self.assertTrue(dialog.deleted)
+        self.assertIsNone(dialog)
+        self.assertNotIn(("read_layers", "database", "7"), harness.events)
         harness = _SecondPassConditions(sql=False)
 
         def grant_after_switch(database_id, resources, callback, **options):
@@ -7504,7 +7505,7 @@ class ConditionActionHandlerSecondPassEditDialogTests(unittest.TestCase):
         harness.coordinator.request_collaboration_edit = grant_after_switch
         dialog, executed = self._edit(harness)
         self.assertEqual(executed, [])
-        self.assertTrue(dialog.deleted)
+        self.assertIsNone(dialog)
 
     def test_a_denied_sql_lease_closes_the_session_without_executing_the_dialog(self):
         harness = _SecondPassConditions(sql=True)
@@ -7516,7 +7517,7 @@ class ConditionActionHandlerSecondPassEditDialogTests(unittest.TestCase):
         dialog, executed = self._edit(harness)
         self.assertEqual(executed, [])
         self.assertEqual(harness.ended, [])
-        self.assertTrue(dialog.deleted)
+        self.assertIsNone(dialog)
 
     def test_navigating_inside_the_dialog_highlights_and_re_enters_placement(self):
         harness = _SecondPassConditions(sql=False)

@@ -110,6 +110,8 @@ COLLABORATION_LOCK_SECONDS = 45
 APPEND_LOCK_WAIT_SECONDS = 3.0
 APPEND_LOCK_RETRY_SECONDS = 0.25
 LEASE_CATCH_UP_SECONDS = 2.0
+STALE_WRITE_CATCH_UP_SECONDS = 5.0
+KEPT_WRITES_MAX_SECONDS = 600.0
 
 
 def _reject_foreign_mutation_type(member: Enum) -> NoReturn:
@@ -410,6 +412,7 @@ class EditLeaseResult:
     granted: bool
     message: str = ""
     handle: EditLeaseHandle | None = None
+    values_may_be_stale: bool = False
 
     def __post_init__(self) -> None:
         if self.granted != (self.handle is not None):
@@ -903,12 +906,14 @@ class QueuedMutationResult:
     commit_attempted: bool = False
     rejection_reason: MutationRejectionReason | None = None
     lock_holder: LockHolder | None = None
+    connection_lost: bool = False
 
     def __post_init__(self) -> None:
         try:
             operation_id = str(uuid.UUID(str(self.operation_id)))
         except ValueError as exc:
             raise queued_mutation_result_ids() from exc
+
         if (
             self.conflict is not None
             and self.outcome_status != MutationOutcomeStatus.CONFLICT

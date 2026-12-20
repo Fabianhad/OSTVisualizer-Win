@@ -8,6 +8,7 @@ import queue
 import threading
 import time
 import uuid
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -26,6 +27,7 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_LOG_SQL_COLLABORATION_WORKER_STOPPED_AFTER_AN,
     SQL_COLLABORATION_COORDINATOR_LOG_SQL_EDIT_LOCK_EVENT,
     SQL_COLLABORATION_COORDINATOR_LOG_SQL_OPERATION_WAS_QUARANTINED,
+    SQL_COLLABORATION_COORDINATOR_LOG_THE_CHANGE_FEED_DID_NOT_CATCH_UP,
     SQL_COLLABORATION_COORDINATOR_LOG_THE_PENDING_SQL_OPERATIONS_FILE_WAS_KEPT_ASIDE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_DURABLE_SQL_OPERATION_DOES_NOT,
@@ -56,7 +58,9 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_TRUST_WAS_LOST_BEFORE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_DATABASE_OPENING_WAS_STOPPED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_EDIT_PERMISSIONS_OR_SCHEMA_TRUST,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CHANGES_FROM_ANOTHER_SESSION_DID_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COLLABORATION_SESSION_EXPIRED_WHILE_THE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CONNECTION_WAS_LOST_FOR_TOO_LONG,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_FAILED_SQL_COLLABORATION_WORKER_COULD,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_GEOMETRY_EDIT_LEASE_EXPIRED_BEFORE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_LOCAL_EDIT_WAS_CANCELLED_BEFORE,
@@ -86,13 +90,16 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_JOURNAL_IS_UNAVAILABLE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_RUNTIME_CHANGED_BEFORE_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_SESSION_START_RECONCILIATION_PAYLOAD,
+    WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
 )
 from ..dtos.application_info import APPLICATION_VERSION
 from ..dtos.collaboration_dtos import (
     APPEND_LOCK_RETRY_SECONDS,
     APPEND_LOCK_WAIT_SECONDS,
     COLLABORATION_STALE_SECONDS,
+    KEPT_WRITES_MAX_SECONDS,
     LEASE_CATCH_UP_SECONDS,
+    STALE_WRITE_CATCH_UP_SECONDS,
     AuthoritativeMutationResult,
     CollaborationMetrics,
     CollaborationMutationType,
@@ -117,6 +124,8 @@ from ..dtos.collaboration_dtos import (
     ReconciliationResult,
     ResourceLock,
     ResourceRef,
+    SynchronizationConflict,
+    SynchronizationConflictKind,
     SynchronizationState,
     appends_to_collection,
     lock_holder_message,
@@ -150,7 +159,6 @@ from .synchronization_conflict_publisher import publish_synchronization_conflict
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ..dtos.collaboration_dtos import SynchronizationConflict
     from ..interfaces.i_collaboration_store import ICollaborationStore
     from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
     from ..interfaces.i_database_session_registry import IDatabaseSessionRegistry
@@ -169,6 +177,8 @@ CONTROLLED_RECOVERY_AUTOMATIC_RETRIES = 3
 _LOCAL_DETACH_REASONS = frozenset({"closed", "unchecked", "connection-removed"})
 _DATABASE_DRAIN_GRACE_SECONDS = 5.0
 _MAX_QUEUED_MUTATIONS = 64
+_OWN_OPERATIONS_REMEMBERED = 256
+
 _DEFAULT_POLLING_POLICY = CollaborationPollingPolicy()
 _POLL_JITTER = NonCryptographicRandom()
 
@@ -390,6 +400,15 @@ class _DatabaseRuntime:
         default_factory=dict
     )
     recovery_attempted: bool = False
+    stale_write_catch_up: bool = False
+    queued_sequence: int = 0
+    stale_items: dict[tuple[str, str], int] = field(default_factory=dict)
+    tokens_before_drop: dict = field(default_factory=dict)
+    kept_resources: set = field(default_factory=set)
+    drop_started_at: float | None = None
+    own_operation_ids: deque = field(
+        default_factory=lambda: deque(maxlen=_OWN_OPERATIONS_REMEMBERED)
+    )
     recovery_retry_count: int = 0
     recovery_retry_at: float | None = None
     append_wait_deadline: float | None = None
@@ -446,6 +465,7 @@ class _QueuedMutation:
     typed_request: QueuedMutationRequest
     result_validator: Callable[[MutationExecutionResult], str] | None = None
     edit_lease_handle: EditLeaseHandle | None = None
+    sequence: int = 0
 
 
 _NO_RECOVERED_VALUE = object()
@@ -1174,7 +1194,10 @@ class SqlCollaborationCoordinator:
         database_id = request.database_id
         operation_id = request.operation_id
         callback = request.callback
-        if runtime is None or not self._capabilities.is_editable(database_id):
+        if runtime is None or not (
+            self._capabilities.is_editable(database_id)
+            or self._waiting_for_reconnect(runtime)
+        ):
             self._pending_mutations.finish(operation_id)
             self._remove_operation_record(operation_id)
             self._dispatch_mutation_result(
@@ -1191,6 +1214,8 @@ class SqlCollaborationCoordinator:
             )
             return -1
         rejection_message = SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTATION
+        waiting_for_reconnect = kept_for_reconnect = False
+
         with self._lock:
             current = self._runtimes.get(database_id)
             queued = (
@@ -1200,20 +1225,33 @@ class SqlCollaborationCoordinator:
             )
             if queued:
                 with runtime.lock:
+                    kept_for_reconnect = runtime.drop_started_at is not None
+                    waiting_for_reconnect = kept_for_reconnect or (
+                        runtime.session is None and not runtime.stop_event.is_set()
+                    )
                     queued = (
-                        runtime.session is not None
-                        and runtime.established
+                        (
+                            (runtime.session is not None and runtime.established)
+                            or kept_for_reconnect
+                        )
                         and not runtime.recovery_requested
                         and not runtime.stop_event.is_set()
                     )
             if queued:
+                with runtime.lock:
+                    runtime.queued_sequence += 1
+                    runtime.own_operation_ids.append(request.operation_id)
+                    request = replace(request, sequence=runtime.queued_sequence)
                 try:
                     runtime.mutation_requests.put_nowait(request)
                 except queue.Full:
                     queued = False
                     rejection_message = SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_QUEUE_IS_FULL
                 else:
+                    if kept_for_reconnect:
+                        self._keep_queued_writes(runtime)
                     runtime.command_event.set()
+
         if queued:
             self._dispatch_pending_mutation_state(
                 request.typed_request,
@@ -1230,6 +1268,7 @@ class SqlCollaborationCoordinator:
                 operation_id=operation_id,
                 outcome_status=MutationOutcomeStatus.REJECTED,
                 message=rejection_message,
+                connection_lost=waiting_for_reconnect,
             ),
         )
         return -1
@@ -1617,6 +1656,7 @@ class SqlCollaborationCoordinator:
             self._handle_worker_failure(
                 runtime,
                 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COLLABORATION_SESSION_EXPIRED_WHILE_THE,
+                keep_queued=True,
             )
             loop.previous_loop = loop_started
             return True
@@ -1624,6 +1664,7 @@ class SqlCollaborationCoordinator:
         if not self._settle_recovery_request(runtime):
             return True
         if runtime.session is None:
+            self._expire_kept_writes(runtime)
             if not self._open_worker_session(runtime):
                 return False
             loop.next_heartbeat = time.monotonic()
@@ -1665,7 +1706,11 @@ class SqlCollaborationCoordinator:
         session_generation = self._install_session(runtime, session)
         if runtime.stop_event.is_set():
             return False
+        open_bids = self._concurrency_tokens.loaded_bid_uids(runtime.database_id)
         self._concurrency_tokens.load_database(runtime.database_id)
+        for bid_uid in open_bids:
+            self._concurrency_tokens.load_bid(runtime.database_id, str(bid_uid))
+
         if runtime.stop_event.is_set():
             return False
         navigation_owner = self._reconciliation.capture_navigation_owner(
@@ -1701,6 +1746,7 @@ class SqlCollaborationCoordinator:
     ) -> bool:
         self._process_release_requests(runtime)
         self._process_mutation_requests(runtime)
+        self._catch_up_after_stale_write(runtime)
         self._process_edit_requests(runtime)
         if runtime.stop_event.is_set():
             return False
@@ -1803,7 +1849,7 @@ class SqlCollaborationCoordinator:
             exc,
             exc_info=exc,
         )
-        self._handle_worker_failure(runtime, _os_error_message(exc))
+        self._handle_worker_failure(runtime, _os_error_message(exc), keep_queued=True)
         if failed_before_establishment and not runtime.retry_initial_failure:
             runtime.end_reason = _WorkerEndReason.TRANSIENT_OPEN_FAILURE
             return False
@@ -1875,17 +1921,88 @@ class SqlCollaborationCoordinator:
                 or runtime.recovery_requested
             ):
                 return
+        self._settle_kept_writes(runtime)
         try:
             request = runtime.mutation_requests.get_nowait()
         except queue.Empty:
             return
         try:
-            self._execute_queued_mutation(runtime, request)
+            if not self._drop_queued_behind_stale_write(runtime, request):
+                self._execute_queued_mutation(runtime, request)
         finally:
             if not runtime.mutation_requests.empty():
                 runtime.command_event.set()
             else:
                 runtime.append_wait_deadline = None
+                with runtime.lock:
+                    runtime.stale_items.clear()
+
+    def _mark_items_changed_remotely(self, runtime: _DatabaseRuntime, batch) -> None:
+        with runtime.lock:
+            own = set(runtime.own_operation_ids)
+        changed = {
+            change.resource.lease_identity
+            for change in batch.changes
+            if change.transaction_id not in own
+        }
+        if not changed:
+            return
+        with runtime.mutation_requests.mutex:
+            queued = tuple(runtime.mutation_requests.queue)
+        waiting = changed & {
+            resource.lease_identity
+            for request in queued
+            for resource in request.resources
+            if not appends_to_collection(request.typed_request.mutation_type, resource)
+        }
+        if not waiting:
+            return
+        with runtime.lock:
+            for identity in waiting:
+                runtime.stale_items[identity] = runtime.queued_sequence
+
+    def _drop_queued_behind_stale_write(
+        self, runtime: _DatabaseRuntime, request: _QueuedMutation
+    ) -> bool:
+        with runtime.lock:
+            stale = next(
+                (
+                    resource
+                    for resource in request.resources
+                    if request.sequence
+                    <= runtime.stale_items.get(resource.lease_identity, 0)
+                    and not appends_to_collection(
+                        request.typed_request.mutation_type, resource
+                    )
+                ),
+                None,
+            )
+
+        if stale is None:
+            return False
+        logger.info(
+            "SQL mutation %s was queued before a stale write of %s:%s and is "
+            "dropped with it",
+            request.operation_id,
+            stale.resource_type,
+            stale.resource_id,
+        )
+        self._dispatch_mutation_result(
+            request.callback,
+            QueuedMutationResult(
+                database_id=request.database_id,
+                runtime_generation=request.runtime_generation,
+                operation_id=request.operation_id,
+                outcome_status=MutationOutcomeStatus.CONFLICT,
+                message=WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
+                conflict=SynchronizationConflict(
+                    database_id=request.database_id,
+                    resource=stale,
+                    reason=WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
+                ),
+            ),
+        )
+        return True
 
     def _execute_queued_mutation(
         self, runtime: _DatabaseRuntime, request: _QueuedMutation
@@ -1957,6 +2074,7 @@ class SqlCollaborationCoordinator:
                 lock_holder=(
                     exc.lock_holder if isinstance(exc, DatabaseCatalogError) else None
                 ),
+                connection_lost=isinstance(exc, OSError),
             )
         except (RuntimeError, ValueError) as exc:
             attempt.result = QueuedMutationResult(
@@ -2339,6 +2457,18 @@ class SqlCollaborationCoordinator:
             )
             if cleanup_failure is not None:
                 attempt.failure = cleanup_failure
+        conflict = attempt.result.conflict
+        if (
+            conflict is not None
+            and conflict.kind == SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY
+        ):
+            with runtime.lock:
+                runtime.stale_write_catch_up = True
+                for resource in request.resources:
+                    runtime.stale_items[resource.lease_identity] = (
+                        runtime.queued_sequence
+                    )
+
         if attempt.result.outcome_status == MutationOutcomeStatus.COMMITTED:
             self._enter_projecting_state(request, attempt)
         if (
@@ -2567,8 +2697,103 @@ class SqlCollaborationCoordinator:
         self._local_drafts.finish(draft_id)
         return cleanup_failure
 
+    @staticmethod
+    def _waiting_for_reconnect(runtime: _DatabaseRuntime) -> bool:
+        with runtime.lock:
+            return runtime.drop_started_at is not None
+
+    def _keep_queued_writes(self, runtime: _DatabaseRuntime) -> None:
+
+        with runtime.mutation_requests.mutex:
+            kept = tuple(runtime.mutation_requests.queue)
+        resources = tuple({r for request in kept for r in request.resources})
+        cached = self._concurrency_tokens.tokens_for_resources(
+            runtime.database_id, resources
+        )
+        with runtime.lock:
+            for resource, token in cached:
+                runtime.tokens_before_drop.setdefault(resource, token)
+            runtime.kept_resources.update(resources)
+            dropped_now = runtime.drop_started_at is None
+            if dropped_now:
+                runtime.drop_started_at = self._clock()
+        if dropped_now and kept:
+            logger.info(
+                "%d queued SQL writes for %s wait for the reconnect",
+                len(kept),
+                runtime.database_id,
+            )
+
+    def _expire_kept_writes(self, runtime: _DatabaseRuntime) -> bool:
+        with runtime.lock:
+            started = runtime.drop_started_at
+        if started is None or self._clock() - started <= KEPT_WRITES_MAX_SECONDS:
+            return False
+        self._clear_kept_writes(runtime)
+        if runtime.mutation_requests.qsize():
+            logger.info(
+                "Queued SQL writes for %s waited longer than %.0f s and are not sent",
+                runtime.database_id,
+                KEPT_WRITES_MAX_SECONDS,
+            )
+        self._reject_pending_mutations(
+            runtime,
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CONNECTION_WAS_LOST_FOR_TOO_LONG,
+            connection_lost=True,
+        )
+        return True
+
+    def _settle_kept_writes(self, runtime: _DatabaseRuntime) -> None:
+        with runtime.lock:
+            started = runtime.drop_started_at
+            resources = tuple(runtime.kept_resources)
+            before = dict(runtime.tokens_before_drop)
+        if started is None or self._expire_kept_writes(runtime):
+            return
+        server = dict(
+            self._concurrency_tokens.read_server_tokens(runtime.database_id, resources)
+        )
+        changed = [
+            resource
+            for resource in resources
+            if resource in before and server.get(resource) != before[resource]
+        ]
+        self._clear_kept_writes(runtime)
+        with runtime.lock:
+            for resource in changed:
+                runtime.stale_items[resource.lease_identity] = runtime.queued_sequence
+        self._renew_lost_lease_handles(runtime)
+
+    @staticmethod
+    def _clear_kept_writes(runtime: _DatabaseRuntime) -> None:
+        with runtime.lock:
+            runtime.drop_started_at = None
+            runtime.tokens_before_drop.clear()
+            runtime.kept_resources.clear()
+
+    def _renew_lost_lease_handles(self, runtime: _DatabaseRuntime) -> None:
+        with runtime.mutation_requests.mutex:
+            pending = runtime.mutation_requests.queue
+            renewed = [
+                replace(request, edit_lease_handle=None)
+                if request.edit_lease_handle is not None
+                and not self._lease_handle_is_live(request.edit_lease_handle)
+                else request
+                for request in pending
+            ]
+            pending.clear()
+            pending.extend(renewed)
+
+    def _lease_handle_is_live(self, handle: EditLeaseHandle) -> bool:
+        draft = self._local_drafts.get(handle.draft_id)
+        return draft is not None and draft.state == LocalDraftState.ACTIVE
+
     def _reject_pending_mutations(
-        self, runtime: _DatabaseRuntime, message: str
+        self,
+        runtime: _DatabaseRuntime,
+        message: str,
+        *,
+        connection_lost: bool = False,
     ) -> None:
         dispatch_failure: Exception | None = None
         while True:
@@ -2585,6 +2810,7 @@ class SqlCollaborationCoordinator:
                         operation_id=request.operation_id,
                         outcome_status=MutationOutcomeStatus.CANCELLED_BEFORE_START,
                         message=message,
+                        connection_lost=connection_lost,
                     ),
                 )
             except Exception as exc:
@@ -2953,6 +3179,7 @@ class SqlCollaborationCoordinator:
                 )
                 continue
             acquired = []
+            caught_up = True
             try:
                 self._concurrency_tokens.ensure_resources_loaded(
                     request.database_id,
@@ -2973,7 +3200,7 @@ class SqlCollaborationCoordinator:
                             request.operation_id,
                         )
                     )
-                self._catch_up_before_grant(runtime, request)
+                caught_up = self._catch_up_before_grant(runtime, request)
                 self._local_drafts.activate(
                     draft_id,
                     tuple(acquired) + borrowed,
@@ -3084,12 +3311,13 @@ class SqlCollaborationCoordinator:
                 EditLeaseResult(
                     True,
                     handle=handle,
+                    values_may_be_stale=not caught_up,
                 ),
             )
 
     def _catch_up_before_grant(
         self, runtime: _DatabaseRuntime, request: EditLeaseRequest
-    ) -> None:
+    ) -> bool:
         database_id = request.database_id
         server = self._concurrency_tokens.read_server_tokens(
             database_id, request.resources
@@ -3100,8 +3328,8 @@ class SqlCollaborationCoordinator:
             )
         )
         if all(cached.get(resource) == token for resource, token in server):
-            return
-        if not self._feed_caught_up(runtime):
+            return True
+        if not self._feed_caught_up(runtime, LEASE_CATCH_UP_SECONDS):
             logger.info(
                 "SQL edit lock %s on %s granted with cached versions: the change "
                 "feed had not caught up within %.1f s",
@@ -3113,17 +3341,48 @@ class SqlCollaborationCoordinator:
                 ),
                 LEASE_CATCH_UP_SECONDS,
             )
-            return
+            return False
         self._concurrency_tokens.adopt_server_tokens(database_id, server)
+
         self._local_drafts.set_base_tokens(
             request.draft_id,
             self._concurrency_tokens.tokens_for_resources(
                 database_id, request.resources
             ),
         )
+        return True
 
-    def _feed_caught_up(self, runtime: _DatabaseRuntime) -> bool:
-        deadline = self._clock() + LEASE_CATCH_UP_SECONDS
+    def _catch_up_after_stale_write(self, runtime: _DatabaseRuntime) -> None:
+        with runtime.lock:
+            requested = runtime.stale_write_catch_up
+            runtime.stale_write_catch_up = False
+            if not requested or runtime.session is None:
+                return
+            session_generation = runtime.session_generation
+        if self._feed_caught_up(runtime, STALE_WRITE_CATCH_UP_SECONDS):
+            return
+        if runtime.stop_event.is_set():
+            return
+        logger.info(
+            SQL_COLLABORATION_COORDINATOR_LOG_THE_CHANGE_FEED_DID_NOT_CATCH_UP,
+            STALE_WRITE_CATCH_UP_SECONDS,
+        )
+        with runtime.lock:
+            runtime.pending_delivery = True
+        self._dispatcher.dispatch(
+            self._on_session_reconciliation_required,
+            (
+                runtime.database_id,
+                runtime.generation,
+                session_generation,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CHANGES_FROM_ANOTHER_SESSION_DID_NOT,
+            ),
+        )
+
+    def _feed_caught_up(self, runtime: _DatabaseRuntime, seconds: float) -> bool:
+
+        deadline = self._clock() + seconds
+
         polled = False
         while True:
             with runtime.lock:
@@ -3131,10 +3390,12 @@ class SqlCollaborationCoordinator:
                 caught_up = (
                     runtime.acknowledged_version >= runtime.observed_high_water_version
                 )
+                recovering = runtime.recovery_requested
             if polled and not pending and caught_up:
                 return True
-            if self._clock() >= deadline:
+            if recovering or self._clock() >= deadline:
                 return False
+
             if pending or polled:
                 if runtime.stop_event.wait(_CATCH_UP_STEP_SECONDS):
                     return False
@@ -3488,6 +3749,7 @@ class SqlCollaborationCoordinator:
             return
         if not batch.changes and batch.delivered_through_version == acknowledged:
             return
+        self._mark_items_changed_remotely(runtime, poll_result.remote_batch.batch)
         with runtime.lock:
             runtime.pending_delivery = True
         self._dispatcher.dispatch(
@@ -3538,7 +3800,11 @@ class SqlCollaborationCoordinator:
 
     def _recover_journaled_operations(self, runtime: _DatabaseRuntime) -> None:
         records = self._journaled_operations(runtime)
+        with runtime.mutation_requests.mutex:
+            kept = {request.operation_id for request in runtime.mutation_requests.queue}
         for record in records:
+            if record.operation_id in kept:
+                continue
             try:
                 durable = self._store.query_operation(
                     runtime.database_id,
@@ -4143,8 +4409,10 @@ class SqlCollaborationCoordinator:
         runtime: _DatabaseRuntime,
         message: str,
         state: SynchronizationState = SynchronizationState.DISCONNECTED,
+        *,
+        keep_queued: bool = False,
     ) -> None:
-        self._reset_session(runtime)
+        self._reset_session(runtime, keep_queued=keep_queued)
         with runtime.lock:
             session_generation = runtime.session_generation
         runtime.ready_event.clear()
@@ -4164,15 +4432,20 @@ class SqlCollaborationCoordinator:
         runtime: _DatabaseRuntime,
         *,
         close_reason: str = "trust-lost",
+        keep_queued: bool = False,
     ) -> None:
         with runtime.lock:
             if runtime.session is not None:
                 runtime.session_generation += 1
         try:
-            self._reject_pending_mutations(
-                runtime,
-                SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
-            )
+            if keep_queued:
+                self._keep_queued_writes(runtime)
+            else:
+                self._reject_pending_mutations(
+                    runtime,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
+                )
+
         except Exception:
             runtime.cleanup_errors.append(
                 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_WORKER_COULD_NOT

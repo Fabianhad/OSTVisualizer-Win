@@ -10,8 +10,15 @@ from ost_visualizer.presentation.config import LOCK_REFUSAL_NOTICE_MS
 from ost_visualizer.presentation.texts import (
     STATUS_PANEL_STATUS_ACTIVATED,
     STATUS_PANEL_STATUS_NOT_ACTIVATED,
+    STATUS_PANEL_STATUS_SQL_CHANGES_WAITING,
+    STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN,
     STATUS_PANEL_STATUS_SQL_CONNECTED,
+    STATUS_PANEL_STATUS_SQL_CONNECTING,
+    STATUS_PANEL_STATUS_SQL_DISCONNECTED,
+    STATUS_PANEL_STATUS_SQL_ONE_CHANGE_WAITING,
+    STATUS_PANEL_STATUS_SQL_RECOVERING,
     STATUS_PANEL_STATUS_SQL_RELOAD_REQUIRED,
+    STATUS_PANEL_STATUS_SQL_SAVING,
 )
 
 
@@ -358,7 +365,7 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
                 panel.show_lock_refusal_notice(self.HELD)
                 self.assertEqual(self._shown(panel), "")
                 self.assertEqual(panel.collaboration_label.text(), before)
-        for state in ("reconciliation_required", "conflicted", "disconnected"):
+        for state in ("reconciliation_required", "conflicted"):
             with self.subTest(state=state):
                 panel = self._panel()
                 panel.set_collaboration_state(state, "Reload")
@@ -366,6 +373,17 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
                 panel.show_lock_refusal_notice(self.HELD)
                 self.assertEqual(self._shown(panel), "")
                 self.assertEqual(panel.collaboration_label.text(), before)
+
+    def test_a_dropped_connection_still_shows_the_notice(self):
+        """2026-12-18: a network drop is a passing state, so the one message
+        about a change that was not saved is shown, not hidden by it."""
+        panel = self._panel()
+        panel.set_collaboration_state("disconnected", "Connection unavailable")
+        panel.show_lock_refusal_notice(self.HELD)
+        self.assertEqual(self._shown(panel), self.HELD)
+        self.assertEqual(
+            panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_DISCONNECTED
+        )
 
     def test_a_more_important_status_removes_a_shown_notice(self):
         panel = self._panel()
@@ -383,6 +401,86 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
         self.assertEqual(self._shown(panel), self.HELD)
         QtTest.QTest.qWait(150)
         self.assertEqual(self._shown(panel), written)
+
+
+class StatusPanelWaitingChangesTests(unittest.TestCase):
+    """2026-12-18: while the connection is down the status bar counts the
+    changes waiting to be saved; a healthy connection shows no count."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _panel(self):
+        panel = StatusPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.set_collaboration_state("healthy", "Connected")
+        return panel
+
+    def test_queued_writes_and_delayed_saves_are_counted_while_disconnected(self):
+        panel = self._panel()
+        panel.set_collaboration_mutation_state("queued", 2, "Saving")
+        panel.set_waiting_saves(1)
+        self.assertEqual(
+            panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_SAVING
+        )
+        panel.set_collaboration_state("disconnected", "Connection unavailable")
+        self.assertEqual(
+            panel.collaboration_label.text(),
+            STATUS_PANEL_STATUS_SQL_CHANGES_WAITING.format(
+                state=STATUS_PANEL_STATUS_SQL_DISCONNECTED, count=3
+            ),
+        )
+        panel.set_collaboration_state("connecting", "Reconnecting")
+        self.assertEqual(
+            panel.collaboration_label.text(),
+            STATUS_PANEL_STATUS_SQL_CHANGES_WAITING.format(
+                state=STATUS_PANEL_STATUS_SQL_CONNECTING, count=3
+            ),
+        )
+
+    def test_the_count_never_covers_a_more_important_status(self):
+        panel = self._panel()
+        panel.set_waiting_saves(2)
+        panel.set_collaboration_mutation_state("uncertain", 1, "Unknown")
+        panel.set_collaboration_state("disconnected", "Connection unavailable")
+        self.assertEqual(
+            panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN
+        )
+        panel.set_collaboration_mutation_state("recovering", 1, "Recovering")
+        panel.set_collaboration_state("connecting", "Reconnecting")
+        self.assertEqual(
+            panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_RECOVERING
+        )
+        panel.set_collaboration_state("reconciliation_required", "Reload")
+        self.assertEqual(
+            panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_RELOAD_REQUIRED
+        )
+
+    def test_one_waiting_change_reads_in_the_singular(self):
+        panel = self._panel()
+        panel.set_collaboration_state("disconnected", "Connection unavailable")
+        panel.set_waiting_saves(1)
+        self.assertEqual(
+            panel.collaboration_label.text(),
+            STATUS_PANEL_STATUS_SQL_ONE_CHANGE_WAITING.format(
+                state=STATUS_PANEL_STATUS_SQL_DISCONNECTED
+            ),
+        )
+
+    def test_the_count_goes_once_the_connection_is_back(self):
+        panel = self._panel()
+        panel.set_collaboration_state("disconnected", "Connection unavailable")
+        panel.set_waiting_saves(2)
+        panel.set_collaboration_state("healthy", "Connected")
+        self.assertEqual(
+            panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_CONNECTED
+        )
+        panel.set_waiting_saves(0)
+        panel.set_collaboration_state("disconnected", "Connection unavailable")
+        self.assertEqual(
+            panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_DISCONNECTED
+        )
 
 
 if __name__ == "__main__":

@@ -44,7 +44,8 @@ from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
 from ost_visualizer.presentation.texts import (
-    UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION,
+    UI_EVENT_COORDINATOR_LABEL_A_TAKEOFF,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED,
 )
 from ost_visualizer.presentation.utils import messagebox
 from ost_visualizer.shared.texts import (
@@ -908,7 +909,7 @@ class PlainRefusalTextTests(_LockLifecycleBase):
 class LockRefusalWithoutReloadTests(_LockLifecycleBase):
     """A writer's lock refusal is not stale data: the refused session keeps its
     view, its selection lock and an empty queue, and does not reload. A stale
-    revision still reloads."""
+    revision publishes its conflict for the status notice and catch-up."""
 
     def conflicts(self, client) -> list[dict]:
         seen: list[dict] = []
@@ -974,7 +975,7 @@ class LockRefusalWithoutReloadTests(_LockLifecycleBase):
             self.move(a, 80).outcome_status, MutationOutcomeStatus.COMMITTED
         )
 
-    def test_a_stale_revision_still_reloads(self):
+    def test_a_stale_revision_publishes_its_conflict(self):
         a, _b = self.clients
         self.assertTrue(self.select(a), self.state())
         seen = self.conflicts(a)
@@ -989,11 +990,11 @@ class LockRefusalWithoutReloadTests(_LockLifecycleBase):
         self.assertTrue(self.model.settle(), self.state())
 
 
-class StaleWriteReloadsQuietlyTests(_LockLifecycleBase):
+class StaleWriteIsDroppedTests(_LockLifecycleBase):
     """2026-12-18: on two real coordinators, a write refused for a stale
-    revision with nothing local to lose reloads through the bounded recovery
-    with a short status message and no dialog; with an open editor the
-    Reload / Cancel dialog stays."""
+    revision is dropped with a short status message and no dialog, and the
+    session keeps its selection, its open editor and its locks; no reload.
+    tests/integration/sql/test_stale_write_catch_up.py covers the catch-up."""
 
     refused_move = LockRefusalWithoutReloadTests.refused_move
 
@@ -1043,7 +1044,13 @@ class StaleWriteReloadsQuietlyTests(_LockLifecycleBase):
         ui.main_window = None
         ui.event_bus = client.events
         ui._prepare_for_modal_mutation_error = lambda _database_id: None
-        ui._deferred_persistence = SimpleNamespace(cancel_for_file=lambda _id: None)
+        ui._deferred_persistence = SimpleNamespace(
+            cancel_for_file=lambda _id: None,
+            hold_file=lambda _id: None,
+            release_file=lambda _id: None,
+            held_count=lambda _id: 0,
+        )
+
         ui.ui_state_manager = SimpleNamespace(selected_file_path=client.database_id)
         ui._plan_view_handler = None
         ui._placement = SimpleNamespace(force_exit=lambda: None)
@@ -1055,7 +1062,7 @@ class StaleWriteReloadsQuietlyTests(_LockLifecycleBase):
         )
         return panel
 
-    def test_a_stale_write_without_a_draft_reloads_without_a_dialog(self):
+    def test_a_stale_write_is_dropped_without_a_dialog_or_a_reload(self):
         a, _b = self.clients
         self.assertTrue(self.select(a), self.state())
         panel = self.ui(a)
@@ -1069,7 +1076,11 @@ class StaleWriteReloadsQuietlyTests(_LockLifecycleBase):
         self.assertEqual(self.dialogs, [])
         self.assertEqual(
             shown,
-            [UI_EVENT_COORDINATOR_MESSAGE_THE_PLAN_WAS_UPDATED_IN_ANOTHER_SESSION],
+            [
+                UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED.format(
+                    item=UI_EVENT_COORDINATOR_LABEL_A_TAKEOFF
+                )
+            ],
         )
         self.assertTrue(
             self.rounds(lambda: a.state() == SynchronizationState.HEALTHY),
@@ -1078,7 +1089,7 @@ class StaleWriteReloadsQuietlyTests(_LockLifecycleBase):
         self.assertTrue(self.model.settle(), self.state())
         self.assertEqual(convergence_violations(self.model), [])
 
-    def test_an_open_editor_keeps_the_dialog(self):
+    def test_an_open_editor_stays_open_without_a_dialog(self):
         a, _b = self.clients
         self.assertTrue(self.select(a), self.state())
         a.open_dialog("edit condition", (self.conditions[0],))
@@ -1086,8 +1097,11 @@ class StaleWriteReloadsQuietlyTests(_LockLifecycleBase):
         self.assertIn("edit condition", a.dialogs, self.state())
         self.ui(a)
         self.refused_move(a, SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY)
-        self.assertEqual(len(self.created), 1)
+        self.rounds(count=5)
+        self.assertEqual(self.created, [])
         self.assertEqual(self.dialogs, [])
+        self.assertIn("edit condition", a.dialogs, self.state())
+        self.assertIn(self.resource.lease_identity, a.leases, self.state())
         a.close_dialog("edit condition")
 
 

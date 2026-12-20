@@ -642,6 +642,17 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_RUNTIME_CHANGED_BEFORE_THE = (
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_LOCAL_EDIT_WAS_CANCELLED_BEFORE = (
     "The local edit was cancelled before its lease became active."
 )
+SQL_COLLABORATION_COORDINATOR_LOG_THE_CHANGE_FEED_DID_NOT_CATCH_UP = (
+    "The change feed did not catch up within %.1f s after a stale SQL write; "
+    "the bid reloads"
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CONNECTION_WAS_LOST_FOR_TOO_LONG = (
+    "The connection to the database was lost for too long, so the changes "
+    "waiting to be saved were not saved."
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CHANGES_FROM_ANOTHER_SESSION_DID_NOT = (
+    "The changes from another session did not arrive in time, so the bid is reloading."
+)
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_CHANGE_FEED_WAS_RESET = (
     "The SQL change feed was reset."
 )
