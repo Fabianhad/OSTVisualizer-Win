@@ -12,8 +12,13 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     MutationRejectionReason,
     QueuedMutationResult,
+    ResourceRef,
+    SynchronizationConflict,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.services.selection_commands import (
@@ -24,6 +29,8 @@ from ost_visualizer.presentation.services.undo_redo_service import (
     MutationHistoryState,
     TakeoffHistoryTarget,
     UndoRedoService,
+    condition_history_changes,
+    remote_content_history_changes,
 )
 from ost_visualizer.presentation.texts import (
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE,
@@ -465,7 +472,7 @@ class UndoRedoServiceTests(unittest.TestCase):
         self.assertFalse(self.service.can_undo())
         self.assertFalse(target.available)
 
-    def test_conflicting_history_operation_freezes_the_entry(self):
+    def test_a_conflicting_history_operation_drops_the_entry(self):
         self.service.push(
             lambda complete: complete(
                 QueuedMutationResult(
@@ -567,7 +574,6 @@ class UndoRedoServiceLabelTests(unittest.TestCase):
             MutationHistoryState.UNDO_PENDING,
             MutationHistoryState.REDO_PENDING,
             MutationHistoryState.UNCERTAIN,
-            MutationHistoryState.CONFLICTED,
         ):
             with self.subTest(state=state):
                 changes = []
@@ -1010,10 +1016,10 @@ class UndoRedoServiceBidLockedRejectionTests(unittest.TestCase):
     """Decision B4: a history replay whose queued write the SQL writer then refused
     with REJECTED / bid_locked (the lock flag was stale when the replay was queued) is
     a plain refusal, like the queue-time ActiveBidLockedError: the entry returns to
-    READY on the stack it came from (not CONFLICTED, not moved, still replayable once
+    READY on the stack it came from (not dropped, not moved, still replayable once
     the Bid is unlocked), the in-flight guard is released and nothing is logged by the
-    service (the coordinator's hook logs the one warning). A CONFLICT outcome still
-    marks the entry CONFLICTED."""
+    service (the coordinator's hook logs the one warning). A CONFLICT outcome drops
+    the entry (Phase B)."""
 
     def setUp(self):
         self.history = UndoRedoService()
@@ -1087,13 +1093,14 @@ class UndoRedoServiceBidLockedRejectionTests(unittest.TestCase):
             [label for label, _ in self.submitted], ["undo", "redo", "redo"]
         )
 
-    def test_a_conflict_outcome_still_marks_the_entry_conflicted(self):
-        # negative control: only the refusal reason is a plain refusal
+    def test_a_conflict_outcome_drops_the_entry_instead(self):
         self.history.push(self._submit("undo"), self._submit("redo"))
         entry = self.history._undo_stack[-1]
         self.history.undo()
         self.submitted[0][1](self._result(MutationOutcomeStatus.CONFLICT))
-        self.assertEqual(entry.state, MutationHistoryState.CONFLICTED)
+        self.assertNotIn(entry, self.history._undo_stack)
+        self.assertNotIn(entry, self.history._redo_stack)
+        self.assertFalse(self.history.can_undo())
         self.history.undo()
         self.assertEqual(len(self.submitted), 1)
 
@@ -1104,3 +1111,415 @@ class UndoRedoServiceBidLockedRejectionTests(unittest.TestCase):
         self.submitted[0][1](self._result(MutationOutcomeStatus.REJECTED))
         self.assertEqual(entry.state, MutationHistoryState.READY)
         self.assertTrue(self.history.can_undo())
+
+
+_HISTORY_BID = BidRef("database", "7")
+
+
+def _history_result(status, conflict=None):
+    return QueuedMutationResult(
+        database_id="database",
+        runtime_generation=1,
+        operation_id=str(uuid.uuid4()),
+        outcome_status=status,
+        conflict=conflict,
+    )
+
+
+def _refused():
+    return _history_result(
+        MutationOutcomeStatus.CONFLICT,
+        SynchronizationConflict(
+            "database", ResourceRef("takeoff", "10", 7), "changed elsewhere"
+        ),
+    )
+
+
+class _RecordingHistory:
+    def __init__(self, test):
+        self.history = UndoRedoService()
+        self.history.set_active_bid(_HISTORY_BID)
+        self.submitted = []
+        self.changes = 0
+        self.history.set_change_callback(self._changed)
+        test.addCleanup(self.history.clear)
+
+    def _changed(self):
+        self.changes += 1
+
+    def push(self, name, takeoffs=(), annotations=(), dependencies=()):
+        def submit(label):
+            return lambda complete: self.submitted.append((label, complete))
+
+        self.history.push(
+            submit(name + ":undo"),
+            submit(name + ":redo"),
+            takeoff_targets=tuple(
+                TakeoffHistoryTarget(_HISTORY_BID, "20", uid) for uid in takeoffs
+            ),
+            annotation_targets=tuple(
+                AnnotationHistoryTarget(_HISTORY_BID, "20", kind, uid)
+                for kind, uid in annotations
+            ),
+            dependencies=tuple(dependencies),
+        )
+
+    def complete_last(self, result):
+        self.submitted[-1][1](result)
+
+    def undo_all(self):
+        order = []
+        while self.history.can_undo():
+            self.history.undo()
+            order.append(self.submitted[-1][0])
+            self.complete_last(_history_result(MutationOutcomeStatus.COMMITTED))
+        return order
+
+
+class RemoteChangeHistoryTests(unittest.TestCase):
+    """Phase B: a remote change drops only the history entries that touch an item it
+    changed (their own takeoffs and annotations, or a dependency they replay, such as
+    the condition a placement used). Entries that record nothing are dropped by any
+    remote change, as the whole history was before."""
+
+    def setUp(self):
+        self.recorded = _RecordingHistory(self)
+        self.history = self.recorded.history
+
+    def test_a_remote_change_keeps_the_entries_that_do_not_touch_it(self):
+        self.recorded.push("a", takeoffs=("10",))
+        self.recorded.push("b", annotations=(("text", "50"),))
+        self.recorded.push("c", takeoffs=("11",))
+        dropped = self.history.invalidate_remote_changes(
+            _HISTORY_BID, resources=(("takeoff", "10"),)
+        )
+        self.assertEqual(dropped, 1)
+        self.assertEqual(self.recorded.undo_all(), ["c:undo", "b:undo"])
+
+    def test_an_annotation_is_matched_by_its_type_and_uid(self):
+        self.recorded.push("a", annotations=(("text", "50"),))
+        self.recorded.push("b", annotations=(("arrow", "50"),))
+        self.history.invalidate_remote_changes(
+            _HISTORY_BID, resources=(("annotation", "text/50"),)
+        )
+        self.assertEqual(self.recorded.undo_all(), ["b:undo"])
+
+    def test_a_touched_entry_is_dropped_from_the_redo_stack_too(self):
+        self.recorded.push("a", takeoffs=("10",))
+        self.recorded.push("b", takeoffs=("11",))
+        self.history.undo()
+        self.recorded.complete_last(_history_result(MutationOutcomeStatus.COMMITTED))
+        self.assertTrue(self.history.can_redo())
+        self.history.invalidate_remote_changes(
+            _HISTORY_BID, resources=(("takeoff", "11"),)
+        )
+        self.assertFalse(self.history.can_redo())
+        self.assertEqual(self.recorded.undo_all(), ["a:undo"])
+
+    def test_an_entry_is_dropped_when_a_dependency_it_replays_changed(self):
+        self.recorded.push(
+            "place", takeoffs=("10",), dependencies=(("condition", "5"),)
+        )
+        self.recorded.push("move", takeoffs=("11",))
+        self.assertEqual(
+            self.history.invalidate_remote_changes(
+                _HISTORY_BID, resources=(("condition", "6"),)
+            ),
+            0,
+        )
+        self.history.invalidate_remote_changes(
+            _HISTORY_BID, resources=(("condition", "5"),)
+        )
+        self.assertEqual(self.recorded.undo_all(), ["move:undo"])
+
+    def test_an_unknown_change_of_a_type_drops_every_entry_of_that_type(self):
+        self.recorded.push("a", takeoffs=("10",))
+        self.recorded.push("b", annotations=(("dimension", "51"),))
+        self.history.invalidate_remote_changes(
+            _HISTORY_BID, unknown_types=("annotation",)
+        )
+        self.assertEqual(self.recorded.undo_all(), ["a:undo"])
+
+    def test_an_entry_that_records_nothing_is_dropped_by_any_remote_change(self):
+        self.recorded.push("scoped", takeoffs=("10",))
+        self.recorded.push("unscoped")
+        self.history.invalidate_remote_changes(
+            _HISTORY_BID, resources=(("takeoff", "99"),)
+        )
+        self.assertEqual(self.recorded.undo_all(), ["scoped:undo"])
+
+    def test_no_change_and_another_bid_drop_nothing(self):
+        self.recorded.push("unscoped")
+        changes = self.recorded.changes
+        self.assertEqual(self.history.invalidate_remote_changes(_HISTORY_BID), 0)
+        self.assertEqual(
+            self.history.invalidate_remote_changes(
+                BidRef("database", "8"), resources=(("takeoff", "10"),)
+            ),
+            0,
+        )
+        self.assertEqual(self.recorded.changes, changes)
+        self.assertTrue(self.history.can_undo())
+
+    def test_dropping_entries_notifies_once(self):
+        self.recorded.push("a", takeoffs=("10",))
+        self.recorded.push("b", takeoffs=("10",))
+        changes = self.recorded.changes
+        self.history.invalidate_remote_changes(
+            _HISTORY_BID, resources=(("takeoff", "10"),)
+        )
+        self.assertEqual(self.recorded.changes - changes, 1)
+        self.assertFalse(self.history.can_undo())
+
+    def test_an_entry_in_flight_is_left_to_its_result(self):
+        self.recorded.push("a", takeoffs=("10",))
+        self.history.undo()
+        self.history.invalidate_remote_changes(
+            _HISTORY_BID, resources=(("takeoff", "10"),)
+        )
+        self.recorded.complete_last(_history_result(MutationOutcomeStatus.COMMITTED))
+        self.assertTrue(self.history.can_redo())
+
+    def test_a_restored_takeoff_is_matched_by_its_current_uid(self):
+        target = TakeoffHistoryTarget(_HISTORY_BID, "20", "10")
+        self.history.push(
+            lambda complete: None, lambda complete: None, takeoff_targets=(target,)
+        )
+        self.history.rebind_restored_takeoffs(
+            _HISTORY_BID, {("20", "10"): "30"}, (target,)
+        )
+        self.history.invalidate_remote_changes(
+            _HISTORY_BID, resources=(("takeoff", "10"),)
+        )
+        self.assertTrue(self.history.can_undo())
+        self.history.invalidate_remote_changes(
+            _HISTORY_BID, resources=(("takeoff", "30"),)
+        )
+        self.assertFalse(self.history.can_undo())
+
+
+class RefusedHistoryTransitionTests(unittest.TestCase):
+    """Phase B: an undo or redo the server refuses because its item changed in another
+    session first drops only that entry; the older entries stay usable. The refusal's
+    one status notice comes from the conflict event, not from the history."""
+
+    def setUp(self):
+        self.recorded = _RecordingHistory(self)
+        self.history = self.recorded.history
+
+    def test_a_refused_undo_drops_only_its_entry(self):
+        self.recorded.push("a", takeoffs=("10",))
+        self.recorded.push("b", takeoffs=("11",))
+        self.history.undo()
+        with patch(f"{_UNDO_MODULE}.show_error") as dialog:
+            self.recorded.complete_last(_refused())
+        dialog.assert_not_called()
+        self.assertFalse(self.history.can_redo())
+        self.assertEqual(self.recorded.undo_all(), ["a:undo"])
+
+    def test_a_refused_redo_drops_only_its_entry(self):
+        self.recorded.push("a", takeoffs=("10",))
+        self.recorded.push("b", takeoffs=("11",))
+        self.recorded.undo_all()
+        self.history.redo()
+        self.assertEqual(self.recorded.submitted[-1][0], "a:redo")
+        self.recorded.complete_last(_refused())
+        self.assertFalse(self.history.can_undo())
+        self.assertTrue(self.history.can_redo())
+        self.history.redo()
+        self.assertEqual(self.recorded.submitted[-1][0], "b:redo")
+
+    def test_a_conflict_without_a_conflict_record_is_refused_too(self):
+        self.recorded.push("a", takeoffs=("10",))
+        self.recorded.push("b", takeoffs=("11",))
+        self.history.undo()
+        self.recorded.complete_last(_history_result(MutationOutcomeStatus.CONFLICT))
+        self.assertEqual(self.recorded.undo_all(), ["a:undo"])
+
+    def test_a_late_second_result_changes_nothing(self):
+        self.recorded.push("a", takeoffs=("10",))
+        self.recorded.push("b", takeoffs=("11",))
+        self.history.undo()
+        complete = self.recorded.submitted[-1][1]
+        complete(_refused())
+        complete(_history_result(MutationOutcomeStatus.COMMITTED))
+        self.assertFalse(self.history.can_redo())
+        self.assertEqual(self.recorded.undo_all(), ["a:undo"])
+
+
+class RemoteChangeMappingTests(unittest.TestCase):
+    def test_changed_items_map_to_history_identities(self):
+        self.assertEqual(
+            remote_content_history_changes(
+                ["takeoffs", "annotations", "pages"],
+                {"takeoffs": ["10"], "annotations": ["text/50"], "pages": ["20"]},
+            ),
+            (
+                (("annotation", "text/50"), ("page", "20"), ("takeoff", "10")),
+                (),
+            ),
+        )
+
+    def test_a_family_without_item_uids_is_an_unknown_kind(self):
+        self.assertEqual(
+            remote_content_history_changes(["takeoffs", "layers"], {"takeoffs": []}),
+            ((), ("layer", "takeoff")),
+        )
+
+    def test_condition_changes_name_their_conditions(self):
+        self.assertEqual(
+            condition_history_changes(["5", "6"], ["update"]),
+            ((("condition", "5"), ("condition", "6")), ()),
+        )
+        self.assertEqual(condition_history_changes([], []), ((), ("condition",)))
+
+    def test_a_condition_delete_or_refresh_also_drops_takeoff_and_annotation_entries(
+        self,
+    ):
+        for operation in ("delete", "bulk_refresh"):
+            with self.subTest(operation=operation):
+                self.assertEqual(
+                    condition_history_changes(["5"], [operation]),
+                    ((("condition", "5"),), ("takeoff", "annotation")),
+                )
+
+
+class _HistoryModel:
+    """One session over a model server: local edits push history entries, other
+    sessions change items, and their changes reach this session's version cache only
+    when it polls. A history write sends the cached version of its item and of the
+    condition it replays, and the server refuses it when either changed first."""
+
+    TAKEOFFS = ("t1", "t2", "t3", "t4")
+    CONDITIONS = ("c1", "c2")
+    DEPENDENT_SHARE = 0.5
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.step = 0
+        self.server = {item: [0, 0] for item in (*self.TAKEOFFS, *self.CONDITIONS)}
+        self.cache = dict.fromkeys(self.server, 0)
+        self.remote_steps = {item: [] for item in self.server}
+        self.unpolled = set()
+        self.history = UndoRedoService()
+        self.history.set_active_bid(_HISTORY_BID)
+        self.meta = {}
+        self.problems = []
+        self.writes = 0
+
+    def kind(self, item):
+        return "condition" if item in self.CONDITIONS else "takeoff"
+
+    def entries(self):
+        return [
+            *self.history._undo_stack,
+            *self.history._redo_stack,
+        ]
+
+    def _write(self, entry_name, value, complete):
+        meta = self.meta[entry_name]
+        items = (meta["item"], *meta["deps"])
+        stale = [item for item in items if self.cache[item] != self.server[item][1]]
+        if stale:
+            if not any(item in self.unpolled for item in stale):
+                self.problems.append(f"{self.step}: needless refusal of {entry_name}")
+            complete(_refused())
+            return
+        later = [
+            item
+            for item in items
+            for remote_step in self.remote_steps[item]
+            if remote_step > meta["created"]
+        ]
+        if later:
+            self.problems.append(
+                f"{self.step}: {entry_name} wrote over remote changes of {later}"
+            )
+        self.writes += 1
+        self.server[meta["item"]] = [value, self.server[meta["item"]][1] + 1]
+        self.cache[meta["item"]] = self.server[meta["item"]][1]
+        complete(_history_result(MutationOutcomeStatus.COMMITTED))
+
+    def local_edit(self):
+        item = self.rng.choice(self.TAKEOFFS)
+        if self.cache[item] != self.server[item][1]:
+            return
+        old = self.server[item][0]
+        new = old + 1
+        self.server[item] = [new, self.server[item][1] + 1]
+        self.cache[item] = self.server[item][1]
+        name = f"e{self.step}"
+        deps = (
+            (self.rng.choice(self.CONDITIONS),)
+            if self.rng.random() < self.DEPENDENT_SHARE
+            else ()
+        )
+        self.meta[name] = {"item": item, "deps": deps, "created": self.step}
+        self.history.push(
+            lambda complete, name=name, old=old: self._write(name, old, complete),
+            lambda complete, name=name, new=new: self._write(name, new, complete),
+            takeoff_targets=(TakeoffHistoryTarget(_HISTORY_BID, "20", item),),
+            dependencies=tuple(("condition", dep) for dep in deps),
+        )
+
+    def remote_change(self):
+        item = self.rng.choice(tuple(self.server))
+        self.server[item] = [self.server[item][0] + 100, self.server[item][1] + 1]
+        self.remote_steps[item].append(self.step)
+        self.unpolled.add(item)
+
+    def poll(self):
+        if not self.unpolled:
+            return
+        before = {id(entry): entry for entry in self.entries()}
+        changed = sorted(self.unpolled)
+        for item in changed:
+            self.cache[item] = self.server[item][1]
+        self.unpolled.clear()
+        self.history.invalidate_remote_changes(
+            _HISTORY_BID, resources=[(self.kind(item), item) for item in changed]
+        )
+        after = {id(entry) for entry in self.entries()}
+        identities = {(self.kind(item), item) for item in changed}
+        for key, entry in before.items():
+            if key not in after and not entry.identities() & identities:
+                self.problems.append(f"{self.step}: a poll dropped an untouched entry")
+
+    def transition(self, undoing):
+        if not (self.history.can_undo() if undoing else self.history.can_redo()):
+            return
+        count = len(self.entries())
+        writes = self.writes
+        if undoing:
+            self.history.undo()
+        else:
+            self.history.redo()
+        if self.writes - writes > 1:
+            self.problems.append(f"{self.step}: one transition wrote twice")
+        if self.writes == writes and len(self.entries()) != count - 1:
+            self.problems.append(
+                f"{self.step}: a refusal did not drop exactly one entry"
+            )
+
+    def run(self, steps):
+        actions = (
+            self.local_edit,
+            self.remote_change,
+            self.poll,
+            lambda: self.transition(True),
+            lambda: self.transition(False),
+        )
+        for self.step in range(1, steps + 1):
+            self.rng.choice(actions)()
+        return self.problems
+
+
+def history_hunt(seed, steps=60):
+    return _HistoryModel(NonCryptographicRandom(seed)).run(steps)
+
+
+class HistoryRemoteChangeHuntTests(unittest.TestCase):
+    def test_random_edits_remote_changes_and_undo_follow_the_rules(self):
+        for seed in range(300):
+            with self.subTest(seed=seed):
+                self.assertEqual(history_hunt(seed), [])

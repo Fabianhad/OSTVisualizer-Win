@@ -153,6 +153,7 @@ class SynchronizationConflictEvent:
     blocks_database: bool = True
     draft_id: str = ""
     allowed_actions: list[str] = field(default_factory=list)
+    dependency: str = ""
 
 
 @dataclass

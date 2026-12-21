@@ -1718,6 +1718,7 @@ class CollaborationVocabularyTests(unittest.TestCase):
                 "bulk_refresh",
             ],
             "ChangeSourceKind": ["ost_visualizer", "external"],
+            "ConflictDependency": ["changed", "deleted"],
             "CollaborationMutationType": [
                 "takeoff_placement",
                 "plan_items_delete",
@@ -2332,7 +2333,24 @@ class AppendOnlyCollectionTests(unittest.TestCase):
                         )
                     )
 
+    def test_only_placements_and_pastes_ask_for_their_placers_locks(self):
+        asking = {
+            CollaborationMutationType.TAKEOFF_PLACEMENT,
+            CollaborationMutationType.PLAN_ITEMS_PASTE,
+        }
+        for mutation_type in CollaborationMutationType:
+            with self.subTest(mutation_type=mutation_type):
+                self.assertIs(
+                    collaboration_dtos.requests_placer_locks(mutation_type.value),
+                    mutation_type in asking,
+                )
+        self.assertEqual(
+            collaboration_dtos.PLACER_LOCKED_RESOURCE_TYPES,
+            frozenset({"takeoff", "annotation"}),
+        )
+
     def test_a_held_list_is_waited_for_a_few_seconds(self):
+
         self.assertGreaterEqual(collaboration_dtos.APPEND_LOCK_WAIT_SECONDS, 1)
         self.assertLessEqual(collaboration_dtos.APPEND_LOCK_WAIT_SECONDS, 5)
         self.assertGreater(collaboration_dtos.APPEND_LOCK_RETRY_SECONDS, 0)

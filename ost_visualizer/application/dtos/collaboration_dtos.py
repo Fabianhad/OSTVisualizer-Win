@@ -162,6 +162,24 @@ def appends_to_collection(mutation_type: str, resource: ResourceRef) -> bool:
     return resource.resource_type in appended
 
 
+PLACER_LOCKED_RESOURCE_TYPES = frozenset(
+    {
+        CollaborationResourceType.TAKEOFF.value,
+        CollaborationResourceType.ANNOTATION.value,
+    }
+)
+_PLACER_LOCK_MUTATION_TYPES = frozenset(
+    {
+        CollaborationMutationType.TAKEOFF_PLACEMENT.value,
+        CollaborationMutationType.PLAN_ITEMS_PASTE.value,
+    }
+)
+
+
+def requests_placer_locks(mutation_type: str) -> bool:
+    return mutation_type in _PLACER_LOCK_MUTATION_TYPES
+
+
 class MutationOutcomeStatus(StrEnum):
     COMMITTED = "committed"
     REJECTED = "rejected"
@@ -174,6 +192,11 @@ class MutationOutcomeStatus(StrEnum):
 
 class MutationRejectionReason(StrEnum):
     BID_LOCKED = "bid_locked"
+
+
+class ConflictDependency(StrEnum):
+    CHANGED = "changed"
+    DELETED = "deleted"
 
 
 def rejection_reason_message(reason: MutationRejectionReason) -> str:
@@ -456,6 +479,10 @@ def _canonical_mutation_value(value: Any) -> Any:
             ),
         )
     raise unsupported_collaboration_mutation_payload_value(type(value).__name__)
+
+
+def canonical_mutation_payload(payload: object) -> object:
+    return _canonical_mutation_value(payload)
 
 
 def canonical_mutation_request_hash(payload: object) -> str:
@@ -874,6 +901,7 @@ class MutationExecutionResult:
     conflict: SynchronizationConflict | None = None
     commit_attempted: bool = False
     consumed_lock_tokens: tuple[str, ...] = ()
+    created_locks: tuple[ResourceLock, ...] = ()
     rejection_reason: MutationRejectionReason | None = None
     user_message: str = field(default="", repr=False)
 
@@ -1043,12 +1071,15 @@ class DatabaseMutationRequest:
     block_bid_active_editors: bool = False
     bid_lock_exempt: bool = False
     retained_lock_tokens: tuple[str, ...] = ()
+    required_existing: tuple[ResourceRef, ...] = ()
+    lock_created_items: bool = False
 
     def __post_init__(self) -> None:
         try:
             operation_id = str(uuid.UUID(str(self.operation_id)))
         except ValueError as exc:
             raise database_mutation_operation_ids() from exc
+
         requested_type = self.mutation_type
         if isinstance(requested_type, CollaborationMutationType):
             requested_type = requested_type.value
@@ -1085,6 +1116,7 @@ class DatabaseMutationResult(Generic[T]):
     failure_reason: str | None = None
     commit_attempted: bool = False
     consumed_lock_tokens: tuple[str, ...] = ()
+    created_locks: tuple[ResourceLock, ...] = ()
     rejection_reason: MutationRejectionReason | None = None
 
     def __post_init__(self) -> None:

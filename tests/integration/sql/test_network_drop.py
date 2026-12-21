@@ -44,6 +44,8 @@ from ost_visualizer.presentation.managers.waiting_changes_close_guard import (
 from ost_visualizer.presentation.texts import (
     MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED,
     MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
+    UI_EVENT_COORDINATOR_LABEL_A_TAKEOFF as TAKEOFF_LABEL,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_UNCONFIRMED as UNCONFIRMED_NOTICE,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
     WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY,
     WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT,
@@ -54,6 +56,7 @@ from ost_visualizer.presentation.texts import (
 from ost_visualizer.presentation.utils import messagebox
 from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_LABEL_TAKEOFF_PROPERTIES,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_SENT_AS_THE_CONNECTION,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_WERE_NOT_SAVED,
@@ -706,7 +709,17 @@ def _hunt_one(test, seed):
     for _step in range(_HUNT_STEPS):
         uid = rng.choice(test.takeoffs)
         action = rng.choice(
-            ("drop", "long", "save", "edit", "remote", "wait", "expire", "drain")
+            (
+                "drop",
+                "long",
+                "save",
+                "unknown",
+                "edit",
+                "remote",
+                "wait",
+                "expire",
+                "drain",
+            )
         )
         if action == "expire":
             _rounds_with_a_short_limit(test, rng)
@@ -718,6 +731,10 @@ def _hunt_one(test, seed):
             test.drop(seconds=rng.uniform(5.0, _LEASE_OUTLASTING_SECONDS))
         elif action == "save":
             test.a.next_fault = "fail_after_lock"
+            test.a.store.go_offline(rng.uniform(1.0, _LEASE_OUTLASTING_SECONDS))
+            submitted.append(test.edit(test.a, uid, rng.randrange(1000)))
+        elif action == "unknown":
+            test.a.next_fault = rng.choice(("lost_reply", "lost_commit"))
             test.a.store.go_offline(rng.uniform(1.0, _LEASE_OUTLASTING_SECONDS))
             submitted.append(test.edit(test.a, uid, rng.randrange(1000)))
         elif action == "edit":
@@ -747,6 +764,200 @@ def _hunt_one(test, seed):
         broken.append("the status message stayed")
     broken.extend(convergence_violations(test.model))
     return broken
+
+
+class CommitUnknownAtADropTests(_DropBase):
+    """Phase D (2026-12-21): a save whose commit answer is lost with the
+    connection is resolved through the operation marker after the reconnect.
+    A save that committed is confirmed with no message; one that did not is
+    reported once in the status bar, never in a message box. The saves queued
+    behind it wait for the reconnect and are sent under the normal checks, so
+    each change is applied once or reported once."""
+
+    def unknown_behind_a_drop(self, fault, *writes, seconds=_SHORT_DROP_SECONDS):
+        self.a.next_fault = fault
+        self.a.store.go_offline(seconds)
+        return [self.edit(self.a, uid, x) for uid, x in writes]
+
+    def lost_notices(self):
+        return self.ui.notices.count(
+            UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE
+        )
+
+    def finish(self, *operations):
+        self.assertTrue(
+            self.rounds(lambda: all(self.outcome(op) is not None for op in operations)),
+            self.a.states[-6:],
+        )
+
+    def test_a_committed_save_is_confirmed_and_the_saves_behind_it_are_sent(self):
+        first, second, _third = self.takeoffs
+        unknown, same, other = self.unknown_behind_a_drop(
+            "lost_reply", (first, 1), (first, 5), (second, 2)
+        )
+        self.finish(unknown, same, other)
+        for operation in (unknown, same, other):
+            self.assertEqual(self.outcome(operation), MutationOutcomeStatus.COMMITTED)
+            self.assertEqual(_final_answers(operation), 1)
+        self.assertEqual((self.x(first), self.x(second)), (5, 2))
+        self.assertEqual(self.lost_notices(), 0, self.ui.notices)
+        self.assertEqual(self.boxes, [])
+        self.assertEqual(self.conflict_dialogs, [])
+        self.assertTrue(self.model.settle())
+        self.assertEqual(self.model.database.overwrites, [])
+        self.assertEqual(convergence_violations(self.model), [])
+
+    def test_a_save_that_did_not_commit_is_reported_once_and_the_rest_are_sent(self):
+        first, second, _third = self.takeoffs
+        unknown, same, other = self.unknown_behind_a_drop(
+            "lost_commit", (first, 1), (first, 5), (second, 2)
+        )
+        self.finish(unknown, same, other)
+        self.assertEqual(
+            self.outcome(unknown), MutationOutcomeStatus.FAILED_BEFORE_COMMIT
+        )
+        self.assertEqual(_final_answers(unknown), 1)
+        for operation in (same, other):
+            self.assertEqual(self.outcome(operation), MutationOutcomeStatus.COMMITTED)
+        self.assertEqual((self.x(first), self.x(second)), (5, 2))
+        self.assertEqual(self.lost_notices(), 1, self.ui.notices)
+        self.assertEqual(self.boxes, [])
+        self.assertEqual(self.conflict_dialogs, [])
+        self.assertTrue(self.model.settle())
+        self.assertEqual(convergence_violations(self.model), [])
+
+    def test_a_remote_change_after_an_own_unknown_commit_is_not_overwritten(self):
+        first, second, _third = self.takeoffs
+        unknown, same, other = self.unknown_behind_a_drop(
+            "lost_reply",
+            (first, 1),
+            (first, 5),
+            (second, 2),
+            seconds=_LEASE_OUTLASTING_SECONDS,
+        )
+        self.assertTrue(self.rounds(lambda: bool(unknown.results)))
+        self.assertEqual(same.results, [], "a kept write was answered early")
+        self.remote_change(first)
+        self.finish(unknown, same, other)
+        self.assertEqual(self.outcome(unknown), MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(self.outcome(same), MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(self.outcome(other), MutationOutcomeStatus.COMMITTED)
+        self.assertEqual((self.x(first), self.x(second)), (REMOTE_X, 2))
+        self.assertEqual(self.model.database.overwrites, [])
+        self.assertEqual(self.boxes, [])
+
+    def test_an_own_save_whose_versions_cannot_be_read_reports_the_change_behind_it(
+        self,
+    ):
+        """Gap audit (2026-12-21): when the versions our own recovered save
+        wrote cannot be read back, the change waiting behind it on the same
+        item is not sent; the user is told once in the status bar, with no
+        dialog and without blaming another session, and the other waiting
+        changes are sent."""
+        first, second, _third = self.takeoffs
+        self.a.store.arm("hydrate_operation", ValueError("model: unreadable history"))
+        unknown, same, other = self.unknown_behind_a_drop(
+            "lost_reply", (first, 1), (first, 5), (second, 2)
+        )
+        self.finish(unknown, same, other)
+        self.assertEqual(
+            [self.outcome(op) for op in (unknown, same, other)],
+            [
+                MutationOutcomeStatus.COMMITTED,
+                MutationOutcomeStatus.CONFLICT,
+                MutationOutcomeStatus.COMMITTED,
+            ],
+        )
+        self.assertEqual((self.x(first), self.x(second)), (1, 2))
+        self.assertEqual(
+            self.ui.notices, [UNCONFIRMED_NOTICE.format(item=TAKEOFF_LABEL)]
+        )
+        self.assertEqual(self.boxes, [])
+        self.assertEqual(self.conflict_dialogs, [])
+        self.assertTrue(self.model.settle())
+        self.assertEqual(convergence_violations(self.model), [])
+
+    def drain_on_unknown(self, fault):
+
+        self.a.next_fault = fault
+        self.a.store.go_offline(_SHORT_DROP_SECONDS)
+        write = self.edit(self.a, self.takeoffs[0], 7)
+        drain = _FileDrain(self, [write])
+        self.finish(write)
+        return write, drain
+
+    def test_a_file_drain_reports_a_save_whose_commit_is_unknown_as_unconfirmed(
+        self,
+    ):
+        for fault, outcome in (
+            ("lost_reply", MutationOutcomeStatus.COMMITTED),
+            ("lost_commit", MutationOutcomeStatus.FAILED_BEFORE_COMMIT),
+        ):
+            with self.subTest(fault=fault):
+                if fault != "lost_reply":
+                    self.doCleanups()
+                    self.setUp()
+                write, drain = self.drain_on_unknown(fault)
+                self.assertEqual(self.outcome(write), outcome)
+                self.assertEqual(
+                    drain.results,
+                    [
+                        (
+                            False,
+                            SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_SENT_AS_THE_CONNECTION,
+                        )
+                    ],
+                )
+                self.assertEqual(drain.broken(self), [])
+
+    def test_closing_during_a_drop_counts_an_unconfirmed_save_as_waiting(self):
+        unknown = self.unknown_behind_a_drop(
+            "lost_commit", (self.takeoffs[0], 1), seconds=_LEASE_OUTLASTING_SECONDS
+        )[0]
+        self.assertTrue(self.rounds(lambda: bool(unknown.results), count=5))
+        self.assertIsNone(self.outcome(unknown))
+        drained = []
+        self.a.coordinator.drain_all_mutations_async(
+            lambda success, message: drained.append((success, message))
+        )
+        self.assertEqual(
+            drained,
+            [
+                (
+                    False,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE,
+                )
+            ],
+        )
+        self.finish(unknown)
+        self.assertEqual(
+            self.outcome(unknown), MutationOutcomeStatus.FAILED_BEFORE_COMMIT
+        )
+
+    def test_a_save_behind_an_unknown_commit_whose_item_changed_is_dropped_alone(
+        self,
+    ):
+        first, second, third = self.takeoffs
+        unknown, changed, untouched = self.unknown_behind_a_drop(
+            "lost_commit",
+            (first, 1),
+            (second, 2),
+            (third, 3),
+            seconds=_LEASE_OUTLASTING_SECONDS,
+        )
+        self.assertTrue(self.rounds(lambda: bool(unknown.results)))
+        self.assertEqual(changed.results, [], "a kept write was answered early")
+        self.remote_change(second)
+        self.finish(unknown, changed, untouched)
+        self.assertEqual(
+            self.outcome(unknown), MutationOutcomeStatus.FAILED_BEFORE_COMMIT
+        )
+
+        self.assertEqual(self.outcome(changed), MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(self.outcome(untouched), MutationOutcomeStatus.COMMITTED)
+        self.assertEqual((self.x(second), self.x(third)), (REMOTE_X, 3))
+        self.assertEqual(self.model.database.overwrites, [])
+        self.assertEqual(self.boxes, [])
 
 
 class NetworkDropHuntTests(_DropBase):

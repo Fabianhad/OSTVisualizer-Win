@@ -438,10 +438,16 @@ class ConditionDuplicateTransactionTests(unittest.TestCase):
         with patch.object(self.writer, "execute", wraps=self.writer.execute) as execute:
             self.provider.requests[0][1]()
         request = execute.call_args.args[0]
+        page = ResourceRef("page", "10", 7)
         self.assertEqual(
             {item.resource: item.expected for item in request.expected_versions},
-            self.tokens,
+            {
+                resource: token
+                for resource, token in self.tokens.items()
+                if resource != page
+            },
         )
+        self.assertEqual(request.required_existing, (page,))
 
     def test_missing_loaded_versions_rejects_sql_submission(self):
         self.service._concurrency_tokens.clear_database("database")

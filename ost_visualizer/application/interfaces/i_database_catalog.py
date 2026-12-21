@@ -15,9 +15,11 @@ class DatabaseCatalogError(RuntimeError):
         credential_required: bool = False,
         read_only_required: bool = False,
         lock_holder: LockHolder | None = None,
+        connection_lost: bool = False,
     ) -> None:
         super().__init__(message)
         self.retryable = retryable
+        self.connection_lost = connection_lost
         self.session_expired = session_expired
         self.credential_required = credential_required
         self.read_only_required = read_only_required

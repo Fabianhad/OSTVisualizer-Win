@@ -84,6 +84,68 @@
 
 ### Fixed
 
+- **Changes waiting for the network now survive a crash.** On a shared
+  database, edits made while the connection was down waited in memory only,
+  so they were lost if the program was closed by force or crashed before the
+  connection came back. Now up to 64 waiting changes are also kept in a file
+  in your settings folder and sent the next time you open the same database,
+  if they are at most 10 minutes old. A change is never sent twice, and never
+  over a newer change by another user: such a change is skipped and one short
+  status message names what was not saved. Moves, deletes, takeoff and
+  annotation changes and page settings are sent again; placements, pastes and
+  other changes are named in the message instead. A damaged file is set
+  aside and never stops the program from starting.
+- **Selecting an item someone just deleted no longer asks you to reload.** On
+  a shared database, when you selected or opened an item another user had
+  deleted a moment before, it was selected or opened anyway, and the deletion
+  arriving next showed a Reload / Discard Draft message and reloaded the
+  file. Now nothing is selected or opened, a short status message says the
+  item was deleted by another user, and the item disappears from your plan.
+
+- **Nobody else can take an item you just placed.** On a shared database,
+  another user could select and edit a takeoff, annotation, pasted or
+  duplicated item in the moment between your save and your own selection of
+  it, and your selection was then refused. The item is now locked for you in
+  the same save that adds it. If you do not select it, the lock is released
+  after a few seconds.
+
+- **A save interrupted at the moment the connection dropped is resolved
+  quietly.** When the connection dropped while a save was being committed, the
+  changes waiting behind it were thrown away and a save that turned out not to
+  be committed opened a message box. Now the waiting changes are kept and sent
+  after the reconnect; a save that was committed is confirmed without a
+  message, and one that was not is reported once in the status bar. Closing or
+  unloading the file while such a save is unconfirmed no longer reports it as
+  saved.
+
+- **A refused edit no longer leaves an item where you did not put it.** On a
+  shared database, when you moved, rotated or restyled the same item twice in
+  quick succession and both saves were refused, the plan could stay on your
+  first refused change until the page was loaded again, and a refused save
+  could undo a newer change that was still being saved. Now the item waits
+  until its last save is answered, then shows the newest change that was
+  saved, or where it was before your first refused change. This also applies
+  to annotation text and styles in a detached page window.
+
+- **Undo keeps working while others edit the same bid.** On a shared
+  database, any change another user made to the bid cleared your whole undo
+  history, and an undo refused because its item had just changed blocked Undo
+  and Redo until then. Now another user's change removes only the undo steps
+  for the items it changed (or for the condition a placement used), and a
+  refused undo or redo removes only that step, with the usual status-bar
+  message; your other steps stay.
+
+- **A change is no longer refused because something it does not use
+  changed.** On a shared database, moving a markup or takeoff while another
+  user changed the page settings (scale, view options, the area or the name),
+  renamed the layer or edited an area could be refused and shown as "changed
+  in another session". Now a change is refused only when an item it really
+  uses changed first, for example the condition of a takeoff being placed, or
+  when an item it needs was deleted. The status bar then names that item:
+  "Your change was not applied because a condition it uses was changed in
+  another session first. The newer version is shown now." or "... because a
+  page it uses was deleted in another session."
+
 - **Closing while changes wait for the connection asks first.** Closing the
   app while the connection to the shared database was down hid the window
   and left the app running unseen until the connection came back or the

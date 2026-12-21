@@ -40,9 +40,11 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ProjectWritePayload,
     QueuedMutationRequest,
     QueuedMutationResult,
+    ResourceLock,
     ResourceRef,
     SynchronizationConflict,
     SynchronizationConflictKind,
+    canonical_mutation_payload,
 )
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     annotation_resource_id,
@@ -65,6 +67,10 @@ from ost_visualizer.application.dtos.update_condition_dto import (
     ConditionNumberOverflowError,
     UpdateConditionDto,
     UpdateConditionResultDto,
+)
+from ost_visualizer.application.dtos.waiting_sql_change_dtos import (
+    WaitingSqlChange,
+    WaitingSqlChangeReplay,
 )
 from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.application.events.app_events import AppEvents
@@ -127,6 +133,7 @@ from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_DID_NOT_RETURN,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROPERTY_MUTATION_NO_LONGER_OWNS,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_SQL_MUTATION_RETURNED_AN_INCOMPLETE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_NOT_SENT as NOT_SENT_AFTER_RESTART,
 )
 from tests.application.services.write_access_support import (
     _CapabilityService as _access__CapabilityService,
@@ -527,6 +534,7 @@ class ProjectWriteServiceCollaborationTests(unittest.TestCase):
             block_bid_child_locks=False,
             block_bid_active_editors=False,
             publish_conflict_event=True,
+            guards=None,
         ):
             del (
                 operation_id,
@@ -536,6 +544,7 @@ class ProjectWriteServiceCollaborationTests(unittest.TestCase):
                 block_bid_child_locks,
                 block_bid_active_editors,
                 publish_conflict_event,
+                guards,
             )
             return operation(RejectingRecorder())
 
@@ -765,9 +774,10 @@ class ProjectWriteQueueContractTests(unittest.TestCase):
         request = captured["request"]
         self.assertEqual(request.dependency_resources, (ResourceRef("project", "9"),))
         self.assertEqual(mutation_calls[0][0], "database")
+        self.assertEqual(mutation_calls[0][1], tuple(sorted(request.resources)))
         self.assertEqual(
-            mutation_calls[0][1],
-            tuple(sorted({*request.resources, *request.dependency_resources})),
+            mutation_calls[0][2]["guards"].required_existing,
+            request.dependency_resources,
         )
         self.assertEqual(mutation_calls[0][2]["request_hash"], request.request_hash)
         self.assertFalse(mutation_calls[0][2]["publish_conflict_event"])
@@ -3197,9 +3207,25 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
                 self.assertEqual(len(service._mutation_calls), 1)
                 database, resources, options = service._mutation_calls[0]
                 self.assertEqual(database, "database")
-                self.assertEqual(
+                self.assertLessEqual(set(request.resources), set(resources))
+                self.assertLessEqual(
                     set(resources),
                     set(request.resources) | set(request.dependency_resources),
+                )
+                existing = set(options["guards"].required_existing)
+                self.assertFalse(existing & set(resources))
+                self.assertEqual(
+                    {
+                        dependency
+                        for dependency in request.dependency_resources
+                        if dependency not in set(resources) | existing
+                    },
+                    {
+                        dependency
+                        for dependency in request.dependency_resources
+                        if dependency not in set(resources) | existing
+                        and dependency.resource_type.endswith("_collection")
+                    },
                 )
                 self.assertEqual(options["operation_id"], request.operation_id)
                 self.assertEqual(options["request_hash"], request.request_hash)
@@ -4035,6 +4061,7 @@ class _HarnessExecutor(_access__MutationExecutor):
         self.values = []
         self.commit_attempted = False
         self.consumed_lock_tokens = ()
+        self.created_locks = ()
         self.rejection_reason = None
 
     def execute(self, request, operation):
@@ -4057,6 +4084,7 @@ class _HarnessExecutor(_access__MutationExecutor):
             resulting_versions=self.resulting_versions,
             commit_attempted=self.commit_attempted,
             consumed_lock_tokens=self.consumed_lock_tokens,
+            created_locks=self.created_locks,
             rejection_reason=self.rejection_reason,
         )
 
@@ -4338,6 +4366,15 @@ class _Harness:
                     for item in executed.expected_versions
                 )
             )
+        if executed.required_existing:
+            text.append(
+                "existing "
+                + ",".join(
+                    self.resource_text(resource)
+                    for resource in executed.required_existing
+                )
+            )
+
         text += [
             f"verify {verification!r}" for verification in self.executor.verifications
         ]
@@ -6460,16 +6497,17 @@ _LOCAL_EXPECTED = {
         "record takeoffs_collection:7@7 update\n"
     ),
     "insert_takeoffs_result consistency": (
-        "result=WriteReloadResult(value=['101', '102'], write_success=True, "
-        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
-        "[InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', "
-        "position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, "
-        "is_negative=False, raw_extras={}, source_bid_uid=None), "
-        "InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', "
-        "position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, "
-        "is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
-        "request condition:10@7,page:21@7,takeoffs_collection:7@7 child=False editors=False type=takeoff_placement\n"
+        "result=WriteReloadResult(value=['101', '102'], write_success=True, rel"
+        "oad_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
+        "ec(condition_uid='10', page_uid='20', area_uid='5', position=[1.0, 2.0"
+        "], parent_uid='30', curve=-1, rotation=0.0, is_negative=False, raw_ext"
+        "ras={}, source_bid_uid=None), InsertTakeoffSpec(condition_uid='11', pa"
+        "ge_uid='21', area_uid='0', position=[3.0, 4.0], parent_uid=None, curve"
+        "=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=No"
+        "ne)])\n"
+        "request condition:10@7,takeoffs_collection:7@7 child=False editors=Fal"
+        "se type=takeoff_placement\n"
         "value ['101', '102']\n"
         "record takeoff:101@7 create\n"
         "record takeoff:102@7 create\n"
@@ -6893,14 +6931,16 @@ _QUEUE_EXPECTED = {
     "queue_bid_create": (
         "request project_write surface=new-project-dialog bid=None page=''\n"
         "resources project_bids:3@None\n"
-        "dependencies default_layers_collection:database@None,employee:5@None,job_status:2@None,project:3@None\n"
-        'payload create_bid {"project_uid":"3","updates":{"estimator_uid":"5","job_name":"B","job_status_uid":"2"}}\n'
+        "dependencies default_layers_collection:database@None,employee:5@None,j"
+        "ob_status:2@None,project:3@None\n"
+        'payload create_bid {"project_uid":"3","updates":{"estimator_uid":"5","'
+        'job_name":"B","job_status_uid":"2"}}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed default_layers_collection:database@None,employee:5@None,job_s"
-        "tatus:2@None,project:3@None,project_bids:3@None child=False "
-        "editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call create_bid.execute('database', '3', {'job_name': 'B', 'job_status_uid': '2', 'estimator_uid': '5'})\n"
+        "executed default_layers_collection:database@None,project_bids:3@None c"
+        "hild=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "call create_bid.execute('database', '3', {'job_name': 'B', 'job_status"
+        "_uid': '2', 'estimator_uid': '5'})\n"
         "value '13'\n"
         "record bid:13@13 create\n"
         "record project_bids:3@None update\n"
@@ -6945,11 +6985,12 @@ _QUEUE_EXPECTED = {
         "request project_write surface=project-tree bid=7 page=''\n"
         "resources bid:7@7,bid:8@8\n"
         "dependencies project_bids:3@None,project_bids:4@None\n"
-        'payload move_bids {"bid_uids":["7","8"],"original_project_uid":"3","target_project_uid":"4"}\n'
+        'payload move_bids {"bid_uids":["7","8"],"original_project_uid":"3","ta'
+        'rget_project_uid":"4"}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None "
-        "child=False editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed bid:7@7,bid:8@8 child=False editors=False type=project_write "
+        "id_ok=True hash_ok=True\n"
         "call move_bids.execute('database', ['7', '8'], '4', '3')\n"
         "value True\n"
         "record bid:7@7 move fields=['project_uid']\n"
@@ -6964,11 +7005,12 @@ _QUEUE_EXPECTED = {
         "request project_write surface=project-tree bid=7 page=''\n"
         "resources bid:7@7\n"
         "dependencies project_bids:orphan@None\n"
-        'payload move_bids {"bid_uids":["7"],"original_project_uid":null,"target_project_uid":null}\n'
+        'payload move_bids {"bid_uids":["7"],"original_project_uid":null,"targe'
+        't_project_uid":null}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed bid:7@7,project_bids:orphan@None child=False editors=False "
-        "type=project_write id_ok=True hash_ok=True\n"
+        "executed bid:7@7 child=False editors=False type=project_write id_ok=Tr"
+        "ue hash_ok=True\n"
         "call move_bids.execute('database', ['7'], None, None)\n"
         "value True\n"
         "record bid:7@7 move fields=['project_uid']\n"
@@ -6981,11 +7023,12 @@ _QUEUE_EXPECTED = {
         "request project_write surface=project-tree bid=7 page=''\n"
         "resources bid:7@7,bid:8@8\n"
         "dependencies project_bids:4@None\n"
-        'payload duplicate_bids {"bid_uids":["7","8"],"target_project_uid":"4"}\n'
+        'payload duplicate_bids {"bid_uids":["7","8"],"target_project_uid":"4"}'
+        "\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed bid:7@7,bid:8@8,project_bids:4@None child=True editors=False "
-        "type=project_write id_ok=True hash_ok=True\n"
+        "executed bid:7@7,bid:8@8 child=True editors=False type=project_write i"
+        "d_ok=True hash_ok=True\n"
         "call duplicate_bid.execute('database', '7')\n"
         "call duplicate_bid.execute('database', '8')\n"
         "call move_bids.execute('database', ['12', '13'], '4', None)\n"
@@ -7004,8 +7047,8 @@ _QUEUE_EXPECTED = {
         'payload delete_bids {"bid_uids":["7","8"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed bid:7@7,bid:8@8,projects_collection:database@None child=True "
-        "editors=True type=project_write id_ok=True hash_ok=True\n"
+        "executed bid:7@7,bid:8@8 child=True editors=True type=project_write id"
+        "_ok=True hash_ok=True\n"
         "call delete_bids.execute('database', ['7', '8'])\n"
         "value True\n"
         "record bid:7@7 delete\n"
@@ -7022,9 +7065,8 @@ _QUEUE_EXPECTED = {
         'payload delete_projects {"project_uids":["3","4"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed bid:31@31,bid:41@41,project:3@None,project:4@None,projects_co"
-        "llection:database@None child=True editors=True type=project_write "
-        "id_ok=True hash_ok=True\n"
+        "executed bid:31@31,bid:41@41,project:3@None,project:4@None child=True "
+        "editors=True type=project_write id_ok=True hash_ok=True\n"
         "call delete_projects.execute('database', ['3', '4'])\n"
         "value True\n"
         "record bid:31@31 move fields=['project_uid']\n"
@@ -7360,32 +7402,30 @@ _QUEUE_EXPECTED = {
     "queue_condition_create": (
         "request project_write surface=condition-sidebar bid=7 page=''\n"
         "resources conditions_collection:7@7\n"
-        "dependencies condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,layer:40@7\n"
-        "payload create_condition "
-        '{"spec":{"backout":false,"calc_type1":0,"calc_type2":0,"calc_type3":0,'
-        '"cdn_type_uid":"3","color_fill":0,"condition_type":0,"depth":0.0,"disp'
-        'lay_dimension":false,"display_grid_while_drawing":false,"display_name"'
-        ':false,"display_size":100.0,"drop_run":false,"drop_value":0.0,"folder_'
-        'uid":"f1","gap":0.0,"grid":false,"grid_size1":0.0,"grid_size2":0.0,"he'
-        'ight":0.0,"is_curved_segment":false,"layer_uid":"40","name":"C","notes'
-        '":"","pattern":0,"rise":0.0,"round_quantity":false,"round_up":0.0,"run'
-        '":0.0,"shape":-1,"spacing":4.0,"thickness":4.0,"trim":false,"uom1":0,"'
-        'uom2":-1,"uom3":-1,"width":12.0}}\n'
+        "dependencies condition_folder:f1@7,condition_type:3@None,condition_typ"
+        "es_collection:database@None,layer:40@7\n"
+        'payload create_condition {"spec":{"backout":false,"calc_type1":0,"calc'
+        '_type2":0,"calc_type3":0,"cdn_type_uid":"3","color_fill":0,"condition_'
+        'type":0,"depth":0.0,"display_dimension":false,"display_grid_while_draw'
+        'ing":false,"display_name":false,"display_size":100.0,"drop_run":false,'
+        '"drop_value":0.0,"folder_uid":"f1","gap":0.0,"grid":false,"grid_size1"'
+        ':0.0,"grid_size2":0.0,"height":0.0,"is_curved_segment":false,"layer_ui'
+        'd":"40","name":"C","notes":"","pattern":0,"rise":0.0,"round_quantity":'
+        'false,"round_up":0.0,"run":0.0,"shape":-1,"spacing":4.0,"thickness":4.'
+        '0,"trim":false,"uom1":0,"uom2":-1,"uom3":-1,"width":12.0}}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition_folder:f1@7,condition_type:3@None,condition_types_c"
-        "ollection:database@None,conditions_collection:7@7,layer:40@7 "
-        "child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call insert_condition.execute('database', '7', "
-        "CreateConditionSpec(name='C', condition_type=0, backout=False, "
-        "cdn_type_uid='3', layer_uid='40', height=0.0, width=12.0, depth=0.0, "
-        "thickness=4.0, rise=0.0, run=0.0, display_size=100.0, shape=-1, "
-        "pattern=0, spacing=4.0, color_fill=0, uom1=0, uom2=-1, uom3=-1, "
-        "calc_type1=0, calc_type2=0, calc_type3=0, notes='', drop_run=False, "
-        "drop_value=0.0, round_quantity=False, round_up=0.0, trim=False, "
-        "is_curved_segment=False, grid=False, grid_size1=0.0, grid_size2=0.0, "
-        "gap=0.0, display_dimension=False, display_name=False, "
-        "display_grid_while_drawing=False, folder_uid='f1'))\n"
+        "executed conditions_collection:7@7 child=False editors=False type=proj"
+        "ect_write id_ok=True hash_ok=True\n"
+        "call insert_condition.execute('database', '7', CreateConditionSpec(nam"
+        "e='C', condition_type=0, backout=False, cdn_type_uid='3', layer_uid='4"
+        "0', height=0.0, width=12.0, depth=0.0, thickness=4.0, rise=0.0, run=0."
+        "0, display_size=100.0, shape=-1, pattern=0, spacing=4.0, color_fill=0,"
+        " uom1=0, uom2=-1, uom3=-1, calc_type1=0, calc_type2=0, calc_type3=0, n"
+        "otes='', drop_run=False, drop_value=0.0, round_quantity=False, round_u"
+        "p=0.0, trim=False, is_curved_segment=False, grid=False, grid_size1=0.0"
+        ", grid_size2=0.0, gap=0.0, display_dimension=False, display_name=False"
+        ", display_grid_while_drawing=False, folder_uid='f1'))\n"
         "value 'c9'\n"
         "record condition:c9@7 create\n"
         "record conditions_collection:7@7 update\n"
@@ -7450,52 +7490,49 @@ _QUEUE_EXPECTED = {
         "resources conditions_collection:7@7\n"
         "dependencies condition:c1@7,condition:c2@7,condition_folder:f1@7,condi"
         "tion_type:3@None,condition_types_collection:database@None\n"
-        "payload duplicate_conditions "
-        '{"condition_uids":["c1","c2"],"reassign_takeoffs":null,"takeoff_owners'
-        'hip":[],"target_changes":{"cdn_type_uid":"3","folder_uid":"f1","name":'
-        '"X"}}\n'
+        'payload duplicate_conditions {"condition_uids":["c1","c2"],"reassign_t'
+        'akeoffs":null,"takeoff_ownership":[],"target_changes":{"cdn_type_uid":'
+        '"3","folder_uid":"f1","name":"X"}}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition:c1@7,condition:c2@7,condition_folder:f1@7,condition"
-        "_type:3@None,condition_types_collection:database@None,conditions_colle"
-        "ction:7@7 child=False editors=False type=project_write id_ok=True "
-        "hash_ok=True\n"
+        "executed condition:c1@7,condition:c2@7,conditions_collection:7@7 child"
+        "=False editors=False type=project_write id_ok=True hash_ok=True\n"
         "call duplicate_conditions.execute('database', '7', ['c1', 'c2'])\n"
-        "call update_condition.execute('database', '7', 'c9', "
-        "UpdateConditionDto{'cdn_type_uid': '3', 'folder_uid': 'f1', 'name': "
-        "'X'})\n"
-        "call update_condition.execute('database', '7', 'c10', "
-        "UpdateConditionDto{'cdn_type_uid': '3', 'folder_uid': 'f1', 'name': "
-        "'X'})\n"
+        "call update_condition.execute('database', '7', 'c9', UpdateConditionDt"
+        "o{'cdn_type_uid': '3', 'folder_uid': 'f1', 'name': 'X'})\n"
+        "call update_condition.execute('database', '7', 'c10', UpdateConditionD"
+        "to{'cdn_type_uid': '3', 'folder_uid': 'f1', 'name': 'X'})\n"
         "value ('c9', 'c10')\n"
         "record condition:c10@7 create\n"
         "record condition:c9@7 create\n"
         "record conditions_collection:7@7 update\n"
-        "created=('c9', 'c10') maps=(('conditions', (('c1', 'c9'), ('c2', 'c10'))),)\n"
+        "created=('c9', 'c10') maps=(('conditions', (('c1', 'c9'), ('c2', 'c10'"
+        "))),)\n"
         "updated  deleted \n"
         "pages=() conditions=('c9', 'c10') families=('conditions',)\n"
     ),
     "queue_conditions_update": (
         "request project_write surface=condition-sidebar bid=7 page=''\n"
         "resources condition:c1@7,condition:c2@7\n"
-        "dependencies condition_folder:f1@7,condition_type:3@None,condition_types_collection:database@None,layer:40@7\n"
-        "payload update_conditions "
-        '{"changes":{"cdn_type_uid":"3","folder_uid":"f1","layer_uid":"40","z_v'
-        'alue":1.5},"condition_uids":["c1","c2"]}\n'
+        "dependencies condition_folder:f1@7,condition_type:3@None,condition_typ"
+        "es_collection:database@None,layer:40@7\n"
+        'payload update_conditions {"changes":{"cdn_type_uid":"3","folder_uid":'
+        '"f1","layer_uid":"40","z_value":1.5},"condition_uids":["c1","c2"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition:c1@7,condition:c2@7,condition_folder:f1@7,condition"
-        "_type:3@None,condition_types_collection:database@None,layer:40@7 "
-        "child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call update_condition.execute('database', '7', 'c1', "
-        "UpdateConditionDto{'cdn_type_uid': '3', 'folder_uid': 'f1', "
-        "'layer_uid': '40', 'z_value': 1.5})\n"
-        "call update_condition.execute('database', '7', 'c2', "
-        "UpdateConditionDto{'cdn_type_uid': '3', 'folder_uid': 'f1', "
-        "'layer_uid': '40', 'z_value': 1.5})\n"
+        "executed condition:c1@7,condition:c2@7 child=False editors=False type="
+        "project_write id_ok=True hash_ok=True\n"
+        "call update_condition.execute('database', '7', 'c1', UpdateConditionDt"
+        "o{'cdn_type_uid': '3', 'folder_uid': 'f1', 'layer_uid': '40', 'z_value"
+        "': 1.5})\n"
+        "call update_condition.execute('database', '7', 'c2', UpdateConditionDt"
+        "o{'cdn_type_uid': '3', 'folder_uid': 'f1', 'layer_uid': '40', 'z_value"
+        "': 1.5})\n"
         "value True\n"
-        "record condition:c1@7 update fields=['cdn_type_uid', 'folder_uid', 'layer_uid', 'z_value']\n"
-        "record condition:c2@7 update fields=['cdn_type_uid', 'folder_uid', 'layer_uid', 'z_value']\n"
+        "record condition:c1@7 update fields=['cdn_type_uid', 'folder_uid', 'la"
+        "yer_uid', 'z_value']\n"
+        "record condition:c2@7 update fields=['cdn_type_uid', 'folder_uid', 'la"
+        "yer_uid', 'z_value']\n"
         "created=() maps=()\n"
         "updated condition:c1@7,condition:c2@7 deleted \n"
         "pages=() conditions=('c1', 'c2') families=('conditions',)\n"
@@ -7504,12 +7541,14 @@ _QUEUE_EXPECTED = {
         "request project_write surface=condition-sidebar bid=7 page=''\n"
         "resources condition:c1@7\n"
         "dependencies condition_types_collection:database@None\n"
-        'payload update_conditions {"changes":{"cdn_type_uid":null},"condition_uids":["c1"]}\n'
+        'payload update_conditions {"changes":{"cdn_type_uid":null},"condition_'
+        'uids":["c1"]}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition:c1@7,condition_types_collection:database@None "
-        "child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call update_condition.execute('database', '7', 'c1', UpdateConditionDto{'cdn_type_uid': None})\n"
+        "executed condition:c1@7 child=False editors=False type=project_write i"
+        "d_ok=True hash_ok=True\n"
+        "call update_condition.execute('database', '7', 'c1', UpdateConditionDt"
+        "o{'cdn_type_uid': None})\n"
         "value True\n"
         "record condition:c1@7 update fields=['cdn_type_uid']\n"
         "created=() maps=()\n"
@@ -7541,8 +7580,8 @@ _QUEUE_EXPECTED = {
         'payload create_condition_folder {"name":"Walls","parent_uid":"f1"}\n'
         "lease=False\n"
         "outcome committed\n"
-        "executed condition_folder:f1@7,conditions_collection:7@7 child=False "
-        "editors=False type=project_write id_ok=True hash_ok=True\n"
+        "executed conditions_collection:7@7 child=False editors=False type=proj"
+        "ect_write id_ok=True hash_ok=True\n"
         "call insert_condition_folder.execute('database', '7', 'Walls', 'f1')\n"
         "value 'f9'\n"
         "record condition_folder:f9@7 create\n"
@@ -7707,24 +7746,24 @@ _QUEUE_EXPECTED = {
         "n:database@None,job_statuses_collection:database@None,pay_classes_coll"
         "ection:database@None,project_bids:9@None\n"
         "dependencies project:9@None\n"
-        "payload ProjectImportPayload(source_path='C:/imports/project.ost', "
-        "source_kind='ost', source_size=123, source_modified_ns=456, "
-        "target_project_uid='9')\n"
+        "payload ProjectImportPayload(source_path='C:/imports/project.ost', sou"
+        "rce_kind='ost', source_size=123, source_modified_ns=456, target_projec"
+        "t_uid='9')\n"
         "lease=False\n"
         "outcome committed\n"
         "executed condition_types_collection:database@None,employees_collection"
         ":database@None,job_statuses_collection:database@None,pay_classes_colle"
-        "ction:database@None,project:9@None,project_bids:9@None child=False "
-        "editors=False type=project_import id_ok=True hash_ok=True\n"
-        "value {'project_uids': {'target': '9'}, 'bid_uids': {'b': '10'}, "
-        "'page_uids': {'p': '20'}, 'condition_uids': {'c': '30'}, "
-        "'layer_uids': {'l': '40'}, 'area_uids': {'r': '50'}, 'takeoff_uids': "
-        "{'t': '60'}, 'annotation_uids': {'a': '70'}}\n"
+        "ction:database@None,project_bids:9@None child=False editors=False type"
+        "=project_import id_ok=True hash_ok=True\n"
+        "value {'project_uids': {'target': '9'}, 'bid_uids': {'b': '10'}, 'page"
+        "_uids': {'p': '20'}, 'condition_uids': {'c': '30'}, 'layer_uids': {'l'"
+        ": '40'}, 'area_uids': {'r': '50'}, 'takeoff_uids': {'t': '60'}, 'annot"
+        "ation_uids': {'a': '70'}}\n"
         "created=('10', '20', '30', '40', '50', '60', '70') maps=(('projects', "
-        "(('target', '9'),)), ('bids', (('b', '10'),)), ('pages', (('p', "
-        "'20'),)), ('conditions', (('c', '30'),)), ('layers', (('l', '40'),)), "
-        "('areas', (('r', '50'),)), ('takeoffs', (('t', '60'),)), "
-        "('annotations', (('a', '70'),)))\n"
+        "(('target', '9'),)), ('bids', (('b', '10'),)), ('pages', (('p', '20'),"
+        ")), ('conditions', (('c', '30'),)), ('layers', (('l', '40'),)), ('area"
+        "s', (('r', '50'),)), ('takeoffs', (('t', '60'),)), ('annotations', (('"
+        "a', '70'),)))\n"
         "updated project_bids:9@None,condition_types_collection:database@None,j"
         "ob_statuses_collection:database@None,employees_collection:database@Non"
         "e,pay_classes_collection:database@None deleted \n"
@@ -7768,14 +7807,15 @@ _PLAN_LOCAL_EXPECTED = {
     "delete_local mixed": (
         "result outcome=committed created=() message='' commit_attempted=True\n"
         "created=() maps=()\n"
-        "updated  deleted annotation:line/a2@7,annotation:rect/a1@7,takeoff:30@7,takeoff:31@7\n"
+        "updated  deleted annotation:line/a2@7,annotation:rect/a1@7,takeoff:30@"
+        "7,takeoff:31@7\n"
         "pages=('20', '21') conditions=() families=('takeoffs', 'annotations')\n"
-        "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect'), ('a2', 'line')])\n"
+        "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect'), ("
+        "'a2', 'line')])\n"
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30', '31'])\n"
         "request annotation:line/a2@7,annotation:rect/a1@7,annotations_collecti"
-        "on:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,ta"
-        "keoffs_collection:7@7 child=False editors=False "
-        "type=plan_items_delete\n"
+        "on:7@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7 child=False e"
+        "ditors=False type=plan_items_delete\n"
         "value True\n"
         "record annotation:line/a2@7 delete\n"
         "record annotation:rect/a1@7 delete\n"
@@ -7792,8 +7832,10 @@ _PLAN_LOCAL_EXPECTED = {
         "updated  deleted takeoff:30@7\n"
         "pages=('20',) conditions=() families=('takeoffs',)\n"
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30'])\n"
-        "request page:20@7,takeoff:30@7,takeoffs_collection:7@7 child=False editors=False type=plan_items_delete\n"
+        "request annotations_collection:7@7,takeoff:30@7,takeoffs_collection:7@"
+        "7 child=False editors=False type=plan_items_delete\n"
         "value True\n"
+        "record annotations_collection:7@7 update\n"
         "record takeoff:30@7 delete\n"
         "record takeoffs_collection:7@7 update\n"
     ),
@@ -7803,7 +7845,8 @@ _PLAN_LOCAL_EXPECTED = {
         "updated  deleted annotation:rect/a1@7\n"
         "pages=() conditions=() families=('annotations',)\n"
         "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect')])\n"
-        "request annotation:rect/a1@7,annotations_collection:7@7 child=False editors=False type=plan_items_delete\n"
+        "request annotation:rect/a1@7 child=False editors=False type=plan_items"
+        "_delete\n"
         "value True\n"
         "record annotation:rect/a1@7 delete\n"
         "record annotations_collection:7@7 update\n"
@@ -7813,15 +7856,19 @@ _PLAN_LOCAL_EXPECTED = {
     "geometry_local mixed": (
         "result outcome=committed created=() message='' commit_attempted=True\n"
         "created=() maps=()\n"
-        "updated annotation:rect/a1@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 deleted \n"
+        "updated annotation:rect/a1@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 de"
+        "leted \n"
         "pages=('20', '21') conditions=() families=('takeoffs', 'annotations')\n"
-        "call save_takeoff_positions.execute('C:/jobs/test.mdb', [('30', [1.0, 2.0]), ('31', [3.5, 4.0])])\n"
-        "call save_takeoff_rotations.execute('C:/jobs/test.mdb', [('30', 90.0), ('32', 45.5)])\n"
-        "call save_annotation_positions.execute('C:/jobs/test.mdb', [('a1', 'rect', [1.0, 2.0, 3.0, 4.0])])\n"
-        "request annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeof"
-        "f:30@7,takeoff:31@7,takeoff:32@7 child=False editors=False "
-        "type=plan_geometry\n"
-        "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (('a1', 'rect'),), ())\n"
+        "call save_takeoff_positions.execute('C:/jobs/test.mdb', [('30', [1.0, "
+        "2.0]), ('31', [3.5, 4.0])])\n"
+        "call save_takeoff_rotations.execute('C:/jobs/test.mdb', [('30', 90.0),"
+        " ('32', 45.5)])\n"
+        "call save_annotation_positions.execute('C:/jobs/test.mdb', [('a1', 're"
+        "ct', [1.0, 2.0, 3.0, 4.0])])\n"
+        "request annotation:rect/a1@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 ch"
+        "ild=False editors=False type=plan_geometry\n"
+        "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (('a1', 'rect'),)"
+        ", ())\n"
         "value True\n"
         "record annotation:rect/a1@7 update fields=['position']\n"
         "record takeoff:30@7 update fields=['position', 'rotation']\n"
@@ -7835,8 +7882,9 @@ _PLAN_LOCAL_EXPECTED = {
         "created=() maps=()\n"
         "updated takeoff:32@7 deleted \n"
         "pages=('21',) conditions=() families=('takeoffs',)\n"
-        "call save_takeoff_rotations.execute('C:/jobs/test.mdb', [('32', 45.0)])\n"
-        "request page:21@7,takeoff:32@7 child=False editors=False type=plan_geometry\n"
+        "call save_takeoff_rotations.execute('C:/jobs/test.mdb', [('32', 45.0)]"
+        ")\n"
+        "request takeoff:32@7 child=False editors=False type=plan_geometry\n"
         "verify ('C:/jobs/test.mdb', '7', ('32',), (), ())\n"
         "value True\n"
         "record takeoff:32@7 update fields=['rotation']\n"
@@ -7859,8 +7907,10 @@ _PLAN_LOCAL_EXPECTED = {
         "created=() maps=()\n"
         "updated takeoff:30@7 deleted \n"
         "pages=('20',) conditions=() families=('takeoffs',)\n"
-        "call save_takeoff_text_properties.execute('C:/jobs/test.mdb', [('30', {'Text': 'T'})])\n"
-        "request page:20@7,takeoff:30@7,takeoff:31@7 child=False editors=False type=takeoff_properties\n"
+        "call save_takeoff_text_properties.execute('C:/jobs/test.mdb', [('30', "
+        "{'Text': 'T'})])\n"
+        "request takeoff:30@7,takeoff:31@7 child=False editors=False type=takeo"
+        "ff_properties\n"
         "verify ('C:/jobs/test.mdb', '7', ('30', '31'), (), ('30', '31'))\n"
         "value True\n"
         "record takeoff:30@7 update fields=['text_properties']\n"
@@ -7888,9 +7938,12 @@ _PLAN_LOCAL_EXPECTED = {
         "created=() maps=()\n"
         "updated takeoff:30@7,takeoff:32@7 deleted \n"
         "pages=() conditions=() families=('takeoffs',)\n"
-        "call save_takeoffs_condition.execute('C:/jobs/test.mdb', ['30', '32'], '10')\n"
-        "request takeoff:30@7,takeoff:31@7,takeoff:32@7 child=False editors=False type=takeoff_properties\n"
-        "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (), ('30', '31', '32'))\n"
+        "call save_takeoffs_condition.execute('C:/jobs/test.mdb', ['30', '32'],"
+        " '10')\n"
+        "request condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 child=Fa"
+        "lse editors=False type=takeoff_properties\n"
+        "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (), ('30', '31', "
+        "'32'))\n"
         "value True\n"
         "record takeoff:30@7 update fields=['condition']\n"
         "record takeoff:32@7 update fields=['condition']\n"
@@ -7951,38 +8004,37 @@ _PLAN_LOCAL_EXPECTED = {
         "record annotation:rect/a1@7 update fields=['style']\n"
     ),
     "paste_local same bid": (
-        "result outcome=committed created=('p-new', 'h-new', 'named-new', "
-        "'rect-new') message='' commit_attempted=True\n"
-        "created=('p-new', 'h-new', 'named-new', 'rect-new') "
-        "maps=(('takeoffs', (('hole', 'h-new'), ('parent', 'p-new'))), "
-        "('annotations', (('namedview/shared', 'named-new'), ('rect/shared', "
-        "'rect-new'))), ('conditions', ()))\n"
+        "result outcome=committed created=('p-new', 'h-new', 'named-new', 'rect"
+        "-new') message='' commit_attempted=True\n"
+        "created=('p-new', 'h-new', 'named-new', 'rect-new') maps=(('takeoffs',"
+        " (('hole', 'h-new'), ('parent', 'p-new'))), ('annotations', (('namedvi"
+        "ew/shared', 'named-new'), ('rect/shared', 'rect-new'))), ('conditions'"
+        ", ()))\n"
         "updated  deleted \n"
         "pages=('p1',) conditions=() families=('takeoffs', 'annotations')\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
-        "[InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', "
-        "position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, "
-        "rotation=0.0, is_negative=False, raw_extras={}, "
-        "source_bid_uid=None)])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
-        "[InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', "
-        "position=[2.0, 2.0, 4.0, 2.0], parent_uid='p-new', curve=-1, "
-        "rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)])\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
-        "[InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', "
-        "position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, "
-        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
-        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
-        "[InsertAnnotationSpec(page_uid='p1', annotation_type='rect', "
-        "position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, "
-        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
-        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "request annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_c"
-        "ollection:7@7 child=False editors=False type=plan_items_paste\n"
-        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
-        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
-        "'rect-new'}, 'condition_uids': {}}\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
+        "ec(condition_uid='c1', page_uid='p1', area_uid='0', position=[0.0, 0.0"
+        ", 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=Fals"
+        "e, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
+        "ec(condition_uid='c1', page_uid='p1', area_uid='0', position=[2.0, 2.0"
+        ", 4.0, 2.0], parent_uid='p-new', curve=-1, rotation=0.0, is_negative=T"
+        "rue, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnota"
+        "tionSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0."
+        "0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid='')"
+        "], PasteRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, na"
+        "medview_uids={'shared': 'named-new'}))\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnota"
+        "tionSpec(page_uid='p1', annotation_type='rect', position=[1.0, 1.0, 2."
+        "0, 2.0], color='#000000', width=1.0, properties={}, layer_uid='')], Pa"
+        "steRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, namedvi"
+        "ew_uids={'shared': 'named-new'}))\n"
+        "request annotations_collection:7@7,condition:c1@7,takeoffs_collection:"
+        "7@7 child=False editors=False type=plan_items_paste\n"
+        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotati"
+        "on_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}"
+        ", 'condition_uids': {}}\n"
         "record annotation:namedview/named-new@7 create\n"
         "record annotation:rect/rect-new@7 create\n"
         "record annotations_collection:7@7 update\n"
@@ -7993,40 +8045,39 @@ _PLAN_LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "paste_local cross bid": (
-        "result outcome=committed created=('p-new', 'h-new', 'named-new', "
-        "'rect-new') message='' commit_attempted=True\n"
-        "created=('p-new', 'h-new', 'named-new', 'rect-new') "
-        "maps=(('takeoffs', (('hole', 'h-new'), ('parent', 'p-new'))), "
-        "('annotations', (('namedview/shared', 'named-new'), ('rect/shared', "
-        "'rect-new'))), ('conditions', (('c1', 'c9'),)))\n"
+        "result outcome=committed created=('p-new', 'h-new', 'named-new', 'rect"
+        "-new') message='' commit_attempted=True\n"
+        "created=('p-new', 'h-new', 'named-new', 'rect-new') maps=(('takeoffs',"
+        " (('hole', 'h-new'), ('parent', 'p-new'))), ('annotations', (('namedvi"
+        "ew/shared', 'named-new'), ('rect/shared', 'rect-new'))), ('conditions'"
+        ", (('c1', 'c9'),)))\n"
         "updated  deleted \n"
         "pages=('p1',) conditions=('c9',) families=('takeoffs', 'annotations')\n"
-        "call duplicate_conditions.execute_to_bid('C:/jobs/test.mdb', '6', '7', ['c1'])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
-        "[InsertTakeoffSpec(condition_uid='c9', page_uid='p1', area_uid='0', "
-        "position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, "
-        "rotation=0.0, is_negative=False, raw_extras={}, "
-        "source_bid_uid=None)])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
-        "[InsertTakeoffSpec(condition_uid='c9', page_uid='p1', area_uid='0', "
-        "position=[2.0, 2.0, 4.0, 2.0], parent_uid='p-new', curve=-1, "
-        "rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)])\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
-        "[InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', "
-        "position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, "
-        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
-        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
-        "[InsertAnnotationSpec(page_uid='p1', annotation_type='rect', "
-        "position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, "
-        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
-        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "request annotations_collection:7@7,conditions_collection:7@7,page:p1@7"
-        ",takeoffs_collection:7@7 child=False editors=False "
-        "type=plan_items_paste\n"
-        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
-        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
-        "'rect-new'}, 'condition_uids': {'c1': 'c9'}}\n"
+        "call duplicate_conditions.execute_to_bid('C:/jobs/test.mdb', '6', '7',"
+        " ['c1'])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
+        "ec(condition_uid='c9', page_uid='p1', area_uid='0', position=[0.0, 0.0"
+        ", 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=Fals"
+        "e, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
+        "ec(condition_uid='c9', page_uid='p1', area_uid='0', position=[2.0, 2.0"
+        ", 4.0, 2.0], parent_uid='p-new', curve=-1, rotation=0.0, is_negative=T"
+        "rue, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnota"
+        "tionSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0."
+        "0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid='')"
+        "], PasteRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, na"
+        "medview_uids={'shared': 'named-new'}))\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnota"
+        "tionSpec(page_uid='p1', annotation_type='rect', position=[1.0, 1.0, 2."
+        "0, 2.0], color='#000000', width=1.0, properties={}, layer_uid='')], Pa"
+        "steRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, namedvi"
+        "ew_uids={'shared': 'named-new'}))\n"
+        "request annotations_collection:7@7,conditions_collection:7@7,takeoffs_"
+        "collection:7@7 child=False editors=False type=plan_items_paste\n"
+        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotati"
+        "on_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}"
+        ", 'condition_uids': {'c1': 'c9'}}\n"
         "record annotation:namedview/named-new@7 create\n"
         "record annotation:rect/rect-new@7 create\n"
         "record annotations_collection:7@7 update\n"
@@ -8043,25 +8094,26 @@ _PLAN_QUEUE_EXPECTED = {
     "placement": (
         "request takeoff_placement surface=main-plan bid=7 page='20'\n"
         "resources takeoffs_collection:7@7\n"
-        "dependencies area:5@7,condition:10@7,condition:11@7,page:20@7,page:21@7,takeoff:30@7\n"
-        "payload (InsertTakeoffSpec(condition_uid='10', page_uid='20', "
-        "area_uid='5', position=[1.0, 2.0], parent_uid='30', curve=-1, "
-        "rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=None), "
-        "InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', "
-        "position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, "
-        "is_negative=False, raw_extras={}, source_bid_uid=None))\n"
+        "dependencies area:5@7,condition:10@7,condition:11@7,page:20@7,page:21@"
+        "7,takeoff:30@7\n"
+        "payload (InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid"
+        "='5', position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, is"
+        "_negative=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpe"
+        "c(condition_uid='11', page_uid='21', area_uid='0', position=[3.0, 4.0]"
+        ", parent_uid=None, curve=-1, rotation=0.0, is_negative=False, raw_extr"
+        "as={}, source_bid_uid=None))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed area:5@7,condition:10@7,condition:11@7,page:20@7,page:21@7,ta"
-        "keoff:30@7,takeoffs_collection:7@7 child=False editors=False "
-        "type=takeoff_placement id_ok=True hash_ok=True\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
-        "[InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', "
-        "position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, "
-        "is_negative=False, raw_extras={}, source_bid_uid=None), "
-        "InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', "
-        "position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, "
-        "is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
+        "executed condition:10@7,condition:11@7,takeoff:30@7,takeoffs_collectio"
+        "n:7@7 child=False editors=False type=takeoff_placement id_ok=True hash"
+        "_ok=True\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
+        "ec(condition_uid='10', page_uid='20', area_uid='5', position=[1.0, 2.0"
+        "], parent_uid='30', curve=-1, rotation=0.0, is_negative=False, raw_ext"
+        "ras={}, source_bid_uid=None), InsertTakeoffSpec(condition_uid='11', pa"
+        "ge_uid='21', area_uid='0', position=[3.0, 4.0], parent_uid=None, curve"
+        "=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=No"
+        "ne)])\n"
         "value ['101', '102']\n"
         "record takeoff:101@7 create\n"
         "record takeoff:102@7 create\n"
@@ -8072,17 +8124,21 @@ _PLAN_QUEUE_EXPECTED = {
     ),
     "delete mixed": (
         "request plan_items_delete surface=main-plan bid=7 page=''\n"
-        "resources annotation:line/a2@7,annotation:rect/a1@7,takeoff:30@7,takeoff:31@7\n"
-        "dependencies annotations_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoffs_collection:7@7\n"
-        "payload PlanItemsDeletePayload(takeoff_uids=('30', '31'), annotations=(('a1', 'rect'), ('a2', 'line')))\n"
+        "resources annotation:line/a2@7,annotation:rect/a1@7,takeoff:30@7,takeo"
+        "ff:31@7\n"
+        "dependencies annotations_collection:7@7,condition:10@7,page:20@7,page:"
+        "21@7,takeoffs_collection:7@7\n"
+        "payload PlanItemsDeletePayload(takeoff_uids=('30', '31'), annotations="
+        "(('a1', 'rect'), ('a2', 'line')))\n"
         "lease=False\n"
         "outcome committed\n"
         "executed annotation:line/a2@7,annotation:rect/a1@7,annotations_collect"
-        "ion:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,takeoff:31@7,t"
-        "akeoffs_collection:7@7 child=False editors=False "
-        "type=plan_items_delete id_ok=True hash_ok=True\n"
-        "verify ('C:/jobs/test.mdb', '7', ('30', '31'), (('a1', 'rect'), ('a2', 'line')), ())\n"
-        "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect'), ('a2', 'line')])\n"
+        "ion:7@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7 child=False "
+        "editors=False type=plan_items_delete id_ok=True hash_ok=True\n"
+        "verify ('C:/jobs/test.mdb', '7', ('30', '31'), (('a1', 'rect'), ('a2',"
+        " 'line')), ())\n"
+        "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect'), ("
+        "'a2', 'line')])\n"
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30', '31'])\n"
         "value True\n"
         "record annotation:line/a2@7 delete\n"
@@ -8092,21 +8148,25 @@ _PLAN_QUEUE_EXPECTED = {
         "record takeoff:31@7 delete\n"
         "record takeoffs_collection:7@7 update\n"
         "created=() maps=()\n"
-        "updated  deleted annotation:line/a2@7,annotation:rect/a1@7,takeoff:30@7,takeoff:31@7\n"
+        "updated  deleted annotation:line/a2@7,annotation:rect/a1@7,takeoff:30@"
+        "7,takeoff:31@7\n"
         "pages=('20', '21') conditions=() families=('takeoffs', 'annotations')\n"
     ),
     "delete takeoffs only": (
         "request plan_items_delete surface=page-dialog bid=7 page='20'\n"
         "resources takeoff:30@7\n"
-        "dependencies page:20@7,takeoffs_collection:7@7\n"
+        "dependencies annotations_collection:7@7,page:20@7,takeoffs_collection:"
+        "7@7\n"
         "payload PlanItemsDeletePayload(takeoff_uids=('30',), annotations=())\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed page:20@7,takeoff:30@7,takeoffs_collection:7@7 child=False "
-        "editors=False type=plan_items_delete id_ok=True hash_ok=True\n"
+        "executed annotations_collection:7@7,takeoff:30@7,takeoffs_collection:7"
+        "@7 child=False editors=False type=plan_items_delete id_ok=True hash_ok"
+        "=True\n"
         "verify ('C:/jobs/test.mdb', '7', ('30',), (), ())\n"
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30'])\n"
         "value True\n"
+        "record annotations_collection:7@7 update\n"
         "record takeoff:30@7 delete\n"
         "record takeoffs_collection:7@7 update\n"
         "created=() maps=()\n"
@@ -8117,11 +8177,12 @@ _PLAN_QUEUE_EXPECTED = {
         "request plan_items_delete surface=main-plan bid=7 page=''\n"
         "resources annotation:rect/a1@7\n"
         "dependencies annotations_collection:7@7\n"
-        "payload PlanItemsDeletePayload(takeoff_uids=(), annotations=(('a1', 'rect'),))\n"
+        "payload PlanItemsDeletePayload(takeoff_uids=(), annotations=(('a1', 'r"
+        "ect'),))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed annotation:rect/a1@7,annotations_collection:7@7 child=False "
-        "editors=False type=plan_items_delete id_ok=True hash_ok=True\n"
+        "executed annotation:rect/a1@7 child=False editors=False type=plan_item"
+        "s_delete id_ok=True hash_ok=True\n"
         "verify ('C:/jobs/test.mdb', '7', (), (('a1', 'rect'),), ())\n"
         "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect')])\n"
         "value True\n"
@@ -8135,38 +8196,44 @@ _PLAN_QUEUE_EXPECTED = {
         "request plan_geometry surface=main-plan bid=7 page=''\n"
         "resources annotation:rect/a1@7,takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
         "dependencies condition:10@7,page:20@7,page:21@7\n"
-        "payload PlanGeometryPayload(takeoff_positions=(('30', (1.0, 2.0)), "
-        "('31', (3.5, 4.0))), takeoff_rotations=(('30', 90.0), ('32', 45.5)), "
-        "annotation_positions=(('a1', 'rect', (1.0, 2.0, 3.0, 4.0)),))\n"
+        "payload PlanGeometryPayload(takeoff_positions=(('30', (1.0, 2.0)), ('3"
+        "1', (3.5, 4.0))), takeoff_rotations=(('30', 90.0), ('32', 45.5)), anno"
+        "tation_positions=(('a1', 'rect', (1.0, 2.0, 3.0, 4.0)),))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed annotation:rect/a1@7,condition:10@7,page:20@7,page:21@7,takeo"
-        "ff:30@7,takeoff:31@7,takeoff:32@7 child=False editors=False "
-        "type=plan_geometry id_ok=True hash_ok=True\n"
-        "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (('a1', 'rect'),), ())\n"
-        "call save_takeoff_positions.execute('C:/jobs/test.mdb', [('30', [1.0, 2.0]), ('31', [3.5, 4.0])])\n"
-        "call save_takeoff_rotations.execute('C:/jobs/test.mdb', [('30', 90.0), ('32', 45.5)])\n"
-        "call save_annotation_positions.execute('C:/jobs/test.mdb', [('a1', 'rect', [1.0, 2.0, 3.0, 4.0])])\n"
+        "executed annotation:rect/a1@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 c"
+        "hild=False editors=False type=plan_geometry id_ok=True hash_ok=True\n"
+        "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (('a1', 'rect'),)"
+        ", ())\n"
+        "call save_takeoff_positions.execute('C:/jobs/test.mdb', [('30', [1.0, "
+        "2.0]), ('31', [3.5, 4.0])])\n"
+        "call save_takeoff_rotations.execute('C:/jobs/test.mdb', [('30', 90.0),"
+        " ('32', 45.5)])\n"
+        "call save_annotation_positions.execute('C:/jobs/test.mdb', [('a1', 're"
+        "ct', [1.0, 2.0, 3.0, 4.0])])\n"
         "value True\n"
         "record annotation:rect/a1@7 update fields=['position']\n"
         "record takeoff:30@7 update fields=['position', 'rotation']\n"
         "record takeoff:31@7 update fields=['position']\n"
         "record takeoff:32@7 update fields=['rotation']\n"
         "created=() maps=()\n"
-        "updated annotation:rect/a1@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 deleted \n"
+        "updated annotation:rect/a1@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 de"
+        "leted \n"
         "pages=('20', '21') conditions=() families=('takeoffs', 'annotations')\n"
     ),
     "geometry rotation only": (
         "request plan_geometry surface=main-plan bid=7 page='21'\n"
         "resources takeoff:32@7\n"
         "dependencies page:21@7\n"
-        "payload PlanGeometryPayload(takeoff_positions=(), "
-        "takeoff_rotations=(('32', 45.0),), annotation_positions=())\n"
+        "payload PlanGeometryPayload(takeoff_positions=(), takeoff_rotations=(("
+        "'32', 45.0),), annotation_positions=())\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed page:21@7,takeoff:32@7 child=False editors=False type=plan_geometry id_ok=True hash_ok=True\n"
+        "executed takeoff:32@7 child=False editors=False type=plan_geometry id_"
+        "ok=True hash_ok=True\n"
         "verify ('C:/jobs/test.mdb', '7', ('32',), (), ())\n"
-        "call save_takeoff_rotations.execute('C:/jobs/test.mdb', [('32', 45.0)])\n"
+        "call save_takeoff_rotations.execute('C:/jobs/test.mdb', [('32', 45.0)]"
+        ")\n"
         "value True\n"
         "record takeoff:32@7 update fields=['rotation']\n"
         "created=() maps=()\n"
@@ -8195,19 +8262,20 @@ _PLAN_QUEUE_EXPECTED = {
         "request takeoff_properties surface=main-plan bid=7 page='20'\n"
         "resources takeoff:30@7\n"
         "dependencies page:20@7,takeoff:30@7,takeoff:31@7\n"
-        "payload PlanPropertyPayload(property_kind='takeoff_text', "
-        'updates_json=\'[["30",{"Text":"T"}]]\', '
-        "takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', "
-        "condition_uid='10', area_uid='5', parent_uid='0'), "
-        "PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', "
-        "area_uid='0', parent_uid='30')))\n"
+        "payload PlanPropertyPayload(property_kind='takeoff_text', updates_json"
+        '=\'[["30",{"Text":"T"}]]\', takeoff_ownership=(PlanTakeoffOwnership(uid='
+        "'30', page_uid='20', condition_uid='10', area_uid='5', parent_uid='0')"
+        ", PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', ar"
+        "ea_uid='0', parent_uid='30')))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed page:20@7,takeoff:30@7,takeoff:31@7 child=False "
-        "editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
-        "baseline page:20@7,takeoff:30@7,takeoff:31@7\n"
+        "executed takeoff:30@7,takeoff:31@7 child=False editors=False type=take"
+        "off_properties id_ok=True hash_ok=True\n"
+        "baseline takeoff:30@7,takeoff:31@7\n"
+        "existing page:20@7\n"
         "verify ('C:/jobs/test.mdb', '7', ('30', '31'), (), ('30', '31'))\n"
-        "call save_takeoff_text_properties.execute('C:/jobs/test.mdb', [('30', {'Text': 'T'})])\n"
+        "call save_takeoff_text_properties.execute('C:/jobs/test.mdb', [('30', "
+        "{'Text': 'T'})])\n"
         "value True\n"
         "record takeoff:30@7 update fields=['text_properties']\n"
         "created=() maps=()\n"
@@ -8218,21 +8286,23 @@ _PLAN_QUEUE_EXPECTED = {
         "request takeoff_properties surface=main-plan bid=7 page=''\n"
         "resources takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
         "dependencies condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
-        "payload PlanPropertyPayload(property_kind='takeoff_area', "
-        'updates_json=\'[["30","5"],["32","0"],["31","5"]]\', '
-        "takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', "
-        "condition_uid='10', area_uid='5', parent_uid='0'), "
-        "PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', "
-        "area_uid='0', parent_uid='30'), PlanTakeoffOwnership(uid='32', "
-        "page_uid='21', condition_uid='11', area_uid='0', parent_uid='0')))\n"
+        "payload PlanPropertyPayload(property_kind='takeoff_area', updates_json"
+        '=\'[["30","5"],["32","0"],["31","5"]]\', takeoff_ownership=(PlanTakeoffO'
+        "wnership(uid='30', page_uid='20', condition_uid='10', area_uid='5', pa"
+        "rent_uid='0'), PlanTakeoffOwnership(uid='31', page_uid='20', condition"
+        "_uid='10', area_uid='0', parent_uid='30'), PlanTakeoffOwnership(uid='3"
+        "2', page_uid='21', condition_uid='11', area_uid='0', parent_uid='0')))"
+        "\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 "
-        "child=False editors=False type=takeoff_properties id_ok=True "
-        "hash_ok=True\n"
-        "baseline condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
-        "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (), ('30', '31', '32'))\n"
-        "call save_takeoffs_area.execute('C:/jobs/test.mdb', ['30', '31'], '5')\n"
+        "executed takeoff:30@7,takeoff:31@7,takeoff:32@7 child=False editors=Fa"
+        "lse type=takeoff_properties id_ok=True hash_ok=True\n"
+        "baseline takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
+        "existing condition:10@7\n"
+        "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (), ('30', '31', "
+        "'32'))\n"
+        "call save_takeoffs_area.execute('C:/jobs/test.mdb', ['30', '31'], '5')"
+        "\n"
         "call save_takeoffs_area.execute('C:/jobs/test.mdb', ['32'], '0')\n"
         "value True\n"
         "record takeoff:30@7 update fields=['area']\n"
@@ -8246,20 +8316,21 @@ _PLAN_QUEUE_EXPECTED = {
         "request takeoff_properties surface=main-plan bid=7 page=''\n"
         "resources takeoff:30@7,takeoff:32@7\n"
         "dependencies takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
-        "payload PlanPropertyPayload(property_kind='takeoff_condition', "
-        'updates_json=\'[["30","10"],["32","10"]]\', '
-        "takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', "
-        "condition_uid='10', area_uid='5', parent_uid='0'), "
-        "PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', "
-        "area_uid='0', parent_uid='30'), PlanTakeoffOwnership(uid='32', "
+        "payload PlanPropertyPayload(property_kind='takeoff_condition', updates"
+        '_json=\'[["30","10"],["32","10"]]\', takeoff_ownership=(PlanTakeoffOwner'
+        "ship(uid='30', page_uid='20', condition_uid='10', area_uid='5', parent"
+        "_uid='0'), PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid"
+        "='10', area_uid='0', parent_uid='30'), PlanTakeoffOwnership(uid='32', "
         "page_uid='21', condition_uid='11', area_uid='0', parent_uid='0')))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed takeoff:30@7,takeoff:31@7,takeoff:32@7 child=False "
-        "editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
-        "baseline takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
-        "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (), ('30', '31', '32'))\n"
-        "call save_takeoffs_condition.execute('C:/jobs/test.mdb', ['30', '32'], '10')\n"
+        "executed condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7 child=F"
+        "alse editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
+        "baseline condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7\n"
+        "verify ('C:/jobs/test.mdb', '7', ('30', '31', '32'), (), ('30', '31', "
+        "'32'))\n"
+        "call save_takeoffs_condition.execute('C:/jobs/test.mdb', ['30', '32'],"
+        " '10')\n"
         "value True\n"
         "record takeoff:30@7 update fields=['condition']\n"
         "record takeoff:32@7 update fields=['condition']\n"
@@ -8297,19 +8368,20 @@ _PLAN_QUEUE_EXPECTED = {
         "request takeoff_properties surface=main-plan bid=7 page=''\n"
         "resources takeoff:30@7\n"
         "dependencies page:20@7,page:21@7,takeoff:30@7,takeoff:31@7\n"
-        "payload PlanPropertyPayload(property_kind='takeoff_curve', "
-        "updates_json='[[\"30\",[1,2],3]]', "
-        "takeoff_ownership=(PlanTakeoffOwnership(uid='30', page_uid='20', "
-        "condition_uid='10', area_uid='5', parent_uid='0'), "
-        "PlanTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', "
-        "area_uid='0', parent_uid='30')))\n"
+        "payload PlanPropertyPayload(property_kind='takeoff_curve', updates_jso"
+        "n='[[\"30\",[1,2],3]]', takeoff_ownership=(PlanTakeoffOwnership(uid='30'"
+        ", page_uid='20', condition_uid='10', area_uid='5', parent_uid='0'), Pl"
+        "anTakeoffOwnership(uid='31', page_uid='20', condition_uid='10', area_u"
+        "id='0', parent_uid='30')))\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed page:20@7,page:21@7,takeoff:30@7,takeoff:31@7 child=False "
-        "editors=False type=takeoff_properties id_ok=True hash_ok=True\n"
-        "baseline page:20@7,page:21@7,takeoff:30@7,takeoff:31@7\n"
+        "executed takeoff:30@7,takeoff:31@7 child=False editors=False type=take"
+        "off_properties id_ok=True hash_ok=True\n"
+        "baseline takeoff:30@7,takeoff:31@7\n"
+        "existing page:20@7,page:21@7\n"
         "verify ('C:/jobs/test.mdb', '7', ('30', '31'), (), ('30', '31'))\n"
-        "call set_takeoff_curve.execute('C:/jobs/test.mdb', '30', [1.0, 2.0], 3)\n"
+        "call set_takeoff_curve.execute('C:/jobs/test.mdb', '30', [1.0, 2.0], 3"
+        ")\n"
         "value True\n"
         "record takeoff:30@7 update fields=['position', 'curve']\n"
         "created=() maps=()\n"
@@ -8357,110 +8429,106 @@ _PLAN_QUEUE_EXPECTED = {
         "request plan_items_paste surface=main-plan bid=7 page='p1'\n"
         "resources annotations_collection:7@7,takeoffs_collection:7@7\n"
         "dependencies condition:c1@7,page:p1@7\n"
-        "payload PlanItemsPastePayload(source_bid_uid='7', "
-        "destination_bid_uid='7', takeoff_source_uids=('parent', 'hole'), "
-        "takeoff_specs=(InsertTakeoffSpec(condition_uid='c1', page_uid='p1', "
-        "area_uid='0', position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', "
-        "curve=-1, rotation=0.0, is_negative=False, raw_extras={}, "
-        "source_bid_uid=None), InsertTakeoffSpec(condition_uid='c1', "
-        "page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0], "
-        "parent_uid='parent', curve=-1, rotation=0.0, is_negative=True, "
-        "raw_extras={}, source_bid_uid=None)), "
-        "annotation_source_uids=('namedview/shared', 'rect/shared'), "
-        "annotation_specs=(InsertAnnotationSpec(page_uid='p1', "
-        "annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], "
-        "color='#000000', width=1.0, properties={}, layer_uid=''), "
-        "InsertAnnotationSpec(page_uid='p1', annotation_type='rect', "
-        "position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, "
-        "properties={}, layer_uid='')), takeoff_external_parent_sources=())\n"
+        "payload PlanItemsPastePayload(source_bid_uid='7', destination_bid_uid="
+        "'7', takeoff_source_uids=('parent', 'hole'), takeoff_specs=(InsertTake"
+        "offSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=[0.0"
+        ", 0.0, 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative"
+        "=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpec(conditi"
+        "on_uid='c1', page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0"
+        "], parent_uid='parent', curve=-1, rotation=0.0, is_negative=True, raw_"
+        "extras={}, source_bid_uid=None)), annotation_source_uids=('namedview/s"
+        "hared', 'rect/shared'), annotation_specs=(InsertAnnotationSpec(page_ui"
+        "d='p1', annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], co"
+        "lor='#000000', width=1.0, properties={}, layer_uid=''), InsertAnnotati"
+        "onSpec(page_uid='p1', annotation_type='rect', position=[1.0, 1.0, 2.0,"
+        " 2.0], color='#000000', width=1.0, properties={}, layer_uid='')), take"
+        "off_external_parent_sources=())\n"
         "lease=False\n"
         "outcome committed\n"
-        "executed annotations_collection:7@7,condition:c1@7,page:p1@7,takeoffs_"
-        "collection:7@7 child=False editors=False type=plan_items_paste "
-        "id_ok=True hash_ok=True\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
-        "[InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', "
-        "position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, "
-        "rotation=0.0, is_negative=False, raw_extras={}, "
-        "source_bid_uid=None)])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
-        "[InsertTakeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', "
-        "position=[2.0, 2.0, 4.0, 2.0], parent_uid='p-new', curve=-1, "
-        "rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)])\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
-        "[InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', "
-        "position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, "
-        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
-        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
-        "[InsertAnnotationSpec(page_uid='p1', annotation_type='rect', "
-        "position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, "
-        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
-        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
-        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
-        "'rect-new'}, 'condition_uids': {}}\n"
+        "executed annotations_collection:7@7,condition:c1@7,takeoffs_collection"
+        ":7@7 child=False editors=False type=plan_items_paste id_ok=True hash_o"
+        "k=True\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
+        "ec(condition_uid='c1', page_uid='p1', area_uid='0', position=[0.0, 0.0"
+        ", 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=Fals"
+        "e, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
+        "ec(condition_uid='c1', page_uid='p1', area_uid='0', position=[2.0, 2.0"
+        ", 4.0, 2.0], parent_uid='p-new', curve=-1, rotation=0.0, is_negative=T"
+        "rue, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnota"
+        "tionSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0."
+        "0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid='')"
+        "], PasteRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, na"
+        "medview_uids={'shared': 'named-new'}))\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnota"
+        "tionSpec(page_uid='p1', annotation_type='rect', position=[1.0, 1.0, 2."
+        "0, 2.0], color='#000000', width=1.0, properties={}, layer_uid='')], Pa"
+        "steRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, namedvi"
+        "ew_uids={'shared': 'named-new'}))\n"
+        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotati"
+        "on_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}"
+        ", 'condition_uids': {}}\n"
         "record annotation:namedview/named-new@7 create\n"
         "record annotation:rect/rect-new@7 create\n"
         "record annotations_collection:7@7 update\n"
         "record takeoff:h-new@7 create\n"
         "record takeoff:p-new@7 create\n"
         "record takeoffs_collection:7@7 update\n"
-        "created=('p-new', 'h-new', 'named-new', 'rect-new') "
-        "maps=(('takeoffs', (('hole', 'h-new'), ('parent', 'p-new'))), "
-        "('annotations', (('namedview/shared', 'named-new'), ('rect/shared', "
-        "'rect-new'))), ('conditions', ()))\n"
+        "created=('p-new', 'h-new', 'named-new', 'rect-new') maps=(('takeoffs',"
+        " (('hole', 'h-new'), ('parent', 'p-new'))), ('annotations', (('namedvi"
+        "ew/shared', 'named-new'), ('rect/shared', 'rect-new'))), ('conditions'"
+        ", ()))\n"
         "updated  deleted \n"
         "pages=('p1',) conditions=() families=('takeoffs', 'annotations')\n"
     ),
     "paste cross bid": (
         "request plan_items_paste surface=paste-dialog bid=7 page='p1'\n"
-        "resources annotations_collection:7@7,conditions_collection:7@7,takeoffs_collection:7@7\n"
+        "resources annotations_collection:7@7,conditions_collection:7@7,takeoff"
+        "s_collection:7@7\n"
         "dependencies condition:10@7,page:p1@7\n"
-        "payload PlanItemsPastePayload(source_bid_uid='6', "
-        "destination_bid_uid='7', takeoff_source_uids=('parent', 'hole'), "
-        "takeoff_specs=(InsertTakeoffSpec(condition_uid='c1', page_uid='p1', "
-        "area_uid='0', position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', "
-        "curve=-1, rotation=0.0, is_negative=False, raw_extras={}, "
-        "source_bid_uid=None), InsertTakeoffSpec(condition_uid='c1', "
-        "page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0], "
-        "parent_uid='parent', curve=-1, rotation=0.0, is_negative=True, "
-        "raw_extras={}, source_bid_uid=None)), "
-        "annotation_source_uids=('namedview/shared', 'rect/shared'), "
-        "annotation_specs=(InsertAnnotationSpec(page_uid='p1', "
-        "annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], "
-        "color='#000000', width=1.0, properties={}, layer_uid=''), "
-        "InsertAnnotationSpec(page_uid='p1', annotation_type='rect', "
-        "position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, "
-        "properties={}, layer_uid='')), takeoff_external_parent_sources=())\n"
+        "payload PlanItemsPastePayload(source_bid_uid='6', destination_bid_uid="
+        "'7', takeoff_source_uids=('parent', 'hole'), takeoff_specs=(InsertTake"
+        "offSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=[0.0"
+        ", 0.0, 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative"
+        "=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpec(conditi"
+        "on_uid='c1', page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0"
+        "], parent_uid='parent', curve=-1, rotation=0.0, is_negative=True, raw_"
+        "extras={}, source_bid_uid=None)), annotation_source_uids=('namedview/s"
+        "hared', 'rect/shared'), annotation_specs=(InsertAnnotationSpec(page_ui"
+        "d='p1', annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], co"
+        "lor='#000000', width=1.0, properties={}, layer_uid=''), InsertAnnotati"
+        "onSpec(page_uid='p1', annotation_type='rect', position=[1.0, 1.0, 2.0,"
+        " 2.0], color='#000000', width=1.0, properties={}, layer_uid='')), take"
+        "off_external_parent_sources=())\n"
         "lease=False\n"
         "outcome committed\n"
         "executed annotations_collection:7@7,condition:10@7,conditions_collecti"
-        "on:7@7,page:p1@7,takeoffs_collection:7@7 child=False editors=False "
-        "type=plan_items_paste id_ok=True hash_ok=True\n"
-        "call duplicate_conditions.execute_to_bid('C:/jobs/test.mdb', '6', '7', ['c1'])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
-        "[InsertTakeoffSpec(condition_uid='c9', page_uid='p1', area_uid='0', "
-        "position=[0.0, 0.0, 10.0, 0.0], parent_uid='0', curve=-1, "
-        "rotation=0.0, is_negative=False, raw_extras={}, "
-        "source_bid_uid=None)])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
-        "[InsertTakeoffSpec(condition_uid='c9', page_uid='p1', area_uid='0', "
-        "position=[2.0, 2.0, 4.0, 2.0], parent_uid='p-new', curve=-1, "
-        "rotation=0.0, is_negative=True, raw_extras={}, source_bid_uid=None)])\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
-        "[InsertAnnotationSpec(page_uid='p1', annotation_type='namedview', "
-        "position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, "
-        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
-        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "call insert_annotations.execute('C:/jobs/test.mdb', '7', "
-        "[InsertAnnotationSpec(page_uid='p1', annotation_type='rect', "
-        "position=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, "
-        "properties={}, layer_uid='')], PasteRefRemap(takeoff_uids={'parent': "
-        "'p-new', 'hole': 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
-        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
-        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
-        "'rect-new'}, 'condition_uids': {'c1': 'c9'}}\n"
+        "on:7@7,takeoffs_collection:7@7 child=False editors=False type=plan_ite"
+        "ms_paste id_ok=True hash_ok=True\n"
+        "call duplicate_conditions.execute_to_bid('C:/jobs/test.mdb', '6', '7',"
+        " ['c1'])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
+        "ec(condition_uid='c9', page_uid='p1', area_uid='0', position=[0.0, 0.0"
+        ", 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=Fals"
+        "e, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
+        "ec(condition_uid='c9', page_uid='p1', area_uid='0', position=[2.0, 2.0"
+        ", 4.0, 2.0], parent_uid='p-new', curve=-1, rotation=0.0, is_negative=T"
+        "rue, raw_extras={}, source_bid_uid=None)])\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnota"
+        "tionSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0."
+        "0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid='')"
+        "], PasteRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, na"
+        "medview_uids={'shared': 'named-new'}))\n"
+        "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnota"
+        "tionSpec(page_uid='p1', annotation_type='rect', position=[1.0, 1.0, 2."
+        "0, 2.0], color='#000000', width=1.0, properties={}, layer_uid='')], Pa"
+        "steRefRemap(takeoff_uids={'parent': 'p-new', 'hole': 'h-new'}, namedvi"
+        "ew_uids={'shared': 'named-new'}))\n"
+        "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotati"
+        "on_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}"
+        ", 'condition_uids': {'c1': 'c9'}}\n"
         "record annotation:namedview/named-new@7 create\n"
         "record annotation:rect/rect-new@7 create\n"
         "record annotations_collection:7@7 update\n"
@@ -8469,10 +8537,10 @@ _PLAN_QUEUE_EXPECTED = {
         "record takeoff:h-new@7 create\n"
         "record takeoff:p-new@7 create\n"
         "record takeoffs_collection:7@7 update\n"
-        "created=('p-new', 'h-new', 'named-new', 'rect-new') "
-        "maps=(('takeoffs', (('hole', 'h-new'), ('parent', 'p-new'))), "
-        "('annotations', (('namedview/shared', 'named-new'), ('rect/shared', "
-        "'rect-new'))), ('conditions', (('c1', 'c9'),)))\n"
+        "created=('p-new', 'h-new', 'named-new', 'rect-new') maps=(('takeoffs',"
+        " (('hole', 'h-new'), ('parent', 'p-new'))), ('annotations', (('namedvi"
+        "ew/shared', 'named-new'), ('rect/shared', 'rect-new'))), ('conditions'"
+        ", (('c1', 'c9'),)))\n"
         "updated  deleted \n"
         "pages=('p1',) conditions=('c9',) families=('takeoffs', 'annotations')\n"
     ),
@@ -11111,9 +11179,9 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['takeoffs_collection:7@7'] records=3 values=[['101', '102']] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result consistency|failure": (
-        "'raised RuntimeError: The takeoff insertion returned an incomplete authoritative identity set.' | "
-        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] "
-        "records=0 values=[] verify=0 reloads=0 events=[]"
+        "'raised RuntimeError: The takeoff insertion returned an incomplete aut"
+        "horitative identity set.' | calls=1 requests=['condition:10@7,takeoffs"
+        "_collection:7@7'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result consistency|denied": (
         "WriteReloadResult(value=[], write_success=False, "
@@ -11126,37 +11194,34 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs_result consistency|conflict": (
-        "WriteReloadResult(value=[], write_success=False, "
-        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=0 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] "
-        "records=0 values=[None] verify=0 reloads=0 "
-        "events=['SynchronizationConflictEvent']"
+        "WriteReloadResult(value=[], write_success=False, reload_success=False,"
+        " failure_reason=None, blocked_uids=[]) | calls=0 requests=['condition:"
+        "10@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reload"
+        "s=0 events=['SynchronizationConflictEvent']"
     ),
     "insert_takeoffs_result consistency|unknown": (
-        "WriteReloadResult(value=[], write_success=False, "
-        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] "
-        "records=3 values=[None] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=[], write_success=False, reload_success=False,"
+        " failure_reason=None, blocked_uids=[]) | calls=1 requests=['condition:"
+        "10@7,takeoffs_collection:7@7'] records=3 values=[None] verify=0 reload"
+        "s=0 events=[]"
     ),
     "insert_takeoffs_result consistency|reload_failed": (
-        "WriteReloadResult(value=['101', '102'], write_success=True, "
-        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] "
-        "records=3 values=[['101', '102']] verify=0 reloads=1 events=[]"
+        "WriteReloadResult(value=['101', '102'], write_success=True, reload_suc"
+        "cess=False, failure_reason=None, blocked_uids=[]) | calls=1 requests=["
+        "'condition:10@7,takeoffs_collection:7@7'] records=3 values=[['101', '1"
+        "02']] verify=0 reloads=1 events=[]"
     ),
     "insert_takeoffs_result consistency|other_database": (
-        "WriteReloadResult(value=['101', '102'], write_success=True, "
-        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] "
-        "records=3 values=[['101', '102']] verify=0 reloads=1 "
-        "events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value=['101', '102'], write_success=True, reload_suc"
+        "cess=True, failure_reason=None, blocked_uids=[]) | calls=1 requests=['"
+        "condition:10@7,takeoffs_collection:7@7'] records=3 values=[['101', '10"
+        "2']] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "insert_takeoffs_result consistency|equivalent_path": (
-        "WriteReloadResult(value=['101', '102'], write_success=True, "
-        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
-        "calls=1 requests=['condition:10@7,page:21@7,takeoffs_collection:7@7'] "
-        "records=3 values=[['101', '102']] verify=0 reloads=1 "
-        "events=['DatabaseRefreshedEvent']"
+        "WriteReloadResult(value=['101', '102'], write_success=True, reload_suc"
+        "cess=True, failure_reason=None, blocked_uids=[]) | calls=1 requests=['"
+        "condition:10@7,takeoffs_collection:7@7'] records=3 values=[['101', '10"
+        "2']] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "insert_takeoffs empty|failure": ("no use case is reached"),
     "insert_takeoffs empty|denied": (
@@ -12897,13 +12962,11 @@ _LOCAL_SCENARIO_EXPECTED = {
 }
 _PLAN_LOCAL_SCENARIO_EXPECTED = {
     "delete_local mixed|failure": (
-        "outcome=failed_before_commit message='The annotation deletion was "
-        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
-        "created=() | "
-        "calls=1 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
-        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
-        "off:31@7,takeoffs_collection:7@7'] records=0 values=[] verify=0 "
-        "reloads=0 events=[]"
+        "outcome=failed_before_commit message='The annotation deletion was inco"
+        "mplete.' commit=False tokens=() conflict=no authoritative=no created=("
+        ") | calls=1 requests=['annotation:line/a2@7,annotation:rect/a1@7,annot"
+        "ations_collection:7@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@"
+        "7'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_local mixed|denied": (
         "outcome=rejected message='The database rejected deletion.' "
@@ -12911,50 +12974,46 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_local mixed|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
-        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
-        "off:31@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 "
-        "reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['annotation:line/a2@7,a"
+        "nnotation:rect/a1@7,annotations_collection:7@7,takeoff:30@7,takeoff:31"
+        "@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads="
+        "0 events=[]"
     ),
     "delete_local mixed|unknown": (
-        "outcome=commit_status_unknown message='The database rejected "
-        "deletion.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
-        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
-        "off:31@7,takeoffs_collection:7@7'] records=6 values=[None] verify=0 "
-        "reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected deletion."
+        "' commit=True tokens=('lease-1',) conflict=no authoritative=no created"
+        "=() | calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,ann"
+        "otations_collection:7@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:"
+        "7@7'] records=6 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_local mixed|reload_failed": (
-        "outcome=committed_projection_failed message='The deletion committed, "
-        "but the local database projection could not be refreshed.' "
-        "commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
-        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
-        "off:31@7,takeoffs_collection:7@7'] records=6 values=[True] verify=0 "
-        "reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The deletion committed, b"
+        "ut the local database projection could not be refreshed.' commit=True "
+        "tokens=() conflict=no authoritative=yes created=() | calls=2 requests="
+        "['annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7"
+        ",takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7'] records=6 values="
+        "[True] verify=0 reloads=1 events=[]"
     ),
     "delete_local mixed|other_database": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
-        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
-        "off:31@7,takeoffs_collection:7@7'] records=6 values=[True] verify=0 "
-        "reloads=1 events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=2 requests=['annotation:line/a2@7,annota"
+        "tion:rect/a1@7,annotations_collection:7@7,takeoff:30@7,takeoff:31@7,ta"
+        "keoffs_collection:7@7'] records=6 values=[True] verify=0 reloads=1 eve"
+        "nts=['DatabaseRefreshedEvent']"
     ),
     "delete_local mixed|equivalent_path": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
-        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
-        "off:31@7,takeoffs_collection:7@7'] records=6 values=[True] verify=0 "
-        "reloads=1 events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=2 requests=['annotation:line/a2@7,annota"
+        "tion:rect/a1@7,annotations_collection:7@7,takeoff:30@7,takeoff:31@7,ta"
+        "keoffs_collection:7@7'] records=6 values=[True] verify=0 reloads=1 eve"
+        "nts=['DatabaseRefreshedEvent']"
     ),
     "delete_local takeoffs only without refresh|failure": (
-        "outcome=failed_before_commit message='The takeoff deletion was "
-        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
-        "created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
-        "records=0 values=[] verify=0 reloads=0 events=[]"
+        "outcome=failed_before_commit message='The takeoff deletion was incompl"
+        "ete.' commit=False tokens=() conflict=no authoritative=no created=() |"
+        " calls=1 requests=['annotations_collection:7@7,takeoff:30@7,takeoffs_c"
+        "ollection:7@7'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|denied": (
         "outcome=rejected message='The database rejected deletion.' "
@@ -12962,38 +13021,41 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
-        "records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['annotations_collection"
+        ":7@7,takeoff:30@7,takeoffs_collection:7@7'] records=0 values=[None] ve"
+        "rify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|unknown": (
-        "outcome=commit_status_unknown message='The database rejected "
-        "deletion.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
-        "records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected deletion."
+        "' commit=True tokens=('lease-1',) conflict=no authoritative=no created"
+        "=() | calls=1 requests=['annotations_collection:7@7,takeoff:30@7,takeo"
+        "ffs_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events"
+        "=[]"
     ),
     "delete_local takeoffs only without refresh|reload_failed": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
-        "records=2 values=[True] verify=0 reloads=0 events=[]"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=1 requests=['annotations_collection:7@7,"
+        "takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[True] verify="
+        "0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|other_database": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
-        "records=2 values=[True] verify=0 reloads=0 events=[]"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=1 requests=['annotations_collection:7@7,"
+        "takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[True] verify="
+        "0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|equivalent_path": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
-        "records=2 values=[True] verify=0 reloads=0 events=[]"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=1 requests=['annotations_collection:7@7,"
+        "takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[True] verify="
+        "0 reloads=0 events=[]"
     ),
     "delete_local annotations only|failure": (
-        "outcome=failed_before_commit message='The annotation deletion was "
-        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
-        "created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
-        "records=0 values=[] verify=0 reloads=0 events=[]"
+        "outcome=failed_before_commit message='The annotation deletion was inco"
+        "mplete.' commit=False tokens=() conflict=no authoritative=no created=("
+        ") | calls=1 requests=['annotation:rect/a1@7'] records=0 values=[] veri"
+        "fy=0 reloads=0 events=[]"
     ),
     "delete_local annotations only|denied": (
         "outcome=rejected message='The database rejected deletion.' "
@@ -13001,43 +13063,40 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_local annotations only|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
-        "records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['annotation:rect/a1@7']"
+        " records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete_local annotations only|unknown": (
-        "outcome=commit_status_unknown message='The database rejected "
-        "deletion.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
-        "records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected deletion."
+        "' commit=True tokens=('lease-1',) conflict=no authoritative=no created"
+        "=() | calls=1 requests=['annotation:rect/a1@7'] records=2 values=[None"
+        "] verify=0 reloads=0 events=[]"
     ),
     "delete_local annotations only|reload_failed": (
-        "outcome=committed_projection_failed message='The deletion committed, "
-        "but the local database projection could not be refreshed.' "
-        "commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
-        "records=2 values=[True] verify=0 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The deletion committed, b"
+        "ut the local database projection could not be refreshed.' commit=True "
+        "tokens=() conflict=no authoritative=yes created=() | calls=1 requests="
+        "['annotation:rect/a1@7'] records=2 values=[True] verify=0 reloads=1 ev"
+        "ents=[]"
     ),
     "delete_local annotations only|other_database": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
-        "records=2 values=[True] verify=0 reloads=1 "
-        "events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=1 requests=['annotation:rect/a1@7'] reco"
+        "rds=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent"
+        "']"
     ),
     "delete_local annotations only|equivalent_path": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
-        "records=2 values=[True] verify=0 reloads=1 "
-        "events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=1 requests=['annotation:rect/a1@7'] reco"
+        "rds=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent"
+        "']"
     ),
     "geometry_local mixed|failure": (
         "outcome=failed_before_commit message='The takeoff position update was "
-        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
-        "created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
-        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[] "
-        "verify=1 reloads=0 events=[]"
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no creat"
+        "ed=() | calls=1 requests=['annotation:rect/a1@7,takeoff:30@7,takeoff:3"
+        "1@7,takeoff:32@7'] records=0 values=[] verify=1 reloads=0 events=[]"
     ),
     "geometry_local mixed|denied": (
         "outcome=rejected message='The database rejected the geometry update.' "
@@ -13045,44 +13104,42 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "geometry_local mixed|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
-        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] "
-        "verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['annotation:rect/a1@7,t"
+        "akeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] verify"
+        "=0 reloads=0 events=[]"
     ),
     "geometry_local mixed|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "geometry update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
-        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[None] "
-        "verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the geome"
+        "try update.' commit=True tokens=('lease-1',) conflict=no authoritative"
+        "=no created=() | calls=3 requests=['annotation:rect/a1@7,takeoff:30@7,"
+        "takeoff:31@7,takeoff:32@7'] records=4 values=[None] verify=1 reloads=0"
+        " events=[]"
     ),
     "geometry_local mixed|reload_failed": (
-        "outcome=committed_projection_failed message='The geometry update "
-        "committed, but the local database projection could not be refreshed.' "
-        "commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
-        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[True] "
-        "verify=1 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The geometry update commi"
+        "tted, but the local database projection could not be refreshed.' commi"
+        "t=True tokens=() conflict=no authoritative=yes created=() | calls=3 re"
+        "quests=['annotation:rect/a1@7,takeoff:30@7,takeoff:31@7,takeoff:32@7']"
+        " records=4 values=[True] verify=1 reloads=1 events=[]"
     ),
     "geometry_local mixed|other_database": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
-        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[True] "
-        "verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=3 requests=['annotation:rect/a1@7,takeof"
+        "f:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[True] verify=1 re"
+        "loads=1 events=['DatabaseRefreshedEvent']"
     ),
     "geometry_local mixed|equivalent_path": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
-        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[True] "
-        "verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=3 requests=['annotation:rect/a1@7,takeof"
+        "f:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[True] verify=1 re"
+        "loads=1 events=['DatabaseRefreshedEvent']"
     ),
     "geometry_local rotation only|failure": (
         "outcome=failed_before_commit message='The takeoff rotation update was "
-        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
-        "created=() | "
-        "calls=1 requests=['page:21@7,takeoff:32@7'] records=0 values=[] verify=1 reloads=0 events=[]"
+        "incomplete.' commit=False tokens=() conflict=no authoritative=no creat"
+        "ed=() | calls=1 requests=['takeoff:32@7'] records=0 values=[] verify=1"
+        " reloads=0 events=[]"
     ),
     "geometry_local rotation only|denied": (
         "outcome=rejected message='The database rejected the geometry update.' "
@@ -13090,30 +13147,32 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "geometry_local rotation only|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['page:21@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['takeoff:32@7'] records"
+        "=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "geometry_local rotation only|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "geometry update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['page:21@7,takeoff:32@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the geome"
+        "try update.' commit=True tokens=('lease-1',) conflict=no authoritative"
+        "=no created=() | calls=1 requests=['takeoff:32@7'] records=1 values=[N"
+        "one] verify=1 reloads=0 events=[]"
     ),
     "geometry_local rotation only|reload_failed": (
-        "outcome=committed_projection_failed message='The geometry update "
-        "committed, but the local database projection could not be refreshed.' "
-        "commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:21@7,takeoff:32@7'] records=1 values=[True] verify=1 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The geometry update commi"
+        "tted, but the local database projection could not be refreshed.' commi"
+        "t=True tokens=() conflict=no authoritative=yes created=() | calls=1 re"
+        "quests=['takeoff:32@7'] records=1 values=[True] verify=1 reloads=1 eve"
+        "nts=[]"
     ),
     "geometry_local rotation only|other_database": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:21@7,takeoff:32@7'] records=1 values=[True] "
-        "verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=1 requests=['takeoff:32@7'] records=1 va"
+        "lues=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "geometry_local rotation only|equivalent_path": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:21@7,takeoff:32@7'] records=1 values=[True] "
-        "verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=1 requests=['takeoff:32@7'] records=1 va"
+        "lues=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "geometry_local annotations only without refresh|failure": (
         "outcome=failed_before_commit message='The annotation position update "
@@ -13149,10 +13208,10 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['annotation:line/a1@7'] records=1 values=[True] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_text|failure": (
-        "outcome=failed_before_commit message='The plan property update was "
-        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
-        "created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=0 values=[] verify=1 reloads=0 events=[]"
+        "outcome=failed_before_commit message='The plan property update was inc"
+        "omplete.' commit=False tokens=() conflict=no authoritative=no created="
+        "() | calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=0 values=["
+        "] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_text|denied": (
         "outcome=rejected message='The database rejected the property update.' "
@@ -13160,20 +13219,22 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_text|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['takeoff:30@7,takeoff:3"
+        "1@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_text|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "property update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the prope"
+        "rty update.' commit=True tokens=('lease-1',) conflict=no authoritative"
+        "=no created=() | calls=1 requests=['takeoff:30@7,takeoff:31@7'] record"
+        "s=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_text|reload_failed": (
-        "outcome=committed_projection_failed message='The property update "
-        "committed, but the local database projection could not be refreshed.' "
-        "commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=1 values=[True] verify=1 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The property update commi"
+        "tted, but the local database projection could not be refreshed.' commi"
+        "t=True tokens=() conflict=no authoritative=yes created=() | calls=1 re"
+        "quests=['takeoff:30@7,takeoff:31@7'] records=1 values=[True] verify=1 "
+        "reloads=1 events=[]"
     ),
     "properties_local takeoff_text|other_database": (
         "outcome=failed_before_commit message='The property mutation no longer "
@@ -13182,9 +13243,10 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_text|equivalent_path": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=1 "
-        "values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=1 requests=['takeoff:30@7,takeoff:31@7']"
+        " records=1 values=[True] verify=1 reloads=1 events=['DatabaseRefreshed"
+        "Event']"
     ),
     "properties_local takeoff_area|failure": (
         "outcome=failed_before_commit message='The plan property update was "
@@ -13228,10 +13290,10 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "properties_local takeoff_condition|failure": (
-        "outcome=failed_before_commit message='The plan property update was "
-        "incomplete.' commit=False tokens=() conflict=no authoritative=no "
-        "created=() | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[] verify=1 reloads=0 events=[]"
+        "outcome=failed_before_commit message='The plan property update was inc"
+        "omplete.' commit=False tokens=() conflict=no authoritative=no created="
+        "() | calls=1 requests=['condition:10@7,takeoff:30@7,takeoff:31@7,takeo"
+        "ff:32@7'] records=0 values=[] verify=1 reloads=0 events=[]"
     ),
     "properties_local takeoff_condition|denied": (
         "outcome=rejected message='The database rejected the property update.' "
@@ -13239,23 +13301,24 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_condition|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 "
-        "values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['condition:10@7,takeoff"
+        ":30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] verify=0 rel"
+        "oads=0 events=[]"
     ),
     "properties_local takeoff_condition|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "property update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 "
-        "values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the prope"
+        "rty update.' commit=True tokens=('lease-1',) conflict=no authoritative"
+        "=no created=() | calls=1 requests=['condition:10@7,takeoff:30@7,takeof"
+        "f:31@7,takeoff:32@7'] records=2 values=[None] verify=1 reloads=0 event"
+        "s=[]"
     ),
     "properties_local takeoff_condition|reload_failed": (
-        "outcome=committed_projection_failed message='The property update "
-        "committed, but the local database projection could not be refreshed.' "
-        "commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 "
-        "values=[True] verify=1 reloads=1 events=[]"
+        "outcome=committed_projection_failed message='The property update commi"
+        "tted, but the local database projection could not be refreshed.' commi"
+        "t=True tokens=() conflict=no authoritative=yes created=() | calls=1 re"
+        "quests=['condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] recor"
+        "ds=2 values=[True] verify=1 reloads=1 events=[]"
     ),
     "properties_local takeoff_condition|other_database": (
         "outcome=failed_before_commit message='The property mutation no longer "
@@ -13264,9 +13327,10 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties_local takeoff_condition|equivalent_path": (
-        "outcome=committed message='' commit=True tokens=() conflict=no authoritative=yes created=() | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 "
-        "values=[True] verify=1 reloads=1 events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=() | calls=1 requests=['condition:10@7,takeoff:30@7"
+        ",takeoff:31@7,takeoff:32@7'] records=2 values=[True] verify=1 reloads="
+        "1 events=['DatabaseRefreshedEvent']"
     ),
     "properties_local takeoff_negative|failure": (
         "outcome=failed_before_commit message='The plan property update was "
@@ -13418,11 +13482,10 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['annotation:rect/a1@7'] records=1 values=[True] verify=1 reloads=0 events=[]"
     ),
     "paste_local same bid|failure": (
-        "outcome=failed_before_commit message='The paste returned an "
-        "incomplete takeoff UID map.' commit=False tokens=() conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
-        ",takeoffs_collection:7@7'] records=0 values=[] verify=0 reloads=0 "
+        "outcome=failed_before_commit message='The paste returned an incomplete"
+        " takeoff UID map.' commit=False tokens=() conflict=no authoritative=no"
+        " created=() | calls=1 requests=['annotations_collection:7@7,condition:"
+        "c1@7,takeoffs_collection:7@7'] records=0 values=[] verify=0 reloads=0 "
         "events=[]"
     ),
     "paste_local same bid|denied": (
@@ -13431,59 +13494,52 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "paste_local same bid|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
-        ",takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 "
-        "events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['annotations_collection"
+        ":7@7,condition:c1@7,takeoffs_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=[]"
     ),
     "paste_local same bid|unknown": (
-        "outcome=commit_status_unknown message='The database rejected paste.' "
-        "commit=True tokens=('lease-1',) conflict=no authoritative=no "
-        "created=() | "
-        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
-        ",takeoffs_collection:7@7'] records=6 values=[None] verify=0 reloads=0 "
-        "events=[]"
+        "outcome=commit_status_unknown message='The database rejected paste.' c"
+        "ommit=True tokens=('lease-1',) conflict=no authoritative=no created=()"
+        " | calls=4 requests=['annotations_collection:7@7,condition:c1@7,takeof"
+        "fs_collection:7@7'] records=6 values=[None] verify=0 reloads=0 events="
+        "[]"
     ),
     "paste_local same bid|reload_failed": (
         "outcome=committed_projection_failed message='The paste committed, but "
-        "the local database projection could not be refreshed.' commit=True "
-        "tokens=() conflict=no authoritative=yes created=('p-new', 'h-new', "
-        "'named-new', 'rect-new') | "
-        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
-        ",takeoffs_collection:7@7'] records=6 values=[{'takeoff_uids': "
-        "{'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': "
-        "{'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, "
-        "'condition_uids': {}}] verify=0 reloads=1 events=[]"
+        "the local database projection could not be refreshed.' commit=True tok"
+        "ens=() conflict=no authoritative=yes created=('p-new', 'h-new', 'named"
+        "-new', 'rect-new') | calls=4 requests=['annotations_collection:7@7,con"
+        "dition:c1@7,takeoffs_collection:7@7'] records=6 values=[{'takeoff_uids"
+        "': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedvie"
+        "w/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condition_uids': "
+        "{}}] verify=0 reloads=1 events=[]"
     ),
     "paste_local same bid|other_database": (
-        "outcome=committed message='' commit=True tokens=() conflict=no "
-        "authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') "
-        "| "
-        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
-        ",takeoffs_collection:7@7'] records=6 values=[{'takeoff_uids': "
-        "{'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': "
-        "{'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, "
-        "'condition_uids': {}}] verify=0 reloads=1 "
-        "events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') | calls"
+        "=4 requests=['annotations_collection:7@7,condition:c1@7,takeoffs_colle"
+        "ction:7@7'] records=6 values=[{'takeoff_uids': {'parent': 'p-new', 'ho"
+        "le': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'r"
+        "ect/shared': 'rect-new'}, 'condition_uids': {}}] verify=0 reloads=1 ev"
+        "ents=['DatabaseRefreshedEvent']"
     ),
     "paste_local same bid|equivalent_path": (
-        "outcome=committed message='' commit=True tokens=() conflict=no "
-        "authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') "
-        "| "
-        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
-        ",takeoffs_collection:7@7'] records=6 values=[{'takeoff_uids': "
-        "{'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': "
-        "{'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, "
-        "'condition_uids': {}}] verify=0 reloads=1 "
-        "events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') | calls"
+        "=4 requests=['annotations_collection:7@7,condition:c1@7,takeoffs_colle"
+        "ction:7@7'] records=6 values=[{'takeoff_uids': {'parent': 'p-new', 'ho"
+        "le': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'r"
+        "ect/shared': 'rect-new'}, 'condition_uids': {}}] verify=0 reloads=1 ev"
+        "ents=['DatabaseRefreshedEvent']"
     ),
     "paste_local cross bid|failure": (
-        "outcome=failed_before_commit message='The paste did not create every "
-        "required condition.' commit=False tokens=() conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['annotations_collection:7@7,conditions_collection:7@"
-        "7,page:p1@7,takeoffs_collection:7@7'] records=0 values=[] verify=0 "
-        "reloads=0 events=[]"
+        "outcome=failed_before_commit message='The paste did not create every r"
+        "equired condition.' commit=False tokens=() conflict=no authoritative=n"
+        "o created=() | calls=1 requests=['annotations_collection:7@7,condition"
+        "s_collection:7@7,takeoffs_collection:7@7'] records=0 values=[] verify="
+        "0 reloads=0 events=[]"
     ),
     "paste_local cross bid|denied": (
         "outcome=rejected message='The database rejected paste.' commit=False "
@@ -13491,52 +13547,45 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "paste_local cross bid|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotations_collection:7@7,conditions_collection:7@"
-        "7,page:p1@7,takeoffs_collection:7@7'] records=0 values=[None] "
-        "verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['annotations_collection"
+        ":7@7,conditions_collection:7@7,takeoffs_collection:7@7'] records=0 val"
+        "ues=[None] verify=0 reloads=0 events=[]"
     ),
     "paste_local cross bid|unknown": (
-        "outcome=commit_status_unknown message='The database rejected paste.' "
-        "commit=True tokens=('lease-1',) conflict=no authoritative=no "
-        "created=() | "
-        "calls=5 requests=['annotations_collection:7@7,conditions_collection:7@"
-        "7,page:p1@7,takeoffs_collection:7@7'] records=8 values=[None] "
-        "verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected paste.' c"
+        "ommit=True tokens=('lease-1',) conflict=no authoritative=no created=()"
+        " | calls=5 requests=['annotations_collection:7@7,conditions_collection"
+        ":7@7,takeoffs_collection:7@7'] records=8 values=[None] verify=0 reload"
+        "s=0 events=[]"
     ),
     "paste_local cross bid|reload_failed": (
         "outcome=committed_projection_failed message='The paste committed, but "
-        "the local database projection could not be refreshed.' commit=True "
-        "tokens=() conflict=no authoritative=yes created=('p-new', 'h-new', "
-        "'named-new', 'rect-new') | "
-        "calls=5 requests=['annotations_collection:7@7,conditions_collection:7@"
-        "7,page:p1@7,takeoffs_collection:7@7'] records=8 "
-        "values=[{'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
-        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
-        "'rect-new'}, 'condition_uids': {'c1': 'c9'}}] verify=0 reloads=1 "
-        "events=[]"
+        "the local database projection could not be refreshed.' commit=True tok"
+        "ens=() conflict=no authoritative=yes created=('p-new', 'h-new', 'named"
+        "-new', 'rect-new') | calls=5 requests=['annotations_collection:7@7,con"
+        "ditions_collection:7@7,takeoffs_collection:7@7'] records=8 values=[{'t"
+        "akeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids':"
+        " {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condit"
+        "ion_uids': {'c1': 'c9'}}] verify=0 reloads=1 events=[]"
     ),
     "paste_local cross bid|other_database": (
-        "outcome=committed message='' commit=True tokens=() conflict=no "
-        "authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') "
-        "| "
-        "calls=5 requests=['annotations_collection:7@7,conditions_collection:7@"
-        "7,page:p1@7,takeoffs_collection:7@7'] records=8 "
-        "values=[{'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
-        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
-        "'rect-new'}, 'condition_uids': {'c1': 'c9'}}] verify=0 reloads=1 "
-        "events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') | calls"
+        "=5 requests=['annotations_collection:7@7,conditions_collection:7@7,tak"
+        "eoffs_collection:7@7'] records=8 values=[{'takeoff_uids': {'parent': '"
+        "p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'nam"
+        "ed-new', 'rect/shared': 'rect-new'}, 'condition_uids': {'c1': 'c9'}}] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "paste_local cross bid|equivalent_path": (
-        "outcome=committed message='' commit=True tokens=() conflict=no "
-        "authoritative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') "
-        "| "
-        "calls=5 requests=['annotations_collection:7@7,conditions_collection:7@"
-        "7,page:p1@7,takeoffs_collection:7@7'] records=8 "
-        "values=[{'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, "
-        "'annotation_uids': {'namedview/shared': 'named-new', 'rect/shared': "
-        "'rect-new'}, 'condition_uids': {'c1': 'c9'}}] verify=0 reloads=1 "
-        "events=['DatabaseRefreshedEvent']"
+        "outcome=committed message='' commit=True tokens=() conflict=no authori"
+        "tative=yes created=('p-new', 'h-new', 'named-new', 'rect-new') | calls"
+        "=5 requests=['annotations_collection:7@7,conditions_collection:7@7,tak"
+        "eoffs_collection:7@7'] records=8 values=[{'takeoff_uids': {'parent': '"
+        "p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'nam"
+        "ed-new', 'rect/shared': 'rect-new'}, 'condition_uids': {'c1': 'c9'}}] "
+        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
 }
 _QUEUE_SCENARIO_EXPECTED = {
@@ -13561,18 +13610,17 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_create|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['default_layers_collection:database@None,employee:5@"
-        "None,job_status:2@None,project:3@None,project_bids:3@None'] records=0 "
-        "values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['default_layers_collect"
+        "ion:database@None,project_bids:3@None'] records=0 values=[None] verify"
+        "=0 reloads=0 events=[]"
     ),
     "queue_bid_create|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "project update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['default_layers_collection:database@None,employee:5@"
-        "None,job_status:2@None,project:3@None,project_bids:3@None'] records=2 "
-        "values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the proje"
+        "ct update.' commit=True tokens=('lease-1',) conflict=no authoritative="
+        "no created=() | calls=1 requests=['default_layers_collection:database@"
+        "None,project_bids:3@None'] records=2 values=[None] verify=0 reloads=0 "
+        "events=[]"
     ),
     "queue_bid_create orphan|denied": (
         "outcome=rejected message='The database rejected the project update.' "
@@ -13612,16 +13660,15 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_move|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
-        "None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['bid:7@7,bid:8@8'] reco"
+        "rds=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_move|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "project update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
-        "None'] records=4 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the proje"
+        "ct update.' commit=True tokens=('lease-1',) conflict=no authoritative="
+        "no created=() | calls=1 requests=['bid:7@7,bid:8@8'] records=4 values="
+        "[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_move to orphan|denied": (
         "outcome=rejected message='The database rejected the project update.' "
@@ -13629,14 +13676,15 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_move to orphan|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['bid:7@7,project_bids:orphan@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['bid:7@7'] records=0 va"
+        "lues=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_move to orphan|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "project update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['bid:7@7,project_bids:orphan@None'] records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the proje"
+        "ct update.' commit=True tokens=('lease-1',) conflict=no authoritative="
+        "no created=() | calls=1 requests=['bid:7@7'] records=2 values=[None] v"
+        "erify=0 reloads=0 events=[]"
     ),
     "queue_bids_duplicate|denied": (
         "outcome=rejected message='The database rejected the project update.' "
@@ -13644,14 +13692,15 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_duplicate|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['bid:7@7,bid:8@8,project_bids:4@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['bid:7@7,bid:8@8'] reco"
+        "rds=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_duplicate|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "project update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=3 requests=['bid:7@7,bid:8@8,project_bids:4@None'] records=3 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the proje"
+        "ct update.' commit=True tokens=('lease-1',) conflict=no authoritative="
+        "no created=() | calls=3 requests=['bid:7@7,bid:8@8'] records=3 values="
+        "[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_delete|denied": (
         "outcome=rejected message='The database rejected the project update.' "
@@ -13659,16 +13708,15 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_delete|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['bid:7@7,bid:8@8,projects_collection:database@None']"
-        " records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['bid:7@7,bid:8@8'] reco"
+        "rds=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bids_delete|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "project update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['bid:7@7,bid:8@8,projects_collection:database@None']"
-        " records=3 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the proje"
+        "ct update.' commit=True tokens=('lease-1',) conflict=no authoritative="
+        "no created=() | calls=1 requests=['bid:7@7,bid:8@8'] records=3 values="
+        "[None] verify=0 reloads=0 events=[]"
     ),
     "queue_projects_delete|denied": (
         "outcome=rejected message='The database rejected the project update.' "
@@ -13676,18 +13724,16 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_projects_delete|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['bid:31@31,bid:41@41,project:3@None,project:4@None,p"
-        "rojects_collection:database@None'] records=0 values=[None] verify=0 "
-        "reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['bid:31@31,bid:41@41,pr"
+        "oject:3@None,project:4@None'] records=0 values=[None] verify=0 reloads"
+        "=0 events=[]"
     ),
     "queue_projects_delete|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "project update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['bid:31@31,bid:41@41,project:3@None,project:4@None,p"
-        "rojects_collection:database@None'] records=5 values=[None] verify=0 "
-        "reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the proje"
+        "ct update.' commit=True tokens=('lease-1',) conflict=no authoritative="
+        "no created=() | calls=1 requests=['bid:31@31,bid:41@41,project:3@None,"
+        "project:4@None'] records=5 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_bid_job_status_update|denied": (
         "outcome=rejected message='The database rejected the project update.' "
@@ -13966,18 +14012,15 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_create|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition_folder:f1@7,condition_type:3@None,conditi"
-        "on_types_collection:database@None,conditions_collection:7@7,layer:40@7"
-        "'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['conditions_collection:"
+        "7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_create|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "project update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['condition_folder:f1@7,condition_type:3@None,conditi"
-        "on_types_collection:database@None,conditions_collection:7@7,layer:40@7"
-        "'] records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the proje"
+        "ct update.' commit=True tokens=('lease-1',) conflict=no authoritative="
+        "no created=() | calls=1 requests=['conditions_collection:7@7'] records"
+        "=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_create plain|denied": (
         "outcome=rejected message='The database rejected the project update.' "
@@ -14017,20 +14060,17 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_duplicate|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition:c1@7,condition:c2@7,condition_folder:f1@7"
-        ",condition_type:3@None,condition_types_collection:database@None,condit"
-        "ions_collection:7@7'] records=0 values=[None] verify=0 reloads=0 "
-        "events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['condition:c1@7,conditi"
+        "on:c2@7,conditions_collection:7@7'] records=0 values=[None] verify=0 r"
+        "eloads=0 events=[]"
     ),
     "queue_conditions_duplicate|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "project update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=3 requests=['condition:c1@7,condition:c2@7,condition_folder:f1@7"
-        ",condition_type:3@None,condition_types_collection:database@None,condit"
-        "ions_collection:7@7'] records=3 values=[None] verify=0 reloads=0 "
-        "events=[]"
+        "outcome=commit_status_unknown message='The database rejected the proje"
+        "ct update.' commit=True tokens=('lease-1',) conflict=no authoritative="
+        "no created=() | calls=3 requests=['condition:c1@7,condition:c2@7,condi"
+        "tions_collection:7@7'] records=3 values=[None] verify=0 reloads=0 even"
+        "ts=[]"
     ),
     "queue_conditions_update|denied": (
         "outcome=rejected message='The database rejected the project update.' "
@@ -14038,18 +14078,15 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_update|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition:c1@7,condition:c2@7,condition_folder:f1@7"
-        ",condition_type:3@None,condition_types_collection:database@None,layer:"
-        "40@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['condition:c1@7,conditi"
+        "on:c2@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_update|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "project update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=2 requests=['condition:c1@7,condition:c2@7,condition_folder:f1@7"
-        ",condition_type:3@None,condition_types_collection:database@None,layer:"
-        "40@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the proje"
+        "ct update.' commit=True tokens=('lease-1',) conflict=no authoritative="
+        "no created=() | calls=2 requests=['condition:c1@7,condition:c2@7'] rec"
+        "ords=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_update clearing type|denied": (
         "outcome=rejected message='The database rejected the project update.' "
@@ -14057,16 +14094,15 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_update clearing type|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition:c1@7,condition_types_collection:database@"
-        "None'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['condition:c1@7'] recor"
+        "ds=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_update clearing type|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "project update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['condition:c1@7,condition_types_collection:database@"
-        "None'] records=1 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the proje"
+        "ct update.' commit=True tokens=('lease-1',) conflict=no authoritative="
+        "no created=() | calls=1 requests=['condition:c1@7'] records=1 values=["
+        "None] verify=0 reloads=0 events=[]"
     ),
     "queue_conditions_renumber|denied": (
         "outcome=rejected message='The database rejected the project update.' "
@@ -14091,16 +14127,15 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folder_create|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition_folder:f1@7,conditions_collection:7@7'] "
-        "records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['conditions_collection:"
+        "7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folder_create|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "project update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['condition_folder:f1@7,conditions_collection:7@7'] "
-        "records=2 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the proje"
+        "ct update.' commit=True tokens=('lease-1',) conflict=no authoritative="
+        "no created=() | calls=1 requests=['conditions_collection:7@7'] records"
+        "=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_condition_folder_create root|denied": (
         "outcome=rejected message='The database rejected the project update.' "
@@ -14251,20 +14286,19 @@ _QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "queue_project_import|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition_types_collection:database@None,employees_"
-        "collection:database@None,job_statuses_collection:database@None,pay_cla"
-        "sses_collection:database@None,project:9@None,project_bids:9@None'] "
-        "records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['condition_types_collec"
+        "tion:database@None,employees_collection:database@None,job_statuses_col"
+        "lection:database@None,pay_classes_collection:database@None,project_bid"
+        "s:9@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_project_import|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "project update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=0 requests=['condition_types_collection:database@None,employees_"
-        "collection:database@None,job_statuses_collection:database@None,pay_cla"
-        "sses_collection:database@None,project:9@None,project_bids:9@None'] "
-        "records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the proje"
+        "ct update.' commit=True tokens=('lease-1',) conflict=no authoritative="
+        "no created=() | calls=0 requests=['condition_types_collection:database"
+        "@None,employees_collection:database@None,job_statuses_collection:datab"
+        "ase@None,pay_classes_collection:database@None,project_bids:9@None'] re"
+        "cords=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "queue_project_import orphan|denied": (
         "outcome=rejected message='The database rejected the project update.' "
@@ -14295,18 +14329,17 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "placement|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['area:5@7,condition:10@7,condition:11@7,page:20@7,pa"
-        "ge:21@7,takeoff:30@7,takeoffs_collection:7@7'] records=0 "
-        "values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['condition:10@7,conditi"
+        "on:11@7,takeoff:30@7,takeoffs_collection:7@7'] records=0 values=[None]"
+        " verify=0 reloads=0 events=[]"
     ),
     "placement|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "placement.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['area:5@7,condition:10@7,condition:11@7,page:20@7,pa"
-        "ge:21@7,takeoff:30@7,takeoffs_collection:7@7'] records=3 "
-        "values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the place"
+        "ment.' commit=True tokens=('lease-1',) conflict=no authoritative=no cr"
+        "eated=() | calls=1 requests=['condition:10@7,condition:11@7,takeoff:30"
+        "@7,takeoffs_collection:7@7'] records=3 values=[None] verify=0 reloads="
+        "0 events=[]"
     ),
     "delete mixed|denied": (
         "outcome=rejected message='The database rejected deletion.' "
@@ -14314,20 +14347,18 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete mixed|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
-        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
-        "off:31@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 "
-        "reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['annotation:line/a2@7,a"
+        "nnotation:rect/a1@7,annotations_collection:7@7,takeoff:30@7,takeoff:31"
+        "@7,takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads="
+        "0 events=[]"
     ),
     "delete mixed|unknown": (
-        "outcome=commit_status_unknown message='The database rejected "
-        "deletion.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,annotatio"
-        "ns_collection:7@7,condition:10@7,page:20@7,page:21@7,takeoff:30@7,take"
-        "off:31@7,takeoffs_collection:7@7'] records=6 values=[None] verify=1 "
-        "reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected deletion."
+        "' commit=True tokens=('lease-1',) conflict=no authoritative=no created"
+        "=() | calls=2 requests=['annotation:line/a2@7,annotation:rect/a1@7,ann"
+        "otations_collection:7@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:"
+        "7@7'] records=6 values=[None] verify=1 reloads=0 events=[]"
     ),
     "delete takeoffs only|denied": (
         "outcome=rejected message='The database rejected deletion.' "
@@ -14335,16 +14366,17 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete takeoffs only|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
-        "records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['annotations_collection"
+        ":7@7,takeoff:30@7,takeoffs_collection:7@7'] records=0 values=[None] ve"
+        "rify=0 reloads=0 events=[]"
     ),
     "delete takeoffs only|unknown": (
-        "outcome=commit_status_unknown message='The database rejected "
-        "deletion.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoffs_collection:7@7'] "
-        "records=2 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected deletion."
+        "' commit=True tokens=('lease-1',) conflict=no authoritative=no created"
+        "=() | calls=1 requests=['annotations_collection:7@7,takeoff:30@7,takeo"
+        "ffs_collection:7@7'] records=3 values=[None] verify=1 reloads=0 events"
+        "=[]"
     ),
     "delete annotations only|denied": (
         "outcome=rejected message='The database rejected deletion.' "
@@ -14352,16 +14384,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete annotations only|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
-        "records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['annotation:rect/a1@7']"
+        " records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "delete annotations only|unknown": (
-        "outcome=commit_status_unknown message='The database rejected "
-        "deletion.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['annotation:rect/a1@7,annotations_collection:7@7'] "
-        "records=2 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected deletion."
+        "' commit=True tokens=('lease-1',) conflict=no authoritative=no created"
+        "=() | calls=1 requests=['annotation:rect/a1@7'] records=2 values=[None"
+        "] verify=1 reloads=0 events=[]"
     ),
     "geometry mixed|denied": (
         "outcome=rejected message='The database rejected the geometry update.' "
@@ -14369,18 +14400,17 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "geometry mixed|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
-        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] "
-        "verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['annotation:rect/a1@7,t"
+        "akeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] verify"
+        "=0 reloads=0 events=[]"
     ),
     "geometry mixed|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "geometry update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=3 requests=['annotation:rect/a1@7,condition:10@7,page:20@7,page:"
-        "21@7,takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=4 values=[None] "
-        "verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the geome"
+        "try update.' commit=True tokens=('lease-1',) conflict=no authoritative"
+        "=no created=() | calls=3 requests=['annotation:rect/a1@7,takeoff:30@7,"
+        "takeoff:31@7,takeoff:32@7'] records=4 values=[None] verify=1 reloads=0"
+        " events=[]"
     ),
     "geometry rotation only|denied": (
         "outcome=rejected message='The database rejected the geometry update.' "
@@ -14388,14 +14418,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "geometry rotation only|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['page:21@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['takeoff:32@7'] records"
+        "=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "geometry rotation only|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "geometry update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['page:21@7,takeoff:32@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the geome"
+        "try update.' commit=True tokens=('lease-1',) conflict=no authoritative"
+        "=no created=() | calls=1 requests=['takeoff:32@7'] records=1 values=[N"
+        "one] verify=1 reloads=0 events=[]"
     ),
     "geometry annotations only|denied": (
         "outcome=rejected message='The database rejected the geometry update.' "
@@ -14418,14 +14449,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_text|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['takeoff:30@7,takeoff:3"
+        "1@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_text|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "property update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['page:20@7,takeoff:30@7,takeoff:31@7'] records=1 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the prope"
+        "rty update.' commit=True tokens=('lease-1',) conflict=no authoritative"
+        "=no created=() | calls=1 requests=['takeoff:30@7,takeoff:31@7'] record"
+        "s=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties takeoff_area|denied": (
         "outcome=rejected message='The database rejected the property update.' "
@@ -14433,16 +14465,16 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_area|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32"
-        "@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['takeoff:30@7,takeoff:3"
+        "1@7,takeoff:32@7'] records=0 values=[None] verify=0 reloads=0 events=["
+        "]"
     ),
     "properties takeoff_area|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "property update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=2 requests=['condition:10@7,takeoff:30@7,takeoff:31@7,takeoff:32"
-        "@7'] records=3 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the prope"
+        "rty update.' commit=True tokens=('lease-1',) conflict=no authoritative"
+        "=no created=() | calls=2 requests=['takeoff:30@7,takeoff:31@7,takeoff:"
+        "32@7'] records=3 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties takeoff_condition|denied": (
         "outcome=rejected message='The database rejected the property update.' "
@@ -14450,16 +14482,17 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_condition|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=0 "
-        "values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['condition:10@7,takeoff"
+        ":30@7,takeoff:31@7,takeoff:32@7'] records=0 values=[None] verify=0 rel"
+        "oads=0 events=[]"
     ),
     "properties takeoff_condition|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "property update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['takeoff:30@7,takeoff:31@7,takeoff:32@7'] records=2 "
-        "values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the prope"
+        "rty update.' commit=True tokens=('lease-1',) conflict=no authoritative"
+        "=no created=() | calls=1 requests=['condition:10@7,takeoff:30@7,takeof"
+        "f:31@7,takeoff:32@7'] records=2 values=[None] verify=1 reloads=0 event"
+        "s=[]"
     ),
     "properties takeoff_negative|denied": (
         "outcome=rejected message='The database rejected the property update.' "
@@ -14484,16 +14517,15 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_curve|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['page:20@7,page:21@7,takeoff:30@7,takeoff:31@7'] "
-        "records=0 values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['takeoff:30@7,takeoff:3"
+        "1@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "properties takeoff_curve|unknown": (
-        "outcome=commit_status_unknown message='The database rejected the "
-        "property update.' commit=True tokens=('lease-1',) conflict=no "
-        "authoritative=no created=() | "
-        "calls=1 requests=['page:20@7,page:21@7,takeoff:30@7,takeoff:31@7'] "
-        "records=1 values=[None] verify=1 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected the prope"
+        "rty update.' commit=True tokens=('lease-1',) conflict=no authoritative"
+        "=no created=() | calls=1 requests=['takeoff:30@7,takeoff:31@7'] record"
+        "s=1 values=[None] verify=1 reloads=0 events=[]"
     ),
     "properties annotation_text|denied": (
         "outcome=rejected message='The database rejected the property update.' "
@@ -14531,18 +14563,17 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "paste same bid|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
-        ",takeoffs_collection:7@7'] records=0 values=[None] verify=0 reloads=0 "
-        "events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['annotations_collection"
+        ":7@7,condition:c1@7,takeoffs_collection:7@7'] records=0 values=[None] "
+        "verify=0 reloads=0 events=[]"
     ),
     "paste same bid|unknown": (
-        "outcome=commit_status_unknown message='The database rejected paste.' "
-        "commit=True tokens=('lease-1',) conflict=no authoritative=no "
-        "created=() | "
-        "calls=4 requests=['annotations_collection:7@7,condition:c1@7,page:p1@7"
-        ",takeoffs_collection:7@7'] records=6 values=[None] verify=0 reloads=0 "
-        "events=[]"
+        "outcome=commit_status_unknown message='The database rejected paste.' c"
+        "ommit=True tokens=('lease-1',) conflict=no authoritative=no created=()"
+        " | calls=4 requests=['annotations_collection:7@7,condition:c1@7,takeof"
+        "fs_collection:7@7'] records=6 values=[None] verify=0 reloads=0 events="
+        "[]"
     ),
     "paste cross bid|denied": (
         "outcome=rejected message='The database rejected paste.' commit=False "
@@ -14550,18 +14581,17 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "paste cross bid|conflict": (
-        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
-        "calls=0 requests=['annotations_collection:7@7,condition:10@7,condition"
-        "s_collection:7@7,page:p1@7,takeoffs_collection:7@7'] records=0 "
-        "values=[None] verify=0 reloads=0 events=[]"
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes a"
+        "uthoritative=no created=() | calls=0 requests=['annotations_collection"
+        ":7@7,condition:10@7,conditions_collection:7@7,takeoffs_collection:7@7'"
+        "] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "paste cross bid|unknown": (
-        "outcome=commit_status_unknown message='The database rejected paste.' "
-        "commit=True tokens=('lease-1',) conflict=no authoritative=no "
-        "created=() | "
-        "calls=5 requests=['annotations_collection:7@7,condition:10@7,condition"
-        "s_collection:7@7,page:p1@7,takeoffs_collection:7@7'] records=8 "
-        "values=[None] verify=0 reloads=0 events=[]"
+        "outcome=commit_status_unknown message='The database rejected paste.' c"
+        "ommit=True tokens=('lease-1',) conflict=no authoritative=no created=()"
+        " | calls=5 requests=['annotations_collection:7@7,condition:10@7,condit"
+        "ions_collection:7@7,takeoffs_collection:7@7'] records=8 values=[None] "
+        "verify=0 reloads=0 events=[]"
     ),
     "page scale|denied": (
         "outcome=rejected message='The database rejected the page setting "
@@ -18369,8 +18399,9 @@ class ClientBidLockRiskTests(unittest.TestCase):
         self.assertIsNotNone(request)
         self.assertEqual(
             {(r.resource_type, r.resource_id) for r in request.resources},
-            {("bid", "7"), ("bid", "8"), ("project_bids", "4")},
+            {("bid", "7"), ("bid", "8")},
         )
+
         self.assertEqual(
             {r.resource_type for r in request.resources if r.bid_uid is not None},
             {"bid"},
@@ -19857,13 +19888,15 @@ class ProjectWriteQueuedSaveSweepTests(unittest.TestCase):
             item.resource: item.expected.value
             for item in harness.executor.requests[-1].expected_versions
         }
+        page = ResourceRef("page", "20", 7)
         self.assertEqual(
             baseline,
             {
-                **dict.fromkeys(guarded, b"\x01" * 8),
+                **dict.fromkeys(guarded - {page}, b"\x01" * 8),
                 ResourceRef("conditions_collection", "7", 7): b"\x02" * 8,
             },
         )
+        self.assertEqual(harness.executor.requests[-1].required_existing, (page,))
 
     def test_a_duplicate_without_reassignment_takes_its_versions_at_execution(self):
         harness = _Harness({"duplicate_conditions": ["c9"]})
@@ -20265,7 +20298,12 @@ class ProjectWriteLiteralContractSweepTests(unittest.TestCase):
             self.DATABASE, payload, publish_database_refreshed_after_write=False
         )
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
-        self.assertTrue(expected.issubset(set(harness.executor.requests[-1].resources)))
+        executed = harness.executor.requests[-1].resources
+        self.assertIn(ResourceRef("condition", "c1", 7), executed)
+        self.assertFalse(
+            (expected - {ResourceRef("condition", "c1", 7)}) & set(executed)
+        )
+
         # a paste on one page names that page; without a layer there is no Layer dependency
         single = PlanItemsPastePayload(
             source_bid_uid="7",
@@ -20485,8 +20523,6 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
             [
                 "condition:11@7",
                 "conditions_collection:7@7",
-                "page:20@7",
-                "page:21@7",
                 "takeoffs_collection:7@7",
             ],
         )
@@ -20534,12 +20570,9 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
                     ],
                 )
                 (request,) = harness.executor.requests
-                expected = ["condition:11@7", "page:20@7", "takeoffs_collection:7@7"]
-                if folder:
-                    expected.insert(1, "condition_folder:3@7")
                 self.assertEqual(
                     [harness.resource_text(r) for r in request.resources],
-                    sorted(expected),
+                    ["condition:11@7", "takeoffs_collection:7@7"],
                 )
 
     def test_an_existing_folder_is_reused_for_new_conditions(self):
@@ -20571,7 +20604,6 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
             [harness.resource_text(r) for r in request.resources],
             [
                 "condition:11@7",
-                "condition_folder:3@7",
                 "conditions_collection:7@7",
                 "takeoffs_collection:7@7",
             ],
@@ -21010,8 +21042,6 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
             [
                 "condition:11@7",
                 "conditions_collection:7@7",
-                "page:20@7",
-                "page:21@7",
                 "takeoffs_collection:7@7",
             ],
         )
@@ -22127,4 +22157,208 @@ class LayerWriteBidContextTests(unittest.TestCase):
                 ((path, "10", True), {"bid_uid": bid}),
                 ((path, "10", "11"), {"bid_uid": bid}),
             ],
+        )
+
+
+class ProjectWritePlacerLockTests(unittest.TestCase):
+    """Phase E (2026-12-21): a placement and a paste (an annotation insert, a
+    paste or a duplicate) ask the writer to lock their new items in the insert
+    transaction and hand the created locks to the coordinator."""
+
+    def _placed_lock(self, resource):
+        return ResourceLock(
+            _Harness.DATABASE, resource, "4f8b6c55-0f7e-4a59-9b3e-7d1c2a6e9f10"
+        )
+
+    def test_a_takeoff_placement_asks_for_its_placers_locks_and_returns_them(self):
+        harness = _Harness({"insert_takeoffs": ["101"]})
+        lock = self._placed_lock(ResourceRef("takeoff", "101", 8))
+        harness.executor.created_locks = (lock,)
+        harness.service.queue_takeoff_placement(
+            _Harness.DATABASE,
+            "8",
+            [
+                InsertTakeoffSpec(
+                    condition_uid="10", page_uid="20", area_uid="0", position=[1.0, 2.0]
+                )
+            ],
+            "7b3c5ac1-e623-44aa-8203-26a0125873b9",
+            lambda _result: None,
+        )
+        _request, execute, _callback = harness.provider.requests[-1]
+        result = execute()
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertIs(harness.executor.requests[-1].lock_created_items, True)
+        self.assertEqual(result.created_locks, (lock,))
+
+    def test_a_paste_asks_for_its_placers_locks_and_returns_them(self):
+        harness = _Harness(
+            {
+                "insert_takeoffs": _Seq(["parent-new"], ["hole-new"]),
+                "insert_annotations": _Seq(["named-new"], ["rect-new"]),
+            }
+        )
+        locks = (
+            self._placed_lock(ResourceRef("takeoff", "parent-new", 7)),
+            self._placed_lock(ResourceRef("annotation", "rect/rect-new", 7)),
+        )
+        harness.executor.created_locks = locks
+        harness.service.queue_plan_items_paste(
+            _Harness.DATABASE,
+            MdbSqlBehaviorParityTests._mixed_paste_payload(),
+            lambda _result: None,
+        )
+        _request, execute, _callback = harness.provider.requests[-1]
+        result = execute()
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertIs(harness.executor.requests[-1].lock_created_items, True)
+        self.assertEqual(result.created_locks, locks)
+
+    def test_a_write_that_places_nothing_does_not_ask_for_locks(self):
+        harness = _Harness()
+        harness.service.queue_plan_geometry(
+            _Harness.DATABASE,
+            "8",
+            lambda _result: None,
+            takeoff_positions=[("10", [1.0, 2.0])],
+        )
+        _request, execute, _callback = harness.provider.requests[-1]
+        execute()
+        self.assertIs(harness.executor.requests[-1].lock_created_items, False)
+
+
+class ProjectWriteWaitingChangeReplayTests(unittest.TestCase):
+    """Phase F (2026-12-21): after a restart the write service sends a journaled
+    waiting change again under its own operation id, from its journaled payload,
+    with the item versions it was made against; a kind it cannot rebuild is
+    named as not sent, and a replay the database refuses says so once."""
+
+    BASE = "0909090909090909"
+
+    def _replayed(self, queue):
+        harness = _Harness()
+        queue(harness.service, lambda _result: None)
+        original, _execute, _callback = harness.provider.requests[-1]
+        change = WaitingSqlChange(
+            operation_id=original.operation_id,
+            mutation_type=original.mutation_type.value,
+            owning_surface=original.owning_surface,
+            bid_uid=original.bid_uid,
+            page_uid=original.page_uid,
+            resources=original.resources,
+            dependency_resources=original.dependency_resources,
+            payload=json.loads(
+                json.dumps(canonical_mutation_payload(original.payload))
+            ),
+            base_versions=tuple((r, self.BASE) for r in original.resources),
+            saved_at=0.0,
+        )
+        replay = WaitingSqlChangeReplay(
+            change=change, expected_versions=change.base_versions
+        )
+        restarted = _Harness()
+        not_sent = restarted.service.replay_waiting_changes(
+            _Harness.DATABASE, (replay,)
+        )
+        return original, restarted, not_sent
+
+    def _assert_sent_again(self, queue):
+        original, restarted, not_sent = self._replayed(queue)
+        self.assertEqual(not_sent, ())
+        request, execute, _callback = restarted.provider.requests[-1]
+        self.assertEqual(request.operation_id, original.operation_id)
+        self.assertEqual(request.mutation_type, original.mutation_type)
+        self.assertEqual(request.resources, original.resources)
+        self.assertEqual(request.payload, original.payload)
+        execute()
+        sent = restarted.executor.requests[-1]
+        self.assertEqual(sent.operation_id, original.operation_id)
+        self.assertEqual(
+            {
+                item.resource: item.expected.value.hex()
+                for item in sent.expected_versions
+            },
+            dict.fromkeys(original.resources, self.BASE),
+        )
+
+    def test_a_move_is_sent_again_with_its_versions(self):
+        self._assert_sent_again(
+            lambda s, cb: s.queue_plan_geometry(
+                _Harness.DATABASE,
+                "8",
+                cb,
+                takeoff_positions=[("10", [1.0, 2.0])],
+                annotation_positions=[("a1", "rect", [3.0, 4.0, 5.0, 6.0])],
+                page_uids=("20",),
+            )
+        )
+
+    def test_a_delete_is_sent_again_with_its_versions(self):
+        self._assert_sent_again(
+            lambda s, cb: s.queue_plan_items_delete(
+                _Harness.DATABASE, "8", ["10"], [("a1", "rect")], cb
+            )
+        )
+
+    def test_an_annotation_change_is_sent_again_with_its_versions(self):
+        self._assert_sent_again(
+            lambda s, cb: s.queue_plan_properties(
+                _Harness.DATABASE,
+                "8",
+                "annotation_text",
+                [("a1", "rect", {"Text": "T"})],
+                cb,
+            )
+        )
+
+    def test_a_page_setting_is_sent_again_with_its_versions(self):
+        self._assert_sent_again(
+            lambda s, cb: s.queue_page_settings(
+                _Harness.DATABASE, "8", "name", [["20", "Renamed"]], cb
+            )
+        )
+
+    def test_a_placement_is_named_as_not_sent(self):
+        original, restarted, not_sent = self._replayed(
+            lambda s, cb: s.queue_takeoff_placement(
+                _Harness.DATABASE,
+                "8",
+                [
+                    InsertTakeoffSpec(
+                        condition_uid="10",
+                        page_uid="20",
+                        area_uid="0",
+                        position=[1.0, 2.0],
+                    )
+                ],
+                "7b3c5ac1-e623-44aa-8203-26a0125873b9",
+                cb,
+            )
+        )
+        self.assertEqual(not_sent, (original.operation_id,))
+        self.assertEqual(restarted.provider.requests, [])
+
+    def test_a_replay_the_database_refuses_says_so_once(self):
+        _original, restarted, _not_sent = self._replayed(
+            lambda s, cb: s.queue_plan_items_delete(
+                _Harness.DATABASE, "8", ["10"], [], cb
+            )
+        )
+        request, _execute, callback = restarted.provider.requests[-1]
+        callback(
+            QueuedMutationResult(
+                database_id=_Harness.DATABASE,
+                runtime_generation=1,
+                operation_id=request.operation_id,
+                outcome_status=MutationOutcomeStatus.REJECTED,
+                message="refused",
+            )
+        )
+        self.assertEqual(
+            [
+                payload
+                for event, payload in restarted.events.published
+                if event is AppEvents.STATUS_NOTICE
+            ],
+            [{"message": NOT_SENT_AFTER_RESTART.format(kinds="delete")}],
         )

@@ -160,6 +160,23 @@ class DatabaseConcurrencyTokenService:
             (resource, server[resource]) for resource in resources if resource in server
         )
 
+    def read_server_state(
+        self, database_id: str, resources: tuple[ResourceRef, ...]
+    ) -> tuple[
+        tuple[tuple[ResourceRef, ConcurrencyToken], ...], frozenset[ResourceRef]
+    ]:
+        if not resources:
+            return (), frozenset()
+        server, deleted = self._reader.read_resource_states(database_id, resources)
+        return (
+            tuple(
+                (resource, server[resource])
+                for resource in resources
+                if resource in server
+            ),
+            frozenset(resource for resource in resources if resource in deleted),
+        )
+
     def adopt_server_tokens(
         self,
         database_id: str,

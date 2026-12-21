@@ -387,6 +387,10 @@ EXPECTED = {
         ("<returncode>", "<stderr>"),
         Raised(RuntimeError, "VBScript failed (rc=<returncode>): <stderr>"),
     ),
+    "waiting_sql_change_journal_data": (
+        (),
+        Raised(ValueError, "Waiting SQL change journal data is not canonical"),
+    ),
     "windows_credential_manager_is_unavailable": (
         (),
         Raised(OSError, "Windows Credential Manager is unavailable"),

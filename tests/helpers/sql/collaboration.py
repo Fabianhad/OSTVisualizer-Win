@@ -272,6 +272,7 @@ class _ConflictingMutationExecutor:
 class _TokenReader:
     def __init__(self, resources=None):
         self.resources = resources or {}
+        self.deleted = set()
 
     def read_database_versions(self, _database_id):
         return {
@@ -293,6 +294,11 @@ class _TokenReader:
             for resource, token in self.resources.items()
             if resource in resources
         }
+
+    def read_resource_states(self, database_id, resources):
+        return self.read_resource_versions(database_id, resources), frozenset(
+            resource for resource in resources if resource in self.deleted
+        )
 
 
 def _token_service(reader=None):
@@ -1059,6 +1065,26 @@ class _FakeSqlServerState:
                 held["expires"] = self.now + COLLABORATION_LOCK_SECONDS
                 granted.append((resource, held["token"]))
             return tuple(granted)
+
+    def place(self, session_id, resources):
+        """The writer's placer-lock batch: a lock row for each new item, in the
+        insert's own transaction; an expired row is replaced, a live one kept."""
+        with self.guard:
+            live = self._live_locks()
+            placed = []
+            for resource in sorted(set(resources)):
+                key = resource.lease_identity
+                if key in live:
+                    continue
+                token = str(uuid.uuid4())
+                self.locks[key] = {
+                    "resource": resource,
+                    "owner": session_id,
+                    "token": token,
+                    "expires": self.now + COLLABORATION_LOCK_SECONDS,
+                }
+                placed.append((resource, token))
+            return tuple(placed)
 
     def renew(self, session_id, lock_token):
         with self.guard:

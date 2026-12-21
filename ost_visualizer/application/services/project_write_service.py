@@ -1,5 +1,6 @@
+import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING
@@ -101,6 +102,7 @@ from ...shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_INSERTION_RETURNED_AN_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_POSITION_UPDATE_WAS_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_ROTATION_UPDATE_WAS_INCOMPLETE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_NOT_SENT,
 )
 from ..dtos.active_bid_locked_error import ActiveBidLockedError
 from ..dtos.ai_changeset_write_dtos import (
@@ -115,6 +117,7 @@ from ..dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
     ChangeOperation,
     CollaborationMutationType,
+    ConcurrencyToken,
     DatabaseMutationResult,
     EditLeaseHandle,
     EditLeaseResult,
@@ -157,6 +160,7 @@ from ..dtos.update_condition_dto import (
     UpdateConditionDto,
     UpdateConditionResultDto,
 )
+from ..dtos.waiting_sql_change_dtos import WaitingSqlChange, WaitingSqlChangeReplay
 from ..dtos.write_reload_result import WriteReloadResult
 from ..errors import (
     all_layers_visibility_update_requires,
@@ -286,6 +290,7 @@ from .base_write_service import (
     MutationGuards,
     WriteServiceDependencies,
 )
+from .waiting_sql_change_keeper import waiting_change_kinds
 
 _MIN_UPDATE_TUPLE_LENGTH = 2
 _ALL_LAYERS_SHOW_VALUE_COUNT = 2
@@ -330,9 +335,49 @@ class _QueuedWriteOptions:
     block_bid_active_editors: bool = False
     edit_lease_handle: EditLeaseHandle | None = None
     mutation_type: CollaborationMutationType = CollaborationMutationType.PROJECT_WRITE
+    value_dependency_types: frozenset[str] | None = None
 
 
 _DEFAULT_QUEUED_WRITE_OPTIONS = _QueuedWriteOptions()
+_PLACEMENT_VALUE_DEPENDENCIES = frozenset({"condition", "takeoff"})
+_PLAN_ITEM_VALUE_DEPENDENCIES = frozenset({"takeoff"})
+_CONDITION_VALUE_DEPENDENCIES = frozenset({"condition"})
+_TAKEOFF_DELETE_VALUE_DEPENDENCIES = frozenset(
+    {"takeoffs_collection", "annotations_collection"}
+)
+
+
+def _dependency_checks(
+    resources: Iterable[ResourceRef],
+    dependencies: Iterable[ResourceRef],
+    value_types: frozenset[str] | None,
+) -> tuple[tuple[ResourceRef, ...], tuple[ResourceRef, ...]]:
+    checked = set(resources)
+    existing = set()
+    for dependency in dependencies:
+        if value_types is None or dependency.resource_type in value_types:
+            checked.add(dependency)
+        elif not dependency.resource_type.endswith("_collection"):
+            existing.add(dependency)
+    return tuple(sorted(checked)), tuple(sorted(existing - checked))
+
+
+def _property_value_targets(
+    property_kind: str, updates: list, bid_value: int
+) -> set[ResourceRef]:
+    if property_kind != "takeoff_condition":
+        return set()
+    return {
+        ResourceRef("condition", str(update[1]), bid_value)
+        for update in updates
+        if len(update) > 1 and update[1]
+    }
+
+
+@dataclass(frozen=True)
+class _ReplayedWrite:
+    operation_id: str
+    expected_versions: tuple[ExpectedResourceVersion, ...] = ()
 
 
 class _BatchMemberRefused(Exception):
@@ -1913,7 +1958,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 recorder.record(collection, ChangeOperation.UPDATE)
             return new_uids
 
-        mutation_resources = tuple(sorted({collection, *consistency_resources}))
+        mutation_resources, existing = _dependency_checks(
+            (collection,), consistency_resources, _PLACEMENT_VALUE_DEPENDENCIES
+        )
         return self._execute_database_mutation(
             db_path,
             mutation_resources,
@@ -1922,6 +1969,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
             mutation_type=CollaborationMutationType.TAKEOFF_PLACEMENT.value,
             request_hash=request_hash,
             publish_conflict_event=publish_conflict_event,
+            guards=MutationGuards(
+                required_existing=existing, own_resources=(collection,)
+            ),
         )
 
     def uses_sql_collaboration_mutations(self, database_id: str) -> bool:
@@ -2052,6 +2102,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 conflict=mutation.conflict,
                 commit_attempted=mutation.commit_attempted,
                 consumed_lock_tokens=mutation.consumed_lock_tokens,
+                created_locks=mutation.created_locks,
                 rejection_reason=mutation.rejection_reason,
             )
 
@@ -2090,6 +2141,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         page_uids: tuple[str, ...] = (),
         dependency_resources: tuple[ResourceRef, ...] = (),
         owning_surface: str = "main-plan",
+        replay: _ReplayedWrite | None = None,
     ) -> int:
         return self._queue_plan_items_delete(
             database_id,
@@ -2100,6 +2152,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             page_uids=page_uids,
             dependency_resources=dependency_resources,
             owning_surface=owning_surface,
+            replay=replay,
         )
 
     def queue_cancelled_placement_cleanup_delete(
@@ -2135,6 +2188,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         dependency_resources: tuple[ResourceRef, ...] = (),
         owning_surface: str = "main-plan",
         bid_lock_exempt: bool = False,
+        replay: _ReplayedWrite | None = None,
     ) -> int:
         if not bid_lock_exempt:
             self._require_unlocked_active_bid(database_id, bid_uid)
@@ -2169,11 +2223,20 @@ class ProjectWriteService(DatabaseMutationWriteService):
             dependencies.add(
                 ResourceRef("takeoffs_collection", str(bid_uid), bid_value)
             )
-        if payload.annotations:
+        if payload.takeoff_uids or payload.annotations:
             dependencies.add(
                 ResourceRef("annotations_collection", str(bid_uid), bid_value)
             )
-        operation_id = str(uuid.uuid4())
+        checked_resources, existing = _dependency_checks(
+            resources,
+            dependencies,
+            (
+                _TAKEOFF_DELETE_VALUE_DEPENDENCIES
+                if payload.takeoff_uids
+                else frozenset()
+            ),
+        )
+        operation_id = replay.operation_id if replay else str(uuid.uuid4())
         request = QueuedMutationRequest(
             database_id=database_id,
             operation_id=operation_id,
@@ -2217,13 +2280,17 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
             mutation = self._execute_database_mutation(
                 database_id,
-                tuple(sorted({*resources, *dependencies})),
+                checked_resources,
                 delete,
                 operation_id=request.operation_id,
                 mutation_type=request.mutation_type.value,
                 request_hash=request.request_hash,
                 publish_conflict_event=False,
                 bid_lock_exempt=bid_lock_exempt,
+                guards=MutationGuards(
+                    required_existing=existing,
+                    captured_versions=replay.expected_versions if replay else (),
+                ),
             )
             return MutationExecutionResult(
                 outcome_status=mutation.outcome_status,
@@ -2321,10 +2388,19 @@ class ProjectWriteService(DatabaseMutationWriteService):
             dependencies.add(
                 ResourceRef("takeoffs_collection", str(bid_uid), bid_value)
             )
-        if payload.annotations:
+        if payload.takeoff_uids or payload.annotations:
             dependencies.add(
                 ResourceRef("annotations_collection", str(bid_uid), bid_value)
             )
+        checked_resources, existing = _dependency_checks(
+            resources,
+            dependencies,
+            (
+                _TAKEOFF_DELETE_VALUE_DEPENDENCIES
+                if payload.takeoff_uids
+                else frozenset()
+            ),
+        )
 
         def delete(recorder):
             if payload.annotations and not self._delete_annotations.execute(
@@ -2351,10 +2427,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
         try:
             mutation = self._execute_database_mutation(
                 database_id,
-                tuple(sorted({*resources, *dependencies})),
+                checked_resources,
                 delete,
                 mutation_type=CollaborationMutationType.PLAN_ITEMS_DELETE.value,
                 publish_conflict_event=False,
+                guards=MutationGuards(required_existing=existing),
             )
         except (RuntimeError, ValueError) as exc:
             return MutationExecutionResult(
@@ -2552,12 +2629,16 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return True
 
         try:
+            checked_resources, existing = _dependency_checks(
+                resources, dependencies, _PLAN_ITEM_VALUE_DEPENDENCIES
+            )
             mutation = self._execute_database_mutation(
                 database_id,
-                tuple(sorted({*resources, *dependencies})),
+                checked_resources,
                 save,
                 mutation_type=CollaborationMutationType.PLAN_GEOMETRY.value,
                 publish_conflict_event=False,
+                guards=MutationGuards(required_existing=existing),
             )
         except (RuntimeError, ValueError) as exc:
             return MutationExecutionResult(
@@ -2630,6 +2711,31 @@ class ProjectWriteService(DatabaseMutationWriteService):
         owning_surface: str = "main-plan",
         edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
+        return self._queue_plan_geometry(
+            database_id,
+            bid_uid,
+            callback,
+            (takeoff_positions, takeoff_rotations, annotation_positions),
+            page_uids=page_uids,
+            dependency_resources=dependency_resources,
+            owning_surface=owning_surface,
+            edit_lease_handle=edit_lease_handle,
+        )
+
+    def _queue_plan_geometry(
+        self,
+        database_id: str,
+        bid_uid: str,
+        callback: Callable[[QueuedMutationResult], None],
+        positions: tuple[list, list, list],
+        *,
+        page_uids: tuple[str, ...] = (),
+        dependency_resources: tuple[ResourceRef, ...] = (),
+        owning_surface: str = "main-plan",
+        edit_lease_handle: EditLeaseHandle | None = None,
+        replay: _ReplayedWrite | None = None,
+    ) -> int:
+        takeoff_positions, takeoff_rotations, annotation_positions = positions
         self._require_unlocked_active_bid(database_id, bid_uid)
         bid_value = int(bid_uid)
         payload = PlanGeometryPayload(
@@ -2679,7 +2785,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         }
         request = QueuedMutationRequest(
             database_id=database_id,
-            operation_id=str(uuid.uuid4()),
+            operation_id=replay.operation_id if replay else str(uuid.uuid4()),
             mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
             owning_surface=owning_surface,
             resources=resources,
@@ -2778,14 +2884,21 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     )
                 return True
 
+            checked_resources, existing = _dependency_checks(
+                resources, dependencies, _PLAN_ITEM_VALUE_DEPENDENCIES
+            )
             mutation = self._execute_database_mutation(
                 database_id,
-                tuple(sorted({*resources, *dependencies})),
+                checked_resources,
                 save,
                 operation_id=request.operation_id,
                 mutation_type=request.mutation_type.value,
                 request_hash=request.request_hash,
                 publish_conflict_event=False,
+                guards=MutationGuards(
+                    required_existing=existing,
+                    captured_versions=replay.expected_versions if replay else (),
+                ),
             )
             return MutationExecutionResult(
                 outcome_status=mutation.outcome_status,
@@ -2943,9 +3056,17 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     )
                 return True
 
+            checked_resources, existing = _dependency_checks(
+                (
+                    *resources,
+                    *_property_value_targets(property_kind, updates, bid_value),
+                ),
+                dependencies,
+                _PLAN_ITEM_VALUE_DEPENDENCIES,
+            )
             mutation = self._execute_database_mutation(
                 database_id,
-                tuple(sorted({*resources, *dependencies})),
+                checked_resources,
                 save,
                 mutation_type=(
                     CollaborationMutationType.ANNOTATION_UPDATE.value
@@ -2953,6 +3074,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     else CollaborationMutationType.TAKEOFF_PROPERTIES.value
                 ),
                 publish_conflict_event=False,
+                guards=MutationGuards(required_existing=existing),
             )
         except (RuntimeError, ValueError) as exc:
             return MutationExecutionResult(
@@ -3113,6 +3235,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         page_uids: tuple[str, ...] = (),
         dependency_resources: tuple[ResourceRef, ...] = (),
         owning_surface: str = "main-plan",
+        replay: _ReplayedWrite | None = None,
     ) -> int:
         self._require_unlocked_active_bid(database_id, bid_uid)
         bid_value = int(bid_uid)
@@ -3178,9 +3301,14 @@ class ProjectWriteService(DatabaseMutationWriteService):
             if is_annotation
             else CollaborationMutationType.TAKEOFF_PROPERTIES
         )
+        checked_resources, existing = _dependency_checks(
+            (*resources, *_property_value_targets(property_kind, updates, bid_value)),
+            dependencies,
+            _PLAN_ITEM_VALUE_DEPENDENCIES,
+        )
         request = QueuedMutationRequest(
             database_id=database_id,
-            operation_id=str(uuid.uuid4()),
+            operation_id=replay.operation_id if replay else str(uuid.uuid4()),
             mutation_type=mutation_type,
             owning_surface=owning_surface,
             resources=resources,
@@ -3208,13 +3336,19 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
             mutation = self._execute_database_mutation(
                 database_id,
-                tuple(sorted({*resources, *dependencies})),
+                checked_resources,
                 save,
                 operation_id=request.operation_id,
                 mutation_type=request.mutation_type.value,
                 request_hash=request.request_hash,
                 publish_conflict_event=False,
-                guards=MutationGuards(captured_versions=captured_versions),
+                guards=MutationGuards(
+                    captured_versions=(
+                        *captured_versions,
+                        *(replay.expected_versions if replay else ()),
+                    ),
+                    required_existing=existing,
+                ),
             )
             return MutationExecutionResult(
                 outcome_status=mutation.outcome_status,
@@ -3549,14 +3683,18 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     "condition_uids": condition_map,
                 }
 
+            checked_resources, existing = _dependency_checks(
+                resources, dependencies, _PLACEMENT_VALUE_DEPENDENCIES
+            )
             mutation = self._execute_database_mutation(
                 database_id,
-                tuple(sorted({*resources, *dependencies})),
+                checked_resources,
                 paste,
                 operation_id=request.operation_id,
                 mutation_type=request.mutation_type.value,
                 request_hash=request.request_hash,
                 publish_conflict_event=False,
+                guards=MutationGuards(required_existing=existing),
             )
             value = (
                 mutation.value
@@ -3607,6 +3745,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 conflict=mutation.conflict,
                 commit_attempted=mutation.commit_attempted,
                 consumed_lock_tokens=mutation.consumed_lock_tokens,
+                created_locks=mutation.created_locks,
                 rejection_reason=mutation.rejection_reason,
             )
 
@@ -3817,12 +3956,16 @@ class ProjectWriteService(DatabaseMutationWriteService):
             }
 
         try:
+            checked_resources, existing = _dependency_checks(
+                resources, dependencies, _PLACEMENT_VALUE_DEPENDENCIES
+            )
             mutation = self._execute_database_mutation(
                 database_id,
-                tuple(sorted({*resources, *dependencies})),
+                checked_resources,
                 paste,
                 mutation_type=CollaborationMutationType.PLAN_ITEMS_PASTE.value,
                 publish_conflict_event=False,
+                guards=MutationGuards(required_existing=existing),
             )
         except ConditionNumberOverflowError as exc:
             return MutationExecutionResult(
@@ -3928,7 +4071,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
             self._ai_changeset_work(database_id, bid_uid, plan),
             _ai_changeset_authoritative_result,
             options=_QueuedWriteOptions(
-                dependency_resources=dependencies, owning_surface="ai-takeoff"
+                value_dependency_types=_CONDITION_VALUE_DEPENDENCIES,
+                dependency_resources=dependencies,
+                owning_surface="ai-takeoff",
             ),
         )
 
@@ -4029,11 +4174,15 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 locked=True,
             )
         try:
+            checked_resources, existing = _dependency_checks(
+                resources, dependencies, _CONDITION_VALUE_DEPENDENCIES
+            )
             mutation = self._execute_database_mutation(
                 database_id,
-                tuple(sorted({*resources, *dependencies})),
+                checked_resources,
                 work,
                 publish_conflict_event=False,
+                guards=MutationGuards(required_existing=existing),
             )
         except (RuntimeError, ValueError) as exc:
             self.logger.warning("AI changeset mutation failed", exc_info=True)
@@ -4263,6 +4412,122 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         return work
 
+    def replay_waiting_changes(
+        self, database_id: str, replays: tuple[WaitingSqlChangeReplay, ...]
+    ) -> tuple[str, ...]:
+        not_sent = []
+        for replay in replays:
+            change = replay.change
+            try:
+                queue = self._waiting_change_queue(database_id, replay)
+                if queue is not None:
+                    queue(self._waiting_replay_callback(change))
+            except (ActiveBidLockedError, ValueError, TypeError, KeyError, IndexError):
+                queue = None
+            if queue is None:
+                not_sent.append(change.operation_id)
+        return tuple(not_sent)
+
+    def _waiting_change_queue(
+        self, database_id: str, replay: WaitingSqlChangeReplay
+    ) -> Callable[[Callable[[QueuedMutationResult], None]], int] | None:
+        change = replay.change
+        payload = change.payload
+        if not isinstance(payload, dict) or change.bid_uid is None:
+            return None
+        bid_uid = str(change.bid_uid)
+        page_uids = (change.page_uid,) if change.page_uid else ()
+        context = {
+            "page_uids": page_uids,
+            "dependency_resources": change.dependency_resources,
+            "owning_surface": change.owning_surface,
+        }
+        sent_as = {
+            "replay": _ReplayedWrite(
+                operation_id=change.operation_id,
+                expected_versions=tuple(
+                    ExpectedResourceVersion(
+                        resource, ConcurrencyToken(bytes.fromhex(base))
+                    )
+                    for resource, base in replay.expected_versions
+                ),
+            )
+        }
+        mutation_type = change.mutation_type
+        if mutation_type == CollaborationMutationType.PLAN_GEOMETRY.value:
+            return lambda callback: self._queue_plan_geometry(
+                database_id,
+                bid_uid,
+                callback,
+                (
+                    [
+                        (uid, list(position))
+                        for uid, position in payload["takeoff_positions"]
+                    ],
+                    [(uid, rotation) for uid, rotation in payload["takeoff_rotations"]],
+                    [
+                        (uid, annotation_type, list(position))
+                        for uid, annotation_type, position in payload[
+                            "annotation_positions"
+                        ]
+                    ],
+                ),
+                **context,
+                **sent_as,
+            )
+        if mutation_type == CollaborationMutationType.PLAN_ITEMS_DELETE.value:
+            return lambda callback: self.queue_plan_items_delete(
+                database_id,
+                bid_uid,
+                list(payload["takeoff_uids"]),
+                [(uid, kind) for uid, kind in payload["annotations"]],
+                callback,
+                **context,
+                **sent_as,
+            )
+        if mutation_type in {
+            CollaborationMutationType.TAKEOFF_PROPERTIES.value,
+            CollaborationMutationType.ANNOTATION_UPDATE.value,
+        }:
+            return lambda callback: self.queue_plan_properties(
+                database_id,
+                bid_uid,
+                payload["property_kind"],
+                json.loads(payload["updates_json"]),
+                callback,
+                **context,
+                **sent_as,
+            )
+        if mutation_type == CollaborationMutationType.PAGE_SETTINGS.value:
+            return lambda callback: self.queue_page_settings(
+                database_id,
+                bid_uid,
+                payload["setting_kind"],
+                json.loads(payload["updates_json"]),
+                callback,
+                owning_surface=change.owning_surface,
+                **sent_as,
+            )
+        return None
+
+    def _waiting_replay_callback(
+        self, change: WaitingSqlChange
+    ) -> Callable[[QueuedMutationResult], None]:
+        def report(result: QueuedMutationResult) -> None:
+            if result.outcome_status in {
+                MutationOutcomeStatus.REJECTED,
+                MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                MutationOutcomeStatus.CONFLICT,
+            }:
+                self._event_bus.publish(
+                    AppEvents.STATUS_NOTICE,
+                    message=SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_NOT_SENT.format(
+                        kinds=waiting_change_kinds((change.mutation_type,))
+                    ),
+                )
+
+        return report
+
     def queue_page_settings(
         self,
         database_id: str,
@@ -4273,6 +4538,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         *,
         owning_surface: str = "main-plan",
         edit_lease_handle: EditLeaseHandle | None = None,
+        replay: _ReplayedWrite | None = None,
     ) -> int:
         self._require_unlocked_active_bid(database_id, bid_uid)
         bid_value = int(bid_uid)
@@ -4300,7 +4566,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
         request = QueuedMutationRequest(
             database_id=database_id,
-            operation_id=str(uuid.uuid4()),
+            operation_id=replay.operation_id if replay else str(uuid.uuid4()),
             mutation_type=CollaborationMutationType.PAGE_SETTINGS,
             owning_surface=effective_owning_surface,
             resources=resources,
@@ -4460,6 +4726,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 mutation_type=request.mutation_type.value,
                 request_hash=request.request_hash,
                 publish_conflict_event=False,
+                guards=MutationGuards(
+                    captured_versions=replay.expected_versions if replay else ()
+                ),
             )
             return MutationExecutionResult(
                 outcome_status=mutation.outcome_status,
@@ -4526,16 +4795,20 @@ class ProjectWriteService(DatabaseMutationWriteService):
             payload=payload,
             edit_lease_handle=edit_lease_handle,
         )
+        checked_resources, existing = _dependency_checks(
+            resources, options.dependency_resources, options.value_dependency_types
+        )
         guards = MutationGuards(
             block_bid_child_locks=options.block_bid_child_locks,
             block_bid_active_editors=options.block_bid_active_editors,
             captured_versions=options.captured_versions,
+            required_existing=existing,
         )
 
         def execute() -> MutationExecutionResult:
             mutation = self._execute_database_mutation(
                 database_id,
-                tuple(sorted({*resources, *options.dependency_resources})),
+                checked_resources,
                 work,
                 operation_id=request.operation_id,
                 mutation_type=request.mutation_type.value,
@@ -4661,6 +4934,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             import_work,
             authoritative,
             options=_QueuedWriteOptions(
+                value_dependency_types=frozenset(),
                 dependency_resources=dependencies,
                 owning_surface="project-import",
                 mutation_type=CollaborationMutationType.PROJECT_IMPORT,
@@ -4766,6 +5040,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_families=("hierarchy",),
             ),
             options=_QueuedWriteOptions(
+                value_dependency_types=frozenset({"default_layers_collection"}),
                 dependency_resources=(
                     default_layers,
                     *project_dependency,
@@ -4874,7 +5149,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_families=("hierarchy",),
             ),
             options=_QueuedWriteOptions(
-                dependency_resources=collections, owning_surface="project-tree"
+                value_dependency_types=frozenset(),
+                dependency_resources=collections,
+                owning_surface="project-tree",
             ),
         )
 
@@ -4948,6 +5225,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_families=("hierarchy",),
             ),
             options=_QueuedWriteOptions(
+                value_dependency_types=frozenset(),
                 dependency_resources=(collection,),
                 owning_surface="project-tree",
                 block_bid_child_locks=True,
@@ -4991,6 +5269,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_families=("hierarchy",),
             ),
             options=_QueuedWriteOptions(
+                value_dependency_types=frozenset(),
                 dependency_resources=(collection,),
                 owning_surface="project-tree",
                 block_bid_child_locks=True,
@@ -5051,6 +5330,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_families=("hierarchy",),
             ),
             options=_QueuedWriteOptions(
+                value_dependency_types=frozenset(),
                 dependency_resources=(collection,),
                 owning_surface="project-tree",
                 block_bid_child_locks=True,
@@ -5873,6 +6153,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_families=("conditions",),
             ),
             options=_QueuedWriteOptions(
+                value_dependency_types=frozenset(),
                 dependency_resources=tuple(dependencies),
                 owning_surface="condition-sidebar",
             ),
@@ -6036,6 +6317,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 ),
             ),
             options=_QueuedWriteOptions(
+                value_dependency_types=_PLACEMENT_VALUE_DEPENDENCIES,
                 dependency_resources=tuple(sorted(set(dependencies))),
                 captured_versions=captured_versions,
                 page_uid=reassign_takeoffs.page_uid if reassign_takeoffs else "",
@@ -6117,6 +6399,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_families=("conditions",),
             ),
             options=_QueuedWriteOptions(
+                value_dependency_types=frozenset(),
                 dependency_resources=tuple(dependencies),
                 owning_surface="condition-sidebar",
                 edit_lease_handle=edit_lease_handle,
@@ -6242,7 +6525,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_families=("conditions",),
             ),
             options=_QueuedWriteOptions(
-                dependency_resources=dependencies, owning_surface="condition-sidebar"
+                value_dependency_types=frozenset(),
+                dependency_resources=dependencies,
+                owning_surface="condition-sidebar",
             ),
         )
 

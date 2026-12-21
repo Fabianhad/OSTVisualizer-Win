@@ -20,6 +20,7 @@ from ..dtos.collaboration_dtos import (
     appends_to_collection,
     canonical_mutation_request_hash,
     lock_holder_message,
+    requests_placer_locks,
 )
 from ..events.app_events import AppEvents
 from ..interfaces.i_database_mutation_executor import (
@@ -54,6 +55,8 @@ class MutationGuards:
     block_bid_child_locks: bool = False
     block_bid_active_editors: bool = False
     captured_versions: tuple[ExpectedResourceVersion, ...] = ()
+    required_existing: tuple[ResourceRef, ...] = ()
+    own_resources: tuple[ResourceRef, ...] = ()
 
 
 _NO_MUTATION_GUARDS = MutationGuards()
@@ -181,8 +184,24 @@ class DatabaseMutationWriteService(BaseWriteService):
                     )
                 )
         if result.conflict is not None and publish_conflict_event:
-            publish_synchronization_conflict(self._event_bus, result.conflict)
+            publish_synchronization_conflict(
+                self._event_bus, result.conflict, guards.own_resources or resources
+            )
+
         return result
+
+    def _known_dependencies(
+        self, database_id: str, dependencies: tuple[ResourceRef, ...]
+    ) -> tuple[ResourceRef, ...]:
+        if not dependencies:
+            return ()
+        self._concurrency_tokens.ensure_resources_loaded(database_id, dependencies)
+        return tuple(
+            item.resource
+            for item in self._concurrency_tokens.expected_versions(
+                database_id, dependencies
+            )
+        )
 
     def _local_refusal(
         self,
@@ -241,7 +260,14 @@ class DatabaseMutationWriteService(BaseWriteService):
         )
         if guards.captured_versions:
             versions = {item.resource: item for item in expected_versions}
-            versions.update({item.resource: item for item in guards.captured_versions})
+            versions.update(
+                {
+                    item.resource: item
+                    for item in guards.captured_versions
+                    if item.resource in resources
+                }
+            )
+
             expected_versions = tuple(
                 versions[resource] for resource in sorted(versions)
             )
@@ -268,7 +294,13 @@ class DatabaseMutationWriteService(BaseWriteService):
             block_bid_child_locks=guards.block_bid_child_locks,
             block_bid_active_editors=guards.block_bid_active_editors,
             bid_lock_exempt=admitted.bid_lock_exempt,
+            required_existing=self._known_dependencies(
+                database_id,
+                tuple(sorted(set(guards.required_existing) - set(admitted.resources))),
+            ),
+            lock_created_items=requests_placer_locks(admitted.mutation_type),
         )
+
         try:
             result = self._mutation_executor.execute(request, admitted.operation)
         except DatabaseConnectionUnavailableError as exc:

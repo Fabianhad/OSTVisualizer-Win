@@ -178,6 +178,81 @@ class EntityVersionReaderCollaborationTests(unittest.TestCase):
             self.assertTrue(autocommit)
             self.assertEqual(request.location, descriptor.sql_location)
 
+    def test_item_states_name_the_rows_marked_deleted(self):
+        """2026-12-21 (Phase G): the lock grant reads the locked items'
+        versions and their IsDeleted flag in one keyed read, evaluated here on
+        SQLite with the ostv schema attached. A deleted row still has its
+        version; an item without a row is neither."""
+        stored = sqlite3.connect(":memory:")
+        self.addCleanup(stored.close)
+        stored.execute("ATTACH DATABASE ':memory:' AS ostv")
+        stored.execute(
+            "CREATE TABLE ostv.EntityVersions (ResourceType TEXT, ResourceId TEXT, "
+            "BidUID INTEGER, Token BLOB, IsDeleted INTEGER NOT NULL DEFAULT 0)"
+        )
+        live, gone = (index.to_bytes(8, "big") for index in (5, 6))
+        stored.executemany(
+            "INSERT INTO ostv.EntityVersions VALUES (?, ?, ?, ?, ?)",
+            [("takeoff", "5", 8, live, 0), ("annotation", "text/6", 8, gone, 1)],
+        )
+        statements = []
+
+        class _SqliteCursor:
+            def __init__(self):
+                self._rows = []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def execute(self, sql, *params):
+                statements.append(sql)
+                self._rows = stored.execute(sql, params).fetchall()
+
+            def fetchall(self):
+                return self._rows
+
+        class _SqliteManager:
+            @contextlib.contextmanager
+            def connection(self, _request, *, autocommit=False):
+                yield SimpleNamespace(cursor=_SqliteCursor)
+
+        descriptors = DatabaseDescriptorRegistry()
+        descriptor = DatabaseDescriptor.for_sql_server(
+            SqlServerDatabaseLocation(server="localhost", database="OSTV"),
+            schema_version=SQL_SCHEMA_V1.version,
+        )
+        descriptors.register(descriptor)
+        reader = DatabaseEntityVersionReader(
+            descriptors, _CredentialStore(), _SqliteManager()
+        )
+        kept = ResourceRef("takeoff", "5", 8)
+        deleted = ResourceRef("annotation", "text/6", 8)
+        absent = ResourceRef("takeoff", "7", 8)
+        versions = {kept: ConcurrencyToken(live), deleted: ConcurrencyToken(gone)}
+        self.assertEqual(
+            reader.read_resource_states(
+                descriptor.database_id, (kept, deleted, absent)
+            ),
+            (versions, frozenset({deleted})),
+        )
+        self.assertEqual(len(statements), 1)
+        self.assertEqual(
+            reader.read_resource_versions(
+                descriptor.database_id, (kept, deleted, absent)
+            ),
+            versions,
+        )
+        self.assertEqual(
+            reader.read_resource_states(descriptor.database_id, ()), ({}, frozenset())
+        )
+        self.assertEqual(
+            reader.read_resource_states("not-registered", (kept,)), ({}, frozenset())
+        )
+        self.assertEqual(len(statements), 2)
+
     def test_versioned_sql_rejects_a_malformed_version_token(self):
         descriptors = DatabaseDescriptorRegistry()
         descriptor = DatabaseDescriptor.for_sql_server(

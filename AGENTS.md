@@ -342,8 +342,9 @@ infrastructure ----------|
   contracts. MDB and SQL reject externally changed ownership under their existing
   transaction boundary. Duplicate-and-reassign Condition uses the same captured
   descendant ownership, including children retained on another Condition. Queued
-  Takeoff property writes retain submission-time resource versions through the
-  existing concurrency validator; later hydration cannot advance that baseline.
+  Takeoff property writes retain submission-time versions of their own items and
+  value dependencies (dependency check rule) through the existing concurrency
+  validator; later hydration cannot advance that baseline.
   SQL Takeoff and annotation preflight conflicts remain optimistic conflicts
   scoped to that Bid's `takeoffs_collection` or `annotations_collection`
   resource, not database-session failures. An unmapped annotation type remains
@@ -370,9 +371,19 @@ infrastructure ----------|
   are not retried.
   An edit lease is granted only after the locked items are known current:
   once the locks are taken, `_catch_up_before_grant` reads the server's
-  version of the requested resources
-  (`IEntityVersionReader.read_resource_versions`, by key, 500 keys per
-  statement; dependencies are not read). When every one matches the cached
+  version of the requested resources and their `IsDeleted` flag
+  (`IEntityVersionReader.read_resource_states`, by key, 500 keys per
+  statement; dependencies are not read). An item whose row is marked deleted
+  (another user deleted it before this session's feed brought the delete in)
+  is refused (2026-12-21): the locks just taken are released, nothing opens,
+  the lock event is `refused` with reason `deleted`, and the refusal is the one
+  status message `SQL_COLLABORATION_COORDINATOR_MESSAGE_THIS_ITEM_WAS_DELETED_BY_ANOTHER`
+  that every surface shows like any lock refusal; the delete then arrives as an
+  ordinary remote change. A selection with one deleted item is refused whole,
+  so nothing stays selected. The lock is taken before the read, so a delete
+  committed after it is refused by the writer's lock validation. Before, the
+  grant locked the deleted item and the delete arriving next conflicted the
+  lease (Reload / Discard Draft and a reload). When every one matches the cached
   token the lease is granted at
   once with no feed read. When one is newer, the worker reads the change feed
   (it never polls while a delivery is pending, so the read starts after the
@@ -1694,19 +1705,25 @@ infrastructure ----------|
   `shows_overlay_state` and a same-page `load_page` (the detached window's
   projection path) keep their current local model until their own save
   returns. Saves do not always finish in order: a reload cancels the queued
-  newer saves at once while older ones are still running. The detached
-  window's annotation moves therefore number each save (`PlanEditSaves.begin`)
-  and, once an item's last save has finished (`PlanEditSaves.finish`), show
-  the newest committed move when a later save failed, or the first failed
-  save's old position when none committed; the window restores an item only
-  while its page is the one the save started on or the plan still shows the
-  item's newest move (a projection keeps it), never over a page a reload
-  replaced. The detached manager treats a
-  window whose plan is gone (closed, not yet deleted) as absent
-  (`_projection_window`). Known limits: a full page load (page switch,
-  reload) still shows the database; the main plan still restores each failed
-  save's own old position, so two failed saves of one item in a row can end
-  on the first refused move until the next page load.
+  newer saves at once while older ones are still running. Every refused save
+  that puts a value back is therefore numbered: the detached window's
+  annotation moves (`PlanEditSaves.begin`), and the main plan's moves,
+  rotations, takeoff label styles, annotation text and annotation styles plus
+  the detached window's annotation text and styles
+  (`PlanEditSaves.begin_changes`, a separate `_plan_restore_saves` /
+  `_annotation_restore_saves` instance keyed by value kind and item, whose
+  finisher answers each save once). Once an item's last save has finished
+  (`PlanEditSaves.finish`), it shows the newest committed value when a later
+  save failed, or the first failed save's old value when none committed; a
+  failed save never covers a newer one still being saved, and a committed
+  save that finishes after a newer failed one puts its own value back. The
+  main plan restores only while the save's pages are current and the user may
+  edit plan items; the window restores an annotation move only while its page
+  is the one the save started on or the plan still shows the item's newest
+  move (a projection keeps it), never over a page a reload replaced. The
+  detached manager treats a window whose plan is gone (closed, not yet
+  deleted) as absent (`_projection_window`). Known limit: a full page load
+  (page switch, reload) still shows the database.
   Reload guarantee: Reload is always reachable and always returns to healthy
   from the final state. While the state is RECONCILIATION_REQUIRED the status
   bar shows "SQL: RELOAD REQUIRED" (clickable) even when an uncertain operation
@@ -1846,11 +1863,21 @@ infrastructure ----------|
   `TakeoffPlanView.edit_lease_uids()` (the selection plus the toolbar's item: a
   text, a dimension, or the takeoff of a Condition label; never a text or Named
   View draft), and the handler and the detached window compare grants and
-  settles with that same set. A placed item is selected by its placer, so it is
-  locked from the moment it is selected after the commit until it is
-  deselected, the page changes or the window closes (in the short gap between
-  the commit and the grant another user may still take it first; the placer is
-  then refused). The text toolbar (color, size, font, alignment) and inline
+  settles with that same set. A placed item is locked by its placer in the same
+  SQL transaction that inserts it: `requests_placer_locks` (placements and
+  pastes, so every annotation type, takeoffs, pastes, duplicates and backout
+  placement) sets `DatabaseMutationRequest.lock_created_items`, and the writer
+  inserts one `Locks` row per created takeoff or annotation
+  (`PLACER_LOCKED_RESOURCE_TYPES`) after the version and feed batch and before
+  `COMMIT`, replacing an expired row on the same item and keeping a live one; a
+  failed lock insert rolls the whole insert back. The rows come back as
+  `created_locks`; the coordinator keeps them in `runtime.placer_locks` for
+  `PLACER_LOCK_GRACE_SECONDS`, the placer's selection adopts them (the store
+  renews its own session's lock and returns the same token), and an unclaimed
+  one is released after the grace (lock event reason `not-selected`). So no
+  other user can take a new item before its placer selects it. A lost reply
+  (commit unknown) ends the session, which drops its locks, so after the
+  reconnect the placer's selection takes an ordinary lock. The text toolbar (color, size, font, alignment) and inline
   editing (text and Named View rename) start only once that lock is granted
   (`_holds_edit_lease`; drafts and Access need none): before, the toolbar stays
   hidden and a double-click waits (`_inline_edit_waiting_for_lease`) and starts
@@ -1966,6 +1993,40 @@ infrastructure ----------|
   operation pending" and a rejected takeoff placement (with the count of
   takeoffs not placed) are status notices too; the placement details go to
   the log at INFO, and a locked bid stays silent.
+- Dependency check rule (decided 2026-12-20): a write version-checks only its
+  own items and the dependencies whose current value it uses; a dependency it
+  only needs to exist is checked for existence, and a collection it does not
+  write is not checked. `ProjectWriteService` splits `dependency_resources` with
+  `_dependency_checks(resources, dependencies, value_types)`: value types join
+  `resources` (lock- and version-checked), the rest go to
+  `MutationGuards.required_existing` and `DatabaseMutationRequest.required_existing`,
+  where the writer takes a Shared applock and refuses the write when the
+  `EntityVersions` row is missing or `IsDeleted` (the `missing` violation,
+  `WRITER_MESSAGE_AN_ITEM_THIS_CHANGE_NEEDS_WAS`), through the same
+  optimistic-conflict catch-up as a stale write. A dependency the session has
+  never loaded (no cached token) is not checked, like a version check without a
+  token. The table: a placement or paste uses its Condition and parent Takeoff
+  (value; a Condition's type and properties shape the item) and needs its Page,
+  Area and Layer; a geometry write uses its Takeoff and needs its Page, Condition
+  and Layer (Page settings such as scale never move stored coordinates); a
+  property write uses the Takeoff graph and the target Condition of
+  `takeoff_condition` and needs the Page, Area and old Condition; a Takeoff
+  delete keeps `takeoffs_collection` and `annotations_collection` (it detaches
+  child Takeoffs and deletes attached dimensions, alines and arrows without
+  recording them); an annotation-only delete needs its Page; an AI changeset
+  uses its Condition. Project writes choose with
+  `_QueuedWriteOptions.value_dependency_types` (`None` keeps every dependency
+  value-checked: Bid Areas, Cover Sheet, Condition types, master data, Page,
+  Condition, folder and Layer deletes, Layer reorder and renumbering, whose
+  cascades read the listed collections). Tokens are per entity, not per field,
+  so renaming a Condition still refuses a placement on it. When the refused
+  resource is not one of the write's own (`pending.request.resources`, or
+  `MutationGuards.own_resources` for a direct write), the conflict event carries
+  `dependency` (`ConflictDependency.CHANGED` or `DELETED`, from
+  `conflict_dependency`) and the status notice names the item the change uses
+  instead of the item changed. `tests/integration/sql/test_dependency_checks.py`
+  runs two sessions over one version table with an independent domain table and
+  a seeded hunt.
 - Network drop rule (decided 2026-12-18): a lost connection never opens a
   message box and keeps the user's waiting changes. A lost connection or a
   stale worker loop ends the session with `keep_queued=True`
@@ -2001,11 +2062,70 @@ infrastructure ----------|
   states and never over commit unknown or recovering), and written once the
   state is healthy (`release_file`); stopped, read-only and sign-in required
   still cancel them. A dropped connection no longer hides status notices.
+  Commit unknown at a drop (decided 2026-12-21): a commit whose answer is
+  lost (COMMIT_STATUS_UNKNOWN) raises `DatabaseCatalogError(...,
+  connection_lost=True)`, so `_recover_from_catalog_error` keeps the queue
+  like any lost connection; after the reconnect the operation marker decides.
+  Found: the result is confirmed (COMMITTED) with no message. Not found:
+  FAILED_BEFORE_COMMIT with `connection_lost=True`, so the one "not saved"
+  status notice, never a box; it is not re-sent (pinned decision D12). The
+  writes kept behind it are settled as usual, except that an item the
+  recovered own commit wrote is compared with that commit's own
+  `resulting_version` (`_own_result_versions`, read through
+  `hydrate_operation` only in this case) instead of the token before the
+  drop, so the own commit never makes the next write stale and a remote
+  change after it still does. A drain never waits for an UNCERTAIN write
+  (recovery needs a reconnect); a closing drain during a drop counts it as
+  waiting, and any other drain reports it as not confirmed yet instead of
+  succeeding.
   Limits: a write that was being sent when the connection dropped is not
-  re-sent (no transition back to QUEUED), and the journal
-  (`pending_sql_operations.json`) holds no payload, so waiting writes are not
-  replayed after an app restart; restart recovery skips the operations that
-  are still waiting in memory.
+  re-sent (no transition back to QUEUED); restart recovery skips the
+  operations that are still waiting in memory. When the versions of our own
+  recovered commit cannot be read (`hydrate_operation` raises), the writes
+  kept behind it on the same items are dropped with one status notice and no
+  dialog: the coordinator marks those items `unconfirmed_items`, the dropped
+  result carries `SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL`,
+  and `_report_dropped_stale_write` shows the neutral
+  `UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_UNCONFIRMED`
+  (its current version could not be confirmed; the newer version is shown),
+  never blaming another session.
+  Persisted waiting changes (Phase F, 2026-12-21): `WaitingSqlChangeKeeper`
+  journals every write kept for a reconnect (`_keep_queued_writes`, and every
+  new write while the keeper still holds changes for that database) through
+  `IWaitingSqlChangeJournal`. `JsonWaitingSqlChangeJournal` writes
+  `waiting_sql_changes-<sha256(database_id)[:16]>.json` in the settings
+  folder atomically (`JsonRepositoryBase._save_json`), one file per database,
+  deleted when empty. An entry holds the operation id, type, surface, bid,
+  page, resources, dependencies, canonical payload (None past 64 KiB), the
+  item versions before the drop (`tokens_before_drop`) and its save time; at
+  most 64 changes (the queue's own bound) and 10 minutes
+  (`KEPT_WRITES_MAX_SECONDS`). Nothing about a change is logged (counts and
+  error type names only). `_finish_pending` forgets a change whenever its
+  pending entry finishes, so a result, a refusal or a normal close empties the
+  journal; only a kill or a crash leaves it.
+  On the first healthy session of the database (`waiting_replay_due`, on the
+  worker before the mutation queue) the keeper restores the journal. A file
+  that cannot be read, or that names another database id or GUID, is renamed
+  byte for byte to `.unreadable-<12 hex>` with one WARNING, and startup goes
+  on. Changes older than 10 minutes are reported in one notice ("... more
+  than 10 minutes old: <kinds>"). The rest are checked in order: one still
+  pending in memory is skipped; one whose `ChangeTransactions` marker exists
+  (`query_operation(...).found`) committed already and is forgotten silently;
+  the item versions are read with `read_server_state`, and a change whose item
+  changed or was deleted since its base is dropped with every later change on
+  the same items, in one notice ("... another user changed or deleted the same
+  items: <kinds>"). The others go to the replayer
+  (`set_waiting_change_replayer`; `ProjectWriteService.replay_waiting_changes`,
+  wired in `di_config.py`), which queues each again through its normal
+  `queue_*` method (`_queue_plan_geometry` for a move) with a `_ReplayedWrite`:
+  its original operation id, and its base versions passed as
+  `MutationGuards.captured_versions` (after any versions the method captures
+  itself), so the writer's version and lock checks still apply. It
+  rebuilds moves, deletes, takeoff and annotation property changes and page
+  settings; placements, pastes, project writes, imports and a change kept
+  without its payload are reported in one notice ("... could not be sent
+  again: <kinds>"), as is a replay the database refuses. A catalog error or
+  `OSError` during the check leaves the replay due for the next loop.
   The writer's lock validation names the holder too: its `Violations` row
   carries `[Owner]` and `[Computer]` (`ostv.Sessions.MachineName`) for a held
   item, dependency, bid, child of a bid or active editor, and the CONFLICT
@@ -2337,6 +2457,34 @@ infrastructure ----------|
   `_submit_history_transition`, which keeps the entry and shows "The change
   could not be undone because the page or item it belongs to no longer
   exists. It is still in the undo history." (or the redo sentence).
+- Remote history rule (decided 2026-12-20): a remote change drops only the
+  undo/redo entries it touches. `MutationHistoryEntry.identities()` is the
+  entry's takeoffs (`("takeoff", uid)`, the current uid after a rebind), its
+  annotations (`("annotation", "type/uid")`) and the `dependencies` its replay
+  uses by value: the Conditions of a placement, paste or delete (their undo or
+  redo re-inserts on them, `_condition_history_dependencies`), both Conditions
+  of a `takeoff_condition` edit (`_property_history_dependencies`) and the Page
+  of an overlay placement. `UndoRedoService.invalidate_remote_changes(bid_ref,
+  resources, unknown_types)` removes READY entries of that bid whose identities
+  meet a changed item or an unknown kind, and every entry that records nothing
+  (the AI changeset entry); entries in flight are left to their result.
+  `remote_content_history_changes` maps a remote bid-content event (a family
+  without item uids is an unknown kind, so an unrecorded cascade still drops
+  that kind) and `condition_history_changes` a Condition event (no uids: every
+  Condition-dependent entry; a delete or bulk refresh also every takeoff and
+  annotation entry). Main (`_invalidate_remote_bid_visuals`,
+  `_on_conditions_changed`, `_on_remote_areas_changed`) and detached windows
+  (`_on_remote_bid_content_changed`, `_on_conditions_changed`) call it; an Area
+  is existence-only, so a remote Area change drops only the entries that record
+  nothing. A full clear stays for a bid switch, an external file change, a
+  removed bid or hierarchy context and a local Area delete. An undo or redo the
+  server refuses (CONFLICT, or a queued write dropped by
+  `_mark_items_changed_remotely` because its item changed before it ran) is
+  removed from both stacks, so older entries stay usable; there is no
+  `CONFLICTED` state. Its one status notice is the conflict event's stale or
+  dependency notice; the history shows no dialog for it.
+  `HistoryRemoteChangeHuntTests` runs a seeded model of polls, remote edits,
+  local edits, undo and redo.
 - Active multi-Condition placement captures the authoritative Condition
   instances selected on entry. A remote delete, retype, visibility change, or
   same-UID authoritative replacement of any captured Condition exits placement.

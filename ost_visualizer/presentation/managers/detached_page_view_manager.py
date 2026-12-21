@@ -52,7 +52,11 @@ from ..coordinators.remote_plan_update_pipeline import (
 )
 from ..errors import detached_view_manager_initialization_cleanup_failed
 from ..services.annotation_write_coordinator import AnnotationWriteCoordinator
-from ..services.undo_redo_service import UndoRedoService
+from ..services.undo_redo_service import (
+    UndoRedoService,
+    condition_history_changes,
+    remote_content_history_changes,
+)
 from ..texts import (
     DETACHED_PAGE_VIEW_MANAGER_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     DETACHED_PAGE_VIEW_MANAGER_TITLE_SET_SCALE,
@@ -506,6 +510,7 @@ class DetachedPageViewManager(IShutdownAware):
         defer_plan_projection: bool = False,
         local_completion: bool = False,
         image_sources_unchanged: bool = False,
+        resource_uids_by_family: dict[str, tuple[str, ...]] | None = None,
         **_event_data,
     ) -> None:
         view = self.repository.get_active_view()
@@ -536,7 +541,12 @@ class DetachedPageViewManager(IShutdownAware):
             and not local_completion
             and affects_target_page
         ):
-            self._window_undo_service.clear()
+            resources, unknown_types = remote_content_history_changes(
+                changed_families, resource_uids_by_family
+            )
+            self._window_undo_service.invalidate_remote_changes(
+                view.bid_ref, resources, unknown_types
+            )
         annotations_changed = (
             CollaborationResourceFamily.ANNOTATIONS.value in changed_families
         )
@@ -575,6 +585,7 @@ class DetachedPageViewManager(IShutdownAware):
         change_operations: list[str] | None = None,
         defer_plan_projection: bool = False,
         invalidates_undo: bool = False,
+        condition_uids: list[str] | None = None,
         **_event_data,
     ) -> None:
         view = self.repository.get_active_view()
@@ -591,7 +602,13 @@ class DetachedPageViewManager(IShutdownAware):
         if invalidates_undo and plan_refresh_required:
             self._prepare_window_for_authoritative_change_if_blocked()
         if self._window_undo_service is not None and invalidates_undo:
-            self._window_undo_service.clear()
+            resources, unknown_types = condition_history_changes(
+                condition_uids or (), change_operations or ()
+            )
+            self._window_undo_service.invalidate_remote_changes(
+                view.bid_ref, resources, unknown_types
+            )
+
         if not defer_plan_projection and plan_refresh_required:
             self._refresh_signaler.request()
 

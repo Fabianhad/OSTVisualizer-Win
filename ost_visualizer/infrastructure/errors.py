@@ -396,3 +396,7 @@ def imported_date_value_is_invalid() -> ValueError:
 
 def unresolved_imported_reference(table, column) -> RuntimeError:
     return RuntimeError(f"Unresolved imported reference {table}.{column}")
+
+
+def waiting_sql_change_journal_data() -> ValueError:
+    return ValueError("Waiting SQL change journal data is not canonical")

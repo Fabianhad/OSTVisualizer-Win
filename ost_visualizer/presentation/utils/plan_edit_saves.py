@@ -1,6 +1,12 @@
 import itertools
 from collections import Counter
-from collections.abc import Hashable, Iterable
+from collections.abc import Callable, Hashable, Iterable, Mapping
+from typing import NamedTuple
+
+
+class PlanChangeRestore(NamedTuple):
+    apply: Callable[[list], None]
+    changes: list
 
 
 class PlanEditSaves:
@@ -36,6 +42,40 @@ class PlanEditSaves:
     def begin(self, context: Hashable, items: Iterable[Hashable]) -> int:
         self.track(context, items, True)
         return next(self._numbers)
+
+    def begin_changes(
+        self, context: Hashable, changes_by_kind: Mapping[str, Iterable[tuple]]
+    ) -> Callable[[bool], dict[str, list[tuple]]]:
+        changes = {
+            kind: [tuple(change) for change in items]
+            for kind, items in changes_by_kind.items()
+        }
+        moves: dict[Hashable, tuple[object, object]] = {}
+        for kind, items in changes.items():
+            for change in items:
+                key = (kind, *change[:-2])
+                first_old = moves[key][0] if key in moves else change[-2]
+                moves[key] = (first_old, change[-1])
+        save = self.begin(context, moves)
+        finished = False
+
+        def finish(committed: bool) -> dict[str, list[tuple]]:
+            nonlocal finished
+            if finished:
+                return {}
+            finished = True
+            due = self.finish(context, save, committed, moves)
+            restores: dict[str, list[tuple]] = {}
+            for kind, items in changes.items():
+                for change in items:
+                    key = (kind, *change[:-2])
+                    if key in due:
+                        restores.setdefault(kind, []).append(
+                            (*change[:-2], *due.pop(key))
+                        )
+            return restores
+
+        return finish
 
     def finish(
         self,

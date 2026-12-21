@@ -642,6 +642,9 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_RUNTIME_CHANGED_BEFORE_THE = (
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_LOCAL_EDIT_WAS_CANCELLED_BEFORE = (
     "The local edit was cancelled before its lease became active."
 )
+SQL_COLLABORATION_COORDINATOR_MESSAGE_THIS_ITEM_WAS_DELETED_BY_ANOTHER = (
+    "This item was deleted by another user."
+)
 SQL_COLLABORATION_COORDINATOR_LOG_THE_CHANGE_FEED_DID_NOT_CATCH_UP = (
     "The change feed did not catch up within %.1f s after a stale SQL write; "
     "the bid reloads"
@@ -684,6 +687,10 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_QUEUE_IS_FULL = (
 SQL_COLLABORATION_COORDINATOR_MESSAGE_SOME_PENDING_CHANGES_COULD_NOT = (
     "Some pending changes could not be saved, so the application stayed open. Please "
     "try closing again."
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_SENT_AS_THE_CONNECTION = (
+    "A change sent as the connection to the database was lost is not confirmed "
+    "yet. It is checked when the connection returns."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE = (
     "Changes are waiting for the connection to the database, so the application "
@@ -1535,6 +1542,10 @@ SCHEMA_LOCK_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME = (
 # Infrastructure, module infrastructure.sql.schema_validator
 SCHEMA_VALIDATOR_MESSAGE_SCHEMA_MISMATCH = "Schema mismatch: {problems}"
 # Infrastructure, module infrastructure.sql.writer
+SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL = (
+    "The current version of this SQL item could not be confirmed. Reload it "
+    "before saving."
+)
 WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER = (
     "This SQL item changed in another session. Reload it before saving."
 )
@@ -1594,6 +1605,10 @@ WRITER_MESSAGE_SQL_EDIT_LOCK_VALIDATION_FAILED = "SQL edit-lock validation faile
 WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER = (
     "This bid was deleted by another user."
 )
+WRITER_MESSAGE_AN_ITEM_THIS_CHANGE_NEEDS_WAS = (
+    "An item this change needs was deleted by another user."
+)
+
 WRITER_MESSAGE_SQL_WRITES_MUST_RUN_THROUGH_A = (
     "SQL writes must run through a collaboration mutation transaction."
 )
@@ -1630,6 +1645,10 @@ WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_3 = (
 WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_4 = (
     "The SQL version/feed batch returned a duplicate resource ordinal."
 )
+WRITER_MESSAGE_THE_SQL_PLACER_LOCK_BATCH_RETURNED = (
+    "The SQL placer-lock batch returned an invalid item ordinal."
+)
+
 WRITER_MESSAGE_A_COMMITTED_SQL_OPERATION_ID_WAS = (
     "A committed SQL operation ID was reused with a different request."
 )
@@ -2145,6 +2164,10 @@ SQL_COLLABORATION_COORDINATOR_LOG_A_RELOAD_IS_ALREADY_PENDING = (
 SQL_COLLABORATION_COORDINATOR_LOG_NO_RELOAD_WAS_STARTED = (
     "no reload was started because the operation is no longer pending"
 )
+SQL_COLLABORATION_COORDINATOR_LOG_THE_VERSIONS_SAVED_BY_SQL_OPERATION = (
+    "The versions saved by SQL operation {operation_id} could not be read, so "
+    "the changes waiting behind it on the same items are not sent."
+)
 SQL_COLLABORATION_COORDINATOR_LOG_SQL_OPERATION_WAS_QUARANTINED = (
     "SQL operation {operation_id} ({kind}) was quarantined: it was saved, but "
     "its saved result could not be read. It is no longer retried, and the view "
@@ -2172,3 +2195,31 @@ WRITER_LOG_THE_SQL_SESSION_CONTEXT_COULD_NOT = (
 WRITER_LOG_THE_SQL_TRANSACTION_COULD_NOT_BE = (
     "The SQL transaction could not be rolled back after {error_type}."
 )
+
+WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_FILE_WAS = (
+    "The waiting SQL changes file was kept aside ({reason}): {name}"
+)
+WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_COULD_NOT = (
+    "The waiting SQL changes could not be saved ({count} changes, {error}); "
+    "they are kept in memory only."
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_CHANGED = (
+    "Changes made before the restart were not saved because another user "
+    "changed or deleted the same items: {kinds}."
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_TOO_OLD = (
+    "Changes made before the restart were not saved because they were more "
+    "than 10 minutes old: {kinds}."
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_NOT_SENT = (
+    "Changes made before the restart could not be sent again: {kinds}."
+)
+SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_PLACEMENT = "placement"
+SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_DELETE = "delete"
+SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_MOVE = "move"
+SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_TAKEOFF_CHANGE = "takeoff change"
+SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_ANNOTATION_CHANGE = "annotation change"
+SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_PASTE = "paste"
+SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_PAGE_SETTING = "page setting"
+SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_PROJECT_CHANGE = "project change"
+SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_IMPORT = "import"

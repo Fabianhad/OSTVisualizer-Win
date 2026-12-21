@@ -14,7 +14,10 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from ...domain.entities.database_descriptor import DatabaseBackend
+from ...domain.entities.database_descriptor import (
+    DatabaseBackend,
+    SqlServerDatabaseLocation,
+)
 from ...domain.services.file_error_reasons import file_error_reason
 from ...shared.texts import (
     LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
@@ -38,6 +41,8 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_LOG_SQL_OPERATION_WAS_QUARANTINED,
     SQL_COLLABORATION_COORDINATOR_LOG_THE_CHANGE_FEED_DID_NOT_CATCH_UP,
     SQL_COLLABORATION_COORDINATOR_LOG_THE_PENDING_SQL_OPERATIONS_FILE_WAS_KEPT_ASIDE,
+    SQL_COLLABORATION_COORDINATOR_LOG_THE_VERSIONS_SAVED_BY_SQL_OPERATION,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_SENT_AS_THE_CONNECTION,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_DURABLE_SQL_OPERATION_DOES_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED,
@@ -50,6 +55,9 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_EDIT_LEASE_REQUIRES_AT_LEAST,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_CHANGED,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_NOT_SENT,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_TOO_OLD,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_WERE_NOT_SAVED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE_2,
@@ -73,6 +81,7 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CHANGES_FROM_ANOTHER_SESSION_DID_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COLLABORATION_SESSION_EXPIRED_WHILE_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CONNECTION_WAS_LOST_FOR_TOO_LONG,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_FAILED_SQL_COLLABORATION_WORKER_COULD,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_GEOMETRY_EDIT_LEASE_EXPIRED_BEFORE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_LOCAL_EDIT_WAS_CANCELLED_BEFORE,
@@ -102,6 +111,7 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_JOURNAL_IS_UNAVAILABLE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_RUNTIME_CHANGED_BEFORE_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_SESSION_START_RECONCILIATION_PAYLOAD,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THIS_ITEM_WAS_DELETED_BY_ANOTHER,
     WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
 )
 from ..dtos.application_info import APPLICATION_VERSION
@@ -154,6 +164,10 @@ from ..dtos.remote_projection_dtos import (
     ProjectionFailureCause,
     RemoteProjectionBarrier,
 )
+from ..dtos.waiting_sql_change_dtos import (
+    WaitingSqlChange,
+    WaitingSqlChangeReplay,
+)
 from ..errors import (
     sqlcollaborationcoordinator_requires_operation_journal,
     sqlcollaborationcoordinator_requires_pending_mutations,
@@ -168,6 +182,7 @@ from ..utils.user_text import (
 )
 from .local_draft_registry import new_draft
 from .synchronization_conflict_publisher import publish_synchronization_conflict
+from .waiting_sql_change_keeper import waiting_change_kinds
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -184,6 +199,7 @@ if TYPE_CHECKING:
     from .local_draft_registry import LocalDraftRegistry
     from .pending_mutation_registry import PendingMutationRegistry
     from .remote_change_reconciliation_service import RemoteChangeReconciliationService
+    from .waiting_sql_change_keeper import WaitingSqlChangeKeeper
 
 logger = logging.getLogger(__name__)
 CONTROLLED_RECOVERY_AUTOMATIC_RETRIES = 3
@@ -469,8 +485,12 @@ class _DatabaseRuntime:
     stale_write_catch_up: bool = False
     queued_sequence: int = 0
     stale_items: dict[tuple[str, str], int] = field(default_factory=dict)
+    unconfirmed_items: set = field(default_factory=set)
     tokens_before_drop: dict = field(default_factory=dict)
     kept_resources: set = field(default_factory=set)
+    recovered_items: dict = field(default_factory=dict)
+    placer_locks: dict = field(default_factory=dict)
+    waiting_replay_due: bool = True
     drop_started_at: float | None = None
     own_operation_ids: deque = field(
         default_factory=lambda: deque(maxlen=_OWN_OPERATIONS_REMEMBERED)
@@ -535,6 +555,8 @@ class _QueuedMutation:
 
 
 _NO_RECOVERED_VALUE = object()
+PLACER_LOCK_GRACE_SECONDS = 10.0
+
 _NON_CREATING_MUTATION_TYPES = frozenset(
     {
         CollaborationMutationType.PLAN_GEOMETRY,
@@ -678,7 +700,12 @@ class SqlCollaborationCoordinator:
         pending_mutations: PendingMutationRegistry,
         operation_journal: IPendingSqlOperationRepository,
         clock: Callable[[], float] = time.monotonic,
+        waiting_changes: WaitingSqlChangeKeeper | None = None,
     ) -> None:
+        self._waiting_changes = waiting_changes
+        self._waiting_change_replayer: (
+            Callable[[str, tuple[WaitingSqlChangeReplay, ...]], tuple[str, ...]] | None
+        ) = None
         self._registry = services.descriptor_registry
         self._store = services.store
         self._remote_reader = services.remote_reader
@@ -738,6 +765,12 @@ class SqlCollaborationCoordinator:
             AppEvents.DATABASE_CAPABILITIES_CHANGED,
             self._on_database_capabilities_changed,
         )
+
+    def set_waiting_change_replayer(
+        self,
+        replayer: Callable[[str, tuple[WaitingSqlChangeReplay, ...]], tuple[str, ...]],
+    ) -> None:
+        self._waiting_change_replayer = replayer
 
     def _on_file_opened(self, file_path: str, **_event_data) -> None:
         self.start_database(file_path)
@@ -1256,7 +1289,9 @@ class SqlCollaborationCoordinator:
         )
         if blocking:
             return
-        kept = waiting and PendingMutationState.QUEUED in critical
+        unconfirmed = PendingMutationState.UNCERTAIN in critical
+        kept = waiting and (PendingMutationState.QUEUED in critical or unconfirmed)
+
         with self._lock:
             callbacks = tuple(self._mutation_drain_callbacks.pop(database_id, ()))
             self._close_drain_ids.discard(database_id)
@@ -1268,6 +1303,10 @@ class SqlCollaborationCoordinator:
         if kept:
             failures.append(
                 SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE
+            )
+        elif unconfirmed:
+            failures.append(
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_SENT_AS_THE_CONNECTION
             )
         message = "; ".join(dict.fromkeys(failures))
         for callback in callbacks:
@@ -1360,7 +1399,7 @@ class SqlCollaborationCoordinator:
         result: QueuedMutationResult,
     ) -> int:
         self._note_unsaved_write(result)
-        self._pending_mutations.finish(result.operation_id)
+        self._finish_pending(result.operation_id)
         self._remove_operation_record(result.operation_id)
         self._dispatch_mutation_result(callback, result)
         return -1
@@ -1385,7 +1424,7 @@ class SqlCollaborationCoordinator:
         )
         if owns_pending_entry:
             self._note_unsaved_write(result)
-            self._pending_mutations.finish(operation_id)
+            self._finish_pending(operation_id)
             self._dispatch_mutation_result(callback, result)
 
         else:
@@ -1856,9 +1895,11 @@ class SqlCollaborationCoordinator:
         self, runtime: _DatabaseRuntime, loop: _WorkerLoopState
     ) -> bool:
         self._process_release_requests(runtime)
+        self._replay_waiting_changes(runtime)
         self._process_mutation_requests(runtime)
         self._catch_up_after_stale_write(runtime)
         self._process_edit_requests(runtime)
+        self._release_unclaimed_placer_locks(runtime)
         if runtime.stop_event.is_set():
             return False
         now = time.monotonic()
@@ -1939,7 +1980,9 @@ class SqlCollaborationCoordinator:
                 else SynchronizationState.DISCONNECTED
             )
         )
-        self._handle_worker_failure(runtime, str(exc), failure_state)
+        self._handle_worker_failure(
+            runtime, str(exc), failure_state, keep_queued=exc.connection_lost
+        )
         if not exc.retryable or (
             failed_before_establishment and not runtime.retry_initial_failure
         ):
@@ -2047,6 +2090,7 @@ class SqlCollaborationCoordinator:
                 runtime.append_wait_deadline = None
                 with runtime.lock:
                     runtime.stale_items.clear()
+                    runtime.unconfirmed_items.clear()
 
     def _mark_items_changed_remotely(self, runtime: _DatabaseRuntime, batch) -> None:
         with runtime.lock:
@@ -2088,9 +2132,17 @@ class SqlCollaborationCoordinator:
                 ),
                 None,
             )
+            unconfirmed = (
+                stale is not None and stale.lease_identity in runtime.unconfirmed_items
+            )
 
         if stale is None:
             return False
+        reason = (
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL
+            if unconfirmed
+            else WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER
+        )
         logger.info(
             "SQL mutation %s was queued before a stale write of %s:%s and is "
             "dropped with it",
@@ -2105,11 +2157,11 @@ class SqlCollaborationCoordinator:
                 runtime_generation=request.runtime_generation,
                 operation_id=request.operation_id,
                 outcome_status=MutationOutcomeStatus.CONFLICT,
-                message=WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
+                message=reason,
                 conflict=SynchronizationConflict(
                     database_id=request.database_id,
                     resource=stale,
-                    reason=WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
+                    reason=reason,
                 ),
             ),
         )
@@ -2424,6 +2476,8 @@ class SqlCollaborationCoordinator:
                 )
         work_result = request.operation()
         attempt.consumed_lock_tokens = work_result.consumed_lock_tokens
+        if work_result.outcome_status == MutationOutcomeStatus.COMMITTED:
+            self._hold_placer_locks(runtime, work_result.created_locks)
         validation_error = (
             request.result_validator(work_result)
             if request.result_validator is not None
@@ -2500,6 +2554,7 @@ class SqlCollaborationCoordinator:
             attempt.failure = DatabaseCatalogError(
                 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_S_COMMIT_STATUS,
                 retryable=True,
+                connection_lost=True,
             )
 
     def _hydrate_committed_mutation(
@@ -2758,6 +2813,40 @@ class SqlCollaborationCoordinator:
             )
         return request
 
+    def _hold_placer_locks(self, runtime: _DatabaseRuntime, locks) -> None:
+        if not locks:
+            return
+        deadline = self._clock() + PLACER_LOCK_GRACE_SECONDS
+        with runtime.lock:
+            for lock in locks:
+                runtime.placer_locks[lock.resource.lease_identity] = (lock, deadline)
+
+    def _release_unclaimed_placer_locks(self, runtime: _DatabaseRuntime) -> None:
+        now = self._clock()
+        with runtime.lock:
+            session = runtime.session
+            due = []
+            for identity, (lock, deadline) in list(runtime.placer_locks.items()):
+                if deadline > now:
+                    continue
+                del runtime.placer_locks[identity]
+                due.append(lock)
+
+        if session is None or not due:
+            return
+        for lock in due:
+            self._store.release_lock(
+                runtime.database_id, session.session_id, lock.lock_token
+            )
+        self._log_lock_event(
+            "released",
+            runtime.database_id,
+            tuple(lock.resource for lock in due),
+            session_id=session.session_id,
+            surface="placer",
+            reason="not-selected",
+        )
+
     def _log_lock_event(
         self,
         event: str,
@@ -2828,6 +2917,8 @@ class SqlCollaborationCoordinator:
             dropped_now = runtime.drop_started_at is None
             if dropped_now:
                 runtime.drop_started_at = self._clock()
+            before = dict(runtime.tokens_before_drop)
+        self._journal_waiting_changes(runtime.database_id, kept, before)
         with self._unsaved_lock:
             self._kept_write_ids.update(request.operation_id for request in kept)
         if dropped_now and kept:
@@ -2838,6 +2929,163 @@ class SqlCollaborationCoordinator:
             )
         self._dispatcher.dispatch(
             self._complete_mutation_drain_if_ready, runtime.database_id
+        )
+
+    def _journal_waiting_changes(
+        self,
+        database_id: str,
+        kept: tuple[_QueuedMutation, ...],
+        before: dict,
+    ) -> None:
+        keeper = self._waiting_changes
+        if keeper is None or not kept:
+            return
+        database_guid = self._database_guid(database_id)
+        for request in kept:
+            keeper.keep(
+                database_guid,
+                request.typed_request,
+                tuple(
+                    (resource, before[resource])
+                    for resource in request.resources
+                    if resource in before
+                ),
+            )
+
+    def _database_guid(self, database_id: str) -> str:
+        descriptor = self._registry.resolve(database_id)
+        location = descriptor.location if descriptor is not None else None
+        if isinstance(location, SqlServerDatabaseLocation):
+            return location.database_guid
+        return ""
+
+    def _finish_pending(self, operation_id: str) -> None:
+        self._pending_mutations.finish(operation_id)
+        if self._waiting_changes is not None:
+            self._waiting_changes.forget(operation_id)
+
+    def _replay_waiting_changes(self, runtime: _DatabaseRuntime) -> None:
+        keeper = self._waiting_changes
+        with runtime.lock:
+            due = (
+                runtime.waiting_replay_due
+                and runtime.established
+                and runtime.healthy
+                and not runtime.pending_delivery
+                and runtime.drop_started_at is None
+            )
+        if keeper is None or not due:
+            return
+        database_id = runtime.database_id
+        fresh, expired = keeper.restore(database_id, self._database_guid(database_id))
+        if expired:
+            self._dispatcher.dispatch(self._report_expired_waiting_changes, expired)
+        try:
+            replays, changed = self._check_waiting_changes(database_id, fresh)
+        except (DatabaseCatalogError, OSError) as exc:
+            logger.info(
+                "Waiting SQL changes for %s are checked again later (%s)",
+                database_id,
+                type(exc).__name__,
+            )
+            return
+        with runtime.lock:
+            runtime.waiting_replay_due = False
+        for change in changed:
+            keeper.forget(change.operation_id)
+        if replays or changed:
+            logger.info(
+                "%d waiting SQL changes for %s are sent again, %d are not",
+                len(replays),
+                database_id,
+                len(changed),
+            )
+        self._dispatcher.dispatch(
+            self._send_waiting_changes, (database_id, replays, changed)
+        )
+
+    def _check_waiting_changes(
+        self, database_id: str, fresh: tuple[WaitingSqlChange, ...]
+    ) -> tuple[tuple[WaitingSqlChangeReplay, ...], tuple[WaitingSqlChange, ...]]:
+        candidates = []
+        for change in fresh:
+            if self._pending_mutations.get(change.operation_id) is not None:
+                continue
+            if self._store.query_operation(database_id, change.operation_id).found:
+                self._waiting_changes.forget(change.operation_id)
+                continue
+            candidates.append(change)
+        based = tuple(
+            dict.fromkeys(
+                resource
+                for change in candidates
+                for resource, _ in change.base_versions
+            )
+        )
+        tokens, deleted = self._concurrency_tokens.read_server_state(database_id, based)
+        server = {resource: token.value.hex() for resource, token in tokens}
+        checked: set[tuple[str, str]] = set()
+        replays = []
+        changed = []
+        for change in candidates:
+            touched = {resource.lease_identity for resource in change.resources}
+            expected = tuple(
+                (resource, base)
+                for resource, base in change.base_versions
+                if resource.lease_identity not in checked
+            )
+            if any(
+                resource in deleted or server.get(resource) != base
+                for resource, base in expected
+            ):
+                changed.append(change)
+                continue
+            checked |= touched
+            replays.append(
+                WaitingSqlChangeReplay(change=change, expected_versions=expected)
+            )
+        return tuple(replays), tuple(changed)
+
+    def _report_expired_waiting_changes(
+        self, expired: tuple[WaitingSqlChange, ...]
+    ) -> None:
+        self._report_waiting_changes(
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_TOO_OLD,
+            expired,
+        )
+
+    def _send_waiting_changes(self, payload) -> None:
+        database_id, replays, changed = payload
+        replayer = self._waiting_change_replayer
+        not_sent = set(
+            replayer(database_id, replays)
+            if replayer is not None and replays
+            else (replay.change.operation_id for replay in replays)
+        )
+        failed = tuple(
+            replay.change
+            for replay in replays
+            if replay.change.operation_id in not_sent
+        )
+        for change in failed:
+            self._waiting_changes.forget(change.operation_id)
+        self._report_waiting_changes(
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_CHANGED,
+            changed,
+        )
+        self._report_waiting_changes(
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_NOT_SENT,
+            failed,
+        )
+
+    def _report_waiting_changes(
+        self, message: str, changes: tuple[WaitingSqlChange, ...]
+    ) -> None:
+        if not changes:
+            return
+        kinds = waiting_change_kinds(change.mutation_type for change in changes)
+        self._event_bus.publish(
+            AppEvents.STATUS_NOTICE, message=message.format(kinds=kinds)
         )
 
     def _expire_kept_writes(self, runtime: _DatabaseRuntime) -> bool:
@@ -2869,16 +3117,50 @@ class SqlCollaborationCoordinator:
         server = dict(
             self._concurrency_tokens.read_server_tokens(runtime.database_id, resources)
         )
+        with runtime.lock:
+            recovered = dict(runtime.recovered_items)
+        own = self._own_result_versions(
+            runtime.database_id,
+            {
+                recovered[resource.lease_identity]
+                for resource in resources
+                if resource in before and resource.lease_identity in recovered
+            },
+        )
+        unconfirmed = set() if own is not None else set(recovered)
+        own = own or {}
         changed = [
             resource
             for resource in resources
-            if resource in before and server.get(resource) != before[resource]
+            if resource in before
+            and server.get(resource)
+            != own.get(resource.lease_identity, before[resource])
         ]
         self._clear_kept_writes(runtime)
         with runtime.lock:
             for resource in changed:
                 runtime.stale_items[resource.lease_identity] = runtime.queued_sequence
+                if resource.lease_identity in unconfirmed:
+                    runtime.unconfirmed_items.add(resource.lease_identity)
         self._renew_lost_lease_handles(runtime)
+
+    def _own_result_versions(self, database_id: str, operation_ids: set) -> dict | None:
+        changes = []
+        for operation_id in sorted(operation_ids):
+            try:
+                hydrated = self._store.hydrate_operation(database_id, operation_id)
+            except ValueError:
+                logger.warning(
+                    SQL_COLLABORATION_COORDINATOR_LOG_THE_VERSIONS_SAVED_BY_SQL_OPERATION.format(
+                        operation_id=operation_id
+                    )
+                )
+                return None
+            changes.extend(hydrated.batch.changes)
+        return {
+            change.resource.lease_identity: change.resulting_version
+            for change in sorted(changes, key=lambda change: change.commit_version)
+        }
 
     @staticmethod
     def _clear_kept_writes(runtime: _DatabaseRuntime) -> None:
@@ -2886,6 +3168,7 @@ class SqlCollaborationCoordinator:
             runtime.drop_started_at = None
             runtime.tokens_before_drop.clear()
             runtime.kept_resources.clear()
+            runtime.recovered_items.clear()
 
     def _renew_lost_lease_handles(self, runtime: _DatabaseRuntime) -> None:
         with runtime.mutation_requests.mutex:
@@ -3250,7 +3533,7 @@ class SqlCollaborationCoordinator:
                 )
                 projection_failure = None
             else:
-                self._pending_mutations.finish(result.operation_id)
+                self._finish_pending(result.operation_id)
                 self._remove_operation_record(result.operation_id)
                 state = PendingMutationState.QUEUED
             self._publish_pending_mutation_state(
@@ -3273,7 +3556,11 @@ class SqlCollaborationCoordinator:
                 operation_id=result.operation_id,
             )
         if result.conflict is not None and trusted:
-            publish_synchronization_conflict(self._event_bus, result.conflict)
+            publish_synchronization_conflict(
+                self._event_bus,
+                result.conflict,
+                pending.request.resources if pending is not None else (),
+            )
 
     def _process_edit_requests(self, runtime: _DatabaseRuntime) -> None:
         while not runtime.stop_event.is_set():
@@ -3335,6 +3622,7 @@ class SqlCollaborationCoordinator:
                 continue
             acquired = []
             caught_up = True
+            deleted: tuple[ResourceRef, ...] = ()
             try:
                 self._concurrency_tokens.ensure_resources_loaded(
                     request.database_id,
@@ -3355,12 +3643,13 @@ class SqlCollaborationCoordinator:
                             request.operation_id,
                         )
                     )
-                caught_up = self._catch_up_before_grant(runtime, request)
-                self._local_drafts.activate(
-                    draft_id,
-                    tuple(acquired) + borrowed,
-                    runtime_generation=runtime.generation,
-                )
+                caught_up, deleted = self._catch_up_before_grant(runtime, request)
+                if not deleted:
+                    self._local_drafts.activate(
+                        draft_id,
+                        tuple(acquired) + borrowed,
+                        runtime_generation=runtime.generation,
+                    )
             except DatabaseCatalogError as exc:
                 self._log_lock_event(
                     "refused",
@@ -3417,6 +3706,11 @@ class SqlCollaborationCoordinator:
                     _user_failure_text(exc),
                 )
                 continue
+            if deleted:
+                self._refuse_deleted_items(
+                    request, callback, session, acquired, deleted
+                )
+                continue
             active_draft = self._local_drafts.get(draft_id)
             if active_draft is None:
                 self._deny_edit_request(
@@ -3431,6 +3725,7 @@ class SqlCollaborationCoordinator:
             with runtime.lock:
                 for lock in acquired:
                     runtime.owned_locks[lock.resource.lease_identity] = lock
+                    runtime.placer_locks.pop(lock.resource.lease_identity, None)
                     self._sessions.register_lock(
                         request.database_id,
                         lock.resource,
@@ -3470,20 +3765,49 @@ class SqlCollaborationCoordinator:
                 ),
             )
 
+    def _refuse_deleted_items(
+        self,
+        request: EditLeaseRequest,
+        callback: Callable[[EditLeaseResult], None],
+        session: DatabaseSession,
+        acquired: list[ResourceLock],
+        deleted: tuple[ResourceRef, ...],
+    ) -> None:
+        self._log_lock_event(
+            "refused",
+            request.database_id,
+            deleted,
+            session_id=session.session_id,
+            surface=request.owning_surface,
+            reason="deleted",
+        )
+        self._deny_edit_request(
+            request,
+            request.draft_id,
+            callback,
+            session,
+            acquired,
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_THIS_ITEM_WAS_DELETED_BY_ANOTHER,
+        )
+
     def _catch_up_before_grant(
         self, runtime: _DatabaseRuntime, request: EditLeaseRequest
-    ) -> bool:
+    ) -> tuple[bool, tuple[ResourceRef, ...]]:
         database_id = request.database_id
-        server = self._concurrency_tokens.read_server_tokens(
+        server, deleted = self._concurrency_tokens.read_server_state(
             database_id, request.resources
         )
+        if deleted:
+            return True, tuple(
+                resource for resource in request.resources if resource in deleted
+            )
         cached = dict(
             self._concurrency_tokens.tokens_for_resources(
                 database_id, request.resources
             )
         )
         if all(cached.get(resource) == token for resource, token in server):
-            return True
+            return True, ()
         if not self._feed_caught_up(runtime, LEASE_CATCH_UP_SECONDS):
             logger.info(
                 "SQL edit lock %s on %s granted with cached versions: the change "
@@ -3496,7 +3820,7 @@ class SqlCollaborationCoordinator:
                 ),
                 LEASE_CATCH_UP_SECONDS,
             )
-            return False
+            return False, ()
         self._concurrency_tokens.adopt_server_tokens(database_id, server)
 
         self._local_drafts.set_base_tokens(
@@ -3505,7 +3829,7 @@ class SqlCollaborationCoordinator:
                 database_id, request.resources
             ),
         )
-        return True
+        return True, ()
 
     def _catch_up_after_stale_write(self, runtime: _DatabaseRuntime) -> None:
         with runtime.lock:
@@ -3978,7 +4302,7 @@ class SqlCollaborationCoordinator:
                     callback_entry = self._uncertain_callbacks.get(record.operation_id)
                 if callback_entry is None:
                     self._remove_operation_record(record.operation_id)
-                    self._pending_mutations.finish(record.operation_id)
+                    self._finish_pending(record.operation_id)
                 else:
                     request, _callback = callback_entry
                     self._dispatch_recovered_mutation_result(
@@ -3991,6 +4315,7 @@ class SqlCollaborationCoordinator:
                             message=(
                                 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_DID_NOT_COMMIT
                             ),
+                            connection_lost=True,
                         ),
                         runtime.session_generation,
                     )
@@ -4003,9 +4328,17 @@ class SqlCollaborationCoordinator:
                     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_DURABLE_SQL_OPERATION_DOES_NOT,
                     read_only_required=True,
                 )
+            with self._lock:
+                callback_entry = self._uncertain_callbacks.get(record.operation_id)
             with runtime.lock:
                 runtime.recovered_operation_ids.add(record.operation_id)
                 runtime.recovered_operation_results[record.operation_id] = durable
+                if callback_entry is not None:
+                    runtime.recovered_items.update(
+                        (resource.lease_identity, record.operation_id)
+                        for resource in callback_entry[0].resources
+                    )
+
             self._withdraw_unsaved_write(runtime.database_id, record.operation_id)
 
     def _withdraw_unsaved_write(self, database_id: str, operation_id: str) -> None:
@@ -4079,7 +4412,7 @@ class SqlCollaborationCoordinator:
             with self._lock:
                 callback_entry = self._uncertain_callbacks.get(operation_id)
             if callback_entry is None:
-                self._pending_mutations.finish(operation_id)
+                self._finish_pending(operation_id)
                 self._remove_operation_record(operation_id)
                 continue
             request, _callback = callback_entry
@@ -4147,7 +4480,7 @@ class SqlCollaborationCoordinator:
                 kind=request.mutation_type.value,
             )
         )
-        self._pending_mutations.finish(operation_id)
+        self._finish_pending(operation_id)
         self._remove_operation_record(operation_id)
         with runtime.lock:
             runtime.quarantine_notice = True
@@ -4687,6 +5020,7 @@ class SqlCollaborationCoordinator:
             )
             runtime.session = None
             runtime.owned_locks.clear()
+            runtime.placer_locks.clear()
             runtime.draft_ids.clear()
             runtime.edit_depth = 0
             runtime.mode = PresenceMode.VIEWING

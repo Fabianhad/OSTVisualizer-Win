@@ -5,6 +5,7 @@ import itertools
 import json
 import logging
 import threading
+import uuid
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TypeVar
@@ -13,7 +14,9 @@ import pyodbc
 
 from ...application.dtos.collaboration_dtos import (
     BID_LOCKED_MESSAGE,
+    COLLABORATION_LOCK_SECONDS,
     COLLABORATION_STALE_SECONDS,
+    PLACER_LOCKED_RESOURCE_TYPES,
     ChangeOperation,
     ConcurrencyToken,
     DatabaseMutationRequest,
@@ -22,6 +25,7 @@ from ...application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     MutationRejectionReason,
     PlanTakeoffOwnership,
+    ResourceLock,
     ResourceRef,
     SynchronizationConflict,
     SynchronizationConflictKind,
@@ -48,6 +52,7 @@ from ...shared.texts import (
     WRITER_MESSAGE_A_SQL_MUTATION_CANNOT_SWITCH_DATABASES,
     WRITER_MESSAGE_A_TAKEOFF_CHANGED_OR_WAS_DELETED,
     WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
+    WRITER_MESSAGE_AN_ITEM_THIS_CHANGE_NEEDS_WAS,
     WRITER_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME,
     WRITER_MESSAGE_IMPORTED_BID_IDENTITY_WAS_NOT_ALLOCATED,
     WRITER_MESSAGE_IMPORTED_EMPLOYEE_REFERENCES_AN_UNKNOWN,
@@ -61,6 +66,7 @@ from ...shared.texts import (
     WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_CHANGED_BEFORE,
     WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_BEFORE,
     WRITER_MESSAGE_THE_SQL_MUTATION_DID_NOT_RECORD,
+    WRITER_MESSAGE_THE_SQL_PLACER_LOCK_BATCH_RETURNED,
     WRITER_MESSAGE_THE_SQL_ROWVERSION_VALIDATION_BATCH_RETURNED,
     WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED,
     WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_2,
@@ -270,6 +276,33 @@ _FINISH_MUTATION_SQL = (
     "changes JOIN @Versions versions ON "
     "versions.[ResourceType]=changes.[ResourceType] AND "
     "versions.[ResourceId]=changes.[ResourceId] ORDER BY changes.[Ordinal];"
+)
+_LOCK_CREATED_ITEMS_SQL = (
+    "SET NOCOUNT ON; DECLARE @CreatedItems TABLE ([Ordinal] int NOT NULL "
+    "PRIMARY KEY, [ResourceType] nvarchar(64) NOT NULL, [ResourceId] "
+    "nvarchar(128) NOT NULL, [BidUID] int NULL, [LockToken] nvarchar(36) "
+    "NOT NULL); INSERT INTO @CreatedItems SELECT [Ordinal], [ResourceType], "
+    "[ResourceId], [BidUID], [LockToken] FROM OPENJSON(?) WITH ([Ordinal] "
+    "int '$.ordinal', [ResourceType] nvarchar(64) '$.resource_type', "
+    "[ResourceId] nvarchar(128) '$.resource_id', [BidUID] int '$.bid_uid', "
+    "[LockToken] nvarchar(36) '$.lock_token'); DELETE locks FROM "
+    "[ostv].[Locks] locks WHERE locks.[ExpiresAt]<=SYSUTCDATETIME() AND "
+    "EXISTS (SELECT 1 FROM @CreatedItems created WHERE "
+    "created.[ResourceType]=locks.[ResourceType] AND "
+    "created.[ResourceId]=locks.[ResourceId]); INSERT INTO [ostv].[Locks] "
+    "([ResourceType], [ResourceId], [BidUID], [OwnerSessionId], [LockToken], "
+    "[OperationDescription], [LastRenewedAt], [ExpiresAt]) SELECT "
+    "created.[ResourceType], created.[ResourceId], created.[BidUID], ?, "
+    "CONVERT(uniqueidentifier, created.[LockToken]), ?, SYSUTCDATETIME(), "
+    "DATEADD(second, {collaboration_lock_seconds}, SYSUTCDATETIME()) FROM "
+    "@CreatedItems created WHERE NOT EXISTS (SELECT 1 FROM [ostv].[Locks] "
+    "locks WHERE locks.[ResourceType]=created.[ResourceType] AND "
+    "locks.[ResourceId]=created.[ResourceId]); SELECT created.[Ordinal] FROM "
+    "@CreatedItems created JOIN [ostv].[Locks] locks ON "
+    "locks.[ResourceType]=created.[ResourceType] AND "
+    "locks.[ResourceId]=created.[ResourceId] WHERE locks.[OwnerSessionId]=? "
+    "AND LOWER(CONVERT(nvarchar(36), locks.[LockToken]))=created.[LockToken] "
+    "ORDER BY created.[Ordinal];"
 )
 _EXECUTE_INSERT_VALUES_SQL = (
     "INSERT INTO [dbo].{table} ({columns}) OUTPUT INSERTED.[UID] VALUES "
@@ -736,6 +769,7 @@ class SqlProjectWriter(MdbWriter):
                     self._active_mutation.reset(token)
                 _require_recorded_mutation(state)
                 versions = self._finish_mutation(state, value)
+                created_locks = self._lock_created_items(state)
                 commit_attempted = True
                 try:
                     lease.commit()
@@ -754,6 +788,7 @@ class SqlProjectWriter(MdbWriter):
                     resulting_versions=versions,
                     commit_attempted=True,
                     consumed_lock_tokens=_consumed_lock_tokens(request),
+                    created_locks=created_locks,
                 )
             except BaseException as caught:
                 if not isinstance(caught, Exception):
@@ -864,6 +899,17 @@ class SqlProjectWriter(MdbWriter):
             for resource in resources:
                 if resource.resource_type == CollaborationResourceType.BID.value:
                     lock_modes[resource] = "Exclusive"
+            for resource in state.request.required_existing:
+                lock_modes.setdefault(resource, "Shared")
+                if resource.bid_uid is not None:
+                    lock_modes.setdefault(
+                        ResourceRef(
+                            CollaborationResourceType.BID.value,
+                            str(resource.bid_uid),
+                            resource.bid_uid,
+                        ),
+                        "Shared",
+                    )
             ordered_locks = tuple(
                 (resource, lock_modes[resource])
                 for resource in sorted(lock_modes, key=resource_lock_sort_key)
@@ -905,6 +951,18 @@ class SqlProjectWriter(MdbWriter):
             ],
             separators=(",", ":"),
         )
+        required_existing = state.request.required_existing
+        existing_payload = json.dumps(
+            [
+                {
+                    "ordinal": ordinal,
+                    "resource_type": resource.resource_type,
+                    "resource_id": resource.resource_id,
+                }
+                for ordinal, resource in enumerate(required_existing)
+            ],
+            separators=(",", ":"),
+        )
         cursor.execute(
             "SET NOCOUNT ON; DECLARE @MutationResources TABLE ("
             "[Ordinal] int NOT NULL PRIMARY KEY, "
@@ -929,6 +987,15 @@ class SqlProjectWriter(MdbWriter):
             "[ResourceType] nvarchar(64) '$.resource_type', "
             "[ResourceId] nvarchar(128) '$.resource_id', "
             "[ExpectedTokenHex] varchar(16) '$.expected_token'); "
+            "DECLARE @ExistingResources TABLE ("
+            "[Ordinal] int NOT NULL PRIMARY KEY, "
+            "[ResourceType] nvarchar(64) NOT NULL, "
+            "[ResourceId] nvarchar(128) NOT NULL); "
+            "INSERT INTO @ExistingResources SELECT [Ordinal], [ResourceType], "
+            "[ResourceId] FROM OPENJSON(?) WITH ("
+            "[Ordinal] int '$.ordinal', "
+            "[ResourceType] nvarchar(64) '$.resource_type', "
+            "[ResourceId] nvarchar(128) '$.resource_id'); "
             "WITH Violations AS ("
             "SELECT resources.[Ordinal]*10 AS [Priority], N'item_owner' AS [Kind], "
             "sessions.[DisplayName] AS [Owner], NULL AS [ExpectedOrdinal], "
@@ -996,6 +1063,13 @@ class SqlProjectWriter(MdbWriter):
             "ON versions.[ResourceType]=expected.[ResourceType] AND "
             "versions.[ResourceId]=expected.[ResourceId] WHERE "
             "versions.[Token] IS NULL OR versions.[Token]<>expected.[ExpectedToken] "
+            "UNION ALL SELECT 300000+existing.[Ordinal], N'missing', NULL, "
+            "existing.[Ordinal], NULL, NULL "
+            "FROM @ExistingResources existing "
+            "LEFT JOIN [ostv].[EntityVersions] dependencies WITH (HOLDLOCK) "
+            "ON dependencies.[ResourceType]=existing.[ResourceType] AND "
+            "dependencies.[ResourceId]=existing.[ResourceId] WHERE "
+            "dependencies.[Token] IS NULL OR dependencies.[IsDeleted]=1 "
             "UNION ALL SELECT -2, N'bid_missing', NULL, resources.[Ordinal], "
             "NULL, NULL FROM @MutationResources resources WHERE "
             "resources.[BidUID] IS NOT NULL AND resources.[ResourceType]<>N'bid' "
@@ -1013,6 +1087,7 @@ class SqlProjectWriter(MdbWriter):
             resource_payload,
             token_payload,
             expected_version_payload,
+            existing_payload,
             state.request.session_id,
             state.request.session_id,
             state.request.block_bid_child_locks,
@@ -1038,6 +1113,19 @@ class SqlProjectWriter(MdbWriter):
             )
         if kind == "bid_locked":
             raise _BidLockedRefusal
+        if kind == "missing":
+            ordinal = int(violation[2])
+            if ordinal < 0 or ordinal >= len(required_existing):
+                raise RuntimeError(
+                    WRITER_MESSAGE_THE_SQL_ROWVERSION_VALIDATION_BATCH_RETURNED
+                )
+            raise _OptimisticConflict(
+                required_existing[ordinal],
+                None,
+                None,
+                message=WRITER_MESSAGE_AN_ITEM_THIS_CHANGE_NEEDS_WAS,
+            )
+
         if kind == "rowversion":
             ordinal = int(violation[2])
             if ordinal < 0 or ordinal >= len(expected_versions):
@@ -1150,7 +1238,62 @@ class SqlProjectWriter(MdbWriter):
         return versions
 
     @staticmethod
+    def _lock_created_items(state: _SqlMutationState) -> tuple[ResourceLock, ...]:
+        if not state.request.lock_created_items:
+            return ()
+        created = sorted(
+            {
+                record.resource
+                for record in state.records
+                if record.operation == ChangeOperation.CREATE
+                and record.resource.resource_type in PLACER_LOCKED_RESOURCE_TYPES
+            }
+        )
+        if not created:
+            return ()
+        tokens = [str(uuid.uuid4()) for _resource in created]
+        payload = json.dumps(
+            [
+                {
+                    "ordinal": ordinal,
+                    "resource_type": resource.resource_type,
+                    "resource_id": resource.resource_id,
+                    "bid_uid": resource.bid_uid,
+                    "lock_token": tokens[ordinal],
+                }
+                for ordinal, resource in enumerate(created)
+            ],
+            separators=(",", ":"),
+        )
+        cursor = state.lease.cursor()
+        try:
+            cursor.execute(
+                _LOCK_CREATED_ITEMS_SQL.format(
+                    collaboration_lock_seconds=COLLABORATION_LOCK_SECONDS
+                ),
+                payload,
+                state.request.session_id,
+                state.request.operation_id,
+                state.request.session_id,
+            )
+            rows = cursor.fetchall()
+        finally:
+            cursor.close()
+        ordinals = [int(row[0]) for row in rows]
+        if any(ordinal < 0 or ordinal >= len(created) for ordinal in ordinals):
+            raise RuntimeError(WRITER_MESSAGE_THE_SQL_PLACER_LOCK_BATCH_RETURNED)
+        return tuple(
+            ResourceLock(
+                database_id=state.database_id,
+                resource=created[ordinal],
+                lock_token=tokens[ordinal],
+            )
+            for ordinal in ordinals
+        )
+
+    @staticmethod
     def _serialize_operation_result(value) -> str:
+
         def json_safe(item):
             if item is None or isinstance(item, (bool, int, float, str)):
                 return item

@@ -402,7 +402,10 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
             )
         )
 
+        sent = []
+
         def execute(request, operation):
+            sent.append(request)
             if any(
                 item.expected != current_versions[item.resource]
                 for item in request.expected_versions
@@ -416,7 +419,6 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
 
         self.service._mutation_executor.execute = execute
         for replaced_resource in (
-            ResourceRef("area", "3", 7),
             ResourceRef("takeoff", "10", 7),
             ResourceRef("takeoff", "13", 7),
         ):
@@ -459,6 +461,25 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
                 result = queued[-1][1]()
                 self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
                 self.assertEqual(self.snapshot(), before)
+        area = ResourceRef("area", "3", 7)
+        self.service.queue_plan_properties(
+            "database.mdb",
+            "7",
+            "takeoff_area",
+            [("10", "3"), ("11", "3")],
+            lambda _result: None,
+            dependency_resources=(area,),
+        )
+        self.conn.execute("DELETE FROM BidAreas WHERE UID=3")
+        self.conn.execute("INSERT INTO BidAreas VALUES (3,7)")
+        self.conn.commit()
+        current_versions[area] = ConcurrencyToken(b"c" * 8)
+        tokens.load_bid("database.mdb", "7")
+        self.assertEqual(
+            queued[-1][1]().outcome_status, MutationOutcomeStatus.COMMITTED
+        )
+        self.assertNotIn(area, sent[-1].resources)
+        self.assertEqual(sent[-1].required_existing, (area,))
         self.service.queue_plan_properties(
             "database.mdb",
             "7",
@@ -744,19 +765,22 @@ class PlanPropertyDeclarationAndLockTests(unittest.TestCase):
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
         ((database, declared, options),) = self.mutations
         self.assertEqual(database, "database.mdb")
-        # Updated rows, the frozen child, the Page and the target Area: a set that is
-        # declared in sorted order, with the child declared only as a dependency.
+        # Updated rows and the frozen child are version-checked, in sorted order;
+        # the Page and the target Area only have to still exist.
         self.assertEqual(
             set(declared),
             {
                 ResourceRef("takeoff", "10", 7),
                 ResourceRef("takeoff", "11", 7),
                 ResourceRef("takeoff", "13", 7),
-                ResourceRef("page", "20", 7),
-                area,
             },
         )
         self.assertEqual(list(declared), sorted(declared))
+        self.assertEqual(
+            options["guards"].required_existing,
+            (area, ResourceRef("page", "20", 7)),
+        )
+
         self.assertEqual(
             options["mutation_type"], CollaborationMutationType.TAKEOFF_PROPERTIES.value
         )

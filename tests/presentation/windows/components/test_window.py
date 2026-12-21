@@ -532,6 +532,7 @@ class _DetachedPageViewManagerLifecycleFixture(unittest.TestCase):
         window._project_write_svc = project_write_service
         window._file_path = "bid.mdb"
         window._annotation_edit_saves = PlanEditSaves()
+        window._annotation_restore_saves = PlanEditSaves()
         window._completed_sql_mutation_ids = set()
         window._geometry_edit_lease_handle = None
         window._geometry_edit_lease_request_id = ""
@@ -9906,7 +9907,51 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
         self.assertEqual(undo.forward_mutations, [])
         self.assertEqual(plan_view.pending_mutation_uids, set())
 
+    def test_two_property_saves_of_one_annotation_restore_once_both_finish(self):
+        cases = (
+            (
+                "_on_annotation_text_properties_flushed",
+                "restored_text_properties",
+                ({"Text": "A"}, {"Text": "B"}, {"Text": "C"}),
+            ),
+            (
+                "_on_annotation_styles_flushed",
+                "restored_annotation_styles",
+                ({"Color": "#000000"}, {"Color": "#111111"}, {"Color": "#222222"}),
+            ),
+        )
+        for flush, restored, (first, second, third) in cases:
+            for outcomes, due in (
+                (("failed", "failed"), (first, third)),
+                (("committed", "failed"), (second, third)),
+                (("failed", "committed"), None),
+            ):
+                for order in ("in order", "reversed"):
+                    with self.subTest(flush=flush, outcomes=outcomes, order=order):
+                        window, plan_view, queued, _undo = self._sql()
+                        setattr(plan_view, restored, [])
+                        getattr(window, flush)([("a1", "text", first, second)])
+                        getattr(window, flush)([("a1", "text", second, third)])
+                        pairs = list(
+                            zip(
+                                [call[0][4] for call in queued.property_calls],
+                                outcomes,
+                                strict=True,
+                            )
+                        )
+                        if order == "reversed":
+                            pairs.reverse()
+                        for callback, outcome in pairs:
+                            callback(
+                                _committed() if outcome == "committed" else _failed()
+                            )
+                        expected = [] if due is None else [("a1", "text", *due)]
+                        if restored == "restored_text_properties" and due:
+                            expected = [expected]
+                        self.assertEqual(getattr(plan_view, restored), expected)
+
     def test_sql_style_edits_use_the_style_kind_and_restore_styles_on_failure(self):
+
         window, plan_view, queued, _undo = self._sql()
         changes = [("a1", "text", {"Color": "#000000"}, {"Color": "#ffffff"})]
         window._on_annotation_styles_flushed(changes)

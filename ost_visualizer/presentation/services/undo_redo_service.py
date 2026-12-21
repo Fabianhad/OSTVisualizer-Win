@@ -1,13 +1,17 @@
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
 from ...application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ...application.dtos.collaboration_dtos import (
+    ChangeOperation,
     MutationOutcomeStatus,
     QueuedMutationResult,
+)
+from ...application.dtos.collaboration_resource_catalog import (
+    CollaborationResourceFamily,
 )
 from ...application.events.app_events import AppEvents
 from ...domain.entities.identity_refs import BidRef
@@ -22,6 +26,42 @@ from ..texts import (
 )
 from ..utils.messagebox import show_error
 
+_HISTORY_TYPE_BY_FAMILY = {
+    CollaborationResourceFamily.TAKEOFFS.value: "takeoff",
+    CollaborationResourceFamily.ANNOTATIONS.value: "annotation",
+    CollaborationResourceFamily.PAGES.value: "page",
+    CollaborationResourceFamily.CONDITIONS.value: "condition",
+    CollaborationResourceFamily.LAYERS.value: "layer",
+    CollaborationResourceFamily.AREAS.value: "area",
+}
+
+
+def remote_content_history_changes(
+    families: Iterable[str], uids_by_family: dict | None
+) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    resources: list[tuple[str, str]] = []
+    unknown: list[str] = []
+    for family in sorted(set(families)):
+        kind = _HISTORY_TYPE_BY_FAMILY.get(family, family)
+        uids = (uids_by_family or {}).get(family) or ()
+        if uids:
+            resources.extend((kind, str(uid)) for uid in uids)
+        else:
+            unknown.append(kind)
+    return tuple(resources), tuple(unknown)
+
+
+def condition_history_changes(
+    condition_uids: Iterable[str], change_operations: Iterable[str]
+) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    resources = tuple(("condition", str(uid)) for uid in condition_uids or () if uid)
+    unknown = [] if resources else ["condition"]
+    if {ChangeOperation.DELETE.value, ChangeOperation.BULK_REFRESH.value} & {
+        str(op) for op in change_operations or ()
+    }:
+        unknown.extend(("takeoff", "annotation"))
+    return resources, tuple(unknown)
+
 
 class HistoryTargetUnavailableError(ValueError):
     """The page or item of a history entry no longer exists, so it cannot replay."""
@@ -31,7 +71,6 @@ class MutationHistoryState(StrEnum):
     READY = "ready"
     UNDO_PENDING = "undo_pending"
     REDO_PENDING = "redo_pending"
-    CONFLICTED = "conflicted"
     UNCERTAIN = "uncertain"
 
 
@@ -66,6 +105,17 @@ class MutationHistoryEntry:
     takeoff_targets: tuple[TakeoffHistoryTarget, ...] = ()
     annotation_targets: tuple[AnnotationHistoryTarget, ...] = ()
     label: str = ""
+    dependencies: tuple[tuple[str, str], ...] = ()
+
+    def identities(self) -> set[tuple[str, str]]:
+        return {
+            *(("takeoff", str(target.uid)) for target in self.takeoff_targets),
+            *(
+                ("annotation", f"{target.annotation_type}/{target.uid}")
+                for target in self.annotation_targets
+            ),
+            *self.dependencies,
+        }
 
 
 @dataclass(frozen=True)
@@ -142,6 +192,7 @@ class UndoRedoService:
         takeoff_targets: tuple[TakeoffHistoryTarget, ...] = (),
         annotation_targets: tuple[AnnotationHistoryTarget, ...] = (),
         label: str = "",
+        dependencies: tuple[tuple[str, str], ...] = (),
     ) -> None:
         bid_ref = self._active_bid_ref
         if not bid_ref:
@@ -153,6 +204,7 @@ class UndoRedoService:
             takeoff_targets,
             annotation_targets,
             label,
+            dependencies,
         )
 
     def push_for_bid(
@@ -164,6 +216,7 @@ class UndoRedoService:
         takeoff_targets: tuple[TakeoffHistoryTarget, ...] = (),
         annotation_targets: tuple[AnnotationHistoryTarget, ...] = (),
         label: str = "",
+        dependencies: tuple[tuple[str, str], ...] = (),
     ) -> MutationHistoryEntry | None:
         if bid_ref != self._active_bid_ref:
             return None
@@ -174,6 +227,7 @@ class UndoRedoService:
             takeoff_targets,
             annotation_targets,
             label,
+            dependencies,
         )
 
     def discard_entry(self, entry: MutationHistoryEntry) -> bool:
@@ -189,6 +243,34 @@ class UndoRedoService:
             self._notify_change()
         return removed
 
+    def invalidate_remote_changes(
+        self,
+        bid_ref: BidRef,
+        resources: Iterable[tuple[str, str]] = (),
+        unknown_types: Iterable[str] = (),
+    ) -> int:
+        changed = {(str(kind), str(uid)) for kind, uid in resources}
+        unknown = {str(kind) for kind in unknown_types}
+        if not (changed or unknown):
+            return 0
+
+        def touched(entry: MutationHistoryEntry) -> bool:
+            if entry.bid_ref != bid_ref or entry.state != MutationHistoryState.READY:
+                return False
+            identities = entry.identities()
+            return not identities or any(
+                identity in changed or identity[0] in unknown for identity in identities
+            )
+
+        dropped = 0
+        for stack in (self._undo_stack, self._redo_stack):
+            kept = [entry for entry in stack if not touched(entry)]
+            dropped += len(stack) - len(kept)
+            stack[:] = kept
+        if dropped:
+            self._notify_change()
+        return dropped
+
     def _push_entry(
         self,
         bid_ref: BidRef,
@@ -197,6 +279,7 @@ class UndoRedoService:
         takeoff_targets: tuple[TakeoffHistoryTarget, ...],
         annotation_targets: tuple[AnnotationHistoryTarget, ...],
         label: str = "",
+        dependencies: tuple[tuple[str, str], ...] = (),
     ) -> MutationHistoryEntry:
         entry = MutationHistoryEntry(
             bid_ref,
@@ -205,6 +288,7 @@ class UndoRedoService:
             takeoff_targets=takeoff_targets,
             annotation_targets=annotation_targets,
             label=label,
+            dependencies=tuple(dependencies),
         )
         self._undo_stack.append(entry)
         if len(self._undo_stack) > self._max_size:
@@ -221,6 +305,7 @@ class UndoRedoService:
         takeoff_targets: tuple[TakeoffHistoryTarget, ...] = (),
         annotation_targets: tuple[AnnotationHistoryTarget, ...] = (),
         label: str = "",
+        dependencies: tuple[tuple[str, str], ...] = (),
     ) -> None:
         def submit(
             action: Callable[[], bool],
@@ -259,6 +344,7 @@ class UndoRedoService:
             takeoff_targets=takeoff_targets,
             annotation_targets=annotation_targets,
             label=label,
+            dependencies=dependencies,
         )
 
     def suspend_deleted_annotations(
@@ -524,7 +610,9 @@ class UndoRedoService:
             terminal_delivered = True
             self._history_transition_pending = False
             if status == MutationOutcomeStatus.CONFLICT or outcome.conflict is not None:
-                entry.state = MutationHistoryState.CONFLICTED
+                entry.state = MutationHistoryState.READY
+                for stack in (source_stack, destination_stack):
+                    stack[:] = [item for item in stack if item is not entry]
             elif status == MutationOutcomeStatus.COMMITTED:
                 entry.state = MutationHistoryState.READY
                 if source_stack and source_stack[-1] is entry:

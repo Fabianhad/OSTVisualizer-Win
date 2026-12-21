@@ -38,6 +38,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    PLACER_LOCKED_RESOURCE_TYPES,
     AuthoritativeMutationResult,
     ChangeOperation,
     CollaborationMutationType,
@@ -58,6 +59,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ResourceRef,
     SynchronizationConflict,
     SynchronizationState,
+    requests_placer_locks,
 )
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_catalog import (
@@ -74,6 +76,9 @@ from ost_visualizer.application.services.database_session_registry import (
 )
 from ost_visualizer.application.services.pending_mutation_registry import (
     PendingMutationRegistry,
+)
+from ost_visualizer.application.services.waiting_sql_change_keeper import (
+    WaitingSqlChangeKeeper,
 )
 from ost_visualizer.application.utils.non_cryptographic_random import (
     NonCryptographicRandom,
@@ -141,6 +146,7 @@ _COLLECTION_OF = {
 
 _PUMP_LIMIT = 500  # runaway guard, as in pump_idle
 _CREATED_IDS = object()
+
 # What the real writer stores as the durable result of each queued type whose
 # save creates nothing: its save returns True (ProjectWriteService), so the
 # marker holds {"value": true}; the creating types store their new UIDs.
@@ -304,6 +310,7 @@ class ModelDatabase:
         self.stale_conflicts_for = ""
         self.overwrites: list[str] = []
         self.minimum_valid_version = 0
+        self.created_locks: dict[str, tuple] = {}
         self._uids = itertools.count(1000)
 
     def seed(
@@ -365,6 +372,7 @@ class ModelDatabase:
         required=(),
         data_writer=None,
         stored_value=_CREATED_IDS,
+        lock_created=False,
     ):
         with self.guard:
             self._check_commit_allowed(session_id, request)
@@ -379,6 +387,18 @@ class ModelDatabase:
             for key, lock in list(self.server.locks.items()):
                 if lock["token"] in consumed and lock["owner"] == session_id:
                     del self.server.locks[key]
+            if lock_created:
+                # What the writer's placer-lock batch does in the same transaction.
+                self.created_locks[request.operation_id] = self.server.place(
+                    session_id,
+                    tuple(
+                        change.resource
+                        for change in changes
+                        if change.operation == ChangeOperation.CREATE
+                        and change.resource.resource_type
+                        in PLACER_LOCKED_RESOURCE_TYPES
+                    ),
+                )
             self.changes.extend(changes)
             self.markers[request.operation_id] = {
                 "mutation_type": request.mutation_type.value,
@@ -597,6 +617,11 @@ class ModelDatabase:
                     source_session_id=session_id,
                     resource=ResourceRef(key[0], key[1], bid),
                     operation=operation,
+                    resulting_version=(
+                        ConcurrencyToken(int(version).to_bytes(8, "big"))
+                        if kind in {"create", "update"}
+                        else None
+                    ),
                     changed_fields=tuple(sorted(fields or ())),
                     payload=json.dumps(row, sort_keys=True) if row else "",
                 )
@@ -867,6 +892,16 @@ class ModelVersionReader:
             if (key := resource.lease_identity) in rows
         }
 
+    def read_resource_states(self, database_id, resources):
+        """The versions and the rows marked deleted, as one keyed read."""
+        with self.database.guard:
+            deleted = frozenset(
+                resource
+                for resource in resources
+                if resource.lease_identity in self.database.deleted
+            )
+        return self.read_resource_versions(database_id, resources), deleted
+
 
 class ModelReconciliation:
     """Projects model rows into `local`; keeps the real draft-conflict refusal.
@@ -991,8 +1026,10 @@ class Client:
         read_only=False,
         server_versions=False,
         cached_versions=False,
+        waiting_journal=None,
     ) -> None:
         self.name = name
+        self.waiting_journal = waiting_journal
         self.server_versions = server_versions or cached_versions
         self.cached_versions = cached_versions
         self.user = user or name
@@ -1051,8 +1088,15 @@ class Client:
             pending_mutations=self.pending,
             operation_journal=self.journal,
             clock=clock.monotonic,
+            waiting_changes=(
+                WaitingSqlChangeKeeper(waiting_journal, clock=clock.monotonic)
+                if waiting_journal is not None
+                else None
+            ),
         )
+        self.coordinator.set_waiting_change_replayer(self.replay_waiting)
         self.operations: dict[str, Operation] = {}
+        self.replayed: list[str] = []
         self.leases: dict[tuple[str, str], object] = {}
         self.dialogs: dict[str, object] = {}
         self.refusals: list[str] = []
@@ -1273,6 +1317,7 @@ class Client:
         data_writer=None,
         writer_refusal=None,
         cache_checked=False,
+        operation_id=None,
     ) -> Operation:
         fault, self.next_fault = self.next_fault, None
         if fault == "malformed_result":
@@ -1281,7 +1326,7 @@ class Client:
             stored_value = True
         else:
             stored_value = _CREATED_IDS
-        operation_id = str(uuid.uuid4())
+        operation_id = operation_id or str(uuid.uuid4())
         record = Operation(name, operation_id)
         record.views = {
             tuple(step[1]): self.local_version(*step[1])
@@ -1297,7 +1342,7 @@ class Client:
             mutation_type=mutation_type,
             owning_surface=use_lease.owning_surface if use_lease else "main-plan",
             resources=tuple(resources),
-            payload={"model": name, "id": operation_id},
+            payload={"model": name, "id": operation_id, "steps": steps},
             edit_lease_handle=use_lease,
         )
         database = self.database
@@ -1320,6 +1365,13 @@ class Client:
             )
             if fault == "fail_after_lock":
                 raise OSError(10054, "model connection reset before commit")
+            if fault == "lost_commit":
+                return MutationExecutionResult(
+                    outcome_status=MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                    message="The connection was lost before the commit finished.",
+                    commit_attempted=True,
+                )
+
             if writer_refusal is not None:
                 return writer_refusal
             checked_steps = (
@@ -1336,6 +1388,8 @@ class Client:
                     required=required,
                     data_writer=data_writer,
                     stored_value=stored_value,
+                    # BaseWriteService asks the writer for its placer's locks.
+                    lock_created=requests_placer_locks(mutation_type.value),
                 )
             except ModelRefusal as refusal:
                 return MutationExecutionResult(
@@ -1358,10 +1412,51 @@ class Client:
                     created_resource_ids=created
                 ),
                 consumed_lock_tokens=consumed_tokens,
+                created_locks=tuple(
+                    ResourceLock(database_id, resource, token)
+                    for resource, token in database.created_locks.get(operation_id, ())
+                ),
             )
 
         coordinator.queue_request(request, operation, record.answer)
         return record
+
+    def replay_waiting(self, _database_id, replays) -> tuple[str, ...]:
+        """The write service's replayer for model writes: the steps come back
+        from the journaled payload and are sent again under their own
+        operation id."""
+        not_sent = []
+        for replay in replays:
+            change = replay.change
+            payload = change.payload
+            if not isinstance(payload, dict) or "steps" not in payload:
+                not_sent.append(change.operation_id)
+                continue
+            expected = {
+                resource.lease_identity: int(base, 16)
+                for resource, base in replay.expected_versions
+            }
+            steps = [
+                (step[0], tuple(step[1]), *step[2:])
+                if step[0] in {"update", "delete", "touch"}
+                else tuple(step)
+                for step in payload["steps"]
+            ]
+            steps = [
+                (step[0], step[1], step[2], expected.get(step[1]))
+                if step[0] == "update" and step[3] is None
+                else step
+                for step in steps
+            ]
+            self.replayed.append(change.operation_id)
+            self.submit(
+                payload["model"],
+                change.resources,
+                steps,
+                mutation_type=CollaborationMutationType(change.mutation_type),
+                operation_id=change.operation_id,
+            )
+        return tuple(not_sent)
 
 
 def model_ui_handlers(ui_event_type):
@@ -1502,6 +1597,7 @@ class TwoSessionModel:
         read_only=False,
         server_versions=False,
         cached_versions=False,
+        waiting_journal=None,
     ) -> Client:
         client = Client(
             name,
@@ -1513,6 +1609,7 @@ class TwoSessionModel:
             read_only=read_only,
             server_versions=server_versions,
             cached_versions=cached_versions,
+            waiting_journal=waiting_journal,
         )
 
         self.clients.append(client)
@@ -1534,6 +1631,24 @@ class TwoSessionModel:
         raise _never_became_healthy_states(
             client.name, describe(client), client.states[-6:]
         )
+
+    def crash(self, client: Client, folder) -> None:
+        """The application is killed: the files in `folder` stay exactly as
+        they were at that moment. The client is then shut down only to free
+        its threads, and its files are put back."""
+        snapshot = {
+            path.name: path.read_bytes() for path in folder.iterdir() if path.is_file()
+        }
+        client.free()
+        done = threading.Event()
+        client.coordinator.request_shutdown(lambda *_result: done.set())
+        client.dispatcher.pump_until(done.is_set, 10)
+        for path in folder.iterdir():
+            if path.is_file():
+                path.unlink()
+        for name, data in snapshot.items():
+            (folder / name).write_bytes(data)
+        self.clients.remove(client)
 
     def tick(self, seconds: float = 1.0) -> None:
         self.clock.now += seconds
@@ -1660,8 +1775,26 @@ def convergence_violations(model: TwoSessionModel) -> list[str]:
     return found
 
 
+def _placer_locks_held(model: TwoSessionModel) -> bool:
+    return any(
+        (runtime := client.runtime()) is not None and runtime.placer_locks
+        for client in model.clients
+    )
+
+
+def let_placer_grace_end(model: TwoSessionModel) -> None:
+    """A placement keeps its placer's lock until the placer selects the new
+    item or PLACER_LOCK_GRACE_SECONDS pass; let that grace end."""
+    if not model.closed and _placer_locks_held(model):
+        for _ in range(int(coordinator_module.PLACER_LOCK_GRACE_SECONDS) + 2):
+            model.round()
+
+
 def residue_violations(model: TwoSessionModel) -> list[str]:
     found = []
+    let_placer_grace_end(model)
+    if _placer_locks_held(model):
+        found.append("placer locks still held after their grace")
     live = model.database.server.live_lock_tokens()
     if live:
         found.append(f"locks left on the server: {sorted(live)[:3]}")

@@ -30,6 +30,7 @@ from tests.helpers.sql.two_session_model import (
     convergence_violations,
     describe,
     entity,
+    let_placer_grace_end,
     residue_violations,
     terminal_violations,
 )
@@ -264,7 +265,9 @@ def refusal_violations(model: TwoSessionModel) -> list[str]:
 
 
 def release_violations(model: TwoSessionModel, running) -> list[str]:
-    """Once every edit is closed, any writable session can take any item."""
+    """Once every edit is closed and every placer's grace has ended, any
+    writable session can take any item."""
+    let_placer_grace_end(model)
     found = []
     for client in running:
         if client.read_only or client.state() != client.settled_state:

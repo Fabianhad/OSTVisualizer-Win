@@ -19,6 +19,7 @@ import pyodbc
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     BID_LOCKED_MESSAGE,
+    COLLABORATION_LOCK_SECONDS,
     ChangeOperation,
     CollaborationMutationType,
     ConcurrencyToken,
@@ -102,6 +103,7 @@ from ost_visualizer.shared.texts import (
     DATABASE_SESSION_REGISTRY_MESSAGE_THIS_SQL_DATABASE_HAS_NO_ACTIVE,
     WRITER_MESSAGE_A_TAKEOFF_CHANGED_OR_WAS_DELETED,
     WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
+    WRITER_MESSAGE_AN_ITEM_THIS_CHANGE_NEEDS_WAS,
     WRITER_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME,
     WRITER_MESSAGE_SQL_WRITES_MUST_RUN_THROUGH_A,
     WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_CHANGED_BEFORE,
@@ -1061,9 +1063,10 @@ class WriterSqlCleanupTests(unittest.TestCase):
         self.assertEqual(raised.exception.resource, resource)
         self.assertEqual(raised.exception.expected, expected)
         self.assertEqual(raised.exception.actual, ConcurrencyToken(actual))
-        # 13 owner/token/rowversion parameters + the trailing bid_lock_exempt flag
-        # of the bid_locked branch (decision B1), False for an ordinary request
-        self.assertEqual(len(cursor.parameters), 14)
+        # 14 owner/token/rowversion/existence parameters + the trailing
+        # bid_lock_exempt flag of the bid_locked branch (decision B1), False for
+        # an ordinary request
+        self.assertEqual(len(cursor.parameters), 15)
         self.assertIs(cursor.parameters[-1], False)
         self.assertEqual(
             json.loads(cursor.parameters[0]),
@@ -1076,7 +1079,8 @@ class WriterSqlCleanupTests(unittest.TestCase):
                 }
             ],
         )
-        self.assertEqual(cursor.parameters[3], "session-1")
+        self.assertEqual(json.loads(cursor.parameters[3]), [])
+        self.assertEqual(cursor.parameters[4], "session-1")
 
     def test_sql_lock_validation_maps_every_violation_kind_to_its_message(self):
         resource = ResourceRef("takeoff", "10", 8)
@@ -1143,8 +1147,8 @@ class WriterSqlCleanupTests(unittest.TestCase):
                 self.assertEqual(str(raised.exception), message)
                 # Tokens are de-duplicated and compared case-insensitively.
                 self.assertEqual(json.loads(cursor.parameters[1]), [token.lower()])
-                self.assertEqual(cursor.parameters[5], True)
-                self.assertEqual(cursor.parameters[7], True)
+                self.assertEqual(cursor.parameters[6], True)
+                self.assertEqual(cursor.parameters[8], True)
         deleted = _Cursor(("rowversion", None, 0, None))
         with self.assertRaises(_OptimisticConflict) as raised:
             SqlProjectWriter._validate_mutation_locks(
@@ -4415,6 +4419,79 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
                 )
                 self.assertEqual(executed, [1])
 
+    def test_an_existence_dependency_is_refused_only_when_deleted_or_missing(self):
+        page = ResourceRef("page", "20", 8)
+        for label, deleted, commits in (
+            ("live row", False, True),
+            ("deleted row", True, False),
+            ("row missing", None, False),
+        ):
+            with self.subTest(case=label):
+                database = self._database()
+                if deleted is not None:
+                    database.add_version("page", "20", b"\x01" * 8, deleted=deleted)
+                result, _request, server, executed = self._run(
+                    database, [self.TAKEOFF], required_existing=(page,)
+                )
+                if commits:
+                    self._assert_committed(result, server, executed)
+                    continue
+                self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+                self.assertEqual(
+                    result.conflict.kind,
+                    SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY,
+                )
+                self.assertEqual(result.conflict.resource, page)
+                self.assertEqual(
+                    result.conflict.reason, WRITER_MESSAGE_AN_ITEM_THIS_CHANGE_NEEDS_WAS
+                )
+                self.assertIsNone(result.conflict.expected)
+                self.assertIsNone(result.conflict.actual)
+                self.assertEqual(executed, [])
+                raw = server.connections[0]
+                self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
+
+    def test_an_existence_dependency_ignores_its_version_and_other_locks(self):
+        page = ResourceRef("page", "20", 8)
+        database = (
+            self._database()
+            .add_version("page", "20", b"\x09" * 8)
+            .add_lock("page", "20", "ana-session", self.LOCK_ID, bid_uid=8)
+        )
+        result, _request, server, executed = self._run(
+            database, [self.TAKEOFF], required_existing=(page,)
+        )
+        self._assert_committed(result, server, executed)
+
+    def test_the_deleted_existence_dependency_is_found_by_its_ordinal(self):
+        live = ResourceRef("layer", "40", 8)
+        gone = ResourceRef("page", "20", 8)
+        database = (
+            self._database()
+            .add_version("layer", "40", b"\x01" * 8)
+            .add_version("page", "20", b"\x02" * 8, deleted=True)
+        )
+        for order in ((live, gone), (gone, live)):
+            with self.subTest(order=[r.resource_type for r in order]):
+                result, _request, _server, _executed = self._run(
+                    database, [self.TAKEOFF], required_existing=order
+                )
+                self.assertEqual(result.conflict.resource, gone)
+
+    def test_a_dependency_that_is_also_a_resource_keeps_its_version_check(self):
+        database = self._database().add_version("takeoff", "10", b"\x02" * 8)
+        result, _request, _server, executed = self._run(
+            database,
+            [self.TAKEOFF],
+            expected_versions=(
+                ExpectedResourceVersion(self.TAKEOFF, ConcurrencyToken(b"\x01" * 8)),
+            ),
+            required_existing=(self.TAKEOFF,),
+        )
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(result.conflict.expected, ConcurrencyToken(b"\x01" * 8))
+        self.assertEqual(executed, [])
+
     def _assert_lock_conflict(self, result, request, server, executed, message):
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
         self.assertEqual(result.conflict.kind, SynchronizationConflictKind.LEASE)
@@ -7169,6 +7246,174 @@ class WriterEvaluatedTablesTests(unittest.TestCase):
                 self.assertTrue(set(columns) <= canonical[table])
 
 
+class _PlacerLockServer(_EvaluatedMutationServer):
+    """The evaluated mutation server that also RUNS the writer's placer-lock
+    batch on the sqlite rows (``LockDatabase.placer_locks``)."""
+
+    def __init__(self, database, *, fail_placer=False, **kwargs):
+        super().__init__(database, **kwargs)
+        self.fail_placer = fail_placer
+        self.placer_calls = []
+        self.locks_after = None
+        self.on("DECLARE @CreatedItems TABLE", self._placer)
+
+    def _placer(self, call):
+        self.placer_calls.append(call)
+        if self.fail_placer:
+            state, deadlock = "40001", "Transaction was deadlocked"
+            raise sql_server_error(state, deadlock, 1205)
+        rows, self.locks_after = self.database.placer_locks(call.sql, call.params)
+        return Reply.rows(*rows)
+
+
+class WriterPlacerLockTests(unittest.TestCase):
+    """Phase E (2026-12-21): the placer's lock on each new takeoff and annotation
+    is created in the transaction that inserts it, so no other session can take
+    the item between the commit and the placer's selection."""
+
+    ME = "session-1"
+    BID = 8
+    ANNOTATION_TYPES = tuple(sorted(ANNOTATION_TABLE_BY_TYPE))
+
+    def _database(self):
+        database = LockDatabase()
+        database.add_session(self.ME, "Me")
+        database.add_session("ana-session", "Ana")
+        database.add_session("bob-session", "Bob")
+        database.set_status(2, 0).set_bid(self.BID, 2)
+        return database
+
+    def _created(self):
+        takeoffs = tuple(ResourceRef("takeoff", str(uid), self.BID) for uid in (10, 11))
+        annotations = tuple(
+            ResourceRef("annotation", f"{kind}/{index + 20}", self.BID)
+            for index, kind in enumerate(self.ANNOTATION_TYPES)
+        )
+        return takeoffs, annotations
+
+    def _run(self, database, created, *, lock_created_items=True, **server_kwargs):
+        server = _PlacerLockServer(database, **server_kwargs)
+        self.server = server
+        writer, descriptor, server = _strict_writer(server, session=self.ME)
+        collection = ResourceRef("takeoffs_collection", str(self.BID), self.BID)
+        condition = ResourceRef("condition", "5", self.BID)
+        moved = ResourceRef("takeoff", "9", self.BID)
+
+        def operation(recorder):
+            recorder.record(condition, ChangeOperation.CREATE)
+            recorder.record(moved, ChangeOperation.UPDATE)
+            for resource in created:
+                recorder.record(resource, ChangeOperation.CREATE)
+            recorder.record(collection, ChangeOperation.UPDATE)
+            return True
+
+        request = _DatabaseMutationRequest(
+            database_id=descriptor.database_id,
+            session_id=self.ME,
+            operation_id=str(uuid.uuid4()),
+            mutation_type=CollaborationMutationType.PLAN_ITEMS_PASTE.value,
+            request_hash="b" * 64,
+            resources=(collection,),
+            lock_created_items=lock_created_items,
+        )
+        with server.patched():
+            result = writer.execute(request, operation)
+        return result, request, server
+
+    def test_every_new_takeoff_and_annotation_is_locked_in_the_insert_transaction(self):
+        takeoffs, annotations = self._created()
+        database = self._database()
+        result, request, server = self._run(database, takeoffs + annotations)
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        locked = {lock.resource: lock for lock in result.created_locks}
+        self.assertEqual(set(locked), set(takeoffs + annotations))
+        self.assertEqual(
+            len({lock.lock_token.casefold() for lock in result.created_locks}),
+            len(locked),
+        )
+        rows = {(row[0], row[1]): row for row in server.locks_after}
+        self.assertEqual(set(rows), {(r.resource_type, r.resource_id) for r in locked})
+        for resource, lock in locked.items():
+            row = rows[(resource.resource_type, resource.resource_id)]
+            self.assertEqual(lock.database_id, request.database_id)
+            self.assertEqual(row[2], self.BID)
+            self.assertEqual(row[3], self.ME)
+            self.assertEqual(row[4], lock.lock_token.upper())
+            self.assertEqual(row[5], database.at(COLLABORATION_LOCK_SECONDS))
+            self.assertEqual(row[6], request.operation_id)
+        raw = server.connections[0]
+        self.assertEqual(len(server.placer_calls), 1)
+        self.assertIs(server.placer_calls[0].connection, raw)
+        kinds = [
+            (kind, detail)
+            for number, kind, detail in server.events
+            if number == raw.number and kind in ("execute", "commit")
+        ]
+        placer = next(
+            index
+            for index, (kind, detail) in enumerate(kinds)
+            if "DECLARE @CreatedItems TABLE" in detail
+        )
+        finish = next(
+            index
+            for index, (kind, detail) in enumerate(kinds)
+            if "DECLARE @Changes TABLE" in detail
+        )
+        commit = [kind for kind, _detail in kinds].index("commit")
+        self.assertLess(finish, placer)
+        self.assertLess(placer, commit)
+        self.assertEqual((raw.commits, raw.rollbacks), (1, 0))
+        server.assert_everything_closed()
+
+    def test_a_failing_lock_insert_rolls_the_whole_placement_back(self):
+        takeoffs, annotations = self._created()
+        with self.assertRaises(SqlInfrastructureError):
+            self._run(self._database(), takeoffs + annotations, fail_placer=True)
+        raw = self.server.connections[0]
+        self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
+        self.server.assert_everything_closed()
+
+    def test_an_expired_row_of_a_reused_id_is_replaced_and_a_live_one_is_kept(self):
+        takeoffs, annotations = self._created()
+        database = self._database()
+        database.add_lock(
+            "takeoff", "10", "bob-session", str(uuid.uuid4()), bid_uid=8, expires_in=-1
+        )
+        held = str(uuid.uuid4())
+        database.add_lock("takeoff", "11", "ana-session", held, bid_uid=8)
+        own = str(uuid.uuid4())
+        database.add_lock(
+            "annotation", annotations[0].resource_id, self.ME, own, bid_uid=8
+        )
+        result, _request, server = self._run(database, (*takeoffs, annotations[0]))
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(
+            [lock.resource for lock in result.created_locks], [takeoffs[0]]
+        )
+        rows = {(row[0], row[1]): row for row in server.locks_after}
+        self.assertEqual(len(rows), len(server.locks_after))
+        self.assertEqual(rows[("takeoff", "10")][3], self.ME)
+        self.assertEqual(rows[("takeoff", "11")][3], "ana-session")
+        self.assertEqual(rows[("takeoff", "11")][4], held.upper())
+        own_row = rows[("annotation", annotations[0].resource_id)]
+        self.assertEqual((own_row[3], own_row[4]), (self.ME, own.upper()))
+
+    def test_without_the_request_no_lock_is_created(self):
+        takeoffs, annotations = self._created()
+        result, _request, server = self._run(
+            self._database(), takeoffs + annotations, lock_created_items=False
+        )
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(result.created_locks, ())
+        self.assertEqual(server.placer_calls, [])
+
+    def test_a_write_that_creates_no_plan_item_sends_no_lock_batch(self):
+        result, _request, server = self._run(self._database(), ())
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(result.created_locks, ())
+        self.assertEqual(server.placer_calls, [])
+
+
 class WriterLockValidationBoundaryTests(unittest.TestCase):
     """Per-branch expiry boundaries and ownership of the evaluated validation SQL
     (same harness as WriterLockValidationSemanticsTests)."""
@@ -7324,6 +7569,7 @@ class WriterValidationPriorityTextTests(unittest.TestCase):
                 "token_resource": "100001",
                 "owned_omitted": "100010+resources.[Ordinal]",
                 "rowversion": "200000+expected.[Ordinal]",
+                "missing": "300000+existing.[Ordinal]",
                 "bid_missing": "-2",
                 "bid_locked": "-1",
             },
@@ -8708,6 +8954,47 @@ class WriterVerifierReworkTests(unittest.TestCase):
                     (annotation, "Exclusive"),
                     (page, "Exclusive"),
                     (other_bid_page, "Exclusive"),
+                )
+            ],
+        )
+
+    def test_existence_dependencies_take_a_shared_lock_in_the_same_order(self):
+        writer_module = importlib.import_module(
+            "ost_visualizer.infrastructure.sql.writer"
+        )
+
+        writer, descriptor, server = _strict_writer()
+        annotation = ResourceRef("annotation", "1", 8)
+        layer = ResourceRef("layer", "2", 8)
+        page = ResourceRef("page", "3", 5)
+        request = self._request(
+            descriptor,
+            resources=(annotation,),
+            required_existing=(page, layer, annotation),
+        )
+        _resource, mutate = _record_database_update(descriptor)
+        seen = []
+        real = writer_module.acquire_resource_transaction_locks
+
+        def spy(cursor, ordered_locks):
+            seen.append(tuple(ordered_locks))
+            return real(cursor, ordered_locks)
+
+        with (
+            patch.object(writer_module, "acquire_resource_transaction_locks", spy),
+            server.patched(),
+        ):
+            result = writer.execute(request, mutate)
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(
+            seen,
+            [
+                (
+                    (ResourceRef("bid", "5", 5), "Shared"),
+                    (ResourceRef("bid", "8", 8), "Shared"),
+                    (annotation, "Exclusive"),
+                    (layer, "Shared"),
+                    (page, "Shared"),
                 )
             ],
         )

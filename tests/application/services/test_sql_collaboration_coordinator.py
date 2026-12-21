@@ -26,6 +26,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     CollaborationPollingPolicy,
     CollaborationShutdownState,
     ConcurrencyToken,
+    ConflictDependency,
     DatabaseChangeBatch,
     DatabaseChangePollResult,
     DatabaseSession,
@@ -133,6 +134,7 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_LABEL_PLACEMENT,
     SQL_COLLABORATION_COORDINATOR_LOG_SQL_OPERATION_WAS_QUARANTINED,
     SQL_COLLABORATION_COORDINATOR_LOG_THE_PENDING_SQL_OPERATIONS_FILE_WAS_KEPT_ASIDE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_SENT_AS_THE_CONNECTION,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_DURABLE_SQL_OPERATION_DOES_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED,
@@ -3909,6 +3911,97 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
             )
         )
         _stop_database(coordinator, descriptor.database_id)
+
+    def test_a_queued_refusal_names_the_dependency_it_was_refused_on(self):
+        placement = ResourceRef("takeoffs_collection", "8", 8)
+        cases = (
+            (
+                ResourceRef("condition", "10", 8),
+                b"\x00" * 7 + b"\x01",
+                ConflictDependency.CHANGED.value,
+            ),
+            (ResourceRef("page", "20", 8), None, ConflictDependency.DELETED.value),
+            (placement, b"\x00" * 7 + b"\x01", ""),
+        )
+        for refused, actual, dependency in cases:
+            with self.subTest(refused=refused):
+                descriptors = DatabaseDescriptorRegistry()
+                descriptor = DatabaseDescriptor.for_sql_server(
+                    SqlServerDatabaseLocation(server="localhost", database="TEST"),
+                    schema_version=SQL_SCHEMA_V1.version,
+                )
+                descriptors.register(descriptor)
+                capabilities = DatabaseCapabilityService(
+                    descriptors, _PermissionProbe()
+                )
+                capabilities.mark_connected(descriptor.database_id)
+                tokens, drafts = _token_service()
+                events = _EventBus()
+                healthy = _state_signal(
+                    events, descriptor.database_id, SynchronizationState.HEALTHY
+                )
+                coordinator = _coordinator(
+                    descriptors,
+                    _LockingStore(),
+                    _RemoteReader(),
+                    _Dispatcher(),
+                    _Reconciliation(),
+                    capabilities,
+                    DatabaseSessionRegistry(),
+                    tokens,
+                    drafts,
+                    events,
+                    SQL_SCHEMA_V1.version,
+                    CollaborationPollingPolicy(
+                        inactive_database_seconds=0.05,
+                        jitter_ratio=0.0,
+                    ),
+                )
+                self.addCleanup(_shutdown_coordinator, coordinator)
+                self.assertTrue(coordinator.start_database(descriptor.database_id))
+                self.assertTrue(healthy.wait(2))
+                completed = threading.Event()
+                conflict = SynchronizationConflict(
+                    descriptor.database_id,
+                    refused,
+                    "refused",
+                    expected=None if actual is None else ConcurrencyToken(bytes(8)),
+                    actual=None if actual is None else ConcurrencyToken(actual),
+                )
+
+                def operation(conflict=conflict):
+                    return MutationExecutionResult(
+                        outcome_status=MutationOutcomeStatus.CONFLICT,
+                        message=conflict.reason,
+                        conflict=conflict,
+                    )
+
+                _queue_test_mutation(
+                    coordinator,
+                    descriptor.database_id,
+                    (placement,),
+                    operation,
+                    lambda _result, completed=completed: completed.set(),
+                    dependency_resources=(
+                        ResourceRef("condition", "10", 8),
+                        ResourceRef("page", "20", 8),
+                    ),
+                    owning_surface="main-plan",
+                )
+                self.assertTrue(completed.wait(2))
+                published = [
+                    payload
+                    for event, payload in events.published
+                    if event == AppEvents.SYNCHRONIZATION_CONFLICT
+                ]
+                self.assertEqual(
+                    [
+                        (payload["resource_type"], payload.get("dependency", ""))
+                        for payload in published
+                    ],
+                    [(refused.resource_type, dependency)],
+                )
+                _stop_database(coordinator, descriptor.database_id)
 
     def test_database_stop_rejects_queued_mutations_without_retrying_inflight_write(
         self,
@@ -10389,7 +10482,17 @@ class SqlCollaborationSubmissionBookkeepingTests(_SecondPassBase):
                     runtime.database_id,
                     lambda *result, drained=drained: drained.append(result),
                 )
-                self.assertEqual(drained, [(True, "")])
+                self.assertEqual(
+                    drained,
+                    [
+                        (True, "")
+                        if state == PendingMutationState.RECOVERING
+                        else (
+                            False,
+                            SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_SENT_AS_THE_CONNECTION,
+                        )
+                    ],
+                )
                 coordinator._pending_mutations.finish(request.operation_id)
 
 

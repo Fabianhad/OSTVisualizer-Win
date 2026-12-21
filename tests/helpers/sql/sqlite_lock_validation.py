@@ -117,9 +117,16 @@ class LockDatabase:
             "OwnerSessionId",
             "LockToken",
             "ExpiresAt",
+            "OperationDescription",
+            "LastRenewedAt",
         ),
         ("ostv", "Presence"): ("SessionId", "BidUID", "ActivityMode"),
-        ("ostv", "EntityVersions"): ("ResourceType", "ResourceId", "Token"),
+        ("ostv", "EntityVersions"): (
+            "ResourceType",
+            "ResourceId",
+            "Token",
+            "IsDeleted",
+        ),
         ("ostv", "ChangeTransactions"): (
             "TransactionId",
             "OperationType",
@@ -194,9 +201,14 @@ class LockDatabase:
         return self
 
     def add_version(
-        self, resource_type: str, resource_id: str, token: bytes
+        self,
+        resource_type: str,
+        resource_id: str,
+        token: bytes,
+        *,
+        deleted: bool = False,
     ) -> LockDatabase:
-        self.versions.append((resource_type, resource_id, token))
+        self.versions.append((resource_type, resource_id, token, int(deleted)))
         return self
 
     def add_marker(
@@ -241,7 +253,7 @@ class LockDatabase:
         database.execute(
             f"CREATE TABLE ostv.Locks (ResourceType {nocase}, ResourceId {nocase}, "
             f"BidUID INTEGER, OwnerSessionId {nocase}, LockToken {nocase}, "
-            "ExpiresAt TEXT)"
+            "ExpiresAt TEXT, OperationDescription TEXT, LastRenewedAt TEXT)"
         )
         database.execute(
             f"CREATE TABLE ostv.Presence (SessionId {nocase}, BidUID INTEGER, "
@@ -249,7 +261,7 @@ class LockDatabase:
         )
         database.execute(
             f"CREATE TABLE ostv.EntityVersions (ResourceType {nocase}, "
-            f"ResourceId {nocase}, Token BLOB)"
+            f"ResourceId {nocase}, Token BLOB, IsDeleted INTEGER)"
         )
         database.execute(
             f"CREATE TABLE ostv.ChangeTransactions (TransactionId {nocase}, "
@@ -261,10 +273,14 @@ class LockDatabase:
         database.executemany(
             "INSERT INTO ostv.Sessions VALUES (?,?,?,?,?)", self.sessions
         )
-        database.executemany("INSERT INTO ostv.Locks VALUES (?,?,?,?,?,?)", self.locks)
+        database.executemany(
+            "INSERT INTO ostv.Locks (ResourceType, ResourceId, BidUID, "
+            "OwnerSessionId, LockToken, ExpiresAt) VALUES (?,?,?,?,?,?)",
+            self.locks,
+        )
         database.executemany("INSERT INTO ostv.Presence VALUES (?,?,?)", self.presence)
         database.executemany(
-            "INSERT INTO ostv.EntityVersions VALUES (?,?,?)", self.versions
+            "INSERT INTO ostv.EntityVersions VALUES (?,?,?,?)", self.versions
         )
         database.executemany(
             "INSERT INTO ostv.ChangeTransactions VALUES (?,?,?,?,?)", self.transactions
@@ -275,7 +291,7 @@ class LockDatabase:
 
     @staticmethod
     def _common(sql: str) -> str:
-        sql = re.sub(r"\s+WITH \(UPDLOCK, HOLDLOCK\)", "", sql)
+        sql = re.sub(r"\s+WITH \((?:UPDLOCK, )?HOLDLOCK\)", "", sql)
         sql = sql.replace("N'", "'")
         sql = sql.replace("DATEADD(second,", "DATEADD('second',")
         sql = sql.replace("CONVERT(varbinary(8), NULL)", "NULL")
@@ -285,8 +301,15 @@ class LockDatabase:
         sql = re.sub(
             r"CONVERT\(nvarchar\(128\), (\w+\.\[\w+\])\)", r"CAST(\1 AS TEXT)", sql
         )
-        for table in ("MutationResources", "RequiredTokens", "ExpectedVersions"):
+        for table in (
+            "MutationResources",
+            "RequiredTokens",
+            "ExpectedVersions",
+            "ExistingResources",
+            "CreatedItems",
+        ):
             sql = sql.replace("@" + table, table)
+
         return sql
 
     def violation(self, sql: str, params: tuple) -> tuple | None:
@@ -368,6 +391,52 @@ class LockDatabase:
             )
         if remaining:
             raise _preamble_consumed_fewer_parameters_than_bound()
+
+    def placer_locks(self, sql: str, params: tuple) -> tuple[list, list]:
+        """Run the writer's placer-lock batch: its preamble fills @CreatedItems
+        from the OPENJSON parameter, then the DELETE of expired rows, the INSERT
+        of the new rows and the SELECT of the ordinals locked. Returns the rows
+        the SELECT returned and every ostv.Locks row afterwards as
+        (ResourceType, ResourceId, BidUID, OwnerSessionId, LockToken, ExpiresAt,
+        OperationDescription)."""
+        start = sql.index("DELETE locks FROM")
+        preamble = sql[:start]
+        preamble_markers = _count(preamble)
+        body = self._common(sql[start:])
+        body = body.replace(
+            "DELETE locks FROM [ostv].[Locks] locks WHERE",
+            "DELETE FROM [ostv].[Locks] AS locks WHERE",
+        )
+        body = re.sub(
+            r"CONVERT\(uniqueidentifier, (\w+\.\[\w+\])\)", r"UPPER(\1)", body
+        )
+        for leftover in ("CONVERT(", "@", "TOP ", "OPENJSON"):
+            if leftover in body:
+                raise _untranslated(leftover)
+        remaining = list(params[preamble_markers:])
+        database = self._connect()
+        try:
+            self._run_preamble(database, preamble, tuple(params[:preamble_markers]))
+            rows = []
+            for raw in body.split(";"):
+                statement = raw.strip()
+                if not statement:
+                    continue
+                markers = _count(statement)
+                bound, remaining = remaining[:markers], remaining[markers:]
+                cursor = database.execute(statement, tuple(bound))
+                if statement.startswith("SELECT"):
+                    rows = cursor.fetchall()
+            if remaining:
+                raise _preamble_consumed_fewer_parameters_than_bound()
+            locks = database.execute(
+                "SELECT ResourceType, ResourceId, BidUID, OwnerSessionId, "
+                "LockToken, ExpiresAt, OperationDescription FROM ostv.Locks "
+                "ORDER BY ResourceType, ResourceId"
+            ).fetchall()
+            return rows, locks
+        finally:
+            database.close()
 
     def operation_context(self, sql: str, params: tuple, lock_result: int) -> tuple:
         """The row of the prepare batch: (lock result, marker columns..., 1/0 session

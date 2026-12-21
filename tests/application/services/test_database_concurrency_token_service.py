@@ -32,6 +32,7 @@ class _VersionReader:
         }
         self.calls = []
         self.failure = None
+        self.deleted = set()
 
     def _read(self, database_id, bid_uid):
         self.calls.append((database_id, bid_uid))
@@ -59,6 +60,10 @@ class _VersionReader:
             if resource in resources
         }
 
+    def read_resource_states(self, database_id, resources):
+        versions = self.read_resource_versions(database_id, resources)
+        return versions, frozenset(self.deleted)
+
 
 class DatabaseConcurrencyTokenServiceCollaborationTests(unittest.TestCase):
     def setUp(self):
@@ -85,6 +90,27 @@ class DatabaseConcurrencyTokenServiceCollaborationTests(unittest.TestCase):
             runtime_generation=1,
         )
         return self.drafts.get(draft.draft_id)
+
+    def test_the_server_state_names_the_requested_items_marked_deleted(self):
+        """2026-12-21 (Phase G): the lock grant reads the requested items'
+        versions and which of them are deleted in one keyed read, in request
+        order; a deleted item outside the request is not reported."""
+        deleted = ResourceRef("condition", "43", 8)
+        elsewhere = ResourceRef("condition", "44", 8)
+        self.reader.databases["database"][deleted] = self.current
+        self.reader.deleted = {deleted, elsewhere}
+        self.assertEqual(
+            self.tokens.read_server_state("database", (deleted, self.resource)),
+            (
+                ((deleted, self.current), (self.resource, self.initial)),
+                frozenset({deleted}),
+            ),
+        )
+        self.assertEqual(self.reader.calls, [("database", (deleted, self.resource))])
+        self.assertEqual(
+            self.tokens.read_server_state("database", ()), ((), frozenset())
+        )
+        self.assertEqual(len(self.reader.calls), 1)
 
     def test_server_tokens_are_read_for_the_requested_items_only(self):
         """2026-12-18: a lock grant compares the server's version of the

@@ -25,6 +25,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     BID_LOCKED_MESSAGE,
     AuthoritativeMutationResult,
     CollaborationStatus,
+    ConflictDependency,
     EditLeaseHandle,
     EditLeaseLoss,
     EditLeaseResult,
@@ -189,6 +190,10 @@ from ost_visualizer.presentation.services.bid_clipboard_service import (
 from ost_visualizer.presentation.services.modal_edit_lease_session import (
     ModalEditLeaseSession,
 )
+from ost_visualizer.presentation.services.undo_redo_service import (
+    TakeoffHistoryTarget,
+    UndoRedoService,
+)
 from ost_visualizer.presentation.texts import (
     EMPLOYEES_DIALOG_TITLE_EMPLOYEES,
     LAYERS_DIALOG_TITLE_LAYER_UPDATE,
@@ -213,6 +218,8 @@ from ost_visualizer.presentation.texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_BID_HAS_NO_LAYERS_OF_ITS,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_DELETED,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_IT_USES,
     UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER,
     UI_EVENT_COORDINATOR_TITLE_DELETE_PAGE,
     UI_EVENT_COORDINATOR_TITLE_LAYER_VISIBILITY,
@@ -3557,7 +3564,10 @@ class UIEventCoordinatorOnConditionsChangedTests(
         coordinator._tower_crane_tagged = (bid_ref, {})
         undo_clears = []
         coordinator._undo_service = SimpleNamespace(
-            clear=lambda: undo_clears.append(True)
+            clear=lambda: undo_clears.append(True),
+            invalidate_remote_changes=lambda bid, resources=(), unknown_types=(): (
+                undo_clears.append((bid, tuple(resources), tuple(unknown_types)))
+            ),
         )
         summary_loads = []
         coordinator._sidebar = SimpleNamespace(
@@ -3634,7 +3644,7 @@ class UIEventCoordinatorOnConditionsChangedTests(
             invalidates_undo=True,
         )
         self.assertEqual(mesh_refreshes, [["page-1"], ["page-1"]])
-        self.assertEqual(undo_clears, [True])
+        self.assertEqual(undo_clears, [(bid_ref, (("condition", "c1"),), ())])
         self.assertEqual(len(plan_refreshes), 5)
         coordinator._on_conditions_changed(
             database_id=bid_ref.file_path,
@@ -3648,7 +3658,11 @@ class UIEventCoordinatorOnConditionsChangedTests(
             mesh_refreshes,
             [["page-1"], ["page-1"], ["page-1"]],
         )
-        self.assertEqual(undo_clears, [True, True])
+        self.assertEqual(
+            undo_clears[1],
+            (bid_ref, (("condition", "c1"),), ("takeoff", "annotation")),
+        )
+        self.assertEqual(len(undo_clears), 2)
         self.assertEqual(len(plan_refreshes), 6)
         self.assertEqual(len(summary_loads), 8)
         self.assertEqual(
@@ -3675,7 +3689,12 @@ class UIEventCoordinatorOnConditionsChangedTests(
             get_bid_conditions=dict,
             get_selected_page_uids=lambda: ["page-1"],
         )
-        coordinator._undo_service = SimpleNamespace(clear=lambda: calls.append("undo"))
+        coordinator._undo_service = SimpleNamespace(
+            clear=lambda: calls.append("undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
+        )
         coordinator._sidebar = SimpleNamespace(
             refresh_conditions_from_memory=lambda: calls.append("sidebar")
         )
@@ -4480,7 +4499,10 @@ class UIEventCoordinatorOnRemoteAreasChangedTests(
             get_selected_page_uids=lambda: ["page-1"]
         )
         coordinator._undo_service = SimpleNamespace(
-            clear=lambda: undo_clears.append("clear")
+            clear=lambda: undo_clears.append("clear"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: undo_clears.append(
+                "invalidate-undo"
+            ),
         )
         coordinator._page_settings_bar = None
         coordinator._request_or_defer_mesh_refresh = lambda _pages: None
@@ -4511,7 +4533,10 @@ class UIEventCoordinatorOnRemoteAreasChangedTests(
             get_selected_page_uids=lambda: ["page-1"]
         )
         coordinator._undo_service = SimpleNamespace(
-            clear=lambda: undo_clears.append("clear")
+            clear=lambda: undo_clears.append("clear"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: undo_clears.append(
+                "invalidate-undo"
+            ),
         )
         coordinator._page_settings_bar = None
         coordinator._request_or_defer_mesh_refresh = lambda pages: (
@@ -4526,7 +4551,7 @@ class UIEventCoordinatorOnRemoteAreasChangedTests(
             bid_uid=bid_ref.bid_uid,
             defer_plan_projection=True,
         )
-        self.assertEqual(undo_clears, ["clear"])
+        self.assertEqual(undo_clears, ["invalidate-undo"])
         self.assertEqual(mesh_refreshes, [])
         self.assertEqual(summary_loads, [True])
         coordinator._on_remote_areas_changed(
@@ -4540,7 +4565,7 @@ class UIEventCoordinatorOnRemoteAreasChangedTests(
             database_id="other-database",
             bid_uid=bid_ref.bid_uid,
         )
-        self.assertEqual(undo_clears, ["clear", "clear"])
+        self.assertEqual(undo_clears, ["invalidate-undo", "invalidate-undo"])
         self.assertEqual(mesh_refreshes, [["page-1"]])
 
 
@@ -12396,7 +12421,10 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
             cancel_for_file=lambda file_path: calls.append(("cancel", file_path)),
         )
         coordinator._undo_service = SimpleNamespace(
-            clear=lambda: calls.append("clear-undo")
+            clear=lambda: calls.append("clear-undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
         )
         coordinator._prepare_for_modal_mutation_error = lambda file_path: calls.append(
             ("cancel-interactions", file_path)
@@ -12447,7 +12475,10 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
             cancel_for_file=lambda file_path: calls.append(("cancel", file_path)),
         )
         coordinator._undo_service = SimpleNamespace(
-            clear=lambda: calls.append("clear-undo")
+            clear=lambda: calls.append("clear-undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
         )
         coordinator._prepare_for_modal_mutation_error = lambda file_path: calls.append(
             ("cancel-interactions", file_path)
@@ -13924,7 +13955,7 @@ class TargetedRefreshOwnershipTests(unittest.TestCase):
         main.project_data = fixture.data
         main._page_settings_bar = Mock(spec=["get_selected_area_uid", "load_bid_areas"])
         main._sidebar = Mock(spec=SidebarCoordinator)
-        main._undo_service = Mock(spec=["clear"])
+        main._undo_service = Mock(spec=["clear", "invalidate_remote_changes"])
         main._request_or_defer_mesh_refresh = Mock()
         main._refresh_takeoff_dependent_page_controls = Mock()
         main.plan_view = None
@@ -13935,14 +13966,16 @@ class TargetedRefreshOwnershipTests(unittest.TestCase):
         main._page_settings_bar.load_bid_areas.assert_not_called()
         main._sidebar.load_condition_summary_from_memory.assert_called_once_with()
         main._request_or_defer_mesh_refresh.assert_called_once()
-        main._undo_service.clear.assert_not_called()
+        main._undo_service.invalidate_remote_changes.assert_not_called()
         # Positive control: a remote change (not local completion) with the picker
-        # not yet projected does reload the picker and clear the undo history.
+        # not yet projected does reload the picker and drop the undo entries that record nothing.
         main._on_remote_areas_changed(
             "test.mdb", "7", local_completion=False, page_controls_projected=False
         )
         main._page_settings_bar.load_bid_areas.assert_called_once()
-        main._undo_service.clear.assert_called_once_with()
+        main._undo_service.invalidate_remote_changes.assert_called_once_with(
+            main.ui_state_manager.get_selected_bid_ref(), unknown_types=("area",)
+        )
         main._refresh_takeoff_dependent_page_controls.assert_called_once()
 
 
@@ -24103,7 +24136,9 @@ class Sp3a5eDatabaseRefreshedTests(unittest.TestCase):
             ("get_current_file_path",),
             returns={"get_current_file_path": "db-a"},
         )
-        coordinator._undo_service = _sp3a5e_fake(log, "undo", ("clear",))
+        coordinator._undo_service = _sp3a5e_fake(
+            log, "undo", ("clear", "invalidate_remote_changes")
+        )
         coordinator._selected_takeoff_uids = ()
         coordinator.ui_state_manager = SimpleNamespace(
             get_selected_bid_ref=lambda: selected,
@@ -24716,7 +24751,9 @@ class Sp3a5eRemoteBidContentTests(unittest.TestCase):
             ),
         )
         coordinator._undo_service = (
-            _sp3a5e_fake(log, "undo", ("clear",)) if undo else None
+            _sp3a5e_fake(log, "undo", ("clear", "invalidate_remote_changes"))
+            if undo
+            else None
         )
         coordinator._selected_takeoff_uids = tuple(selected_takeoffs)
         coordinator._pending_takeoff_page_uids = None
@@ -24824,7 +24861,7 @@ class Sp3a5eRemoteBidContentTests(unittest.TestCase):
                 "_remote_bid_change_invalidates_plan_interaction",
                 "_prepare_plan_for_authoritative_refresh",
                 "deferred.invalidate_layer_visual_revisions",
-                "undo.clear",
+                "undo.invalidate_remote_changes",
             ],
         )
         self.assertEqual(
@@ -24907,9 +24944,12 @@ class Sp3a5eRemoteBidContentTests(unittest.TestCase):
         names = _sp3a5e_names(log)
         self.assertLess(
             names.index("deferred.invalidate_page_visual_revisions"),
-            names.index("undo.clear"),
+            names.index("undo.invalidate_remote_changes"),
         )
-        self.assertLess(names.index("undo.clear"), names.index("deferred.cancel_pages"))
+        self.assertLess(
+            names.index("undo.invalidate_remote_changes"),
+            names.index("deferred.cancel_pages"),
+        )
 
     def test_remote_page_change_without_uids_invalidates_and_cancels_all_pages(self):
         for resource_uids in ({}, {_SP3A5E_FAMILY.PAGES.value: []}):
@@ -24931,6 +24971,52 @@ class Sp3a5eRemoteBidContentTests(unittest.TestCase):
                     [(("sql-db", "bid-1", None), {})],
                 )
 
+    def test_a_remote_change_drops_only_the_history_entries_it_touches(self):
+        log = []
+        coordinator = self._coordinator(log)
+        history = UndoRedoService()
+        history.set_active_bid(self.BID)
+        submitted = []
+        for name, takeoff in (("t10", "10"), ("t11", "11")):
+            history.push(
+                lambda complete, name=name: submitted.append((name, complete)),
+                lambda complete: None,
+                takeoff_targets=(TakeoffHistoryTarget(self.BID, "page-1", takeoff),),
+            )
+        coordinator._undo_service = history
+        self._run(
+            coordinator,
+            families=[_SP3A5E_FAMILY.TAKEOFFS.value],
+            resource_uids_by_family={_SP3A5E_FAMILY.TAKEOFFS.value: ["11"]},
+        )
+        self.assertTrue(history.can_undo())
+        history.undo()
+        self.assertEqual([name for name, _complete in submitted], ["t10"])
+
+    def test_a_remote_change_without_item_uids_drops_that_whole_kind(self):
+        log = []
+        coordinator = self._coordinator(log)
+        history = UndoRedoService()
+        history.set_active_bid(self.BID)
+        history.push(
+            lambda complete: None,
+            lambda complete: None,
+            takeoff_targets=(TakeoffHistoryTarget(self.BID, "page-1", "10"),),
+        )
+        coordinator._undo_service = history
+        self._run(
+            coordinator,
+            families=[_SP3A5E_FAMILY.ANNOTATIONS.value],
+            resource_uids_by_family={},
+        )
+        self.assertTrue(history.can_undo())
+        self._run(
+            coordinator,
+            families=[_SP3A5E_FAMILY.TAKEOFFS.value],
+            resource_uids_by_family={_SP3A5E_FAMILY.TAKEOFFS.value: []},
+        )
+        self.assertFalse(history.can_undo())
+
     def test_undo_history_is_cleared_for_remote_changes_only(self):
         cases = (
             ("remote", {"families": [_SP3A5E_FAMILY.ANNOTATIONS.value]}, True),
@@ -24949,7 +25035,10 @@ class Sp3a5eRemoteBidContentTests(unittest.TestCase):
                 log = []
                 coordinator = self._coordinator(log)
                 self._run(coordinator, **kwargs)
-                self.assertEqual(len(_sp3a5e_calls(log, "undo.clear")), int(expected))
+                self.assertEqual(
+                    len(_sp3a5e_calls(log, "undo.invalidate_remote_changes")),
+                    int(expected),
+                )
 
     def test_remote_change_without_undo_service_is_projected(self):
         log = []
@@ -25594,7 +25683,9 @@ class Sp3a5eConditionsChangedTests(unittest.TestCase):
             else None
         )
         coordinator._undo_service = (
-            _sp3a5e_fake(log, "undo", ("clear",)) if undo else None
+            _sp3a5e_fake(log, "undo", ("clear", "invalidate_remote_changes"))
+            if undo
+            else None
         )
         coordinator._sidebar = _sp3a5e_fake(
             log, "sidebar", ("refresh_conditions_from_memory",)
@@ -25656,7 +25747,11 @@ class Sp3a5eConditionsChangedTests(unittest.TestCase):
                     (),
                     {"accept_reconstructed_conditions": True},
                 ),
-                ("undo.clear", (), {}),
+                (
+                    "undo.invalidate_remote_changes",
+                    (BidRef("sql-db", "bid-1"), (("condition", "c1"),), ()),
+                    {},
+                ),
                 ("_validate_condition_uids", ({"c1", "gone"},), {}),
                 ("ui_state.set_highlighted_conditions", ({"c1"},), {}),
                 ("sidebar.refresh_conditions_from_memory", (), {}),
@@ -25779,7 +25874,9 @@ class Sp3a5eAreasTests(unittest.TestCase):
             selected_area_uid="stale",
         )
         coordinator._undo_service = (
-            _sp3a5e_fake(log, "undo", ("clear",)) if undo else None
+            _sp3a5e_fake(log, "undo", ("clear", "invalidate_remote_changes"))
+            if undo
+            else None
         )
         return coordinator
 
@@ -25860,7 +25957,11 @@ class Sp3a5eAreasTests(unittest.TestCase):
             log,
             [
                 ("_prepare_plan_for_authoritative_refresh", (), {}),
-                ("undo.clear", (), {}),
+                (
+                    "undo.invalidate_remote_changes",
+                    (BidRef("sql-db", "bid-1"),),
+                    {"unknown_types": ("area",)},
+                ),
                 ("page_settings.get_selected_area_uid", (), {}),
                 ("data.get_area_uids_with_takeoff", (), {}),
                 ("data.get_bid_area_snapshot", (), {}),
@@ -25917,13 +26018,13 @@ class Sp3a5eAreasTests(unittest.TestCase):
         self._remote(coordinator)
         names = _sp3a5e_names(log)
         self.assertNotIn("_prepare_plan_for_authoritative_refresh", names)
-        self.assertIn("undo.clear", names)
+        self.assertIn("undo.invalidate_remote_changes", names)
         log = []
         coordinator = self._remote_coordinator(log)
         self._remote(coordinator, local_completion=True)
         names = _sp3a5e_names(log)
         self.assertNotIn("_prepare_plan_for_authoritative_refresh", names)
-        self.assertNotIn("undo.clear", names)
+        self.assertNotIn("undo.invalidate_remote_changes", names)
 
     def test_deferred_remote_area_change_skips_mesh_and_summary_can_be_skipped(self):
         log = []
@@ -25950,7 +26051,7 @@ class Sp3a5eAreasTests(unittest.TestCase):
             _sp3a5e_names(log)[:3],
             [
                 "_prepare_plan_for_authoritative_refresh",
-                "undo.clear",
+                "undo.invalidate_remote_changes",
                 "data.get_selected_page_uids",
             ],
         )
@@ -27267,6 +27368,40 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
                         item=label
                     ),
                 )
+
+    def test_the_notice_names_a_dependency_that_changed_or_was_deleted(self):
+        for dependency, message in (
+            (
+                ConflictDependency.CHANGED.value,
+                UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_IT_USES,
+            ),
+            (
+                ConflictDependency.DELETED.value,
+                UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_DELETED,
+            ),
+            ("", UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED),
+        ):
+            with self.subTest(dependency=dependency):
+                coordinator, panel, log, _shown = self._coordinator()
+                self._stale(coordinator, resource_type="page", dependency=dependency)
+                self.assertEqual(
+                    self._notice(panel),
+                    message.format(item=UI_EVENT_COORDINATOR_LABEL_A_PAGE),
+                )
+                self.assertEqual(self.created, [])
+                self.assertEqual(self.dialogs, [])
+                self.assertEqual(log, [])
+
+    def test_a_dependency_notice_never_covers_a_more_important_status(self):
+        coordinator, panel, _log, _shown = self._coordinator()
+        panel.set_collaboration_mutation_state("uncertain", 1, "Unknown")
+        self._stale(
+            coordinator,
+            resource_type="condition",
+            dependency=ConflictDependency.DELETED.value,
+        )
+        self.assertEqual(self._notice(panel), "")
+        self.assertEqual(self.dialogs, [])
 
     def test_the_notice_never_covers_a_more_important_status(self):
         coordinator, panel, log, _shown = self._coordinator()

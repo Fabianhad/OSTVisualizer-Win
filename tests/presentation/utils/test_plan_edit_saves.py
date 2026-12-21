@@ -95,3 +95,34 @@ class PlanEditSavesRestoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlanEditSavesChangesTests(unittest.TestCase):
+    def test_due_changes_come_back_in_each_saves_own_format(self):
+        saves = PlanEditSaves()
+        first = saves.begin_changes("bid", {"annotation": [("a1", "rect", 0, 1)]})
+        second = saves.begin_changes("bid", {"annotation": [("a1", "rect", 1, 2)]})
+        self.assertEqual(first(False), {})
+        self.assertEqual(second(False), {"annotation": [("a1", "rect", 0, 2)]})
+
+    def test_kinds_of_one_item_are_restored_apart(self):
+        saves = PlanEditSaves()
+        moved = saves.begin_changes("bid", {"position": [("t1", 0, 1)]})
+        turned = saves.begin_changes("bid", {"rotation": [("t1", 0.0, 90.0)]})
+        self.assertEqual(moved(False), {"position": [("t1", 0, 1)]})
+        self.assertEqual(turned(True), {})
+
+    def test_one_save_moving_an_item_twice_keeps_its_first_old_value(self):
+        saves = PlanEditSaves()
+        finish = saves.begin_changes("bid", {"position": [("t1", 0, 1), ("t1", 1, 2)]})
+        self.assertEqual(finish(False), {"position": [("t1", 0, 2)]})
+
+    def test_a_save_is_finished_only_once(self):
+        saves = PlanEditSaves()
+        first = saves.begin_changes("bid", {"position": [("t1", 0, 1)]})
+        self.assertEqual(first(False), {"position": [("t1", 0, 1)]})
+        second = saves.begin_changes("bid", {"position": [("t1", 1, 2)]})
+        self.assertEqual(first(False), {})
+        self.assertEqual(saves.pending("bid"), {("position", "t1")})
+        self.assertEqual(second(False), {"position": [("t1", 1, 2)]})
+        self.assertEqual(saves.pending("bid"), set())

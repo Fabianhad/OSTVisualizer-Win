@@ -1239,8 +1239,6 @@ class WriteServiceAiChangesetTests(unittest.TestCase):
             [
                 "condition:10@7",
                 "conditions_collection:7@7",
-                "page:20@7",
-                "page:21@7",
                 "takeoffs_collection:7@7",
             ],
         )
@@ -1281,14 +1279,9 @@ class WriteServiceAiChangesetTests(unittest.TestCase):
         )
         self.assertEqual(
             _resources(harness.executor.requests[0].resources),
-            [
-                "condition:10@7",
-                "condition_folder:f1@7",
-                "page:20@7",
-                "page:21@7",
-                "takeoffs_collection:7@7",
-            ],
+            ["condition:10@7", "takeoffs_collection:7@7"],
         )
+
         self.assertEqual(
             harness.record_lines(),
             [

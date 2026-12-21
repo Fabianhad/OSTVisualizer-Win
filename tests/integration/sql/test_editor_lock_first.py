@@ -50,11 +50,15 @@ from ost_visualizer.presentation.texts import (
     LOCK_REFUSAL_MESSAGE_THE_NEWEST_CHANGES_HAD_NOT_ARRIVED,
 )
 from ost_visualizer.presentation.utils import messagebox
+from ost_visualizer.shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THIS_ITEM_WAS_DELETED_BY_ANOTHER,
+)
 
 _MODULE = "ost_visualizer.presentation.coordinators.ui_event_coordinator"
 DATABASE = "sql-db"
 BID = BidRef(DATABASE, "8")
 HELD = "This item is being edited by bob on PC-2."
+DELETED = SQL_COLLABORATION_COORDINATOR_MESSAGE_THIS_ITEM_WAS_DELETED_BY_ANOTHER
 AFTER_ROTATION = 90
 AFTER_SCALE = 2.0
 
@@ -202,12 +206,12 @@ class _Harness:
     def _request_local_edit(self, database_id, resources, callback, **options):
         self.requests.append((database_id, resources, callback, options))
 
-    def answer(self, *, granted=True, stale=False, change_first=True):
+    def answer(self, *, granted=True, stale=False, change_first=True, message=HELD):
         database_id, resources, callback, options = self.requests[-1]
         if change_first:
             self.values.version = "after"
         if not granted:
-            callback(EditLeaseResult(False, HELD))
+            callback(EditLeaseResult(False, message))
             return None
         handle = EditLeaseHandle(
             database_id=database_id,
@@ -274,6 +278,21 @@ class EditorsLockFirstTests(unittest.TestCase):
                 self.assertEqual(_FakeDialog.built, [])
                 self.assertEqual(harness.executed, [])
                 self.assertEqual(harness.notices, [HELD])
+                self.assertEqual(harness.ended, [])
+
+    def test_an_item_deleted_before_the_grant_opens_nothing_and_says_so_once(self):
+        """2026-12-21 (Phase G): the coordinator refuses the lock of an item
+        another user deleted before the grant; no editor is built or opened,
+        no lock is kept, and the refusal is one status message."""
+        for name, opener, dialog_name in EDITORS:
+            with self.subTest(name):
+                harness = self.harness(opener, dialog_name)
+                with patch.object(messagebox, "_report") as dialog:
+                    harness.answer(granted=False, message=DELETED)
+                dialog.assert_not_called()
+                self.assertEqual(_FakeDialog.built, [])
+                self.assertEqual(harness.executed, [])
+                self.assertEqual(harness.notices, [DELETED])
                 self.assertEqual(harness.ended, [])
 
     def test_a_grant_whose_catch_up_timed_out_still_opens_and_says_so_once(self):

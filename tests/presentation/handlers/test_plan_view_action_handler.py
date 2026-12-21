@@ -55,6 +55,9 @@ from ost_visualizer.application.dtos.queue_submission_failure import (
 )
 from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.utils.non_cryptographic_random import (
+    NonCryptographicRandom,
+)
 from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_CLOUD,
     ANNOTATION_TYPE_POLYGON,
@@ -114,6 +117,7 @@ from ost_visualizer.presentation.utils.annotation_defaults import (
 )
 from ost_visualizer.presentation.utils.annotation_paste import annotation_paste_anchor
 from ost_visualizer.presentation.utils.font_catalog import resolve_font_definition
+from ost_visualizer.presentation.utils.plan_edit_saves import PlanChangeRestore
 from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
 )
@@ -1455,19 +1459,36 @@ class FakeUndoService:
         self.forward_mutations = []
         self.takeoff_targets = []
         self.annotation_targets = []
+        self.dependencies = []
 
-    def push_local(self, undo, redo, *, takeoff_targets=(), annotation_targets=()):
+    def push_local(
+        self,
+        undo,
+        redo,
+        *,
+        takeoff_targets=(),
+        annotation_targets=(),
+        dependencies=(),
+    ):
         self.takeoff_targets.extend(takeoff_targets)
         self.annotation_targets.extend(annotation_targets)
+        self.dependencies.append(tuple(dependencies))
         self.count += 1
         self.undo = undo
         self.redo = redo
 
     def push(
-        self, undo_submit, redo_submit, *, takeoff_targets=(), annotation_targets=()
+        self,
+        undo_submit,
+        redo_submit,
+        *,
+        takeoff_targets=(),
+        annotation_targets=(),
+        dependencies=(),
     ):
         self.takeoff_targets.extend(takeoff_targets)
         self.annotation_targets.extend(annotation_targets)
+        self.dependencies.append(tuple(dependencies))
         self.count += 1
         self.undo = lambda: undo_submit(lambda _success: None)
         self.redo = lambda: redo_submit(lambda _success: None)
@@ -1480,12 +1501,14 @@ class FakeUndoService:
         *,
         takeoff_targets=(),
         annotation_targets=(),
+        dependencies=(),
     ):
         self.push(
             undo_submit,
             redo_submit,
             takeoff_targets=takeoff_targets,
             annotation_targets=annotation_targets,
+            dependencies=dependencies,
         )
 
     def notify_annotation_deletion(self, bid_ref, identities):
@@ -3437,9 +3460,11 @@ class _PlacementDeferred:
 class _PlacementUndo:
     def __init__(self):
         self.entries = []
+        self.dependencies = []
 
-    def push_for_bid(self, bid_ref, undo_submit, redo_submit, *, label="", **_targets):
+    def push_for_bid(self, bid_ref, undo_submit, redo_submit, *, label="", **targets):
         self.entries.append((bid_ref, undo_submit, redo_submit, label))
+        self.dependencies.append(targets.get("dependencies", ()))
         return object()
 
     def run(self, index, which):
@@ -3553,6 +3578,7 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
         self.assertEqual(
             self.undo.entries[0][3], texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL
         )
+        self.assertEqual(self.undo.dependencies, [(("page", "p1"),)])
 
     def test_undo_and_redo_rewrite_the_placements_on_an_access_bid(self):
         handler = self.handler()
@@ -6836,6 +6862,7 @@ class PlanViewActionHandlerOnTakeoffCreatedTests(_PlanViewActionHandlerFixture):
         self.assertEqual(write.calls[0][3], False)
         self.assertEqual(plan_view.selected, {"100"})
         self.assertEqual(undo.count, 1)
+        self.assertEqual(undo.dependencies, [(("condition", "42"),)])
         self.assertEqual(len(data.added_takeoffs), 1)
         self.assertEqual(data.added_takeoffs[0].uid, "100")
         self.assertEqual(data.added_takeoffs[0].condition_uid, "42")
@@ -7025,6 +7052,7 @@ class PlanViewActionHandlerOnTakeoffCreatedTests(_PlanViewActionHandlerFixture):
             )
         )
         self.assertEqual(undo.count, 1)
+        self.assertEqual(undo.dependencies, [(("condition", "42"),)])
         undo.undo()
         self.assertEqual(len(write.queued_deletes), 1)
         self.assertEqual(write.queued_deletes[0][2], ["501"])
@@ -9788,6 +9816,7 @@ class PlanViewActionHandlerOnPasteRequestedTests(_PlanViewActionHandlerFixture):
         )
         self.assertEqual(plan_view.intelligent_paste_pasted_anchors, [(100.0, 200.0)])
         self.assertEqual(plan_view.selected, {"new-parent", "new-hole"})
+        self.assertEqual(undo.dependencies, [(("condition", "c1"),)])
         undo.undo()
         self.assertEqual(write.delete_calls[-1][1], ["new-parent", "new-hole"])
         write.uid_batches = [["redo-parent"], ["redo-hole"]]
@@ -13065,7 +13094,9 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
                     restored = []
                     complete, abort = self._prepare(
                         handler,
-                        restore=lambda *, restored=restored: restored.append(True),
+                        restore=PlanChangeRestore(
+                            restored.append, [("t1", False, True)]
+                        ),
                         owner_is_current=lambda: False,
                     )
                     plan_view.selected = set()
@@ -13094,7 +13125,7 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
                 restored = []
                 complete, abort = self._prepare(
                     handler,
-                    restore=lambda *, restored=restored: restored.append(True),
+                    restore=PlanChangeRestore(restored.append, [("t1", False, True)]),
                     owner_is_current=lambda: True,
                 )
                 plan_view.selected = set()
@@ -13105,7 +13136,7 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
                     complete(_failed())
                     complete(_failed())
                     abort()
-                self.assertEqual(restored, [True])
+                self.assertEqual(restored, [[("t1", False, True)]])
                 self.assertEqual(plan_view.selected, {"t1"})
                 self.assertEqual(undo.forward_mutations, [])
 
@@ -13671,6 +13702,7 @@ class PlanViewActionHandlerSqlHistoryReplayTests(_PlanViewActionHandlerFixture):
         self.assertEqual(undo.count, 0)
         write.queued_deletes[0][-1](_committed())
         self.assertEqual(undo.count, 1)
+        self.assertEqual(undo.dependencies, [(("condition", "c1"),)])
         undo.undo()
         database_id, payload, _options, restored = write.queued_pastes[0]
         self.assertEqual(database_id, "bid.mdb")
@@ -13729,6 +13761,7 @@ class PlanViewActionHandlerSqlHistoryReplayTests(_PlanViewActionHandlerFixture):
         )
         self.assertEqual(undo.count, 1)
         self.assertEqual([target.uid for target in undo.takeoff_targets], ["new-1"])
+        self.assertEqual(undo.dependencies, [(("condition", "c1"),)])
         undo.undo()
         write.queued_deletes[0][-1](_committed())
         self.assertFalse(undo.takeoff_targets[0].available)
@@ -14371,8 +14404,9 @@ class PlanViewActionHandlerLocalPropertyScopeTests(_PlanViewActionHandlerFixture
         )
 
     def test_an_area_edit_depends_on_the_new_and_the_replaced_areas(self):
-        handler, write, _data, _undo = self._handler()
+        handler, write, _data, undo = self._handler()
         handler.on_assign_to_area(["t1"])
+        self.assertEqual(undo.dependencies, [()])
         self.assertEqual(write.local_property_options[0]["kind"], "takeoff_area")
         self.assertEqual(write.local_property_options[0]["page_uids"], ("p1",))
         self.assertEqual(
@@ -14388,6 +14422,9 @@ class PlanViewActionHandlerLocalPropertyScopeTests(_PlanViewActionHandlerFixture
         self.assertEqual(
             write.local_property_options[0]["dependency_resources"],
             (ResourceRef("condition", "c1", 7), ResourceRef("condition", "c9", 7)),
+        )
+        self.assertEqual(
+            undo.dependencies, [(("condition", "c1"), ("condition", "c9"))]
         )
         undo.undo()
         self.assertEqual(
@@ -15882,9 +15919,10 @@ class PlanViewActionHandlerInterimOutcomeTests(_SqlFlowFixture):
             plan_uids={"t1"},
             takeoff_uids={"t1"},
             page_uids=("p1",),
-            restore=lambda: restored.append(True),
+            restore=PlanChangeRestore(restored.append, [("t1", False, True)]),
         )
         handler._ui_access_manager.allowed_features.discard(Feature.EDIT_PLAN_ITEMS)
+
         complete(_failed())
         self.assertEqual(restored, [])
         self.assertEqual(plan_view.pending_mutation_uids, set())
@@ -18020,6 +18058,7 @@ class PlanViewActionHandlerHistoryParentIdentityTests(_PlanViewActionHandlerFixt
     def test_a_local_delete_undo_restores_under_the_surviving_parent(self):
         handler, _plan_view, write, data, undo = self._handler()
         handler.on_elements_deleted(["H"])
+        self.assertEqual(undo.dependencies, [(("condition", "c1"),)])
         write.next_uids = ["H2"]
         self.assertIs(undo.undo(), True)
         self.assertEqual([spec.parent_uid for spec in write.calls[0][2]], ["P"])
@@ -19849,6 +19888,7 @@ class _RecordingHistory(FakeUndoService):
         *,
         takeoff_targets=(),
         annotation_targets=(),
+        dependencies=(),
     ):
         self.submits = (undo_submit, redo_submit)
         super().push_for_bid(
@@ -19857,6 +19897,7 @@ class _RecordingHistory(FakeUndoService):
             redo_submit,
             takeoff_targets=takeoff_targets,
             annotation_targets=annotation_targets,
+            dependencies=dependencies,
         )
 
     def notify_annotation_deletion(self, bid_ref, identities):
@@ -21615,3 +21656,320 @@ class PlanViewActionHandlerA3GapTests(_PlanViewActionHandlerFixture):
         )
         # op-2 still has x2 pending, so the whole operation is not cancelled
         self.assertEqual(write.cancelled_mutations, [])
+
+
+class MainPlanNumberedSaveRestoreTests(_PlanViewActionHandlerFixture):
+    """Phase C: the main plan numbers each SQL save of an item (PlanEditSaves.begin)
+    and restores only once the item's last save has finished
+    (PlanEditSaves.finish): the newest committed value when a later save failed, or
+    the value before the first failed save when none committed. A failed save never
+    covers a newer move that is still being saved."""
+
+    A = (0.0, 0.0, 10.0, 0.0)
+    B = (1.0, 1.0, 11.0, 1.0)
+    C = (2.0, 2.0, 12.0, 2.0)
+
+    def _sql(self):
+        data = FakeProjectData()
+        data.takeoffs["t1"] = Takeoff(
+            uid="t1", condition_uid="c1", page_uid="p1", position=list(self.A)
+        )
+        data.annotations = [
+            BidAnnotation(uid="a1", annotation_type=kind, page_uid="p1")
+            for kind in ("rect", "text")
+        ]
+        plan_view = FakePlanView(data)
+        write = FakeWriteService()
+        write.sql_collaboration_mutations = True
+        handler = self._paste_handler(
+            plan_view=plan_view, write=write, data=data, undo=FakeUndoService()
+        )
+        return handler, plan_view, write
+
+    def _two_moves(self):
+        handler, plan_view, write = self._sql()
+        handler.on_positions_flushed([("t1", self.A, self.B)], [])
+        handler.on_positions_flushed([("t1", self.B, self.C)], [])
+        self.addCleanup(lambda: handler)
+        return plan_view, write.queued_geometry[0][-1], write.queued_geometry[1][-1]
+
+    def test_a_single_failed_save_restores_its_old_position(self):
+        handler, plan_view, write = self._sql()
+        handler.on_positions_flushed([("t1", self.A, self.B)], [])
+        write.queued_geometry[0][-1](_failed())
+        self.assertEqual(plan_view.restored_positions, [([("t1", self.A, self.B)], [])])
+
+    def test_a_failed_save_does_not_cover_a_newer_move_still_saving(self):
+        plan_view, first, _second = self._two_moves()
+        first(_failed())
+        self.assertEqual(plan_view.restored_positions, [])
+
+    def test_two_failed_saves_end_on_the_position_before_the_first(self):
+        for order in ("in order", "reversed"):
+            with self.subTest(order=order):
+                plan_view, first, second = self._two_moves()
+                for complete in (
+                    (first, second)
+                    if order == "in order"
+                    else (
+                        second,
+                        first,
+                    )
+                ):
+                    complete(_failed())
+                self.assertEqual(
+                    plan_view.restored_positions, [([("t1", self.A, self.C)], [])]
+                )
+
+    def test_a_failed_save_before_a_committed_one_keeps_the_newest_move(self):
+        plan_view, first, second = self._two_moves()
+        first(_failed())
+        second(_committed())
+        self.assertEqual(plan_view.restored_positions, [])
+
+    def test_a_committed_save_before_a_failed_one_shows_the_committed_move(self):
+        for order in ("in order", "reversed"):
+            with self.subTest(order=order):
+                plan_view, first, second = self._two_moves()
+                if order == "in order":
+                    first(_committed())
+                    second(_failed())
+                else:
+                    second(_failed())
+                    first(_committed())
+                self.assertEqual(
+                    plan_view.restored_positions, [([("t1", self.B, self.C)], [])]
+                )
+
+    def test_rotations_follow_the_same_rule(self):
+        handler, plan_view, write = self._sql()
+        handler.on_rotations_flushed([("t1", 0.0, 30.0)])
+        handler.on_rotations_flushed([("t1", 30.0, 60.0)])
+        write.queued_geometry[0][-1](_failed())
+        self.assertEqual(plan_view.restored_rotations, [])
+        write.queued_geometry[1][-1](_failed())
+        self.assertEqual(plan_view.restored_rotations, [[("t1", 0.0, 60.0)]])
+
+    def test_property_saves_follow_the_same_rule(self):
+        cases = (
+            (
+                "on_annotation_styles_flushed",
+                "restored_annotation_styles",
+                ("a1", "rect"),
+                ({"Color": "#000000"}, {"Color": "#111111"}, {"Color": "#222222"}),
+            ),
+            (
+                "on_annotation_text_properties_flushed",
+                "restored_text_properties",
+                ("a1", "text"),
+                ({"Text": "A"}, {"Text": "B"}, {"Text": "C"}),
+            ),
+            (
+                "on_condition_text_properties_flushed",
+                "restored_condition_text_properties",
+                ("t1", "label"),
+                ({"FontSize": 8}, {"FontSize": 9}, {"FontSize": 10}),
+            ),
+        )
+        for flush, restored, identity, (
+            first_value,
+            second_value,
+            third_value,
+        ) in cases:
+            for outcomes, expected in (
+                (("failed", "failed"), [[(*identity, first_value, third_value)]]),
+                (("committed", "failed"), [[(*identity, second_value, third_value)]]),
+                (("failed", "committed"), []),
+            ):
+                for order in ("in order", "reversed"):
+                    with self.subTest(flush=flush, outcomes=outcomes, order=order):
+                        handler, plan_view, write = self._sql()
+                        plan_view.annotation_key_map[("a1", identity[1])] = "a1"
+                        getattr(handler, flush)(
+                            [(*identity, first_value, second_value)]
+                        )
+                        getattr(handler, flush)(
+                            [(*identity, second_value, third_value)]
+                        )
+                        callbacks = [queued[-1] for queued in write.queued_properties]
+                        pairs = list(zip(callbacks, outcomes, strict=True))
+                        if order == "reversed":
+                            pairs.reverse()
+                        for callback, outcome in pairs:
+                            callback(
+                                _committed() if outcome == "committed" else _failed()
+                            )
+                        self.assertEqual(getattr(plan_view, restored), expected)
+
+
+class _RestoringPlanView(FakePlanView):
+    def __init__(self, data):
+        super().__init__(data)
+        self.shown = {}
+
+    def restore_flushed_positions(self, takeoff_changes, ann_changes):
+        super().restore_flushed_positions(takeoff_changes, ann_changes)
+        for uid, old, _new in takeoff_changes:
+            self.shown["position", uid] = old
+        for uid, _kind, old, _new in ann_changes:
+            self.shown["position", uid] = old
+
+    def restore_flushed_rotations(self, rotation_changes):
+        super().restore_flushed_rotations(rotation_changes)
+        for uid, old, _new in rotation_changes:
+            self.shown["rotation", uid] = old
+
+    def restore_annotation_styles(self, changes):
+        super().restore_annotation_styles(changes)
+        for uid, _kind, old, _new in changes:
+            self.shown["style", uid] = old
+
+
+class _MainPlanRestoreModel:
+    SLOTS = (
+        ("position", "t1"),
+        ("position", "t2"),
+        ("position", "a1"),
+        ("rotation", "t1"),
+        ("style", "a1"),
+    )
+    FAIL_SHARE = 0.5
+    REPEAT_SHARE = 0.1
+    COMPLETE_SHARE = 0.55
+
+    def __init__(self, rng):
+        self.rng = rng
+        data = FakeProjectData()
+        for uid in ("t1", "t2"):
+            data.takeoffs[uid] = Takeoff(
+                uid=uid, condition_uid="c1", page_uid="p1", position=[0.0] * 4
+            )
+        annotation = BidAnnotation(uid="a1", annotation_type="rect", page_uid="p1")
+        data.annotations = [annotation]
+        self.plan_view = _RestoringPlanView(data)
+        self.plan_view.annotations["a1"] = annotation
+        self.plan_view.annotation_key_map["a1", "rect"] = "a1"
+        self.write = FakeWriteService()
+        self.write.sql_collaboration_mutations = True
+        self.handler = PlanViewActionHandler(
+            plan_view=self.plan_view,
+            ui_state_manager=FakeUiState(),
+            project_data_svc=data,
+            project_write_svc=self.write,
+            annotation_write_svc=FakeAnnotationWriteService(),
+            page_settings_bar=FakePageSettingsBar(),
+            undo_svc=FakeUndoService(),
+            event_bus=FakeEventBus(),
+            deferred_persistence_manager=FakeDeferredPersistence(),
+            ui_access_manager=FakeAccess({Feature.EDIT_PLAN_ITEMS}),
+        )
+        self.counter = 0
+        self.initial = {slot: self._value(slot[0]) for slot in self.SLOTS}
+        self.plan_view.shown.update(self.initial)
+        self.latest = dict(self.initial)
+        self.committed = {}
+        self.saves = []
+        self.problems = []
+
+    def _value(self, kind):
+        self.counter += 1
+        number = float(self.counter)
+        if kind == "position":
+            return (number, number, number + 10.0, number)
+        if kind == "rotation":
+            return number
+        return {"Color": f"#{self.counter:06d}"}
+
+    def _moves(self, slots):
+        moves = {}
+        for slot in slots:
+            new = self._value(slot[0])
+            moves[slot] = (self.plan_view.shown[slot], new)
+            self.latest[slot] = new
+            self.plan_view.shown[slot] = new
+        return moves
+
+    def _flush(self):
+        kind = self.rng.choice(("position", "rotation", "style"))
+        if kind == "position":
+            uids = self.rng.sample(("t1", "t2", "a1"), self.rng.randint(1, 3))
+            moves = self._moves([("position", uid) for uid in uids])
+            self.handler.on_positions_flushed(
+                [
+                    (uid, old, new)
+                    for (_, uid), (old, new) in moves.items()
+                    if uid != "a1"
+                ],
+                [
+                    (uid, "rect", old, new)
+                    for (_, uid), (old, new) in moves.items()
+                    if uid == "a1"
+                ],
+            )
+            callback = self.write.queued_geometry[-1][-1]
+        elif kind == "rotation":
+            moves = self._moves([("rotation", "t1")])
+            self.handler.on_rotations_flushed(
+                [("t1", old, new) for old, new in moves.values()]
+            )
+            callback = self.write.queued_geometry[-1][-1]
+        else:
+            moves = self._moves([("style", "a1")])
+            self.handler.on_annotation_styles_flushed(
+                [("a1", "rect", old, new) for old, new in moves.values()]
+            )
+            callback = self.write.queued_properties[-1][-1]
+        self.saves.append({"moves": moves, "callback": callback, "done": None})
+
+    def _complete(self, save):
+        number = self.saves.index(save)
+        committed = self.rng.random() >= self.FAIL_SHARE
+        save["done"] = "committed" if committed else "failed"
+        save["callback"](_committed() if committed else _failed())
+        if committed:
+            for slot, (_old, new) in save["moves"].items():
+                if self.committed.get(slot, (-1, None))[0] < number:
+                    self.committed[slot] = (number, new)
+
+    def _check(self, step):
+        pending = {
+            slot
+            for save in self.saves
+            if save["done"] is None
+            for slot in save["moves"]
+        }
+        for slot in self.SLOTS:
+            shown = self.plan_view.shown[slot]
+            settled = self.committed.get(slot, (None, self.initial[slot]))[1]
+            expected = self.latest[slot] if slot in pending else settled
+            if shown != expected:
+                self.problems.append((step, slot, shown, expected))
+
+    def run(self, steps):
+        for step in range(steps):
+            waiting = [save for save in self.saves if save["done"] is None]
+            failed = [save for save in self.saves if save["done"] == "failed"]
+            roll = self.rng.random()
+            if failed and roll < self.REPEAT_SHARE:
+                self.rng.choice(failed)["callback"](_failed())
+            elif waiting and roll < self.COMPLETE_SHARE:
+                self._complete(self.rng.choice(waiting))
+            else:
+                self._flush()
+            self._check(step)
+        for save in self.saves:
+            if save["done"] is None:
+                self._complete(save)
+        self._check(steps)
+        return self.problems
+
+
+def main_plan_restore_hunt(seed, steps=40):
+    return _MainPlanRestoreModel(NonCryptographicRandom(seed)).run(steps)
+
+
+class MainPlanRestoreHuntTests(unittest.TestCase):
+    def test_random_saves_and_outcomes_end_on_the_newest_committed_state(self):
+        for seed in range(200):
+            with self.subTest(seed=seed):
+                self.assertEqual(main_plan_restore_hunt(seed), [])

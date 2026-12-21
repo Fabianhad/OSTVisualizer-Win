@@ -62,6 +62,10 @@ from ost_visualizer.presentation.managers.ui_access_manager import (
 from ost_visualizer.presentation.services.annotation_write_coordinator import (
     AnnotationWriteCoordinator,
 )
+from ost_visualizer.presentation.services.undo_redo_service import (
+    AnnotationHistoryTarget,
+    UndoRedoService,
+)
 from ost_visualizer.presentation.utils.annotation_defaults import (
     get_annotation_style_for_tool as _real_get_annotation_style_for_tool,
     set_annotation_style_for_tool as _real_set_annotation_style_for_tool,
@@ -1764,7 +1768,10 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             get_page=lambda _uid: Page(uid="p1", name="Page"),
         )
         manager._window_undo_service = SimpleNamespace(
-            clear=lambda: calls.append("undo")
+            clear=lambda: calls.append("undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
         )
         manager._refresh_signaler = SimpleNamespace(
             request=lambda: calls.append("refresh")
@@ -2448,6 +2455,53 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._on_annotations_changed(page_uid="p1")
         self.assertEqual(calls, ["refresh", "refresh", "refresh"])
 
+    def _detached_history_manager(self):
+        bid_ref = BidRef("sql-db", "bid-1")
+        view = SimpleNamespace(
+            bid_ref=bid_ref, target_page_uid="page-1", target_named_view_uid=None
+        )
+        manager = DetachedPageViewManager.__new__(DetachedPageViewManager)
+        manager._window = None
+        manager.repository = SimpleNamespace(get_active_view=lambda: view)
+        history = UndoRedoService()
+        history.set_active_bid(bid_ref)
+        for uid in ("50", "51"):
+            history.push(
+                lambda complete: None,
+                lambda complete: None,
+                annotation_targets=(
+                    AnnotationHistoryTarget(bid_ref, "page-1", "text", uid),
+                ),
+                dependencies=(("condition", "c" + uid),),
+            )
+        manager._window_undo_service = history
+        manager._refresh_signaler = SimpleNamespace(request=lambda: None)
+        return manager, history
+
+    def test_a_remote_change_drops_only_the_detached_entries_it_touches(self):
+        manager, history = self._detached_history_manager()
+        manager._on_remote_bid_content_changed(
+            database_id="sql-db",
+            bid_uid="bid-1",
+            families=["annotations"],
+            affected_page_uids_by_family={"annotations": ("page-1",)},
+            resource_uids_by_family={"annotations": ("text/51",)},
+        )
+        self.assertEqual(len(history._undo_stack), 1)
+        self.assertEqual(history._undo_stack[0].annotation_targets[0].uid, "50")
+
+    def test_a_condition_change_drops_only_the_detached_entries_that_use_it(self):
+        manager, history = self._detached_history_manager()
+        manager._on_conditions_changed(
+            database_id="sql-db",
+            bid_uid="bid-1",
+            condition_uids=["c50"],
+            change_operations=["update"],
+            invalidates_undo=True,
+        )
+        self.assertEqual(len(history._undo_stack), 1)
+        self.assertEqual(history._undo_stack[0].annotation_targets[0].uid, "51")
+
     def test_remote_bid_content_refreshes_matching_detached_view(self):
         calls = []
         view = SimpleNamespace(
@@ -2459,7 +2513,10 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._window = None
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager._window_undo_service = SimpleNamespace(
-            clear=lambda: calls.append("undo")
+            clear=lambda: calls.append("undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
         )
         manager._refresh_signaler = SimpleNamespace(
             request=lambda: calls.append("refresh")
@@ -2474,7 +2531,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._on_remote_bid_content_changed(
             database_id="sql-db", bid_uid="bid-1", families=["takeoffs"]
         )
-        self.assertEqual(calls, ["undo", "refresh"])
+        self.assertEqual(calls, ["invalidate-undo", "refresh"])
 
     def test_local_bid_content_completion_preserves_detached_undo_history(self):
         calls = []
@@ -2487,7 +2544,10 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._window = None
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager._window_undo_service = SimpleNamespace(
-            clear=lambda: calls.append("undo")
+            clear=lambda: calls.append("undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
         )
         manager._refresh_signaler = SimpleNamespace(
             request=lambda: calls.append("refresh")
@@ -2513,13 +2573,15 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             families=["takeoffs"],
             defer_plan_projection=True,
         )
-        self.assertEqual(calls, ["refresh", "undo"])
+        self.assertEqual(calls, ["refresh", "invalidate-undo"])
         manager._on_remote_bid_content_changed(
             database_id="sql-db",
             bid_uid="bid-1",
             families=["takeoffs"],
         )
-        self.assertEqual(calls, ["refresh", "undo", "undo", "refresh"])
+        self.assertEqual(
+            calls, ["refresh", "invalidate-undo", "invalidate-undo", "refresh"]
+        )
 
     def test_local_completion_keeps_active_detached_interaction_unlike_remote_change(
         self,
@@ -2572,7 +2634,9 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             prepare_for_authoritative_refresh=lambda: calls.append("cancel"),
         )
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
-        manager._window_undo_service = SimpleNamespace(clear=lambda: None)
+        manager._window_undo_service = SimpleNamespace(
+            clear=lambda: None, invalidate_remote_changes=lambda *_args, **_kwargs: 0
+        )
         manager._refresh_signaler = SimpleNamespace(
             request=lambda: calls.append("refresh")
         )
@@ -2625,7 +2689,10 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         )
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager._window_undo_service = SimpleNamespace(
-            clear=lambda: calls.append("undo")
+            clear=lambda: calls.append("undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
         )
         manager._refresh_signaler = SimpleNamespace(
             request=lambda: calls.append("refresh")
@@ -2773,7 +2840,10 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager.project_data = SimpleNamespace(get_bid=lambda _bid_ref: object())
         manager._window_undo_service = SimpleNamespace(
-            clear=lambda: calls.append("undo")
+            clear=lambda: calls.append("undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
         )
         manager._refresh_signaler = SimpleNamespace(
             request=lambda: calls.append("refresh")
@@ -2789,7 +2859,10 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager.project_data = SimpleNamespace(get_bid=lambda _bid_ref: None)
         manager._window_undo_service = SimpleNamespace(
-            clear=lambda: calls.append("undo")
+            clear=lambda: calls.append("undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
         )
         manager._refresh_signaler = SimpleNamespace(
             request=lambda: calls.append("refresh")
@@ -2804,7 +2877,10 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._window = None
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager._window_undo_service = SimpleNamespace(
-            clear=lambda: calls.append("undo")
+            clear=lambda: calls.append("undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
         )
         manager._refresh_signaler = SimpleNamespace(
             request=lambda: calls.append("refresh")
@@ -2817,7 +2893,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._on_remote_areas_changed(database_id="sql-db", bid_uid="bid-1")
         self.assertEqual(
             calls,
-            ["undo", "refresh", "undo", "refresh"],
+            ["invalidate-undo", "refresh", "invalidate-undo", "refresh"],
         )
         manager._on_conditions_changed(
             database_id="sql-db",
@@ -2825,7 +2901,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             changed_fields=["name"],
         )
         self.assertEqual(calls[-1], "refresh")
-        self.assertEqual(calls.count("undo"), 2)
+        self.assertEqual(calls.count("invalidate-undo"), 2)
         manager._window_undo_service = None
         manager._on_conditions_changed(
             database_id="sql-db",
@@ -2858,7 +2934,10 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         )
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager._window_undo_service = SimpleNamespace(
-            clear=lambda: calls.append("undo")
+            clear=lambda: calls.append("undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
         )
         manager._refresh_signaler = SimpleNamespace(
             request=lambda: calls.append("refresh")
@@ -2890,7 +2969,10 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         )
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager._window_undo_service = SimpleNamespace(
-            clear=lambda: calls.append("undo")
+            clear=lambda: calls.append("undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
         )
         manager._refresh_signaler = SimpleNamespace(
             request=lambda: calls.append("refresh")
@@ -2904,14 +2986,14 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             database_id="sql-db",
             bid_uid="bid-1",
         )
-        self.assertEqual(calls, ["cancel", "undo", "refresh"])
+        self.assertEqual(calls, ["cancel", "invalidate-undo", "refresh"])
         calls.clear()
         manager._on_remote_areas_changed(
             database_id="sql-db",
             bid_uid="bid-1",
             defer_plan_projection=True,
         )
-        self.assertEqual(calls, ["undo"])
+        self.assertEqual(calls, ["invalidate-undo"])
         calls.clear()
         blocked[0] = True
         manager._on_conditions_changed(
@@ -2920,7 +3002,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             changed_fields=["notes"],
             invalidates_undo=True,
         )
-        self.assertEqual(calls, ["undo"])
+        self.assertEqual(calls, ["invalidate-undo"])
 
     def test_deleted_bid_areas_clear_undo_only_for_the_displayed_bid(self):
         calls = []
@@ -2928,7 +3010,10 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager = DetachedPageViewManager.__new__(DetachedPageViewManager)
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager._window_undo_service = SimpleNamespace(
-            clear=lambda: calls.append("undo")
+            clear=lambda: calls.append("undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
         )
         manager._on_bid_areas_deleted("sql-db", "other-bid", ["area-1"])
         manager._on_bid_areas_deleted("other-db", "bid-1", ["area-1"])
@@ -5325,7 +5410,14 @@ def _handler_manager(view, *, window=True, current=None, undo=True, calls=None):
         else None
     )
     manager._window_undo_service = (
-        SimpleNamespace(clear=lambda: calls.append("undo")) if undo else None
+        SimpleNamespace(
+            clear=lambda: calls.append("undo"),
+            invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
+                "invalidate-undo"
+            ),
+        )
+        if undo
+        else None
     )
     manager._refresh_signaler = SimpleNamespace(request=lambda: calls.append("refresh"))
     manager._get_page_data = lambda _view: "page-data"
@@ -5528,11 +5620,11 @@ class DetachedHandlerBranchTests(unittest.TestCase):
                     "families": ["pages"],
                     "affected_page_uids_by_family": {"pages": ("p2",)},
                 },
-                ["cancel", "undo", "invalidate", "refresh"],
+                ["cancel", "invalidate-undo", "invalidate", "refresh"],
             ),
             "pages with unchanged sources": (
                 {"families": ["pages"], "image_sources_unchanged": True},
-                ["cancel", "undo", "refresh"],
+                ["cancel", "invalidate-undo", "refresh"],
             ),
             "pages elsewhere": (
                 {
@@ -5550,11 +5642,11 @@ class DetachedHandlerBranchTests(unittest.TestCase):
             ),
             "annotations deferred": (
                 {"families": ["annotations"], "defer_plan_projection": True},
-                ["cancel", "undo", "reconcile", "navigation"],
+                ["cancel", "invalidate-undo", "reconcile", "navigation"],
             ),
             "annotations projected": (
                 {"families": ["annotations"]},
-                ["cancel", "undo", "reconcile", "refresh"],
+                ["cancel", "invalidate-undo", "reconcile", "refresh"],
             ),
             "takeoffs elsewhere": (
                 {
@@ -5565,7 +5657,7 @@ class DetachedHandlerBranchTests(unittest.TestCase):
             ),
             "takeoffs on the page": (
                 {"families": ["takeoffs"]},
-                ["cancel", "undo", "refresh"],
+                ["cancel", "invalidate-undo", "refresh"],
             ),
             "layers elsewhere": (
                 {
@@ -5581,7 +5673,7 @@ class DetachedHandlerBranchTests(unittest.TestCase):
             ),
             "deferred pages": (
                 {"families": ["pages"], "defer_plan_projection": True},
-                ["cancel", "undo"],
+                ["cancel", "invalidate-undo"],
             ),
         }
         for label, (kwargs, expected) in cases.items():
@@ -5628,12 +5720,12 @@ class DetachedHandlerBranchTests(unittest.TestCase):
             (
                 "undo invalidation of a plan change",
                 {"changed_fields": ["name"], "invalidates_undo": True},
-                ["cancel", "undo", "refresh"],
+                ["cancel", "invalidate-undo", "refresh"],
             ),
             (
                 "undo invalidation of a non-plan change",
                 {"changed_fields": ["notes"], "invalidates_undo": True},
-                ["undo"],
+                ["invalidate-undo"],
             ),
             (
                 "deferred plan change",
@@ -5642,7 +5734,7 @@ class DetachedHandlerBranchTests(unittest.TestCase):
                     "invalidates_undo": True,
                     "defer_plan_projection": True,
                 },
-                ["cancel", "undo"],
+                ["cancel", "invalidate-undo"],
             ),
         )
         for label, kwargs, expected in cases:
@@ -5667,9 +5759,13 @@ class DetachedHandlerBranchTests(unittest.TestCase):
 
     def test_remote_area_changes_cancel_interaction_for_the_displayed_bid_only(self):
         for label, kwargs, expected in (
-            ("remote", {}, ["cancel", "undo", "refresh"]),
+            ("remote", {}, ["cancel", "invalidate-undo", "refresh"]),
             ("local completion", {"local_completion": True}, ["refresh"]),
-            ("deferred", {"defer_plan_projection": True}, ["cancel", "undo"]),
+            (
+                "deferred",
+                {"defer_plan_projection": True},
+                ["cancel", "invalidate-undo"],
+            ),
         ):
             with self.subTest(case=label):
                 manager, calls = _handler_manager(_view())
@@ -7698,11 +7794,11 @@ class DetachedEventPathIdentityTests(unittest.TestCase):
                     changed_fields=["name"],
                     invalidates_undo=True,
                 )
-                self.assertEqual(calls, ["cancel", "undo", "refresh"])
+                self.assertEqual(calls, ["cancel", "invalidate-undo", "refresh"])
             with self.subTest(remote_areas_changed=label):
                 manager, calls = self._manager(displayed=displayed)
                 manager._on_remote_areas_changed(database_id=event_path, bid_uid="7")
-                self.assertEqual(calls, ["cancel", "undo", "refresh"])
+                self.assertEqual(calls, ["cancel", "invalidate-undo", "refresh"])
 
     def test_condition_events_for_another_database_or_bid_are_still_ignored(self):
         for label, other in self.OTHERS:

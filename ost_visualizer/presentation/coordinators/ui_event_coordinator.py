@@ -17,6 +17,7 @@ from ...application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ...application.dtos.collaboration_dtos import (
     ChangeOperation,
     CollaborationStatus,
+    ConflictDependency,
     EditLeaseHandle,
     EditLeaseLoss,
     EditLeaseResult,
@@ -74,6 +75,7 @@ from ...shared.texts import (
     PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from ..config import TAB_INDEX_PROJECTS, TAB_INDEX_SUMMARY, TAB_INDEX_TAKEOFF
@@ -114,6 +116,10 @@ from ..modes.cursor import (
     CURSOR_MODE_SELECT,
 )
 from ..services.modal_edit_lease_session import ModalEditLeaseSession
+from ..services.undo_redo_service import (
+    condition_history_changes,
+    remote_content_history_changes,
+)
 from ..texts import (
     LAYERS_DIALOG_TITLE_DELETE_LAYER,
     LAYERS_DIALOG_TITLE_MOVE_LAYER,
@@ -170,6 +176,9 @@ from ..texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_LAYER_IS_A_LOCKED_TEMPLATE,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_UNCONFIRMED,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_DELETED,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_IT_USES,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
     UI_EVENT_COORDINATOR_TITLE_ADJUST_IMAGES,
     UI_EVENT_COORDINATOR_TITLE_BID_AREAS,
@@ -269,6 +278,16 @@ _STALE_ITEM_LABELS = {
     ),
     CollaborationResourceType.CONDITION_TYPE.value: (
         UI_EVENT_COORDINATOR_LABEL_A_CONDITION_TYPE
+    ),
+}
+
+
+_STALE_NOTICES = {
+    ConflictDependency.CHANGED.value: (
+        UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_IT_USES
+    ),
+    ConflictDependency.DELETED.value: (
+        UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_DELETED
     ),
 }
 
@@ -3975,7 +3994,12 @@ class UIEventCoordinator:
                 bid_uid,
             )
         if self._undo_service and changed_families and not local_completion:
-            self._undo_service.clear()
+            resources, unknown_types = remote_content_history_changes(
+                changed_families, changed_uids
+            )
+            self._undo_service.invalidate_remote_changes(
+                BidRef(database_id, bid_uid), resources, unknown_types
+            )
         if pages_changed and not local_completion:
             changed_page_uids = changed_uids.get(
                 CollaborationResourceFamily.PAGES.value
@@ -4230,7 +4254,12 @@ class UIEventCoordinator:
         else:
             self._reconcile_active_placement()
         if self._undo_service and invalidates_undo:
-            self._undo_service.clear()
+            resources, unknown_types = condition_history_changes(
+                condition_uids or (), operations
+            )
+            self._undo_service.invalidate_remote_changes(
+                selected, resources, unknown_types
+            )
         valid_highlights = self._validate_condition_uids(
             self.ui_state_manager.highlighted_condition_uids
         )
@@ -4285,7 +4314,9 @@ class UIEventCoordinator:
         ):
             self._prepare_plan_for_authoritative_refresh()
         if self._undo_service and not local_completion:
-            self._undo_service.clear()
+            self._undo_service.invalidate_remote_changes(
+                selected, unknown_types=("area",)
+            )
         if self._page_settings_bar and not page_controls_projected:
             selected_area_uid = self._page_settings_bar.get_selected_area_uid()
             bid_areas = self.project_data.get_area_uids_with_takeoff()
@@ -4618,6 +4649,7 @@ class UIEventCoordinator:
         blocks_database: bool = True,
         draft_id: str = "",
         allowed_actions: list[str] | None = None,
+        dependency: str = "",
     ) -> None:
         if blocks_database:
             self._sql_collaboration.enter_conflict(database_id, message)
@@ -4628,7 +4660,7 @@ class UIEventCoordinator:
                 int(bid_uid) if bid_uid else None,
             )
             if not (draft_id or allowed_actions):
-                self._report_dropped_stale_write(resource, message)
+                self._report_dropped_stale_write(resource, message, dependency)
                 return
             self._stale_write_recoveries = self._stale_write_recoveries | {database_id}
             self._sql_collaboration.enter_resource_conflict(
@@ -4678,15 +4710,24 @@ class UIEventCoordinator:
             == SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR
         )
 
-    def _report_dropped_stale_write(self, resource: ResourceRef, message: str) -> None:
+    def _report_dropped_stale_write(
+        self, resource: ResourceRef, message: str, dependency: str = ""
+    ) -> None:
         logger.info(
             UI_EVENT_COORDINATOR_LOG_STALE_SQL_WRITE_WAS_DROPPED,
             resource.resource_type,
             resource.resource_id,
             message,
         )
+        notice = _STALE_NOTICES.get(
+            dependency,
+            UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_UNCONFIRMED
+            if message
+            == SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL
+            else UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED,
+        )
         self._on_status_notice(
-            UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED.format(
+            notice.format(
                 item=_STALE_ITEM_LABELS.get(
                     resource.resource_type, UI_EVENT_COORDINATOR_LABEL_THIS_ITEM
                 )

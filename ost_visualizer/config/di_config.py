@@ -32,6 +32,7 @@ from ..application.services.sql_collaboration_coordinator import (
     SqlCollaborationServices,
 )
 from ..application.services.sql_workspace_state_service import SqlWorkspaceStateService
+from ..application.services.waiting_sql_change_keeper import WaitingSqlChangeKeeper
 from ..domain.aggregates.config_aggregate import ConfigAggregate
 from ..domain.entities.ai_changeset import apply_block_for
 from ..domain.entities.config import Config
@@ -50,6 +51,9 @@ from ..infrastructure.persistence.repositories.json_config_repository import (
 )
 from ..infrastructure.persistence.repositories.json_pending_sql_operation_repository import (
     JsonPendingSqlOperationRepository,
+)
+from ..infrastructure.persistence.repositories.json_waiting_sql_change_journal import (
+    JsonWaitingSqlChangeJournal,
 )
 from ..infrastructure.persistence.repositories.memory_annotation_view_repository import (
     MemoryAnnotationViewRepository,
@@ -229,6 +233,14 @@ def configure_application(log_dir: Path | None = None) -> ServiceContainer:
         supported_schema_version=SQL_SCHEMA_V1.version,
         pending_mutations=pending_mutations,
         operation_journal=JsonPendingSqlOperationRepository(logger=logger),
+        waiting_changes=WaitingSqlChangeKeeper(
+            JsonWaitingSqlChangeJournal(logger=logger)
+        ),
+    )
+    collaboration.set_waiting_change_replayer(
+        lambda database_id, replays: container.get(
+            "project_write_service"
+        ).replay_waiting_changes(database_id, replays)
     )
     container.register_instance("sql_collaboration_coordinator", collaboration)
     container.register_singleton(

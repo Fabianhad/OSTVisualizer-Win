@@ -2,6 +2,8 @@ import unittest
 from unittest.mock import Mock
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    ConcurrencyToken,
+    ConflictDependency,
     ResourceRef,
     SynchronizationConflict,
     SynchronizationConflictKind,
@@ -9,6 +11,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_event_bus import IEventBus
 from ost_visualizer.application.services.synchronization_conflict_publisher import (
+    conflict_dependency,
     publish_synchronization_conflict,
 )
 from ost_visualizer.infrastructure.events.event_bus import EventBus
@@ -119,6 +122,7 @@ class PublishSynchronizationConflictThroughTheRealBusTests(unittest.TestCase):
                             "blocks_database": expected,
                             "draft_id": "",
                             "allowed_actions": [],
+                            "dependency": "",
                         }
                     ],
                 )
@@ -132,3 +136,55 @@ class PublishSynchronizationConflictThroughTheRealBusTests(unittest.TestCase):
         self.assertEqual(len(received), 1)
         self.assertIs(received[0]["blocks_database"], False)
         self.assertEqual(received[0]["bid_uid"], "")
+
+
+OLD = ConcurrencyToken(bytes(8))
+NEW = ConcurrencyToken(bytes(7) + b"\x01")
+PLACEMENT = ResourceRef("takeoff", "10", 7)
+CONDITION = ResourceRef("condition", "42", 7)
+PAGE = ResourceRef("page", "20", 7)
+
+
+class ConflictDependencyTests(unittest.TestCase):
+    def _received(self, conflict, own_resources):
+        bus = EventBus()
+        received = []
+        bus.subscribe(
+            AppEvents.SYNCHRONIZATION_CONFLICT,
+            lambda **payload: received.append(payload),
+        )
+        publish_synchronization_conflict(bus, conflict, own_resources)
+        return received
+
+    def test_a_refusal_on_the_written_item_names_no_dependency(self):
+        for own_resources in ((), (PLACEMENT,), (PLACEMENT, CONDITION)):
+            with self.subTest(own_resources=own_resources):
+                conflict = SynchronizationConflict(
+                    "db", PLACEMENT, "stale", expected=OLD, actual=NEW
+                )
+                self.assertEqual(conflict_dependency(conflict, own_resources), "")
+                self.assertEqual(
+                    self._received(conflict, own_resources)[0]["dependency"], ""
+                )
+
+    def test_a_changed_dependency_is_published_as_changed(self):
+        conflict = SynchronizationConflict(
+            "db", CONDITION, "stale", expected=OLD, actual=NEW
+        )
+        received = self._received(conflict, (PLACEMENT,))
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0]["resource_type"], "condition")
+        self.assertEqual(received[0]["dependency"], ConflictDependency.CHANGED.value)
+
+    def test_a_deleted_dependency_is_published_as_deleted(self):
+        conflict = SynchronizationConflict("db", PAGE, "An item was deleted.")
+        received = self._received(conflict, (PLACEMENT,))
+        self.assertEqual(received[0]["resource_type"], "page")
+        self.assertEqual(received[0]["dependency"], ConflictDependency.DELETED.value)
+
+    def test_a_session_conflict_on_a_dependency_still_blocks_the_database(self):
+        conflict = SynchronizationConflict(
+            "db", CONDITION, "lost", kind=SynchronizationConflictKind.SESSION
+        )
+        received = self._received(conflict, (PLACEMENT,))
+        self.assertIs(received[0]["blocks_database"], True)

@@ -1159,19 +1159,36 @@ class FakeUndoService:
         self.forward_mutations = []
         self.takeoff_targets = []
         self.annotation_targets = []
+        self.dependencies = []
 
-    def push_local(self, undo, redo, *, takeoff_targets=(), annotation_targets=()):
+    def push_local(
+        self,
+        undo,
+        redo,
+        *,
+        takeoff_targets=(),
+        annotation_targets=(),
+        dependencies=(),
+    ):
         self.takeoff_targets.extend(takeoff_targets)
         self.annotation_targets.extend(annotation_targets)
+        self.dependencies.append(tuple(dependencies))
         self.count += 1
         self.undo = undo
         self.redo = redo
 
     def push(
-        self, undo_submit, redo_submit, *, takeoff_targets=(), annotation_targets=()
+        self,
+        undo_submit,
+        redo_submit,
+        *,
+        takeoff_targets=(),
+        annotation_targets=(),
+        dependencies=(),
     ):
         self.takeoff_targets.extend(takeoff_targets)
         self.annotation_targets.extend(annotation_targets)
+        self.dependencies.append(tuple(dependencies))
         self.count += 1
         self.undo = lambda: undo_submit(lambda _success: None)
         self.redo = lambda: redo_submit(lambda _success: None)
@@ -1184,12 +1201,14 @@ class FakeUndoService:
         *,
         takeoff_targets=(),
         annotation_targets=(),
+        dependencies=(),
     ):
         self.push(
             undo_submit,
             redo_submit,
             takeoff_targets=takeoff_targets,
             annotation_targets=annotation_targets,
+            dependencies=dependencies,
         )
 
     def notify_annotation_deletion(self, bid_ref, identities):

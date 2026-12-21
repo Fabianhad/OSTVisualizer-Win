@@ -369,6 +369,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
     def _init_runtime_state(self, config: DetachedPageViewWindowConfig) -> None:
         self._annotation_edit_saves = PlanEditSaves()
+        self._annotation_restore_saves = PlanEditSaves()
         self._completed_sql_mutation_ids: set[str] = set()
         self._geometry_edit_lease_handle: EditLeaseHandle | None = None
         self._geometry_edit_lease_request_id = ""
@@ -2250,7 +2251,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         db_path: str,
         property_kind: str,
         changes: list,
-        restore: Callable[[], None],
+        restore: Callable[[list], None],
     ) -> None:
         bid_ref = self.view.bid_ref if self.view else None
         if bid_ref is None:
@@ -2278,6 +2279,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         page_identities = self._capture_page_identities(page_uids)
         self._set_annotation_items_pending(bid_ref, identities, True)
         selection_revision = self.plan_view.begin_deferred_selection()
+        finish_restore = self._annotation_restore_saves.begin_changes(
+            bid_ref, {property_kind: changes}
+        )
         window_ref = weakref.ref(self)
         failure_delivered = False
 
@@ -2300,16 +2304,26 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 failure_delivered = True
             current_keys = window._annotation_keys_for_identities(identities)
             window._set_annotation_items_pending(bid_ref, identities, False)
-            if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                window._notify_lock_refusal(result, identities)
-                if window._editing_enabled() and window._annotation_context_is_current(
+            due = finish_restore(
+                result.outcome_status == MutationOutcomeStatus.COMMITTED
+            ).get(property_kind)
+            restorable = window._editing_enabled() and (
+                window._annotation_context_is_current(
                     bid_ref,
                     page_uids,
                     page_identities,
+                )
+            )
+            if due and restorable:
+                restore(due)
+            if result.outcome_status != MutationOutcomeStatus.COMMITTED:
+                window._notify_lock_refusal(result, identities)
+                if (
+                    restorable
+                    and window.plan_view.selection_revision == selection_revision
                 ):
-                    restore()
-                    if window.plan_view.selection_revision == selection_revision:
-                        window.plan_view.set_selected_uids(current_keys)
+                    window.plan_view.set_selected_uids(current_keys)
+
                 if window._undo_svc is not None:
                     window._undo_svc.finish_forward_mutation(history_token)
                 return
@@ -2861,7 +2875,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 db_path,
                 "annotation_text",
                 changes,
-                lambda: self.plan_view.restore_annotation_text_properties(changes),
+                self.plan_view.restore_annotation_text_properties,
             )
             return
         new_updates = [
@@ -2916,8 +2930,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 db_path,
                 "annotation_style",
                 changes,
-                lambda: self.plan_view.restore_annotation_styles(changes),
+                self.plan_view.restore_annotation_styles,
             )
+
             return
         new_updates = [
             (uid, ann_type, dict(new_style))

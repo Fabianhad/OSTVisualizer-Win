@@ -1529,6 +1529,18 @@ UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED = (
     "Your change to {item} was not applied because it was changed in another "
     "session first. The newer version is shown now."
 )
+UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_UNCONFIRMED = (
+    "Your change to {item} was not applied because its current version could "
+    "not be confirmed. The newer version is shown now."
+)
+UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_IT_USES = (
+    "Your change was not applied because {item} it uses was changed in another "
+    "session first. The newer version is shown now."
+)
+UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_DELETED = (
+    "Your change was not applied because {item} it uses was deleted in another session."
+)
+
 UI_EVENT_COORDINATOR_LABEL_THIS_ITEM = "this item"
 UI_EVENT_COORDINATOR_LABEL_A_TAKEOFF = "a takeoff"
 UI_EVENT_COORDINATOR_LABEL_AN_ANNOTATION = "an annotation"

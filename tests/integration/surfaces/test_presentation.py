@@ -7,7 +7,7 @@ import uuid
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from contextlib import ExitStack
@@ -121,6 +121,7 @@ from ost_visualizer.presentation.services.undo_redo_service import UndoRedoServi
 from ost_visualizer.presentation.texts import (
     VIEW_CONTEXT_MENU_ACTION_PX,
 )
+from ost_visualizer.presentation.utils.plan_edit_saves import PlanChangeRestore
 from ost_visualizer.presentation.utils.qt_callback_bridge import QtVoidCallback
 from ost_visualizer.presentation.utils.qt_lifecycle import delete_later_if_valid
 from ost_visualizer.presentation.visualization.native_page_plane import (
@@ -2093,8 +2094,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         )
         if kind == "properties":
             self.assertEqual(
-                restore.call_count,
-                int(outcome == MutationOutcomeStatus.REJECTED),
+                restore.call_args_list,
+                [call([("old", "rect", {"Width": 1.0}, {"Width": 4.0})])]
+                * int(outcome == MutationOutcomeStatus.REJECTED),
             )
         self.assertEqual(set(surface.get_selected_uids()), expected)
         self.assertEqual(bool(surface._selection_items), bool(expected))
@@ -2129,11 +2131,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             before = {"Width": 1.0}
             after = {"Width": 4.0}
             style_changes = [("old", "rect", before, after)]
-            restore.side_effect = (
-                lambda *, style_changes=style_changes, surface=surface: (
-                    surface.restore_annotation_styles(style_changes)
-                )
-            )
+            restore.side_effect = surface.restore_annotation_styles
             if detached:
                 self.detached._queue_sql_annotation_properties(
                     self.bid_ref.file_path,
@@ -2150,7 +2148,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     plan_uids={"old"},
                     annotation_identities={("old", "rect")},
                     page_uids=(self.data.page.uid,),
-                    restore=restore,
+                    restore=PlanChangeRestore(restore, style_changes),
                 )
             return write.queued_properties[-1][-1]
         if detached:

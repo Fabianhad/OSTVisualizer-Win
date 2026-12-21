@@ -33,6 +33,9 @@ from ost_visualizer.presentation.handlers.plan_view_action_handler import (
 )
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.utils import messagebox
+from ost_visualizer.shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THIS_ITEM_WAS_DELETED_BY_ANOTHER,
+)
 from tests.integration.surfaces.test_own_completion_projection import (
     _ALL_KINDS,
     _annotation,
@@ -50,6 +53,7 @@ from tests.presentation.handlers.test_plan_view_action_handler import (
 )
 
 HELD = "This item is being edited by Alice on PC-7."
+DELETED = SQL_COLLABORATION_COORDINATOR_MESSAGE_THIS_ITEM_WAS_DELETED_BY_ANOTHER
 
 
 class _NoticeBus(FakeEventBus):
@@ -489,6 +493,78 @@ class PlacedItemIsLockedTests(_Case):
                 for _db, resources, *_rest in surface.write.edit_lease_requests
             )
         )
+
+
+class ItemDeletedBeforeTheGrantTests(_Case):
+    """2026-12-21 (Phase G): the coordinator refuses the lock of an item another
+    user deleted before the grant with DELETED. Every plan surface takes it as
+    any refusal: one status message, no dialog, nothing left selected, no text
+    toolbar or inline editor, and a drag or nudge writes nothing."""
+
+    @staticmethod
+    def flushed(plan):
+        moves = []
+        plan.positions_flushed.connect(lambda *args: moves.append(args))
+        return moves
+
+    @staticmethod
+    def drag(plan, uid):
+        plan.resize(800, 600)
+        plan.show()
+        (item, *_rest) = plan._uid_to_items[uid]
+        start = plan.mapFromScene(item.sceneBoundingRect().center())
+        end = start + QtCore.QPoint(40, 25)
+        viewport = plan.viewport()
+        QTest.mousePress(viewport, QtCore.Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(viewport, end)
+        QTest.mouseRelease(viewport, QtCore.Qt.MouseButton.LeftButton, pos=end)
+
+    def assert_nothing_written(self, write, moves):
+        self.assertEqual(moves, [])
+        self.assertEqual(write.queued_geometry, [])
+        annotation_writes = write.annotation_write_service
+        if annotation_writes is not None:
+            self.assertEqual(annotation_writes.position_calls, [])
+        self.assertEqual(self.dialogs, [])
+
+    def test_the_toolbar_and_the_inline_editor_stay_closed(self):
+        surface = self.surface()
+        surface.click("42", double=True)
+        surface.answer(False, DELETED)
+        self.assertFalse(surface.toolbar_visible())
+        self.assertFalse(surface.editing())
+        self.assertEqual(set(surface.plan.get_selected_uids()), set())
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(surface.shown_notices, [DELETED])
+
+    def test_a_drag_or_nudge_of_the_deleted_item_writes_nothing(self):
+        surface = self.surface()
+        plan = surface.plan
+        moves = self.flushed(plan)
+        self.drag(plan, "42")
+        self.assertEqual(surface.requested(), {"text/42"})
+        QTest.keyClick(plan, QtCore.Qt.Key.Key_Right)
+        surface.answer(False, DELETED)
+        QTest.keyClick(plan, QtCore.Qt.Key.Key_Right)
+        self.assertEqual(set(plan.get_selected_uids()), set())
+        self.drag(plan, "42")
+        self.assertEqual(len(surface.write.edit_lease_requests), 2)
+        self.assert_nothing_written(surface.write, moves)
+        self.assertEqual(surface.shown_notices, [DELETED])
+
+    def test_the_detached_window_drops_the_item_with_one_message(self):
+        harness = DetachedWindowTextLockTests.window(self)
+        plan = harness.plan
+        moves = self.flushed(plan)
+        plan.set_selected_uids({"42"})
+        plan._select_text_annotation_label("42")
+        QTest.keyClick(plan, QtCore.Qt.Key.Key_Right)
+        DetachedWindowTextLockTests.answer(self, harness, False, DELETED)
+        QTest.keyClick(plan, QtCore.Qt.Key.Key_Right)
+        self.assertFalse(harness.toolbar_visible())
+        self.assertEqual(set(plan.get_selected_uids()), set())
+        self.assert_nothing_written(harness.write, moves)
+        self.assertEqual(harness.window.statusBar().currentMessage(), DELETED)
 
 
 class DetachedWindowTextLockTests(_Case):

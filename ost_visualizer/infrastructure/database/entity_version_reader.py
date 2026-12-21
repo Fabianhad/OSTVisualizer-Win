@@ -14,6 +14,10 @@ _VERSION_COLUMNS = (
     "SELECT [ResourceType], [ResourceId], [BidUID], [Token] "
     "FROM [ostv].[EntityVersions] WHERE "
 )
+_STATE_COLUMNS = (
+    "SELECT [ResourceType], [ResourceId], [BidUID], [Token], [IsDeleted] "
+    "FROM [ostv].[EntityVersions] WHERE "
+)
 _RESOURCE_KEY_PREDICATE = "([ResourceType]=? AND [ResourceId]=?)"
 
 if TYPE_CHECKING:
@@ -49,13 +53,28 @@ class DatabaseEntityVersionReader(IEntityVersionReader):
     def read_resource_versions(
         self, database_id: str, resources: tuple[ResourceRef, ...]
     ) -> dict[ResourceRef, ConcurrencyToken]:
+        return _versions_from_rows(
+            self._read_keyed_rows(database_id, resources, _VERSION_COLUMNS)
+        )
+
+    def read_resource_states(
+        self, database_id: str, resources: tuple[ResourceRef, ...]
+    ) -> tuple[dict[ResourceRef, ConcurrencyToken], frozenset[ResourceRef]]:
+        rows = self._read_keyed_rows(database_id, resources, _STATE_COLUMNS)
+        return _versions_from_rows(rows), frozenset(
+            _resource_from_row(row) for row in rows if row[4]
+        )
+
+    def _read_keyed_rows(
+        self, database_id: str, resources: tuple[ResourceRef, ...], columns: str
+    ) -> list:
         keys = tuple(
             dict.fromkeys(
                 (resource.resource_type, resource.resource_id) for resource in resources
             )
         )
         if not keys or not self._is_versioned(database_id):
-            return {}
+            return []
         rows = []
         request = self._requests.request(database_id, read_only=True)
         with (
@@ -65,12 +84,11 @@ class DatabaseEntityVersionReader(IEntityVersionReader):
             for start in range(0, len(keys), _RESOURCE_KEYS_PER_STATEMENT):
                 chunk = keys[start : start + _RESOURCE_KEYS_PER_STATEMENT]
                 cursor.execute(
-                    _VERSION_COLUMNS
-                    + " OR ".join((_RESOURCE_KEY_PREDICATE,) * len(chunk)),
+                    columns + " OR ".join((_RESOURCE_KEY_PREDICATE,) * len(chunk)),
                     *(value for key in chunk for value in key),
                 )
                 rows.extend(cursor.fetchall())
-        return _versions_from_rows(rows)
+        return rows
 
     def _is_versioned(self, database_id: str) -> bool:
         descriptor = self._registry.resolve(database_id)
@@ -99,12 +117,16 @@ class DatabaseEntityVersionReader(IEntityVersionReader):
         return _versions_from_rows(rows)
 
 
+def _resource_from_row(row) -> ResourceRef:
+    return ResourceRef(
+        str(row[0]),
+        str(row[1]),
+        int(row[2]) if row[2] is not None else None,
+    )
+
+
 def _versions_from_rows(rows) -> dict[ResourceRef, ConcurrencyToken]:
     return {
-        ResourceRef(
-            str(row[0]),
-            str(row[1]),
-            int(row[2]) if row[2] is not None else None,
-        ): (ConcurrencyToken.from_database(row[3]))
+        _resource_from_row(row): (ConcurrencyToken.from_database(row[3]))
         for row in rows
     }
