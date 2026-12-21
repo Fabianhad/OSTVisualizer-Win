@@ -18,6 +18,15 @@ from ...domain.entities.database_descriptor import DatabaseBackend
 from ...domain.services.file_error_reasons import file_error_reason
 from ...shared.texts import (
     LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
+    SQL_COLLABORATION_COORDINATOR_LABEL_ANNOTATION,
+    SQL_COLLABORATION_COORDINATOR_LABEL_DELETION,
+    SQL_COLLABORATION_COORDINATOR_LABEL_GEOMETRY,
+    SQL_COLLABORATION_COORDINATOR_LABEL_PAGE_SETTINGS,
+    SQL_COLLABORATION_COORDINATOR_LABEL_PASTE,
+    SQL_COLLABORATION_COORDINATOR_LABEL_PLACEMENT,
+    SQL_COLLABORATION_COORDINATOR_LABEL_PROJECT,
+    SQL_COLLABORATION_COORDINATOR_LABEL_PROJECT_IMPORT,
+    SQL_COLLABORATION_COORDINATOR_LABEL_TAKEOFF_PROPERTIES,
     SQL_COLLABORATION_COORDINATOR_LOG_A_RELOAD_IS_ALREADY_PENDING,
     SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_IS_SCHEDULED,
     SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_WAS_STARTED,
@@ -40,8 +49,11 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_SQL_COLLABORATION_EDIT_LOCK_COULD,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_EDIT_LEASE_REQUIRES_AT_LEAST,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_WERE_NOT_SAVED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE_2,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_ONE_CHANGE_WAS_NOT_SAVED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RECOVERING_THE_AUTHORITATIVE_SQL_STATE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOAD_THE_DATABASE_TO_SHOW,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOADING_THE_LATEST_CHANGES_AGAIN,
@@ -115,6 +127,7 @@ from ..dtos.collaboration_dtos import (
     MutationExecutionResult,
     MutationOutcomeStatus,
     MutationRejectionReason,
+    PendingMutation,
     PendingMutationState,
     PendingSqlOperationRecord,
     PresenceMode,
@@ -181,6 +194,59 @@ _OWN_OPERATIONS_REMEMBERED = 256
 
 _DEFAULT_POLLING_POLICY = CollaborationPollingPolicy()
 _POLL_JITTER = NonCryptographicRandom()
+_UNSAVED_OUTCOMES = frozenset(
+    {
+        MutationOutcomeStatus.REJECTED,
+        MutationOutcomeStatus.CONFLICT,
+        MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+        MutationOutcomeStatus.CANCELLED_BEFORE_START,
+    }
+)
+_MUTATION_KINDS = {
+    CollaborationMutationType.TAKEOFF_PLACEMENT: (
+        SQL_COLLABORATION_COORDINATOR_LABEL_PLACEMENT
+    ),
+    CollaborationMutationType.PLAN_ITEMS_DELETE: (
+        SQL_COLLABORATION_COORDINATOR_LABEL_DELETION
+    ),
+    CollaborationMutationType.PLAN_GEOMETRY: (
+        SQL_COLLABORATION_COORDINATOR_LABEL_GEOMETRY
+    ),
+    CollaborationMutationType.TAKEOFF_PROPERTIES: (
+        SQL_COLLABORATION_COORDINATOR_LABEL_TAKEOFF_PROPERTIES
+    ),
+    CollaborationMutationType.ANNOTATION_UPDATE: (
+        SQL_COLLABORATION_COORDINATOR_LABEL_ANNOTATION
+    ),
+    CollaborationMutationType.PLAN_ITEMS_PASTE: (
+        SQL_COLLABORATION_COORDINATOR_LABEL_PASTE
+    ),
+    CollaborationMutationType.PAGE_SETTINGS: (
+        SQL_COLLABORATION_COORDINATOR_LABEL_PAGE_SETTINGS
+    ),
+    CollaborationMutationType.PROJECT_WRITE: (
+        SQL_COLLABORATION_COORDINATOR_LABEL_PROJECT
+    ),
+    CollaborationMutationType.PROJECT_IMPORT: (
+        SQL_COLLABORATION_COORDINATOR_LABEL_PROJECT_IMPORT
+    ),
+}
+
+
+def _not_saved_message(kinds: list[str]) -> str:
+    template = (
+        SQL_COLLABORATION_COORDINATOR_MESSAGE_ONE_CHANGE_WAS_NOT_SAVED
+        if len(kinds) == 1
+        else SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_WERE_NOT_SAVED
+    )
+    return template.format(count=len(kinds), kinds=", ".join(dict.fromkeys(kinds)))
+
+
+@dataclass(frozen=True)
+class _UnsavedWrite:
+    message: str
+    kind: str
+    kept: bool
 
 
 def _require_worker_stopped(thread: threading.Thread) -> None:
@@ -658,7 +724,10 @@ class SqlCollaborationCoordinator:
         self._mutation_drain_callbacks: dict[
             str, list[Callable[[bool, str], None]]
         ] = {}
-        self._mutation_drain_failures: dict[str, list[str]] = {}
+        self._close_drain_ids: set[str] = set()
+        self._unsaved_lock = threading.Lock()
+        self._unsaved_writes: dict[str, dict[str, _UnsavedWrite]] = {}
+        self._kept_write_ids: set[str] = set()
         self._shutdown_cleanup_errors: list[str] = []
         self._event_bus.subscribe(AppEvents.FILE_OPENED, self._on_file_opened)
         self._event_bus.subscribe(AppEvents.FILE_UNLOADED, self._on_file_unloaded)
@@ -1072,7 +1141,6 @@ class SqlCollaborationCoordinator:
         try:
             self._save_operation_record(PendingSqlOperationRecord.from_request(request))
         except (OSError, ValueError):
-            self._pending_mutations.finish(request.operation_id)
             return self._reject_mutation_submission(
                 request.database_id,
                 request.operation_id,
@@ -1114,11 +1182,14 @@ class SqlCollaborationCoordinator:
         self,
         database_id: str,
         callback: Callable[[bool, str], None],
+        *,
+        closing: bool = False,
     ) -> None:
         with self._lock:
             callbacks = self._mutation_drain_callbacks.setdefault(database_id, [])
             callbacks.append(callback)
-            self._mutation_drain_failures.setdefault(database_id, [])
+            if closing:
+                self._close_drain_ids.add(database_id)
         self._complete_mutation_drain_if_ready(database_id)
 
     def drain_all_mutations_async(self, callback: Callable[[bool, str], None]) -> None:
@@ -1160,6 +1231,7 @@ class SqlCollaborationCoordinator:
                 lambda success, message, current=database_id: completed(
                     current, success, message
                 ),
+                closing=True,
             )
 
     def _complete_mutation_drain_if_ready(self, database_id: str) -> None:
@@ -1167,21 +1239,36 @@ class SqlCollaborationCoordinator:
             callbacks = self._mutation_drain_callbacks.get(database_id)
             if callbacks is None:
                 return
-        blocking = any(
-            pending.request.lifecycle_critical
-            and pending.state
-            in {
-                PendingMutationState.QUEUED,
-                PendingMutationState.EXECUTING,
-                PendingMutationState.PROJECTING,
-            }
+            runtime = self._runtimes.get(database_id)
+            closing = database_id in self._close_drain_ids
+        waiting = (
+            closing and runtime is not None and self._waiting_for_reconnect(runtime)
+        )
+        critical = [
+            pending.state
             for pending in self._pending_mutations.for_database(database_id)
+            if pending.request.lifecycle_critical
+        ]
+        blocking = any(
+            state in {PendingMutationState.EXECUTING, PendingMutationState.PROJECTING}
+            or (state == PendingMutationState.QUEUED and not waiting)
+            for state in critical
         )
         if blocking:
             return
+        kept = waiting and PendingMutationState.QUEUED in critical
         with self._lock:
             callbacks = tuple(self._mutation_drain_callbacks.pop(database_id, ()))
-            failures = tuple(self._mutation_drain_failures.pop(database_id, ()))
+            self._close_drain_ids.discard(database_id)
+        with self._unsaved_lock:
+            unsaved = tuple(self._unsaved_writes.pop(database_id, {}).values())
+        failures = [write.message for write in unsaved]
+        if unsaved:
+            failures.append(_not_saved_message([write.kind for write in unsaved]))
+        if kept:
+            failures.append(
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE
+            )
         message = "; ".join(dict.fromkeys(failures))
         for callback in callbacks:
             self._invoke_completion_callback(callback, not failures, message)
@@ -1198,9 +1285,7 @@ class SqlCollaborationCoordinator:
             self._capabilities.is_editable(database_id)
             or self._waiting_for_reconnect(runtime)
         ):
-            self._pending_mutations.finish(operation_id)
-            self._remove_operation_record(operation_id)
-            self._dispatch_mutation_result(
+            return self._refuse_unqueued_mutation(
                 callback,
                 QueuedMutationResult(
                     database_id=database_id,
@@ -1212,7 +1297,6 @@ class SqlCollaborationCoordinator:
                     message=SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
                 ),
             )
-            return -1
         rejection_message = SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTATION
         waiting_for_reconnect = kept_for_reconnect = False
 
@@ -1258,9 +1342,7 @@ class SqlCollaborationCoordinator:
                 PendingMutationState.QUEUED,
             )
             return runtime.generation
-        self._pending_mutations.finish(operation_id)
-        self._remove_operation_record(operation_id)
-        self._dispatch_mutation_result(
+        return self._refuse_unqueued_mutation(
             callback,
             QueuedMutationResult(
                 database_id=database_id,
@@ -1271,6 +1353,16 @@ class SqlCollaborationCoordinator:
                 connection_lost=waiting_for_reconnect,
             ),
         )
+
+    def _refuse_unqueued_mutation(
+        self,
+        callback: Callable[[QueuedMutationResult], None],
+        result: QueuedMutationResult,
+    ) -> int:
+        self._note_unsaved_write(result)
+        self._pending_mutations.finish(result.operation_id)
+        self._remove_operation_record(result.operation_id)
+        self._dispatch_mutation_result(callback, result)
         return -1
 
     def _reject_mutation_submission(
@@ -1292,7 +1384,10 @@ class SqlCollaborationCoordinator:
             message=message,
         )
         if owns_pending_entry:
+            self._note_unsaved_write(result)
+            self._pending_mutations.finish(operation_id)
             self._dispatch_mutation_result(callback, result)
+
         else:
             self._dispatcher.dispatch(
                 self._complete_unregistered_rejection, (callback, result)
@@ -1507,6 +1602,22 @@ class SqlCollaborationCoordinator:
     def shutdown_state(self) -> CollaborationShutdownState:
         with self._lock:
             return self._shutdown_state
+
+    def databases_waiting_for_reconnect(self) -> tuple[str, ...]:
+        with self._lock:
+            runtimes = tuple(self._runtimes.values())
+        return tuple(
+            runtime.database_id
+            for runtime in runtimes
+            if self._waiting_for_reconnect(runtime)
+        )
+
+    def writes_waiting_for_reconnect(self) -> int:
+        return sum(
+            pending.state == PendingMutationState.QUEUED
+            for database_id in self.databases_waiting_for_reconnect()
+            for pending in self._pending_mutations.for_database(database_id)
+        )
 
     def request_shutdown(
         self, callback: Callable[[bool, str], None] | None = None
@@ -2717,12 +2828,17 @@ class SqlCollaborationCoordinator:
             dropped_now = runtime.drop_started_at is None
             if dropped_now:
                 runtime.drop_started_at = self._clock()
+        with self._unsaved_lock:
+            self._kept_write_ids.update(request.operation_id for request in kept)
         if dropped_now and kept:
             logger.info(
                 "%d queued SQL writes for %s wait for the reconnect",
                 len(kept),
                 runtime.database_id,
             )
+        self._dispatcher.dispatch(
+            self._complete_mutation_drain_if_ready, runtime.database_id
+        )
 
     def _expire_kept_writes(self, runtime: _DatabaseRuntime) -> bool:
         with runtime.lock:
@@ -2824,7 +2940,60 @@ class SqlCollaborationCoordinator:
         callback: Callable[[QueuedMutationResult], None],
         result: QueuedMutationResult,
     ) -> None:
+        self._note_unsaved_write(result)
         self._dispatcher.dispatch(self._complete_mutation_request, (callback, result))
+
+    def _note_unsaved_write(self, result: QueuedMutationResult) -> None:
+        if result.outcome_status == MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN:
+            return
+        pending = self._pending_mutations.get(result.operation_id)
+        with self._unsaved_lock:
+            kept = result.operation_id in self._kept_write_ids
+            self._kept_write_ids.discard(result.operation_id)
+            if (
+                result.outcome_status in _UNSAVED_OUTCOMES
+                and pending is not None
+                and pending.request.lifecycle_critical
+            ):
+                self._unsaved_writes.setdefault(result.database_id, {})[
+                    result.operation_id
+                ] = self._unsaved_write(result, pending, kept=kept)
+
+    @staticmethod
+    def _unsaved_write(
+        result: QueuedMutationResult, pending: PendingMutation, *, kept: bool
+    ) -> _UnsavedWrite:
+        return _UnsavedWrite(
+            result.message
+            or SQL_COLLABORATION_COORDINATOR_MESSAGE_A_LIFECYCLE_CRITICAL_SQL_MUTATION_DID,
+            _MUTATION_KINDS[pending.request.mutation_type],
+            kept,
+        )
+
+    def _settle_unsaved_write(
+        self, result: QueuedMutationResult, pending: PendingMutation | None
+    ) -> None:
+        with self._lock:
+            draining = result.database_id in self._mutation_drain_callbacks
+        unsaved = (
+            result.outcome_status in _UNSAVED_OUTCOMES
+            and pending is not None
+            and pending.request.lifecycle_critical
+        )
+        with self._unsaved_lock:
+            kept = result.operation_id in self._kept_write_ids
+            if result.outcome_status != MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN:
+                self._kept_write_ids.discard(result.operation_id)
+            writes = self._unsaved_writes.setdefault(result.database_id, {})
+            write = writes.get(result.operation_id)
+            if write is None and unsaved and (draining or kept):
+                writes[result.operation_id] = self._unsaved_write(
+                    result, pending, kept=kept
+                )
+            elif write is not None and not (write.kept or draining):
+                del writes[result.operation_id]
+            if not writes:
+                del self._unsaved_writes[result.database_id]
 
     def _dispatch_pending_mutation_state(
         self,
@@ -3019,9 +3188,6 @@ class SqlCollaborationCoordinator:
                 "SQL queued-mutation completion callback failed",
                 exc_info=callback_error,
             )
-        lifecycle_critical = bool(
-            pending is not None and pending.request.lifecycle_critical
-        )
         if pending is not None:
             if result.outcome_status == MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN:
                 with self._lock:
@@ -3097,20 +3263,9 @@ class SqlCollaborationCoordinator:
                 None,
                 SQL_COLLABORATION_COORDINATOR_LOG_NO_RELOAD_WAS_STARTED,
             )
-        if lifecycle_critical and result.outcome_status in {
-            MutationOutcomeStatus.REJECTED,
-            MutationOutcomeStatus.CONFLICT,
-            MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
-            MutationOutcomeStatus.CANCELLED_BEFORE_START,
-        }:
-            with self._lock:
-                failures = self._mutation_drain_failures.get(result.database_id)
-                if failures is not None:
-                    failures.append(
-                        result.message
-                        or SQL_COLLABORATION_COORDINATOR_MESSAGE_A_LIFECYCLE_CRITICAL_SQL_MUTATION_DID
-                    )
+        self._settle_unsaved_write(result, pending)
         self._complete_mutation_drain_if_ready(result.database_id)
+
         if result.rejection_reason == MutationRejectionReason.BID_LOCKED:
             self._event_bus.publish(
                 AppEvents.BID_LOCKED_REJECTION,
@@ -3851,6 +4006,14 @@ class SqlCollaborationCoordinator:
             with runtime.lock:
                 runtime.recovered_operation_ids.add(record.operation_id)
                 runtime.recovered_operation_results[record.operation_id] = durable
+            self._withdraw_unsaved_write(runtime.database_id, record.operation_id)
+
+    def _withdraw_unsaved_write(self, database_id: str, operation_id: str) -> None:
+        with self._unsaved_lock:
+            writes = self._unsaved_writes.get(database_id, {})
+            writes.pop(operation_id, None)
+            if not writes:
+                self._unsaved_writes.pop(database_id, None)
 
     def _reconnect_delay(self, attempt: int) -> float:
         base = self._polling_policy.reconnect_backoff_seconds[attempt]

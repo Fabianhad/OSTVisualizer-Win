@@ -1644,7 +1644,36 @@ MAIN_WINDOW_MESSAGE_FAILED_TO_CREATE_THE_DATABASE = (
     "contact support."
 )
 MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE = "Shutdown Incomplete"
+MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED = (
+    "Changes are still being saved to the database, so OST Visualizer stayed "
+    "open. Try closing again in a moment."
+)
+WAITING_CHANGES_CLOSE_GUARD_TITLE_CHANGES_NOT_SAVED_YET = "Changes Not Saved Yet"
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_IS_WAITING = (
+    "1 change is waiting to be saved because the connection to the database "
+    "was lost.\n\nWait keeps OST Visualizer open and saves it when the "
+    "connection comes back. Close Anyway closes now and the change is not saved."
+)
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING = (
+    "{count} changes are waiting to be saved because the connection to the "
+    "database was lost.\n\nWait keeps OST Visualizer open and saves them when "
+    "the connection comes back. Close Anyway closes now and the changes are not "
+    "saved."
+)
+WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT = "Wait"
+WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY = "Close Anyway"
+WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSED_WITH_CHANGES_NOT_SAVED = (
+    "Closing with %d changes not saved: the connection to the database was lost"
+)
+WAITING_CHANGES_CLOSE_GUARD_LOG_THE_USER_CHOSE_TO_WAIT = (
+    "Close cancelled: %d changes wait for the connection to the database"
+)
+WAITING_CHANGES_CLOSE_GUARD_LOG_THE_CONNECTION_CAME_BACK = (
+    "The connection to the database came back while closing; the waiting "
+    "changes are saved before the application closes"
+)
 MAIN_WINDOW_TITLE_SQL_COLLABORATION = "SQL Collaboration"
+
 MAIN_WINDOW_MESSAGE_OST_VISUALIZER_WILL_CLOSE_NOW_SQL = (
     "{reason}\n\nOST Visualizer will close now. SQL Server releases this session "
     "and its edit locks automatically within about a minute."

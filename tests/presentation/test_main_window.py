@@ -1683,6 +1683,8 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
             collaboration=collaboration,
             _collaboration_shutdown_pending=pending,
             _collaboration_shutdown_complete=complete,
+            _close_guard=None,
+            _closing_anyway=False,
             _deferred_persistence_manager=manager,
             handlers=SimpleNamespace(
                 ui_event=SimpleNamespace(

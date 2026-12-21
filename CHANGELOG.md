@@ -84,6 +84,26 @@
 
 ### Fixed
 
+- **Closing while changes wait for the connection asks first.** Closing the
+  app while the connection to the shared database was down hid the window
+  and left the app running unseen until the connection came back or the
+  waiting changes were given up, and quitting it then lost them without a
+  word. Now closing with changes waiting shows one question with how many
+  are waiting: Wait keeps the app open and saves them when the connection
+  comes back, Close Anyway closes at once without them. If the connection
+  comes back while the question is open, the changes are saved and the app
+  closes without asking again. Closing never waits more than 30 seconds for
+  changes still being saved; after that the window comes back.
+
+- **Changes that were not saved are always reported when a file is closed or
+  the app closes.** When changes waited too long for the connection and the
+  connection came back at that same moment, unloading or reconnecting the
+  file, or the close that followed the question above, could finish as if
+  everything had been saved. Now every change that was refused, given up or
+  dropped is reported, whatever the order of events, with how many and what
+  kind (for example "2 changes were not saved (takeoff properties)."); the
+  file stays loaded, or the app stays open.
+
 - **A dropped network connection no longer loses your changes.** When the
   connection to the shared database dropped, every waiting change was
   cancelled with its own message box and the delayed saves (page view, layer

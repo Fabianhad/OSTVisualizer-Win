@@ -2041,6 +2041,60 @@ infrastructure ----------|
   release-ignored at DEBUG; never user or computer names or payloads.
   `tests/helpers/sql/lock_hunt.py` replays seeded sequences over two to four
   real coordinators and checks these rules after every step.
+- Closing with waiting changes (decided 2026-12-20): closing the app while
+  changes wait for the reconnect asks once, before the window hides
+  (`MainWindow._ask_about_waiting_changes`,
+  `presentation/managers/waiting_changes_close_guard.py`). This is a data
+  decision, so it is a dialog: "Changes Not Saved Yet" with the count
+  (`WaitingChangesCloseGuard.waiting_count`: the coordinator's
+  `writes_waiting_for_reconnect()` plus the held delayed saves of the
+  databases in `databases_waiting_for_reconnect()`), Wait (default and
+  Escape: the app stays open, logged at INFO) and Close Anyway (logged at
+  WARNING with the count; the held delayed saves of the dropped databases
+  are cancelled and the waiting writes are rejected when the worker stops).
+  While it is open the guard checks every 250 ms; once no database waits for
+  the reconnect it closes itself and the app closes without asking again, so
+  the flush and drain run connected. Repeated close requests raise the same
+  question. The close drain (`drain_all_mutations_async`, marked
+  `closing=True`) no longer waits for writes held for the reconnect: it ends
+  at once with `SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE`
+  (also when a drop happens during the drain; `_keep_queued_writes`
+  rechecks the drain), and `MainWindow` shows the window again with the
+  question instead of Shutdown Incomplete; after Close Anyway it goes on to
+  the stop. File drains (unload, reconnect, Open Files) still wait. A write
+  that was not saved (sent when the connection dropped, dropped as stale after
+  the reconnect, or out of time) fails the drain with its own message and the
+  not-saved line of the next rule under Shutdown Incomplete. Bound: the close
+  waits at most `SHUTDOWN_SAVE_WAIT_MS` (30 s) for writes still being sent;
+  then the window comes back ("Changes are still being saved ..." under
+  Shutdown Incomplete, or the question when changes now wait), and a drain
+  that ends later is ignored. The question itself has no timeout: it is the
+  user's decision, and Wait keeps the app usable.
+- Unsaved writes fail every drain (decided 2026-12-20): a drain (single-file
+  or closing) reports failure for every lifecycle-critical write that was
+  refused, cancelled, dropped as stale or failed before commit, whatever the
+  order of events, and names what was not saved by kind, never the payload ("1
+  change was not saved (placement).", "N changes were not saved (kinds).";
+  `_MUTATION_KINDS` covers every `CollaborationMutationType`). The coordinator
+  records a given-up write in `_unsaved_writes` when its result is dispatched
+  (`_note_unsaved_write`, on the worker, and for a refused submission before
+  its pending entry is finished), not when the UI thread delivers it. Before,
+  when `KEPT_WRITES_MAX_SECONDS` ran out in the worker turn that also
+  reconnected, `_recover_journaled_operations` finished the expired writes'
+  pending entries before their cancellations were delivered, so they no longer
+  counted and the drain reported success. Delivery (`_settle_unsaved_write`)
+  drops the record when no drain waits, unless the write had been kept for the
+  reconnect (`_kept_write_ids`): a kept write that was given up stays recorded
+  until the next drain of its database reports it once, so the close question
+  that closes itself after the writes ran out of time still ends in Shutdown
+  Incomplete. Recovery that finds the operation durable withdraws the record
+  (`_withdraw_unsaved_write`); an undeliverable cancellation that recovery
+  does not find is reported. Writes refused because a drain had started count
+  too. `_unsaved_lock` guards the records and is never held while taking
+  another lock. Tests: `UnsavedWritesFailTheDrainTests` (expiry and reconnect
+  in the same turn, just before and just after the reconnect, a drain started
+  after the drop, the closing question) and the expiry and file-drain steps of
+  both seeded hunts in `tests/integration/sql/test_network_drop.py`.
 - Delayed SQL hierarchy and Condition mutation completions may alter selection,
   placement, or inline-edit state only while their exact captured database and
   bid/project owner is still current. Pending-operation identities include that

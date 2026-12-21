@@ -119,6 +119,7 @@ from .managers.deferred_persistence_manager import DeferredPersistenceManager
 from .managers.shortcut_manager import ShortcutManager
 from .managers.ui_access_manager import Feature, UIAccessManager
 from .managers.ui_state_manager import UIStateManager
+from .managers.waiting_changes_close_guard import WaitingChangesCloseGuard
 from .services.ai_changeset_applier import AiChangesetApplier
 from .services.ai_changeset_approval import (
     AiChangesetApprovalController,
@@ -141,6 +142,7 @@ from .texts import (
     MAIN_WINDOW_LABEL_AI_SESSION_FOLDER,
     MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
     MAIN_WINDOW_MESSAGE_AI_TAKEOFF_IS_TURNED_OFF_OR,
+    MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED,
     MAIN_WINDOW_MESSAGE_FAILED_TO_CREATE_THE_DATABASE,
     MAIN_WINDOW_MESSAGE_IMPORT_IS_NOT_AVAILABLE_FOR_THE,
     MAIN_WINDOW_MESSAGE_IMPORTED_AS_ORPHANED_BECAUSE_CANNOT_BE,
@@ -207,6 +209,8 @@ class MainWindow(QtWidgets.QMainWindow):
     OVERLAY_TOOLS_TOOLBAR_KEY = "overlay_tools_toolbar"
     _application_shutdown_finalized = False
     _shutdown_hidden_windows: tuple[QtWidgets.QWidget, ...] = ()
+    _close_guard: WaitingChangesCloseGuard | None = None
+    _closing_anyway = False
 
     def __init__(
         self, app_controller, splash_screen=None, startup_project_file_args=None
@@ -351,6 +355,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._deferred_persistence_manager = DeferredPersistenceManager(
             self._project_write_service,
             app_controller.get_service("sql_workspace_state_service"),
+            parent=self,
+        )
+        self._close_guard = WaitingChangesCloseGuard(
+            app_controller.get_service("sql_collaboration_coordinator"),
+            self._deferred_persistence_manager,
             parent=self,
         )
         self.icon_provider = QtWindowIconProvider()
@@ -2769,6 +2778,9 @@ class MainWindow(QtWidgets.QMainWindow):
             event.ignore()
             return
         if not self._collaboration_shutdown_complete:
+            if self._ask_about_waiting_changes():
+                event.ignore()
+                return
             self._collaboration_shutdown_pending = True
             windows = (*self._detached_plan_windows(), self.get_mesh_window())
             self._shutdown_hidden_windows = tuple(
@@ -2826,22 +2838,63 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if not self._flush_deferred_persistence_before_close():
             self._collaboration_shutdown_pending = False
+            self._closing_anyway = False
             self._deferred_persistence_manager.abort_shutdown()
             self.show()
             self._resume_shutdown_deferred_callbacks()
             return
+        if self._close_guard is not None:
+            self._close_guard.watch_shutdown(self._on_shutdown_save_wait_expired)
         collaboration = self.app_controller.get_service("sql_collaboration_coordinator")
         collaboration.drain_all_mutations_async(
             self._on_shutdown_mutation_drain_complete
         )
 
+    def _ask_about_waiting_changes(self) -> bool:
+        guard = self._close_guard
+        if guard is None:
+            return False
+        if guard.prompt is not None:
+            guard.ask(self, 0, self._close_after_waiting_changes)
+            return True
+        if self._closing_anyway:
+            return False
+        count = guard.waiting_count()
+        if not count:
+            return False
+        guard.ask(self, count, self._close_after_waiting_changes)
+        return True
+
+    def _close_after_waiting_changes(self, discard: bool) -> None:
+        self._closing_anyway = discard
+        if discard and self._close_guard is not None:
+            self._close_guard.discard_waiting_changes()
+        self.close()
+
+    def _on_shutdown_save_wait_expired(self) -> None:
+        if self._collaboration_shutdown_complete:
+            return
+        self._on_shutdown_mutation_drain_complete(
+            False, MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED
+        )
+
     def _on_shutdown_mutation_drain_complete(self, success: bool, message: str) -> None:
         if not self._collaboration_shutdown_pending:
             return
-        if not success:
+        guard = self._close_guard
+        waiting = 0
+        if guard is not None:
+            guard.stop_watching_shutdown()
+            waiting = 0 if success else guard.waiting_count()
+        if not success and not (waiting and self._closing_anyway):
             self._collaboration_shutdown_pending = False
+            self._closing_anyway = False
             self._deferred_persistence_manager.abort_shutdown()
             self.show()
+            if waiting:
+                self._resume_shutdown_deferred_callbacks()
+                guard.ask(self, waiting, self._close_after_waiting_changes)
+                return
             show_error(
                 self,
                 MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
