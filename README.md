@@ -565,6 +565,20 @@ New-Item -ItemType Directory -Force .secrets
 The combined build copies both MCP helpers into the desktop distribution for MSI
 packaging. The component build scripts leave their outputs independent.
 
+Each build writes Windows version information into its exe (right-click the exe >
+Properties > Details). The product name and company come from
+`installer\ostvisualizer.json` (`product_name`, `manufacturer`). The file and
+product version come from `APPLICATION_VERSION` in
+`ost_visualizer\application\dtos\application_info.py`, the same version the MSI
+uses, padded to four numbers (1.4 becomes 1.4.0.0, 1.4.2 becomes 1.4.2.0). The
+copyright reads `(C) <build year> <company> - Elastic License 2.0`. The
+description is "OST Visualizer" for `Visualizer.exe`, "OST Visualizer MCP server"
+for `ostv-mcp.exe` and "OST Visualizer AI takeoff MCP server" for
+`ostv-takeoff-mcp.exe`. `scripts\nuitka-version-info.psm1` makes these options
+with `tools\nuitka_version_info.py` before anything is compiled, and a version
+that is not 2 to 4 numbers from 0 to 65535 (such as `1.4b1` or `1.4-rc1`) stops
+the build with the reason instead of being shortened.
+
 ### Installer
 
 `build-msi.ps1` runs `tools\build_msi.py`, which turns `installer\ostvisualizer.json`

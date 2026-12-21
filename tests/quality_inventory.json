@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 732,
-  "method_count": 21359,
+  "module_count": 733,
+  "method_count": 21376,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -533552,11 +533552,11 @@
       "duplicate_method_names": []
     },
     "tests/tools/test_errors.py": {
-      "sha256": "1eba801aafed0f03ec974d32777e66153166f9346b44edecd9204dc7a5e9b5cd",
+      "sha256": "9ba9a6578ce7e4e73824a6ae58c6d2004de485e4711bd5368f839112ed54189b",
       "methods": [
         {
           "name": "ToolsErrorFactoryTests.test_every_factory_builds_its_pinned_error",
-          "line": 357,
+          "line": 371,
           "assertions": [
             "self.assertEqual"
           ],
@@ -533575,7 +533575,7 @@
         },
         {
           "name": "ToolsErrorFactoryTests.test_every_factory_is_pinned",
-          "line": 362,
+          "line": 376,
           "assertions": [
             "self.assertEqual"
           ],
@@ -536070,6 +536070,374 @@
           "review_note": "Added (second pass): OSError/RuntimeError/ValueError/SqlInfrastructureError give False (assertIs; 'return False' -> None survivor L400... note that L400 was in _ensure_database_container, whose assertIs is in the FakeServer test).",
           "second_pass_status": "second pass reviewed",
           "second_pass_note": "Added (second pass): OSError/RuntimeError/ValueError/SqlInfrastructureError give False (assertIs; 'return False' -> None survivor L400... note that L400 was in _ensure_database_container, whose assertIs is in the FakeServer test)."
+        }
+      ],
+      "duplicate_method_names": []
+    },
+    "tests/tools/test_nuitka_version_info.py": {
+      "sha256": "65b9f6b6fde40838a79fd1437778c6e6b5de2501ced3cd80d667bb9a8e8076f1",
+      "methods": [
+        {
+          "name": "WindowsFileVersionTests.test_a_two_to_four_part_version_is_padded_to_four_numbers",
+          "line": 72,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "nuitka_version_info.windows_file_version",
+            "self.assertEqual",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "WindowsFileVersionTests.test_a_version_windows_cannot_hold_fails_with_the_version_and_its_source",
+          "line": 85,
+          "assertions": [
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertRaises"
+          ],
+          "calls": [
+            "nuitka_version_info.windows_file_version",
+            "repr",
+            "self.assertIn",
+            "self.assertRaises",
+            "self.subTest",
+            "str"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "WindowsFileVersionTests.test_a_version_the_msi_build_refuses_is_refused_here_too",
+          "line": 97,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "(REPO_ROOT / 'build-msi.ps1').read_text",
+            "nuitka_version_info.windows_file_version",
+            "re.fullmatch",
+            "re.search",
+            "re.search(\"\\\\$VersionPattern = '([^']+)'\", script).group",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ApplicationVersionTests.test_the_version_is_read_from_application_info_without_importing_it",
+          "line": 115,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Path",
+            "nuitka_version_info.read_application_version",
+            "self.assertEqual",
+            "tempfile.TemporaryDirectory",
+            "write_application_info"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ApplicationVersionTests.test_a_file_without_a_literal_version_fails_naming_the_file",
+          "line": 124,
+          "assertions": [
+            "self.assertIn",
+            "self.assertRaises"
+          ],
+          "calls": [
+            "Path",
+            "nuitka_version_info.read_application_version",
+            "self.assertIn",
+            "self.assertRaises",
+            "self.subTest",
+            "str",
+            "tempfile.TemporaryDirectory",
+            "write_application_info"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ApplicationVersionTests.test_the_default_source_is_the_one_application_info",
+          "line": 136,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "nuitka_version_info.read_application_version",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NuitkaArgumentTests.test_each_build_gets_every_version_field_for_several_versions",
+          "line": 144,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "descriptions.items",
+            "expected_arguments",
+            "nuitka_version_info.nuitka_arguments",
+            "self.assertEqual",
+            "self.subTest",
+            "set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NuitkaArgumentTests.test_no_trademark_is_written",
+          "line": 165,
+          "assertions": [
+            "self.assertFalse"
+          ],
+          "calls": [
+            "a.startswith",
+            "nuitka_version_info.nuitka_arguments",
+            "self.assertFalse"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NuitkaArgumentTests.test_an_unknown_target_is_refused",
+          "line": 169,
+          "assertions": [
+            "self.assertRaises"
+          ],
+          "calls": [
+            "nuitka_version_info.nuitka_arguments",
+            "self.assertRaises"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NuitkaArgumentTests.test_a_bad_version_fails_before_any_argument_is_made",
+          "line": 173,
+          "assertions": [
+            "self.assertRaises"
+          ],
+          "calls": [
+            "nuitka_version_info.nuitka_arguments",
+            "self.assertRaises"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NuitkaArgumentTests.test_main_prints_one_argument_per_line_with_the_current_year",
+          "line": 179,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "contextlib.redirect_stdout",
+            "datetime.now",
+            "io.StringIO",
+            "nuitka_version_info.main",
+            "nuitka_version_info.nuitka_arguments",
+            "output.getvalue",
+            "output.getvalue().splitlines",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NuitkaArgumentTests.test_main_reports_a_bad_version_on_stderr_and_prints_no_argument",
+          "line": 189,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "Path",
+            "contextlib.redirect_stderr",
+            "contextlib.redirect_stdout",
+            "errors.getvalue",
+            "io.StringIO",
+            "nuitka_version_info.main",
+            "output.getvalue",
+            "self.assertEqual",
+            "self.assertIn",
+            "str",
+            "tempfile.TemporaryDirectory",
+            "write_application_info"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SingleVersionSourceTests.test_exe_version_info_and_msi_agree_on_version_product_and_company",
+          "line": 210,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "'.'.join",
+            "(REPO_ROOT / 'build-msi.ps1').read_text",
+            "APPLICATION_INFO.read_text",
+            "INSTALLER_CONFIG.read_text",
+            "argument[2:].split",
+            "dict",
+            "json.loads",
+            "msi_version.split",
+            "nuitka_version_info.nuitka_arguments",
+            "re.search",
+            "re.search(\"\\\\$VersionPattern = '([^']+)'\", script).group",
+            "re.search(pattern, APPLICATION_INFO.read_text(encoding='utf-8')).group",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "BuildScriptTests.test_every_nuitka_build_passes_the_version_info_of_its_exe",
+          "line": 239,
+          "assertions": [
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "(REPO_ROOT / 'scripts' / name).read_text",
+            "SCRIPT_BUILDS.items",
+            "assignment_block",
+            "self.assertIn",
+            "self.subTest",
+            "text.replace"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "BuildScriptTests.test_the_version_is_checked_before_the_long_native_build",
+          "line": 256,
+          "assertions": [
+            "self.assertLess"
+          ],
+          "calls": [
+            "(REPO_ROOT / 'scripts' / name).read_text",
+            "SCRIPT_BUILDS.items",
+            "self.assertLess",
+            "self.subTest",
+            "text.index"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VersionInfoModuleTests.test_the_module_returns_each_option_as_one_argument",
+          "line": 290,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "datetime.now",
+            "nuitka_version_info.nuitka_arguments",
+            "result.stdout.splitlines",
+            "self.assertEqual",
+            "self.run_module"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VersionInfoModuleTests.test_a_bad_version_stops_the_build_with_the_reason",
+          "line": 303,
+          "assertions": [
+            "self.assertNotEqual",
+            "self.assertNotIn",
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "Path",
+            "self.assertIn",
+            "self.assertNotEqual",
+            "self.assertNotIn",
+            "self.run_module",
+            "tempfile.TemporaryDirectory",
+            "write_application_info"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 exe Windows version information: the four unchanged build scripts fail BuildScriptTests (no version-info options; the shipped Visualizer.exe, ostv-mcp.exe and ostv-takeoff-mcp.exe have empty version fields) and in-memory mutants of tools/nuitka_version_info.py are killed (17 of 17, no-op baseline 0 failures); a mutated copy of the PowerShell module run from scratch is caught by VersionInfoModuleTests.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
         }
       ],
       "duplicate_method_names": []
@@ -538846,7 +539214,7 @@
     }
   },
   "discovery": {
-    "count": 21390,
+    "count": 21407,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",

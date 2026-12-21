@@ -17,6 +17,9 @@ if (-not (Test-Path $ActivateScript)) {
 
 . $ActivateScript
 
+Import-Module (Join-Path $PSScriptRoot 'nuitka-version-info.psm1') -Force
+$McpVersionInfoArgs = Get-NuitkaVersionInfoArguments -ProjectRoot $ProjectRoot -Target mcp
+
 $CpuCores = $env:NUMBER_OF_PROCESSORS
 $NuitkaArgs = @(
     '--standalone'
@@ -25,7 +28,7 @@ $NuitkaArgs = @(
     '--output-filename=ostv-mcp.exe'
     '--include-windows-runtime-dlls=no'
     "--nofollow-import-to=PySide6,ost_visualizer.config.di_config"
-) + $CommonNofollowArgs + @(
+) + $CommonNofollowArgs + $McpVersionInfoArgs + @(
     '--assume-yes-for-downloads'
     '--lto=yes'
     "--jobs=$CpuCores"

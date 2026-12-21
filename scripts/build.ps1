@@ -33,6 +33,11 @@ if (-not (Test-Path $ActivateScript)) {
 
 . $ActivateScript
 
+Import-Module (Join-Path $PSScriptRoot 'nuitka-version-info.psm1') -Force
+$VisualizerVersionInfoArgs = Get-NuitkaVersionInfoArguments -ProjectRoot $ProjectRoot -Target visualizer
+$McpVersionInfoArgs = Get-NuitkaVersionInfoArguments -ProjectRoot $ProjectRoot -Target mcp
+$TakeoffVersionInfoArgs = Get-NuitkaVersionInfoArguments -ProjectRoot $ProjectRoot -Target takeoff-mcp
+
 $CpuCores = $env:NUMBER_OF_PROCESSORS
 Write-Host "OST Visualizer - Release Build" -ForegroundColor Cyan
 Write-Host "  Parallel Jobs: $CpuCores" -ForegroundColor Green
@@ -58,7 +63,7 @@ $nuitkaArgs = @(
     "--include-data-file=$TemplatePath=ost_visualizer/presentation/visualization/renderers/threejs/templates/viewer.html"
     "--include-data-dir=$IconsDir=ost_visualizer/resources/icons"
     "--include-data-dir=$TowerCraneModelsDir=ost_visualizer/resources/models"
-) + $CommonNofollowArgs + $DesktopTrimArgs + @(
+) + $CommonNofollowArgs + $DesktopTrimArgs + $VisualizerVersionInfoArgs + @(
     '--assume-yes-for-downloads'
     '--lto=yes'
     "--jobs=$CpuCores"
@@ -93,7 +98,7 @@ $mcpNuitkaArgs = @(
     '--output-filename=ostv-mcp.exe'
     '--include-windows-runtime-dlls=no'
     "--nofollow-import-to=PySide6,ost_visualizer.config.di_config"
-) + $CommonNofollowArgs + @(
+) + $CommonNofollowArgs + $McpVersionInfoArgs + @(
     '--assume-yes-for-downloads'
     '--lto=yes'
     "--jobs=$CpuCores"
@@ -110,7 +115,7 @@ $takeoffNuitkaArgs = @(
     '--output-filename=ostv-takeoff-mcp.exe'
     '--include-windows-runtime-dlls=no'
     "--nofollow-import-to=PySide6,shiboken6,ost_visualizer.presentation,ost_visualizer.config.di_config,ost_visualizer.mcp_server"
-) + $CommonNofollowArgs + @(
+) + $CommonNofollowArgs + $TakeoffVersionInfoArgs + @(
     '--assume-yes-for-downloads'
     '--lto=yes'
     "--jobs=$CpuCores"

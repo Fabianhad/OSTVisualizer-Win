@@ -41,6 +41,12 @@
 
 ### Changed
 
+- **Version details on the program files.** `Visualizer.exe` and the two MCP
+  helpers now show their name, version, publisher and copyright in the file's
+  Properties > Details and in Task Manager, taken from the same version number
+  as the installer. A build whose version is not plain numbers (such as 1.4b1)
+  now stops with the reason.
+
 - **Install for everyone or only for you.** Setup now asks whether to install
   OST Visualizer for anyone who uses the computer (in Program Files, with
   administrator approval) or only for you (in your local programs folder, with

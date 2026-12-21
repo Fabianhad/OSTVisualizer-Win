@@ -35,6 +35,9 @@ if (-not (Test-Path $SecretsPublicKeyPath)) {
 
 . $ActivateScript
 
+Import-Module (Join-Path $PSScriptRoot 'nuitka-version-info.psm1') -Force
+$VisualizerVersionInfoArgs = Get-NuitkaVersionInfoArguments -ProjectRoot $ProjectRoot -Target visualizer
+
 Import-Module (Join-Path $PSScriptRoot 'native-module-build.psm1') -Force
 Invoke-NativeModuleBuild -ProjectRoot $ProjectRoot
 
@@ -51,7 +54,7 @@ $NuitkaArgs = @(
     "--include-data-file=$TemplatePath=ost_visualizer/presentation/visualization/renderers/threejs/templates/viewer.html"
     "--include-data-dir=$IconsDir=ost_visualizer/resources/icons"
     "--include-data-dir=$TowerCraneModelsDir=ost_visualizer/resources/models"
-) + $CommonNofollowArgs + $DesktopTrimArgs + @(
+) + $CommonNofollowArgs + $DesktopTrimArgs + $VisualizerVersionInfoArgs + @(
     '--assume-yes-for-downloads'
     '--lto=yes'
     "--jobs=$CpuCores"

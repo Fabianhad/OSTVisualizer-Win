@@ -17,6 +17,9 @@ if (-not (Test-Path $ActivateScript)) {
 
 . $ActivateScript
 
+Import-Module (Join-Path $PSScriptRoot 'nuitka-version-info.psm1') -Force
+$TakeoffVersionInfoArgs = Get-NuitkaVersionInfoArguments -ProjectRoot $ProjectRoot -Target takeoff-mcp
+
 $CpuCores = $env:NUMBER_OF_PROCESSORS
 $NuitkaArgs = @(
     '--standalone'
@@ -25,7 +28,7 @@ $NuitkaArgs = @(
     '--output-filename=ostv-takeoff-mcp.exe'
     '--include-windows-runtime-dlls=no'
     "--nofollow-import-to=PySide6,shiboken6,ost_visualizer.presentation,ost_visualizer.config.di_config,ost_visualizer.mcp_server"
-) + $CommonNofollowArgs + @(
+) + $CommonNofollowArgs + $TakeoffVersionInfoArgs + @(
     '--assume-yes-for-downloads'
     '--lto=yes'
     "--jobs=$CpuCores"

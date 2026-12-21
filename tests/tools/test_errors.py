@@ -9,6 +9,20 @@ EXPECTED = {
         ("<entry>",),
         Raised(ValueError, "allowlist entry without a reason: <entry>"),
     ),
+    "application_version_is_not_a_windows_file_version": (
+        ("1.4b1", "<path>"),
+        Raised(
+            ValueError,
+            "the application version '1.4b1' (APPLICATION_VERSION in <path>) is "
+            "not 2 to 4 numbers from 0 to 65535 separated by dots, so it cannot be "
+            "the exe's Windows version information; fix the version instead of "
+            "building with a shortened one",
+        ),
+    ),
+    "application_version_not_found": (
+        ("<path>",),
+        Raised(ValueError, "no literal APPLICATION_VERSION string in <path>"),
+    ),
     "bid_was_not_found": (
         ("<bid_uid>", "<path>"),
         Raised(ValueError, "Bid <bid_uid> was not found in <path>"),

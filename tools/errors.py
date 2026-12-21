@@ -322,3 +322,16 @@ def msi_registry_root_does_not_follow_scope(root, key) -> ValueError:
 
 def msi_staging_has_no_main_executable(path) -> ValueError:
     return ValueError(f"the MSI staging folder has no main executable: {path}")
+
+
+def application_version_not_found(path) -> ValueError:
+    return ValueError(f"no literal APPLICATION_VERSION string in {path}")
+
+
+def application_version_is_not_a_windows_file_version(version, path) -> ValueError:
+    return ValueError(
+        f"the application version {version!r} (APPLICATION_VERSION in {path}) is "
+        "not 2 to 4 numbers from 0 to 65535 separated by dots, so it cannot be "
+        "the exe's Windows version information; fix the version instead of "
+        "building with a shortened one",
+    )
