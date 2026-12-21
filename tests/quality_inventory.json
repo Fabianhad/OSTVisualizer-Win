@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 729,
-  "method_count": 21297,
+  "module_count": 732,
+  "method_count": 21359,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -101988,6 +101988,175 @@
       ],
       "duplicate_method_names": []
     },
+    "tests/helpers/test_msi_authoring.py": {
+      "sha256": "c57f1ee320c7ff28365bf57ee6830eca647a2b5c01cd5027833b4d892c549c77",
+      "methods": [
+        {
+          "name": "EvaluateTests.test_properties_are_true_when_set_and_not_zero",
+          "line": 23,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertFalse",
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "evaluate",
+            "self.assertFalse",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "EvaluateTests.test_not_binds_tighter_than_and_which_binds_tighter_than_or",
+          "line": 30,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.assertFalse"
+          ],
+          "calls": [
+            "evaluate",
+            "self.assertFalse",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "EvaluateTests.test_comparisons_with_strings_and_integers",
+          "line": 38,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertFalse"
+          ],
+          "calls": [
+            "evaluate",
+            "self.assertFalse",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "EvaluateTests.test_unsupported_text_is_refused",
+          "line": 45,
+          "assertions": [
+            "self.assertRaises",
+            "self.assertRaises"
+          ],
+          "calls": [
+            "evaluate",
+            "self.assertRaises"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "EvaluateTests.test_property_references_are_formatted",
+          "line": 51,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "format_text",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PressTests.test_events_run_in_order_and_see_earlier_changes",
+          "line": 61,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "press",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PressTests.test_a_false_condition_skips_its_event",
+          "line": 66,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertNotIn"
+          ],
+          "calls": [
+            "press",
+            "self.assertEqual",
+            "self.assertNotIn"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PressTests.test_an_empty_value_removes_the_property",
+          "line": 71,
+          "assertions": [
+            "self.assertIsNone",
+            "self.assertNotIn"
+          ],
+          "calls": [
+            "press",
+            "self.assertIsNone",
+            "self.assertNotIn"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PressTests.test_two_dialogs_opened_by_one_press_is_an_error",
+          "line": 76,
+          "assertions": [
+            "self.assertRaises"
+          ],
+          "calls": [
+            "press",
+            "self.assertRaises"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
     "tests/helpers/test_qt_leaks.py": {
       "sha256": "c585823846b4b04b0e848ef04b705eca15078e7091da55575e2ef10f7aaf0a32",
       "methods": [
@@ -194877,11 +195046,11 @@
       "duplicate_method_names": []
     },
     "tests/integration/build/test_file_associations.py": {
-      "sha256": "7d9a8763aecb649e15d1eca1e190cf5c832c9431aa8b5f4c2caddd3583c0de39",
+      "sha256": "c64c4a037f4c5cb9beef5f4553b1bda4633d5893af10a8a80a21fb557e64ee5e",
       "methods": [
         {
           "name": "InstalledFileAssociationTests.test_msi_config_contains_installed_file_associations",
-          "line": 25,
+          "line": 21,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -194897,60 +195066,205 @@
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Strengthened: also asserts the installer's ProgID class descriptions equal ASSOCIATIONS' runtime descriptions. Killed: ProgID value changed, shell command argument dropped, OSP description changed, ASSOCIATIONS ProgID renamed.",
+          "review_note": "Changed 2026-12-21 (2026-12-21 installer scope choice and Custom Setup removal): the entries are looked up under HKMU, which follows the install scope; it failed against the HKLM roots of the old installer JSON. Earlier note: also asserts the installer's ProgID class descriptions equal ASSOCIATIONS' runtime descriptions.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
+    "tests/integration/build/test_msi_package.py": {
+      "sha256": "9f6493872a84c033468c89bfdccf1da050d3d1f7dec7a591edd81a62395e4407",
+      "methods": [
+        {
+          "name": "BuiltPackageTests.test_the_package_was_built_under_its_versioned_name",
+          "line": 70,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.package.is_file"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         },
         {
-          "name": "InstalledFileAssociationTests.test_external_msi_config_matches_checked_in_source_when_available",
-          "line": 76,
+          "name": "BuiltPackageTests.test_the_custom_setup_page_is_gone_and_the_scope_page_is_in",
+          "line": 74,
           "assertions": [
-            "self.assertEqual"
+            "self.assertNotIn",
+            "self.assertNotIn",
+            "self.assertTrue",
+            "self.assertLessEqual",
+            "self.assertIn"
           ],
           "calls": [
-            "(_startup_import_MSI_CREATOR_ROOT / 'ostvisualizer.json').is_file",
-            "_startup_import_REPO_MSI_CONFIG.read_text",
-            "external_config.read_text",
-            "json.loads",
-            "self.assertEqual",
-            "skips.unless"
+            "self.assertIn",
+            "self.assertLessEqual",
+            "self.assertNotIn",
+            "self.assertTrue",
+            "self.rows"
           ],
-          "decorators": [
-            "skips.unless((_startup_import_MSI_CREATOR_ROOT / 'ostvisualizer.json').is_file(), skips.MSI_CREATOR)"
-          ],
+          "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Retained: external builder JSON registry entries equal the repo's. Killed: any registry value changed in the repo copy. Skip only if msicreator-master is absent (present).",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         },
         {
-          "name": "InstalledFileAssociationTests.test_msi_creator_omits_name_for_default_registry_value",
-          "line": 89,
+          "name": "BuiltPackageTests.test_the_scope_page_shows_the_two_choices",
+          "line": 92,
           "assertions": [
-            "self.assertIsNotNone",
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "dict",
+            "self.assertIn",
+            "self.rows"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "BuiltPackageTests.test_everything_is_one_feature_that_cannot_be_left_out",
+          "line": 104,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "int",
+            "len",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.rows"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "BuiltPackageTests.test_the_silent_default_is_all_users_and_per_user_needs_no_elevation",
+          "line": 113,
+          "assertions": [
+            "self.assertEqual",
             "self.assertNotIn",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertFalse",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "dict",
+            "properties['SecureCustomProperties'].split",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertIn",
+            "self.assertNotIn",
+            "self.rows",
+            "word_count"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "BuiltPackageTests.test_registry_values_follow_the_scope",
+          "line": 124,
+          "assertions": [
             "self.assertEqual",
             "self.assertEqual"
           ],
           "calls": [
-            "(_startup_import_MSI_CREATOR_ROOT / 'createmsi.py').is_file",
-            "ET.Element",
-            "component.find",
-            "importlib.util.module_from_spec",
-            "importlib.util.spec_from_file_location",
-            "module.PackageGenerator.create_registry_entries",
-            "named_component.find",
+            "searches.values",
             "self.assertEqual",
-            "self.assertIsNotNone",
-            "self.assertNotIn",
-            "skips.unless",
-            "spec.loader.exec_module"
+            "self.rows",
+            "sorted"
           ],
-          "decorators": [
-            "skips.unless((_startup_import_MSI_CREATOR_ROOT / 'createmsi.py').is_file(), skips.MSI_CREATOR)"
-          ],
+          "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Strengthened: added positive control (a named value keeps its Name attribute) so the omission is specific to the default value. Tests third-party createmsi.py, not repo code.",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "BuiltPackageTests.test_shortcuts_go_to_the_start_menu_and_desktop_of_the_scope",
+          "line": 133,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.rows",
+            "sorted"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "BuiltPackageTests.test_the_path_entry_is_machine_wide_only_for_all_users",
+          "line": 139,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "dict",
+            "self.assertEqual",
+            "self.rows"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "BuiltPackageTests.test_upgrades_and_cross_scope_refusals_are_in_the_execute_sequence",
+          "line": 163,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertLess",
+            "self.assertIn",
+            "self.assertNotIn",
+            "self.assertNotIn",
+            "self.assertLess",
+            "self.assertLess"
+          ],
+          "calls": [
+            "dict",
+            "int",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertLess",
+            "self.assertNotIn",
+            "self.rows",
+            "sorted"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -194958,7 +195272,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/build/test_msi_version.py": {
-      "sha256": "7164cd20983a4ef4a84501c23fc0b4af08a46981b5ff8fa4a2b98cccc6650b2d",
+      "sha256": "b97309840505ca77810285fc1aa4f5cc8bb0ae43010cb5cab5a157fa877a4040",
       "methods": [
         {
           "name": "MsiVersionDatabaseDescriptorTests.test_msi_script_extracts_version_from_application_info",
@@ -194984,6 +195298,31 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "Retained: script pattern extracts exactly APPLICATION_VERSION and does not shell out to python. Killed: pattern name changed, optional 4th component removed, Get-Command python added, wrong application_info path, single-quoted APPLICATION_VERSION.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "MsiVersionDatabaseDescriptorTests.test_msi_script_builds_with_the_repo_generator_and_license",
+          "line": 29,
+          "assertions": [
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertNotIn",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "(REPO_ROOT / 'build-msi.ps1').read_text",
+            "(REPO_ROOT / 'installer' / 'License.rtf').is_file",
+            "script.lower",
+            "self.assertIn",
+            "self.assertNotIn",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "pending",
+          "review_note": "",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -527371,6 +527710,913 @@
       ],
       "duplicate_method_names": []
     },
+    "tests/tools/test_build_msi.py": {
+      "sha256": "b6cb9a4d8186d5bd8a1a7b63aa05bb92b3d8d1964b9418739daf524c115d63d4",
+      "methods": [
+        {
+          "name": "InstallerConfigTests.test_every_registry_entry_follows_the_install_scope",
+          "line": 91,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "(REPO_ROOT / 'installer' / 'ostvisualizer.json').read_text",
+            "json.loads",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "InstallerConfigTests.test_a_machine_only_registry_root_is_refused",
+          "line": 99,
+          "assertions": [
+            "self.assertRaisesRegex"
+          ],
+          "calls": [
+            "Path",
+            "build_msi.DEFAULT_CONFIG.read_text",
+            "build_msi.load_config",
+            "json.dumps",
+            "json.loads",
+            "path.write_text",
+            "self.assertRaisesRegex",
+            "tempfile.TemporaryDirectory"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "InstallerConfigTests.test_the_license_shown_by_the_installer_is_checked_in",
+          "line": 108,
+          "assertions": [
+            "self.assertTrue"
+          ],
+          "calls": [
+            "build_msi.load_config",
+            "license_file.read_bytes",
+            "license_file.read_bytes().startswith",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FeatureAndDialogTests.test_everything_installs_as_one_feature_that_cannot_be_left_out",
+          "line": 115,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "component.get",
+            "feature.get",
+            "feature.iter",
+            "group.iter",
+            "len",
+            "ref.get",
+            "self.assertEqual",
+            "self.elements"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FeatureAndDialogTests.test_no_feature_tree_dialog_or_dialog_set_is_used",
+          "line": 135,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertNotIn"
+          ],
+          "calls": [
+            "ref.get",
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.elements"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FeatureAndDialogTests.test_every_dialog_a_button_opens_is_part_of_the_installer",
+          "line": 143,
+          "assertions": [
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertNotIn"
+          ],
+          "calls": [
+            "publishes",
+            "ref.get",
+            "row.get",
+            "self.assertIn",
+            "self.assertNotIn",
+            "self.elements"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FeatureAndDialogTests.test_a_fresh_install_asks_for_the_scope_then_the_folder",
+          "line": 151,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_ui_start",
+            "self.assertEqual",
+            "self.walk"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FeatureAndDialogTests.test_the_license_must_be_accepted_before_going_on",
+          "line": 181,
+          "assertions": [
+            "self.assertIsNone"
+          ],
+          "calls": [
+            "_ui_start",
+            "press",
+            "self.assertIsNone"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FeatureAndDialogTests.test_the_folder_page_browses_and_checks_the_install_folder",
+          "line": 185,
+          "assertions": [
+            "self.assertIn"
+          ],
+          "calls": [
+            "publishes",
+            "row.get",
+            "self.assertIn"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FeatureAndDialogTests.test_repair_and_remove_skip_the_install_pages",
+          "line": 200,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_ui_start",
+            "element.get",
+            "self.assertEqual",
+            "self.elements",
+            "self.walk"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeChoiceTests.test_all_users_installs_to_program_files_with_elevation",
+          "line": 235,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.assertEqual",
+            "self.assertFalse"
+          ],
+          "calls": [
+            "evaluate",
+            "self._choose",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertNotIn",
+            "state.get"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeChoiceTests.test_only_for_me_installs_to_local_programs_without_elevation",
+          "line": 242,
+          "assertions": [
+            "self.assertNotIn",
+            "self.assertEqual",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "evaluate",
+            "self._choose",
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeChoiceTests.test_a_user_without_admin_rights_can_only_install_for_themselves",
+          "line": 248,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._choose",
+            "self.assertEqual",
+            "self.assertNotIn"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeChoiceTests.test_changing_the_choice_on_the_way_back_changes_the_folder",
+          "line": 254,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._choose",
+            "self.assertEqual",
+            "self.walk"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeChoiceTests.test_the_scope_page_offers_all_users_and_only_for_me",
+          "line": 262,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIn"
+          ],
+          "calls": [
+            "element.get",
+            "parse_source",
+            "ref.get",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.elements",
+            "set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeChoiceTests.test_the_silent_default_is_all_users",
+          "line": 283,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.assertNotIn",
+            "self.assertFalse"
+          ],
+          "calls": [
+            "element.get",
+            "evaluate",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertNotIn",
+            "self.elements",
+            "self.package.get"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeChoiceTests.test_the_documented_silent_per_user_switches_install_for_one_user",
+          "line": 290,
+          "assertions": [
+            "self.assertFalse",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "evaluate",
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ExistingInstallTests.test_an_upgrade_of_an_all_users_install_keeps_its_scope_and_folder",
+          "line": 308,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "press",
+            "self._upgrade_from_ui",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ExistingInstallTests.test_an_upgrade_of_a_version_before_the_scope_choice_stays_for_all_users",
+          "line": 320,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._upgrade_from_ui",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ExistingInstallTests.test_an_upgrade_of_a_per_user_install_keeps_its_scope_and_folder",
+          "line": 326,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "evaluate",
+            "refusals",
+            "run_set_properties",
+            "self._upgrade_from_ui",
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ExistingInstallTests.test_both_scopes_installed_is_refused_as_soon_as_setup_starts",
+          "line": 335,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "refusals",
+            "run_set_properties",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SilentInstallTests.test_a_silent_per_user_install_goes_to_local_programs",
+          "line": 355,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._execute",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SilentInstallTests.test_a_silent_all_users_install_keeps_the_program_files_default",
+          "line": 361,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.assertNotIn"
+          ],
+          "calls": [
+            "self._execute",
+            "self.assertEqual",
+            "self.assertNotIn"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SilentInstallTests.test_a_silent_upgrade_keeps_the_existing_folder",
+          "line": 367,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._execute",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SilentInstallTests.test_a_folder_given_on_the_command_line_wins",
+          "line": 379,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._execute",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SilentInstallTests.test_a_per_user_install_beside_an_all_users_install_is_refused",
+          "line": 388,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._execute",
+            "self.assertEqual",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SilentInstallTests.test_an_all_users_install_beside_a_per_user_install_is_refused",
+          "line": 400,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._execute",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SilentInstallTests.test_repair_and_uninstall_are_never_refused",
+          "line": 404,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._execute",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SilentInstallTests.test_the_refusals_name_the_way_out",
+          "line": 413,
+          "assertions": [
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "self.assertIn"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeFollowingContentTests.test_every_registry_value_is_written_where_the_scope_says",
+          "line": 427,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "parent.get",
+            "self.assertEqual",
+            "self.root.iter",
+            "value.get"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeFollowingContentTests.test_the_install_folder_is_remembered_for_upgrades_in_both_scopes",
+          "line": 436,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "component.get",
+            "marker.find",
+            "next",
+            "prop.find",
+            "prop.get",
+            "searches['OSTV_MACHINE_CLASSES'].get",
+            "searches['OSTV_MACHINE_INSTALLDIR'].get",
+            "searches['OSTV_USER_INSTALLDIR'].get",
+            "searches[name].get",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.elements",
+            "value.get"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeFollowingContentTests.test_the_file_associations_are_registered_for_the_chosen_scope",
+          "line": 481,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "association.iter",
+            "component.get",
+            "key.get",
+            "key.iter",
+            "len",
+            "next",
+            "self.assertEqual",
+            "self.elements",
+            "value.get"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeFollowingContentTests.test_the_shortcuts_land_in_the_start_menu_and_desktop_of_the_scope",
+          "line": 517,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.elements",
+            "set",
+            "shortcut.get",
+            "shortcuts.values",
+            "standard.get",
+            "standard.iter"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeFollowingContentTests.test_the_path_entry_is_system_wide_only_for_all_users",
+          "line": 528,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "component.find",
+            "component.get",
+            "entries.values",
+            "entries['NOT OstvPerUser'].get",
+            "entries['OstvPerUser'].get",
+            "environment.get",
+            "self.assertEqual",
+            "self.elements",
+            "set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeFollowingContentTests.test_the_install_folder_defaults_under_program_files",
+          "line": 547,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "install_dir.get",
+            "next",
+            "program_files.find",
+            "self.assertEqual",
+            "self.elements",
+            "standard.get"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeFollowingContentTests.test_every_staged_file_is_installed_once_in_its_folder",
+          "line": 559,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertLessEqual"
+          ],
+          "calls": [
+            "Path",
+            "Path(element.get('Source')).relative_to",
+            "Path(element.get('Source')).relative_to(self.staging.resolve()).as_posix",
+            "component.findall",
+            "element.get",
+            "len",
+            "self.assertEqual",
+            "self.assertLessEqual",
+            "self.elements",
+            "self.staging.resolve",
+            "sorted"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeFollowingContentTests.test_upgrades_replace_older_and_same_versions_and_refuse_downgrades",
+          "line": 568,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "dict",
+            "self.assertEqual",
+            "self.package.find",
+            "self.package.get"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GeneratorOutputTests.test_the_generated_source_is_the_same_on_every_run",
+          "line": 583,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Path",
+            "_stage",
+            "build_msi.generate_package",
+            "build_msi.load_config",
+            "copy.deepcopy",
+            "self.assertEqual",
+            "tempfile.TemporaryDirectory"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GeneratorOutputTests.test_a_staging_folder_without_the_app_is_refused",
+          "line": 596,
+          "assertions": [
+            "self.assertRaisesRegex"
+          ],
+          "calls": [
+            "(staging / 'Visualizer.exe').unlink",
+            "Path",
+            "_stage",
+            "build_msi.generate_package",
+            "build_msi.load_config",
+            "self.assertRaisesRegex",
+            "tempfile.TemporaryDirectory"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GeneratorOutputTests.test_a_default_registry_value_has_no_name_and_a_named_one_keeps_it",
+          "line": 607,
+          "assertions": [
+            "self.assertNotIn",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Path",
+            "_stage",
+            "build_msi.generate_package",
+            "build_msi.load_config",
+            "key.find",
+            "key.get",
+            "parse_source",
+            "root.iter",
+            "self.assertEqual",
+            "self.assertNotIn",
+            "tempfile.TemporaryDirectory",
+            "values[f'Software\\\\Classes\\\\{prog_id}\\\\Application'].get"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GeneratorOutputTests.test_wix_builds_for_x64_with_the_ui_extension_and_the_scope_texts",
+          "line": 628,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "build_msi.wix_arguments",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GeneratorOutputTests.test_source_only_writes_the_source_and_texts_without_running_wix",
+          "line": 651,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "Path",
+            "_stage",
+            "build_msi.main",
+            "contextlib.redirect_stdout",
+            "io.StringIO",
+            "output_dir.iterdir",
+            "self.assertEqual",
+            "self.assertTrue",
+            "sorted",
+            "stdout.getvalue",
+            "stdout.getvalue().strip",
+            "stdout.getvalue().strip().endswith",
+            "str",
+            "tempfile.TemporaryDirectory"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GeneratorOutputTests.test_the_license_folder_is_the_config_folder",
+          "line": 675,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "(Path(folder) / 'out' / 'ost3dvisualizer.wxs').read_text",
+            "Path",
+            "_stage",
+            "build_msi.build",
+            "element.get",
+            "installer.mkdir",
+            "next",
+            "parse_source",
+            "root.iter",
+            "self.assertEqual",
+            "shutil.copy",
+            "tempfile.TemporaryDirectory"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
     "tests/tools/test_check_dependencies.py": {
       "sha256": "2e2402934106025efb60de738dcaa33c1e3d5e7832f0dd0ebd288bd8921bb537",
       "methods": [
@@ -532306,11 +533552,11 @@
       "duplicate_method_names": []
     },
     "tests/tools/test_errors.py": {
-      "sha256": "75d0cdcedab8bab33a55aa8cfa95db80e93dba7ed431007e32b52be042f1c524",
+      "sha256": "1eba801aafed0f03ec974d32777e66153166f9346b44edecd9204dc7a5e9b5cd",
       "methods": [
         {
           "name": "ToolsErrorFactoryTests.test_every_factory_builds_its_pinned_error",
-          "line": 345,
+          "line": 357,
           "assertions": [
             "self.assertEqual"
           ],
@@ -532329,7 +533575,7 @@
         },
         {
           "name": "ToolsErrorFactoryTests.test_every_factory_is_pinned",
-          "line": 350,
+          "line": 362,
           "assertions": [
             "self.assertEqual"
           ],
@@ -532348,7 +533594,7 @@
       "duplicate_method_names": []
     },
     "tests/tools/test_executables.py": {
-      "sha256": "bc530ae373b5e8e77a9bddc9808cac6d6f616d57655c19c5df4fd7aeff14f09a",
+      "sha256": "2a7f47a90d1b3caf07c662e22ac86cd00235e51444b5cd44a6ce45c7a124829f",
       "methods": [
         {
           "name": "GitExecutableTests.test_git_is_the_absolute_path_that_a_path_search_finds",
@@ -532391,8 +533637,48 @@
           "second_pass_note": ""
         },
         {
+          "name": "WixExecutableTests.test_wix_is_the_absolute_path_that_a_path_search_finds",
+          "line": 37,
+          "assertions": [
+            "which.assert_called_once_with",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "executables.wix_executable",
+            "patch.object",
+            "self.assertEqual",
+            "which.assert_called_once_with"
+          ],
+          "decorators": [],
+          "review_status": "pending",
+          "review_note": "",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "WixExecutableTests.test_a_missing_wix_raises_file_not_found_naming_it",
+          "line": 45,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertRaises"
+          ],
+          "calls": [
+            "executables.wix_executable",
+            "patch.object",
+            "self.assertEqual",
+            "self.assertRaises",
+            "str"
+          ],
+          "decorators": [],
+          "review_status": "pending",
+          "review_note": "",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "PowershellExecutableTests.test_powershell_comes_from_the_windows_system_folder",
-          "line": 33,
+          "line": 55,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue"
@@ -532416,7 +533702,7 @@
         },
         {
           "name": "PowershellExecutableTests.test_the_system_folder_does_not_follow_the_environment",
-          "line": 40,
+          "line": 62,
           "assertions": [
             "self.assertFalse"
           ],
@@ -532435,7 +533721,7 @@
         },
         {
           "name": "PowershellExecutableTests.test_a_failed_system_folder_lookup_raises_the_windows_error",
-          "line": 45,
+          "line": 67,
           "assertions": [
             "self.assertRaises"
           ],
@@ -537560,7 +538846,7 @@
     }
   },
   "discovery": {
-    "count": 21328,
+    "count": 21390,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",

@@ -8,19 +8,19 @@
     "comments": "OST 3D Visualizer",
     "installdir": "OST Visualizer",
     "license_file": "License.rtf",
-    "addremove_icon": "staging\\ost_visualizer\\resources\\icon.ico",
-    "installscope": "perMachine",
-    "need_msvcrt": false,
+    "main_executable": "Visualizer.exe",
+    "addremove_icon": "ost_visualizer\\resources\\icon.ico",
+    "registry_key": "Software\\OST Visualizer",
     "major_upgrade": {
         "AllowSameVersionUpgrades": "yes",
         "DowngradeErrorMessage": "A newer version of OST Visualizer is already installed.",
         "Schedule": "afterInstallInitialize"
     },
-    "startmenu_shortcut": "\\Visualizer.exe",
-    "desktop_shortcut": "\\Visualizer.exe",
+    "startmenu_shortcut": "Visualizer.exe",
+    "desktop_shortcut": "Visualizer.exe",
     "registry_entries": [
         {
-            "root": "HKLM",
+            "root": "HKMU",
             "key": "Software\\Classes\\.ost",
             "name": null,
             "type": "string",
@@ -28,7 +28,7 @@
             "key_path": "yes"
         },
         {
-            "root": "HKLM",
+            "root": "HKMU",
             "key": "Software\\Classes\\.osp",
             "name": null,
             "type": "string",
@@ -36,7 +36,7 @@
             "key_path": "no"
         },
         {
-            "root": "HKLM",
+            "root": "HKMU",
             "key": "Software\\Classes\\OSTVisualizer.ost",
             "name": null,
             "type": "string",
@@ -44,7 +44,7 @@
             "key_path": "no"
         },
         {
-            "root": "HKLM",
+            "root": "HKMU",
             "key": "Software\\Classes\\OSTVisualizer.ost\\Application",
             "name": "ApplicationName",
             "type": "string",
@@ -52,7 +52,7 @@
             "key_path": "no"
         },
         {
-            "root": "HKLM",
+            "root": "HKMU",
             "key": "Software\\Classes\\OSTVisualizer.ost\\DefaultIcon",
             "name": null,
             "type": "string",
@@ -60,7 +60,7 @@
             "key_path": "no"
         },
         {
-            "root": "HKLM",
+            "root": "HKMU",
             "key": "Software\\Classes\\OSTVisualizer.ost\\shell\\open\\command",
             "name": null,
             "type": "string",
@@ -68,7 +68,7 @@
             "key_path": "no"
         },
         {
-            "root": "HKLM",
+            "root": "HKMU",
             "key": "Software\\Classes\\OSTVisualizer.osp",
             "name": null,
             "type": "string",
@@ -76,7 +76,7 @@
             "key_path": "no"
         },
         {
-            "root": "HKLM",
+            "root": "HKMU",
             "key": "Software\\Classes\\OSTVisualizer.osp\\Application",
             "name": "ApplicationName",
             "type": "string",
@@ -84,7 +84,7 @@
             "key_path": "no"
         },
         {
-            "root": "HKLM",
+            "root": "HKMU",
             "key": "Software\\Classes\\OSTVisualizer.osp\\DefaultIcon",
             "name": null,
             "type": "string",
@@ -92,7 +92,7 @@
             "key_path": "no"
         },
         {
-            "root": "HKLM",
+            "root": "HKMU",
             "key": "Software\\Classes\\OSTVisualizer.osp\\shell\\open\\command",
             "name": null,
             "type": "string",
@@ -100,13 +100,17 @@
             "key_path": "no"
         }
     ],
-    "parts": [
-        {
-            "id": "MainProgram",
-            "title": "OST Visualizer",
-            "description": "OST 3D Visualizer",
-            "absent": "disallow",
-            "staged_dir": "staging"
-        }
-    ]
+    "feature": {
+        "title": "OST Visualizer",
+        "description": "OST 3D Visualizer"
+    },
+    "texts": {
+        "per_machine_option": "{\\WixUI_Font_Emphasized}Anyone who uses this &computer (all users)",
+        "per_machine_description": "[ProductName] will be installed in the Program Files folder for everyone who signs in to this computer. Windows asks for administrator approval when the installation starts.",
+        "per_user_option": "{\\WixUI_Font_Emphasized}Only for &me (current user)",
+        "per_user_description": "[ProductName] will be installed in your local programs folder and only your account can use it. No administrator approval is needed.",
+        "installed_for_both_scopes": "[ProductName] is installed both for all users and only for you. Uninstall one of them in Settings > Apps, then run this setup again.",
+        "installed_for_all_users": "[ProductName] is already installed for all users of this computer. Install this version for all users, or uninstall the existing one in Settings > Apps first.",
+        "installed_for_current_user": "[ProductName] is already installed only for you. Install this version only for you (for a silent install: ALLUSERS=2 MSIINSTALLPERUSER=1), or uninstall the existing one in Settings > Apps first."
+    }
 }

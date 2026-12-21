@@ -41,6 +41,17 @@
 
 ### Changed
 
+- **Install for everyone or only for you.** Setup now asks whether to install
+  OST Visualizer for anyone who uses the computer (in Program Files, with
+  administrator approval) or only for you (in your local programs folder, with
+  no approval needed). Shortcuts, the `.ost` and `.osp` file associations, the
+  PATH entry and the Settings > Apps entry follow the choice. An upgrade keeps
+  the scope and folder of the installed version, and setup refuses to add a
+  second copy in the other scope. Silent installs stay for all users unless
+  `ALLUSERS=2 MSIINSTALLPERUSER=1` is passed.
+- **No more Custom Setup page.** Setup no longer shows the feature tree, which
+  offered to leave out the whole program or install it on first use. Everything
+  installs as one part, and the install folder is chosen on its own page.
 - **Safer imports and license checks.** Importing an OST or OSP file that
   carries an XML document type declaration is refused with an import error
   instead of being read, which blocks entity tricks hidden in a crafted file.

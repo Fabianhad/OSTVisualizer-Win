@@ -179,6 +179,18 @@ EXPECTED = {
         (7, 7, 7, 7),
         Raised(ValueError, "model 7 is 7.0000 but the 7 profile expects 7"),
     ),
+    "msi_registry_root_does_not_follow_scope": (
+        ("HKLM", "Software\\Classes\\.ost"),
+        Raised(
+            ValueError,
+            "MSI registry entry HKLM\\Software\\Classes\\.ost must use HKMU so it "
+            "follows the install scope (HKLM for all users, HKCU for one user)",
+        ),
+    ),
+    "msi_staging_has_no_main_executable": (
+        ("<path>",),
+        Raised(ValueError, "the MSI staging folder has no main executable: <path>"),
+    ),
     "no_mirrored_piece_pairs_to_find": (
         (),
         Raised(ValueError, "no mirrored piece pairs to find the lateral centre from"),

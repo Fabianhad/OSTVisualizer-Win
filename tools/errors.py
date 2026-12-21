@@ -311,3 +311,14 @@ def source_has_no_material_to_paint(name) -> ValueError:
 
 def operator_cab_has_no_texture() -> ValueError:
     return ValueError("the operator cab has no texture to find its windows")
+
+
+def msi_registry_root_does_not_follow_scope(root, key) -> ValueError:
+    return ValueError(
+        f"MSI registry entry {root}\\{key} must use HKMU so it follows the "
+        "install scope (HKLM for all users, HKCU for one user)",
+    )
+
+
+def msi_staging_has_no_main_executable(path) -> ValueError:
+    return ValueError(f"the MSI staging folder has no main executable: {path}")

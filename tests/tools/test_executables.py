@@ -29,6 +29,28 @@ class GitExecutableTests(unittest.TestCase):
         self.assertEqual(str(raised.exception), "git was not found on PATH")
 
 
+class WixExecutableTests(unittest.TestCase):
+    def setUp(self):
+        executables.wix_executable.cache_clear()
+        self.addCleanup(executables.wix_executable.cache_clear)
+
+    def test_wix_is_the_absolute_path_that_a_path_search_finds(self):
+        with patch.object(
+            executables.shutil, "which", return_value=r"C:\Tools\wix.exe"
+        ) as which:
+            self.assertEqual(executables.wix_executable(), r"C:\Tools\wix.exe")
+            self.assertEqual(executables.wix_executable(), r"C:\Tools\wix.exe")
+        which.assert_called_once_with("wix")
+
+    def test_a_missing_wix_raises_file_not_found_naming_it(self):
+        with (
+            patch.object(executables.shutil, "which", return_value=None),
+            self.assertRaises(FileNotFoundError) as raised,
+        ):
+            executables.wix_executable()
+        self.assertEqual(str(raised.exception), "wix was not found on PATH")
+
+
 class PowershellExecutableTests(unittest.TestCase):
     def test_powershell_comes_from_the_windows_system_folder(self):
         buffer = ctypes.create_unicode_buffer(32767)

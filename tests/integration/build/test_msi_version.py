@@ -25,3 +25,12 @@ class MsiVersionDatabaseDescriptorTests(unittest.TestCase):
         self.assertIsNotNone(version_match)
         self.assertEqual(version_match.group(1), APPLICATION_VERSION)
         self.assertNotIn("Get-Command python", script)
+
+    def test_msi_script_builds_with_the_repo_generator_and_license(self):
+        script = (REPO_ROOT / "build-msi.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("tools\\build_msi.py", script)
+        self.assertIn("installer\\ostvisualizer.json", script)
+        self.assertIn("installer\\License.rtf", script)
+        self.assertIn("--version $Version", script)
+        self.assertNotIn("msicreator", script.lower())
+        self.assertTrue((REPO_ROOT / "installer" / "License.rtf").is_file())

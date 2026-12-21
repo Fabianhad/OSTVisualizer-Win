@@ -50,7 +50,7 @@ by Windows; a dark application palette cannot force those surfaces to be dark.
 
 Download the latest installer from the [download page](https://fabianhad.com/ost3d/download):
 
-- **`ost3dvisualizer-1.4-64.msi`** -- Windows 64-bit installer (Windows 10+)
+- **`ost3dvisualizer-1.4-64.msi`** -- Windows 64-bit installer (Windows 10+); install it for everyone who uses the computer or only for you (see [Installer](#installer))
 
 > A [commercial license](https://fabianhad.com/ost3d/download) is required for production use. See [Licensing](#licensing).
 
@@ -559,11 +559,57 @@ New-Item -ItemType Directory -Force .secrets
 .\scripts\build-visualizer.ps1 # or: desktop app only -> dist_visualizer/
 .\scripts\build-mcp.ps1        # or: MCP helper only -> dist_mcp/
 .\scripts\build-takeoff-mcp.ps1 # or: AI takeoff MCP helper only -> dist_takeoff_mcp/
-.\build-msi.ps1               # Package dist_visualizer (from build.ps1) into an MSI; needs ..\msicreator-master with createmsi.py and License.rtf
+.\build-msi.ps1               # Package dist_visualizer (from build.ps1) into an MSI with WiX Toolset 6 (see Installer)
 ```
 
 The combined build copies both MCP helpers into the desktop distribution for MSI
 packaging. The component build scripts leave their outputs independent.
+
+### Installer
+
+`build-msi.ps1` runs `tools\build_msi.py`, which turns `installer\ostvisualizer.json`
+and `installer\License.rtf` into a WiX source and builds
+`ost3dvisualizer-<version>-64.msi`. It needs WiX Toolset 6 and its UI extension
+(`dotnet tool install --global wix`, then
+`wix extension add --global WixToolset.UI.wixext`).
+`python tools\build_msi.py --staging dist_visualizer\Visualizer.dist --output-dir <folder> --source-only`
+writes only the `.wxs` and `.wxl` files, for review.
+
+Setup shows Welcome, License, Installation Scope, Destination Folder and Ready to
+Install. Everything installs as one feature; there is no Custom Setup page. An
+upgrade skips the scope and folder pages and keeps the scope and folder of the
+installed version.
+
+| | Anyone who uses this computer (all users) | Only for me (current user) |
+|---|---|---|
+| Default folder | `C:\Program Files\OST Visualizer` | `%LOCALAPPDATA%\Programs\OST Visualizer` |
+| Start menu and desktop shortcuts | Start menu and desktop of every user | Your Start menu and desktop |
+| File associations (`.ost`, `.osp`) | `HKLM\Software\Classes` | `HKCU\Software\Classes` |
+| Install record (folder, for upgrades) | `HKLM\Software\OST Visualizer` | `HKCU\Software\OST Visualizer` |
+| PATH entry | System PATH | Your user PATH |
+| Entry in Settings > Apps | For every user | For your account only |
+| Administrator approval (UAC) | Yes, when the installation starts | No |
+
+Silent installs (all users is the default):
+
+```powershell
+msiexec /i ost3dvisualizer-1.4-64.msi /qn                                       # all users; run it elevated
+msiexec /i ost3dvisualizer-1.4-64.msi /qn ALLUSERS=2 MSIINSTALLPERUSER=1         # only the current user; no elevation
+msiexec /i ost3dvisualizer-1.4-64.msi /qn INSTALLDIR="D:\Apps\OST Visualizer\"   # either scope, another folder
+msiexec /x ost3dvisualizer-1.4-64.msi /qn                                       # uninstall, from the account that installed a per-user copy
+```
+
+An all-users install and a per-user install never sit side by side: setup
+refuses a new install in the other scope and says how to go on (install in the
+existing scope, or uninstall the existing one in Settings > Apps first). Setup
+sees only the current account's per-user install, so a per-user install made by
+another account on the same computer is not detected. Version 1.4 and earlier
+were always installed for all users and upgrade as such. In both scopes the app keeps
+its settings in `%USERPROFILE%\.ost_visualizer` (and its machine identity in
+`%ProgramData%\OST Visualizer`) and never writes to its install folder.
+`wix msi validate` reports ICE57 for the two shortcut components (their key path
+uses HKMU, which follows the scope; ICE57 cannot model a package that installs
+either way) and ICE61 for `AllowSameVersionUpgrades`; both are expected.
 
 For development or manual repair, per-user associations can be managed without
 administrator rights:

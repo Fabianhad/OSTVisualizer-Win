@@ -24,7 +24,6 @@ from ost_visualizer.infrastructure.windows.file_associations import (
 from ost_visualizer.presentation.main_window import MainWindow
 from tests.paths import REPO_ROOT
 
-MSI_CREATOR_ROOT = REPO_ROOT.parent / "msicreator-master"
 REPO_MSI_CONFIG = REPO_ROOT / "installer" / "ostvisualizer.json"
 OST_PROG_ID = ASSOCIATIONS[PROJECT_IMPORT_EXTENSION_OST][0]
 OSP_PROG_ID = ASSOCIATIONS[PROJECT_IMPORT_EXTENSION_OSP][0]

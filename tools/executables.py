@@ -32,3 +32,12 @@ def git_executable() -> str:
 
 def powershell_executable() -> str:
     return str(_system_directory().joinpath(*_POWERSHELL_RELATIVE_PATH))
+
+
+@cache
+def wix_executable() -> str:
+    path = shutil.which("wix")
+    if path is None:
+        msg = "wix"
+        raise _program_not_found(msg)
+    return path

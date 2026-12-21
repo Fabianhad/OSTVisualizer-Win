@@ -61,8 +61,8 @@ SQL Server.
 POSIX file modes with a root account (the Linux SQL admin tooling) have no
 Windows equivalent; their faked twins in `sql_server/python/ostv_sql_admin`
 always run. Machine capabilities (the Access driver, Node.js, ruff, PowerShell,
-Windows, the `msicreator-master` checkout, the tower crane source models) are
-detected, not switched.
+Windows, WiX Toolset 6 with its UI extension and Python's `msilib` for the
+package build test, the tower crane source models) are detected, not switched.
 
 ## Broader subjects
 

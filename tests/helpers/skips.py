@@ -80,9 +80,10 @@ REFERENCE_MDB = (
     "Requires OSTV_REFERENCE_MDB naming a copy of a real OST database: set it to "
     "check a real schema (never point it at a database in use)."
 )
-MSI_CREATOR = (
-    "Requires the msicreator-master checkout next to the repository: check it "
-    "out to compare the MSI configuration."
+WIX_TOOLSET = (
+    "Requires WiX Toolset 6 (wix on PATH with the WixToolset.UI.wixext extension "
+    "in the user's extension cache) and Python's msilib: install them "
+    "(tests/README.md, Optional switches) to build and read a test package."
 )
 TOWER_CRANE_SOURCE = (
     "Requires the downloaded tower crane source models (assets/models/README.md): "
