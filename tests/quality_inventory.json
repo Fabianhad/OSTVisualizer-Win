@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 743,
-  "method_count": 21433,
+  "module_count": 744,
+  "method_count": 21437,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -29211,7 +29211,7 @@
       "duplicate_method_names": []
     },
     "tests/application/services/test_project_write_service.py": {
-      "sha256": "cd4202352187c006dc9c1b2aac71090dafefb770fdc0fc39c08f8fb91e588989",
+      "sha256": "218f78feb2ed1f61165adfb62c314535e34bf61206fb0e3e797227c9126dc5a7",
       "methods": [
         {
           "name": "ProjectWriteServiceCollaborationTests.test_project_write_queues_takeoff_insert_with_page_and_condition_dependencies",
@@ -39466,7 +39466,7 @@
       "duplicate_method_names": []
     },
     "tests/application/services/test_sql_collaboration_coordinator.py": {
-      "sha256": "721b4b5604d04170673d27128676d592d657c589355e00c2bf17aecd49b91223",
+      "sha256": "501efe8b3e3c41dce8860503e8a96f4e6e13eafa62288e13fc51351f3fd329a2",
       "methods": [
         {
           "name": "SqlCollaborationStartupCancellationTests.test_late_startup_result_does_not_start_more_work",
@@ -41108,7 +41108,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorProcessMutationRequestsTests.test_stop_race_after_dequeue_cannot_execute_queued_mutation",
-          "line": 2982,
+          "line": 2984,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -41149,7 +41149,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorProcessMutationRequestsTests.test_failed_queued_mutation_does_not_corrupt_the_next_request",
-          "line": 3030,
+          "line": 3032,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -41207,7 +41207,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorProcessMutationRequestsTests.test_queued_mutation_cleanup_failure_preserves_original_result",
-          "line": 3132,
+          "line": 3134,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -41248,7 +41248,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorProcessMutationRequestsTests.test_queued_mutation_cleanup_failure_cannot_discard_committed_result",
-          "line": 3200,
+          "line": 3202,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -41288,7 +41288,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_same_display_user_gets_distinct_client_and_session_ids",
-          "line": 3266,
+          "line": 3268,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -41342,7 +41342,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_normal_remote_poll_never_reenters_session_start_callback",
-          "line": 3329,
+          "line": 3331,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -41404,7 +41404,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_coordinator_starts_only_for_sql_and_closes_session",
-          "line": 3402,
+          "line": 3404,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -41484,7 +41484,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_coordinator_suppresses_own_change_application",
-          "line": 3509,
+          "line": 3511,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -41538,7 +41538,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_authoritative_recovery_can_trust_a_lower_feed_version",
-          "line": 3571,
+          "line": 3573,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -41592,7 +41592,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_failed_main_thread_reconciliation_does_not_acknowledge_batch",
-          "line": 3644,
+          "line": 3646,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -41647,7 +41647,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_queued_mutations_run_serially_off_the_calling_thread",
-          "line": 3716,
+          "line": 3718,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -41718,7 +41718,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_queued_mutation_presents_lock_when_store_omits_bid_context",
-          "line": 3825,
+          "line": 3827,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -41777,7 +41777,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_a_queued_refusal_names_the_dependency_it_was_refused_on",
-          "line": 3915,
+          "line": 3917,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -41828,7 +41828,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_database_stop_rejects_queued_mutations_without_retrying_inflight_write",
-          "line": 4006,
+          "line": 4008,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -41895,7 +41895,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_worker_services_heartbeat_between_queued_mutations",
-          "line": 4150,
+          "line": 4154,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -41959,7 +41959,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_worker_releases_finished_edit_lease_before_overlapping_mutation",
-          "line": 4254,
+          "line": 4258,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42035,7 +42035,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_incomplete_queued_insert_identity_set_forces_read_only_cleanup",
-          "line": 4363,
+          "line": 4367,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42102,7 +42102,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_retention_gap_enters_controlled_read_only_reconciliation",
-          "line": 4441,
+          "line": 4445,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42157,7 +42157,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_reconciliation_releases_local_edit_locks",
-          "line": 4524,
+          "line": 4528,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42216,7 +42216,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_entering_conflict_releases_edit_locks_on_worker_thread",
-          "line": 4606,
+          "line": 4610,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42270,7 +42270,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_batch_lease_rejection_has_no_partial_cleanup",
-          "line": 4665,
+          "line": 4669,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42334,7 +42334,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_database_stop_releases_active_lease_and_publishes_loss",
-          "line": 4736,
+          "line": 4740,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42390,7 +42390,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_stopped_database_cannot_deliver_a_stale_lease_grant",
-          "line": 4808,
+          "line": 4812,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42436,7 +42436,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_edit_request_cannot_queue_after_database_drain_finishes",
-          "line": 4860,
+          "line": 4864,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42492,7 +42492,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_edit_request_cannot_survive_trust_loss_during_draft_creation",
-          "line": 4927,
+          "line": 4931,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42548,7 +42548,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_trust_loss_cannot_deliver_a_stale_lease_grant",
-          "line": 4994,
+          "line": 4998,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42596,7 +42596,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_sql_edit_lease_is_acquired_and_released_on_worker_thread",
-          "line": 5046,
+          "line": 5050,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42660,7 +42660,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_capability_reprobe_restarts_stopped_credential_worker",
-          "line": 5122,
+          "line": 5126,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42718,7 +42718,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_retryable_disconnect_creates_a_new_trusted_session",
-          "line": 5178,
+          "line": 5182,
           "assertions": [
             "self.assertNotEqual",
             "self.assertEqual",
@@ -42775,7 +42775,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_startup_connection_failure_does_not_retry_until_user_reconnects",
-          "line": 5239,
+          "line": 5243,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42836,7 +42836,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_invalid_feed_enters_controlled_reconciliation",
-          "line": 5305,
+          "line": 5309,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42883,7 +42883,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_shutdown_does_not_start_later_polling_phases",
-          "line": 5359,
+          "line": 5363,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42941,7 +42941,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_shutdown_drains_a_blocked_poll_without_blocking_the_caller",
-          "line": 5441,
+          "line": 5445,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -42991,7 +42991,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_unexpected_worker_failure_closes_session_and_projects_disconnect",
-          "line": 5485,
+          "line": 5489,
           "assertions": [
             "self.assertIn",
             "self.assertFalse",
@@ -43050,7 +43050,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_shutdown_waits_for_a_database_drain_already_in_progress",
-          "line": 5541,
+          "line": 5545,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -43100,7 +43100,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_database_cannot_reopen_until_its_previous_session_is_drained",
-          "line": 5585,
+          "line": 5589,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -43149,7 +43149,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_repeated_shutdown_requests_share_one_drain",
-          "line": 5630,
+          "line": 5634,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -43198,7 +43198,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_shutdown_reports_session_cleanup_failure",
-          "line": 5675,
+          "line": 5679,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -43244,7 +43244,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_successful_session_close_supersedes_individual_lock_release_failure",
-          "line": 5723,
+          "line": 5727,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -43302,7 +43302,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_offline_database_unload_abandons_expiring_remote_cleanup",
-          "line": 5781,
+          "line": 5785,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -43360,7 +43360,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorStartDatabaseTests.test_non_local_database_stop_reports_failed_remote_cleanup",
-          "line": 5855,
+          "line": 5859,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -43410,7 +43410,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorRejectPendingRequestsTests.test_rejected_mutations_raise_the_first_failure_without_queue_context",
-          "line": 5923,
+          "line": 5927,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -43444,7 +43444,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorRejectPendingRequestsTests.test_rejected_edits_raise_the_first_failure_without_queue_context",
-          "line": 5947,
+          "line": 5951,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -43471,7 +43471,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorDispatchMutationResultTests.test_stale_queued_mutation_conflict_cannot_open_dialog_for_new_runtime",
-          "line": 5971,
+          "line": 5975,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -43512,7 +43512,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorDispatchMutationResultTests.test_current_runtime_queued_mutation_conflict_opens_dialog",
-          "line": 6031,
+          "line": 6035,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -43552,7 +43552,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorDispatchMutationResultTests.test_stale_runtime_cannot_deliver_successful_queued_mutation_result",
-          "line": 6098,
+          "line": 6102,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -43594,7 +43594,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorDispatchMutationResultTests.test_trust_loss_before_ui_delivery_rejects_committed_projection",
-          "line": 6150,
+          "line": 6154,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -43636,7 +43636,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorDispatchMutationResultTests.test_transient_self_feed_does_not_reject_committed_projection",
-          "line": 6203,
+          "line": 6207,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -43680,7 +43680,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorResumeControlledRecoveryTests.test_reconciliation_checkpoint_advances_only_after_worker_owned_recovery",
-          "line": 6265,
+          "line": 6269,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -43742,7 +43742,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorResumeControlledRecoveryTests.test_committed_hydration_validation_error_is_not_precommit_failure",
-          "line": 6359,
+          "line": 6363,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -43807,7 +43807,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorResumeControlledRecoveryTests.test_reconciliation_request_is_idempotent_after_recovery_starts",
-          "line": 6449,
+          "line": 6453,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -43851,7 +43851,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorResumeControlledRecoveryTests.test_recovery_cancels_queued_noncritical_page_state_exactly_once",
-          "line": 6510,
+          "line": 6514,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -43905,7 +43905,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorResumeControlledRecoveryTests.test_projection_failure_recovers_committed_operation_exactly_once",
-          "line": 6590,
+          "line": 6594,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -43975,7 +43975,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorResumeControlledRecoveryTests.test_stale_committed_projection_recovers_through_replacement_runtime",
-          "line": 6709,
+          "line": 6713,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44029,7 +44029,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorOnRemoteBatchTests.test_reconciliation_exception_keeps_checkpoint_and_requests_recovery",
-          "line": 6799,
+          "line": 6803,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -44075,7 +44075,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorOnRemoteBatchTests.test_remote_batch_exception_does_not_reuse_stale_malformed_failure_kind",
-          "line": 6872,
+          "line": 6876,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
@@ -44121,7 +44121,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorOnRemoteBatchTests.test_malformed_remote_payload_reports_malformed_refresh_reason",
-          "line": 6942,
+          "line": 6946,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44160,7 +44160,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorOnRemoteBatchTests.test_checkpoint_waits_for_successful_plan_projection",
-          "line": 7011,
+          "line": 7015,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44208,7 +44208,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorOnRemoteBatchTests.test_previous_session_projection_cannot_ack_reconnected_session",
-          "line": 7066,
+          "line": 7070,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -44248,7 +44248,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorOnRemoteBatchTests.test_failed_plan_projection_does_not_acknowledge_batch",
-          "line": 7117,
+          "line": 7121,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -44289,7 +44289,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorFinishRemoteBatchTests.test_rapid_queued_mutations_wait_for_inflight_reconciliation",
-          "line": 7180,
+          "line": 7184,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44351,7 +44351,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorFinishRemoteBatchTests.test_caught_up_empty_runtime_does_not_wake_worker_again",
-          "line": 7274,
+          "line": 7278,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -44390,7 +44390,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorFinishRemoteBatchTests.test_failed_projection_keeps_delivery_blocked_during_recovery_handoff",
-          "line": 7319,
+          "line": 7323,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44430,7 +44430,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorEndEditLeaseTests.test_duplicate_release_does_not_decrement_an_unrelated_edit",
-          "line": 7388,
+          "line": 7392,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44476,7 +44476,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorEndEditLeaseTests.test_edit_lease_release_requires_the_exact_owned_handle",
-          "line": 7465,
+          "line": 7469,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNotNone",
@@ -44523,7 +44523,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorEndEditLeaseTests.test_edit_lease_release_ignores_optional_bid_context_in_lock_identity",
-          "line": 7548,
+          "line": 7552,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44571,7 +44571,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorInitialOpeningCompletionTests.test_initial_completion_waits_for_healthy_and_fires_once",
-          "line": 7621,
+          "line": 7625,
           "assertions": [
             "callback.assert_not_called",
             "callback.assert_not_called",
@@ -44598,7 +44598,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorInitialOpeningCompletionTests.test_initial_failure_or_denied_editability_cannot_report_success",
-          "line": 7637,
+          "line": 7641,
           "assertions": [
             "callback.assert_called_once_with",
             "self.assertIsNone"
@@ -44618,7 +44618,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorInitialOpeningCompletionTests.test_reentrant_state_publication_cannot_complete_replacement_runtime",
-          "line": 7655,
+          "line": 7659,
           "assertions": [
             "callback.assert_not_called",
             "replacement_callback.assert_not_called",
@@ -44643,7 +44643,7 @@
         },
         {
           "name": "SqlCollaborationRecoveryIdentityTests.test_recovered_paste_reconstructs_complete_authoritative_uid_maps",
-          "line": 7673,
+          "line": 7677,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44669,7 +44669,7 @@
         },
         {
           "name": "SqlCollaborationRecoveryIdentityTests.test_recovered_import_reconstructs_every_authoritative_identity_family",
-          "line": 7715,
+          "line": 7719,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44699,7 +44699,7 @@
         },
         {
           "name": "SqlCollaborationRecoveryIdentityTests.test_recovered_annotations_allow_target_uid_collision_across_types",
-          "line": 7794,
+          "line": 7798,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertEqual",
@@ -44728,7 +44728,7 @@
         },
         {
           "name": "SqlCollaborationRecoveryIdentityTests.test_recovered_results_reject_malformed_durable_payloads",
-          "line": 7842,
+          "line": 7846,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44760,7 +44760,7 @@
         },
         {
           "name": "SqlCollaborationServerBackedFakeTests.test_locks_are_exclusive_across_sessions_and_expire_on_the_server_clock",
-          "line": 8041,
+          "line": 8045,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44795,7 +44795,7 @@
         },
         {
           "name": "SqlCollaborationServerBackedFakeTests.test_acquisition_is_sorted_and_all_or_nothing",
-          "line": 8073,
+          "line": 8077,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44822,7 +44822,7 @@
         },
         {
           "name": "SqlCollaborationServerBackedFakeTests.test_stale_sessions_cannot_heartbeat_acquire_or_renew",
-          "line": 8101,
+          "line": 8105,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44857,7 +44857,7 @@
         },
         {
           "name": "SqlCollaborationLeaseExclusivityTests.test_second_session_is_denied_until_the_first_releases_without_losing_its_session",
-          "line": 8131,
+          "line": 8135,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -44907,7 +44907,7 @@
         },
         {
           "name": "SqlCollaborationLeaseExclusivityTests.test_mutation_denied_by_another_sessions_lock_keeps_the_session",
-          "line": 8203,
+          "line": 8207,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -44947,7 +44947,7 @@
         },
         {
           "name": "SqlCollaborationLeaseExclusivityTests.test_mutation_lock_denial_leaves_the_worker_connected",
-          "line": 8256,
+          "line": 8260,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -44992,7 +44992,7 @@
         },
         {
           "name": "SqlCollaborationLeaseExpiryTests.test_heartbeat_renews_owned_leases_and_expiry_follows_the_server_clock",
-          "line": 8326,
+          "line": 8330,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -45031,7 +45031,7 @@
         },
         {
           "name": "SqlCollaborationLeaseExpiryTests.test_lease_lost_on_the_server_while_the_session_lives_fails_the_heartbeat",
-          "line": 8371,
+          "line": 8375,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -45061,7 +45061,7 @@
         },
         {
           "name": "SqlCollaborationLeaseExpiryTests.test_session_expired_heartbeat_ends_the_worker_until_an_explicit_reprobe",
-          "line": 8544,
+          "line": 8548,
           "assertions": [],
           "calls": [
             "self._session_expired_ends_the_worker_until_an_explicit_reprobe"
@@ -45074,7 +45074,7 @@
         },
         {
           "name": "SqlCollaborationLeaseExpiryTests.test_session_expired_heartbeat_ends_the_worker_until_an_explicit_reprobe_under_the_ui_dispatcher",
-          "line": 8554,
+          "line": 8558,
           "assertions": [],
           "calls": [
             "_UiThreadDispatcher",
@@ -45088,7 +45088,7 @@
         },
         {
           "name": "SqlCollaborationLeaseExpiryTests.test_suspension_gap_reconnects_in_the_same_worker_with_a_new_session",
-          "line": 8674,
+          "line": 8678,
           "assertions": [],
           "calls": [
             "self._suspension_gap_reconnects_in_the_same_worker"
@@ -45101,7 +45101,7 @@
         },
         {
           "name": "SqlCollaborationLeaseExpiryTests.test_suspension_gap_reconnects_in_the_same_worker_under_the_ui_dispatcher",
-          "line": 8682,
+          "line": 8686,
           "assertions": [],
           "calls": [
             "_UiThreadDispatcher",
@@ -45115,7 +45115,7 @@
         },
         {
           "name": "SqlCollaborationUiAffinityTests.test_worker_results_cross_the_bridge_before_events_or_callbacks_run",
-          "line": 8776,
+          "line": 8780,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -45186,7 +45186,7 @@
         },
         {
           "name": "SqlCollaborationUiBridgeLifecycleTests.test_reconnect_and_controlled_recovery_restore_health_and_the_writer_session",
-          "line": 8959,
+          "line": 8963,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -45230,7 +45230,7 @@
         },
         {
           "name": "SqlCollaborationUiBridgeLifecycleTests.test_an_uncertain_commit_is_resolved_through_the_bridge_after_reconnecting",
-          "line": 9022,
+          "line": 9026,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -45266,7 +45266,7 @@
         },
         {
           "name": "SqlCollaborationUncertainCommitTests.test_unknown_commit_is_reported_then_resolved_from_the_marker_without_replay",
-          "line": 9125,
+          "line": 9129,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -45315,7 +45315,7 @@
         },
         {
           "name": "SqlCollaborationUncertainCommitTests.test_unknown_commit_without_a_marker_is_reported_as_not_committed",
-          "line": 9234,
+          "line": 9238,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -45345,7 +45345,7 @@
         },
         {
           "name": "SqlCollaborationUncertainCommitTests.test_unknown_commit_with_a_foreign_marker_goes_read_only_and_keeps_its_record",
-          "line": 9263,
+          "line": 9267,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -45388,7 +45388,7 @@
         },
         {
           "name": "SqlCollaborationUncertainCommitTests.test_worker_reconnects_after_an_unknown_commit_and_never_replays_the_write",
-          "line": 9298,
+          "line": 9302,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -45432,7 +45432,7 @@
         },
         {
           "name": "SqlCollaborationControlledRecoveryRequestTests.test_simultaneous_projection_failures_request_recovery_once_and_recover_each_once",
-          "line": 9349,
+          "line": 9353,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -45489,7 +45489,7 @@
         },
         {
           "name": "SqlCollaborationQueueIsolationTests.test_each_database_has_its_own_bounded_fifo_queue",
-          "line": 9556,
+          "line": 9562,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -45532,7 +45532,7 @@
         },
         {
           "name": "SqlCollaborationQueueIsolationTests.test_cancellation_is_only_possible_before_the_worker_starts_executing",
-          "line": 9632,
+          "line": 9638,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -45569,7 +45569,7 @@
         },
         {
           "name": "SqlCollaborationQueueIsolationTests.test_cancellation_is_refused_while_the_committed_write_is_projecting",
-          "line": 9675,
+          "line": 9681,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -45599,7 +45599,7 @@
         },
         {
           "name": "SqlCollaborationQueueIsolationTests.test_duplicate_operation_ids_and_runtime_gaps_reject_the_submission",
-          "line": 9701,
+          "line": 9707,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -45636,7 +45636,7 @@
         },
         {
           "name": "SqlCollaborationQueueIsolationTests.test_submission_is_rejected_when_the_runtime_cannot_accept_work",
-          "line": 9768,
+          "line": 9774,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -45670,7 +45670,7 @@
         },
         {
           "name": "SqlCollaborationQueueIsolationTests.test_replaced_runtime_never_receives_a_submission_for_its_predecessor",
-          "line": 9831,
+          "line": 9837,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -45700,7 +45700,7 @@
         },
         {
           "name": "SqlCollaborationMutationDrainTests.test_drain_all_without_runtimes_completes_immediately",
-          "line": 9881,
+          "line": 9887,
           "assertions": [
             "self.assertEqual"
           ],
@@ -45719,7 +45719,7 @@
         },
         {
           "name": "SqlCollaborationMutationDrainTests.test_drain_all_waits_for_every_database_and_aggregates_their_failures",
-          "line": 9888,
+          "line": 9894,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -45750,7 +45750,7 @@
         },
         {
           "name": "SqlCollaborationMutationDrainTests.test_drain_failure_without_any_message_shows_a_sentence_and_logs_the_database",
-          "line": 9937,
+          "line": 9943,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
@@ -45774,7 +45774,7 @@
         },
         {
           "name": "SqlCollaborationMutationDrainTests.test_a_pending_drain_blocks_new_submissions_until_the_critical_work_finishes",
-          "line": 9972,
+          "line": 9978,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -45806,7 +45806,7 @@
         },
         {
           "name": "SqlCollaborationMutationDrainTests.test_drain_waits_for_executing_and_projecting_but_records_failed_outcomes",
-          "line": 10035,
+          "line": 10041,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -45836,7 +45836,7 @@
         },
         {
           "name": "SqlCollaborationMutationDrainTests.test_drain_failures_are_deduplicated_across_operations",
-          "line": 10090,
+          "line": 10096,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -45861,7 +45861,7 @@
         },
         {
           "name": "SqlCollaborationMutationDrainTests.test_a_refusal_delivered_before_any_drain_is_not_reported_again",
-          "line": 10109,
+          "line": 10115,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -45885,7 +45885,7 @@
         },
         {
           "name": "SqlCollaborationMutationDrainTests.test_a_non_critical_refusal_never_fails_a_waiting_drain",
-          "line": 10131,
+          "line": 10137,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -45909,7 +45909,7 @@
         },
         {
           "name": "SqlCollaborationMutationDrainTests.test_a_kept_write_found_unsaved_after_an_uncertain_commit_is_reported",
-          "line": 10156,
+          "line": 10162,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -45939,7 +45939,7 @@
         },
         {
           "name": "SqlCollaborationMutationDrainTests.test_every_mutation_type_names_what_was_not_saved",
-          "line": 10203,
+          "line": 10209,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -45974,7 +45974,7 @@
         },
         {
           "name": "SqlCollaborationRetainedMetadataDrainTests.test_a_database_without_a_new_runtime_keeps_its_drain_pending_on_retained_cancellations",
-          "line": 10241,
+          "line": 10247,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -46024,7 +46024,7 @@
         },
         {
           "name": "SqlCollaborationSubmissionBookkeepingTests.test_a_drain_started_before_a_refusal_is_delivered_reports_it",
-          "line": 10342,
+          "line": 10348,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -46054,7 +46054,7 @@
         },
         {
           "name": "SqlCollaborationSubmissionBookkeepingTests.test_rejected_submissions_leave_no_pending_entry_before_the_ui_delivers_them",
-          "line": 10367,
+          "line": 10373,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -46082,7 +46082,7 @@
         },
         {
           "name": "SqlCollaborationSubmissionBookkeepingTests.test_submission_without_a_runtime_registers_its_pending_entry_with_generation_zero",
-          "line": 10396,
+          "line": 10402,
           "assertions": [
             "begin.assert_called_once_with"
           ],
@@ -46103,7 +46103,7 @@
         },
         {
           "name": "SqlCollaborationSubmissionBookkeepingTests.test_boolean_commands_return_real_booleans",
-          "line": 10412,
+          "line": 10418,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -46139,7 +46139,7 @@
         },
         {
           "name": "SqlCollaborationSubmissionBookkeepingTests.test_a_local_detach_never_finalizes_a_runtime_that_started_in_the_meantime",
-          "line": 10442,
+          "line": 10448,
           "assertions": [
             "clear.assert_not_called",
             "self.assertEqual",
@@ -46164,7 +46164,7 @@
         },
         {
           "name": "SqlCollaborationSubmissionBookkeepingTests.test_recovering_and_uncertain_work_does_not_block_a_lifecycle_drain",
-          "line": 10465,
+          "line": 10471,
           "assertions": [
             "self.assertEqual"
           ],
@@ -46187,7 +46187,7 @@
         },
         {
           "name": "SqlCollaborationSubmissionWakeTests.test_an_accepted_submission_wakes_the_worker",
-          "line": 10500,
+          "line": 10506,
           "assertions": [
             "self.assertTrue"
           ],
@@ -46208,7 +46208,7 @@
         },
         {
           "name": "SqlCollaborationSubmissionWakeTests.test_a_duplicate_without_a_runtime_is_rejected_with_generation_zero",
-          "line": 10510,
+          "line": 10516,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -46233,7 +46233,7 @@
         },
         {
           "name": "SqlCollaborationSubmissionWakeTests.test_a_failing_rejection_callback_is_contained_and_logged",
-          "line": 10531,
+          "line": 10537,
           "assertions": [
             "self.assertEqual",
             "self.assertLogs",
@@ -46258,7 +46258,7 @@
         },
         {
           "name": "SqlCollaborationSubmissionWakeTests.test_a_journal_failure_still_lets_a_concurrent_lifecycle_drain_finish",
-          "line": 10556,
+          "line": 10562,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -46283,7 +46283,7 @@
         },
         {
           "name": "SqlCollaborationDraftContextTests.test_a_page_draft_with_a_non_numeric_id_has_no_page_uid",
-          "line": 10595,
+          "line": 10601,
           "assertions": [
             "self.assertEqual"
           ],
@@ -46303,7 +46303,7 @@
         },
         {
           "name": "SqlCollaborationWorkerSpinTests.test_a_worker_waiting_for_the_recovery_resume_does_not_spin",
-          "line": 10624,
+          "line": 10630,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -46336,7 +46336,7 @@
         },
         {
           "name": "SqlCollaborationWorkerSpinTests.test_a_command_wake_up_does_not_turn_the_idle_worker_into_a_busy_loop",
-          "line": 10649,
+          "line": 10655,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -46363,7 +46363,7 @@
         },
         {
           "name": "SqlCollaborationCatchUpHealthTests.test_a_session_that_catches_up_through_remote_batches_becomes_healthy_and_editable",
-          "line": 10668,
+          "line": 10674,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -46418,7 +46418,7 @@
         },
         {
           "name": "SqlCollaborationPartialBatchHealthTests.test_health_is_not_announced_between_partial_batches",
-          "line": 10770,
+          "line": 10776,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -46460,7 +46460,7 @@
         },
         {
           "name": "SqlCollaborationMutationFailureClassificationTests.test_mutation_failures_end_the_worker_only_for_session_level_errors",
-          "line": 10844,
+          "line": 10850,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -46492,7 +46492,7 @@
         },
         {
           "name": "SqlCollaborationMutationFailureClassificationTests.test_a_write_inside_a_lease_borrows_it_and_a_wider_write_holds_the_union",
-          "line": 10916,
+          "line": 10922,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -46536,7 +46536,7 @@
         },
         {
           "name": "SqlCollaborationFeedHealthTests.test_a_conflicted_state_alone_blocks_the_checkpoint",
-          "line": 11001,
+          "line": 11007,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -46560,7 +46560,7 @@
         },
         {
           "name": "SqlCollaborationFeedHealthTests.test_poll_duration_is_the_measured_time_of_each_poll",
-          "line": 11023,
+          "line": 11029,
           "assertions": [
             "self.assertEqual",
             "self.assertAlmostEqual"
@@ -46580,7 +46580,7 @@
         },
         {
           "name": "SqlCollaborationFeedHealthTests.test_a_batch_with_changes_is_delivered_even_if_its_checkpoint_does_not_move",
-          "line": 11033,
+          "line": 11039,
           "assertions": [
             "self.assertEqual"
           ],
@@ -46602,7 +46602,7 @@
         },
         {
           "name": "SqlCollaborationUncertainDeliveryTests.test_an_uncertain_commit_whose_ui_delivery_fails_still_reaches_the_recovered_callback",
-          "line": 11050,
+          "line": 11056,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -46646,7 +46646,7 @@
         },
         {
           "name": "SqlCollaborationEditRequestTests.test_edit_request_without_resources_is_denied_before_any_lookup",
-          "line": 11106,
+          "line": 11112,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -46668,7 +46668,7 @@
         },
         {
           "name": "SqlCollaborationEditRequestTests.test_access_databases_receive_an_immediate_local_grant_without_a_session",
-          "line": 11122,
+          "line": 11128,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -46707,7 +46707,7 @@
         },
         {
           "name": "SqlCollaborationEditRequestTests.test_edit_request_without_a_runtime_is_denied",
-          "line": 11161,
+          "line": 11167,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -46728,7 +46728,7 @@
         },
         {
           "name": "SqlCollaborationEditRequestTests.test_overlapping_local_draft_denies_the_edit_with_its_own_message",
-          "line": 11178,
+          "line": 11184,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -46753,7 +46753,7 @@
         },
         {
           "name": "SqlCollaborationEditRequestTests.test_queued_edit_draft_records_family_bid_page_and_base_tokens",
-          "line": 11203,
+          "line": 11209,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -46794,7 +46794,7 @@
         },
         {
           "name": "SqlCollaborationEditRequestTests.test_edit_requests_are_not_queued_when_the_runtime_cannot_take_them",
-          "line": 11250,
+          "line": 11256,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -46827,7 +46827,7 @@
         },
         {
           "name": "SqlCollaborationEditRequestTests.test_worker_denies_edit_requests_it_cannot_serve_with_the_matching_reason",
-          "line": 11308,
+          "line": 11314,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -46858,7 +46858,7 @@
         },
         {
           "name": "SqlCollaborationEventHandlerTests.test_file_opened_event_starts_the_runtime_for_that_database",
-          "line": 11349,
+          "line": 11355,
           "assertions": [
             "self.assertTrue",
             "self.assertIsNotNone",
@@ -46883,7 +46883,7 @@
         },
         {
           "name": "SqlCollaborationEventHandlerTests.test_file_unloaded_event_stops_the_runtime_resolved_from_the_descriptor",
-          "line": 11362,
+          "line": 11368,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -46916,7 +46916,7 @@
         },
         {
           "name": "SqlCollaborationEventHandlerTests.test_file_unloaded_event_for_an_unregistered_path_uses_the_path_as_database_id",
-          "line": 11386,
+          "line": 11392,
           "assertions": [
             "self.assertTrue",
             "self.assertNotIn",
@@ -46945,7 +46945,7 @@
         },
         {
           "name": "SqlCollaborationEventHandlerTests.test_database_refreshed_clears_conflicts_and_resumes_a_pending_recovery",
-          "line": 11410,
+          "line": 11416,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -46977,7 +46977,7 @@
         },
         {
           "name": "SqlCollaborationEventHandlerTests.test_database_refreshed_without_recovery_republishes_only_for_cleared_conflicts",
-          "line": 11444,
+          "line": 11450,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47007,7 +47007,7 @@
         },
         {
           "name": "SqlCollaborationEventHandlerTests.test_resume_controlled_recovery_requires_a_requested_unattempted_recovery",
-          "line": 11496,
+          "line": 11502,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -47038,7 +47038,7 @@
         },
         {
           "name": "SqlCollaborationPublicQueryTests.test_presence_updates_convert_identifiers_and_clear_missing_context",
-          "line": 11520,
+          "line": 11526,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47058,7 +47058,7 @@
         },
         {
           "name": "SqlCollaborationPublicQueryTests.test_metrics_report_the_runtime_counters_or_zeroes",
-          "line": 11542,
+          "line": 11548,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -47076,7 +47076,7 @@
         },
         {
           "name": "SqlCollaborationPublicQueryTests.test_enter_conflict_blocks_delivery_and_requests_a_worker_owned_recovery",
-          "line": 11583,
+          "line": 11589,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -47110,7 +47110,7 @@
         },
         {
           "name": "SqlCollaborationPublicQueryTests.test_resource_conflicts_use_the_default_message_and_mark_the_resource",
-          "line": 11608,
+          "line": 11614,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47132,7 +47132,7 @@
         },
         {
           "name": "SqlCollaborationPublicQueryTests.test_an_annotations_collection_conflict_is_marked_and_cleared_by_a_refresh",
-          "line": 11620,
+          "line": 11626,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47157,7 +47157,7 @@
         },
         {
           "name": "SqlCollaborationPublicQueryTests.test_only_registered_sql_databases_use_sql_collaboration",
-          "line": 11639,
+          "line": 11645,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -47178,7 +47178,7 @@
         },
         {
           "name": "SqlCollaborationPollBoundaryTests.test_checkpoint_validity_is_checked_at_the_exact_range_boundaries",
-          "line": 11681,
+          "line": 11687,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47204,7 +47204,7 @@
         },
         {
           "name": "SqlCollaborationPollBoundaryTests.test_feed_epoch_is_adopted_once_and_a_different_epoch_forces_reconciliation",
-          "line": 11730,
+          "line": 11736,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -47232,7 +47232,7 @@
         },
         {
           "name": "SqlCollaborationPollBoundaryTests.test_remote_batch_delivery_carries_exact_context_and_counts_transactions",
-          "line": 11772,
+          "line": 11778,
           "assertions": [
             "polled.assert_called_once_with",
             "self.assertEqual",
@@ -47262,7 +47262,7 @@
         },
         {
           "name": "SqlCollaborationPollBoundaryTests.test_empty_batch_delivers_only_when_the_checkpoint_can_advance",
-          "line": 11807,
+          "line": 11813,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -47286,7 +47286,7 @@
         },
         {
           "name": "SqlCollaborationPollBoundaryTests.test_poll_does_not_reach_the_store_while_a_delivery_or_session_is_missing",
-          "line": 11824,
+          "line": 11830,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -47308,7 +47308,7 @@
         },
         {
           "name": "SqlCollaborationPollBoundaryTests.test_poll_metrics_count_every_attempt_even_when_the_store_fails",
-          "line": 11838,
+          "line": 11844,
           "assertions": [
             "self.assertGreater",
             "self.assertEqual",
@@ -47333,7 +47333,7 @@
         },
         {
           "name": "SqlCollaborationRuntimeStateTests.test_a_new_runtime_starts_idle_untrusted_and_unestablished",
-          "line": 11855,
+          "line": 11861,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47360,7 +47360,7 @@
         },
         {
           "name": "SqlCollaborationRuntimeStateTests.test_a_queued_mutation_is_an_immutable_snapshot",
-          "line": 11939,
+          "line": 11945,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -47381,7 +47381,7 @@
         },
         {
           "name": "SqlCollaborationRuntimeStateTests.test_the_mutation_queue_bound_and_drain_grace_are_the_documented_constants",
-          "line": 11961,
+          "line": 11967,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -47398,7 +47398,7 @@
         },
         {
           "name": "SqlCollaborationStartGuardTests.test_start_is_refused_for_every_blocked_database_state",
-          "line": 11970,
+          "line": 11976,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -47430,7 +47430,7 @@
         },
         {
           "name": "SqlCollaborationStartGuardTests.test_started_runtime_is_numbered_named_and_announced_as_connecting",
-          "line": 12001,
+          "line": 12007,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -47468,7 +47468,7 @@
         },
         {
           "name": "SqlCollaborationStartGuardTests.test_initial_connection_failure_is_retried_by_default",
-          "line": 12052,
+          "line": 12058,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -47494,7 +47494,7 @@
         },
         {
           "name": "SqlCollaborationStopAndDrainBookkeepingTests.test_stopping_an_unknown_database_reports_success_without_finalizing_it",
-          "line": 12088,
+          "line": 12094,
           "assertions": [
             "self.assertEqual",
             "clear.assert_not_called",
@@ -47516,7 +47516,7 @@
         },
         {
           "name": "SqlCollaborationStopAndDrainBookkeepingTests.test_a_retained_cleanup_failure_is_reported_unless_the_stop_is_a_local_detach",
-          "line": 12105,
+          "line": 12111,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47546,7 +47546,7 @@
         },
         {
           "name": "SqlCollaborationStopAndDrainBookkeepingTests.test_stop_requests_during_a_drain_join_it_and_local_detach_wins",
-          "line": 12151,
+          "line": 12157,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47574,7 +47574,7 @@
         },
         {
           "name": "SqlCollaborationStopAndDrainBookkeepingTests.test_failed_drain_is_recorded_with_a_default_message_and_blocks_a_restart",
-          "line": 12176,
+          "line": 12182,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47601,7 +47601,7 @@
         },
         {
           "name": "SqlCollaborationStopAndDrainBookkeepingTests.test_drain_failures_during_shutdown_are_added_to_the_shutdown_report",
-          "line": 12207,
+          "line": 12213,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47621,7 +47621,7 @@
         },
         {
           "name": "SqlCollaborationStopAndDrainBookkeepingTests.test_detaching_a_runtime_cancels_the_pending_open_and_wakes_its_worker",
-          "line": 12223,
+          "line": 12229,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47653,7 +47653,7 @@
         },
         {
           "name": "SqlCollaborationStopAndDrainBookkeepingTests.test_configured_database_drain_timeout_is_connection_plus_command_plus_grace",
-          "line": 12261,
+          "line": 12267,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47674,7 +47674,7 @@
         },
         {
           "name": "SqlCollaborationShutdownReportingTests.test_known_cleanup_failures_are_reported_once_and_keep_subscriptions",
-          "line": 12279,
+          "line": 12285,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47697,7 +47697,7 @@
         },
         {
           "name": "SqlCollaborationShutdownReportingTests.test_clean_shutdown_unsubscribes_every_event_and_refuses_new_work",
-          "line": 12302,
+          "line": 12308,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47725,7 +47725,7 @@
         },
         {
           "name": "SqlCollaborationShutdownReportingTests.test_unsubscribe_failure_message_names_the_event_and_the_error",
-          "line": 12320,
+          "line": 12326,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47748,7 +47748,7 @@
         },
         {
           "name": "SqlCollaborationShutdownReportingTests.test_shutdown_stops_every_runtime_with_the_shutdown_reason",
-          "line": 12337,
+          "line": 12343,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -47774,7 +47774,7 @@
         },
         {
           "name": "SqlCollaborationWorkerStopGateTests.test_stop_during_bootstrap_skips_every_later_phase",
-          "line": 12413,
+          "line": 12419,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -47801,7 +47801,7 @@
         },
         {
           "name": "SqlCollaborationWorkerStopGateTests.test_stop_while_waiting_for_the_session_start_projection_ends_the_worker",
-          "line": 12432,
+          "line": 12438,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -47837,7 +47837,7 @@
         },
         {
           "name": "SqlCollaborationWorkerStopGateTests.test_each_session_start_loads_the_concurrency_tokens_for_that_database",
-          "line": 12459,
+          "line": 12465,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -47862,7 +47862,7 @@
         },
         {
           "name": "SqlCollaborationWorkerStopGateTests.test_stop_during_the_first_poll_does_not_probe_permissions_or_announce_health",
-          "line": 12477,
+          "line": 12483,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -47904,7 +47904,7 @@
         },
         {
           "name": "SqlCollaborationWorkerStopGateTests.test_stop_while_the_queue_is_serviced_prevents_the_heartbeat",
-          "line": 12526,
+          "line": 12532,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -47943,7 +47943,7 @@
         },
         {
           "name": "SqlCollaborationWorkerRecoveryLoopTests.test_a_requested_recovery_waits_for_resume_then_installs_one_fresh_session",
-          "line": 12562,
+          "line": 12568,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -47998,7 +47998,7 @@
         },
         {
           "name": "SqlCollaborationWorkerRecoveryLoopTests.test_a_feed_error_closes_the_session_before_requesting_recovery",
-          "line": 12636,
+          "line": 12642,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -48026,7 +48026,7 @@
         },
         {
           "name": "SqlCollaborationWorkerRecoveryLoopTests.test_a_retention_gap_never_reports_health_while_recovery_is_pending",
-          "line": 12667,
+          "line": 12673,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -48058,7 +48058,7 @@
         },
         {
           "name": "SqlCollaborationMutationCompletionTests.test_a_committed_result_is_untrusted_while_the_runtime_stops_or_recovers",
-          "line": 12718,
+          "line": 12724,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -48086,7 +48086,7 @@
         },
         {
           "name": "SqlCollaborationMutationCompletionTests.test_a_failing_callback_turns_a_committed_result_into_recovery_only",
-          "line": 12777,
+          "line": 12783,
           "assertions": [
             "self.assertEqual",
             "self.assertIsInstance",
@@ -48129,7 +48129,7 @@
         },
         {
           "name": "SqlCollaborationMutationCompletionTests.test_a_healthy_callback_finishes_a_committed_result_without_recovery",
-          "line": 12841,
+          "line": 12847,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -48155,7 +48155,7 @@
         },
         {
           "name": "SqlCollaborationMutationCompletionTests.test_a_result_without_a_pending_entry_still_reaches_its_callback",
-          "line": 12856,
+          "line": 12862,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -48176,7 +48176,7 @@
         },
         {
           "name": "SqlCollaborationMutationCompletionTests.test_unknown_commit_status_is_recorded_with_its_message_or_a_default",
-          "line": 12870,
+          "line": 12876,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -48203,7 +48203,7 @@
         },
         {
           "name": "SqlCollaborationMutationCompletionTests.test_only_critical_failures_are_reported_to_a_pending_lifecycle_drain",
-          "line": 12913,
+          "line": 12919,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -48227,7 +48227,7 @@
         },
         {
           "name": "SqlCollaborationShutdownStateObservationTests.test_shutdown_state_is_stop_requested_while_runtimes_are_stopped_and_during_unsubscription",
-          "line": 12960,
+          "line": 12966,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -48254,7 +48254,7 @@
         },
         {
           "name": "SqlCollaborationWorkerRetryTests.test_backoff_steps_up_to_the_last_delay_and_every_attempt_is_counted",
-          "line": 13092,
+          "line": 13098,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -48291,7 +48291,7 @@
         },
         {
           "name": "SqlCollaborationWorkerRetryTests.test_retryable_failures_continue_after_establishment_even_without_initial_retry",
-          "line": 13129,
+          "line": 13135,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -48325,7 +48325,7 @@
         },
         {
           "name": "SqlCollaborationWorkerRetryTests.test_initial_failures_without_retry_end_the_worker_without_counting_a_reconnect",
-          "line": 13171,
+          "line": 13177,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -48353,7 +48353,7 @@
         },
         {
           "name": "SqlCollaborationWorkerRetryTests.test_non_retryable_failures_end_the_worker_in_the_state_their_flags_select",
-          "line": 13193,
+          "line": 13199,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -48381,7 +48381,7 @@
         },
         {
           "name": "SqlCollaborationWorkerRetryTests.test_failures_after_a_stop_request_are_not_treated_as_connection_loss",
-          "line": 13226,
+          "line": 13232,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -48424,7 +48424,7 @@
         },
         {
           "name": "SqlCollaborationWorkerRetryTests.test_worker_cleanup_failures_are_recorded_for_the_drain",
-          "line": 13273,
+          "line": 13279,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -48448,7 +48448,7 @@
         },
         {
           "name": "SqlCollaborationWorkerClockTests.test_a_loop_gap_of_exactly_the_session_lifetime_is_not_a_suspension",
-          "line": 13336,
+          "line": 13342,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -48479,7 +48479,7 @@
         },
         {
           "name": "SqlCollaborationWorkerClockTests.test_a_long_wait_without_a_session_is_not_reported_as_a_suspension",
-          "line": 13377,
+          "line": 13383,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -48506,7 +48506,7 @@
         },
         {
           "name": "SqlCollaborationWorkerClockTests.test_a_stop_requested_while_reporting_a_suspension_prevents_the_reconnect",
-          "line": 13404,
+          "line": 13410,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -48538,7 +48538,7 @@
         },
         {
           "name": "SqlCollaborationWorkerPollingCadenceTests.test_poll_interval_follows_edit_selection_and_idle_state_with_jitter",
-          "line": 13438,
+          "line": 13444,
           "assertions": [
             "self.assertEqual",
             "uniform.assert_called_once_with",
@@ -48564,7 +48564,7 @@
         },
         {
           "name": "SqlCollaborationWorkerPollingCadenceTests.test_reconnect_delay_uses_the_attempt_step_with_jitter_and_a_floor",
-          "line": 13480,
+          "line": 13486,
           "assertions": [
             "uniform.assert_called_once_with",
             "self.assertEqual",
@@ -48589,7 +48589,7 @@
         },
         {
           "name": "SqlCollaborationWorkerPollingCadenceTests.test_an_idle_healthy_worker_polls_at_the_configured_pace_and_announces_health_once",
-          "line": 13503,
+          "line": 13509,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -48630,7 +48630,7 @@
         },
         {
           "name": "SqlCollaborationWorkerPollingCadenceTests.test_revoked_edit_permission_after_connecting_ends_the_worker_read_only",
-          "line": 13550,
+          "line": 13556,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -48671,7 +48671,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_the_worker_leaves_queued_work_alone_until_the_runtime_is_ready",
-          "line": 13606,
+          "line": 13612,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -48699,7 +48699,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_a_request_dequeued_while_the_runtime_stops_being_ready_is_cancelled",
-          "line": 13634,
+          "line": 13640,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -48734,7 +48734,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_a_cancelled_request_never_starts_executing",
-          "line": 13711,
+          "line": 13717,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -48766,7 +48766,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_a_failed_journal_write_before_execution_fails_the_mutation_and_goes_read_only",
-          "line": 13749,
+          "line": 13755,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -48800,7 +48800,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_failed_journal_cleanup_is_logged_and_reported",
-          "line": 13793,
+          "line": 13799,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -48837,7 +48837,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_an_invalid_edit_lease_conflicts_without_touching_the_lease_or_the_write",
-          "line": 13839,
+          "line": 13845,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -48870,7 +48870,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_lease_validation_checks_every_ownership_property",
-          "line": 13897,
+          "line": 13903,
           "assertions": [
             "self.assertIs",
             "self.assertIsNone",
@@ -48909,7 +48909,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_a_borrowed_lease_leaves_other_leases_and_the_edit_depth_alone",
-          "line": 14024,
+          "line": 14030,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -48941,7 +48941,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_draft_and_lock_state_while_a_non_lease_mutation_runs",
-          "line": 14058,
+          "line": 14064,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -48969,7 +48969,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_overlapping_local_draft_rejects_the_mutation",
-          "line": 14120,
+          "line": 14126,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -48996,7 +48996,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_committed_result_without_an_authoritative_projection_goes_read_only",
-          "line": 14154,
+          "line": 14160,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -49023,7 +49023,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_committed_result_rejected_by_its_validator_keeps_the_authoritative_result",
-          "line": 14184,
+          "line": 14190,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -49050,7 +49050,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_committed_work_moves_through_projecting_and_wakes_the_worker_for_more",
-          "line": 14221,
+          "line": 14227,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -49087,7 +49087,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_local_result_for_a_navigated_away_owner_is_a_projection_failure",
-          "line": 14270,
+          "line": 14276,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49114,7 +49114,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_takeoff_placement_projects_provisional_aliases_only_for_its_own_operation",
-          "line": 14308,
+          "line": 14314,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49146,7 +49146,7 @@
         },
         {
           "name": "SqlCollaborationMutationProcessingTests.test_a_stale_session_cannot_project_a_local_result",
-          "line": 14386,
+          "line": 14392,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -49170,7 +49170,7 @@
         },
         {
           "name": "SqlCollaborationSessionStartProjectionTests.test_a_stale_session_start_is_ignored_but_still_rechecks_the_mutation_drain",
-          "line": 14445,
+          "line": 14451,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -49195,7 +49195,7 @@
         },
         {
           "name": "SqlCollaborationSessionStartProjectionTests.test_navigation_replaced_during_session_start_requests_recovery_and_releases_the_worker",
-          "line": 14464,
+          "line": 14470,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -49223,7 +49223,7 @@
         },
         {
           "name": "SqlCollaborationSessionStartProjectionTests.test_recovered_operations_are_resolved_once_and_the_runtime_catches_up",
-          "line": 14490,
+          "line": 14496,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49257,7 +49257,7 @@
         },
         {
           "name": "SqlCollaborationSessionStartProjectionTests.test_a_malformed_recovered_result_is_reported_and_does_not_block_later_operations",
-          "line": 14510,
+          "line": 14516,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49303,7 +49303,7 @@
         },
         {
           "name": "SqlCollaborationSessionStartProjectionTests.test_a_non_creating_operation_recovers_its_true_result",
-          "line": 14605,
+          "line": 14611,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49331,7 +49331,7 @@
         },
         {
           "name": "SqlCollaborationSessionStartProjectionTests.test_a_failure_repeated_while_a_reload_is_pending_is_logged_once",
-          "line": 14658,
+          "line": 14664,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
@@ -49362,7 +49362,7 @@
         },
         {
           "name": "SqlCollaborationSessionStartProjectionTests.test_an_unreadable_journal_is_kept_aside_once_and_the_start_goes_on",
-          "line": 14694,
+          "line": 14700,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49400,7 +49400,7 @@
         },
         {
           "name": "SqlCollaborationSessionStartProjectionTests.test_recovery_trusts_neither_a_foreign_marker_type_nor_a_foreign_request_hash",
-          "line": 14748,
+          "line": 14754,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -49429,7 +49429,7 @@
         },
         {
           "name": "SqlCollaborationSessionStartProjectionTests.test_recovered_completion_requires_the_exact_request_and_session",
-          "line": 14782,
+          "line": 14788,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
@@ -49457,7 +49457,7 @@
         },
         {
           "name": "SqlCollaborationSessionStartProjectionTests.test_recovered_result_parser_rejects_partial_nulls_and_empties",
-          "line": 14821,
+          "line": 14827,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49481,7 +49481,7 @@
         },
         {
           "name": "SqlCollaborationRemoteBatchProjectionTests.test_a_remote_batch_for_an_older_session_is_dropped",
-          "line": 14880,
+          "line": 14886,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -49500,7 +49500,7 @@
         },
         {
           "name": "SqlCollaborationRemoteBatchProjectionTests.test_navigation_replaced_while_a_batch_is_pending_requests_recovery_without_applying",
-          "line": 14888,
+          "line": 14894,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -49526,7 +49526,7 @@
         },
         {
           "name": "SqlCollaborationRemoteBatchProjectionTests.test_finishing_a_batch_measures_the_reconciliation_and_checks_trust",
-          "line": 14911,
+          "line": 14917,
           "assertions": [
             "self.assertEqual",
             "self.assertGreaterEqual",
@@ -49551,7 +49551,7 @@
         },
         {
           "name": "SqlCollaborationRemoteBatchProjectionTests.test_an_untrusted_batch_never_advances_the_checkpoint_or_wakes_the_worker",
-          "line": 14943,
+          "line": 14949,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49588,7 +49588,7 @@
         },
         {
           "name": "SqlCollaborationRemoteBatchProjectionTests.test_a_late_batch_completion_from_an_older_session_changes_nothing",
-          "line": 14998,
+          "line": 15004,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue"
@@ -49608,7 +49608,7 @@
         },
         {
           "name": "SqlCollaborationRemoteBatchProjectionTests.test_recovery_requests_wake_the_worker_and_are_idempotent_per_session",
-          "line": 15016,
+          "line": 15022,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -49635,7 +49635,7 @@
         },
         {
           "name": "SqlCollaborationRemoteBatchProjectionTests.test_session_scoped_recovery_requests_validate_the_session_and_navigation_flag",
-          "line": 15045,
+          "line": 15051,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -49659,7 +49659,7 @@
         },
         {
           "name": "SqlCollaborationSessionResetTests.test_reset_advances_the_session_generation_exactly_once_per_live_session",
-          "line": 15098,
+          "line": 15104,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -49681,7 +49681,7 @@
         },
         {
           "name": "SqlCollaborationSessionResetTests.test_cleanup_failures_name_lock_and_session_problems_in_order",
-          "line": 15108,
+          "line": 15114,
           "assertions": [
             "self.assertEqual"
           ],
@@ -49703,7 +49703,7 @@
         },
         {
           "name": "SqlCollaborationSessionResetTests.test_reset_clears_runtime_ownership_even_when_the_registry_names_another_session",
-          "line": 15136,
+          "line": 15142,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -49729,7 +49729,7 @@
         },
         {
           "name": "SqlCollaborationSessionResetTests.test_worker_failure_projects_the_state_for_the_failed_session_generation",
-          "line": 15156,
+          "line": 15162,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -49752,7 +49752,7 @@
         },
         {
           "name": "SqlCollaborationEditProcessingTests.test_any_owned_resource_denies_the_whole_request_and_later_requests_still_run",
-          "line": 15188,
+          "line": 15194,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -49779,7 +49779,7 @@
         },
         {
           "name": "SqlCollaborationEditProcessingTests.test_granted_edit_registers_its_locks_and_enters_editing_mode",
-          "line": 15217,
+          "line": 15223,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49814,7 +49814,7 @@
         },
         {
           "name": "SqlCollaborationEditProcessingTests.test_base_tokens_cover_the_requested_resources_and_dependencies_are_loaded",
-          "line": 15258,
+          "line": 15264,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -49839,7 +49839,7 @@
         },
         {
           "name": "SqlCollaborationEditProcessingTests.test_denials_end_the_worker_only_for_session_level_errors",
-          "line": 15284,
+          "line": 15290,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49879,7 +49879,7 @@
         },
         {
           "name": "SqlCollaborationEditProcessingTests.test_a_draft_cancelled_during_acquisition_releases_the_acquired_locks",
-          "line": 15350,
+          "line": 15356,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49913,7 +49913,7 @@
         },
         {
           "name": "SqlCollaborationEditProcessingTests.test_denied_edit_attempts_every_release_and_reports_the_first_failure",
-          "line": 15411,
+          "line": 15417,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49949,7 +49949,7 @@
         },
         {
           "name": "SqlCollaborationReleaseProcessingTests.test_only_the_exact_handle_releases_and_later_valid_handles_still_run",
-          "line": 15502,
+          "line": 15508,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -49982,7 +49982,7 @@
         },
         {
           "name": "SqlCollaborationReleaseProcessingTests.test_a_handle_from_another_runtime_generation_is_ignored_even_when_its_draft_matches",
-          "line": 15554,
+          "line": 15560,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNotNone",
@@ -50011,7 +50011,7 @@
         },
         {
           "name": "SqlCollaborationReleaseProcessingTests.test_a_handle_for_a_superseded_draft_does_not_release_the_newer_owner",
-          "line": 15591,
+          "line": 15597,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -50035,7 +50035,7 @@
         },
         {
           "name": "SqlCollaborationReleaseProcessingTests.test_release_without_a_session_finishes_the_draft_without_store_calls",
-          "line": 15603,
+          "line": 15609,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -50059,7 +50059,7 @@
         },
         {
           "name": "SqlCollaborationReleaseProcessingTests.test_release_requests_stop_being_served_once_the_runtime_is_stopping",
-          "line": 15614,
+          "line": 15620,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -50081,7 +50081,7 @@
         },
         {
           "name": "SqlCollaborationReleaseProcessingTests.test_end_edit_lease_queues_for_the_exact_runtime_only_and_wakes_the_worker",
-          "line": 15623,
+          "line": 15629,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -50107,7 +50107,7 @@
         },
         {
           "name": "SqlCollaborationReleaseProcessingTests.test_discard_local_draft_releases_the_lease_of_exactly_that_database",
-          "line": 15640,
+          "line": 15646,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -50138,7 +50138,7 @@
         },
         {
           "name": "SqlCollaborationReleaseProcessingTests.test_runtime_lease_delivery_requires_a_live_draft_and_a_running_coordinator",
-          "line": 15659,
+          "line": 15665,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -50162,7 +50162,7 @@
         },
         {
           "name": "SqlCollaborationHeartbeatTests.test_heartbeat_without_a_session_does_nothing",
-          "line": 15698,
+          "line": 15704,
           "assertions": [
             "heartbeat.assert_not_called",
             "self.assertEqual"
@@ -50183,7 +50183,7 @@
         },
         {
           "name": "SqlCollaborationHeartbeatTests.test_heartbeat_republishes_renewed_leases_and_replaces_the_session",
-          "line": 15707,
+          "line": 15713,
           "assertions": [
             "self.assertIsNot",
             "self.assertEqual",
@@ -50214,7 +50214,7 @@
         },
         {
           "name": "SqlCollaborationHeartbeatTests.test_presence_is_published_only_for_the_current_session",
-          "line": 15734,
+          "line": 15740,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -50236,7 +50236,7 @@
         },
         {
           "name": "SqlCollaborationLockPollingTests.test_foreign_locks_are_published_once_and_conflicts_are_kept",
-          "line": 15778,
+          "line": 15784,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -50269,7 +50269,7 @@
         },
         {
           "name": "SqlCollaborationLockPollingTests.test_lock_polling_ignores_a_missing_session_and_stale_deliveries",
-          "line": 15819,
+          "line": 15825,
           "assertions": [
             "list_locks.assert_not_called",
             "self.assertEqual",
@@ -50295,7 +50295,7 @@
         },
         {
           "name": "SqlCollaborationLockPollingTests.test_disconnect_and_restore_notifications_require_the_current_session",
-          "line": 15857,
+          "line": 15863,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -50317,7 +50317,7 @@
         },
         {
           "name": "SqlCollaborationLockPollingTests.test_runtime_currency_follows_the_registered_generation",
-          "line": 15897,
+          "line": 15903,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -50336,7 +50336,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorTransactionConflictPinTests.test_uncertain_commit_reconnects_and_reads_the_marker_instead_of_replaying",
-          "line": 16092,
+          "line": 16098,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -50387,7 +50387,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorTransactionConflictPinTests.test_statement_time_failure_is_reported_not_committed_and_never_replayed",
-          "line": 16177,
+          "line": 16183,
           "assertions": [
             "self.assertIs",
             "self.assertTrue",
@@ -50430,7 +50430,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorTransactionConflictPinTests.test_the_worker_reconnects_with_a_new_session_and_resolves_the_marker_once",
-          "line": 16230,
+          "line": 16236,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -50478,7 +50478,7 @@
         },
         {
           "name": "SqlCollaborationRestartRuleTests.test_ended_workers_stay_stopped_until_a_reprobe_under_the_ui_dispatcher",
-          "line": 16429,
+          "line": 16435,
           "assertions": [
             "self.assert_worker_ended_and_stays_stopped"
           ],
@@ -50499,7 +50499,7 @@
         },
         {
           "name": "SqlCollaborationRestartRuleTests.test_a_trust_change_found_after_connecting_ends_the_worker_for_good",
-          "line": 16486,
+          "line": 16492,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -50530,7 +50530,7 @@
         },
         {
           "name": "SqlCollaborationRestartRuleTests.test_credential_failure_then_explicit_reprobe_restarts_exactly_once",
-          "line": 16520,
+          "line": 16526,
           "assertions": [
             "self.assert_worker_ended_and_stays_stopped",
             "self.assertTrue",
@@ -50562,7 +50562,7 @@
         },
         {
           "name": "SqlCollaborationRestartRuleTests.test_reprobe_restarts_follow_the_reconnect_backoff_with_an_injected_clock",
-          "line": 16556,
+          "line": 16562,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -50588,7 +50588,7 @@
         },
         {
           "name": "SqlCollaborationRestartRuleTests.test_a_healthy_session_restarts_the_backoff_sequence",
-          "line": 16596,
+          "line": 16602,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -50619,7 +50619,7 @@
         },
         {
           "name": "SqlCollaborationRestartRuleTests.test_closing_the_database_restarts_the_backoff_sequence",
-          "line": 16631,
+          "line": 16637,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -50650,7 +50650,7 @@
         },
         {
           "name": "SqlCollaborationRestartRuleTests.test_the_coordinators_own_events_do_not_restart_an_ended_worker",
-          "line": 16670,
+          "line": 16676,
           "assertions": [
             "self.assertEqual",
             "stop.assert_not_called",
@@ -50677,7 +50677,7 @@
         },
         {
           "name": "SqlCollaborationRestartRuleTests.test_a_failing_subscriber_does_not_leave_the_own_event_guard_set",
-          "line": 16703,
+          "line": 16709,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -50700,7 +50700,7 @@
         },
         {
           "name": "SqlCollaborationRestartRuleTests.test_the_own_event_guard_is_per_thread",
-          "line": 16725,
+          "line": 16731,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -50725,7 +50725,7 @@
         },
         {
           "name": "SqlCollaborationRestartRuleTests.test_an_explicit_refresh_that_clears_conflicts_restarts_an_ended_worker",
-          "line": 16751,
+          "line": 16757,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -50755,7 +50755,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_user_refresh_restarts_an_ended_worker_once_per_backoff_window",
-          "line": 16998,
+          "line": 17004,
           "assertions": [
             "self.assert_refreshes_follow_the_backoff"
           ],
@@ -50770,7 +50770,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_user_refresh_follows_the_backoff_with_the_synchronous_dispatcher",
-          "line": 17001,
+          "line": 17007,
           "assertions": [
             "self.assert_refreshes_follow_the_backoff"
           ],
@@ -50785,7 +50785,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_user_refresh_leaves_each_unrecoverable_ended_worker_stopped",
-          "line": 17004,
+          "line": 17010,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -50822,7 +50822,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_user_refresh_of_a_failed_first_open_restarts_it_as_a_retrying_worker",
-          "line": 17060,
+          "line": 17066,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -50856,7 +50856,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_user_refresh_restarts_a_failed_first_open_under_the_backoff",
-          "line": 17107,
+          "line": 17113,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -50892,7 +50892,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_user_refresh_resolves_a_blocked_marker_query_once_the_old_writer_is_gone",
-          "line": 17140,
+          "line": 17146,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -50932,7 +50932,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_user_refresh_leaves_a_worker_ended_by_a_trust_change_stopped",
-          "line": 17212,
+          "line": 17218,
           "assertions": [
             "self.assertFalse",
             "self.assertIs",
@@ -50970,7 +50970,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_credential_re_entry_reconnects_the_stopped_worker_but_refresh_does_not",
-          "line": 17252,
+          "line": 17258,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -51006,7 +51006,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_user_refresh_does_not_touch_a_live_worker_or_spend_the_backoff",
-          "line": 17300,
+          "line": 17306,
           "assertions": [
             "self.assertTrue",
             "self.assertIs",
@@ -51049,7 +51049,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_user_refresh_restarts_an_ended_worker_only_for_a_recoverable_end_reason",
-          "line": 17363,
+          "line": 17369,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51073,7 +51073,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_the_capability_event_restarts_an_ended_worker_whatever_its_end_reason",
-          "line": 17390,
+          "line": 17396,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -51092,7 +51092,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_a_conflict_clearing_refresh_of_an_unrecoverable_worker_restarts_nothing",
-          "line": 17409,
+          "line": 17415,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51121,7 +51121,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_a_refused_marker_lookup_is_blocked_only_without_another_cause",
-          "line": 17446,
+          "line": 17452,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -51145,7 +51145,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_the_end_reason_of_each_worker_exit_is_recorded",
-          "line": 17481,
+          "line": 17487,
           "assertions": [
             "self.assertTrue",
             "self.assertIsNone",
@@ -51178,7 +51178,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_user_refresh_of_an_ended_worker_asks_for_one_reconfigured_restart",
-          "line": 17554,
+          "line": 17560,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51203,7 +51203,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_user_refresh_of_an_ended_worker_ignores_a_pending_controlled_recovery",
-          "line": 17576,
+          "line": 17582,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -51223,7 +51223,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_user_refresh_of_an_unknown_database_does_nothing",
-          "line": 17592,
+          "line": 17598,
           "assertions": [
             "stop.assert_not_called",
             "self.assertEqual"
@@ -51242,7 +51242,7 @@
         },
         {
           "name": "SqlCollaborationRefreshReprobeTests.test_a_worker_thread_that_has_not_started_yet_is_not_an_ended_worker",
-          "line": 17600,
+          "line": 17606,
           "assertions": [
             "self.assertIsNone",
             "stop.assert_not_called",
@@ -51265,7 +51265,7 @@
         },
         {
           "name": "SqlCollaborationMarkerQueryBlockedPinTests.test_a_held_operation_lock_fails_the_marker_query_and_nothing_is_replayed",
-          "line": 17693,
+          "line": 17699,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -51320,7 +51320,7 @@
         },
         {
           "name": "SqlCollaborationMarkerQueryBlockedPinTests.test_the_worker_ends_and_the_user_sees_the_lock_message_with_a_reconnect_hint",
-          "line": 17797,
+          "line": 17803,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -51389,7 +51389,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorBidLockedRejectionTests.test_a_bid_locked_rejection_is_delivered_once_with_its_reason_and_the_queue_goes_on",
-          "line": 17961,
+          "line": 17967,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51451,7 +51451,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorBidLockedRejectionTests.test_the_callback_receives_the_refusal_exactly_once",
-          "line": 18067,
+          "line": 18073,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue"
@@ -51474,7 +51474,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorBidLockedRejectionTests.test_a_lifecycle_critical_bid_locked_refusal_is_a_drain_failure_with_its_message",
-          "line": 18077,
+          "line": 18083,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -51497,7 +51497,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorBidLockedRejectionTests.test_other_non_committed_results_never_gain_a_reason",
-          "line": 18103,
+          "line": 18109,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -51521,7 +51521,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorBidLockedRejectionTests.test_the_real_service_result_builder_hands_the_reason_to_the_real_coordinator",
-          "line": 18125,
+          "line": 18131,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51555,7 +51555,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorBidLockedRejectionTests.test_a_bid_locked_rejection_publishes_one_event_after_its_callback",
-          "line": 18162,
+          "line": 18168,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51586,7 +51586,7 @@
         },
         {
           "name": "SqlCollaborationCoordinatorBidLockedRejectionTests.test_only_a_bid_locked_rejection_publishes_the_event",
-          "line": 18215,
+          "line": 18221,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn"
@@ -51612,7 +51612,7 @@
         },
         {
           "name": "SqlCollaborationOperationTerminalStatusContractTests.test_the_status_classification_matches_what_the_coordinator_finishes",
-          "line": 18499,
+          "line": 18505,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51641,7 +51641,7 @@
         },
         {
           "name": "SqlCollaborationOperationTerminalStatusContractTests.test_every_bounded_event_order_ends_with_exactly_one_terminal_status",
-          "line": 18544,
+          "line": 18550,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51675,7 +51675,7 @@
         },
         {
           "name": "SqlCollaborationOperationTerminalStatusContractTests.test_a_duplicate_submission_of_a_live_id_is_rejected_without_touching_the_original",
-          "line": 18621,
+          "line": 18627,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -51726,7 +51726,7 @@
         },
         {
           "name": "SqlCollaborationOperationTerminalStatusContractTests.test_cancel_is_refused_once_execution_started_and_after_any_terminal_status",
-          "line": 18687,
+          "line": 18693,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -51761,7 +51761,7 @@
         },
         {
           "name": "SqlCollaborationOperationTerminalStatusContractTests.test_a_recovered_result_dispatched_twice_reaches_the_callback_once",
-          "line": 18739,
+          "line": 18745,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51791,7 +51791,7 @@
         },
         {
           "name": "SqlCollaborationOperationTerminalStatusContractTests.test_an_uncertain_operation_survives_a_stop_and_a_restart_and_resolves_once",
-          "line": 18773,
+          "line": 18779,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -51850,7 +51850,7 @@
         },
         {
           "name": "SqlCollaborationOperationTerminalStatusContractTests.test_submissions_that_cannot_be_queued_report_one_rejection_and_leave_no_entry",
-          "line": 18862,
+          "line": 18868,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51887,7 +51887,7 @@
         },
         {
           "name": "SqlCollaborationReconciliationPdfProbeTests.test_main_thread_reconciliation_applies_the_change_despite_the_pdf",
-          "line": 19019,
+          "line": 19025,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -51918,7 +51918,7 @@
         },
         {
           "name": "SqlCollaborationReconciliationPdfProbeTests.test_local_completion_reconciliation_commits_despite_the_pdf",
-          "line": 19049,
+          "line": 19055,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51952,7 +51952,7 @@
         },
         {
           "name": "SqlCollaborationConflictReloadTests.test_reload_recovery_releases_the_conflicted_condition_structure",
-          "line": 19109,
+          "line": 19115,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -51988,7 +51988,7 @@
         },
         {
           "name": "SqlCollaborationRecoveryRetryTests.test_an_explicit_reload_retries_a_failed_controlled_recovery",
-          "line": 19193,
+          "line": 19199,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -52013,7 +52013,7 @@
         },
         {
           "name": "SqlCollaborationRecoveryRetryTests.test_a_reload_while_the_resume_is_still_pending_does_not_restart_it",
-          "line": 19208,
+          "line": 19214,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -52037,7 +52037,7 @@
         },
         {
           "name": "SqlCollaborationRecoveryRetryTests.test_a_reload_during_a_running_attempt_keeps_the_automatic_retry_single_shot",
-          "line": 19222,
+          "line": 19228,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -52062,7 +52062,7 @@
         },
         {
           "name": "SqlCollaborationRecoveryRetryTests.test_automatic_reloads_stop_after_the_retry_budget",
-          "line": 19246,
+          "line": 19252,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -52088,7 +52088,7 @@
         },
         {
           "name": "SqlCollaborationReadOnlyShutdownTests.test_a_reader_only_login_never_creates_a_session_and_closes_cleanly",
-          "line": 19314,
+          "line": 19320,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -52111,7 +52111,7 @@
         },
         {
           "name": "SqlCollaborationReadOnlyShutdownTests.test_a_group_login_that_can_open_a_session_reports_a_denied_close",
-          "line": 19335,
+          "line": 19341,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -52142,7 +52142,7 @@
         },
         {
           "name": "SqlCollaborationTwoSessionSameUserTests.test_a_deselect_release_frees_the_takeoff_for_the_same_user_elsewhere",
-          "line": 19430,
+          "line": 19436,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -52174,7 +52174,7 @@
         },
         {
           "name": "SqlCollaborationTwoSessionSameUserTests.test_one_session_can_never_release_the_other_sessions_lock",
-          "line": 19456,
+          "line": 19462,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual"
@@ -52195,7 +52195,7 @@
         },
         {
           "name": "SqlCollaborationTwoSessionSameUserTests.test_a_stalled_session_expires_on_the_server_clock_and_frees_its_lease",
-          "line": 19467,
+          "line": 19473,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -52225,7 +52225,7 @@
         },
         {
           "name": "SqlCollaborationCleanupLoggingTests.test_a_failed_lock_release_during_cleanup_is_logged",
-          "line": 19492,
+          "line": 19498,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -52264,7 +52264,7 @@
         },
         {
           "name": "SqlCollaborationCleanupLoggingTests.test_the_cleanup_error_text_names_the_failure_kind",
-          "line": 19523,
+          "line": 19529,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -52286,7 +52286,7 @@
         },
         {
           "name": "SqlCollaborationUserFacingFailureTextTests.test_a_developer_error_before_commit_shows_the_generic_sentence",
-          "line": 19566,
+          "line": 19572,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -52311,7 +52311,7 @@
         },
         {
           "name": "SqlCollaborationUserFacingFailureTextTests.test_a_shared_refusal_before_commit_is_shown_as_it_is",
-          "line": 19587,
+          "line": 19593,
           "assertions": [
             "self.assertEqual",
             "self.assertNoLogs"
@@ -52330,7 +52330,7 @@
         },
         {
           "name": "SqlCollaborationUserFacingFailureTextTests.test_a_raw_submission_rejection_shows_the_generic_sentence",
-          "line": 19601,
+          "line": 19607,
           "assertions": [
             "self.assertEqual",
             "self.assertLogs"
@@ -52353,7 +52353,7 @@
         },
         {
           "name": "SqlCollaborationWorkerFailureTextTests.test_a_network_error_shows_its_known_cause_and_an_unknown_one_the_generic_sentence",
-          "line": 19658,
+          "line": 19664,
           "assertions": [
             "self.assertEqual"
           ],
@@ -52372,7 +52372,7 @@
         },
         {
           "name": "SqlCollaborationWorkerFailureTextTests.test_a_developer_value_error_shows_the_generic_sentence_and_reason",
-          "line": 19676,
+          "line": 19682,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -52390,7 +52390,7 @@
         },
         {
           "name": "SqlCollaborationWorkerFailureTextTests.test_a_shared_refusal_value_error_is_kept",
-          "line": 19687,
+          "line": 19693,
           "assertions": [
             "self.assertEqual"
           ],
@@ -52411,7 +52411,7 @@
         },
         {
           "name": "AppendOnlyListLockTests.test_a_placement_waits_for_a_list_another_placement_holds",
-          "line": 19765,
+          "line": 19771,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -52431,7 +52431,7 @@
         },
         {
           "name": "AppendOnlyListLockTests.test_a_placement_stops_waiting_after_a_few_seconds",
-          "line": 19782,
+          "line": 19788,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -52453,7 +52453,7 @@
         },
         {
           "name": "AppendOnlyListLockTests.test_a_placement_pauses_between_tries_and_stops_with_the_session",
-          "line": 19796,
+          "line": 19802,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -52478,7 +52478,7 @@
         },
         {
           "name": "AppendOnlyListLockTests.test_queued_placements_share_one_wait_for_a_held_list",
-          "line": 19825,
+          "line": 19831,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -52503,7 +52503,7 @@
         },
         {
           "name": "AppendOnlyListLockTests.test_a_free_list_ends_the_shared_wait",
-          "line": 19866,
+          "line": 19872,
           "assertions": [
             "self.assertEqual"
           ],
@@ -52523,7 +52523,7 @@
         },
         {
           "name": "AppendOnlyListLockTests.test_a_placement_that_stops_waiting_logs_one_info_line",
-          "line": 19893,
+          "line": 19899,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -52548,7 +52548,7 @@
         },
         {
           "name": "AppendOnlyListLockTests.test_other_writes_and_other_failures_are_not_retried",
-          "line": 19908,
+          "line": 19914,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -52571,7 +52571,7 @@
         },
         {
           "name": "LeaseCatchUpTests.test_a_current_item_is_granted_without_reading_the_feed",
-          "line": 20001,
+          "line": 20007,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -52596,7 +52596,7 @@
         },
         {
           "name": "LeaseCatchUpTests.test_a_changed_item_is_delivered_before_the_lock_is_granted",
-          "line": 20012,
+          "line": 20018,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -52624,7 +52624,7 @@
         },
         {
           "name": "LeaseCatchUpTests.test_a_delivery_that_does_not_finish_keeps_the_cached_version",
-          "line": 20030,
+          "line": 20036,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -52658,7 +52658,7 @@
         },
         {
           "name": "LeaseCatchUpTests.test_a_delivery_already_in_flight_is_followed_by_a_fresh_read",
-          "line": 20056,
+          "line": 20062,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -52683,7 +52683,7 @@
         },
         {
           "name": "LeaseCatchUpTests.test_a_pending_reload_is_not_mistaken_for_a_caught_up_feed",
-          "line": 20076,
+          "line": 20082,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -52709,7 +52709,7 @@
         },
         {
           "name": "LeaseCatchUpTests.test_a_refused_lock_does_not_read_the_feed",
-          "line": 20096,
+          "line": 20102,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -52731,7 +52731,7 @@
         },
         {
           "name": "QueuedWriteMeetsARemoteChangeTests.test_a_remote_change_drops_the_waiting_write_on_that_item",
-          "line": 20134,
+          "line": 20140,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -52756,7 +52756,7 @@
         },
         {
           "name": "QueuedWriteMeetsARemoteChangeTests.test_a_change_to_another_item_or_before_the_write_drops_nothing",
-          "line": 20149,
+          "line": 20155,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual"
@@ -52780,7 +52780,7 @@
         },
         {
           "name": "QueuedWriteMeetsARemoteChangeTests.test_the_sessions_own_write_seen_again_drops_nothing",
-          "line": 20163,
+          "line": 20169,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual"
@@ -58055,7 +58055,7 @@
       "duplicate_method_names": []
     },
     "tests/application/use_cases/license/test_activate_license_use_case.py": {
-      "sha256": "5fa949aa79b31818359d3c4e10aca0f69796870f86e11353531130fe1f81d107",
+      "sha256": "c8b2c5280f1c6688ee8d55161ee1cbf55d2c0742af8f52e65a6da905971e5861",
       "methods": [
         {
           "name": "ActivateLicenseUseCaseBranchTests.test_missing_key_and_unusable_hwid_skip_the_server",
@@ -58342,7 +58342,7 @@
       "duplicate_method_names": []
     },
     "tests/application/use_cases/license/utils/test_license_use_case.py": {
-      "sha256": "647337c8294a16c90871651e1e30fa45a6d175b8f72da9f344201399505cd23b",
+      "sha256": "4118f3e3e0396b1364d3c82f81b91709abf1f12316c1021285d0996d253e2a4a",
       "methods": [
         {
           "name": "LicenseActivationContractTests.test_failure_parser_maps_explicit_inactive_device_contract",
@@ -66433,6 +66433,94 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "Added: a discover command without -t is reported; commands with -t (including PowerShell continuation) and non-discover commands are not.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
+    "tests/architecture/test_text_constant_names.py": {
+      "sha256": "2d7eae9877e0ee232254ddda57f1bab9e0bcf0dbdebab01140ea03755d77ad53",
+      "methods": [
+        {
+          "name": "TextConstantNameTests.test_every_name_says_who_owns_the_text_and_what_it_says",
+          "line": 272,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "name_problem",
+            "self.assertEqual",
+            "text_constants",
+            "text_constants().items",
+            "users_of_constants"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): Failing first: 90 names were reported before the rename, 0 after.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "TextConstantNameTests.test_the_exceptions_are_all_needed",
+          "line": 281,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "ROLE_NAMES.keys",
+            "ROLE_NAMES.pop",
+            "any",
+            "constants.keys",
+            "name.startswith",
+            "name_problem",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.subTest",
+            "set",
+            "text_constants",
+            "tuple",
+            "users_of_constants"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): Every feature prefix is in use and every role name would be reported without its entry.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "TextConstantNameTests.test_a_name_that_does_not_match_its_text_is_reported",
+          "line": 297,
+          "assertions": [
+            "self.assert_problem"
+          ],
+          "calls": [
+            "self.assert_problem",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): One wrong name per rule: stale word, dropped negation, untrue ending, cut word, word order, counter, no word of the text, foreign owner, no kind, case, length.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "TextConstantNameTests.test_a_matching_name_is_accepted",
+          "line": 319,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "name_problem",
+            "self.assertEqual",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): Names that follow the rule, including a number that is in the text and the older OWNER_WORDS_KIND shape.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -97998,7 +98086,7 @@
       "duplicate_method_names": []
     },
     "tests/domain/services/test_uom_service.py": {
-      "sha256": "cd7cd180fbcf9668d36810a23cdda19e2fc1a9aede3ad031c3e502b6900f7b3f",
+      "sha256": "edf67afee21b5b6979f8af82c66e17bc86238d4d18b6ddc52b3ff40bbceeb4a4",
       "methods": [
         {
           "name": "UomServiceTests.test_axis_aligned_circular_curve_uses_its_arc_length",
@@ -130760,7 +130848,7 @@
       "duplicate_method_names": []
     },
     "tests/infrastructure/mdb/components/test_page_operations.py": {
-      "sha256": "f7e9096c755c393e231c406ce9af0b965cbfc9ee754d1e61ae53252011078a52",
+      "sha256": "15e56ea8d81ee67dfc0fe415c5277be43afd1ecdcea3c1820479f5eeac6c8305",
       "methods": [
         {
           "name": "PageOperationsPersistenceTests.test_large_page_image_adjustment_uses_bounded_updates",
@@ -158262,7 +158350,7 @@
       "duplicate_method_names": []
     },
     "tests/infrastructure/mdb/test_database_maintenance.py": {
-      "sha256": "077f793f40f767c75ddec2d264f805bf7f388466a87f65536672c155ad99e057",
+      "sha256": "c06868d601d00036057db40766017d8e8e568642aee00d00dc6d972de2252838",
       "methods": [
         {
           "name": "AccessMaintenanceOwnershipTests.test_capture_reserves_closed_handles_until_cancelled",
@@ -161237,7 +161325,7 @@
       "duplicate_method_names": []
     },
     "tests/infrastructure/mdb/test_mdb_writer.py": {
-      "sha256": "3d1a42be93c1b5c3af9d0af945721306a74d065b58596add5ad620a8bb7c0b3e",
+      "sha256": "f3624588fa12fab6467bf5d3c844a8ec95aa2d09c01333aab90af366d0d9a4d6",
       "methods": [
         {
           "name": "MdbWriterPersistenceTests.test_access_plan_item_preflight_uses_access_dml_and_validates_bid_scope",
@@ -162538,7 +162626,7 @@
         },
         {
           "name": "MdbWriterWriteContractTests.test_an_optional_value_for_a_missing_column_is_skipped_not_fatal",
-          "line": 1360,
+          "line": 1362,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -162556,7 +162644,7 @@
         },
         {
           "name": "MdbWriterWriteContractTests.test_a_required_column_that_vanishes_after_the_precheck_is_not_skipped",
-          "line": 1368,
+          "line": 1370,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -162580,7 +162668,7 @@
         },
         {
           "name": "MdbWriterWriteContractTests.test_updates_set_only_existing_columns_with_parameters_in_clause_order",
-          "line": 1402,
+          "line": 1404,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -162604,7 +162692,7 @@
         },
         {
           "name": "MdbWriterWriteContractTests.test_an_update_with_no_writable_column_is_refused_unless_empty_is_allowed",
-          "line": 1438,
+          "line": 1440,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -162632,7 +162720,7 @@
         },
         {
           "name": "MdbWriterConstructionTests.test_default_manager_and_logger_are_created_per_writer",
-          "line": 1476,
+          "line": 1479,
           "assertions": [
             "self.assertEqual",
             "self.assertIsInstance",
@@ -162653,7 +162741,7 @@
         },
         {
           "name": "MdbWriterConstructionTests.test_explicit_manager_and_logger_are_kept",
-          "line": 1486,
+          "line": 1489,
           "assertions": [
             "self.assertIs",
             "self.assertIs"
@@ -162672,7 +162760,7 @@
         },
         {
           "name": "MdbWriterConstructionTests.test_each_writer_has_its_own_transaction_state",
-          "line": 1493,
+          "line": 1496,
           "assertions": [
             "self.assertIsNot",
             "self.assertEqual",
@@ -162695,7 +162783,7 @@
         },
         {
           "name": "MdbWriterConstructionTests.test_a_non_database_rollback_error_is_not_annotated_or_chained_as_a_cause",
-          "line": 1503,
+          "line": 1506,
           "assertions": [
             "self.assertIs",
             "self.assertIsNone",
@@ -162725,7 +162813,7 @@
         },
         {
           "name": "MdbWriterPlanPreflightSchemaVariantTests.test_takeoffs_without_a_parent_column_are_verified_without_a_parent_query",
-          "line": 1531,
+          "line": 1534,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual"
@@ -162744,7 +162832,7 @@
         },
         {
           "name": "MdbWriterPlanPreflightSchemaVariantTests.test_a_takeoff_with_a_parent_column_is_checked_for_unselected_children",
-          "line": 1545,
+          "line": 1548,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -162764,7 +162852,7 @@
         },
         {
           "name": "MdbWriterPlanPreflightSchemaVariantTests.test_repeated_takeoff_uids_are_queried_once_in_first_seen_order",
-          "line": 1567,
+          "line": 1570,
           "assertions": [
             "self.assertEqual"
           ],
@@ -162782,7 +162870,7 @@
         },
         {
           "name": "MdbWriterPlanPreflightSchemaVariantTests.test_an_unknown_annotation_type_is_reported_as_changed_even_if_every_table_exists",
-          "line": 1589,
+          "line": 1592,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -162802,7 +162890,7 @@
         },
         {
           "name": "MdbWriterPlanPreflightSchemaVariantTests.test_unique_annotation_tables_are_each_verified_once_with_their_uids",
-          "line": 1603,
+          "line": 1606,
           "assertions": [
             "self.assertEqual"
           ],
@@ -162819,7 +162907,7 @@
         },
         {
           "name": "MdbWriterPlanPreflightSchemaVariantTests.test_text_stored_uids_are_compared_as_integers",
-          "line": 1620,
+          "line": 1623,
           "assertions": [],
           "calls": [
             "self.writer_for",
@@ -162833,7 +162921,7 @@
         },
         {
           "name": "MdbWriterPlanPreflightSchemaVariantTests.test_text_stored_takeoff_uids_match_the_reassignment_snapshot",
-          "line": 1630,
+          "line": 1633,
           "assertions": [],
           "calls": [
             "ConditionTakeoffReassignment",
@@ -162848,7 +162936,7 @@
         },
         {
           "name": "MdbWriterPaddedUidCharacterisationTests.test_padded_page_and_condition_uids_are_accepted_by_the_reassignment_check",
-          "line": 1654,
+          "line": 1657,
           "assertions": [
             "self.assertEqual"
           ],
@@ -162866,7 +162954,7 @@
         },
         {
           "name": "MdbWriterPaddedUidCharacterisationTests.test_a_padded_annotation_uid_is_accepted_by_the_plan_preflight",
-          "line": 1673,
+          "line": 1676,
           "assertions": [
             "self.assertEqual"
           ],
@@ -183456,7 +183544,7 @@
       "duplicate_method_names": []
     },
     "tests/infrastructure/sql/test_writer.py": {
-      "sha256": "08c39d67c8751b35cc67101f7608f3d56107a7054544607c7e6f6e5c2cdf9b96",
+      "sha256": "234236ae5ca830d3cbb9df46d6c806782efd1cc204927802646a7131f954a4a5",
       "methods": [
         {
           "name": "SqlSettingsLockTests.test_sql_settings_reference_retains_transaction_lock_hint",
@@ -189743,7 +189831,7 @@
         },
         {
           "name": "WriterSecondPassSurvivorTests.test_an_existing_employee_is_matched_by_first_last_name_and_email",
-          "line": 8646,
+          "line": 8648,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -189765,7 +189853,7 @@
         },
         {
           "name": "WriterSecondPassSurvivorTests.test_a_new_employee_maps_both_references_even_when_the_first_is_empty",
-          "line": 8677,
+          "line": 8679,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -189788,7 +189876,7 @@
         },
         {
           "name": "WriterSecondPassSurvivorTests.test_an_employee_reference_that_was_not_imported_is_refused_by_column",
-          "line": 8713,
+          "line": 8715,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -189808,7 +189896,7 @@
         },
         {
           "name": "WriterSecondPassSurvivorTests.test_identity_ambiguity_errors_name_the_table_and_the_business_key",
-          "line": 8732,
+          "line": 8734,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -189831,7 +189919,7 @@
         },
         {
           "name": "WriterSecondPassSurvivorTests.test_the_import_result_maps_every_identity_family_by_its_own_table",
-          "line": 8766,
+          "line": 8768,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -189861,7 +189949,7 @@
         },
         {
           "name": "WriterSecondPassSurvivorTests.test_table_info_is_read_once_per_table_of_an_imported_graph",
-          "line": 8814,
+          "line": 8816,
           "assertions": [
             "self.assertEqual"
           ],
@@ -189885,7 +189973,7 @@
         },
         {
           "name": "WriterVerifierReworkTests.test_the_real_recorder_forwards_changed_fields_and_payload_to_the_feed",
-          "line": 8862,
+          "line": 8864,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -189913,7 +190001,7 @@
         },
         {
           "name": "WriterVerifierReworkTests.test_a_failing_session_context_clear_never_masks_a_committed_write",
-          "line": 8893,
+          "line": 8895,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -189942,7 +190030,7 @@
         },
         {
           "name": "WriterVerifierReworkTests.test_resource_locks_are_requested_bids_first_then_by_type_and_id",
-          "line": 8921,
+          "line": 8923,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -189969,7 +190057,7 @@
         },
         {
           "name": "WriterVerifierReworkTests.test_existence_dependencies_take_a_shared_lock_in_the_same_order",
-          "line": 8961,
+          "line": 8963,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -189996,7 +190084,7 @@
         },
         {
           "name": "WriterVerifierReworkTests.test_blob_values_use_the_encoding_of_their_own_table_and_column",
-          "line": 9002,
+          "line": 9004,
           "assertions": [
             "self.assertNotEqual",
             "self.assertEqual",
@@ -190027,7 +190115,7 @@
         },
         {
           "name": "WriterVerifierReworkTests.test_incoming_cdn_type_names_that_differ_only_by_case_and_space_are_ambiguous",
-          "line": 9046,
+          "line": 9048,
           "assertions": [
             "self.assertEqual",
             "insert.assert_not_called",
@@ -190056,7 +190144,7 @@
         },
         {
           "name": "WriterVerifierReworkTests.test_employee_with_both_references_unmapped_names_the_pay_class_first",
-          "line": 9091,
+          "line": 9093,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -190075,7 +190163,7 @@
         },
         {
           "name": "WriterVerifierReworkTests.test_create_project_requires_uid_then_name_before_inserting",
-          "line": 9109,
+          "line": 9111,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -190103,7 +190191,7 @@
         },
         {
           "name": "WriterVerifierReworkTests.test_session_failures_carry_the_session_expired_code_and_flag",
-          "line": 9140,
+          "line": 9142,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -190143,7 +190231,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_connection_reraises_the_first_of_two_swallowed_failures",
-          "line": 9222,
+          "line": 9224,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -190174,7 +190262,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_an_interrupt_while_rolling_back_propagates",
-          "line": 9242,
+          "line": 9244,
           "assertions": [
             "self.assertRaises"
           ],
@@ -190196,7 +190284,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_a_non_driver_error_while_rolling_back_propagates",
-          "line": 9254,
+          "line": 9256,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -190221,7 +190309,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_an_interrupt_while_clearing_the_session_context_propagates",
-          "line": 9277,
+          "line": 9279,
           "assertions": [
             "self.assertRaises"
           ],
@@ -190243,7 +190331,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_a_non_driver_error_while_clearing_the_session_context_propagates",
-          "line": 9285,
+          "line": 9287,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -190268,7 +190356,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_any_baseexception_in_the_operation_rolls_back_and_is_reraised",
-          "line": 9293,
+          "line": 9295,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -190303,7 +190391,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_the_rollback_log_names_the_real_interrupt_type",
-          "line": 9321,
+          "line": 9323,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -190332,7 +190420,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_the_session_context_is_cleared_after_the_interrupt_rollback",
-          "line": 9341,
+          "line": 9343,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -190355,7 +190443,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_a_non_interrupt_baseexception_from_the_commit_is_not_rolled_back",
-          "line": 9363,
+          "line": 9365,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -190383,7 +190471,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_an_interrupt_in_the_operation_rolls_back_and_reraises_the_original",
-          "line": 9376,
+          "line": 9378,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -190415,7 +190503,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_a_rollback_failure_during_an_interrupt_is_logged_and_never_replaces_it",
-          "line": 9400,
+          "line": 9402,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -190458,7 +190546,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_a_context_clear_failure_during_an_interrupt_is_logged_and_never_replaces_it",
-          "line": 9438,
+          "line": 9440,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -190492,7 +190580,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_a_second_interrupt_during_the_interrupt_cleanup_is_not_swallowed",
-          "line": 9464,
+          "line": 9466,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -190521,7 +190609,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_deduplicate_records_sorts_by_resource_not_by_insertion_order",
-          "line": 9486,
+          "line": 9488,
           "assertions": [
             "self.assertEqual"
           ],
@@ -190540,7 +190628,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_every_imported_child_row_receives_the_new_bid_identity",
-          "line": 9526,
+          "line": 9528,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -190559,7 +190647,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_a_row_without_a_uid_adds_no_entry_to_the_identity_map",
-          "line": 9552,
+          "line": 9554,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -190577,7 +190665,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_characterisation_a_reference_outside_the_import_is_inserted_unchanged",
-          "line": 9561,
+          "line": 9563,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -190597,7 +190685,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_deleting_an_ordinary_project_passes_the_deleted_bids_guard",
-          "line": 9607,
+          "line": 9609,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -190619,7 +190707,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_uids_that_merely_contain_or_start_with_one_are_not_the_system_project",
-          "line": 9631,
+          "line": 9633,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -190639,7 +190727,7 @@
         },
         {
           "name": "WriterA1eGapTests.test_the_deleted_bids_guard_refuses_the_uid_in_every_position_and_spelling",
-          "line": 9645,
+          "line": 9647,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -227374,7 +227462,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/rendering/test_pdf_overlay_vector_export.py": {
-      "sha256": "46fda434ebc22e55406f34bafdd1868c801b0b4a31e5d62dbc4c7dd321de2c97",
+      "sha256": "f8efcdcfef83e845cadf7c138018cf73c0d2b9ff5d74b6d37081cc82cada8a3b",
       "methods": [
         {
           "name": "VectorCompositeExportTests.test_both_drawings_export_without_a_page_picture",
@@ -228151,7 +228239,7 @@
             "self.assertIn",
             "self.assertLogs",
             "self.export",
-            "texts.PDF_EXPORTER_MESSAGE_THE_OVERLAY_OF_PAGE_WAS_EXPORTED_AS_A_PICTURE.format",
+            "texts.PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY.format",
             "warnings[0].getMessage"
           ],
           "decorators": [],
@@ -235554,7 +235642,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/sql/test_network_drop.py": {
-      "sha256": "bd236ab47653ff92107f6bfec87e0b91a242d5a4494e722bfd1bca7a820a8d9d",
+      "sha256": "c03d981719acada7c62f80ce735ac8976ca7fc7bcc34c6f82fbc043be5db47e7",
       "methods": [
         {
           "name": "QueuedWritesSurviveADropTests.test_a_short_drop_keeps_the_queue_and_sends_it_in_order",
@@ -236772,7 +236860,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/sql/test_own_completion_hunt.py": {
-      "sha256": "f8dcef736aaf1446fec409337dce009527049e5cdd1cc7c32143d9fbb598f95c",
+      "sha256": "9e8ebdc6fb97357f630e218fd40e9f1d8ba301d5277e1d121619f530b1851a19",
       "methods": [
         {
           "name": "OwnCompletionOnTheModelTests.test_own_move_completing_during_an_edit_needs_no_reload",
@@ -237487,7 +237575,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/sql/test_recovery_loop.py": {
-      "sha256": "b34b2d6c08d696625de3805d5bded2d57bac84a2be39da0a68162907759c5136",
+      "sha256": "90f19e78373da267988a5040d598ca76cecc93d2a99760247141410dacbd1011",
       "methods": [
         {
           "name": "RefusedSelectionDoesNotForceAReloadTests.test_a_refused_selection_takes_the_remote_update_in_place",
@@ -239079,7 +239167,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/sql/test_waiting_change_journal.py": {
-      "sha256": "0b75730560bcb47cb7da2884ff40e40c47294be542e66abfaf7d08d370004aaf",
+      "sha256": "68a3ac6295a37500a28990c75cbaac1823868ec68c21688230167f1b9e2fe298",
       "methods": [
         {
           "name": "WaitingChangesSurviveARestartTests.test_changes_waiting_at_a_crash_are_sent_once_after_the_restart",
@@ -280318,7 +280406,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/components/plan_view/components/test_overlay_align_mode.py": {
-      "sha256": "8fe11425f2cde888e7ab9bc2f1d700f85f88e4a3c2d4779c5c69cf2f4f9b3d4a",
+      "sha256": "1ad2957f8ba71449d4b8f46e3c1e1c0989a17a30574a1125ec7809ba8fe78365",
       "methods": [
         {
           "name": "StartTests.test_start_needs_editing_rights",
@@ -280849,7 +280937,7 @@
         },
         {
           "name": "ApplyTests.test_enter_saves_the_fitted_placement_and_leaves_the_mode",
-          "line": 458,
+          "line": 460,
           "assertions": [
             "self.assertEqual",
             "self.assertAlmostEqual",
@@ -280886,7 +280974,7 @@
         },
         {
           "name": "ApplyTests.test_a_translation_only_alignment_keeps_the_size_flag",
-          "line": 485,
+          "line": 487,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse"
@@ -280906,7 +280994,7 @@
         },
         {
           "name": "ApplyTests.test_a_failed_save_rolls_back_and_warns",
-          "line": 493,
+          "line": 495,
           "assertions": [
             "warning.assert_called_once",
             "self.assertEqual",
@@ -280933,7 +281021,7 @@
         },
         {
           "name": "ApplyTests.test_a_refresh_failure_after_saving_warns_that_it_was_queued",
-          "line": 509,
+          "line": 511,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue"
@@ -280954,7 +281042,7 @@
         },
         {
           "name": "ApplyTests.test_losing_editing_rights_before_apply_saves_nothing",
-          "line": 521,
+          "line": 523,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -280975,7 +281063,7 @@
         },
         {
           "name": "ApplyTests.test_move_overlay_after_an_alignment_keeps_the_rotation",
-          "line": 530,
+          "line": 532,
           "assertions": [
             "self.assertNotEqual",
             "self.assertTrue",
@@ -281000,7 +281088,7 @@
         },
         {
           "name": "ApplyTests.test_project_overlay_placement_updates_the_current_page_only",
-          "line": 543,
+          "line": 545,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -281022,7 +281110,7 @@
         },
         {
           "name": "ApplyTests.test_a_projected_reset_also_clears_the_deskew",
-          "line": 551,
+          "line": 553,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -281043,7 +281131,7 @@
         },
         {
           "name": "MouseTests.test_left_clicks_pick_points_at_the_cursor",
-          "line": 562,
+          "line": 564,
           "assertions": [
             "self.assertTrue"
           ],
@@ -281073,7 +281161,7 @@
         },
         {
           "name": "MouseTests.test_hover_shows_the_magnifier_near_the_cursor",
-          "line": 591,
+          "line": 593,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -281105,7 +281193,7 @@
         },
         {
           "name": "MouseTests.test_drawing_points_snap_to_takeoff_snap_hits",
-          "line": 610,
+          "line": 612,
           "assertions": [
             "self.assertEqual",
             "self.assertAlmostEqual",
@@ -281132,7 +281220,7 @@
         },
         {
           "name": "MouseTests.test_overlay_points_never_snap_to_takeoffs",
-          "line": 628,
+          "line": 630,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertAlmostEqual"
@@ -281152,7 +281240,7 @@
         },
         {
           "name": "EdgeCaseTests.test_clicks_in_a_zoomed_view_pick_the_same_page_points",
-          "line": 637,
+          "line": 639,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertAlmostEqual",
@@ -281185,7 +281273,7 @@
         },
         {
           "name": "EdgeCaseTests.test_switching_pages_mid_flow_cancels_it",
-          "line": 658,
+          "line": 660,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -281210,7 +281298,7 @@
         },
         {
           "name": "EdgeCaseTests.test_closing_the_bid_mid_flow_cancels_it",
-          "line": 667,
+          "line": 669,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -281233,7 +281321,7 @@
         },
         {
           "name": "EdgeCaseTests.test_a_second_alignment_starts_from_the_first_result",
-          "line": 675,
+          "line": 677,
           "assertions": [
             "self.assertTrue",
             "self.assertAlmostEqual",
@@ -281261,7 +281349,7 @@
         },
         {
           "name": "EdgeCaseTests.test_a_theme_switch_mid_flow_keeps_the_banner_readable",
-          "line": 692,
+          "line": 694,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -281295,7 +281383,7 @@
         },
         {
           "name": "RotatedPageTests.test_points_on_a_rotated_page_use_the_displayed_page_frame",
-          "line": 715,
+          "line": 717,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -386191,7 +386279,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/dialogs/options/test_dialog.py": {
-      "sha256": "ecb04414e670adead51e33d2ea6219e72fe2ebfa5bfe98809c5dff2703b5a49e",
+      "sha256": "53d5087eb7e5b8f8e8032069b973d22d6f35b35a6d6e6727856ff413495826ce",
       "methods": [
         {
           "name": "DialogPreferenceTests.test_options_group_boxes_use_explicit_density_spacing",
@@ -414399,7 +414487,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/handlers/test_plan_view_action_handler.py": {
-      "sha256": "d25b8ec728ee341fee5c0e71bc984864f45b3327243ef5feb520c6adae18ac08",
+      "sha256": "1ec2fbbbd54b648a4f284c037c9b7f4c510b280aca87f0ebd38fd9810707ef91",
       "methods": [
         {
           "name": "PlanViewActionHandlerTests.test_multi_page_changes_publish_one_event_per_transaction",
@@ -448955,7 +449043,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/managers/test_waiting_changes_close_guard.py": {
-      "sha256": "bcdaae972f07b3163470173b568d8d55bc6a99eb6d9977a7c75428907b6cf6b9",
+      "sha256": "1237af3f2a9e0f8cf0dcf8bf801b239e67bcfac3f5f706739e60786147e8ad83",
       "methods": [
         {
           "name": "WaitingChangesCloseGuardTests.test_counts_waiting_writes_and_the_held_saves_of_dropped_databases",
@@ -449071,7 +449159,7 @@
         },
         {
           "name": "WaitingChangesCloseGuardTests.test_close_anyway_closes_and_logs_what_is_not_saved",
-          "line": 120,
+          "line": 121,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -449096,7 +449184,7 @@
         },
         {
           "name": "WaitingChangesCloseGuardTests.test_dismissing_the_question_keeps_the_app_open",
-          "line": 131,
+          "line": 132,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual"
@@ -449115,7 +449203,7 @@
         },
         {
           "name": "WaitingChangesCloseGuardTests.test_the_reconnect_closes_the_question_and_the_app",
-          "line": 137,
+          "line": 138,
           "assertions": [
             "self.assertIs",
             "self.assertIn",
@@ -449143,7 +449231,7 @@
         },
         {
           "name": "WaitingChangesCloseGuardTests.test_the_reconnect_is_checked_while_asking_only",
-          "line": 153,
+          "line": 154,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -449168,7 +449256,7 @@
         },
         {
           "name": "WaitingChangesCloseGuardTests.test_discarding_cancels_only_the_held_saves_of_dropped_databases",
-          "line": 162,
+          "line": 163,
           "assertions": [
             "self.assertEqual"
           ],
@@ -449184,7 +449272,7 @@
         },
         {
           "name": "WaitingChangesCloseGuardTests.test_the_shutdown_wait_ends_once_after_thirty_seconds",
-          "line": 166,
+          "line": 167,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -449209,7 +449297,7 @@
         },
         {
           "name": "WaitingChangesCloseGuardTests.test_a_finished_shutdown_stops_the_wait",
-          "line": 177,
+          "line": 178,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual"
@@ -449767,7 +449855,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/services/test_ai_changeset_applier.py": {
-      "sha256": "2d90f0e0cf006e6b056a10fbf7c12836bdbe4f81d04d1cc2fd9d6145141c93fb",
+      "sha256": "236b25f9813b9ee8e84cea99038e39d29d018ab580864b28d1808e3538441bdf",
       "methods": [
         {
           "name": "ElementApplyTests.test_slab_conditions_follow_the_conventions",
@@ -508749,7 +508837,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/windows/components/test_window.py": {
-      "sha256": "dc3d174315f332c4791ae5e72f2d886b2053ea609834cafbbadcb4dac56cfee7",
+      "sha256": "fd9881de56ed347d2e64b36950ef4774665eb9f1ba8aaf0d6725bd883210af04",
       "methods": [
         {
           "name": "WorkspaceStateCoordinatorDetachedWindowTests.test_detached_page_window_cleanup_releases_renderer_references",
@@ -540976,7 +541064,7 @@
     }
   },
   "discovery": {
-    "count": 21474,
+    "count": 21478,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.integration.docking.test_sidebar_panels.PanelContract.test_a_restart_returns_it_where_it_was",

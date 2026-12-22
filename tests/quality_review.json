@@ -18715,6 +18715,9 @@
       ],
       "changes_2026-12-21": [
         "2026-12-21 phase D commit unknown at a drop: test_recovering_and_uncertain_work_does_not_block_a_lifecycle_drain keeps both states non-blocking but now expects an UNCERTAIN drain to report SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_SENT_AS_THE_CONNECTION instead of success; RECOVERING still succeeds."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/domain/aggregates/test_config_aggregate.py": {
@@ -19585,7 +19588,10 @@
       ],
       "second_pass": {
         "reviewed_tests": {}
-      }
+      },
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
+      ]
     },
     "tests/domain/services/test_project_data_service.py": {
       "fixture_review": "Removed unused SQLite MDB tables, annotation write coordinator, permissive writer Mock, Qt app/environment changes and renderer/UOM integration fixture dependencies. Real cheap Page/Condition/BidLayer/Takeoff entities replace incomplete value stubs. Real aggregate used for lifetime/cache projection. Small model boundaries remain explicit and record real helper execution.",
@@ -22103,6 +22109,9 @@
       "changes_2026-12-21": [
         "2026-12-21 phase E placer lock in the insert transaction: added ProjectWritePlacerLockTests.test_a_takeoff_placement_asks_for_its_placers_locks_and_returns_them, ProjectWritePlacerLockTests.test_a_paste_asks_for_its_placers_locks_and_returns_them, ProjectWritePlacerLockTests.test_a_write_that_places_nothing_does_not_ask_for_locks",
         "2026-12-21 phase F waiting changes kept across a restart or crash: added ProjectWriteWaitingChangeReplayTests.test_a_move_is_sent_again_with_its_versions, ProjectWriteWaitingChangeReplayTests.test_a_delete_is_sent_again_with_its_versions, ProjectWriteWaitingChangeReplayTests.test_an_annotation_change_is_sent_again_with_its_versions, ProjectWriteWaitingChangeReplayTests.test_a_page_setting_is_sent_again_with_its_versions, ProjectWriteWaitingChangeReplayTests.test_a_placement_is_named_as_not_sent, ProjectWriteWaitingChangeReplayTests.test_a_replay_the_database_refuses_says_so_once"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/application/use_cases/annotation_view/test_open_annotation_view_use_case.py": {
@@ -22166,6 +22175,9 @@
       ],
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/application/use_cases/project/test_cleanup_deleted_files_use_case.py": {
@@ -23710,6 +23722,9 @@
       "changes_2026-12-15": [
         "2026-12-15 S314: XML parsed through infrastructure/mdb/xml_documents.py (DOCTYPE refused); hostile documents from tests/helpers/hostile_xml.py.",
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/infrastructure/mdb/components/test_project_operations.py": {
@@ -24537,6 +24552,9 @@
       ],
       "changes_2026-12-16": [
         "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/infrastructure/mdb/test_mdb_reader.py": {
@@ -24621,6 +24639,9 @@
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
         "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/infrastructure/mdb/test_raw_bid_integrity.py": {
@@ -28802,6 +28823,9 @@
       ],
       "changes_2026-12-21": [
         "2026-12-21 phase E placer lock in the insert transaction: added WriterPlacerLockTests.test_every_new_takeoff_and_annotation_is_locked_in_the_insert_transaction, WriterPlacerLockTests.test_a_failing_lock_insert_rolls_the_whole_placement_back, WriterPlacerLockTests.test_an_expired_row_of_a_reused_id_is_replaced_and_a_live_one_is_kept, WriterPlacerLockTests.test_without_the_request_no_lock_is_created, WriterPlacerLockTests.test_a_write_that_creates_no_plan_item_sends_no_lock_batch"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/presentation/components/test_project_tree_view.py": {
@@ -33835,6 +33859,9 @@
       ],
       "changes_2026-12-21": [
         "2026-12-21 removal of the per-item toolbar visibility settings: added DialogPreferenceTests.test_every_page_belongs_to_a_tab_and_has_the_known_buttons, DialogPreferenceTests.test_a_change_on_each_page_enables_apply_until_it_is_undone; renamed or adapted none; removed none"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/presentation/dialogs/options/test_font_dialog.py": {
@@ -36985,6 +37012,9 @@
         "2026-12-21 phase C numbered restores: added MainPlanNumberedSaveRestoreTests.test_a_single_failed_save_restores_its_old_position, MainPlanNumberedSaveRestoreTests.test_a_failed_save_does_not_cover_a_newer_move_still_saving, MainPlanNumberedSaveRestoreTests.test_two_failed_saves_end_on_the_position_before_the_first, MainPlanNumberedSaveRestoreTests.test_a_failed_save_before_a_committed_one_keeps_the_newest_move, MainPlanNumberedSaveRestoreTests.test_a_committed_save_before_a_failed_one_shows_the_committed_move, MainPlanNumberedSaveRestoreTests.test_rotations_follow_the_same_rule, MainPlanNumberedSaveRestoreTests.test_property_saves_follow_the_same_rule, MainPlanRestoreHuntTests.test_random_saves_and_outcomes_end_on_the_newest_committed_state",
         "2026-12-21 phase C numbered restores: the stale-owner, current-owner and edit-access property tests pass PlanChangeRestore(restore, changes) and assert the exact restored changes instead of a zero-argument call; MainPlanRestoreHuntTests runs 200 seeds (3000 run once: 61509 saves, 30675 failed, 17784 restores, 0 problems).",
         "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added none; removed none"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/presentation/handlers/test_project_write_handler.py": {
@@ -41296,6 +41326,9 @@
       "changes_2026-12-21": [
         "2026-12-21 phase C numbered restores: added DetachedWindowLocalAndQueueBranchTests.test_two_property_saves_of_one_annotation_restore_once_both_finish",
         "2026-12-21 phase C numbered restores: the hand-built window fixture also sets _annotation_restore_saves."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/presentation/windows/test_mesh_view_window.py": {
@@ -47508,6 +47541,9 @@
       ],
       "changes_2026-12-20": [
         "2026-12-20 phase A dependency checks: resource lists drop the Page and folder (existence only or unchecked)."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/presentation/services/test_ai_changeset_approval.py": {
@@ -49439,6 +49475,9 @@
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/presentation/visualization/exporters/test_overlay_composite.py": {
@@ -49554,6 +49593,9 @@
       ],
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLW0108 lambdas replaced by the callable itself or a local def with the same parameters."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/integration/rendering/test_overlay_alignment_agreement.py": {
@@ -49828,6 +49870,9 @@
       },
       "changes_2026-12-15": [
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/application/utils/test_non_cryptographic_random.py": {
@@ -50222,7 +50267,10 @@
         "RefusedSelectionDoesNotForceAReloadTests.test_a_selection_waiting_for_its_lock_never_forces_a_reload": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; the click lands between A's poll and its projection: the PENDING draft does not conflict, same session, no reload. Killed by p1_pending_draft_conflicts.",
         "RefusedSelectionDoesNotForceAReloadTests.test_an_open_dialog_still_conflicts_with_an_earlier_update": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Control (passed before and after): an open dialog in the same order still conflicts.",
         "ReloadAlwaysWorksTests.test_reload_after_the_automatic_reloads_returns_to_healthy": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 SQL recovery loop: Failed first against the unfixed code; after the automatic reloads are spent the state is RECONCILIATION_REQUIRED and one Reload returns to healthy with nothing pending; the repeated failure is logged once."
-      }
+      },
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
+      ]
     },
     "tests/integration/sql/test_own_completion_hunt.py": {
       "status": "added 2026-12-17 (2026-12-17 own completion projection); author notes, not independently reviewed",
@@ -50247,6 +50295,9 @@
       "changes_2026-12-17": [
         "2026-12-17 newer local preview: a quick_moves hunt operation (two moves of the same item, optionally a step between); the plan's regressions are hunt violations. Seeds 0-8999 run by hand: 0 failing; with the plan rule off 108 of 1,000 seeds fail.",
         "2026-12-17 detached window newer preview: detached hunt operations (detached_select, detached_quick_moves, detached_edit, detached_close; every seed's sequence changed); _plan_violations covers open detached surfaces and flags items still pending; three model tests and three minimized regressions (seeds 20, 880, 722). Seeds 0-5999 run by hand from a scratch folder: 0 failing; with the detached rule off 50 of 1,000 seeds fail (20, 38, 46, 146, 171, ...)."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/integration/surfaces/test_own_completion_projection.py": {
@@ -50598,7 +50649,10 @@
       "changes_2026-12-21": [
         "2026-12-21 phase D commit unknown at a drop: added CommitUnknownAtADropTests.test_a_committed_save_is_confirmed_and_the_saves_behind_it_are_sent, CommitUnknownAtADropTests.test_a_save_that_did_not_commit_is_reported_once_and_the_rest_are_sent, CommitUnknownAtADropTests.test_a_remote_change_after_an_own_unknown_commit_is_not_overwritten, CommitUnknownAtADropTests.test_a_file_drain_reports_a_save_whose_commit_is_unknown_as_unconfirmed, CommitUnknownAtADropTests.test_closing_during_a_drop_counts_an_unconfirmed_save_as_waiting, CommitUnknownAtADropTests.test_a_save_behind_an_unknown_commit_whose_item_changed_is_dropped_alone; the seeded hunt gains an 'unknown' action (lost_reply or lost_commit at a drop); 2000 seeds run, 0 broken (before the drain and own-version fixes: 65 drains succeeding with a write not saved, then 1 overwrite, seed 688).",
         "2026-12-21 phase F waiting changes kept across a restart or crash: added CommitUnknownAtADropTests.test_an_own_save_whose_versions_cannot_be_read_reports_the_change_behind_it",
-        "2026-12-21 gap audit item 1 and full-suite validation of phases A-G: CommitUnknownAtADropTests.test_an_own_save_whose_versions_cannot_be_read_reports_the_change_behind_it now pins the neutral UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_UNCONFIRMED notice"
+        "2026-12-21 gap audit item 1 and full-suite validation of phases A-G: CommitUnknownAtADropTests.test_an_own_save_whose_versions_cannot_be_read_reports_the_change_behind_it now pins the neutral UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_VERSION_NOT_CONFIRMED notice"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/integration/sql/test_stale_write_catch_up.py": {
@@ -50661,6 +50715,9 @@
       },
       "changes_2026-12-20": [
         "2026-12-20: added WaitingChangesCloseGuardTests.test_counts_waiting_writes_and_the_held_saves_of_dropped_databases, WaitingChangesCloseGuardTests.test_nothing_waits_while_every_connection_is_up, WaitingChangesCloseGuardTests.test_asks_once_with_the_count_and_wait_as_the_default, WaitingChangesCloseGuardTests.test_one_change_reads_in_the_singular, WaitingChangesCloseGuardTests.test_wait_keeps_the_app_open_and_logs_it, WaitingChangesCloseGuardTests.test_close_anyway_closes_and_logs_what_is_not_saved, WaitingChangesCloseGuardTests.test_dismissing_the_question_keeps_the_app_open, WaitingChangesCloseGuardTests.test_the_reconnect_closes_the_question_and_the_app, WaitingChangesCloseGuardTests.test_the_reconnect_is_checked_while_asking_only, WaitingChangesCloseGuardTests.test_discarding_cancels_only_the_held_saves_of_dropped_databases, WaitingChangesCloseGuardTests.test_the_shutdown_wait_ends_once_after_thirty_seconds, WaitingChangesCloseGuardTests.test_a_finished_shutdown_stops_the_wait"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/integration/sql/test_dependency_checks.py": {
@@ -50758,6 +50815,9 @@
       "changes_2026-12-21": [
         "2026-12-21 phase F waiting changes kept across a restart or crash: added WaitingChangesSurviveARestartTests.test_changes_waiting_at_a_crash_are_sent_once_after_the_restart, WaitingChangesSurviveARestartTests.test_a_change_on_an_item_another_user_changed_meanwhile_is_dropped_alone, WaitingChangesSurviveARestartTests.test_a_change_that_committed_before_the_crash_is_not_sent_again, WaitingChangesSurviveARestartTests.test_changes_older_than_ten_minutes_are_reported_and_not_sent, WaitingChangesSurviveARestartTests.test_the_journal_holds_at_most_the_bound_and_refuses_the_rest_aloud, WaitingChangesSurviveARestartTests.test_a_change_whose_reply_was_lost_before_the_crash_is_not_sent_again, WaitingChangesSurviveARestartTests.test_the_journal_is_read_once_per_session_start, UnusableJournalTests.test_a_corrupt_journal_is_kept_aside_with_one_warning, UnusableJournalTests.test_a_journal_for_another_database_is_kept_aside_with_one_warning, WaitingChangeHuntTests.test_seeded_hunt",
         "2026-12-21 phase F waiting changes kept across a restart or crash: the seeded hunt (A edits through drops, B edits the same items, time passes, A is killed and started again on the same journal folder) runs 120 seeds in the suite; 1000 seeds run, 0 broken (2025 crashes, 551 changes lost to a crash and journaled, 443 replays in 229 seeds)."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
       ]
     },
     "tests/application/services/test_waiting_sql_change_keeper.py": {
@@ -51226,6 +51286,16 @@
       "changes_2026-12-22": [
         "2026-12-22 blank 3D view: module added"
       ]
+    },
+    "tests/architecture/test_text_constant_names.py": {
+      "status": "added 2026-12-22 (2026-12-22 text constant names); author notes, not independently reviewed",
+      "fixture_review": "Reads both texts modules with ast and finds the users of each constant by scanning the application modules; no fake, no Qt.",
+      "reviewed_tests": {
+        "TextConstantNameTests.test_every_name_says_who_owns_the_text_and_what_it_says": "ADDED 2026-12-22 (author note; not independently reviewed): Failing first: 90 names were reported before the rename, 0 after.",
+        "TextConstantNameTests.test_the_exceptions_are_all_needed": "ADDED 2026-12-22 (author note; not independently reviewed): Every feature prefix is in use and every role name would be reported without its entry.",
+        "TextConstantNameTests.test_a_name_that_does_not_match_its_text_is_reported": "ADDED 2026-12-22 (author note; not independently reviewed): One wrong name per rule: stale word, dropped negation, untrue ending, cut word, word order, counter, no word of the text, foreign owner, no kind, case, length.",
+        "TextConstantNameTests.test_a_matching_name_is_accepted": "ADDED 2026-12-22 (author note; not independently reviewed): Names that follow the rule, including a number that is in the text and the older OWNER_WORDS_KIND shape."
+      }
     }
   },
   "subsystems": {
@@ -52904,6 +52974,13 @@
       "suites": "affected modules of every touched file, both orders; native scene show tests in their own process",
       "mutation": "22 of 22 in-memory mutations of the fix are caught",
       "full_suite": "not run, by rule"
+    },
+    "round_2026-12-22_text_constant_names": {
+      "round": "2026-12-22 text constant names",
+      "base_commit": "f72731b0",
+      "suites": "affected modules, reversed: 12395 tests; the rest is the full suite",
+      "mutation": "an independent verifier broke 24 names in memory (15 reported) and changed 10 texts under unchanged names (4 reported); the dropped-negation and untrue-ending gaps were closed afterwards",
+      "full_suite": "run before the commit in separate processes, offscreen: 21413 tests, 57 skipped; the native Qt tests also on the Windows platform, one process each"
     }
   },
   "skip_observations": [
