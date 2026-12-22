@@ -1,5 +1,6 @@
+import copy
 import datetime as dt
-import logging
+import json
 import sqlite3
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import tests.helpers.mdb.schema_support as access
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     CyclicBidOwnedReferenceError,
     DanglingBidOwnedReferenceError,
+    IncoherentBidOwnedScopeError,
 )
 from ost_visualizer.infrastructure.database.settings_cardinality import (
     BidNumberAllocationUnavailableError,
@@ -55,7 +57,7 @@ from tests.helpers.mdb.real_write_contract import (
     RealContractOps,
     contract_db,
 )
-from tests.paths import REPO_ROOT
+from tests.paths import FIXTURES_ROOT, REPO_ROOT
 
 _EXPECTED_DUPLICATE_COUNT = 3
 _EXPECTED_PAGES_PER_BID = 2
@@ -83,11 +85,26 @@ _INSERT_8_SQL = "INSERT INTO {table} VALUES (1)"
 _BY_NAME_SQL = "SELECT Name, {columns} FROM {table} WHERE BidUID = ?"
 _SELECT_9_SQL = "SELECT COUNT(*) FROM {table} WHERE BidUID = 3"
 _COUNT_SQL = "SELECT COUNT(*) FROM {table}"
+_ALL_ROWS_SQL = "SELECT * FROM {table} ORDER BY rowid"
+_NAMED_INSERT_SQL = "INSERT INTO {table} ({columns}) VALUES ({values})"
+_INSERT_ROW_SQL = "INSERT INTO {table} VALUES ({values})"
+_REFERENCED_OWNER_SQL = (
+    "SELECT owner.BidUID, owner.Tag FROM {child} AS child JOIN {parent} AS owner "
+    "ON owner.UID = child.{column} WHERE child.Tag = 'child' ORDER BY child.UID"
+)
+_CHILD_COUNT_SQL = "SELECT COUNT(*) FROM {table} WHERE Tag = 'child'"
+_BROKEN_TREE_SQL = (
+    "INSERT INTO {table} VALUES (7, {bid}, 8), (8, {bid}, 7), (9, {bid}, 999)"
+)
 _UPDATE_SQL = "UPDATE {table} SET ParentUID = {fragment} WHERE UID = {fragment_2}"
 
 
 def _database_creation_failed() -> AssertionError:
     return AssertionError("database creation failed")
+
+
+def _database_was_opened() -> AssertionError:
+    return AssertionError("the database was opened")
 
 
 def _duplicates(duplicated) -> AssertionError:
@@ -1534,7 +1551,8 @@ class BidOperationsPersistenceTests(unittest.TestCase):
         conn.execute("CREATE TABLE Bids (UID INTEGER, BidNo INTEGER, JobName TEXT)")
         conn.execute("INSERT INTO Bids VALUES (1, 1, 'Source')")
         conn.execute("CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)")
-        self.assertIsNone(_SqliteDuplicateOps(conn).duplicate_bid("bid.mdb", "99"))
+        with self.assertNoLogs("test", "ERROR"):
+            self.assertIsNone(_SqliteDuplicateOps(conn).duplicate_bid("bid.mdb", "99"))
         self.assertEqual(conn.execute("SELECT UID FROM Bids").fetchall(), [(1,)])
         self.assertEqual(
             conn.execute("SELECT NextBidNo FROM Settings").fetchone()[0], 4
@@ -1542,21 +1560,8 @@ class BidOperationsPersistenceTests(unittest.TestCase):
 
 
 class BidOperationsCascadeAndDefaultsTests(unittest.TestCase):
-    class StrictOps(_SqliteDuplicateOps):
-        logger = logging.getLogger("bid-ops-guard")
-
-        def _require_write_columns(self, schema, table, columns):
-            for column in columns:
-                schema.require_column(table, column)
-
-    def failure_exception(self, call):
-        with self.assertLogs("bid-ops-guard", level="ERROR") as logs:
-            self.assertIn(call(), (False, None))
-        return logs.records[0].exc_info[1]
-
     @staticmethod
     def cascade_tables():
-
         generic = {
             table
             for table in (
@@ -1700,60 +1705,6 @@ class BidOperationsCascadeAndDefaultsTests(unittest.TestCase):
                     conn.execute(_SELECT_5_SQL.format(table=table)).fetchall(), expected
                 )
 
-    def test_deleting_a_bid_needs_a_bid_uid_column_before_it_touches_anything(self):
-        conn = sqlite3.connect(":memory:")
-        self.addCleanup(conn.close)
-        conn.executescript(
-            "CREATE TABLE Bids (Name TEXT); INSERT INTO Bids VALUES ('x');"
-        )
-        error = self.failure_exception(
-            lambda: self.StrictOps(conn).delete_bids("bid.mdb", ["1"])
-        )
-        self.assertRegex(str(error), "Missing Bids.UID")
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM Bids").fetchone(), (1,))
-
-    def test_duplicating_a_bid_needs_the_uid_column_and_a_bid_column_in_its_settings(
-        self,
-    ):
-        conn = sqlite3.connect(":memory:")
-        self.addCleanup(conn.close)
-        conn.executescript("CREATE TABLE Bids (Name TEXT);")
-        error = self.failure_exception(
-            lambda: self.StrictOps(conn).duplicate_bid("bid.mdb", "1")
-        )
-        self.assertRegex(str(error), "Missing Bids.UID")
-        conn = sqlite3.connect(":memory:")
-        self.addCleanup(conn.close)
-        conn.executescript(
-            "CREATE TABLE Bids (UID INTEGER, BidNo INTEGER); INSERT INTO Bids VALUES (1, 1);"
-            "CREATE TABLE BidSettings (UID INTEGER);"
-            "CREATE TABLE Settings (NextBidNo INTEGER); INSERT INTO Settings VALUES (2);"
-        )
-        error = self.failure_exception(
-            lambda: self.StrictOps(conn).duplicate_bid("bid.mdb", "1")
-        )
-        self.assertRegex(str(error), "Missing BidSettings.BidUID")
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM Bids").fetchone(), (1,))
-        self.assertEqual(
-            conn.execute("SELECT NextBidNo FROM Settings").fetchone(), (2,)
-        )
-
-    def test_creating_a_bid_needs_a_job_name_column_and_writes_nothing_without_it(self):
-        conn = sqlite3.connect(":memory:")
-        self.addCleanup(conn.close)
-        conn.executescript(
-            "CREATE TABLE Bids (UID INTEGER);"
-            "CREATE TABLE Settings (NextBidNo INTEGER); INSERT INTO Settings VALUES (4);"
-        )
-        error = self.failure_exception(
-            lambda: self.StrictOps(conn).create_bid("bid.mdb", None, {"job_name": "X"})
-        )
-        self.assertRegex(str(error), "Missing Bids.JobName")
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM Bids").fetchone(), (0,))
-        self.assertEqual(
-            conn.execute("SELECT NextBidNo FROM Settings").fetchone(), (4,)
-        )
-
     def new_bid_database(self, settings_values):
         conn = sqlite3.connect(":memory:")
         self.addCleanup(conn.close)
@@ -1793,7 +1744,17 @@ class BidOperationsCascadeAndDefaultsTests(unittest.TestCase):
                 {
                     "pages": [
                         {"width": 10.0, "height": 8.0},
-                        {"width": 5.0, "height": 4.0},
+                        {
+                            "width": 0.0,
+                            "height": 0.0,
+                            "sheet_no": None,
+                            "name": None,
+                            "index": None,
+                            "sequence": None,
+                            "multi_page_count": None,
+                            "image_path": None,
+                            "overlay_path": None,
+                        },
                     ]
                 },
             ),
@@ -1840,7 +1801,7 @@ class BidOperationsCascadeAndDefaultsTests(unittest.TestCase):
             ).fetchall(),
             [
                 (1, "", "", 10.0, 8.0, 0.125, 12.0, 0, 1, 1, 1, 1, 0, "", "", None),
-                (2, "", "", 5.0, 4.0, 0.125, 12.0, 0, 1, 1, 1, 2, 0, "", "", None),
+                (2, "", "", 0.0, 0.0, 0.125, 12.0, 0, 1, 1, 1, 2, 0, "", "", None),
             ],
         )
         self.assertEqual(
@@ -1949,6 +1910,48 @@ class BidOperationsCascadeAndDefaultsTests(unittest.TestCase):
                 "SELECT Name, BidPageFolderUID FROM BidPages ORDER BY UID"
             ).fetchall(),
             [("A", folders["Child"][0]), ("B", None)],
+        )
+
+    def test_explicit_zero_overrides_win_over_the_settings(self):
+        conn = self.new_bid_database((3, 2, 0.25, 24.0, 36.0, 24.0, 1, 0.5))
+        updates = dict.fromkeys(
+            (
+                "measure_base",
+                "takeoff_increments",
+                "scale_style",
+                "scale_factor1",
+                "scale_factor2",
+                "page_width",
+                "page_height",
+            ),
+            0,
+        )
+        page = {"width": 1.0, "height": 1.0, "scale_factor1": 0, "scale_factor2": 0}
+        RealContractOps(conn).create_bid("x.mdb", None, {**updates, "pages": [page]})
+        self.assertEqual(
+            conn.execute(
+                "SELECT MeasureBase, TakeoffIncrements, ScaleStyle, ScaleFactor1,"
+                " ScaleFactor2, PageWidth, PageHeight FROM Bids"
+            ).fetchall(),
+            [(0,) * 7],
+        )
+        self.assertEqual(
+            conn.execute(
+                "SELECT ScaleFactor1, ScaleFactor2, ScaleStyle FROM BidPages"
+            ).fetchall(),
+            [(0, 0, 0)],
+        )
+
+    def test_zero_settings_fall_back_to_the_built_in_defaults(self):
+        conn = self.new_bid_database((0,) * 8)
+        RealContractOps(conn).create_bid("x.mdb", None, {"notes": None, "job_id": None})
+        self.assertEqual(
+            conn.execute(
+                "SELECT BidNo, MeasureBase, TakeoffIncrements, ScaleStyle,"
+                " ScaleFactor1, ScaleFactor2, PageWidth, PageHeight, Notes, JobID"
+                " FROM Bids"
+            ).fetchall(),
+            [(1, 0, 1.0, 1, 0.125, 12.0, 42.0, 30.0, b"", "")],
         )
 
 
@@ -2676,39 +2679,6 @@ class BidOperationsCompatibilityTests(unittest.TestCase):
             writer.reference_updates,
         )
 
-    def test_duplicate_bid_clears_missing_page_typed_cover_sheet_selection(self):
-        class RecordingWriter(MdbWriter):
-            def __init__(self):
-                super().__init__()
-                self.updates = []
-
-            def _update_if_columns(
-                self,
-                _cursor,
-                _schema,
-                table,
-                set_column,
-                set_value,
-                where_columns,
-                where_values,
-            ):
-                self.updates.append(
-                    (table, set_column, set_value, where_columns, where_values)
-                )
-
-        writer = RecordingWriter()
-        writer._remap_duplicated_cover_sheet_selection(
-            object(),
-            object(),
-            {"CoverSheetSelItemType": 1, "CoverSheetSelItemUID": 999},
-            {},
-            "2",
-        )
-        self.assertEqual(
-            writer.updates,
-            [("Bids", "CoverSheetSelItemUID", None, ("UID",), ("2",))],
-        )
-
     def test_duplicate_bid_remaps_page_typed_cover_sheet_selection(self):
         class RecordingWriter(MdbWriter):
             def __init__(self):
@@ -2753,110 +2723,6 @@ class BidOperationsCompatibilityTests(unittest.TestCase):
                 ("Bids", "CoverSheetSelItemUID", None, ("UID",), ("2",)),
             ],
         )
-
-    def test_duplicate_bid_preserves_unknown_cover_sheet_selection_domain(self):
-        class RecordingWriter(MdbWriter):
-            def __init__(self):
-                super().__init__()
-                self.updates = []
-
-            def _update_if_columns(self, *_args):
-                self.updates.append(_args)
-
-        writer = RecordingWriter()
-        writer._remap_duplicated_cover_sheet_selection(
-            object(),
-            object(),
-            {"CoverSheetSelItemType": 2, "CoverSheetSelItemUID": 10},
-            {"10": "20"},
-            "2",
-        )
-        self.assertEqual(writer.updates, [])
-
-    def test_duplicate_bid_rejects_multiple_bid_settings_rows(self):
-        class Cursor:
-            description = ()
-
-            def __init__(self):
-                self._selected_table = ""
-                self._settings_index = 0
-
-            def execute(self, sql, *_params):
-                if "FROM [Bids]" in sql:
-                    self.description = (("BidNo",), ("UID",))
-                    self._selected_table = "Bids"
-                elif "FROM [BidSettings]" in sql:
-                    self.description = (("UID",),)
-                    self._selected_table = "BidSettings"
-                return self
-
-            def fetchone(self):
-                if self._selected_table == "Bids":
-                    return (7, 1)
-                if self._selected_table == "BidSettings":
-                    rows = ((10,), (11,))
-                    if self._settings_index < len(rows):
-                        row = rows[self._settings_index]
-                        self._settings_index += 1
-                        return row
-                return None
-
-            def fetchall(self):
-                if self._selected_table == "Bids":
-                    return [(1,)]
-                return []
-
-        cursor = Cursor()
-
-        class Connection:
-            @staticmethod
-            def cursor():
-                return cursor
-
-        class Schema:
-            @staticmethod
-            def get_columns(table):
-                if table == "Bids":
-                    return {"UID", "BidNo"}
-                return {"UID", "BidUID"}
-
-            @staticmethod
-            def optional_table_missing(table):
-                return table == "Settings"
-
-            @staticmethod
-            def require_column(_table, _column):
-                pass
-
-        class RecordingWriter(MdbWriter):
-            def __init__(self):
-                super().__init__()
-                self.inserted = []
-
-            @contextmanager
-            def _connection(self, _db_path):
-                yield Connection()
-
-            @staticmethod
-            def _schema(_connection):
-                return Schema()
-
-            @staticmethod
-            def _require_write_columns(_schema, _table, _columns):
-                pass
-
-            def _execute_insert_values(self, *_args):
-                self.inserted.append(_args)
-
-        writer = RecordingWriter()
-        with self.assertLogs(writer.logger.name, level="ERROR") as logs:
-            self.assertIsNone(writer.duplicate_bid("example.mdb", "1"))
-        self.assertIs(logs.records[0].exc_info[0], BidSettingsCardinalityError)
-        self.assertIn(
-            "BidSettings has multiple rows for Bids.UID=1",
-            str(logs.records[0].exc_info[1]),
-        )
-        self.assertEqual(writer.inserted, [])
 
     def test_duplicate_bid_regenerates_copied_entity_guid(self):
         class Cursor:
@@ -3036,8 +2902,13 @@ class BidDeleteReturnContractTests(unittest.TestCase):
         )
 
     def test_deleting_no_bids_is_a_successful_no_op(self):
+        class UnopenedOps(RealContractOps):
+            def _connection(self, _db_path):
+                raise _database_was_opened()
+
         conn = self._bids()
-        self.assertIs(RealContractOps(conn).delete_bids("x.mdb", []), True)
+        with self.assertNoLogs("test", "ERROR"):
+            self.assertIs(UnopenedOps(conn).delete_bids("x.mdb", []), True)
         self.assertEqual(_rows(conn, "SELECT UID FROM Bids"), [(1,), (2,)])
 
     def test_invalid_bid_ids_fail_with_a_warning_and_delete_nothing(self):
@@ -3053,11 +2924,14 @@ class BidDeleteReturnContractTests(unittest.TestCase):
         self.assertEqual(_rows(conn, "SELECT UID FROM Bids"), [(2,)])
 
     def test_deleting_bids_needs_a_uid_column_and_reports_failure(self):
-        conn = contract_db("CREATE TABLE Bids (Name TEXT)")
+        conn = contract_db(
+            "CREATE TABLE Bids (Name TEXT)", "INSERT INTO Bids VALUES ('kept')"
+        )
         with self.assertLogs("test", "ERROR") as logs:
             self.assertIs(RealContractOps(conn).delete_bids("x.mdb", ["1"]), False)
         self.assertIn("Failed to delete bids", logs.records[0].getMessage())
         self.assertIn("Missing Bids.UID", str(logs.records[0].exc_info[1]))
+        self.assertEqual(_rows(conn, "SELECT Name FROM Bids"), [("kept",)])
 
     def test_an_unknown_bid_in_the_batch_is_ignored_and_the_known_bids_are_deleted(
         self,
@@ -3109,6 +2983,7 @@ class BidDeleteCascadeCompletenessTests(unittest.TestCase):
             "BidEmployees",
             "BidAreas",
             "BidTypAreas",
+            "BidLaborActivity",
         }
         conn = contract_db(
             "CREATE TABLE Bids (UID INTEGER)",
@@ -3127,7 +3002,11 @@ class BidDeleteCascadeCompletenessTests(unittest.TestCase):
             )
             conn.executemany(_INSERT_2_SQL.format(table=table), rows)
         child_specs = {
-            "BidPercents": ("BidLaborCostCodeUID", "BidTimeCardStateUID"),
+            "BidPercents": (
+                "BidLaborCostCodeUID",
+                "BidTimeCardStateUID",
+                "BidLaborActivityUID",
+            ),
             "BidTimeCards": (
                 "BidEmployeeUID",
                 "BidAreaUID",
@@ -3358,7 +3237,7 @@ class CreateBidWriteContractTests(unittest.TestCase):
             [(1, 1, first_page)],
         )
 
-    def test_a_bid_without_pages_has_no_selected_page_or_cover_selection_uid(self):
+    def test_a_bid_without_project_and_pages_has_no_project_or_selected_page(self):
         conn = self._db()
         ops = RealContractOps(conn)
         self.assertEqual(ops.create_bid("x.mdb", None, {"job_name": "Empty"}), "1")
@@ -3366,12 +3245,20 @@ class CreateBidWriteContractTests(unittest.TestCase):
             _rows(conn, "SELECT BidProjectUID, CoverSheetSelItemUID FROM Bids"),
             [(None, None)],
         )
+        blank_project = self._db()
+        self.assertEqual(
+            RealContractOps(blank_project).create_bid("x.mdb", "", {"job_name": "X"}),
+            "1",
+        )
+        self.assertEqual(
+            _rows(blank_project, "SELECT BidProjectUID FROM Bids"), [(None,)]
+        )
         self.assertEqual(
             _rows(conn, "SELECT BidPageSelectedUID FROM BidSettings"), [(None,)]
         )
         self.assertEqual(_rows(conn, "SELECT COUNT(*) FROM BidLegends"), [(0,)])
 
-    def test_unset_template_flags_and_missing_job_name_use_documented_values(self):
+    def test_a_missing_job_name_and_job_id_are_stored_as_empty_text(self):
         conn = self._db()
         RealContractOps(conn).create_bid("x.mdb", None, {"job_name": None})
         self.assertEqual(_rows(conn, "SELECT JobName, JobID FROM Bids"), [("", "")])
@@ -3390,6 +3277,8 @@ class CreateBidWriteContractTests(unittest.TestCase):
                 self.assertIn(
                     f"Missing Bids.{dropped}", str(logs.records[0].exc_info[1])
                 )
+                self.assertEqual(_rows(conn, "SELECT COUNT(*) FROM Bids"), [(0,)])
+                self.assertEqual(_rows(conn, "SELECT NextBidNo FROM Settings"), [(4,)])
 
     def test_bid_layer_pages_and_legends_need_their_owner_columns(self):
         for table, dropped, updates in (
@@ -3538,6 +3427,7 @@ class DuplicateBidWriteContractTests(unittest.TestCase):
         conn = self._db("INSERT INTO BidSettings VALUES (2, 1, 20)")
         with self.assertLogs("test", "ERROR") as logs:
             self.assertIsNone(RealContractOps(conn).duplicate_bid("x.mdb", "1"))
+        self.assertIs(logs.records[0].exc_info[0], BidSettingsCardinalityError)
         self.assertIn(
             "BidSettings has multiple rows for Bids.UID=1",
             str(logs.records[0].exc_info[1]),
@@ -3550,16 +3440,21 @@ class DuplicateBidWriteContractTests(unittest.TestCase):
         with self.assertLogs("test", "ERROR") as logs:
             self.assertIsNone(RealContractOps(conn).duplicate_bid("x.mdb", "1"))
         self.assertIn("Missing BidSettings.BidUID", str(logs.records[0].exc_info[1]))
+        self.assertEqual(_rows(conn, "SELECT COUNT(*) FROM Bids"), [(1,)])
+        self.assertEqual(_rows(conn, "SELECT NextBidNo FROM Settings"), [(5,)])
 
     def test_duplication_needs_the_bid_and_page_uid_columns(self):
-        for table, dropped in (("Bids", "UID"), ("BidPages", "BidUID")):
+        for table, dropped, message in (
+            ("Bids", "UID", "Missing Bids.UID"),
+            ("BidPages", "BidUID", "no such column: BidUID"),
+        ):
             with self.subTest(table=table, missing=dropped):
                 conn = self._db()
                 conn.execute(f"ALTER TABLE {table} DROP COLUMN {dropped}")
                 with self.assertLogs("test", "ERROR") as logs:
                     self.assertIsNone(RealContractOps(conn).duplicate_bid("x.mdb", "1"))
                 self.assertIn("Failed to duplicate bid 1", logs.records[0].getMessage())
-                self.assertIn(dropped, str(logs.records[0].exc_info[1]))
+                self.assertIn(message, str(logs.records[0].exc_info[1]))
 
     def test_the_global_settings_table_sql_is_the_bracketed_settings_table(self):
         self.assertEqual(
@@ -3713,12 +3608,25 @@ class CreateBidDefaultsAndFoldersTests(unittest.TestCase):
             "INSERT INTO BidLayers VALUES (1, NULL, 'First', -1)",
             "INSERT INTO BidLayers VALUES (2, NULL, 'Second', -1)",
         )
-        ops = RealContractOps(conn)
+        requested = []
+
+        class RecordingOps(RealContractOps):
+            def _execute_insert_values(self, cursor, schema, table, values, *rest):
+                if table == "BidLayers":
+                    requested.append(
+                        (values["Show"], values["IsLocked"], values["Sequence"])
+                    )
+                return super()._execute_insert_values(
+                    cursor, schema, table, values, *rest
+                )
+
+        ops = RecordingOps(conn)
         self.assertEqual(ops.create_bid("x.mdb", None, {}), "1")
         self.assertEqual(
             _rows(conn, "SELECT Name, BidUID, IsTemplate FROM BidLayers WHERE UID > 2"),
             [("First", 1, 0), ("Second", 1, 0)],
         )
+        self.assertEqual(requested, [(-1, 0, 0), (-1, 0, 0)])
 
     def test_template_layer_visibility_and_lock_flags_are_normalized(self):
         conn = contract_db(
@@ -3770,7 +3678,7 @@ class CreateBidDefaultsAndFoldersTests(unittest.TestCase):
                 # A string "0" is stored as the numeric 0 (the int 0 and the
                 # blank spellings as NULL); both spell "root" to the readers.
                 (stored,) = _rows(conn, "SELECT ParentUID FROM BidPageFolders")
-                self.assertIn(stored[0], (None, 0))
+                self.assertEqual(stored[0], 0 if parent == "0" else None)
 
     def test_a_folder_hierarchy_is_created_parents_first_and_linked_by_new_uids(self):
         conn = self._folder_db()
@@ -3810,9 +3718,9 @@ class CreateBidDefaultsAndFoldersTests(unittest.TestCase):
                     },
                 )
             )
-        self.assertIn(
-            "BidPageFolders.UID=a participates in a ParentUID cycle",
+        self.assertEqual(
             str(logs.records[0].exc_info[1]),
+            "BidPageFolders.UID=a participates in a ParentUID cycle.",
         )
         self.assertEqual(_rows(conn, "SELECT COUNT(*) FROM Bids"), [(0,)])
         self.assertEqual(_rows(conn, "SELECT COUNT(*) FROM BidPageFolders"), [(0,)])
@@ -3852,6 +3760,15 @@ class CreateBidDefaultsAndFoldersTests(unittest.TestCase):
             ops.skips,
         )
         self.assertEqual(_rows(conn, "SELECT COUNT(*) FROM BidPages"), [(1,)])
+
+    def test_a_schema_without_master_data_columns_ignores_the_requested_values(self):
+        conn = contract_db("CREATE TABLE Settings (NextBidNo INTEGER)", self._BIDS)
+        self.assertEqual(
+            RealContractOps(conn).create_bid(
+                "x.mdb", None, {"job_status_uid": "8", "estimator_uid": "9"}
+            ),
+            "1",
+        )
 
 
 class _BlobTypedCursor(_SqliteCursorWrapper):
@@ -4381,6 +4298,141 @@ class DuplicateBidRelationshipGuardTests(unittest.TestCase):
             1,
         )
 
+    def test_blank_page_owned_references_stay_blank_next_to_remapped_ones(self):
+        conn = self._db(
+            "DELETE FROM BidPageSettings",
+            "INSERT INTO BidPageSettings VALUES (140, 100, 30, 0, 0)",
+            "INSERT INTO BidPageSettings VALUES (141, 100, 31, 40, 0)",
+            "INSERT INTO BidPageSettings VALUES (142, 100, 0, NULL, 0)",
+        )
+        self.assertEqual(_BlobTypedOps(conn).duplicate_bid("x.mdb", "1"), "3")
+        areas = dict(_rows(conn, "SELECT Name, UID FROM BidAreas WHERE BidUID = 3"))
+        ((typical,),) = _rows(conn, "SELECT UID FROM BidTypAreas WHERE BidUID = 3")
+        self.assertEqual(
+            _rows(
+                conn,
+                "SELECT BidAreaUID, BidTypAreaUID FROM BidPageSettings "
+                "WHERE UID > 142 ORDER BY UID",
+            ),
+            [(areas["Root area"], 0), (areas["Child area"], typical), (0, None)],
+        )
+
+    def test_rows_without_an_owner_are_not_copied(self):
+        conn = self._db(
+            "INSERT INTO BidZones VALUES (96, NULL, 'Loose zone')",
+            "INSERT INTO BidLayers VALUES (81, NULL, 'Template')",
+        )
+        self.assertEqual(_BlobTypedOps(conn).duplicate_bid("x.mdb", "1"), "3")
+        self.assertEqual(
+            _rows(conn, "SELECT Name FROM BidZones WHERE BidUID = 3"), [("Zone",)]
+        )
+        self.assertEqual(
+            _rows(conn, "SELECT Name FROM BidLayers WHERE BidUID = 3"), [("Layer",)]
+        )
+
+    def test_an_empty_count_table_does_not_stop_the_later_references(self):
+        conn = self._db("DELETE FROM BidTypAreaCounts")
+        self.assertEqual(_BlobTypedOps(conn).duplicate_bid("x.mdb", "1"), "3")
+        self.assertEqual(
+            _rows(
+                conn,
+                "SELECT p.Name, v.Name, l.Name FROM BidHotLinks AS h "
+                "JOIN BidPages AS p ON p.UID = h.BidPageUID AND p.BidUID = 3 "
+                "JOIN BidNamedViews AS v ON v.UID = h.BidPageViewUID AND v.BidUID = 3 "
+                "JOIN BidLayers AS l ON l.UID = h.BidLayerUID AND l.BidUID = 3 "
+                "WHERE h.BidUID = 3",
+            ),
+            [("Page one", "View", "Layer")],
+        )
+
+    def test_counts_of_a_legacy_table_without_a_typical_column_are_copied(self):
+        conn = self._db(
+            "DROP TABLE BidTypAreaCounts",
+            "CREATE TABLE BidTypAreaCounts (UID INTEGER, BidAreaUID INTEGER)",
+            "INSERT INTO BidTypAreaCounts VALUES (50, 30)",
+        )
+        self.assertEqual(_BlobTypedOps(conn).duplicate_bid("x.mdb", "1"), "3")
+        self.assertEqual(
+            _rows(
+                conn,
+                "SELECT a.Name FROM BidTypAreaCounts AS c "
+                "JOIN BidAreas AS a ON a.UID = c.BidAreaUID AND a.BidUID = 3",
+            ),
+            [("Root area",)],
+        )
+
+    def test_an_empty_page_owned_table_does_not_stop_the_check_of_the_next_one(self):
+        conn = self._db(
+            "DELETE FROM BidPageSettings",
+            "UPDATE BidAreaTranslations SET TranslateAreaUID = 999",
+        )
+        self.assertEqual(
+            self._failure(conn),
+            "BidAreaTranslations.UID=150 references missing BidAreas.UID=999 "
+            "through TranslateAreaUID.",
+        )
+
+    def test_the_first_dangling_row_is_the_one_reported(self):
+        conn = self._db(
+            "UPDATE BidConditions SET BidLayerUID = 998",
+            "INSERT INTO BidConditions VALUES (91, 1, 'Next', 999, NULL, NULL, '{C91}')",
+        )
+        self.assertEqual(
+            self._failure(conn),
+            "BidConditions.UID=90 references missing BidLayers.UID=998 through BidLayerUID.",
+        )
+
+    def test_a_flat_takeoff_table_does_not_stop_the_cycle_check_of_the_folders(self):
+        conn = self._db(
+            "DROP TABLE BidTakeoffs",
+            "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER)",
+            "UPDATE BidPageFolders SET ParentUID = 71 WHERE UID = 70",
+        )
+        self.assertEqual(
+            self._failure(conn),
+            "BidPageFolders.UID=70 participates in a ParentUID cycle.",
+        )
+
+    def test_a_takeoff_with_its_parent_on_another_page_blocks_the_duplicate(self):
+        for change in (
+            "UPDATE BidTakeoffs SET BidPageUID = 101 WHERE UID = 111",
+            "UPDATE BidTakeoffs SET BidPageUID = NULL WHERE UID = 111",
+            "UPDATE BidTakeoffs SET BidPageUID = 101 WHERE UID = 110",
+        ):
+            with self.subTest(change=change):
+                conn = self._db(change)
+                conn.commit()
+                before = list(conn.iterdump())
+                with self.assertLogs("test", "ERROR") as logs:
+                    self.assertIsNone(_BlobTypedOps(conn).duplicate_bid("x.mdb", "1"))
+                self.assertIs(logs.records[0].exc_info[0], IncoherentBidOwnedScopeError)
+                self.assertEqual(
+                    str(logs.records[0].exc_info[1]),
+                    "A takeoff and its parent must belong to the same page.",
+                )
+                self.assertEqual(list(conn.iterdump()), before)
+
+    def test_takeoff_families_on_one_page_and_of_other_bids_never_block_the_duplicate(
+        self,
+    ):
+        for changes in (
+            ("UPDATE BidTakeoffs SET BidPageUID = 101 WHERE BidUID = 1",),
+            (
+                "DROP TABLE BidTakeoffs",
+                "CREATE TABLE BidTakeoffs (UID, BidUID INTEGER, BidPageUID, ParentUID)",
+                "INSERT INTO BidTakeoffs VALUES ('110', 1, '0100', NULL)",
+                "INSERT INTO BidTakeoffs VALUES ('0111', 1, '100', '110')",
+                "INSERT INTO BidTakeoffs VALUES (113, 1, 101, 0)",
+            ),
+            (
+                "INSERT INTO BidPages VALUES (201, 2, '{P201}', 'Other', NULL, NULL)",
+                "INSERT INTO BidTakeoffs VALUES (113, 2, 201, 999, 0, 112, 'x', 'c')",
+            ),
+        ):
+            with self.subTest(changes=changes):
+                conn = self._db(*changes)
+                self.assertEqual(_BlobTypedOps(conn).duplicate_bid("x.mdb", "1"), "3")
+
 
 class _PyodbcBlobOps(_BlobTypedOps):
     """Typed BLOB descriptions plus Access-style pyodbc errors for failing statements."""
@@ -4420,8 +4472,25 @@ class _RecordingSchemaOps(RealContractOps):
         return _QueryLoggingConnection(self._connection_ref, self.queries)
 
 
-def _copy_cursor(conn):
-    return _SqliteCursorWrapper(conn)
+class _RollbackConnectionMixin:
+    """The connection commits after a success and rolls back after an exception."""
+
+    @contextmanager
+    def _connection(self, db_path):
+        try:
+            yield super()._connection(db_path)
+        except Exception:
+            self._connection_ref.rollback()
+            raise
+        self._connection_ref.commit()
+
+
+class _RollbackOps(_RollbackConnectionMixin, RealContractOps):
+    pass
+
+
+class _StrictRollbackOps(_RollbackConnectionMixin, _StrictPyodbcBlobOps):
+    pass
 
 
 class DuplicateHelperContractTests(unittest.TestCase):
@@ -4521,9 +4590,7 @@ class DuplicateHelperContractTests(unittest.TestCase):
             conn.execute("SELECT COUNT(*) FROM T WHERE BidUID = 7").fetchone(), (1,)
         )
 
-    def test_a_bid_copy_rejects_duplicate_source_uids_and_honours_the_error_policy(
-        self,
-    ):
+    def test_a_bid_copy_rejects_duplicate_source_uids(self):
         conn = contract_db(
             "CREATE TABLE T (UID INTEGER, BidUID INTEGER)",
             "INSERT INTO T VALUES (1, 5)",
@@ -4942,7 +5009,6 @@ class DuplicateHelperContractTests(unittest.TestCase):
             ),
             {"1": "30", "4": "31"},
         )
-        big = [str(i) for i in range(1, 700)]
         conn.executemany(
             "INSERT INTO C VALUES (?, ?)", [(1000 + i, 5) for i in range(700)]
         )
@@ -4952,7 +5018,6 @@ class DuplicateHelperContractTests(unittest.TestCase):
         self.assertEqual(len(refs), 700)
         self.assertEqual(set(refs.values()), {"5"})
         self.assertEqual(ops._duplicated_child_references(cursor, "C", "Ref", []), {})
-        del big
 
     def test_page_owned_relationship_updates_only_rows_of_pages_in_the_new_bid(self):
         conn = contract_db(
@@ -5078,10 +5143,15 @@ class DuplicateHelperContractTests(unittest.TestCase):
             conn = contract_db(
                 f"CREATE TABLE BidAreas ({areas})",
                 f"CREATE TABLE BidTypAreas ({typicals})",
+                "INSERT INTO BidAreas VALUES (30, 5)"
+                if "BidUID" in areas
+                else "INSERT INTO BidAreas VALUES (30)",
                 "CREATE TABLE BidTypAreaCounts (UID INTEGER, BidAreaUID INTEGER, BidTypAreaUID INTEGER)",
+                "INSERT INTO BidTypAreaCounts VALUES (50, 30, 40)",
             )
             _ops, cursor, schema = self._ops(conn)
-            check(cursor, schema, 5)
+            with self.subTest(areas=areas, typicals=typicals):
+                self.assertIsNone(check(cursor, schema, 5))
 
     def test_page_relationship_validation_needs_the_page_identity_columns(self):
         check = BidOperationsMixin._require_duplicable_indirect_page_relationships
@@ -5125,16 +5195,25 @@ class DuplicateHelperContractTests(unittest.TestCase):
         )
         self.assertIn("SELECT [NextBidNo] FROM [Settings]", ops.queries)
 
-    def test_a_duplicated_page_uid_blocks_the_duplicate_with_the_table_label(self):
-        conn = contract_db(
-            *_RICH_DDL,
-            "INSERT INTO BidPages VALUES (100, 1, '{DUP}', 'Dup', NULL, NULL)",
-        )
-        with self.assertLogs("test", "ERROR") as logs:
-            self.assertIsNone(_BlobTypedOps(conn).duplicate_bid("x.mdb", "1"))
-        self.assertIn(
-            "BidPages contains duplicate UID 100", str(logs.records[0].exc_info[1])
-        )
+    def test_a_page_without_a_valid_unique_uid_blocks_the_duplicate_by_table_name(self):
+        for change, message in (
+            (
+                "INSERT INTO BidPages VALUES (100, 1, '{DUP}', 'Dup', NULL, NULL)",
+                "BidPages contains duplicate UID 100",
+            ),
+            (
+                "INSERT INTO BidPages VALUES (-5, 1, '{BAD}', 'Bad', NULL, NULL)",
+                "BidPages contains malformed UID -5",
+            ),
+        ):
+            with self.subTest(change=change):
+                conn = contract_db(*_RICH_DDL, change)
+                with self.assertLogs("test", "ERROR") as logs:
+                    self.assertIsNone(_BlobTypedOps(conn).duplicate_bid("x.mdb", "1"))
+                self.assertTrue(
+                    str(logs.records[0].exc_info[1]).startswith(message),
+                    logs.records[0].exc_info[1],
+                )
 
     def test_a_selection_without_a_type_keeps_the_copied_selection_uid(self):
         conn = contract_db(
@@ -5183,6 +5262,100 @@ class DuplicateHelperContractTests(unittest.TestCase):
                             conn.execute(_SELECT_9_SQL.format(table=table)).fetchone(),
                             (0,),
                         )
+
+    def test_a_child_whose_owner_has_no_copy_does_not_stop_the_next_child(self):
+        conn = contract_db(
+            "CREATE TABLE BidTypAreaCounts (UID INTEGER, BidAreaUID INTEGER)",
+            "INSERT INTO BidTypAreaCounts VALUES (150, 31), (151, 30)",
+        )
+        ops, cursor, schema = self._ops(conn)
+        ops._remap_duplicated_relationships(
+            cursor,
+            schema,
+            {
+                "BidAreas": {"30": "130"},
+                "BidTypAreaCounts": {"50": "150", "51": "151"},
+            },
+            "7",
+        )
+        self.assertEqual(
+            _rows(conn, "SELECT BidAreaUID FROM BidTypAreaCounts ORDER BY UID"),
+            [(31,), (130,)],
+        )
+
+    def test_an_unreadable_row_reference_does_not_stop_the_next_one(self):
+        row = {"BidConditionFolderUID": "abc", "BidLayerUID": 80}
+        BidOperationsMixin._remap_row_relationships(
+            "BidConditions",
+            row,
+            {"BidLayers": {"80": "180"}, "BidConditionFolders": {"61": "161"}},
+        )
+        self.assertEqual(row, {"BidConditionFolderUID": "abc", "BidLayerUID": "180"})
+
+    def test_an_unreadable_selection_type_leaves_the_copied_selection(self):
+        conn = contract_db(
+            "CREATE TABLE Bids (UID INTEGER, CoverSheetSelItemUID INTEGER)",
+            "INSERT INTO Bids VALUES (2, 55)",
+        )
+        ops, cursor, schema = self._ops(conn)
+        ops._remap_duplicated_cover_sheet_selection(
+            cursor,
+            schema,
+            {"CoverSheetSelItemType": "abc", "CoverSheetSelItemUID": 55},
+            {"55": "155"},
+            "2",
+        )
+        self.assertEqual(_rows(conn, "SELECT CoverSheetSelItemUID FROM Bids"), [(55,)])
+
+    def test_page_owned_checks_skip_owner_tables_without_a_bid_column(self):
+        conn = contract_db(
+            "CREATE TABLE BidTypAreas (UID INTEGER)",
+            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
+            "INSERT INTO BidPages VALUES (10, 1)",
+            "CREATE TABLE BidPageSettings (UID INTEGER, BidPageUID INTEGER, BidTypAreaUID INTEGER)",
+            "INSERT INTO BidPageSettings VALUES (60, 10, 40)",
+        )
+        ops, cursor, schema = self._ops(conn)
+        self.assertEqual(
+            ops._require_duplicable_bid_relationships(cursor, schema, 1), {}
+        )
+
+    def test_area_counts_are_checked_against_the_copied_bid_only(self):
+        for source, other in ((1, 2), (2, 1)):
+            with self.subTest(source=source):
+                conn = contract_db(
+                    "CREATE TABLE BidAreas (UID INTEGER, BidUID INTEGER)",
+                    "CREATE TABLE BidTypAreas (UID INTEGER, BidUID INTEGER)",
+                    "CREATE TABLE BidTypAreaCounts (UID INTEGER, BidAreaUID INTEGER, BidTypAreaUID INTEGER)",
+                    "INSERT INTO BidTypAreaCounts VALUES (50, 30, 40), (51, 31, 999)",
+                )
+                for table, uid in (("BidAreas", 30), ("BidTypAreas", 40)):
+                    conn.executemany(
+                        _INSERT_2_SQL.format(table=table),
+                        [(uid, source), (uid + 1, other)],
+                    )
+                ops, cursor, schema = self._ops(conn)
+                check = ops._require_duplicable_indirect_area_counts
+                check(cursor, schema, source)
+                conn.execute("INSERT INTO BidTypAreaCounts VALUES (52, 30, 41)")
+                with self.assertRaisesRegex(
+                    DanglingBidOwnedReferenceError,
+                    r"^BidTypAreaCounts\.UID=52 references missing BidTypAreas\.UID=41 ",
+                ):
+                    check(cursor, schema, source)
+
+    def test_a_refused_row_copy_leaves_the_database_unchanged(self):
+        for table in ("BidPlanRooms", "BidLegends", "BidConditions"):
+            with self.subTest(table=table):
+                conn = contract_db(
+                    *_RICH_DDL,
+                    f"CREATE TRIGGER block BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT, 'x'); END",
+                )
+                conn.commit()
+                before = list(conn.iterdump())
+                with self.assertRaises(pyodbc.Error):
+                    _StrictRollbackOps(conn).duplicate_bid("x.mdb", "1")
+                self.assertEqual(list(conn.iterdump()), before)
 
 
 class CreateBidFolderSpellingTests(unittest.TestCase):
@@ -5248,14 +5421,19 @@ class CreateBidFolderSpellingTests(unittest.TestCase):
                 (stored,) = conn.execute(
                     "SELECT BidPageFolderUID FROM BidPages"
                 ).fetchone()
-                self.assertIn(stored, (None, 0) if folder == "0" else (None,))
+                self.assertEqual(stored, 0 if folder == "0" else None)
         conn = self._db()
         with self.assertLogs("test", "ERROR") as logs:
             self.assertIsNone(
                 RealContractOps(conn).create_bid(
                     "x.mdb",
                     None,
-                    {"pages": [{"width": 1.0, "height": 1.0, "folder_uid": "9"}]},
+                    {
+                        "pages": [
+                            {"width": 1.0, "height": 1.0},
+                            {"width": 1.0, "height": 1.0, "folder_uid": "9"},
+                        ]
+                    },
                 )
             )
         self.assertEqual(
@@ -5286,7 +5464,7 @@ class CreateBidFolderSpellingTests(unittest.TestCase):
             (None,),
         )
 
-    def test_template_layers_ignore_a_missing_table_name_in_optional_selects(self):
+    def test_template_layers_without_a_lock_column_are_copied(self):
         conn = self._db()
         conn.execute(
             "CREATE TABLE BidLayers (UID INTEGER, BidUID INTEGER, Name TEXT, "
@@ -5299,6 +5477,28 @@ class CreateBidFolderSpellingTests(unittest.TestCase):
                 "SELECT Name, Show, Sequence FROM BidLayers WHERE BidUID = 1"
             ).fetchall(),
             [("T", -1, 4)],
+        )
+
+    def test_number_identities_link_like_text_and_the_request_is_left_unchanged(self):
+        conn = self._db()
+        updates = {
+            "new_folders": [
+                {"name": "A"},
+                {"local_uid": 5, "name": "B"},
+                {"local_uid": "6", "name": "C", "parent_uid": 5},
+            ],
+            "pages": [{"width": 1.0, "height": 1.0, "folder_uid": 5}],
+        }
+        before = copy.deepcopy(updates)
+        self.assertEqual(RealContractOps(conn).create_bid("x.mdb", None, updates), "1")
+        self.assertEqual(updates, before)
+        uids = dict(_rows(conn, "SELECT Name, UID FROM BidPageFolders"))
+        self.assertEqual(
+            _rows(conn, "SELECT ParentUID FROM BidPageFolders WHERE Name = 'C'"),
+            [(uids["B"],)],
+        )
+        self.assertEqual(
+            _rows(conn, "SELECT BidPageFolderUID FROM BidPages"), [(uids["B"],)]
         )
 
 
@@ -5578,6 +5778,530 @@ class BulkDeleteGuardTests(unittest.TestCase):
         )
         self.assertIs(RealContractOps(conn).delete_bids("x.mdb", ["1"]), True)
         self.assertEqual(_rows(conn, "SELECT Body FROM BidComments"), [("kept",)])
+
+    def test_the_error_policy_receives_late_delete_and_create_failures(self):
+        conn = contract_db(
+            "CREATE TABLE Bids (UID INTEGER, JobName TEXT)",
+            "INSERT INTO Bids VALUES (1, 'Kept')",
+            "CREATE TABLE Settings (NextBidNo INTEGER)",
+            "CREATE TRIGGER no_delete BEFORE DELETE ON Bids BEGIN SELECT RAISE(ABORT, 'x'); END",
+            "CREATE TRIGGER no_insert BEFORE INSERT ON Bids BEGIN SELECT RAISE(ABORT, 'x'); END",
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._StrictOps(conn).delete_bids("x.mdb", ["1"])
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._StrictOps(conn).create_bid("x.mdb", None, {"job_name": "X"})
+
+    def test_page_children_without_a_page_survive_the_delete_of_another_bid(self):
+        conn = contract_db(
+            "CREATE TABLE Bids (UID INTEGER)",
+            "INSERT INTO Bids VALUES (1), (2)",
+            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
+            "INSERT INTO BidPages VALUES (10, 1), (20, 2)",
+            "CREATE TABLE BidComments (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER)",
+            "INSERT INTO BidComments VALUES (5, 1, NULL), (6, 2, NULL), (7, NULL, 10), (8, 2, 20)",
+        )
+        self.assertIs(RealContractOps(conn).delete_bids("x.mdb", ["1"]), True)
+        self.assertEqual(
+            _rows(conn, "SELECT UID FROM BidComments ORDER BY UID"), [(6,), (8,)]
+        )
+
+    def test_a_link_table_with_only_the_to_column_is_cleared(self):
+        conn = contract_db(
+            "CREATE TABLE Bids (UID INTEGER)",
+            "INSERT INTO Bids VALUES (1)",
+            "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER)",
+            "INSERT INTO BidTakeoffs VALUES (10, 1), (11, 2)",
+            "CREATE TABLE BidArrows (UID INTEGER, BidTakeoffToUID INTEGER)",
+            "INSERT INTO BidArrows VALUES (1, 10), (2, 11)",
+        )
+        self.assertIs(RealContractOps(conn).delete_bids("x.mdb", ["1"]), True)
+        self.assertEqual(_rows(conn, "SELECT UID FROM BidArrows"), [(2,)])
+
+    def test_a_missing_legacy_column_never_breaks_the_delete_or_touches_another_bid(
+        self,
+    ):
+        shape = {
+            "BidPages": ("UID", "BidUID"),
+            "BidTakeoffs": ("UID", "BidUID", "BidPageUID"),
+            "BidDimensions": (
+                "UID",
+                "BidUID",
+                "BidPageUID",
+                "BidTakeoffFromUID",
+                "BidTakeoffToUID",
+            ),
+            "BidPercents": (
+                "UID",
+                "BidTakeoffUID",
+                "BidPageUID",
+                "BidLaborCostCodeUID",
+                "BidLaborActivityUID",
+            ),
+            "BidSettings": ("UID", "BidUID", "BidPageSelectedUID"),
+            "BidLaborActivity": ("UID", "BidUID"),
+            "BidLaborCostCodes": ("UID", "BidUID"),
+            "BidConditions": ("UID", "BidUID"),
+            "ConditionSetStyles": ("UID", "ConditionStyleUID"),
+        }
+        for table, columns in shape.items():
+            for column in columns:
+                with self.subTest(table=table, column=column):
+                    conn = contract_db(
+                        "CREATE TABLE Bids (UID INTEGER)",
+                        "INSERT INTO Bids VALUES (1), (2)",
+                    )
+                    kept_rows = {}
+                    for name, names in shape.items():
+                        kept = [c for c in names if (name, c) != (table, column)]
+                        conn.execute(
+                            f"CREATE TABLE {name} ({', '.join(kept)}, Pad INTEGER)"
+                        )
+                        for bid in (1, 2):
+                            row = (
+                                *(bid if c == "BidUID" else bid * 100 for c in kept),
+                                0,
+                            )
+                            conn.execute(
+                                _INSERT_ROW_SQL.format(
+                                    table=name, values=", ".join("?" * len(row))
+                                ),
+                                row,
+                            )
+                        kept_rows[name] = row
+                    with self.assertNoLogs("test", "ERROR"):
+                        self.assertIs(
+                            RealContractOps(conn).delete_bids("x.mdb", ["1"]), True
+                        )
+                    self.assertEqual(_rows(conn, "SELECT UID FROM Bids"), [(2,)])
+                    for name, row in kept_rows.items():
+                        self.assertIn(
+                            row, _rows(conn, _ALL_ROWS_SQL.format(table=name)), name
+                        )
+
+    def test_tables_without_any_bid_column_are_left_alone(self):
+        conn = contract_db(
+            "CREATE TABLE Bids (UID INTEGER)",
+            "INSERT INTO Bids VALUES (1)",
+            "CREATE TABLE BidPages (UID INTEGER)",
+            "INSERT INTO BidPages VALUES (10)",
+            "CREATE TABLE BidTakeoffs (UID INTEGER)",
+            "INSERT INTO BidTakeoffs VALUES (20)",
+            "CREATE TABLE BidSettings (UID INTEGER, BidPageSelectedUID INTEGER)",
+            "INSERT INTO BidSettings VALUES (1, 10)",
+            "CREATE TABLE BidDimensions (UID INTEGER, BidPageUID INTEGER, BidTakeoffFromUID INTEGER)",
+            "INSERT INTO BidDimensions VALUES (30, 10, 20)",
+        )
+        with self.assertNoLogs("test", "ERROR"):
+            self.assertIs(RealContractOps(conn).delete_bids("x.mdb", ["1"]), True)
+        self.assertEqual(_rows(conn, "SELECT * FROM BidSettings"), [(1, 10)])
+        self.assertEqual(_rows(conn, "SELECT * FROM BidDimensions"), [(30, 10, 20)])
+
+    def test_the_delete_order_respects_every_enforced_reference_relationship(self):
+        schema = json.loads(
+            (FIXTURES_ROOT / "reference_mdb_schema.json")
+            .read_text(encoding="utf-8")
+            .replace("BidPlanrooms", "BidPlanRooms")
+        )
+        parents = {"Bids": {}}
+        for relationship in schema["relationships"]:
+            child, parent = relationship["child_table"], relationship["parent_table"]
+            if (
+                child != parent
+                and parent.startswith("Bid")
+                and parent != "BidProjects"
+                and child.startswith(("Bid", "Boost", "DPC", "Affect"))
+            ):
+                parents.setdefault(parent, {})
+                parents.setdefault(child, {})[relationship["child_column"]] = parent
+        parents["Bids"] = {}
+        without_bid_column = {
+            "Bids",
+            "BidPageSettings",
+            "BidPercents",
+            "BidTimeCards",
+            "BidTypAreaCounts",
+        }
+        uids = {table: uid for uid, table in enumerate(parents, 100)}
+        conn = contract_db()
+        for table, columns in parents.items():
+            if table not in without_bid_column:
+                columns.setdefault("BidUID", "Bids")
+            definitions = "".join(
+                f", {column} INTEGER REFERENCES {parent}(UID)"
+                for column, parent in columns.items()
+            )
+            conn.execute(f"CREATE TABLE {table} (UID INTEGER PRIMARY KEY{definitions})")
+            row = (uids[table], *(uids[parent] for parent in columns.values()))
+            conn.execute(
+                _INSERT_ROW_SQL.format(table=table, values=", ".join("?" * len(row))),
+                row,
+            )
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = ON")
+        self.assertIs(
+            RealContractOps(conn).delete_bids("x.mdb", [str(uids["Bids"])]), True
+        )
+        for table in parents:
+            with self.subTest(table=table):
+                self.assertEqual(_rows(conn, _COUNT_SQL.format(table=table)), [(0,)])
+
+
+class LateFailureRollbackTests(unittest.TestCase):
+    def test_a_refused_delete_in_a_later_chunk_restores_every_bid(self):
+        conn = contract_db(
+            "CREATE TABLE Bids (UID INTEGER)",
+            "CREATE TABLE BidNotes (UID INTEGER, BidUID INTEGER)",
+            "CREATE TRIGGER late BEFORE DELETE ON Bids WHEN OLD.UID = 51 "
+            "BEGIN SELECT RAISE(ABORT, 'late'); END",
+        )
+        uids = range(1, 52)
+        conn.executemany("INSERT INTO Bids VALUES (?)", [(uid,) for uid in uids])
+        conn.executemany(
+            "INSERT INTO BidNotes VALUES (?, ?)", [(uid, uid) for uid in uids]
+        )
+        conn.commit()
+        before = list(conn.iterdump())
+        with self.assertLogs("test", "ERROR"):
+            self.assertIs(
+                _RollbackOps(conn).delete_bids("x.mdb", [str(uid) for uid in uids]),
+                False,
+            )
+        self.assertEqual(list(conn.iterdump()), before)
+
+    def test_a_refused_bid_number_update_undoes_the_new_and_the_duplicated_bid(self):
+        updates = {"job_name": "New", "new_folders": [{"name": "Folder"}]}
+        for operation, arguments in (
+            ("duplicate_bid", ("1",)),
+            ("create_bid", (None, updates)),
+        ):
+            with self.subTest(operation=operation):
+                conn = contract_db(
+                    *_RICH_DDL,
+                    "CREATE TRIGGER late BEFORE UPDATE ON Settings "
+                    "BEGIN SELECT RAISE(ABORT, 'late'); END",
+                )
+                conn.commit()
+                before = list(conn.iterdump())
+                with self.assertLogs("test", "ERROR"):
+                    self.assertIsNone(
+                        getattr(_RollbackOps(conn), operation)("x.mdb", *arguments)
+                    )
+                self.assertEqual(list(conn.iterdump()), before)
+
+
+class DuplicatedRowScopeTests(unittest.TestCase):
+    _BID_TABLES = (
+        "BidConditionUser",
+        "AffectDPCTypGroupViews",
+        "BidLaborCostCodeTotals",
+        "BidTypicalGroupTotals",
+        "Boost",
+        "DPCCalcFilter",
+        "BidLaborActivity",
+        "BidLaborCostCodes",
+        "BidDPCSubscribers",
+        "BidNotes",
+        "BidTimeCardStates",
+        "BidEmployees",
+        "BidTypGroupViews",
+        "BidTakeoffTotals",
+    )
+    _PAGE_TABLES = (
+        "BidHighlights",
+        "BidTexts",
+        "BidDimensions",
+        "BidArrows",
+        "BidALines",
+        "BidCallOuts",
+        "BidAnnotationRects",
+        "BidAnnotationOvals",
+        "BidAnnotationPolygons",
+        "BidAnnotationClouds",
+        "BidAnnoInk",
+        "BidMarkedPages",
+        "BidComments",
+    )
+    _HISTORY_TABLES = ("BidTransactionsHistory", "STSTransactionHistory")
+
+    def test_every_copied_table_gains_only_the_row_of_the_source_bid(self):
+        conn = contract_db(*_RICH_DDL)
+        for table in (*self._BID_TABLES, *self._HISTORY_TABLES):
+            conn.execute(
+                f"CREATE TABLE {table} (UID INTEGER, BidUID INTEGER, Tag TEXT)"
+            )
+            conn.executemany(
+                _INSERT_ROW_SQL.format(table=table, values="?, ?, ?"),
+                [(500, 1, "mine"), (501, 2, "foreign")],
+            )
+        for table in self._PAGE_TABLES:
+            conn.execute(
+                f"CREATE TABLE {table} (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER, Tag TEXT)"
+            )
+            conn.executemany(
+                _INSERT_ROW_SQL.format(table=table, values="?, ?, ?, ?"),
+                [(500, 1, 100, "mine"), (501, 2, 200, "foreign")],
+            )
+        self.assertEqual(_BlobTypedOps(conn).duplicate_bid("x.mdb", "1"), "3")
+        ((page,),) = _rows(
+            conn, "SELECT UID FROM BidPages WHERE BidUID = 3 AND Name = 'Page one'"
+        )
+        source = [(500, 1, "mine"), (501, 2, "foreign")]
+        for tables, expected in (
+            (self._BID_TABLES, [*source, (502, 3, "mine")]),
+            (self._HISTORY_TABLES, source),
+            (
+                self._PAGE_TABLES,
+                [
+                    (500, 1, 100, "mine"),
+                    (501, 2, 200, "foreign"),
+                    (502, 3, page, "mine"),
+                ],
+            ),
+        ):
+            for table in tables:
+                with self.subTest(table=table):
+                    self.assertEqual(
+                        _rows(conn, _ALL_ROWS_SQL.format(table=table)), expected
+                    )
+
+    def test_a_source_stored_after_another_bid_is_the_one_copied(self):
+        conn = contract_db(
+            "CREATE TABLE Settings (NextBidNo INTEGER)",
+            "INSERT INTO Settings VALUES (9)",
+            "CREATE TABLE Bids (UID INTEGER, BidNo INTEGER, JobName TEXT)",
+            "INSERT INTO Bids VALUES (2, 4, 'Other'), (1, 3, 'Source')",
+            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
+        )
+        self.assertEqual(RealContractOps(conn).duplicate_bid("x.mdb", "1"), "3")
+        self.assertEqual(
+            _rows(conn, "SELECT JobName FROM Bids WHERE UID = 3"), [("Source",)]
+        )
+
+    def test_broken_trees_of_other_bids_never_refuse_the_copy(self):
+        for table in (
+            "BidTakeoffs",
+            "BidAreas",
+            "BidConditionFolders",
+            "BidPageFolders",
+        ):
+            for source, other in (("1", 2), ("2", 1)):
+                with self.subTest(table=table, source=source):
+                    conn = contract_db(
+                        "CREATE TABLE Settings (NextBidNo INTEGER)",
+                        "INSERT INTO Settings VALUES (3)",
+                        "CREATE TABLE Bids (UID INTEGER, BidNo INTEGER)",
+                        "INSERT INTO Bids VALUES (1, 1), (2, 2)",
+                        "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
+                        f"CREATE TABLE {table} (UID INTEGER, BidUID INTEGER, ParentUID INTEGER)",
+                        _BROKEN_TREE_SQL.format(table=table, bid=other),
+                    )
+                    self.assertEqual(
+                        RealContractOps(conn).duplicate_bid("x.mdb", source), "3"
+                    )
+
+
+class BidNumberAllocationTests(unittest.TestCase):
+    def test_an_empty_settings_table_numbers_the_duplicate_one(self):
+        conn = contract_db(*_RICH_DDL, "DELETE FROM Settings")
+        self.assertEqual(_BlobTypedOps(conn).duplicate_bid("x.mdb", "1"), "3")
+        self.assertEqual(_rows(conn, "SELECT BidNo FROM Bids WHERE UID = 3"), [(1,)])
+        self.assertEqual(_rows(conn, "SELECT NextBidNo FROM Settings"), [(2,)])
+
+    def test_the_settings_table_hooks_name_the_table_that_is_read_and_written(self):
+        class Ops(_LoggedContractOps):
+            @staticmethod
+            def _global_settings_read_table_sql():
+                return "[main].[Settings] AS [locked]"
+
+            @staticmethod
+            def _global_settings_write_table_sql():
+                return "[main].[Settings]"
+
+        for operation, arguments in (
+            ("duplicate_bid", ("1",)),
+            ("create_bid", (None, {})),
+        ):
+            with self.subTest(operation=operation):
+                ops = Ops(contract_db(*_RICH_DDL))
+                self.assertEqual(getattr(ops, operation)("x.mdb", *arguments), "3")
+                read, written = (q for q in ops.queries if "[Settings]" in q)
+                self.assertTrue(read.endswith("FROM [main].[Settings] AS [locked]"))
+                self.assertEqual(
+                    written, "UPDATE [main].[Settings] SET [NextBidNo] = ?"
+                )
+
+
+class CopiedReferenceCatalogueTests(unittest.TestCase):
+    """Literal list of the references inside one bid, not read from the production list."""
+
+    _PAGE_ONLY = frozenset({"BidPageSettings", "BidAreaTranslations"})
+    _PAGE_CHILDREN = _PAGE_ONLY | {
+        "BidTakeoffs",
+        "BidHighlights",
+        "BidTexts",
+        "BidDimensions",
+        "BidArrows",
+        "BidALines",
+        "BidCallOuts",
+        "BidAnnotationRects",
+        "BidAnnotationOvals",
+        "BidAnnotationPolygons",
+        "BidAnnotationClouds",
+        "BidComments",
+    }
+    _DERIVED = frozenset(
+        {"BidTakeoffTotals", "BidLaborCostCodeTotals", "BidTypicalGroupTotals"}
+    )
+    _REFERENCES = (
+        ("BidAreas", "ParentUID", "BidAreas"),
+        ("BidConditionFolders", "ParentUID", "BidConditionFolders"),
+        ("BidPageFolders", "ParentUID", "BidPageFolders"),
+        ("BidSettings", "BidPageSelectedUID", "BidPages"),
+        ("BidConditions", "BidConditionFolderUID", "BidConditionFolders"),
+        ("BidConditions", "BidLayerUID", "BidLayers"),
+        ("BidConditionUser", "ConditionUID", "BidConditions"),
+        ("BidLaborActivity", "BidConditionUID", "BidConditions"),
+        ("BidLaborActivity", "BidLaborCostCodeUID", "BidLaborCostCodes"),
+        ("BidZones", "BidLayerUID", "BidLayers"),
+        ("AffectDPCTypGroupViews", "BidTypGroupViewUID", "BidTypGroupViews"),
+        ("BidTypGroupViews", "BidPageUID", "BidPages"),
+        ("BidTypGroupViews", "BidConditionUID", "BidConditions"),
+        ("BidPages", "BidPageFolderUID", "BidPageFolders"),
+        ("BidPages", "MasterPageUID", "BidPages"),
+        ("BidTakeoffs", "BidConditionUID", "BidConditions"),
+        ("BidTakeoffs", "BidZoneUID", "BidZones"),
+        ("BidTakeoffs", "BidAreaUID", "BidAreas"),
+        ("BidTakeoffs", "BidTypAreaUID", "BidTypAreas"),
+        ("BidTakeoffs", "ParentUID", "BidTakeoffs"),
+        ("BidTakeoffs", "TypGroupTakeoffUID", "BidTakeoffs"),
+        ("BidTakeoffs", "TypPageTakeoffUID", "BidTakeoffs"),
+        ("BidTakeoffs", "TypGroupMarkerUID", "BidTakeoffs"),
+        ("BidHighlights", "BidLayerUID", "BidLayers"),
+        ("BidTexts", "BidLayerUID", "BidLayers"),
+        ("BidCallOuts", "BidLayerUID", "BidLayers"),
+        ("BidAnnotationRects", "BidLayerUID", "BidLayers"),
+        ("BidAnnotationOvals", "BidLayerUID", "BidLayers"),
+        ("BidAnnotationPolygons", "BidLayerUID", "BidLayers"),
+        ("BidAnnotationClouds", "BidLayerUID", "BidLayers"),
+        ("BidComments", "BidLayerUID", "BidLayers"),
+        ("BidComments", "ParentCommentUID", "BidComments"),
+        ("BidDimensions", "BidTakeoffFromUID", "BidTakeoffs"),
+        ("BidDimensions", "BidTakeoffToUID", "BidTakeoffs"),
+        ("BidArrows", "BidTakeoffFromUID", "BidTakeoffs"),
+        ("BidArrows", "BidTakeoffToUID", "BidTakeoffs"),
+        ("BidALines", "BidTakeoffFromUID", "BidTakeoffs"),
+        ("BidALines", "BidTakeoffToUID", "BidTakeoffs"),
+        ("BidPageSettings", "BidAreaUID", "BidAreas"),
+        ("BidPageSettings", "BidTypAreaUID", "BidTypAreas"),
+        ("BidAreaTranslations", "MasterAreaUID", "BidAreas"),
+        ("BidAreaTranslations", "TranslateAreaUID", "BidAreas"),
+        ("BidNamedViews", "BidPageUID", "BidPages"),
+        ("BidHotLinks", "BidPageUID", "BidPages"),
+        ("BidHotLinks", "BidPageViewUID", "BidNamedViews"),
+        ("BidHotLinks", "BidLayerUID", "BidLayers"),
+        ("BidTakeoffTotals", "BidPageUID", "BidPages"),
+        ("BidTakeoffTotals", "BidZoneUID", "BidZones"),
+        ("BidTakeoffTotals", "BidAreaUID", "BidAreas"),
+        ("BidTakeoffTotals", "BidTypAreaUID", "BidTypAreas"),
+        ("BidTakeoffTotals", "BidConditionUID", "BidConditions"),
+        ("BidLaborCostCodeTotals", "BidPageUID", "BidPages"),
+        ("BidLaborCostCodeTotals", "BidAreaUID", "BidAreas"),
+        ("BidLaborCostCodeTotals", "BidLaborCostCodeUID", "BidLaborCostCodes"),
+        ("BidTypicalGroupTotals", "BidPageUID", "BidPages"),
+        ("BidTypicalGroupTotals", "BidZoneUID", "BidZones"),
+        ("BidTypicalGroupTotals", "BidAreaUID", "BidAreas"),
+        ("BidTypicalGroupTotals", "BidConditionUID", "BidConditions"),
+        ("Boost", "BidPageUID", "BidPages"),
+        ("DPCCalcFilter", "BidPageUID", "BidPages"),
+    )
+
+    def _db(self, reference, target, source=1):
+        """The source bid owns page 10, owner 500 and child 600; the other bid owns 700."""
+        child, column, parent = reference
+        tables = {}
+        for table in ("BidPages", parent, child):
+            columns = tables.setdefault(table, ["UID"])
+            if table not in self._PAGE_ONLY:
+                columns.append("BidUID")
+            if table in self._PAGE_CHILDREN:
+                columns.append("BidPageUID")
+        tables[child].append(column)
+        conn = contract_db(
+            "CREATE TABLE Settings (NextBidNo INTEGER)",
+            "INSERT INTO Settings VALUES (3)",
+            "CREATE TABLE Bids (UID INTEGER, BidNo INTEGER)",
+            "INSERT INTO Bids VALUES (1, 1), (2, 2)",
+        )
+        for table, columns in tables.items():
+            tables[table] = list(dict.fromkeys(columns))
+            conn.execute(
+                f"CREATE TABLE {table} ({' INTEGER, '.join(tables[table])} INTEGER, Tag TEXT)"
+            )
+        other = 3 - source
+        for table, uid, bid, page, tag in (
+            ("BidPages", 10, source, 10, "page"),
+            ("BidPages", 20, other, 20, "page"),
+            (parent, 500, source, 10, "owner"),
+            (parent, 700, other, 20, "owner"),
+            (child, 600, source, 10, "child"),
+        ):
+            row = {"UID": uid, "BidUID": bid, "BidPageUID": page}
+            if tag == "child":
+                row[column] = target
+            row = {name: value for name, value in row.items() if name in tables[table]}
+            row["Tag"] = tag
+            conn.execute(
+                _NAMED_INSERT_SQL.format(
+                    table=table,
+                    columns=", ".join(row),
+                    values=", ".join("?" * len(row)),
+                ),
+                tuple(row.values()),
+            )
+        return conn
+
+    def test_every_reference_of_the_copy_names_the_copied_owner(self):
+        for reference in self._REFERENCES:
+            child, column, parent = reference
+            with self.subTest(child=child, column=column):
+                conn = self._db(reference, 500)
+                self.assertEqual(RealContractOps(conn).duplicate_bid("x.mdb", "1"), "3")
+                self.assertEqual(
+                    _rows(
+                        conn,
+                        _REFERENCED_OWNER_SQL.format(
+                            child=child, column=column, parent=parent
+                        ),
+                    ),
+                    [(1, "owner"), (3, "owner")],
+                )
+
+    def test_every_reference_to_another_bid_or_to_nothing_refuses_the_copy(self):
+        for reference in self._REFERENCES:
+            child, column, parent = reference
+            for source, target in ((1, 700), (1, 999), (1, -5), (2, 700)):
+                with self.subTest(
+                    child=child, column=column, source=source, target=target
+                ):
+                    conn = self._db(reference, target, source)
+                    ops = RealContractOps(conn)
+                    if child in self._DERIVED:
+                        self.assertEqual(ops.duplicate_bid("x.mdb", str(source)), "3")
+                        self.assertEqual(
+                            _rows(conn, _CHILD_COUNT_SQL.format(table=child)), [(1,)]
+                        )
+                        continue
+                    with self.assertLogs("test", "ERROR") as logs:
+                        self.assertIsNone(ops.duplicate_bid("x.mdb", str(source)))
+                    error = logs.records[0].exc_info[1]
+                    self.assertIsInstance(error, DanglingBidOwnedReferenceError)
+                    self.assertEqual(
+                        str(error),
+                        f"{child}.UID=600 references missing {parent}.UID={target} "
+                        f"through {column}.",
+                    )
+                    self.assertEqual(_rows(conn, "SELECT COUNT(*) FROM Bids"), [(2,)])
 
 
 class RelationshipTableInvariantTests(unittest.TestCase):

@@ -19,12 +19,6 @@ from ost_visualizer.infrastructure.mdb.components.page_operations import (
 from ost_visualizer.infrastructure.mdb.schema_compatibility import (
     UnsupportedMdbSchemaError,
 )
-from ost_visualizer.infrastructure.mdb.schema_contract import (
-    BID_SECTIONS,
-    BID_TAIL_SECTIONS,
-    GLOBAL_SECTIONS,
-    PAGE_SECTIONS,
-)
 from ost_visualizer.infrastructure.parsers.ost_serializer import serialize_value
 from tests.helpers import skips
 
@@ -520,20 +514,3 @@ def _orphan_named_view_hotlink_xml() -> str:
       </Bid>
     </XML_ROOT>
     """
-
-
-def _raw_data_with_row(table_name, row):
-    raw_data = RawBidData()
-    if table_name == "Bids":
-        raw_data.bid_row = row
-    elif table_name in GLOBAL_SECTIONS:
-        raw_data.global_tables[table_name] = [row]
-    elif table_name in PAGE_SECTIONS:
-        raw_data.page_tables[table_name] = [row]
-    elif table_name in BID_SECTIONS or table_name in BID_TAIL_SECTIONS:
-        raw_data.bid_tables[table_name] = [row]
-    elif table_name == "BidPages":
-        raw_data.bid_tables["BidPages"] = [row]
-    else:
-        raw_data.bid_tables[table_name] = [row]
-    return raw_data

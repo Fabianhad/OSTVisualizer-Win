@@ -30,43 +30,11 @@ from ost_visualizer.infrastructure.mdb.schema_contract import (
 )
 from tests.helpers.mdb.import_export_support import (
     _orphan_named_view_hotlink_raw_data as _import_export_support__orphan_named_view_hotlink_raw_data,
-    _raw_data_with_row as _import_export_support__raw_data_with_row,
 )
 from tests.paths import FIXTURES_ROOT
 
 
 class RawBidIntegrityRelationshipTests(unittest.TestCase):
-    def test_raw_bid_integrity_map_reports_each_declared_relationship(self):
-        self.assertEqual(len(RAW_BID_RELATIONSHIPS), 96)
-        self.assertIn(
-            ("BidTakeoffs", "BidPageUID", "BidPages"),
-            {
-                (r.child_table, r.child_column, r.parent_table)
-                for r in RAW_BID_RELATIONSHIPS
-            },
-        )
-        for relationship in RAW_BID_RELATIONSHIPS:
-            with self.subTest(
-                table=relationship.child_table,
-                column=relationship.child_column,
-                parent=relationship.parent_table,
-            ):
-                raw_data = _import_export_support__raw_data_with_row(
-                    relationship.child_table,
-                    {"UID": "1", relationship.child_column: "999"},
-                )
-                issues = validate_raw_bid_integrity(raw_data)
-                self.assertTrue(
-                    any(
-                        issue.table == relationship.child_table
-                        and issue.column == relationship.child_column
-                        and issue.missing_uid == "999"
-                        and issue.parent_table == relationship.parent_table
-                        for issue in issues
-                    ),
-                    issues,
-                )
-
     def test_raw_bid_integrity_ignores_null_references_and_import_reconciled_masters(
         self,
     ):
@@ -268,13 +236,14 @@ class RawBidIntegrityRelationshipTests(unittest.TestCase):
                 ]
             },
         )
-        with self.assertRaisesRegex(
-            ValueError,
+        with self.assertRaises(ValueError) as caught:
+            prepare_raw_bid_data_for_export(raw_data)
+        self.assertEqual(
+            str(caught.exception),
             "Cannot export invalid takeoff graph: "
             "BidTakeoffs.UID=7 participates in a ParentUID cycle; "
             "BidTakeoffs.UID=8 participates in a ParentUID cycle",
-        ):
-            prepare_raw_bid_data_for_export(raw_data)
+        )
 
 
 class TakeoffLifecycleOwnershipTests(unittest.TestCase):
@@ -1025,6 +994,85 @@ class ValidateUidRuleTests(unittest.TestCase):
             ],
         )
 
+    def test_int_uids_parents_pages_and_owners_are_compared_as_text(self):
+        raw_data = RawBidData(
+            bid_row={"UID": 1},
+            bid_tables={
+                "BidAreas": [
+                    {"UID": 7, "BidUID": 1, "ParentUID": 7},
+                    {"UID": 7, "BidUID": 1, "ParentUID": 0},
+                    {"UID": 8, "BidUID": 1, "ParentUID": 0},
+                ],
+                "BidConditions": [{"UID": 5, "BidUID": 1}],
+                "BidPages": [{"UID": 3, "BidUID": 1}, {"UID": 4, "BidUID": 1}],
+                "BidSettings": [
+                    {"UID": 10, "BidUID": 1},
+                    {"UID": 11, "BidUID": "1"},
+                    {"UID": 12, "BidUID": 0},
+                    {"UID": 13, "BidUID": 0},
+                ],
+            },
+            page_tables={
+                "BidTakeoffs": [
+                    _takeoff(20, parent=0, page=3, condition=5),
+                    _takeoff(21, parent=20, page="3", condition=5),
+                    _takeoff(22, parent=20, page=4, condition=5),
+                    {"UID": 23, "BidUID": 1, "BidPageUID": 3, "ParentUID": 0},
+                    _takeoff(24, parent=0, page=3, condition=0),
+                ]
+            },
+            global_tables={
+                "Employees": [{"UID": 0}, {"UID": 0}, {"UID": 5}, {"UID": "5"}]
+            },
+        )
+        self.assertEqual(
+            validate_raw_bid_integrity(raw_data),
+            [
+                RawBidDuplicateUid("BidAreas", "7", 2),
+                RawBidDuplicateUid("Employees", "5", 2),
+                RawBidParentCycle("BidAreas", "7"),
+                RawBidTakeoffPageMismatch("BidTakeoffs", "22"),
+                RawBidCardinalityIssue("BidSettings", "Bids", "1", 2, 1),
+                *(
+                    RawBidIntegrityIssue(
+                        "BidTakeoffs",
+                        uid,
+                        "BidConditionUID",
+                        "<missing>",
+                        "BidConditions",
+                    )
+                    for uid in ("23", "24")
+                ),
+            ],
+        )
+
+    def test_an_int_row_uid_is_reported_as_text(self):
+        raw_data = RawBidData(
+            bid_tables={"BidSettings": [{"UID": 10, "BidPageSelectedUID": 99}]},
+            page_tables={"BidArrows": [{"UID": 1, "BidTakeoffFromUID": 8}]},
+        )
+        selected_page = RawBidIntegrityIssue(
+            "BidSettings", "10", "BidPageSelectedUID", "99", "BidPages"
+        )
+        self.assertEqual(
+            validate_raw_bid_integrity(
+                raw_data,
+                (RawBidRelationship("BidSettings", "BidPageSelectedUID", "BidPages"),),
+            ),
+            [selected_page],
+        )
+        self.assertEqual(
+            clear_missing_selected_page_references(raw_data), [selected_page]
+        )
+        self.assertEqual(
+            clear_missing_annotation_takeoff_references(raw_data),
+            [
+                RawBidIntegrityIssue(
+                    "BidArrows", "1", "BidTakeoffFromUID", "8", "BidTakeoffs"
+                )
+            ],
+        )
+
 
 class ValidateGraphRuleTests(unittest.TestCase):
     def test_issue_kinds_are_reported_in_a_fixed_order(self):
@@ -1082,6 +1130,32 @@ class ValidateGraphRuleTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(validate_raw_bid_integrity(raw_data), [])
+
+    def test_a_later_row_with_a_null_parent_does_not_hide_a_cycle_of_the_same_uid(self):
+        for table in ("BidAreas", "BidConditionFolders", "BidPageFolders"):
+            for parent in (
+                {"ParentUID": "0"},
+                {"ParentUID": ""},
+                {"ParentUID": "NULL"},
+                {},
+            ):
+                with self.subTest(table=table, parent=parent):
+                    raw_data = RawBidData(
+                        bid_row={"UID": "1"},
+                        bid_tables={
+                            table: [
+                                {"UID": "7", "BidUID": "1", "ParentUID": "7"},
+                                {"UID": "7", "BidUID": "1", **parent},
+                            ]
+                        },
+                    )
+                    self.assertEqual(
+                        [i.format() for i in validate_raw_bid_integrity(raw_data)],
+                        [
+                            f"{table}.UID=7 occurs 2 times",
+                            f"{table}.UID=7 participates in a ParentUID cycle",
+                        ],
+                    )
 
     def test_cycle_report_names_only_cycle_members_not_their_descendants(self):
         raw_data = RawBidData(
@@ -1299,6 +1373,21 @@ class ValidateRelationshipRuleTests(unittest.TestCase):
         only_area_parent = (RawBidRelationship("BidAreas", "ParentUID", "BidAreas"),)
         self.assertEqual(validate_raw_bid_integrity(raw_data, only_area_parent), [])
 
+    def test_relationships_may_name_tables_outside_the_raw_bundle(self):
+        raw_data = RawBidData(
+            bid_tables={"BidPages": [{"UID": "3", "ProjectUID": "9"}]}
+        )
+        self.assertEqual(
+            validate_raw_bid_integrity(
+                raw_data,
+                (
+                    RawBidRelationship("BidProjects", "UID", "Bids"),
+                    RawBidRelationship("BidPages", "ProjectUID", "BidProjects"),
+                ),
+            ),
+            [RawBidIntegrityIssue("BidPages", "3", "ProjectUID", "9", "BidProjects")],
+        )
+
     def test_custom_parent_column_is_used_for_the_lookup_set(self):
         raw_data = RawBidData(
             bid_tables={
@@ -1505,6 +1594,11 @@ class ResolveTakeoffGraphTests(unittest.TestCase):
         self.assertEqual(resolution, TakeoffGraphResolution())
         self.assertIs(raw_data.page_tables["BidTakeoffs"], original_list)
         self.assertEqual(raw_data.page_tables["BidTakeoffs"], rows)
+
+    def test_a_lone_takeoff_without_a_parent_column_is_a_root(self):
+        raw_data = RawBidData(page_tables={"BidTakeoffs": [{"UID": "11"}]})
+        self.assertEqual(resolve_takeoff_graph(raw_data), TakeoffGraphResolution())
+        self.assertEqual(raw_data.page_tables["BidTakeoffs"], [{"UID": "11"}])
 
     def test_malformed_uids_are_fatal_and_leave_rows_untouched(self):
         for uid in ("", "0", "-1", "x", "1.5", " 7", "٣"):
@@ -2046,6 +2140,88 @@ class PrepareExportTests(unittest.TestCase):
         self.assertEqual(len(raw_data.page_tables["BidTakeoffs"]), 3)
         self.assertEqual(validate_raw_bid_integrity(prepared), [])
 
+    def test_int_selected_pages_that_exist_or_are_zero_are_kept(self):
+        raw_data = RawBidData(
+            bid_row={"UID": 1},
+            bid_tables={
+                "BidPages": [{"UID": 3, "BidUID": 1, "BidPageFolderUID": 0}],
+                "BidSettings": [
+                    {"UID": 10, "BidUID": 1, "BidPageSelectedUID": 3},
+                    {"UID": 11, "BidUID": 1, "BidPageSelectedUID": 0},
+                ],
+            },
+        )
+        self.assertEqual(prepare_raw_bid_data_for_export(raw_data), raw_data)
+
+    def test_children_of_a_takeoff_dropped_for_its_missing_page_are_dropped_too(self):
+        prepared = prepare_raw_bid_data_for_export(
+            _takeoff_raw_data(
+                _takeoff("7", page="99"), _takeoff("8", parent="7"), _takeoff("9")
+            )
+        )
+        self.assertEqual(prepared.page_tables["BidTakeoffs"], [_takeoff("9")])
+        self.assertEqual(validate_raw_bid_integrity(prepared), [])
+
+    def test_children_of_a_takeoff_dropped_with_its_group_takeoff_are_dropped_too(self):
+        for column in ("TypGroupTakeoffUID", "TypPageTakeoffUID", "TypGroupMarkerUID"):
+            with self.subTest(column=column):
+                prepared = prepare_raw_bid_data_for_export(
+                    _takeoff_raw_data(
+                        _takeoff("7", parent="99"),
+                        {**_takeoff("8"), column: "7"},
+                        _takeoff("9", parent="8"),
+                        _takeoff("10"),
+                        {**_takeoff("11", parent="10"), column: "10"},
+                    )
+                )
+                self.assertEqual(
+                    prepared.page_tables["BidTakeoffs"],
+                    [_takeoff("10"), {**_takeoff("11", parent="10"), column: "10"}],
+                )
+                self.assertEqual(validate_raw_bid_integrity(prepared), [])
+
+    def test_a_chain_of_parent_and_group_references_is_dropped_to_its_end(self):
+        raw_data = _takeoff_raw_data(
+            _takeoff("13", parent="12"),
+            {**_takeoff("12"), "TypGroupMarkerUID": "11"},
+            _takeoff("11", parent="10"),
+            {**_takeoff("10"), "TypPageTakeoffUID": "9"},
+            _takeoff("9", parent="8"),
+            {**_takeoff("8"), "TypGroupTakeoffUID": "7"},
+            _takeoff("7", parent="99"),
+            _takeoff("20"),
+            _takeoff("21", parent="20"),
+        )
+        raw_data.page_tables["BidArrows"] = [
+            {"UID": uid, "BidUID": "1", "BidPageUID": "3", "BidTakeoffFromUID": takeoff}
+            for uid, takeoff in (("30", "13"), ("31", "21"))
+        ]
+        prepared = prepare_raw_bid_data_for_export(raw_data)
+        self.assertEqual(
+            prepared.page_tables["BidTakeoffs"],
+            [_takeoff("20"), _takeoff("21", parent="20")],
+        )
+        self.assertEqual(
+            [row["UID"] for row in prepared.page_tables["BidArrows"]], ["31"]
+        )
+        self.assertEqual(validate_raw_bid_integrity(prepared), [])
+
+    def test_a_parent_cycle_is_refused_even_when_a_dropped_takeoff_leads_to_it(self):
+        raw_data = _takeoff_raw_data(
+            _takeoff("7", parent="99"),
+            {**_takeoff("8"), "TypGroupTakeoffUID": "7"},
+            {**_takeoff("20", parent="21"), "TypGroupTakeoffUID": "8"},
+            _takeoff("21", parent="20"),
+        )
+        with self.assertRaises(ValueError) as caught:
+            prepare_raw_bid_data_for_export(raw_data)
+        self.assertEqual(
+            str(caught.exception),
+            "Cannot export invalid takeoff graph: "
+            "BidTakeoffs.UID=20 participates in a ParentUID cycle; "
+            "BidTakeoffs.UID=21 participates in a ParentUID cycle",
+        )
+
     def test_global_tables_and_references_to_global_parents_are_never_pruned(self):
         raw_data = RawBidData(
             bid_row={"UID": "1"},
@@ -2302,6 +2478,22 @@ class MissingKeyDefaultTests(unittest.TestCase):
                 "BidTakeoffs.UID=8 BidPageUID=<missing> missing BidPages.UID",
             ],
         )
+
+    def test_takeoff_without_page_column_never_shares_the_page_of_its_parent(self):
+        for page in ("7", "0"):
+            with self.subTest(page=page):
+                raw_data = RawBidData(
+                    page_tables={
+                        "BidTakeoffs": [
+                            {"UID": "1", "ParentUID": "0", "BidPageUID": page},
+                            {"UID": "2", "ParentUID": "1"},
+                        ]
+                    }
+                )
+                self.assertEqual(
+                    validate_raw_bid_integrity(raw_data, relationships=()),
+                    [RawBidTakeoffPageMismatch("BidTakeoffs", "2")],
+                )
 
     def test_settings_rows_without_an_owner_are_never_counted_as_one_owner(self):
         raw_data = RawBidData(

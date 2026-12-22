@@ -6,15 +6,23 @@ import unittest
 import pyodbc
 
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
-    CyclicBidOwnedReferenceError as _CyclicError,
+    CyclicBidOwnedReferenceError,
     DanglingBidOwnedReferenceError,
-    MissingBidOwnedUidError as _MissingUidError,
+    MissingBidOwnedUidError,
 )
 from ost_visualizer.infrastructure.mdb.components.serialization import encode_text_blob
+from ost_visualizer.infrastructure.mdb.components.settings_operations import (
+    _order_new_folders_parent_first,
+    page_does_not_exist,
+)
+from ost_visualizer.infrastructure.mdb.components.settings_reader import (
+    SettingsReaderMixin,
+)
 from ost_visualizer.shared.texts import (
     SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE,
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
     SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS,
+    SETTINGS_OPERATIONS_MESSAGE_NEW_PAGE_FOLDER_PARENT_GRAPH_CONTAINS,
 )
 from tests.helpers.mdb.operations import (
     _SqliteConnectionWrapper,
@@ -48,17 +56,12 @@ from ost_visualizer.domain.services.uom_service import (
     UOM_M3,
     UOM_SQUARE_FEET,
 )
-from ost_visualizer.infrastructure.database.bid_owned_identity import (
-    CyclicBidOwnedReferenceError,
-    MissingBidOwnedUidError,
-)
 from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.components.constants import (
     PAGE_DELETE_CHILD_TABLES,
     TAKEOFF_REFERENCE_TABLES,
 )
 from tests.presentation.dialogs.cover_sheet.path_support import (
-    _app as _path_support__app,
     _BulkDeleteCoverSheetOps as _path_support__BulkDeleteCoverSheetOps,
     _cover_sheet_page_update as _path_support__cover_sheet_page_update,
     _CoverSheetSettingsOps as _path_support__CoverSheetSettingsOps,
@@ -103,6 +106,7 @@ _CREATE_3_SQL = (
     "CREATE TABLE {table} (UID INTEGER, Name TEXT);INSERT INTO {table} "
     "VALUES (5, 'a'), (6, 'b');"
 )
+_SELECT_10_SQL = "SELECT UID, {column} FROM {table} ORDER BY UID"
 _CASE_SQL = "INSERT INTO {table} VALUES {row}"
 _RUN_INSERT_SQL = "INSERT INTO Bids VALUES (1, 'Job', {fragment:d})"
 _RUN_CREATE_SQL = (
@@ -3417,11 +3421,51 @@ class SettingsOperationsGuardTests(unittest.TestCase):
         for table, call in cases:
             with self.subTest(table=table):
                 ops, connection = self.ops(_CREATE_2_SQL.format(table=table))
-                call(ops)
+                message = self.logged_failure(
+                    lambda *, call=call, ops=ops: call(ops), None
+                )
+                self.assertRegex(message, "duplicate")
                 self.assertEqual(
                     connection.execute(_SELECT_8_SQL.format(table=table)).fetchall(),
                     [("a",), ("b",)],
                 )
+
+    def test_a_duplicated_uid_in_an_earlier_chunk_still_blocks_the_delete(self):
+        ops, connection = self.ops(
+            "CREATE TABLE JobStatuses (UID INTEGER, Name TEXT);"
+            "INSERT INTO JobStatuses VALUES (1, 'twin');"
+        )
+        uids = range(1, _MAX_CHUNK_PARAMETERS + 1)
+        connection.executemany(
+            "INSERT INTO JobStatuses VALUES (?, 's')", ((uid,) for uid in uids)
+        )
+        message = self.logged_failure(
+            lambda: ops.save_job_statuses(
+                "x.mdb", {"deleted_uids": [str(uid) for uid in uids]}
+            ),
+            None,
+        )
+        self.assertRegex(message, "^JobStatuses contains duplicate UID 1;")
+        self.assertEqual(
+            connection.execute("SELECT COUNT(*) FROM JobStatuses").fetchone(),
+            (_MAX_CHUNK_PARAMETERS + 1,),
+        )
+
+    def test_a_duplicated_uid_does_not_block_renaming_another_row(self):
+        ops, connection = self.ops(
+            "CREATE TABLE JobStatuses (UID INTEGER, Name TEXT, Locked INTEGER,"
+            " Sequence INTEGER);"
+            "INSERT INTO JobStatuses VALUES (5, 'a', 0, 0), (6, 'x', 0, 0),"
+            " (6, 'y', 0, 0);"
+        )
+        self.assertEqual(
+            ops.save_job_statuses("x.mdb", {"updated": [{"uid": "5", "name": "b"}]}),
+            {},
+        )
+        self.assertEqual(
+            connection.execute("SELECT Name FROM JobStatuses ORDER BY Name").fetchall(),
+            [("b",), ("x",), ("y",)],
+        )
 
     def test_a_bid_status_change_needs_an_existing_unambiguous_status(self):
         script = (
@@ -3487,12 +3531,13 @@ class SettingsOperationsGuardTests(unittest.TestCase):
             "CREATE TABLE BidPageFolders (BidUID INTEGER, Name TEXT, ParentUID INTEGER);"
             "INSERT INTO BidPageFolders VALUES (1, 'f', NULL);"
         )
-        self.logged_failure(
+        message = self.logged_failure(
             lambda: ops.save_cover_sheet(
                 "x.mdb", "1", {"job_name": "x", "deleted_folder_uids": ["5"]}
             ),
             False,
         )
+        self.assertRegex(message, "no such column: UID")
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM BidPageFolders").fetchone(), (1,)
         )
@@ -3503,7 +3548,8 @@ class SettingsOperationsGuardTests(unittest.TestCase):
             "CREATE TABLE BidPages (BidUID INTEGER, Name TEXT);"
             "INSERT INTO BidPages VALUES (1, 'p');"
         )
-        self.logged_failure(lambda: ops.delete_pages("x.mdb", ["5"]), False)
+        message = self.logged_failure(lambda: ops.delete_pages("x.mdb", ["5"]), False)
+        self.assertRegex(message, "no such column: UID")
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM BidPages").fetchone(), (1,)
         )
@@ -3616,7 +3662,6 @@ class SettingsOperationsSparseSchemaTests(unittest.TestCase):
                 )
 
     def test_deleting_pages_skips_dependents_that_lack_the_referencing_columns(self):
-
         bare = sorted(
             {
                 *PAGE_DELETE_CHILD_TABLES,
@@ -3664,7 +3709,6 @@ class SettingsOperationsSparseSchemaTests(unittest.TestCase):
         )
 
     def test_deleting_areas_skips_dependents_that_lack_the_area_column(self):
-
         bare = [
             "BidPageSettings",
             "BidTakeoffs",
@@ -3738,15 +3782,123 @@ class SettingsOperationsSparseSchemaTests(unittest.TestCase):
                     connection, [name for name in bare if name != table]
                 )
 
+    _PAGE_SCRIPT = (
+        "CREATE TABLE Bids (UID INTEGER); INSERT INTO Bids VALUES (1);"
+        "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER);"
+        "INSERT INTO BidPages VALUES (10, 1), (11, 1);"
+    )
+
+    @staticmethod
+    def create_without(connection, table, row, missing):
+        kept = {column: value for column, value in row.items() if column != missing}
+        columns = ", ".join(f"{column} INTEGER" for column in kept)
+        connection.execute(f"CREATE TABLE {table} ({columns})")
+        connection.execute(
+            _CASE_SQL.format(table=table, row=f"({', '.join('?' * len(kept))})"),
+            tuple(kept.values()),
+        )
+
+    def assert_page_ten_is_deleted(self, connection):
+        with self.assertNoLogs("test"):
+            self.assertIs(RealContractOps(connection).delete_pages("x.mdb", [10]), True)
+        self.assertEqual(
+            connection.execute("SELECT UID FROM BidPages").fetchall(), [(11,)]
+        )
+
+    def test_deleting_pages_works_when_one_comment_or_takeoff_column_is_missing(self):
+        row = {"UID": 70, "BidUID": 1, "BidPageUID": 10}
+        for table, columns in (
+            ("BidComments", {**row, "ParentCommentUID": None}),
+            ("BidTakeoffs", row),
+        ):
+            for missing in columns:
+                with self.subTest(table=table, missing=missing):
+                    connection = self.database(self._PAGE_SCRIPT)
+                    self.create_without(connection, table, columns, missing)
+                    self.assert_page_ten_is_deleted(connection)
+
+    def test_later_takeoff_references_are_cleared_when_the_first_columns_are_missing(
+        self,
+    ):
+        connection = self.database(
+            "CREATE TABLE Bids (UID INTEGER); INSERT INTO Bids VALUES (1);"
+            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER);"
+            "INSERT INTO BidPages VALUES (10, 1), (11, 1);"
+            "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER,"
+            " BidPageUID INTEGER, TypPageTakeoffUID INTEGER);"
+            "INSERT INTO BidTakeoffs VALUES (70, 1, 10, NULL), (80, 1, 11, 70);"
+            "CREATE TABLE BidArrows (UID INTEGER, BidTakeoffToUID INTEGER);"
+            "INSERT INTO BidArrows VALUES (1, 70), (2, 80);"
+        )
+        self.assert_page_ten_is_deleted(connection)
+        self.assertEqual(
+            connection.execute("SELECT * FROM BidTakeoffs").fetchall(),
+            [(80, 1, 11, None)],
+        )
+        self.assertEqual(
+            connection.execute("SELECT UID FROM BidArrows").fetchall(), [(2,)]
+        )
+
+    def test_rows_linked_through_a_view_stay_when_one_link_column_is_missing(self):
+        for child, link, parent in (
+            ("AffectDPCTypGroupViews", "BidTypGroupViewUID", "BidTypGroupViews"),
+            ("BidHotLinks", "BidPageViewUID", "BidNamedViews"),
+        ):
+            for missing in (link, "UID", "BidPageUID"):
+                with self.subTest(child=child, missing=missing):
+                    connection = self.database(self._PAGE_SCRIPT)
+                    self.create_without(
+                        connection,
+                        child,
+                        {"ChildUID": 7, link: 7},
+                        missing,
+                    )
+                    self.create_without(
+                        connection,
+                        parent,
+                        {"UID": 7, "BidPageUID": 10, "Other": 7},
+                        missing,
+                    )
+                    self.assert_page_ten_is_deleted(connection)
+                    self.assertEqual(
+                        connection.execute(
+                            _SELECT_7_SQL.format(table=child)
+                        ).fetchone(),
+                        (1,),
+                    )
+
+    def test_time_cards_stay_when_one_employee_link_column_is_missing(self):
+        for missing in ("BidEmployeeUID", "UID", "EmployeeUID"):
+            with self.subTest(missing=missing):
+                connection = self.database(
+                    "CREATE TABLE Employees (UID INTEGER, FirstName TEXT);"
+                    "INSERT INTO Employees VALUES (5, 'a');"
+                )
+                self.create_without(
+                    connection,
+                    "BidTimeCards",
+                    {"CardUID": 7, "BidEmployeeUID": 7},
+                    missing,
+                )
+                self.create_without(
+                    connection,
+                    "BidEmployees",
+                    {"UID": 7, "EmployeeUID": 5, "Other": 7},
+                    missing,
+                )
+                self.assertEqual(
+                    RealContractOps(connection).save_employees(
+                        "x.mdb", {"deleted_uids": ["5"]}
+                    ),
+                    {},
+                )
+                self.assertEqual(
+                    connection.execute("SELECT COUNT(*) FROM BidTimeCards").fetchone(),
+                    (1,),
+                )
+
 
 class SettingsOperationsCoverSheetPathTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = _path_support__app()
-
-    def tearDown(self):
-        self.app.processEvents()
-
     def test_empty_pay_class_changes_report_success(self):
         operations = _path_support__CoverSheetSettingsOps()
         result = operations.save_pay_classes(
@@ -3912,10 +4064,10 @@ class SettingsOperationsCoverSheetPathTests(unittest.TestCase):
                 "pages": [
                     _path_support__cover_sheet_page_update(
                         image_path=(
-                            "C:/OCS Documents/OST/25-051 Marriott Element, "
-                            "Capel Hill, NC/S-100.pdf"
+                            "Q:/Sample Plans/25-051 Example Hotel, "
+                            "Sample Town, NC/S-100.pdf"
                         ),
-                        overlay_path="C:/OCS Documents/OST/overlay.pdf",
+                        overlay_path="Q:/Sample Plans/overlay.pdf",
                     )
                 ],
             },
@@ -3933,13 +4085,13 @@ class SettingsOperationsCoverSheetPathTests(unittest.TestCase):
         self.assertEqual(
             page_update["values"]["ImagePath"],
             (
-                r"C:\OCS Documents\OST\25-051 Marriott Element, "
-                r"Capel Hill, NC\S-100.pdf"
+                r"Q:\Sample Plans\25-051 Example Hotel, "
+                r"Sample Town, NC\S-100.pdf"
             ),
         )
         self.assertEqual(
             page_update["values"]["OverlayImagePath"],
-            r"C:\OCS Documents\OST\overlay.pdf",
+            r"Q:\Sample Plans\overlay.pdf",
         )
         self.assertEqual(
             page_update["values"]["OverlayRect"],
@@ -4435,6 +4587,61 @@ class MasterDataWriteContractTests(unittest.TestCase):
             [(1, 5), (2, None)],
         )
 
+    def test_deleting_a_job_status_clears_it_from_the_bids_that_use_it(self):
+        conn = _contract_db(
+            "CREATE TABLE JobStatuses (UID INTEGER, Name TEXT)",
+            "INSERT INTO JobStatuses VALUES (5, 'a'), (6, 'b')",
+            "CREATE TABLE Bids (UID INTEGER, JobStatusUID INTEGER)",
+            "INSERT INTO Bids VALUES (1, 5), (2, 6), (5, 6)",
+        )
+        self.assertEqual(
+            _RealContractOps(conn).save_job_statuses("x.mdb", {"deleted_uids": ["5"]}),
+            {},
+        )
+        self.assertEqual(
+            _rows(conn, "SELECT UID, JobStatusUID FROM Bids ORDER BY UID"),
+            [(1, None), (2, 6), (5, 6)],
+        )
+        self.assertEqual(_rows(conn, "SELECT UID FROM JobStatuses"), [(6,)])
+
+    def test_an_unused_condition_type_is_deleted_while_another_one_is_in_use(self):
+        conn = _contract_db(
+            "CREATE TABLE CdnTypes (UID INTEGER, Name TEXT)",
+            "INSERT INTO CdnTypes VALUES (1, 'a'), (2, 'b')",
+            "CREATE TABLE BidConditions (UID INTEGER, CdnTypeUID INTEGER)",
+            "INSERT INTO BidConditions VALUES (1, 2)",
+        )
+        self.assertEqual(
+            _RealContractOps(conn).save_condition_types(
+                "x.mdb", {"deleted_uids": ["1"]}
+            ),
+            {},
+        )
+        self.assertEqual(_rows(conn, "SELECT UID FROM CdnTypes"), [(2,)])
+
+    def test_references_are_cleared_before_the_master_row_is_deleted(self):
+        for table, child, column, save in (
+            ("Employees", "ConditionSets", "EmployeeUID", "save_employees"),
+            ("Employees", "BidEmployees", "EmployeeUID", "save_employees"),
+            ("PayClasses", "Employees", "PayClassUID", "save_pay_classes"),
+            ("PayClasses", "BidEmployees", "PayClassUID", "save_pay_classes"),
+            ("JobStatuses", "Bids", "JobStatusUID", "save_job_statuses"),
+        ):
+            with self.subTest(table=table, child=child):
+                conn = _contract_db(
+                    "PRAGMA foreign_keys=ON",
+                    f"CREATE TABLE {table} (UID INTEGER PRIMARY KEY, Name TEXT)",
+                    _CASE_SQL.format(table=table, row="(5, 'a')"),
+                    f"CREATE TABLE {child} (UID INTEGER PRIMARY KEY, "
+                    f"{column} INTEGER REFERENCES {table}(UID))",
+                    _CASE_SQL.format(table=child, row="(9, 5)"),
+                )
+                ops = _RealContractOps(conn)
+                self.assertEqual(
+                    getattr(ops, save)("x.mdb", {"deleted_uids": ["5"]}), {}
+                )
+                self.assertEqual(_rows(conn, _SELECT_7_SQL.format(table=table)), [(0,)])
+
 
 class CoverSheetBidColumnContractTests(unittest.TestCase):
     _BIDS = (
@@ -4571,6 +4778,21 @@ class CoverSheetBidColumnContractTests(unittest.TestCase):
             )
         self.assertIn("Employees is unavailable", str(logs.records[0].exc_info[1]))
 
+    def test_a_selection_without_its_bid_column_does_not_block_the_save(self):
+        for key in ("job_status_uid", "estimator_uid"):
+            with self.subTest(key=key):
+                conn = _contract_db(
+                    "CREATE TABLE Bids (UID INTEGER, JobName TEXT)",
+                    "INSERT INTO Bids VALUES (1, 'Old')",
+                )
+                self.assertIs(
+                    _RealContractOps(conn).save_cover_sheet(
+                        "x.mdb", "1", {"job_name": "New", key: "5"}
+                    ),
+                    True,
+                )
+                self.assertEqual(_rows(conn, "SELECT JobName FROM Bids"), [("New",)])
+
 
 class _PyodbcTranslatingCursor(_SqliteCursorWrapper):
     """Access reports statement failures as pyodbc.Error, not sqlite3 errors."""
@@ -4599,6 +4821,26 @@ class _StrictPyodbcOps(_TolerantPyodbcOps):
     @staticmethod
     def _record_caught_mutation_error(_exc):
         return True
+
+
+class _RollbackConnection(_ListParamConnection):
+    """Undoes the open transaction on an error, as the Access connection does."""
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is not None:
+            self._connection.rollback()
+        return super().__exit__(exc_type, exc, tb)
+
+
+class _RollbackOps(RealContractOps):
+    def __init__(self, connection):
+        super().__init__(connection)
+        connection.commit()
+        self.connections_opened = 0
+
+    def _connection(self, _db_path):
+        self.connections_opened += 1
+        return _RollbackConnection(self._connection_ref)
 
 
 _POISON_TRIGGER = (
@@ -4760,6 +5002,40 @@ class MasterDataWriteFailurePolicyTests(unittest.TestCase):
                                 ),
                                 [(1, "a"), (2, "fine")],
                             )
+
+    def test_a_refused_change_undoes_the_changes_before_it(self):
+        for table, column, save in (
+            ("JobStatuses", "Name", "save_job_statuses"),
+            ("PayClasses", "Name", "save_pay_classes"),
+            ("CdnTypes", "Name", "save_condition_types"),
+            ("Employees", "FirstName", "save_employees"),
+        ):
+            with self.subTest(table=table):
+                conn = _contract_db(
+                    f"CREATE TABLE {table} (UID INTEGER, {column} TEXT)",
+                    _CASE_SQL.format(table=table, row="(1, 'a'), (5, 'b'), (5, 'c')"),
+                )
+                before = list(conn.iterdump())
+                updated = [
+                    _employee(uid, first_name="new")
+                    if table == "Employees"
+                    else {"uid": uid, "name": "new"}
+                    for uid in (1, 5)
+                ]
+                with self.assertLogs("test", "ERROR") as logs:
+                    self.assertIsNone(
+                        getattr(_RollbackOps(conn), save)("x.mdb", {"updated": updated})
+                    )
+                self.assertEqual(len(logs.records), 1)
+                self.assertRegex(
+                    str(logs.records[0].exc_info[1]),
+                    f"^{table} contains duplicate UID 5;",
+                )
+                self.assertEqual(list(conn.iterdump()), before)
+
+
+class _CoverSheetReader(SettingsReaderMixin, RealContractOps):
+    pass
 
 
 class CoverSheetPageAndFolderContractTests(unittest.TestCase):
@@ -4970,35 +5246,6 @@ class CoverSheetPageAndFolderContractTests(unittest.TestCase):
             ("", "", 1, 1, "", "", None),
         )
 
-    def test_updating_a_page_of_another_bid_is_refused(self):
-        conn = self._db()
-        conn.execute(
-            "INSERT INTO BidPages VALUES (20, 2, 'o', 'Other', 1.0, 1.0, 0.25, 12.0, 0, 1, 1, "
-            "'{G}', 1, 1, 0, '', '', NULL)"
-        )
-        with self.assertLogs("test", "ERROR"):
-            self.assertIs(
-                _RealContractOps(conn).save_cover_sheet(
-                    "x.mdb",
-                    "1",
-                    {
-                        "pages": [
-                            {
-                                "uid": 20,
-                                "width": 9.0,
-                                "height": 9.0,
-                                "scale_factor1": 0.25,
-                                "scale_factor2": 12.0,
-                                "show_mode": 0,
-                                "name": "Hijack",
-                            }
-                        ]
-                    },
-                ),
-                False,
-            )
-        self.assertEqual(_rows(conn, "SELECT Name FROM BidPages"), [("Other",)])
-
     def test_new_folders_use_a_default_name_and_link_parents_by_new_uid(self):
         conn = self._db()
         _RealContractOps(conn).save_cover_sheet(
@@ -5023,25 +5270,76 @@ class CoverSheetPageAndFolderContractTests(unittest.TestCase):
             rows["Child"][1], rows[SETTINGS_OPERATIONS_LABEL_NEW_FOLDER][0]
         )
 
-    def test_an_existing_folder_update_with_a_blank_name_is_skipped(self):
+    def test_an_existing_folder_with_a_blank_name_keeps_its_name_and_still_moves(self):
+        for blank in ({"name": ""}, {"name": None}, {}):
+            with self.subTest(blank=blank):
+                conn = self._db()
+                conn.execute(
+                    "INSERT INTO BidPageFolders VALUES (5, 1, 'To the top', 7), "
+                    "(6, 1, 'Rename me', NULL), (7, 1, 'Parent', NULL), "
+                    "(8, 1, 'Into the new one', NULL), (9, 1, 'Not saved', 7)"
+                )
+                self.assertIs(
+                    _RealContractOps(conn).save_cover_sheet(
+                        "x.mdb",
+                        "1",
+                        {
+                            "new_folders": [{"local_uid": "n", "name": "New"}],
+                            "folders": [
+                                {"uid": "5", "parent_uid": None, **blank},
+                                {"uid": 6, "name": "Renamed", "parent_uid": 7},
+                                {"uid": "8", "parent_uid": "n", **blank},
+                            ],
+                        },
+                    ),
+                    True,
+                )
+                self.assertEqual(
+                    _rows(
+                        conn,
+                        "SELECT UID, Name, ParentUID FROM BidPageFolders ORDER BY UID",
+                    ),
+                    [
+                        (5, "To the top", None),
+                        (6, "Renamed", 7),
+                        (7, "Parent", None),
+                        (8, "Into the new one", 10),
+                        (9, "Not saved", 7),
+                        (10, "New", None),
+                    ],
+                )
+
+    def test_the_cover_sheet_stays_readable_after_a_blank_folder_swaps_with_its_parent(
+        self,
+    ):
         conn = self._db()
-        conn.execute("INSERT INTO BidPageFolders VALUES (5, 1, 'Keep', NULL)")
-        conn.execute("INSERT INTO BidPageFolders VALUES (6, 1, 'Rename me', NULL)")
-        conn.execute("INSERT INTO BidPageFolders VALUES (7, 1, 'Parent', NULL)")
-        _RealContractOps(conn).save_cover_sheet(
-            "x.mdb",
-            "1",
-            {
-                "folders": [
-                    {"uid": 5, "name": ""},
-                    {"uid": 6, "name": "Renamed", "parent_uid": 7},
-                ]
-            },
+        conn.execute(
+            "INSERT INTO BidPageFolders VALUES (5, 1, 'Inner', 6), (6, 1, 'Outer', NULL)"
+        )
+        self.assertIs(
+            _RealContractOps(conn).save_cover_sheet(
+                "x.mdb",
+                "1",
+                {
+                    "folders": [
+                        {"uid": "5", "name": "", "parent_uid": None},
+                        {"uid": "6", "name": "Outer", "parent_uid": "5"},
+                    ]
+                },
+            ),
+            True,
+        )
+        reader = _CoverSheetReader(conn)
+        with reader._connection("x.mdb") as connection:
+            folders, pages = reader._query_cover_sheet_pages(connection, 1)
+        self.assertEqual(
+            {uid: folder.name for uid, folder in folders.items()}, {"5": "Inner"}
         )
         self.assertEqual(
-            _rows(conn, "SELECT UID, Name, ParentUID FROM BidPageFolders ORDER BY UID"),
-            [(5, "Keep", None), (6, "Renamed", 7), (7, "Parent", None)],
+            {uid: folder.name for uid, folder in folders["5"].subfolders.items()},
+            {"6": "Outer"},
         )
+        self.assertEqual(pages, [])
 
     def test_deleting_folders_unassigns_their_pages_and_children(self):
         conn = self._db()
@@ -5071,17 +5369,163 @@ class CoverSheetPageAndFolderContractTests(unittest.TestCase):
             [(20, None), (21, 7)],
         )
 
-    def test_deleting_a_folder_of_another_bid_is_refused(self):
-        conn = self._db()
-        conn.execute("INSERT INTO BidPageFolders VALUES (5, 2, 'Other', NULL)")
-        with self.assertLogs("test", "ERROR"):
+
+class CoverSheetRowScopeTests(unittest.TestCase):
+    """A cover sheet save writes the rows of its own bid, completely or not at all."""
+
+    _DDL = (
+        "CREATE TABLE Bids (UID INTEGER, JobName TEXT)",
+        "INSERT INTO Bids VALUES (1, 'Old'), (2, 'Second')",
+        "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER, Name TEXT, ParentUID INTEGER)",
+        (
+            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, Name TEXT, Width REAL, "
+            "Height REAL, ScaleFactor1 REAL, ScaleFactor2 REAL, Show INTEGER, GUID TEXT, "
+            "ImagePath TEXT, OverlayImagePath TEXT, OverlayRect TEXT, BidPageFolderUID INTEGER)"
+        ),
+    )
+    _INSERT_PAGE = (
+        "INSERT INTO BidPages VALUES "
+        "(?, 1, ?, 1.0, 1.0, 0.125, 12.0, 0, '{G}', 'i.pdf', ?, '1,2,3,4', ?)"
+    )
+
+    @staticmethod
+    def _page(**values):
+        return {
+            "uid": None,
+            "name": "New",
+            "width": 42.0,
+            "height": 30.0,
+            "scale_factor1": 0.125,
+            "scale_factor2": 12.0,
+            "show_mode": 0,
+            **values,
+        }
+
+    def test_a_page_update_leaves_every_other_page_alone(self):
+        conn = _contract_db(*self._DDL)
+        for uid in (21, 19, 20):
+            conn.execute(self._INSERT_PAGE, (uid, f"P{uid}", f"o{uid}.pdf", None))
+        self.assertIs(
+            _RealContractOps(conn).save_cover_sheet(
+                "x.mdb",
+                "1",
+                {
+                    "pages": [
+                        self._page(
+                            uid="20",
+                            name="Renamed",
+                            image_path="n.pdf",
+                            overlay_path="o20.pdf",
+                        )
+                    ]
+                },
+            ),
+            True,
+        )
+        self.assertEqual(
+            _rows(
+                conn,
+                "SELECT UID, Name, Width, ImagePath, OverlayImagePath, OverlayRect "
+                "FROM BidPages ORDER BY UID",
+            ),
+            [
+                (19, "P19", 1.0, "i.pdf", "o19.pdf", "1,2,3,4"),
+                (20, "Renamed", 42.0, "n.pdf", "o20.pdf", "1,2,3,4"),
+                (21, "P21", 1.0, "i.pdf", "o21.pdf", "1,2,3,4"),
+            ],
+        )
+
+    def test_new_folders_and_pages_belong_to_the_saved_bid(self):
+        conn = _contract_db(*self._DDL)
+        self.assertIs(
+            _RealContractOps(conn).save_cover_sheet(
+                "x.mdb",
+                "2",
+                {
+                    "new_folders": [{"local_uid": "f", "name": "F"}],
+                    "pages": [
+                        self._page(folder_uid="f", overlay_path="o.pdf"),
+                        self._page(name="Other"),
+                    ],
+                },
+            ),
+            True,
+        )
+        self.assertEqual(
+            _rows(conn, "SELECT BidUID, Name FROM BidPageFolders"), [(2, "F")]
+        )
+        self.assertEqual(
+            _rows(conn, "SELECT BidUID, Name, OverlayRect FROM BidPages ORDER BY UID"),
+            [(2, "New", "0.000000,0.000000,4032.000000,2880.000000"), (2, "Other", "")],
+        )
+        self.assertEqual(
+            _rows(conn, "SELECT COUNT(DISTINCT GUID) FROM BidPages"), [(2,)]
+        )
+
+    def test_a_page_without_a_width_does_not_stop_the_pages_after_it(self):
+        conn = _contract_db(*self._DDL)
+        self.assertIs(
+            _RealContractOps(conn).save_cover_sheet(
+                "x.mdb",
+                "1",
+                {
+                    "pages": [
+                        self._page(name="Skip", width=None),
+                        self._page(name="Kept"),
+                    ]
+                },
+            ),
+            True,
+        )
+        self.assertEqual(_rows(conn, "SELECT Name FROM BidPages"), [("Kept",)])
+
+    def test_a_page_that_is_deleted_and_updated_in_one_save_is_refused(self):
+        conn = _contract_db(*self._DDL)
+        conn.execute(self._INSERT_PAGE, (10, "P", "", None))
+        with self.assertLogs("test", "ERROR") as logs:
             self.assertIs(
                 _RealContractOps(conn).save_cover_sheet(
-                    "x.mdb", "1", {"deleted_folder_uids": ["5"]}
+                    "x.mdb",
+                    "1",
+                    {"deleted_page_uids": [10], "pages": [self._page(uid=10)]},
                 ),
                 False,
             )
-        self.assertEqual(_rows(conn, "SELECT UID FROM BidPageFolders"), [(5,)])
+        self.assertEqual(str(logs.records[0].exc_info[1]), str(page_does_not_exist(10)))
+
+    def test_a_failure_on_the_last_row_undoes_the_whole_save(self):
+        conn = _contract_db(
+            *self._DDL,
+            "INSERT INTO BidPageFolders VALUES (5, 1, 'Gone', NULL), (6, 1, 'Kid', 5)",
+            "CREATE TRIGGER late BEFORE INSERT ON BidPages WHEN NEW.Name = 'Bad' "
+            "BEGIN SELECT RAISE(ABORT, 'late'); END",
+        )
+        conn.execute(self._INSERT_PAGE, (10, "P", "", 5))
+        conn.execute(self._INSERT_PAGE, (11, "Q", "", None))
+        before = list(conn.iterdump())
+        ops = _RollbackOps(conn)
+        with self.assertLogs("test", "ERROR") as logs:
+            self.assertIs(
+                ops.save_cover_sheet(
+                    "x.mdb",
+                    "1",
+                    {
+                        "job_name": "New",
+                        "deleted_page_uids": [11],
+                        "deleted_folder_uids": [5],
+                        "new_folders": [{"local_uid": "n", "name": "N"}],
+                        "folders": [{"uid": 6, "name": "Renamed"}],
+                        "pages": [
+                            self._page(uid=10, name="Moved", folder_uid="n"),
+                            self._page(name="Bad"),
+                        ],
+                    },
+                ),
+                False,
+            )
+        self.assertEqual(str(logs.records[0].exc_info[1]), "late")
+        self.assertEqual(list(conn.iterdump()), before)
+        self.assertEqual(ops.connections_opened, 1)
 
 
 class CoverSheetOperationLabelTests(unittest.TestCase):
@@ -5186,7 +5630,13 @@ class CoverSheetOperationLabelTests(unittest.TestCase):
     def test_the_selected_page_save_needs_both_page_identity_columns(self):
         for dropped, remaining in (("UID", "BidUID"), ("BidUID", "UID")):
             with self.subTest(missing=dropped):
-                conn = _contract_db(f"CREATE TABLE BidPages ({remaining} INTEGER)")
+                conn = _contract_db(
+                    "CREATE TABLE Bids (UID INTEGER)",
+                    "INSERT INTO Bids VALUES (1)",
+                    "CREATE TABLE BidSettings (BidUID INTEGER, BidPageSelectedUID INTEGER)",
+                    "INSERT INTO BidSettings VALUES (1, NULL)",
+                    f"CREATE TABLE BidPages ({remaining} INTEGER)",
+                )
                 with self.assertLogs("test", "ERROR") as logs:
                     self.assertIs(
                         _RealContractOps(conn).save_bid_selected_page(
@@ -5194,9 +5644,8 @@ class CoverSheetOperationLabelTests(unittest.TestCase):
                         ),
                         False,
                     )
-                self.assertIn(
-                    "does not support selected page persistence",
-                    str(logs.records[0].exc_info[1]),
+                self.assertEqual(
+                    str(logs.records[0].exc_info[1]), str(_missing("BidPages", dropped))
                 )
 
 
@@ -5565,6 +6014,7 @@ class BidAreaSaveContractTests(unittest.TestCase, _AreaFixture):
         for _uid, _parent, _seq, was_sent, guid in rows.values():
             self.assertEqual(was_sent, 0)
             self.assertRegex(guid, r"^\{[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}\}$")
+        self.assertEqual(len({guid for *_values, guid in rows.values()}), len(rows))
         self.assertEqual({result[k] for k in result}, {str(rows[n][0]) for n in rows})
         self.assertEqual(
             conn.execute("SELECT BidUID FROM BidAreas WHERE UID > 20").fetchall(),
@@ -5860,6 +6310,55 @@ class BidAreaSaveContractTests(unittest.TestCase, _AreaFixture):
                     else:
                         self.assertNotIn("Other", names)
 
+    def test_a_refused_area_update_undoes_the_whole_save(self):
+        conn = self.db(
+            "CREATE TRIGGER block BEFORE UPDATE ON BidAreas "
+            "BEGIN SELECT RAISE(ABORT, 'blocked'); END"
+        )
+        before = list(conn.iterdump())
+        with self.assertLogs("test", "ERROR") as logs:
+            self.assertEqual(
+                _RollbackOps(conn).save_bid_areas(
+                    "x.mdb",
+                    "1",
+                    self.changes(
+                        new=[self.area("n", "New")],
+                        updated=[self.area(10, "Renamed")],
+                        deleted=["12"],
+                    ),
+                ),
+                {},
+            )
+        self.assertEqual(str(logs.records[0].exc_info[1]), "blocked")
+        self.assertEqual(list(conn.iterdump()), before)
+
+    def test_an_area_update_needs_the_name_column(self):
+        conn = self.db("ALTER TABLE BidAreas DROP COLUMN Name")
+        with self.assertLogs("test", "ERROR") as logs:
+            self.assertEqual(
+                _RealContractOps(conn).save_bid_areas(
+                    "x.mdb", "1", self.changes(updated=[self.area(10, "Renamed")])
+                ),
+                {},
+            )
+        self.assertEqual(
+            str(logs.records[0].exc_info[1]), str(_missing("BidAreas", "Name"))
+        )
+
+    def test_area_totals_are_deleted_when_the_other_totals_table_is_missing(self):
+        for present in ("BidLaborCostCodeTotals", "BidTypicalGroupTotals"):
+            with self.subTest(present=present):
+                conn = self.db(
+                    f"CREATE TABLE {present} (UID INTEGER, BidAreaUID INTEGER)",
+                    _CASE_SQL.format(table=present, row="(1, 12), (2, 20)"),
+                )
+                _RealContractOps(conn).save_bid_areas(
+                    "x.mdb", "1", self.changes(deleted=["12"])
+                )
+                self.assertEqual(
+                    _rows(conn, _SELECT_9_SQL.format(table=present)), [(2,)]
+                )
+
 
 class SelectedPageSaveContractTests(unittest.TestCase):
     def _db(self, *extra):
@@ -5920,19 +6419,12 @@ class SelectedPageSaveContractTests(unittest.TestCase):
         self.assertEqual(ops.skips, [])
 
     def test_two_settings_rows_or_a_missing_bid_or_columns_fail_with_false(self):
-        for extra, message in (
-            (
-                "INSERT INTO BidSettings VALUES (2, 1, NULL)",
-                "BidSettings has multiple rows",
-            ),
-        ):
-            conn = self._db(extra)
-            with self.assertLogs("test", "ERROR") as logs:
-                self.assertIs(
-                    _RealContractOps(conn).save_bid_selected_page("x.mdb", "1", "10"),
-                    False,
-                )
-            self.assertIn(message, str(logs.records[0].exc_info[1]))
+        conn = self._db("INSERT INTO BidSettings VALUES (2, 1, NULL)")
+        with self.assertLogs("test", "ERROR") as logs:
+            self.assertIs(
+                _RealContractOps(conn).save_bid_selected_page("x.mdb", "1", "10"), False
+            )
+        self.assertIn("BidSettings has multiple rows", str(logs.records[0].exc_info[1]))
         conn = self._db()
         with self.assertLogs("test", "ERROR") as logs:
             self.assertIs(
@@ -5958,10 +6450,30 @@ class SelectedPageSaveContractTests(unittest.TestCase):
             )
         self.assertIn("Missing BidPages.BidUID", str(logs.records[0].exc_info[1]))
         conn = self._db("DROP TABLE BidSettings")
-        with self.assertLogs("test", "ERROR"):
+        with self.assertLogs("test", "ERROR") as logs:
             self.assertIs(
                 _RealContractOps(conn).save_bid_selected_page("x.mdb", "1", "10"), False
             )
+        self.assertIn(
+            "does not support selected page persistence",
+            str(logs.records[0].exc_info[1]),
+        )
+
+    def test_a_refused_selection_write_fails_the_save_and_is_raised_when_strict(self):
+        block = (
+            "CREATE TRIGGER block BEFORE UPDATE ON BidSettings "
+            "BEGIN SELECT RAISE(ABORT, 'blocked'); END"
+        )
+        with self.assertNoLogs("test"), self.assertRaisesRegex(pyodbc.Error, "blocked"):
+            _StrictPyodbcOps(self._db(block)).save_bid_selected_page("x.mdb", "1", "10")
+        with self.assertLogs("test", "ERROR") as logs:
+            self.assertIs(
+                _TolerantPyodbcOps(self._db(block)).save_bid_selected_page(
+                    "x.mdb", "1", "10"
+                ),
+                False,
+            )
+        self.assertEqual(len(logs.records), 1)
 
 
 class MeasureBaseNormalizationTests(unittest.TestCase):
@@ -6221,6 +6733,33 @@ class MeasureBaseNormalizationTests(unittest.TestCase):
         )
         self.assertIs(self._change(conn, 1), True)
 
+    def test_the_measure_system_is_read_and_written_for_the_saved_bid_only(self):
+        conn = _contract_db(
+            "CREATE TABLE Bids (UID INTEGER, JobName TEXT, MeasureBase INTEGER)",
+            "INSERT INTO Bids VALUES (3, 'C', 1), (1, 'A', 1), (2, 'B', 0)",
+            "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, "
+            "UOM1 INTEGER, Quantity1 INTEGER)",
+        )
+        for bid_uid in (1, 2, 3):
+            conn.execute(
+                "INSERT INTO BidConditions VALUES (7, ?, 'Wall', ?, ?)",
+                (bid_uid, UOM_LINEAR_FEET, CALC_LINEAR_LENGTH),
+            )
+        self.assertIs(
+            _RealContractOps(conn).save_cover_sheet(
+                "x.mdb", "2", {"job_name": "New", "measure_base": 1}
+            ),
+            True,
+        )
+        self.assertEqual(
+            _rows(conn, "SELECT * FROM Bids ORDER BY UID"),
+            [(1, "A", 1), (2, "New", 1), (3, "C", 1)],
+        )
+        self.assertEqual(
+            _rows(conn, "SELECT BidUID, UOM1 FROM BidConditions ORDER BY BidUID"),
+            [(1, UOM_LINEAR_FEET), (2, UOM_M), (3, UOM_LINEAR_FEET)],
+        )
+
 
 class CoverSheetValidationMessageTests(unittest.TestCase):
     _DDL = (
@@ -6269,22 +6808,33 @@ class CoverSheetValidationMessageTests(unittest.TestCase):
         )
 
     def test_pages_and_folders_of_another_bid_are_rejected_with_the_table_label(self):
-        self._fail(
-            {"deleted_page_uids": [20]},
-            expected="BidPages.UID=20 does not belong to Bids.UID=1",
-        )
-        self._fail(
-            {"pages": [{"uid": 20, "width": 1.0, "height": 1.0}]},
-            expected="BidPages.UID=20 does not belong to Bids.UID=1",
-        )
-        self._fail(
-            {"deleted_folder_uids": [9]},
-            expected="BidPageFolders.UID=9 does not belong to Bids.UID=1.",
-        )
-        self._fail(
-            {"folders": [{"uid": 9, "name": "Hijack"}]},
-            expected="BidPageFolders.UID=9 does not belong to Bids.UID=1.",
-        )
+        page = {
+            "uid": 20,
+            "name": "Hijack",
+            "width": 1.0,
+            "height": 1.0,
+            "scale_factor1": 0.25,
+            "scale_factor2": 12.0,
+            "show_mode": 0,
+        }
+        page_message = "BidPages.UID=20 does not belong to Bids.UID=1"
+        folder_message = "BidPageFolders.UID=9 does not belong to Bids.UID=1."
+        for updates, expected in (
+            ({"deleted_page_uids": [20]}, page_message),
+            ({"pages": [page]}, page_message),
+            ({"deleted_folder_uids": [9]}, folder_message),
+            ({"folders": [{"uid": 9, "name": "Hijack"}]}, folder_message),
+        ):
+            with self.subTest(updates=updates):
+                conn = self._fail(updates, expected=expected)
+                self.assertEqual(
+                    _rows(conn, "SELECT UID, Name FROM BidPages ORDER BY UID"),
+                    [(10, "P"), (20, "Foreign page")],
+                )
+                self.assertEqual(
+                    _rows(conn, "SELECT UID, Name FROM BidPageFolders ORDER BY UID"),
+                    [(5, "Root"), (6, "Child"), (9, "Foreign")],
+                )
 
     def test_invalid_deleted_identifiers_are_rejected_with_the_table_label(self):
         self._fail(
@@ -6545,6 +7095,56 @@ class CoverSheetFolderEdgeContractTests(unittest.TestCase):
                     str(logs.records[0].exc_info[1]),
                 )
 
+    def test_a_page_table_without_an_owner_column_refuses_new_pages(self):
+        conn = _contract_db(
+            "CREATE TABLE Bids (UID INTEGER, JobName TEXT)",
+            "INSERT INTO Bids VALUES (1, 'Job')",
+            "CREATE TABLE BidPages (UID INTEGER, Name TEXT, Width REAL)",
+        )
+        page = {
+            "width": 1.0,
+            "height": 1.0,
+            "scale_factor1": 0.25,
+            "scale_factor2": 12.0,
+            "show_mode": 0,
+        }
+        with self.assertLogs("test", "ERROR") as logs:
+            self.assertIs(self._save(conn, {"pages": [page]}), False)
+        self.assertEqual(
+            str(logs.records[0].exc_info[1]), str(_missing("BidPages", "BidUID"))
+        )
+        self.assertEqual(_rows(conn, "SELECT * FROM BidPages"), [])
+
+    def test_a_folder_table_without_a_name_column_refuses_new_and_renamed_folders(self):
+        for updates in (
+            {"new_folders": [{"local_uid": "a", "name": "A"}]},
+            {"folders": [{"uid": 5, "name": "A"}]},
+        ):
+            with self.subTest(updates=updates):
+                conn = _contract_db(
+                    "CREATE TABLE Bids (UID INTEGER, JobName TEXT)",
+                    "INSERT INTO Bids VALUES (1, 'Job')",
+                    "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER)",
+                    "INSERT INTO BidPageFolders VALUES (5, 1)",
+                )
+                with self.assertLogs("test", "ERROR") as logs:
+                    self.assertIs(self._save(conn, updates), False)
+                self.assertEqual(
+                    str(logs.records[0].exc_info[1]),
+                    str(_missing("BidPageFolders", "Name")),
+                )
+                self.assertEqual(_rows(conn, "SELECT * FROM BidPageFolders"), [(5, 1)])
+
+    def test_a_folder_is_deleted_from_a_table_without_a_parent_column(self):
+        conn = _contract_db(
+            "CREATE TABLE Bids (UID INTEGER, JobName TEXT)",
+            "INSERT INTO Bids VALUES (1, 'Job')",
+            "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER, Name TEXT)",
+            "INSERT INTO BidPageFolders VALUES (5, 1, 'a'), (6, 1, 'b')",
+        )
+        self.assertIs(self._save(conn, {"deleted_folder_uids": [5]}), True)
+        self.assertEqual(_rows(conn, "SELECT UID FROM BidPageFolders"), [(6,)])
+
     def test_blank_folder_spellings_never_require_a_folder_table(self):
         no_folders = (
             *tuple(
@@ -6584,17 +7184,19 @@ class CoverSheetFolderEdgeContractTests(unittest.TestCase):
             "INSERT INTO BidPageFolders VALUES (5, 1, 'Root')",
             "INSERT INTO BidPageFolders VALUES (6, 1, 'Child')",
         )
-        flat = tuple(
-            s.replace("BidPageFolderUID INTEGER)", "BidPageFolderUID INTEGER)")
-            for s in flat
-        )
-        for blank in ("", 0, "0", None):
-            with self.subTest(parent=blank):
-                conn = _contract_db(*flat)
-                folder = {"uid": 6, "name": "Child"}
-                if blank is not None:
-                    folder["parent_uid"] = blank
-                self.assertIs(self._save(conn, {"folders": [folder]}), True)
+        for name in ("Child", ""):
+            for blank in ("", 0, "0", None):
+                with self.subTest(name=name, parent=blank):
+                    conn = _contract_db(*flat)
+                    folder = {"uid": 6, "name": name}
+                    if blank is not None:
+                        folder["parent_uid"] = blank
+                    after = {"uid": 5, "name": "Renamed"}
+                    self.assertIs(self._save(conn, {"folders": [folder, after]}), True)
+                    self.assertEqual(
+                        _rows(conn, "SELECT Name FROM BidPageFolders ORDER BY UID"),
+                        [("Renamed",), ("Child",)],
+                    )
 
     def test_a_folder_update_may_clear_its_parent_with_any_blank_spelling(self):
         for blank in ("", 0, "0", None):
@@ -6604,12 +7206,11 @@ class CoverSheetFolderEdgeContractTests(unittest.TestCase):
                 if blank is not None:
                     folder["parent_uid"] = blank
                 self.assertIs(self._save(conn, {"folders": [folder]}), True)
-                self.assertEqual(
+                self.assertIn(
                     conn.execute(
                         "SELECT ParentUID FROM BidPageFolders WHERE UID = 6"
-                    ).fetchone()[0]
-                    in (None, 0),
-                    True,
+                    ).fetchone()[0],
+                    (None, 0) if blank == "0" else (None,),
                 )
 
     def test_a_stored_blank_parent_text_is_not_mistaken_for_a_deleted_folder(self):
@@ -6755,8 +7356,8 @@ class CoverSheetFolderEdgeContractTests(unittest.TestCase):
         )
         with self.assertLogs("test", "ERROR") as logs:
             self.assertIs(_RealContractOps(conn).delete_pages("x.mdb", ["10"]), False)
-        self.assertIn(
-            "BidComments contains duplicate UID 7", str(logs.records[0].exc_info[1])
+        self.assertRegex(
+            str(logs.records[0].exc_info[1]), "^BidComments contains duplicate UID 7;"
         )
         conn = _contract_db(
             *base,
@@ -6766,8 +7367,8 @@ class CoverSheetFolderEdgeContractTests(unittest.TestCase):
         )
         with self.assertLogs("test", "ERROR") as logs:
             self.assertIs(_RealContractOps(conn).delete_pages("x.mdb", ["10"]), False)
-        self.assertIn(
-            "BidTakeoffs contains duplicate UID 8", str(logs.records[0].exc_info[1])
+        self.assertRegex(
+            str(logs.records[0].exc_info[1]), "^BidTakeoffs contains duplicate UID 8;"
         )
 
     def test_page_cascade_skips_percent_and_annotation_tables_that_lack_the_takeoff_columns(
@@ -6851,8 +7452,24 @@ class MoreSettingsPolicyTests(unittest.TestCase):
             "INSERT INTO PayClasses VALUES (1, 'A')",
             "CREATE TABLE CdnTypes (UID INTEGER, Name TEXT)",
             "INSERT INTO CdnTypes VALUES (1, 'A')",
+            "CREATE TABLE JobStatuses (UID INTEGER, Name TEXT)",
+            "INSERT INTO JobStatuses VALUES (1, 'A')",
+            "CREATE TABLE Employees (UID INTEGER, FirstName TEXT)",
+            "INSERT INTO Employees VALUES (1, 'A')",
         )
         ops = _RealContractOps(conn)
+        self.assertEqual(
+            ops.save_job_statuses(
+                "x.mdb", {"updated": [{"name": "ghost"}, {"uid": 1, "name": "B"}]}
+            ),
+            {},
+        )
+        self.assertEqual(
+            ops.save_employees(
+                "x.mdb", {"updated": [_employee(None), _employee(1, first_name="B")]}
+            ),
+            {},
+        )
         self.assertEqual(
             ops.save_pay_classes(
                 "x.mdb", {"updated": [{"name": "ghost"}, {"uid": 1, "name": "B"}]}
@@ -6869,6 +7486,8 @@ class MoreSettingsPolicyTests(unittest.TestCase):
             conn.execute("SELECT Name FROM PayClasses").fetchall(), [("B",)]
         )
         self.assertEqual(conn.execute("SELECT Name FROM CdnTypes").fetchall(), [("B",)])
+        self.assertEqual(_rows(conn, "SELECT Name FROM JobStatuses"), [("B",)])
+        self.assertEqual(_rows(conn, "SELECT FirstName FROM Employees"), [("B",)])
 
     def test_an_updated_employee_with_a_pending_pay_class_keeps_its_other_fields_and_no_pay_class(
         self,
@@ -6927,6 +7546,38 @@ class MoreSettingsPolicyTests(unittest.TestCase):
                 self.assertEqual(
                     conn.execute("SELECT COUNT(*) FROM CdnTypes").fetchone(), (1,)
                 )
+
+    def test_a_strict_writer_raises_a_failed_cover_sheet_status_or_page_save(self):
+        for save, arguments in (
+            ("save_cover_sheet", ("1", {})),
+            ("update_bid_job_status", ("1", None)),
+            ("delete_pages", (["1"],)),
+        ):
+            with self.subTest(save=save):
+                conn = _contract_db(
+                    "CREATE TABLE Bids (UID INTEGER, JobName TEXT, JobStatusUID INTEGER)",
+                    "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
+                )
+                with (
+                    self.assertNoLogs("test"),
+                    self.assertRaisesRegex(RuntimeError, "has no row for UID 1"),
+                ):
+                    getattr(_StrictPyodbcOps(conn), save)("x.mdb", *arguments)
+
+    def test_the_condition_query_names_every_unit_and_quantity_column(self):
+        conn = _contract_db(
+            "CREATE TABLE Bids (UID INTEGER, JobName TEXT, MeasureBase INTEGER)",
+            "INSERT INTO Bids VALUES (1, 'J', 0)",
+            "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, "
+            "UOM1 INTEGER, Quantity1 INTEGER)",
+        )
+        ops = _RecordingOps(conn)
+        self.assertIs(ops.save_cover_sheet("x.mdb", "1", {"measure_base": 1}), True)
+        self.assertIn(
+            "SELECT [UID], [Name], [Quantity1], [UOM1] FROM [BidConditions] "
+            "WHERE [BidUID]=?",
+            ops.queries,
+        )
 
     def test_area_and_folder_sql_selects_the_parent_column_only_when_it_exists(self):
         for parent_column, expected in (
@@ -7136,6 +7787,12 @@ class SettingsFolderResolutionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.resolve("abc", {}, invalid_as_none=False)
         self.assertEqual(self.resolve("12", {}, invalid_as_none=False), 12)
+
+    def test_a_number_can_name_a_pending_folder_and_a_tuple_never_can(self):
+        self.assertEqual(self.resolve(900, {"900": 7}, invalid_as_none=False), 7)
+        self.assertIsNone(self.resolve((1,), {}, invalid_as_none=True))
+        with self.assertRaises(TypeError):
+            self.resolve((1,), {}, invalid_as_none=False)
 
 
 class CoverSheetInputShapeTests(unittest.TestCase):
@@ -7366,7 +8023,6 @@ class FolderValidatorCanonicalUidTests(unittest.TestCase, _ValidatorHarness):
         )
 
     def test_an_unknown_folder_is_still_refused(self):
-
         with self.assertRaises(MissingBidOwnedUidError):
             self.call_validator(
                 self._TYPED, self.validate, {"folders": [{"uid": "13", "name": "Nope"}]}
@@ -7375,6 +8031,32 @@ class FolderValidatorCanonicalUidTests(unittest.TestCase, _ValidatorHarness):
             self.call_validator(
                 self._TYPED, self.validate, {"deleted_folder_uids": ["13"]}
             )
+
+    def test_a_parent_is_read_by_its_integer_value_or_refused_by_name(self):
+        def move(parent):
+            folder = {"uid": 12, "name": "Kid", "parent_uid": parent}
+            self.call_validator(self._TYPED, self.validate, {"folders": [folder]})
+
+        move("011")
+        with self.assertRaises(MissingBidOwnedUidError) as caught:
+            move((1,))
+        self.assertEqual(
+            str(caught.exception), "BidPageFolders parent (1,) is not authoritative."
+        )
+
+    def test_new_folders_are_ordered_parents_first_and_a_cycle_is_refused(self):
+        ordered = _order_new_folders_parent_first(
+            [("c", {"parent_uid": 1}), ("1", {"parent_uid": 7}), ("z", {})]
+        )
+        self.assertEqual([local_uid for local_uid, _folder in ordered], ["1", "c", "z"])
+        with self.assertRaises(ValueError) as caught:
+            _order_new_folders_parent_first(
+                [("a", {"parent_uid": "b"}), ("b", {"parent_uid": "a"})]
+            )
+        self.assertEqual(
+            str(caught.exception),
+            SETTINGS_OPERATIONS_MESSAGE_NEW_PAGE_FOLDER_PARENT_GRAPH_CONTAINS,
+        )
 
 
 class AreaValidatorCanonicalUidTests(
@@ -7410,7 +8092,6 @@ class AreaValidatorCanonicalUidTests(
         self.check(self.changes(updated=[self.area("11", "Renamed")]), ddl=ddl)
 
     def test_a_parent_pointer_to_area_one_is_a_reference_that_can_dangle(self):
-
         with self.assertRaisesRegex(
             DanglingBidOwnedReferenceError,
             r"^BidAreas\.UID=13 references missing BidAreas\.UID=1 through ParentUID\.$",
@@ -7419,11 +8100,6 @@ class AreaValidatorCanonicalUidTests(
                 self.changes(),
                 extra=("INSERT INTO BidAreas VALUES (13, 1, 1, 'Lost', 4, 1, '{L}')",),
             )
-
-    def test_new_areas_that_form_a_parent_cycle_cannot_be_ordered_for_insert(self):
-        areas = [self.area("a", "A", parent="b"), self.area("b", "B", parent="a")]
-        with self.assertRaisesRegex(ValueError, "cycle"):
-            _RealContractOps._order_new_bid_areas_for_insert(areas)
 
     def test_new_areas_are_ordered_parents_first_and_otherwise_as_given(self):
         areas = [
@@ -7605,6 +8281,45 @@ class ConditionValueShapeTests(unittest.TestCase):
         )
         self.assertEqual(_rows(conn, "SELECT COUNT(*) FROM WriteLog"), [(0,)])
 
+    def test_empty_units_with_a_count_quantity_stay_empty(self):
+        conn = _contract_db(*self._DDL)
+        conn.execute(
+            "INSERT INTO BidConditions VALUES (1, 1, 'Count', NULL, NULL, NULL, ?, ?, ?)",
+            (CALC_COUNT,) * 3,
+        )
+        self.assertIs(
+            _RealContractOps(conn).save_cover_sheet(
+                "x.mdb", "1", {"job_name": "Job", "measure_base": 1}
+            ),
+            True,
+        )
+        self.assertEqual(
+            _rows(conn, "SELECT UOM1, UOM2, UOM3 FROM BidConditions"), [(None,) * 3]
+        )
+
+    def test_a_quantity_without_its_unit_column_does_not_block_the_save(self):
+        for slot in (1, 2, 3):
+            with self.subTest(slot=slot):
+                conn = _contract_db(
+                    *self._DDL[:2],
+                    "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, "
+                    f"Quantity{slot} INTEGER)",
+                )
+                conn.execute(
+                    "INSERT INTO BidConditions VALUES (1, 1, 'Wall', ?)",
+                    (CALC_LINEAR_LENGTH,),
+                )
+                ops = _RealContractOps(conn)
+                self.assertIs(
+                    ops.save_cover_sheet(
+                        "x.mdb", "1", {"job_name": "Job", "measure_base": 1}
+                    ),
+                    True,
+                )
+                self.assertNotIn(
+                    "BidConditions", {table for table, *_rest in ops.skips}
+                )
+
 
 class PageDeleteTextUidTests(unittest.TestCase):
     """Deleting a page re-points the comment and takeoff links of other pages by integer uid."""
@@ -7658,6 +8373,42 @@ class PageDeleteTextUidTests(unittest.TestCase):
             True,
         )
         self.assertEqual(_rows(conn, "SELECT COUNT(*) FROM BidPages"), [(0,)])
+
+    def test_links_are_cleared_for_every_chunk_of_deleted_pages_and_rows(self):
+        deleted = range(1, _MAX_CHUNK_PARAMETERS + 1)
+        kept_page = _MAX_CHUNK_PARAMETERS + 1
+        for table, column in (
+            ("BidComments", "ParentCommentUID"),
+            ("BidTakeoffs", "ParentUID"),
+        ):
+            with self.subTest(table=table):
+                conn = _contract_db(
+                    "CREATE TABLE Bids (UID INTEGER)",
+                    "INSERT INTO Bids VALUES (1)",
+                    "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
+                    f"CREATE TABLE {table} (UID INTEGER, BidUID INTEGER, "
+                    f"BidPageUID INTEGER, {column} INTEGER)",
+                )
+                conn.executemany(
+                    "INSERT INTO BidPages VALUES (?, 1)",
+                    ((uid,) for uid in (*deleted, kept_page)),
+                )
+                conn.executemany(
+                    _CASE_SQL.format(table=table, row="(?, 1, ?, ?)"),
+                    (
+                        *((uid, 1, None) for uid in deleted),
+                        (101, kept_page, 1),
+                        (102, kept_page, _MAX_CHUNK_PARAMETERS),
+                        (103, kept_page, 101),
+                    ),
+                )
+                self.assertIs(
+                    _RealContractOps(conn).delete_pages("x.mdb", list(deleted)), True
+                )
+                self.assertEqual(
+                    _rows(conn, _SELECT_10_SQL.format(column=column, table=table)),
+                    [(101, None), (102, None), (103, 101)],
+                )
 
 
 # ---------------------------------------------------------------------------
@@ -7713,18 +8464,18 @@ class SettingsExactMessageTests(unittest.TestCase, _ValidatorHarness, _AreaFixtu
     ):
         expected = "BidPageFolders.UID=9 does not belong to Bids.UID=1."
         self.assertEqual(
-            self.folder_message(_MissingUidError, {"deleted_folder_uids": [9]}),
+            self.folder_message(MissingBidOwnedUidError, {"deleted_folder_uids": [9]}),
             expected,
         )
         self.assertEqual(
             self.folder_message(
-                _MissingUidError, {"folders": [{"uid": 9, "name": "Hijack"}]}
+                MissingBidOwnedUidError, {"folders": [{"uid": 9, "name": "Hijack"}]}
             ),
             expected,
         )
         self.assertEqual(
             self.folder_message(
-                _MissingUidError,
+                MissingBidOwnedUidError,
                 {"folders": [{"uid": 6, "name": "Child", "parent_uid": 9}]},
             ),
             expected,
@@ -7733,7 +8484,7 @@ class SettingsExactMessageTests(unittest.TestCase, _ValidatorHarness, _AreaFixtu
     def test_an_unknown_parent_is_named_in_the_full_sentence(self):
         self.assertEqual(
             self.folder_message(
-                _MissingUidError,
+                MissingBidOwnedUidError,
                 {"folders": [{"uid": 6, "name": "Child", "parent_uid": 77}]},
             ),
             "BidPageFolders.UID=77 does not belong to Bids.UID=1.",
@@ -7764,7 +8515,7 @@ class SettingsExactMessageTests(unittest.TestCase, _ValidatorHarness, _AreaFixtu
     def test_a_parent_that_is_not_an_identifier_is_named_in_the_full_sentence(self):
         self.assertEqual(
             self.folder_message(
-                _MissingUidError,
+                MissingBidOwnedUidError,
                 {"folders": [{"uid": 6, "name": "Child", "parent_uid": "zz"}]},
             ),
             "BidPageFolders parent zz is not authoritative.",
@@ -7928,7 +8679,7 @@ class SettingsExactMessageTests(unittest.TestCase, _ValidatorHarness, _AreaFixtu
             "BidAreas.UID=10 cannot be updated and deleted in one save.",
         )
         self.assertEqual(
-            self.area_message(_MissingUidError, self.changes(deleted=[20])),
+            self.area_message(MissingBidOwnedUidError, self.changes(deleted=[20])),
             "BidAreas.UID=20 does not belong to Bids.UID=1.",
         )
         self.assertEqual(
@@ -7943,7 +8694,8 @@ class SettingsExactMessageTests(unittest.TestCase, _ValidatorHarness, _AreaFixtu
         )
         self.assertEqual(
             self.area_message(
-                _MissingUidError, self.changes(new=[self.area("n", "N", parent="zz")])
+                MissingBidOwnedUidError,
+                self.changes(new=[self.area("n", "N", parent="zz")]),
             ),
             "BidAreas.UID=n has a non-authoritative ParentUID zz.",
         )
@@ -7991,7 +8743,7 @@ class SettingsExactMessageTests(unittest.TestCase, _ValidatorHarness, _AreaFixtu
         def gen(items):
             return (item for item in items)
 
-        with self.assertRaises(_MissingUidError):
+        with self.assertRaises(MissingBidOwnedUidError):
             self.call_validator(
                 self._FOLDER_DDL,
                 self.folder_check,
@@ -8018,7 +8770,7 @@ class SettingsExactMessageTests(unittest.TestCase, _ValidatorHarness, _AreaFixtu
         self.call_validator(
             no_table, self.folder_check, {"deleted_folder_uids": gen([])}
         )
-        with self.assertRaises(_MissingUidError):
+        with self.assertRaises(MissingBidOwnedUidError):
             self.call_validator(
                 self._FOLDER_DDL, self.folder_check, {"deleted_folder_uids": gen([9])}
             )
@@ -8042,9 +8794,60 @@ class SettingsExactMessageTests(unittest.TestCase, _ValidatorHarness, _AreaFixtu
     def test_a_pending_folder_that_closes_a_cycle_is_refused_with_the_cycle_error(self):
         updates = {"new_folders": [{"local_uid": "a", "name": "A", "parent_uid": "a"}]}
         self.assertEqual(
-            self.folder_message(_CyclicError, updates),
+            self.folder_message(CyclicBidOwnedReferenceError, updates),
             "BidPageFolders.UID=a participates in a ParentUID cycle.",
         )
+
+    def test_area_identities_are_reported_with_their_table_and_the_lowest_number(self):
+        for error_type, changes, extra, expected in (
+            (
+                MissingBidOwnedUidError,
+                self.changes(deleted=["100", "99"]),
+                (),
+                "BidAreas.UID=99 does not belong to Bids.UID=1.",
+            ),
+            (
+                RuntimeError,
+                self.changes(
+                    updated=[self.area(12, "a"), self.area(9, "b")], deleted=["12", "9"]
+                ),
+                ("INSERT INTO BidAreas VALUES (9, 1, NULL, 'N', 9, 1, '{N}')",),
+                "BidAreas.UID=9 cannot be updated and deleted in one save.",
+            ),
+            (
+                RuntimeError,
+                self.changes(new=[self.area("n", "A"), self.area("n", "B")]),
+                (),
+                "BidAreas contains duplicate pending identity n.",
+            ),
+            (
+                CyclicBidOwnedReferenceError,
+                self.changes(updated=[self.area(10, "Root", parent=11)]),
+                (),
+                "BidAreas.UID=10 participates in a ParentUID cycle.",
+            ),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(
+                    self.area_message(error_type, changes, (*self.DDL, *extra)),
+                    expected,
+                )
+        for changes, extra, start in (
+            (
+                self.changes(),
+                ("INSERT INTO BidAreas VALUES (12, 1, NULL, 'D', 9, 1, '{D}')",),
+                "BidAreas contains duplicate UID 12",
+            ),
+            (self.changes(deleted=["zz"]), (), "BidAreas contains malformed UID zz"),
+            (
+                self.changes(updated=[self.area("yy", "X")]),
+                (),
+                "BidAreas contains malformed UID yy",
+            ),
+        ):
+            with self.subTest(start=start):
+                message = self.area_message(Exception, changes, (*self.DDL, *extra))
+                self.assertTrue(message.startswith(start), message)
 
 
 class _TextUidCursor(_ListParamCursor):
@@ -8121,7 +8924,7 @@ class SettingsValidatorEdgeContractTests(
     ):
         # Without a parent column the validator first scans both collections for a parent;
         # the collections must survive that scan to be validated afterwards.
-        with self.assertRaises(_MissingUidError):
+        with self.assertRaises(MissingBidOwnedUidError):
             self.call_validator(
                 self._FLAT,
                 self.folder_check,
@@ -8146,7 +8949,7 @@ class SettingsValidatorEdgeContractTests(
         self,
     ):
         updates = {"new_folders": [{"name": "A", "parent_uid": "__new_folder_0"}]}
-        with self.assertRaises(_CyclicError) as caught:
+        with self.assertRaises(CyclicBidOwnedReferenceError) as caught:
             self.call_validator(
                 CoverSheetValidationMessageTests._DDL, self.folder_check, updates
             )

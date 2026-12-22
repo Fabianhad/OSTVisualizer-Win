@@ -169,10 +169,22 @@
 - **PDF page names keep their accents.** Page names read from a PDF showed a
   question mark for each accented or other special character. The text of a PDF
   with emoji can now be read too.
+- **Clearing a page folder's name in the Cover Sheet no longer loses its move.**
+  The folder now moves and keeps its name. Moving another folder into it in the
+  same step could leave the Cover Sheet unreadable.
+- **Duplicate Bid refuses a damaged bid.** A bid with a takeoff attached to a
+  takeoff on another page was copied into a bid that could not be opened. It is
+  now refused and nothing is written.
 - **A condition that cannot be deleted now says so.** If deleting a condition
   failed, for example because the database was locked, nothing was shown and the
   condition stayed. An error message now appears. If the condition was deleted
   but the bid could not be refreshed, a warning says that instead.
+- **Deleting a bid removes all its progress records.** Records linked only to a
+  labor activity of the bid stayed behind in the database.
+- **A damaged takeoff link no longer blocks an OST export.** If a takeoff was
+  left out of the export because its page or a takeoff it belongs to was missing,
+  the takeoffs attached to it stopped the whole export. They are now left out
+  too, and the rest of the bid is exported.
 - **A damaged workspace file no longer stops loading.** A saved toolbar and
   sidebar layout from an earlier version that was damaged in one rare way
   could raise an error while the settings were read. It is now skipped over

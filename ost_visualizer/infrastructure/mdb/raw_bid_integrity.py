@@ -647,16 +647,16 @@ def clear_missing_annotation_takeoff_references(
 def prepare_raw_bid_data_for_export(raw_data: RawBidData) -> RawBidData:
     prepared = clone_raw_bid_data(raw_data)
     _clear_missing_export_references(prepared)
-    while _prune_export_orphans(prepared):
-        _clear_missing_export_references(prepared)
-    resolution = resolve_takeoff_graph(prepared)
-    if resolution.fatal_issues:
-        raise cannot_export_invalid_takeoff_graph(
-            format_integrity_issues(resolution.fatal_issues)
-        )
-    while _prune_export_orphans(prepared):
-        _clear_missing_export_references(prepared)
-    return prepared
+    while True:
+        while _prune_export_orphans(prepared):
+            _clear_missing_export_references(prepared)
+        resolution = resolve_takeoff_graph(prepared)
+        if resolution.fatal_issues:
+            raise cannot_export_invalid_takeoff_graph(
+                format_integrity_issues(resolution.fatal_issues)
+            )
+        if not resolution.skipped_count:
+            return prepared
 
 
 def _clear_missing_export_references(raw_data: RawBidData) -> None:

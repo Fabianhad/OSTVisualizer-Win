@@ -456,19 +456,27 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 "save_cover_sheet_new_folder",
             )
         for folder in updates.get("folders", []):
-            if not folder.get("uid") or not folder.get("name"):
+            if not folder.get("uid"):
                 continue
-            parent_uid_val = self._resolve_folder_uid(
-                folder.get("parent_uid"),
-                local_uid_map,
-                invalid_as_none=False,
-            )
+            values = {
+                "ParentUID": self._resolve_folder_uid(
+                    folder.get("parent_uid"),
+                    local_uid_map,
+                    invalid_as_none=False,
+                )
+            }
+            required_columns = ("UID",)
+            if folder.get("name"):
+                values["Name"] = folder["name"]
+                required_columns = ("UID", "Name")
+            elif not schema.column_exists("BidPageFolders", "ParentUID"):
+                continue
             self._execute_update_values(
                 cursor,
                 schema,
                 "BidPageFolders",
-                {"Name": folder["name"], "ParentUID": parent_uid_val},
-                ("UID", "Name"),
+                values,
+                required_columns,
                 "[UID]=?",
                 [int(folder["uid"])],
                 "save_cover_sheet_folder",

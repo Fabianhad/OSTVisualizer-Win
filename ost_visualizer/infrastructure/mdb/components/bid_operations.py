@@ -4,16 +4,19 @@ from dataclasses import dataclass
 
 import pyodbc
 
+from ....domain.entities.takeoff import find_takeoff_parent_page_mismatches
 from ....shared.texts import (
     BID_OPERATIONS_MESSAGE_NEW_BID_CONTAINS_DUPLICATE_PAGE_FOLDER,
     BID_OPERATIONS_MESSAGE_NEW_BID_PAGE_FOLDER_REFERENCES_UNAVAILABLE,
     BID_OPERATIONS_MESSAGE_NEW_BID_PAGE_REFERENCES_UNAVAILABLE_PAGE,
     BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_HIERARCHY,
     BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_PERSISTENCE,
+    BID_OWNED_IDENTITY_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST,
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
 )
 from ...database.bid_owned_identity import (
     DanglingBidOwnedReferenceError,
+    IncoherentBidOwnedScopeError,
     require_acyclic_bid_owned_parent_graph,
     require_existing_unique_bid_owned_uid_matches,
     require_unique_bid_owned_uid_matches,
@@ -394,6 +397,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         for table in _PAGE_SCOPED:
             _del_page(table)
             _del_bid(table)
+        _del_child_by_bid_parent(
+            "BidPercents", "BidLaborActivityUID", "BidLaborActivity"
+        )
         for table in _BID_SCOPED_PRE:
             _del_bid(table)
         for parent_table, child_fk in (
@@ -1515,7 +1521,32 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 {row[0]: row[1] for row in cursor.fetchall()},
                 table,
             )
+        self._require_duplicable_takeoff_parent_pages(cursor, schema, bid_uid)
         return skipped_derived_uids
+
+    @staticmethod
+    def _require_duplicable_takeoff_parent_pages(cursor, schema, bid_uid: int) -> None:
+        if schema.optional_table_missing("BidTakeoffs") or not {
+            "UID",
+            "BidUID",
+            "BidPageUID",
+            "ParentUID",
+        }.issubset(schema.get_columns("BidTakeoffs")):
+            return
+        cursor.execute(
+            "SELECT [UID], [ParentUID], [BidPageUID] FROM [BidTakeoffs] WHERE [BidUID]=?",
+            bid_uid,
+        )
+        rows = [
+            tuple(str(int(value or 0)) for value in row) for row in cursor.fetchall()
+        ]
+        if find_takeoff_parent_page_mismatches(
+            {uid: parent_uid for uid, parent_uid, _page_uid in rows},
+            {uid: page_uid for uid, _parent_uid, page_uid in rows},
+        ):
+            raise IncoherentBidOwnedScopeError(
+                BID_OWNED_IDENTITY_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST
+            )
 
     @staticmethod
     def _require_duplicable_indirect_area_counts(cursor, schema, bid_uid: int) -> None:
