@@ -6,11 +6,11 @@ from ....domain.services.hardware_identity import HWID_VERSION
 from ....shared.texts import (
     ACTIVATE_LICENSE_USE_CASE_MESSAGE_ACTIVATION_SUCCEEDED_BUT_THE_LICENSE_COULD,
     ACTIVATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONNECT_TO_LICENSE_SERVER_PLEASE,
+    ACTIVATE_LICENSE_USE_CASE_MESSAGE_FAILED_TO_DETERMINE_HARDWARE_ID,
+    ACTIVATE_LICENSE_USE_CASE_MESSAGE_FAILED_TO_IDENTIFY_THE_CURRENT_WINDOWS,
     ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATED_VALID_UNTIL,
     ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_KEY_IS_MISSING_OR_TOO,
     ACTIVATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RESPONSE_COULD_NOT,
-    ACTIVATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_DETERMINE_THIS_COMPUTER_S,
-    ACTIVATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_IDENTIFY_THE_CURRENT_WINDOWS,
 )
 from ...dtos.license_activation_identity_dto import LicenseActivationIdentityError
 from ...dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
@@ -46,7 +46,7 @@ class ActivateLicenseUseCase:
         if not hwid:
             return create_error_result(
                 operation_status=LicenseOperationStatus.FAILED,
-                message=ACTIVATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_DETERMINE_THIS_COMPUTER_S,
+                message=ACTIVATE_LICENSE_USE_CASE_MESSAGE_FAILED_TO_DETERMINE_HARDWARE_ID,
             )
         try:
             success, response = self.api_client.activate(cleaned_key, hwid)
@@ -55,7 +55,7 @@ class ActivateLicenseUseCase:
             return create_error_result(
                 operation_status=LicenseOperationStatus.FAILED,
                 message=(
-                    ACTIVATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_IDENTIFY_THE_CURRENT_WINDOWS
+                    ACTIVATE_LICENSE_USE_CASE_MESSAGE_FAILED_TO_IDENTIFY_THE_CURRENT_WINDOWS
                 ),
             )
         if success and response is not None:

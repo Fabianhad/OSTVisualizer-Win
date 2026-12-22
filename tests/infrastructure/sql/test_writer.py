@@ -111,7 +111,7 @@ from ost_visualizer.shared.texts import (
     WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
     WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
-    WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE,
+    WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_IS_MISSING_COLUMNS,
 )
 from tests.helpers.raised import fail_with
 from tests.helpers.sql.cleanup_support import (
@@ -8599,7 +8599,8 @@ class WriterSecondPassSurvivorTests(unittest.TestCase):
             )
 
         self.assertEqual(
-            str(raised.exception), WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE
+            str(raised.exception),
+            WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_IS_MISSING_COLUMNS,
         )
         self.assertEqual(
             raised.exception.__notes__,
@@ -8620,7 +8621,8 @@ class WriterSecondPassSurvivorTests(unittest.TestCase):
                 "insert_layer",
             )
         self.assertEqual(
-            str(raised.exception), WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE
+            str(raised.exception),
+            WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_IS_MISSING_COLUMNS,
         )
         self.assertEqual(
             raised.exception.__notes__,

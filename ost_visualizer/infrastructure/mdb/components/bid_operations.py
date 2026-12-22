@@ -8,8 +8,8 @@ from ....shared.texts import (
     BID_OPERATIONS_MESSAGE_NEW_BID_CONTAINS_DUPLICATE_PAGE_FOLDER,
     BID_OPERATIONS_MESSAGE_NEW_BID_PAGE_FOLDER_REFERENCES_UNAVAILABLE,
     BID_OPERATIONS_MESSAGE_NEW_BID_PAGE_REFERENCES_UNAVAILABLE_PAGE,
-    BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
-    BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_2,
+    BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_HIERARCHY,
+    BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_PERSISTENCE,
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
 )
 from ...database.bid_owned_identity import (
@@ -201,7 +201,9 @@ def _references_unavailable_source_bidpages_uid(
 
 def _require_new_folder_support(schema, new_folders) -> None:
     if new_folders and schema.optional_table_missing("BidPageFolders"):
-        raise RuntimeError(BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT)
+        raise RuntimeError(
+            BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_PERSISTENCE
+        )
     if (
         new_folders
         and not schema.column_exists("BidPageFolders", "ParentUID")
@@ -209,7 +211,9 @@ def _require_new_folder_support(schema, new_folders) -> None:
             folder.get("parent_uid") not in (None, "", 0, "0") for folder in new_folders
         )
     ):
-        raise RuntimeError(BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_2)
+        raise RuntimeError(
+            BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_HIERARCHY
+        )
 
 
 @dataclass(frozen=True)

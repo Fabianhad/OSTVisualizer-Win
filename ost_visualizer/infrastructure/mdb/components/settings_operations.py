@@ -10,21 +10,21 @@ from ....shared.texts import (
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
     SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS,
     SETTINGS_OPERATIONS_MESSAGE_BIDAREAS_CONTAINS_DUPLICATE_PENDING_IDENTITY,
-    SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_CONTAINS_DUPLICATE_PENDING_IDENTI,
+    SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_CONTAINS_DUPLICATE_PENDING_IDENTITY,
     SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_PARENT_IS_NOT_AUTHORITATIVE,
     SETTINGS_OPERATIONS_MESSAGE_NEW_BID_AREA_PARENT_GRAPH_CONTAINS,
     SETTINGS_OPERATIONS_MESSAGE_NEW_PAGE_FOLDER_PARENT_GRAPH_CONTAINS,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_2,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_3,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_4,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_5,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_6,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_7,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_8,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_9,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_10,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_11,
+    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_BID_AREA_HIERARCHY,
+    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_BID_AREAS,
+    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_CONDITION_TYPES,
+    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_EMPLOYEES,
+    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_ESTIMATOR_SELECTION,
+    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_JOB_STATUS_SELECTION,
+    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_JOB_STATUSES,
+    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_HIERARCHY,
+    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_PERSISTENCE,
+    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_PAY_CLASSES,
+    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_SELECTED_PAGE_PERSISTENCE,
 )
 from ...database.bid_owned_identity import (
     DanglingBidOwnedReferenceError,
@@ -352,7 +352,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             if schema.optional_table_missing("JobStatuses"):
                 _require_no_reference(
                     job_status_uid,
-                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_10,
+                    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_JOB_STATUS_SELECTION,
                 )
             else:
                 if job_status_uid is not None:
@@ -364,7 +364,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             if schema.optional_table_missing("Employees"):
                 _require_no_reference(
                     estimator_uid,
-                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_11,
+                    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_ESTIMATOR_SELECTION,
                 )
             else:
                 if estimator_uid is not None:
@@ -631,7 +631,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         _require_supported_table(
             schema,
             "BidPageFolders",
-            SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
+            SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_PERSISTENCE,
         )
         has_parent_column = schema.column_exists("BidPageFolders", "ParentUID")
         if not has_parent_column and any(
@@ -639,7 +639,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             for folder in (*folder_updates, *new_folders)
         ):
             raise RuntimeError(
-                SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_2
+                SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_HIERARCHY
             )
         schema.require_column("BidPageFolders", "UID")
         schema.require_column("BidPageFolders", "BidUID")
@@ -666,7 +666,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             local_uid = str(folder.get("local_uid") or f"__new_folder_{index}")
             if local_uid in local_uids or local_uid in parent_by_uid:
                 raise RuntimeError(
-                    SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_CONTAINS_DUPLICATE_PENDING_IDENTI.format(
+                    SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_CONTAINS_DUPLICATE_PENDING_IDENTITY.format(
                         local_uid=local_uid
                     )
                 )
@@ -1089,7 +1089,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 _require_supported_table(
                     schema,
                     "JobStatuses",
-                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_4,
+                    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_JOB_STATUSES,
                 )
                 cursor = conn.cursor()
                 self._require_write_columns(schema, "JobStatuses", ("UID",))
@@ -1182,7 +1182,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 _require_supported_table(
                     schema,
                     "Employees",
-                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_5,
+                    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_EMPLOYEES,
                 )
                 cursor = conn.cursor()
                 self._require_write_columns(schema, "Employees", ("UID",))
@@ -1380,7 +1380,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 _require_supported_table(
                     schema,
                     "PayClasses",
-                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_6,
+                    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_PAY_CLASSES,
                 )
                 cursor = conn.cursor()
                 self._require_write_columns(schema, "PayClasses", ("UID",))
@@ -1480,7 +1480,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 _require_supported_table(
                     schema,
                     "CdnTypes",
-                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_7,
+                    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_CONDITION_TYPES,
                 )
                 cursor = conn.cursor()
                 self._require_write_columns(schema, "CdnTypes", ("UID",))
@@ -1668,7 +1668,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             parent_uid is not None for parent_uid in final_parent_by_uid.values()
         ):
             raise RuntimeError(
-                SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_3
+                SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_BID_AREA_HIERARCHY
             )
         require_acyclic_bid_owned_parent_graph(final_parent_by_uid, "BidAreas")
 
@@ -1708,7 +1708,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 _require_supported_table(
                     schema,
                     "BidAreas",
-                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_8,
+                    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_BID_AREAS,
                 )
                 cursor = conn.cursor()
                 require_existing_unique_bid_owned_uid_matches(
@@ -1885,7 +1885,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 _require_supported_table(
                     schema,
                     "BidSettings",
-                    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_9,
+                    SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_SELECTED_PAGE_PERSISTENCE,
                 )
                 self._require_write_columns(
                     schema, "BidSettings", ("BidUID", "BidPageSelectedUID")

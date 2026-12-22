@@ -17,7 +17,7 @@ from ...shared.texts import (
     MDB_WRITER_MESSAGE_A_TAKEOFF_WAS_DELETED_OR_REPLACED,
     MDB_WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
     MDB_WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
-    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
+    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_COLUMNS,
 )
 from ..database.annotation_storage import ANNOTATION_TABLE_BY_TYPE
 from ..database.bid_owned_identity import (
@@ -60,7 +60,9 @@ def _raise_recorded_error(error: BaseException | None) -> None:
 
 
 def _schema_refusal(detail: str) -> UnsupportedMdbSchemaError:
-    error = UnsupportedMdbSchemaError(MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE)
+    error = UnsupportedMdbSchemaError(
+        MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_COLUMNS
+    )
     error.add_note(detail)
     return error
 

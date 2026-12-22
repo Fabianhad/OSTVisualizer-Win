@@ -117,7 +117,7 @@ OPTIONS_TAB_FONTS_COLORS = "Fonts/Colors"
 OPTIONS_TAB_EXPORT = "Export"
 OPTIONS_TAB_MCP_SETUP = "MCP Setup"
 OPTIONS_GROUP_PREFERENCES = "Preferences"
-OPTIONS_GROUP_SNAP_ANGLE = "Snap Settings"
+OPTIONS_GROUP_SNAP_SETTINGS = "Snap Settings"
 OPTIONS_GROUP_CONFIRMATIONS = "Confirmations"
 OPTIONS_GROUP_AUTO_ZOOM = "Default Auto-Zoom Level"
 OPTIONS_GROUP_PDF_ANNOTATION_CAPTIONS = "PDF Annotation Captions"
@@ -752,7 +752,7 @@ SELECT_NAMED_VIEW_DIALOG_LABEL_CONNECT_HOTLINK = "Connect Hotlink"
 # Dialogs, module dialogs.set_scale_dialog
 SET_SCALE_DIALOG_TITLE_SET_SCALE = "Set Scale"
 SET_SCALE_DIALOG_LABEL_SCALE_STYLE = "Scale style:"
-SET_SCALE_DIALOG_OPTION_PRE_DEFINED_SCALE = "Predefined scale"
+SET_SCALE_DIALOG_OPTION_PREDEFINED_SCALE = "Predefined scale"
 SET_SCALE_DIALOG_OPTION_CUSTOM_SCALE = "Custom scale"
 SET_SCALE_DIALOG_OPTION_APPLY_TO_ALL_PAGES = "Apply to all pages"
 SET_SCALE_DIALOG_BUTTON_OK = "OK"
@@ -833,7 +833,7 @@ UPDATE_DIALOG_LABEL_CHANGELOG = "Changelog"
 UPDATE_DIALOG_MESSAGE_NO_RELEASE_NOTES_ARE_AVAILABLE = (
     "No release notes are available for this version."
 )
-UPDATE_DIALOG_LABEL_A_HREF_VIEW_FULL_RELEASE_NOTES = (
+UPDATE_DIALOG_LABEL_VIEW_FULL_RELEASE_NOTES = (
     '<a href="{escape}">View full release notes</a>'
 )
 # Handlers, module handlers.condition_action_handler
@@ -937,11 +937,11 @@ COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_COVER_SHEET_DATA = (
 EXPORT_HANDLER_LABEL_PAGES_PDF = "{bid_name} - {page_count} Pages.pdf"
 EXPORT_HANDLER_LABEL_BID_AND_PAGE = "{bid_name} - {page_name}"
 EXPORT_HANDLER_TITLE_EXPORT_CANCELLED = "Export Cancelled"
-EXPORT_HANDLER_MESSAGE_ELEVATION_COLLISION = (
+EXPORT_HANDLER_MESSAGE_AFTER_DROPPING_ELEVATIONS_CONDITION_NAME_BECAME_IDENTICAL = (
     "\n\nNote: after dropping elevations, 1 condition name became identical "
     "({shown}). Each condition was still exported as its own entry; none were merged."
 )
-EXPORT_HANDLER_MESSAGE_ELEVATION_COLLISIONS = (
+EXPORT_HANDLER_MESSAGE_AFTER_DROPPING_ELEVATIONS_CONDITION_NAMES_BECAME_IDENTICAL = (
     "\n\nNote: after dropping elevations, {collision_count} condition names became "
     "identical ({shown}). Each condition was still exported as its own entry; none "
     "were merged."
@@ -1038,7 +1038,7 @@ FILE_OPERATION_HANDLER_TITLE_ERROR_LOADING_FILE = "Error Loading File"
 FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_LOAD = (
     "Failed to load {display_name}:\n{reason}"
 )
-FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT = (
+FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_RECONNECTING = (
     "A critical database setting could not be submitted before reconnecting."
 )
 FILE_OPERATION_HANDLER_TITLE_REMOVE_SQL_SERVER_CONNECTION = (
@@ -1052,13 +1052,13 @@ FILE_OPERATION_HANDLER_MESSAGE_THE_FINAL_CHECKED_DATABASE_STATE_COULD = (
     "The final checked database state could not be saved after applying Open Files "
     "changes."
 )
-FILE_OPERATION_HANDLER_MESSAGE_THE_OPEN_FILES_STATE_COULD_NOT = (
+FILE_OPERATION_HANDLER_MESSAGE_OPEN_FILES_STATE_NOT_SAVED_DATABASE_NOT_UNLOADED = (
     "The Open Files state could not be saved, so the database was not unloaded."
 )
-FILE_OPERATION_HANDLER_MESSAGE_THE_OPEN_FILES_STATE_COULD_NOT_2 = (
+FILE_OPERATION_HANDLER_MESSAGE_OPEN_FILES_STATE_NOT_SAVED_NO_DATABASE_CHANGES = (
     "The Open Files state could not be saved, so no database changes were applied."
 )
-FILE_OPERATION_HANDLER_MESSAGE_TEMPORARY_FILE_CLEANUP_FAILED = (
+FILE_OPERATION_HANDLER_MESSAGE_SOME_TEMPORARY_FILES_COULD_NOT_BE_REMOVED = (
     "Some temporary files from database maintenance could not be removed."
 )
 FILE_OPERATION_HANDLER_MESSAGE_A_DATABASE_COULD_NOT_BE_LOADED = (
@@ -1068,10 +1068,10 @@ FILE_OPERATION_HANDLER_MESSAGE_THE_DATABASE_COULD_NOT_BE_UNLOADED = (
     "The database could not be unloaded and its saved Open Files state could not "
     "be restored."
 )
-FILE_OPERATION_HANDLER_MESSAGE_THE_SQL_CREDENTIALS_COULD_NOT_BE = (
+FILE_OPERATION_HANDLER_MESSAGE_SQL_CREDENTIALS_NOT_FINALIZED_NO_DATABASE_CHANGES = (
     "The SQL credentials could not be finalized, so no database changes were applied."
 )
-FILE_OPERATION_HANDLER_MESSAGE_THE_SQL_CREDENTIALS_COULD_NOT_BE_2 = (
+FILE_OPERATION_HANDLER_MESSAGE_SQL_CREDENTIALS_NOT_FINALIZED_STATE_NOT_RESTORED = (
     "The SQL credentials could not be finalized and the previous Open Files state "
     "could not be restored."
 )
@@ -1135,7 +1135,7 @@ PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATION_TEXT_WAS_NOT_SAVED = (
     'character "{character}" ({code_point}). Remove or replace that character, '
     "then try again."
 )
-PLAN_VIEW_ACTION_HANDLER_TITLE_HOT_LINK_HISTORY = "Hotlink History"
+PLAN_VIEW_ACTION_HANDLER_TITLE_HOTLINK_HISTORY = "Hotlink History"
 PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE = "Paste"
 PLAN_VIEW_ACTION_HANDLER_TITLE_DELETE_NAMED_VIEW = "Delete Named View"
 # Handlers, module handlers.project_write_handler
@@ -1288,7 +1288,7 @@ PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_OR_OVERLAY_NOT_FOUND = (
 PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_OR_OVERLAY_NOT_FOUND_FILE = (
     "Page image/PDF or overlay image was not found or could not be loaded: {filename}."
 )
-PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR_2 = "Text color ({name})"
+PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR_NAME = "Text color ({name})"
 PLAN_VIEW_VIEW_TITLE_MOVE_OVERLAY_IMAGE = "Move Overlay Image"
 PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_POSITION_COULD_NOT_BE = (
     "The overlay position could not be saved."
@@ -1314,15 +1314,17 @@ PLAN_VIEW_ALIGN_STEP_ALL_POINTS = "Press Enter to apply the alignment."
 PLAN_VIEW_ALIGN_HINT = "Backspace removes the last point. Escape cancels."
 PLAN_VIEW_ALIGN_AVERAGE_ERROR = "Average error: {length}"
 PLAN_VIEW_ALIGN_AVERAGE_ERROR_BELOW_A_SIXTEENTH = 'Average error: less than 1/16"'
-PLAN_VIEW_ALIGN_MESSAGE_PICK_A_POINT_PAIR = (
+PLAN_VIEW_ALIGN_MESSAGE_CLICK_A_POINT_ON_THE_OVERLAY = (
     "Click a point on the overlay and the same point on the drawing before you "
     "apply the alignment."
 )
-PLAN_VIEW_ALIGN_MESSAGE_TOO_MANY_POINTS = "Use up to three pairs of points."
+PLAN_VIEW_ALIGN_MESSAGE_USE_UP_TO_THREE_PAIRS_OF_POINTS = (
+    "Use up to three pairs of points."
+)
 PLAN_VIEW_ALIGN_MESSAGE_THE_POINT_COULD_NOT_BE_READ = (
     "The point could not be read. Click it again."
 )
-PLAN_VIEW_ALIGN_MESSAGE_NO_OVERLAY_TO_ALIGN = (
+PLAN_VIEW_ALIGN_MESSAGE_THIS_PAGE_HAS_NO_OVERLAY_IMAGE = (
     "This page has no overlay image that can be aligned."
 )
 PLAN_VIEW_ALIGN_MESSAGE_POINT_OUTSIDE_THE_DRAWING = (
@@ -1341,7 +1343,7 @@ PLAN_VIEW_ALIGN_MESSAGE_POINTS_IN_A_DIFFERENT_ORDER = (
     "The points are in a different order on the overlay and the drawing. Click "
     "them in the same order."
 )
-PLAN_VIEW_ALIGN_MESSAGE_THE_OVERLAY_WOULD_STRETCH_TOO_MUCH = (
+PLAN_VIEW_ALIGN_MESSAGE_THESE_POINTS_WOULD_STRETCH_THE_OVERLAY = (
     "These points would stretch the overlay image too much. Check that each pair "
     "marks the same spot."
 )
@@ -1434,12 +1436,12 @@ MESSAGEBOX_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_IN_USE = (
     'Cannot delete "{name}" because it is in use.'
 )
 MESSAGEBOX_TITLE_DELETE = 'Delete "{name}"?'
-MESSAGEBOX_LABEL_DELETING_THIS_CONDITION_WILL_DELETE_ALL = (
+MESSAGEBOX_MESSAGE_DELETING_THIS_CONDITION_WILL_DELETE_ALL = (
     "Deleting this condition will delete all its takeoffs on all pages within this "
     "bid.\n\nThis cannot be undone.\n\nAre you sure you want to delete this "
     "condition?"
 )
-MESSAGEBOX_LABEL_YOU_ARE_DELETING_CONDITIONS = (
+MESSAGEBOX_MESSAGE_YOU_ARE_DELETING_CONDITIONS = (
     "You are deleting {condition_count} conditions. Deleting a condition will "
     "delete all its takeoffs on all pages within this bid.\n\nThis cannot be "
     "undone.\n\nAre you sure you want to delete this condition?"
@@ -1539,7 +1541,7 @@ UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED = (
     "Your change to {item} was not applied because it was changed in another "
     "session first. The newer version is shown now."
 )
-UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_UNCONFIRMED = (
+UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_VERSION_NOT_CONFIRMED = (
     "Your change to {item} was not applied because its current version could "
     "not be confirmed. The newer version is shown now."
 )
@@ -1641,11 +1643,11 @@ MENU_CONTROLLER_MESSAGE_THE_BID_WAS_CREATED_BUT_THE = (
 )
 MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_BID = "Failed to create bid."
 # Services, module services.ai_undo_refusal_notice
-AI_UNDO_REFUSAL_NOTICE_LABEL_COULD_NOT_BE_UNDONE = (
+AI_UNDO_REFUSAL_NOTICE_MESSAGE_COULD_NOT_BE_UNDONE = (
     "{action_label} could not be undone.\n\n{reason}"
 )
 # Windows, module windows.components.window
-COMPONENTS_WINDOW_TITLE_HOT_LINK_HISTORY = "Hotlink History"
+COMPONENTS_WINDOW_TITLE_HOTLINK_HISTORY = "Hotlink History"
 COMPONENTS_WINDOW_TITLE_OPEN_PAGE = "Open Page"
 COMPONENTS_WINDOW_MESSAGE_THE_PAGE_COULD_NOT_BE_SHOWN = (
     "The page could not be shown. Select it again, or close this view and open it "
@@ -1684,10 +1686,10 @@ WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING = (
 )
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT = "Wait"
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY = "Close Anyway"
-WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSED_WITH_CHANGES_NOT_SAVED = (
+WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_NOT_SAVED = (
     "Closing with %d changes not saved: the connection to the database was lost"
 )
-WAITING_CHANGES_CLOSE_GUARD_LOG_THE_USER_CHOSE_TO_WAIT = (
+WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSE_CANCELLED_CHANGES_WAIT_FOR_THE_CONNECTION = (
     "Close cancelled: %d changes wait for the connection to the database"
 )
 WAITING_CHANGES_CLOSE_GUARD_LOG_THE_CONNECTION_CAME_BACK = (
@@ -1704,8 +1706,8 @@ MAIN_WINDOW_TITLE_IMPORT_ERROR = "Import Error"
 # Dialogs, module dialogs.edit_condition_dialog
 EDIT_CONDITION_DIALOG_MESSAGE_FAILED_TO_SAVE_CONDITION = "Failed to save condition."
 # Dialogs, module dialogs.license_dialog
-LICENSE_DIALOG_MESSAGE_UNABLE_TO_ACTIVATE_LICENSE = "Failed to activate license."
-LICENSE_DIALOG_MESSAGE_UNABLE_TO_DEACTIVATE_LICENSE = "Failed to deactivate license."
+LICENSE_DIALOG_MESSAGE_FAILED_TO_ACTIVATE_LICENSE = "Failed to activate license."
+LICENSE_DIALOG_MESSAGE_FAILED_TO_DEACTIVATE_LICENSE = "Failed to deactivate license."
 # Handlers, module handlers.condition_action_handler
 CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_CONDITION = (
     "Failed to create condition."
@@ -1743,10 +1745,10 @@ FILE_OPERATION_HANDLER_MESSAGE_THE_DATABASE_WAS_CREATED_AND_ITS = (
 FILE_OPERATION_HANDLER_MESSAGE_THE_EXISTING_SQL_COLLABORATION_SESSION_COULD = (
     "The existing SQL collaboration session could not be closed safely."
 )
-FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_2 = (
+FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SAVED_BEFORE_RECONNECTING = (
     "A critical database setting could not be saved before reconnecting."
 )
-FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_3 = (
+FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SAVED_BEFORE_UNLOAD = (
     "A critical database setting could not be saved before unload."
 )
 FILE_OPERATION_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_UNLOAD = (
@@ -1971,8 +1973,8 @@ AI_CHANGESET_REVIEW_DIALOG_TITLE_REVIEW_AI_CHANGESET = "Review AI Changeset"
 # Dialogs, module dialogs.areas_dialog
 AREAS_DIALOG_ITEM_EMPTY = "(empty)"
 # Dialogs, module dialogs.cover_sheet.dialog
-COVER_SHEET_DIALOG_ITEM_X = '{name} ({lh:.1f}" x {lw:.1f}")'
-COVER_SHEET_DIALOG_ITEM_X_2 = "{name} ({lh:.0f} x {lw:.0f})"
+COVER_SHEET_DIALOG_ITEM_PAGE_SIZE_INCHES = '{name} ({lh:.1f}" x {lw:.1f}")'
+COVER_SHEET_DIALOG_ITEM_PAGE_SIZE_METRIC = "{name} ({lh:.0f} x {lw:.0f})"
 COVER_SHEET_DIALOG_NAME_FILES = "{total} files"
 # Dialogs, module dialogs.cover_sheet.components
 COVER_SHEET_COMPONENTS_LABEL_TIME_AM = "{hour}:{minute:02d} AM"
@@ -2038,11 +2040,11 @@ EXPORT_HANDLER_TITLE_EXPORT_PAGES_AS_PDF = "Export {valid_pages_count} Pages as 
 EXPORT_HANDLER_TITLE_EXPORT_PAGE_AS_PDF = "Export Page as PDF"
 EXPORT_HANDLER_FILE_FILTER_ALL_FILES = "{format_name} (*.{extension});;All files (*.*)"
 # Handlers, module handlers.project_write_handler
-PROJECT_WRITE_HANDLER_MESSAGE_SOME_BIDS_WERE_PASTED_BUT_THE = (
+PROJECT_WRITE_HANDLER_MESSAGE_SOME_BIDS_WERE_PASTED_REOPEN_THE_DATABASE = (
     "Some bids were pasted, but the paste did not finish and the project tree "
     "could not be refreshed. Reopen the database before retrying."
 )
-PROJECT_WRITE_HANDLER_MESSAGE_SOME_BIDS_WERE_PASTED_BUT_THE_2 = (
+PROJECT_WRITE_HANDLER_MESSAGE_SOME_BIDS_WERE_PASTED_REVIEW_THE_PROJECT_TREE = (
     "Some bids were pasted, but the paste did not finish. Review the refreshed "
     "project tree before retrying."
 )
@@ -2066,7 +2068,7 @@ PROJECT_WRITE_HANDLER_MESSAGE_PERMANENTLY_DELETE_EMPTY_PROJECTS_THIS_CANNOT = (
     "Permanently delete {project_count} empty projects?\nThis cannot be undone."
 )
 # Services, module services.ai_sidecar_rebind_prompt
-AI_SIDECAR_REBIND_PROMPT_LABEL_AI_TAKEOFF_LEVELS_AND_ASSUMPTIONS_WERE = (
+AI_SIDECAR_REBIND_PROMPT_MESSAGE_AI_TAKEOFF_LEVELS_AND_ASSUMPTIONS_WERE = (
     "AI takeoff levels and assumptions were saved for a bid with the same name and "
     "page count in another database file. Use them for this database?"
 )
@@ -2279,14 +2281,14 @@ LAYERS_DIALOG_LABEL_OK = "OK"
 NEW_DATABASE_TYPE_DIALOG_TITLE_MICROSOFT_SQL_SERVER_DATABASE = (
     "Microsoft SQL Server Database"
 )
-NEW_DATABASE_TYPE_DIALOG_LABEL_CLICK_HERE_IF_YOU_ARE_A = (
+NEW_DATABASE_TYPE_DIALOG_LABEL_CLICK_HERE_IF_YOU_ARE_A_MEMBER = (
     "Click here if you are a member of the company IT Department\nand are wanting "
     "to setup an enterprise database server."
 )
 NEW_DATABASE_TYPE_DIALOG_TITLE_MICROSOFT_ACCESS_DATABASE_MOST_USERS = (
     "Microsoft Access Database (Most Users)"
 )
-NEW_DATABASE_TYPE_DIALOG_LABEL_CLICK_HERE_IF_YOU_ARE_A_2 = (
+NEW_DATABASE_TYPE_DIALOG_LABEL_CLICK_HERE_IF_YOU_ARE_A_STANDARD_USER = (
     "Click here if you are a standard user and are not sure which\noption is best."
 )
 # Dialogs, module dialogs.options.mcp_setup_tab
@@ -2359,8 +2361,8 @@ PAN_SIDEBAR_LABEL_NO_PAGE_OPEN = "No page open"
 # Components, module components.splash_screen
 SPLASH_SCREEN_TITLE_OST_VISUALIZER = "OST Visualizer"
 # Coordinators, module coordinators.ui_event_coordinator
-UI_EVENT_COORDINATOR_ACTION_REPLACE_OVERLAY_IMAGE = "Replace Overlay Image"
-UI_EVENT_COORDINATOR_ACTION_REMOVE_OVERLAY_IMAGE = "Remove Overlay Image"
+UI_EVENT_COORDINATOR_TITLE_REPLACE_OVERLAY_IMAGE = "Replace Overlay Image"
+UI_EVENT_COORDINATOR_TITLE_REMOVE_OVERLAY_IMAGE = "Remove Overlay Image"
 # Dialogs, module dialogs.cover_sheet.dialog
 COVER_SHEET_DIALOG_ITEM_CUSTOM = "Custom"
 # Dialogs, module dialogs.edit_condition_dialog
@@ -2549,7 +2551,7 @@ EMPLOYEE_DETAIL_DIALOG_MESSAGE_EMPLOYEE_NUMBER_IS_ALREADY_IN_USE = (
 # Dialogs, module dialogs.open_files_dialog
 OPEN_FILES_DIALOG_ITEM_ACCESS = "Access"
 OPEN_FILES_DIALOG_ITEM_KB = "{size_kb:,} KB"
-OPEN_FILES_DIALOG_ITEM_KB_2 = "{size_kb:,.2f} KB"
+OPEN_FILES_DIALOG_ITEM_KB_DECIMALS = "{size_kb:,.2f} KB"
 # Dialogs, module dialogs.options.mcp_setup_tab
 MCP_SETUP_TAB_STATUS_READY_TO_CONNECT_CHECKED_OST_VISUALIZER = (
     "Ready to connect checked OST Visualizer files."
@@ -2571,7 +2573,7 @@ EXPORT_HANDLER_ITEM_PAGE = "Page"
 FILE_OPERATION_HANDLER_MESSAGE_OPENING_COULD_NOT_COMPLETE = (
     "Opening could not complete."
 )
-FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_4 = (
+FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_UNLOAD = (
     "A critical database setting could not be submitted before unload."
 )
 FILE_OPERATION_HANDLER_MESSAGE_OPENING_HAS_NOT_COMPLETED_WITHIN_THE = (
@@ -2610,32 +2612,32 @@ MAIN_WINDOW_MESSAGE_IMPORT_IS_NOT_AVAILABLE_FOR_THE = (
 )
 # Services, module services.ai_changeset_applier
 AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGE_WAS_NOT_SAVED = "The change was not saved."
-AI_CHANGESET_APPLIER_MESSAGE_A_PROPOSED_CHANGESET_CANNOT_BE_UNDONE = (
+AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_IS_STILL_A_PROPOSAL = (
     "The changeset is still a proposal, so there is nothing to undo."
 )
-AI_CHANGESET_APPLIER_MESSAGE_A_CHANGESET_WAITING_FOR_APPROVAL_CANNOT = (
+AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_IS_WAITING_FOR_APPROVAL = (
     "The changeset is waiting for approval, so there is nothing to undo."
 )
-AI_CHANGESET_APPLIER_MESSAGE_A_CHANGESET_BEING_APPLIED_CANNOT_BE = (
+AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_IS_STILL_BEING_APPLIED = (
     "The changeset is still being applied. Undo it after it finishes."
 )
-AI_CHANGESET_APPLIER_MESSAGE_THE_APPLIED_CHANGESET_HAS_NO_RECORD = (
+AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_WAS_APPLIED_BUT_ITS_RECORD_IS_MISSING = (
     "The changeset was applied, but its record of what it created is missing, so "
     "it cannot be undone."
 )
-AI_CHANGESET_APPLIER_MESSAGE_A_REJECTED_CHANGESET_CANNOT_BE_UNDONE = (
+AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_WAS_REJECTED = (
     "The changeset was rejected, so there is nothing to undo."
 )
-AI_CHANGESET_APPLIER_MESSAGE_A_DISCARDED_CHANGESET_CANNOT_BE_UNDONE = (
+AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_WAS_DISCARDED = (
     "The changeset was discarded, so there is nothing to undo."
 )
-AI_CHANGESET_APPLIER_MESSAGE_AN_EXPIRED_CHANGESET_CANNOT_BE_UNDONE = (
+AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_EXPIRED_BEFORE_IT_WAS_APPLIED = (
     "The changeset expired before it was applied, so there is nothing to undo."
 )
-AI_CHANGESET_APPLIER_MESSAGE_A_STALE_CHANGESET_CANNOT_BE_UNDONE = (
+AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_IS_OUT_OF_DATE = (
     "The changeset is out of date and was never applied, so there is nothing to undo."
 )
-AI_CHANGESET_APPLIER_MESSAGE_A_FAILED_CHANGESET_CANNOT_BE_UNDONE = (
+AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_FAILED_TO_APPLY = (
     "The changeset failed to apply, so there is nothing to undo."
 )
 AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_WAS_ALREADY_UNDONE = (
@@ -2676,7 +2678,7 @@ PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED = (
     "The overlay drawing for page {page_name} is missing or cannot be opened. Check "
     "the page's overlay file, then try again."
 )
-PDF_EXPORTER_MESSAGE_THE_OVERLAY_OF_PAGE_WAS_EXPORTED_AS_A_PICTURE = (
+PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY = (
     "Page {page_name} was exported as a picture because its overlay could not be "
     "kept as lines and text, so it looks less sharp when zoomed and its text "
     "cannot be searched."

@@ -16,9 +16,9 @@ from ost_visualizer.presentation.managers.waiting_changes_close_guard import (
 from ost_visualizer.presentation.texts import (
     WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY,
     WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT,
-    WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSED_WITH_CHANGES_NOT_SAVED,
+    WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSE_CANCELLED_CHANGES_WAIT_FOR_THE_CONNECTION,
+    WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_NOT_SAVED,
     WAITING_CHANGES_CLOSE_GUARD_LOG_THE_CONNECTION_CAME_BACK,
-    WAITING_CHANGES_CLOSE_GUARD_LOG_THE_USER_CHOSE_TO_WAIT,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_IS_WAITING,
     WAITING_CHANGES_CLOSE_GUARD_TITLE_CHANGES_NOT_SAVED_YET,
@@ -110,7 +110,8 @@ class WaitingChangesCloseGuardTests(unittest.TestCase):
         with self.assertLogs(_LOGGER, "INFO") as logged:
             self.button(box, WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT).click()
         self.assertIn(
-            WAITING_CHANGES_CLOSE_GUARD_LOG_THE_USER_CHOSE_TO_WAIT % 5,
+            WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSE_CANCELLED_CHANGES_WAIT_FOR_THE_CONNECTION
+            % 5,
             "\n".join(logged.output),
         )
         self.assertIsNone(self.guard.prompt)
@@ -122,7 +123,7 @@ class WaitingChangesCloseGuardTests(unittest.TestCase):
         with self.assertLogs(_LOGGER, "WARNING") as logged:
             self.button(box, WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY).click()
         self.assertIn(
-            WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSED_WITH_CHANGES_NOT_SAVED % 5,
+            WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_NOT_SAVED % 5,
             "\n".join(logged.output),
         )
         self.assertEqual(self.closed, [True])

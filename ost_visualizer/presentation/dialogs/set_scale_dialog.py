@@ -23,7 +23,7 @@ from ..texts import (
     SET_SCALE_DIALOG_MESSAGE_THE_SECOND_CUSTOM_SCALE_VALUE_IS_NOT,
     SET_SCALE_DIALOG_OPTION_APPLY_TO_ALL_PAGES,
     SET_SCALE_DIALOG_OPTION_CUSTOM_SCALE,
-    SET_SCALE_DIALOG_OPTION_PRE_DEFINED_SCALE,
+    SET_SCALE_DIALOG_OPTION_PREDEFINED_SCALE,
     SET_SCALE_DIALOG_TITLE_INVALID_SCALE,
     SET_SCALE_DIALOG_TITLE_SAVE_FAILED,
     SET_SCALE_DIALOG_TITLE_SET_SCALE,
@@ -109,7 +109,7 @@ class SetScaleDialog(QtWidgets.QDialog):
         self._style_combo.currentIndexChanged.connect(self._on_style_changed)
         form.addWidget(self._style_combo, 0, 1)
         self._predefined_radio = QtWidgets.QRadioButton(
-            SET_SCALE_DIALOG_OPTION_PRE_DEFINED_SCALE
+            SET_SCALE_DIALOG_OPTION_PREDEFINED_SCALE
         )
         self._predefined_radio.toggled.connect(self._on_scale_mode_changed)
         form.addWidget(

@@ -1,8 +1,12 @@
-from ..shared.texts import OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT
+from ..shared.texts import (
+    OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT_RETURN_AUTHORITATIVE_IDENTITIES,
+)
 
 
 def sql_import_writer_returned_no_result() -> RuntimeError:
-    return RuntimeError(OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT)
+    return RuntimeError(
+        OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT_RETURN_AUTHORITATIVE_IDENTITIES
+    )
 
 
 def pending_operations_not_a_list() -> ValueError:

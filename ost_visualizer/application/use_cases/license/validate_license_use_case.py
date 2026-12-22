@@ -6,11 +6,11 @@ from ....domain.repositories.i_license_api_client import ILicenseApiClient
 from ....domain.services.hardware_identity import HWID_VERSION
 from ....shared.texts import (
     VALIDATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONNECT_TO_LICENSE_SERVER_YOUR,
+    VALIDATE_LICENSE_USE_CASE_MESSAGE_FAILED_TO_DETERMINE_HARDWARE_ID,
     VALIDATE_LICENSE_USE_CASE_MESSAGE_NO_LICENSE_KEY_PROVIDED,
     VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_IS_VALID_UNTIL,
     VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RESPONSE_COULD_NOT,
     VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_WAS_ACCEPTED_BY_THE,
-    VALIDATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_DETERMINE_THIS_COMPUTER_S,
 )
 from ...dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
 from .utils.license_use_case import (
@@ -47,7 +47,7 @@ class ValidateLicenseUseCase:
         if not hwid:
             return create_error_result(
                 operation_status=LicenseOperationStatus.FAILED,
-                message=VALIDATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_DETERMINE_THIS_COMPUTER_S,
+                message=VALIDATE_LICENSE_USE_CASE_MESSAGE_FAILED_TO_DETERMINE_HARDWARE_ID,
             )
         success, response = self.api_client.validate(key_to_use, hwid)
         if success and response is not None:

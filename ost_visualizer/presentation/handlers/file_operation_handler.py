@@ -17,7 +17,7 @@ from ...domain.entities.database_descriptor import (
 )
 from ...domain.entities.file_state import FileEntry
 from ...shared.texts import (
-    DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_DATABASE_DID_NOT_COMPLETE,
+    DATABASE_MAINTENANCE_SERVICE_MESSAGE_DATABASE_MAINTENANCE_DID_NOT_COMPLETE,
 )
 from ..components.progress_dialog import ProgressDialog
 from ..dialogs.open_files_dialog import OpenFilesDialog
@@ -27,20 +27,24 @@ from ..dialogs.sql_database_dialog import (
 )
 from ..managers.ui_access_manager import Feature
 from ..texts import (
-    FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
-    FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_2,
-    FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_3,
-    FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_4,
     FILE_OPERATION_HANDLER_MESSAGE_A_DATABASE_COULD_NOT_BE_LOADED,
     FILE_OPERATION_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_UNLOAD,
     FILE_OPERATION_HANDLER_MESSAGE_CLOSE_OTHER_EDITORS_BEFORE_DATABASE_MAINTENANCE,
     FILE_OPERATION_HANDLER_MESSAGE_COMPACT_AND_REPAIR_THE_SELECTED_DATABASE,
+    FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SAVED_BEFORE_RECONNECTING,
+    FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SAVED_BEFORE_UNLOAD,
+    FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_RECONNECTING,
+    FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_UNLOAD,
     FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_LOAD,
     FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_UNLOAD,
+    FILE_OPERATION_HANDLER_MESSAGE_OPEN_FILES_STATE_NOT_SAVED_DATABASE_NOT_UNLOADED,
+    FILE_OPERATION_HANDLER_MESSAGE_OPEN_FILES_STATE_NOT_SAVED_NO_DATABASE_CHANGES,
     FILE_OPERATION_HANDLER_MESSAGE_OPENING_COULD_NOT_COMPLETE,
     FILE_OPERATION_HANDLER_MESSAGE_OPENING_HAS_NOT_COMPLETED_WITHIN_THE,
+    FILE_OPERATION_HANDLER_MESSAGE_SOME_TEMPORARY_FILES_COULD_NOT_BE_REMOVED,
+    FILE_OPERATION_HANDLER_MESSAGE_SQL_CREDENTIALS_NOT_FINALIZED_NO_DATABASE_CHANGES,
+    FILE_OPERATION_HANDLER_MESSAGE_SQL_CREDENTIALS_NOT_FINALIZED_STATE_NOT_RESTORED,
     FILE_OPERATION_HANDLER_MESSAGE_SQL_SERVER_SUPPORT_IS_UNAVAILABLE_IN,
-    FILE_OPERATION_HANDLER_MESSAGE_TEMPORARY_FILE_CLEANUP_FAILED,
     FILE_OPERATION_HANDLER_MESSAGE_THE_CHECKED_SQL_STATE_COULD_NOT,
     FILE_OPERATION_HANDLER_MESSAGE_THE_DATABASE_AND_CONNECTION_WERE_SAVED,
     FILE_OPERATION_HANDLER_MESSAGE_THE_DATABASE_COULD_NOT_BE_UNLOADED,
@@ -49,11 +53,7 @@ from ..texts import (
     FILE_OPERATION_HANDLER_MESSAGE_THE_DATABASE_WAS_CREATED_BUT_ITS_CREDENTIAL,
     FILE_OPERATION_HANDLER_MESSAGE_THE_EXISTING_SQL_COLLABORATION_SESSION_COULD,
     FILE_OPERATION_HANDLER_MESSAGE_THE_FINAL_CHECKED_DATABASE_STATE_COULD,
-    FILE_OPERATION_HANDLER_MESSAGE_THE_OPEN_FILES_STATE_COULD_NOT,
-    FILE_OPERATION_HANDLER_MESSAGE_THE_OPEN_FILES_STATE_COULD_NOT_2,
     FILE_OPERATION_HANDLER_MESSAGE_THE_SAVED_DATABASE_ENTRY_WAS_REMOVED,
-    FILE_OPERATION_HANDLER_MESSAGE_THE_SQL_CREDENTIALS_COULD_NOT_BE,
-    FILE_OPERATION_HANDLER_MESSAGE_THE_SQL_CREDENTIALS_COULD_NOT_BE_2,
     FILE_OPERATION_HANDLER_MESSAGE_THERE_IS_NO_FILE_CURRENTLY_LOADED,
     FILE_OPERATION_HANDLER_MESSAGE_THIS_SQL_SERVER_DATABASE_IS_ALREADY,
     FILE_OPERATION_HANDLER_MESSAGE_WAIT_FOR_THE_CURRENT_DATABASE_OPERATION,
@@ -81,7 +81,7 @@ def _require_prepared_maintenance(prepared, error: BaseException | None) -> None
         raise error
     if prepared is None:
         raise DatabaseMaintenanceError(
-            DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_DATABASE_DID_NOT_COMPLETE
+            DATABASE_MAINTENANCE_SERVICE_MESSAGE_DATABASE_MAINTENANCE_DID_NOT_COMPLETE
         )
 
 
@@ -205,7 +205,7 @@ class FileOperationHandler:
                     show_warning(
                         self.window,
                         FILE_OPERATION_HANDLER_TITLE_OPEN_FILES,
-                        FILE_OPERATION_HANDLER_MESSAGE_THE_OPEN_FILES_STATE_COULD_NOT_2,
+                        FILE_OPERATION_HANDLER_MESSAGE_OPEN_FILES_STATE_NOT_SAVED_NO_DATABASE_CHANGES,
                         exc,
                     )
                 else:
@@ -218,14 +218,14 @@ class FileOperationHandler:
                             show_warning(
                                 self.window,
                                 FILE_OPERATION_HANDLER_TITLE_OPEN_FILES,
-                                FILE_OPERATION_HANDLER_MESSAGE_THE_SQL_CREDENTIALS_COULD_NOT_BE_2,
+                                FILE_OPERATION_HANDLER_MESSAGE_SQL_CREDENTIALS_NOT_FINALIZED_STATE_NOT_RESTORED,
                                 rollback_error,
                             )
                         else:
                             show_warning(
                                 self.window,
                                 FILE_OPERATION_HANDLER_TITLE_OPEN_FILES,
-                                FILE_OPERATION_HANDLER_MESSAGE_THE_SQL_CREDENTIALS_COULD_NOT_BE,
+                                FILE_OPERATION_HANDLER_MESSAGE_SQL_CREDENTIALS_NOT_FINALIZED_NO_DATABASE_CHANGES,
                                 exc,
                             )
                     else:
@@ -398,7 +398,7 @@ class FileOperationHandler:
                 show_warning(
                     dialog,
                     FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR,
-                    FILE_OPERATION_HANDLER_MESSAGE_TEMPORARY_FILE_CLEANUP_FAILED,
+                    FILE_OPERATION_HANDLER_MESSAGE_SOME_TEMPORARY_FILES_COULD_NOT_BE_REMOVED,
                     exc,
                 )
             else:
@@ -453,7 +453,7 @@ class FileOperationHandler:
         for database_id, entry in sql_unloads.items():
             if not self._deferred_persistence.flush_for_file(entry.runtime_locator):
                 failures[database_id] = (
-                    FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_4
+                    FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_UNLOAD
                 )
                 pending.discard(database_id)
         applied = False
@@ -463,7 +463,7 @@ class FileOperationHandler:
             nonlocal applied
             if not success:
                 failures[database_id] = message or (
-                    FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_3
+                    FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SAVED_BEFORE_UNLOAD
                 )
             pending.discard(database_id)
             if pending or applied:
@@ -864,7 +864,7 @@ class FileOperationHandler:
                 show_warning(
                     self.window,
                     FILE_OPERATION_HANDLER_TITLE_RECONNECT_SQL_SERVER_DATABASE,
-                    FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
+                    FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_RECONNECTING,
                 )
                 return
             self._sql_collaboration.drain_database_mutations_async(
@@ -889,7 +889,7 @@ class FileOperationHandler:
                 self.window,
                 FILE_OPERATION_HANDLER_TITLE_RECONNECT_SQL_SERVER_DATABASE,
                 message
-                or FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_2,
+                or FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SAVED_BEFORE_RECONNECTING,
             )
             return
         self._stop_sql_connection_for_restart(database_id)
@@ -1033,7 +1033,7 @@ class FileOperationHandler:
         if not success:
             shown = (
                 message
-                or FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_3
+                or FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SAVED_BEFORE_UNLOAD
             )
             if exc is None:
                 show_warning(
@@ -1071,7 +1071,7 @@ class FileOperationHandler:
                 show_warning(
                     self.window,
                     FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
-                    FILE_OPERATION_HANDLER_MESSAGE_THE_OPEN_FILES_STATE_COULD_NOT,
+                    FILE_OPERATION_HANDLER_MESSAGE_OPEN_FILES_STATE_NOT_SAVED_DATABASE_NOT_UNLOADED,
                     exc,
                 )
                 return

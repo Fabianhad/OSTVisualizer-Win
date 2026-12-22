@@ -18,11 +18,11 @@ from ost_visualizer.domain.services.hardware_identity import HWID_VERSION
 from ost_visualizer.shared.texts import (
     ACTIVATE_LICENSE_USE_CASE_MESSAGE_ACTIVATION_SUCCEEDED_BUT_THE_LICENSE_COULD,
     ACTIVATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONNECT_TO_LICENSE_SERVER_PLEASE,
+    ACTIVATE_LICENSE_USE_CASE_MESSAGE_FAILED_TO_DETERMINE_HARDWARE_ID,
+    ACTIVATE_LICENSE_USE_CASE_MESSAGE_FAILED_TO_IDENTIFY_THE_CURRENT_WINDOWS,
     ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_KEY_IS_MISSING_OR_TOO,
     ACTIVATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RESPONSE_COULD_NOT,
-    ACTIVATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_DETERMINE_THIS_COMPUTER_S,
-    ACTIVATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_IDENTIFY_THE_CURRENT_WINDOWS,
-    LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RETURNED_AN_INVALID,
+    LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RETURNED_AN_INVALID_RESPONSE,
     LICENSE_USE_CASE_MESSAGE_THIS_LICENSE_HAS_BEEN_REVOKED_PLEASE,
 )
 
@@ -97,7 +97,7 @@ class ActivateLicenseUseCaseBranchTests(unittest.TestCase):
         self.assertEqual(result.operation_status, LicenseOperationStatus.FAILED)
         self.assertEqual(
             result.message,
-            ACTIVATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_DETERMINE_THIS_COMPUTER_S,
+            ACTIVATE_LICENSE_USE_CASE_MESSAGE_FAILED_TO_DETERMINE_HARDWARE_ID,
         )
         self.assertEqual(api_client.calls, [])
         self.assertEqual(records, [])
@@ -109,7 +109,7 @@ class ActivateLicenseUseCaseBranchTests(unittest.TestCase):
         self.assertEqual(result.operation_status, LicenseOperationStatus.FAILED)
         self.assertEqual(
             result.message,
-            ACTIVATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_IDENTIFY_THE_CURRENT_WINDOWS,
+            ACTIVATE_LICENSE_USE_CASE_MESSAGE_FAILED_TO_IDENTIFY_THE_CURRENT_WINDOWS,
         )
         self.assertEqual(
             [(r.levelno, r.getMessage()) for r in records],
@@ -157,7 +157,7 @@ class ActivateLicenseUseCaseBranchTests(unittest.TestCase):
         self.assertEqual(result.operation_status, LicenseOperationStatus.NETWORK_ERROR)
         self.assertEqual(
             result.message,
-            LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RETURNED_AN_INVALID,
+            LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RETURNED_AN_INVALID_RESPONSE,
         )
         self.assertEqual(model.updates, [])
         self.assertEqual(

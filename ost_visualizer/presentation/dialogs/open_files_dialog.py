@@ -44,7 +44,7 @@ from ..texts import (
     OPEN_FILES_DIALOG_HEADER_TYPE,
     OPEN_FILES_DIALOG_ITEM_ACCESS,
     OPEN_FILES_DIALOG_ITEM_KB,
-    OPEN_FILES_DIALOG_ITEM_KB_2,
+    OPEN_FILES_DIALOG_ITEM_KB_DECIMALS,
     OPEN_FILES_DIALOG_MESSAGE_ARE_YOU_SURE_YOU_WANT_TO,
     OPEN_FILES_DIALOG_MESSAGE_SQL_SERVER_SUPPORT_IS_UNAVAILABLE_IN,
     OPEN_FILES_DIALOG_MESSAGE_THE_SAVED_SQL_SERVER_CONNECTION_WAS,
@@ -336,7 +336,7 @@ class OpenFilesDialog(QtWidgets.QDialog):
             size_kb = size_bytes / 1024
             if size_kb.is_integer():
                 return OPEN_FILES_DIALOG_ITEM_KB.format(size_kb=int(size_kb))
-            return OPEN_FILES_DIALOG_ITEM_KB_2.format(size_kb=size_kb)
+            return OPEN_FILES_DIALOG_ITEM_KB_DECIMALS.format(size_kb=size_kb)
         except OSError as exc:
             logger.warning("Error getting file size for %s: %s", file_path, exc)
             return "N/A"

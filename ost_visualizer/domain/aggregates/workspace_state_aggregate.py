@@ -3,7 +3,7 @@ from copy import deepcopy
 
 from ...shared.texts import (
     WORKSPACE_STATE_LOG_KEPT,
-    WORKSPACE_STATE_LOG_NOT_KEPT,
+    WORKSPACE_STATE_LOG_NO_COPY_COULD_BE_KEPT,
     WORKSPACE_STATE_LOG_REPLACED,
 )
 from ..entities.workspace_state import WorkspaceState
@@ -37,7 +37,7 @@ class WorkspaceStateAggregate:
         try:
             kept = WORKSPACE_STATE_LOG_KEPT.format(name=self.repository.keep_aside())
         except OSError as exc:
-            kept = WORKSPACE_STATE_LOG_NOT_KEPT.format(error=exc)
+            kept = WORKSPACE_STATE_LOG_NO_COPY_COULD_BE_KEPT.format(error=exc)
         self.logger.warning(WORKSPACE_STATE_LOG_REPLACED, "; ".join(reasons), kept)
 
     def _log_unreadable_state(self, error: OSError) -> None:

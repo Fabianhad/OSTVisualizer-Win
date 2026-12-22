@@ -676,7 +676,7 @@ class OverlayExportFailureTests(_OverlayExportCase):
         self.assertEqual(
             result.warnings,
             (
-                texts.PDF_EXPORTER_MESSAGE_THE_OVERLAY_OF_PAGE_WAS_EXPORTED_AS_A_PICTURE.format(
+                texts.PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY.format(
                     page_name="Sheet A1"
                 ),
             ),

@@ -17,7 +17,7 @@ from ....shared.texts import (
     OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
-    OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT_2,
+    OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT_RETURN_ONE_BID,
 )
 from ...database.page_area_selection import canonicalize_page_area_settings
 from ...errors import sql_import_writer_returned_no_result
@@ -188,7 +188,9 @@ class OstImporter:
             raise sql_import_writer_returned_no_result()
         bid_map = value.get("bid_uids")
         if not isinstance(bid_map, dict) or len(bid_map) != 1:
-            raise RuntimeError(OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT_2)
+            raise RuntimeError(
+                OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT_RETURN_ONE_BID
+            )
         bid_uid = str(next(iter(bid_map.values())))
         bid_value = int(bid_uid)
         project_collection = ResourceRef("project_bids", target_project_uid or "orphan")

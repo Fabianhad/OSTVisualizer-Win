@@ -21,7 +21,7 @@ from ost_visualizer.application.use_cases.license.utils.license_use_case import 
 from ost_visualizer.domain.entities.license import LicenseStatus
 from ost_visualizer.shared.texts import (
     ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATED_VALID_UNTIL,
-    LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RETURNED_AN_INVALID_2,
+    LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RETURNED_AN_INVALID_EXPIRY_DATE,
     LICENSE_USE_CASE_MESSAGE_THIS_DEVICE_IS_NOT_CURRENTLY_ACTIVATED,
     VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_IS_VALID_UNTIL,
 )
@@ -459,6 +459,6 @@ class LicenseActivationContractTests(unittest.TestCase):
         self.assertIsNone(response)
         self.assertEqual(
             contract_error.message,
-            LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RETURNED_AN_INVALID_2,
+            LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RETURNED_AN_INVALID_EXPIRY_DATE,
         )
         self.assertEqual(contract_error.license_status, LicenseStatus.NETWORK_ERROR)

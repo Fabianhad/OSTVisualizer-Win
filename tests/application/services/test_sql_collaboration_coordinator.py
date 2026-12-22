@@ -135,7 +135,7 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_LOG_SQL_OPERATION_WAS_QUARANTINED,
     SQL_COLLABORATION_COORDINATOR_LOG_THE_PENDING_SQL_OPERATIONS_FILE_WAS_KEPT_ASIDE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_SENT_AS_THE_CONNECTION,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_WAS_SAVED_BUT_COULD_NOT_BE_SHOWN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_DURABLE_SQL_OPERATION_DOES_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_LIFECYCLE_CRITICAL_SQL_MUTATION_DID,
@@ -146,20 +146,22 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_EDIT_LEASE_REQUIRES_AT_LEAST,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_WERE_NOT_SAVED,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE_2,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_COLLABORATION_STOPPED_BEFORE_THE_EDIT_LEASE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_COLLABORATION_STOPPED_BEFORE_THE_EDIT_QUEUED,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_BID_WHILE_SNAPSHOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_ONE_CHANGE_WAS_NOT_SAVED,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_RECOVERING_THE_AUTHORITATIVE_SQL_STATE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOAD_THE_DATABASE_TO_SHOW,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOADING_THE_LATEST_CHANGES_FROM_THE_DATABASE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_CLEANUP_FAILED_FOR,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_CLOSING,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_AFTER_AN_UNEXPECTED,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_EDIT,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_EDIT_2,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTATION,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_DATABASE_OPENING_WAS_STOPPED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_EDIT_PERMISSIONS_OR_SCHEMA_TRUST,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_MUTATION_COMMITTED_BUT_PROJECTION_FAILED,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_MUTATION_COMMITTED_BUT_RECORD_NOT_UPDATED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COLLABORATION_SESSION_EXPIRED_WHILE_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_FAILED_SQL_COLLABORATION_WORKER_COULD,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_GEOMETRY_EDIT_LEASE_EXPIRED_BEFORE,
@@ -167,13 +169,7 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_CHANGE_FEED_WAS_RESET,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_CHANGE_TRACKING_CHECKPOINT_IS,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_SESSION_COULD_NOT,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_WORKER_COULD_NOT,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_WORKER_COULD_NOT_2,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_WORKER_COULD_NOT_3,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_WORKER_COULD_NOT_4,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_AFTER_ITS,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_BUT_ITS,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_BUT_ITS_2,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_WITHOUT_AN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_FAILED_BEFORE_IT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_COULD_NOT_BE,
@@ -181,6 +177,10 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_JOURNAL_COULD_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_JOURNAL_IS_UNAVAILABLE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_RUNTIME_CHANGED_BEFORE_THE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_COMPLETE_SESSION_CLEANUP,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_PUBLISH_EDIT_LEASE_LOSS,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_REJECT_PENDING_EDITS,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_REJECT_QUEUED_MUTATIONS,
     SQL_ERRORS_MESSAGE_SQL_SERVER_RETURNED_AN_UNEXPECTED_ERROR,
 )
 from tests.application.services import reconciliation_support
@@ -657,7 +657,7 @@ class SqlCollaborationCoordinatorCollaborationTests(
                 replace(
                     result,
                     outcome_status=MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
-                    message=SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_BUT_ITS,
+                    message=SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_MUTATION_COMMITTED_BUT_PROJECTION_FAILED,
                     commit_attempted=True,
                 )
             ],
@@ -2066,7 +2066,7 @@ class SqlCollaborationCoordinatorCollaborationTests(
                 self.assertEqual(
                     runtime.cleanup_errors,
                     [
-                        SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_WORKER_COULD_NOT_2
+                        SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_REJECT_PENDING_EDITS
                     ],
                 )
 
@@ -2129,7 +2129,7 @@ class SqlCollaborationCoordinatorCollaborationTests(
         self.assertEqual(
             runtime.cleanup_errors,
             [
-                SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_WORKER_COULD_NOT_4
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_PUBLISH_EDIT_LEASE_LOSS
             ],
         )
 
@@ -2505,7 +2505,7 @@ class SqlCollaborationCoordinatorProcessMutationRequestsTests(
                 self.assertEqual(
                     runtime.cleanup_errors,
                     [
-                        SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_WORKER_COULD_NOT
+                        SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_REJECT_QUEUED_MUTATIONS
                     ],
                 )
                 with patch.object(
@@ -2939,7 +2939,7 @@ class SqlCollaborationCoordinatorProcessMutationRequestsTests(
         self.assertFalse(runtime.healthy)
         self.assertEqual(
             results[0].message,
-            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_BUT_ITS_2,
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_MUTATION_COMMITTED_BUT_RECORD_NOT_UPDATED,
         )
         self.assertEqual(
             coordinator.status(runtime.database_id).state,
@@ -2951,7 +2951,9 @@ class SqlCollaborationCoordinatorProcessMutationRequestsTests(
                 for event, payload in coordinator._event_bus.published
                 if event is AppEvents.FULL_RECONCILIATION_REQUIRED
             ],
-            [SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT],
+            [
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_WAS_SAVED_BUT_COULD_NOT_BE_SHOWN
+            ],
         )
         # The recovering runtime is read-only: a follow-up edit is rejected
         # without re-running the committed write.
@@ -4144,7 +4146,9 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
                 for event, payload in events.published
                 if event is AppEvents.FULL_RECONCILIATION_REQUIRED
             ],
-            [SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT],
+            [
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_WAS_SAVED_BUT_COULD_NOT_BE_SHOWN
+            ],
         )
 
     def test_worker_services_heartbeat_between_queued_mutations(self):
@@ -4849,7 +4853,7 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
             [
                 EditLeaseResult(
                     False,
-                    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_EDIT,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_COLLABORATION_STOPPED_BEFORE_THE_EDIT_LEASE,
                 )
             ],
         )
@@ -4909,7 +4913,7 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
             [
                 EditLeaseResult(
                     False,
-                    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_EDIT_2,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_COLLABORATION_STOPPED_BEFORE_THE_EDIT_QUEUED,
                 )
             ],
         )
@@ -4975,7 +4979,7 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
             [
                 EditLeaseResult(
                     False,
-                    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_EDIT_2,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_COLLABORATION_STOPPED_BEFORE_THE_EDIT_QUEUED,
                 )
             ],
         )
@@ -5036,7 +5040,7 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
             [
                 EditLeaseResult(
                     False,
-                    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_EDIT,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_COLLABORATION_STOPPED_BEFORE_THE_EDIT_LEASE,
                 )
             ],
         )
@@ -9420,7 +9424,9 @@ class SqlCollaborationControlledRecoveryRequestTests(_SecondPassBase):
                     coordinator, AppEvents.FULL_RECONCILIATION_REQUIRED
                 )
             ],
-            [SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT],
+            [
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_WAS_SAVED_BUT_COULD_NOT_BE_SHOWN
+            ],
         )
         self.assertEqual(
             {
@@ -11269,7 +11275,7 @@ class SqlCollaborationEditRequestTests(_SecondPassBase):
                     [
                         EditLeaseResult(
                             False,
-                            SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_EDIT_2,
+                            SQL_COLLABORATION_COORDINATOR_MESSAGE_COLLABORATION_STOPPED_BEFORE_THE_EDIT_QUEUED,
                         )
                     ],
                 )
@@ -11298,7 +11304,7 @@ class SqlCollaborationEditRequestTests(_SecondPassBase):
             [
                 EditLeaseResult(
                     False,
-                    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_EDIT_2,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_COLLABORATION_STOPPED_BEFORE_THE_EDIT_QUEUED,
                 )
             ],
         )
@@ -11425,7 +11431,7 @@ class SqlCollaborationEventHandlerTests(_SecondPassBase):
         self.assertEqual(status.state, SynchronizationState.CONNECTING)
         self.assertEqual(
             status.message,
-            SQL_COLLABORATION_COORDINATOR_MESSAGE_RECOVERING_THE_AUTHORITATIVE_SQL_STATE,
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOADING_THE_LATEST_CHANGES_FROM_THE_DATABASE,
         )
         self.assertTrue(runtime.recovery_ready)
         self.assertTrue(runtime.recovery_attempted)
@@ -13280,7 +13286,7 @@ class SqlCollaborationWorkerRetryTests(_SecondPassBase):
         self.assertEqual(
             runtime.cleanup_errors,
             [
-                SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_COLLABORATION_WORKER_COULD_NOT_3
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_COMPLETE_SESSION_CLEANUP
             ],
         )
         coordinator2, runtime2 = self.ready_coordinator(cleanup_success=False)
@@ -14298,7 +14304,7 @@ class SqlCollaborationMutationProcessingTests(_SecondPassBase):
             [
                 (
                     MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
-                    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_BUT_ITS,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_MUTATION_COMMITTED_BUT_PROJECTION_FAILED,
                     True,
                 )
             ],
@@ -14663,7 +14669,7 @@ class SqlCollaborationSessionStartProjectionTests(_SecondPassBase):
         payload = (
             runtime.database_id,
             runtime.generation,
-            SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_A_CHANGE_WAS_SAVED_BUT_COULD_NOT_BE_SHOWN,
         )
         with self.assertLogs(
             "ost_visualizer.application.services.sql_collaboration_coordinator",
@@ -14903,7 +14909,7 @@ class SqlCollaborationRemoteBatchProjectionTests(_SecondPassBase):
                 )
             ],
             [
-                SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE_2
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_BID_WHILE_SNAPSHOT
             ],
         )
         self.assertEqual(runtime.reconciliation_count, 0)
@@ -15678,7 +15684,7 @@ class SqlCollaborationReleaseProcessingTests(_SecondPassBase):
             delivered[1],
             EditLeaseResult(
                 False,
-                SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_EDIT,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_COLLABORATION_STOPPED_BEFORE_THE_EDIT_LEASE,
             ),
         )
         # A draft that is no longer the runtime's active draft is denied as well.

@@ -5,8 +5,8 @@ from typing import ClassVar
 import pyodbc
 
 from ...shared.texts import (
-    SCHEMA_COMPATIBILITY_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED,
-    SCHEMA_COMPATIBILITY_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED_2,
+    SCHEMA_COMPATIBILITY_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED_COLUMN,
+    SCHEMA_COMPATIBILITY_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED_TABLE,
 )
 
 
@@ -55,10 +55,8 @@ class MdbSchemaInspector:
     def require_table(self, table_name: str) -> None:
         if self.table_exists(table_name):
             return
-        message = (
-            SCHEMA_COMPATIBILITY_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED.format(
-                table_name=table_name
-            )
+        message = SCHEMA_COMPATIBILITY_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED_TABLE.format(
+            table_name=table_name
         )
         raise UnsupportedMdbSchemaError(message)
 
@@ -68,10 +66,8 @@ class MdbSchemaInspector:
             return
         key = f"{table_name}.{column_name}"
         self.report.missing_required_columns.add(key)
-        message = (
-            SCHEMA_COMPATIBILITY_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED_2.format(
-                key=key
-            )
+        message = SCHEMA_COMPATIBILITY_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED_COLUMN.format(
+            key=key
         )
         raise UnsupportedMdbSchemaError(message)
 

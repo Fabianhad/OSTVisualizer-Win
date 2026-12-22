@@ -126,7 +126,7 @@ from ...texts import (
     PLAN_VIEW_VIEW_TOOLTIP_BOLD,
     PLAN_VIEW_VIEW_TOOLTIP_ITALIC,
     PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR,
-    PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR_2,
+    PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR_NAME,
     PLAN_VIEW_VIEW_TOOLTIP_UNDERLINE,
 )
 from ...utils.annotation_defaults import (
@@ -1273,7 +1273,7 @@ class TakeoffPlanView(
             QtCore.QSize(_TEXT_TOOL_COLOR_SWATCH_SIZE, _TEXT_TOOL_COLOR_SWATCH_SIZE)
         )
         self._condition_text_color_btn.setToolTip(
-            PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR_2.format(name=color.name())
+            PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR_NAME.format(name=color.name())
         )
 
     def _active_text_toolbar_item(self) -> QGraphicsTextItem | None:

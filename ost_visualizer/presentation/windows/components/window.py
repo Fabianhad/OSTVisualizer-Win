@@ -98,7 +98,7 @@ from ...texts import (
     COMPONENTS_WINDOW_MESSAGE_THE_NAMED_VIEW_COULD_NOT_BE,
     COMPONENTS_WINDOW_MESSAGE_THE_PAGE_COULD_NOT_BE_SHOWN,
     COMPONENTS_WINDOW_TITLE_DELETE_NAMED_VIEW,
-    COMPONENTS_WINDOW_TITLE_HOT_LINK_HISTORY,
+    COMPONENTS_WINDOW_TITLE_HOTLINK_HISTORY,
     COMPONENTS_WINDOW_TITLE_NAMED_VIEW,
     COMPONENTS_WINDOW_TITLE_OPEN_PAGE,
     NAMED_VIEWS_TOOLTIP,
@@ -3503,7 +3503,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             except AnnotationHistoryDependencyError as error:
                 show_warning(
                     self,
-                    COMPONENTS_WINDOW_TITLE_HOT_LINK_HISTORY,
+                    COMPONENTS_WINDOW_TITLE_HOTLINK_HISTORY,
                     str(error),
                     error,
                 )

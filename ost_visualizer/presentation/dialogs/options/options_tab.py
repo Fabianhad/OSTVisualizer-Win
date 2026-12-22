@@ -21,7 +21,7 @@ from ...texts import (
     OPTIONS_GROUP_AUTO_ZOOM,
     OPTIONS_GROUP_CONFIRMATIONS,
     OPTIONS_GROUP_PREFERENCES,
-    OPTIONS_GROUP_SNAP_ANGLE,
+    OPTIONS_GROUP_SNAP_SETTINGS,
     OPTIONS_LABEL_ADVANCED_MOUSE_CONTROLS,
     OPTIONS_LABEL_ALLOW_ADD_PAGE_FROM_TAKEOFF,
     OPTIONS_LABEL_AUTO_ZOOM_OFF,
@@ -333,7 +333,7 @@ class OptionsTab(QtWidgets.QWidget):
         column.addLayout(row)
 
     def _build_snap_angle_group(self) -> QtWidgets.QGroupBox:
-        group = QtWidgets.QGroupBox(OPTIONS_GROUP_SNAP_ANGLE)
+        group = QtWidgets.QGroupBox(OPTIONS_GROUP_SNAP_SETTINGS)
         layout = QtWidgets.QFormLayout(group)
         layout.setSpacing(COMPACT_SPACING)
         self.snap_to_grid_check = QtWidgets.QCheckBox(OPTIONS_LABEL_SNAP_TO_GRID)

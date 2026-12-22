@@ -68,10 +68,10 @@ from ...shared.texts import (
     WRITER_MESSAGE_THE_SQL_MUTATION_DID_NOT_RECORD,
     WRITER_MESSAGE_THE_SQL_PLACER_LOCK_BATCH_RETURNED,
     WRITER_MESSAGE_THE_SQL_ROWVERSION_VALIDATION_BATCH_RETURNED,
-    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED,
-    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_2,
-    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_3,
-    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_4,
+    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_DUPLICATE_RESOURCE_IDENTITIES,
+    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_DUPLICATE_RESOURCE_ORDINAL,
+    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_INCOMPLETE_RESULT,
+    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_INVALID_RESOURCE_ORDINAL,
     WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
     WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING,
     WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING_EDITED_BY_ANOTHER_USER,
@@ -84,7 +84,7 @@ from ...shared.texts import (
     WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY_ON,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
     WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
-    WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE,
+    WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_IS_MISSING_COLUMNS,
 )
 from ..database.annotation_storage import ANNOTATION_TYPE_BY_TABLE
 from ..database.bid_owned_identity import (
@@ -357,7 +357,9 @@ def _require_recorded_mutation(state: _SqlMutationState) -> None:
 
 
 def _write_schema_refusal(detail: str) -> SqlInfrastructureError:
-    error = sql_schema_mismatch(WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE)
+    error = sql_schema_mismatch(
+        WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_IS_MISSING_COLUMNS
+    )
     error.add_note(detail)
     return error
 
@@ -1223,18 +1225,26 @@ class SqlProjectWriter(MdbWriter):
         finally:
             cursor.close()
         if len(version_rows) != len(version_records):
-            raise RuntimeError(WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED)
+            raise RuntimeError(
+                WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_INCOMPLETE_RESULT
+            )
         versions = {}
         for ordinal, token in version_rows:
             index = int(ordinal)
             if index < 0 or index >= len(version_records):
-                raise RuntimeError(WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_3)
+                raise RuntimeError(
+                    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_INVALID_RESOURCE_ORDINAL
+                )
             resource = version_records[index].resource
             if resource in versions:
-                raise RuntimeError(WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_4)
+                raise RuntimeError(
+                    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_DUPLICATE_RESOURCE_ORDINAL
+                )
             versions[resource] = ConcurrencyToken.from_database(token)
         if len(versions) != len(version_records):
-            raise RuntimeError(WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_2)
+            raise RuntimeError(
+                WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_DUPLICATE_RESOURCE_IDENTITIES
+            )
         return versions
 
     @staticmethod

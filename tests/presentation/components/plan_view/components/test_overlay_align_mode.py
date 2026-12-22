@@ -347,7 +347,7 @@ class RejectionTests(_AlignFixture):
             ),
             (
                 [((100.0, 100.0), (100.0, 100.0)), ((120.0, 100.0), (600.0, 100.0))],
-                texts.PLAN_VIEW_ALIGN_MESSAGE_THE_OVERLAY_WOULD_STRETCH_TOO_MUCH,
+                texts.PLAN_VIEW_ALIGN_MESSAGE_THESE_POINTS_WOULD_STRETCH_THE_OVERLAY,
             ),
         ]
         for pairs, message in cases:
@@ -450,7 +450,9 @@ class ApplyTests(_AlignFixture):
         warning.assert_called_once()
         args, kwargs = warning.call_args
         self.assertEqual(args[1], texts.PLAN_VIEW_VIEW_TITLE_ALIGN_OVERLAY_IMAGE)
-        self.assertEqual(args[2], texts.PLAN_VIEW_ALIGN_MESSAGE_PICK_A_POINT_PAIR)
+        self.assertEqual(
+            args[2], texts.PLAN_VIEW_ALIGN_MESSAGE_CLICK_A_POINT_ON_THE_OVERLAY
+        )
         self.assertTrue(kwargs.get("validation"))
         self.assertEqual(view._cursor_mode, CURSOR_MODE_ALIGN_OVERLAY)
         self.assertEqual(self.saved, [])

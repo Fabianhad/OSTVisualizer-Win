@@ -115,9 +115,9 @@ from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_A_CONDITION_TYPE_IS_STILL_REFERENCED,
     PROJECT_WRITE_SERVICE_MESSAGE_A_PROPERTY_MUTATION_TAKEOFF_IS_NO,
     PROJECT_WRITE_SERVICE_MESSAGE_DATABASE_RELOAD_FAILED_AFTER_SAVING_CONDITION,
-    PROJECT_WRITE_SERVICE_MESSAGE_REASSIGNMENT_REQUIRES_EXACTLY_THE_ORIGINAL_CONDI,
-    PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_DUPLICATING_AND,
-    PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_EDITING_TAKEOFF,
+    PROJECT_WRITE_SERVICE_MESSAGE_REASSIGNMENT_REQUIRES_EXACTLY_THE_ORIGINAL_CONDITION,
+    PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_DUPLICATING_AND_REASSIGNING,
+    PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_EDITING_TAKEOFF,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_AREA_UPDATE_RETURNED_AN,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_TYPE_UPDATE_RETURNED_AN,
@@ -133,7 +133,7 @@ from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_DID_NOT_RETURN,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROPERTY_MUTATION_NO_LONGER_OWNS,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_SQL_MUTATION_RETURNED_AN_INCOMPLETE,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_NOT_SENT as NOT_SENT_AFTER_RESTART,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_NOT_SENT as NOT_SENT_AFTER_RESTART,
 )
 from tests.application.services.write_access_support import (
     _CapabilityService as _access__CapabilityService,
@@ -19927,7 +19927,7 @@ class ProjectWriteQueuedSaveSweepTests(unittest.TestCase):
         tokens.missing = {ResourceRef("page", "20", 7)}
         with self.assertRaisesRegex(
             ValueError,
-            PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_DUPLICATING_AND,
+            PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_DUPLICATING_AND_REASSIGNING,
         ):
             self._reassigning_duplicate(harness)
         self.assertEqual(harness.provider.requests, [])
@@ -21752,7 +21752,7 @@ class ProjectWriteWorkErrorMessageContractTests(unittest.TestCase):
             )
         self.assertEqual(
             str(raised.exception),
-            PROJECT_WRITE_SERVICE_MESSAGE_REASSIGNMENT_REQUIRES_EXACTLY_THE_ORIGINAL_CONDI,
+            PROJECT_WRITE_SERVICE_MESSAGE_REASSIGNMENT_REQUIRES_EXACTLY_THE_ORIGINAL_CONDITION,
         )
         self.assertEqual(harness.provider.requests, [])
 
@@ -21770,7 +21770,7 @@ class ProjectWriteWorkErrorMessageContractTests(unittest.TestCase):
             )
         self.assertEqual(
             str(raised.exception),
-            PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_DUPLICATING_AND,
+            PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_DUPLICATING_AND_REASSIGNING,
         )
         self.assertEqual(harness.provider.requests, [])
         (row,) = [
@@ -21784,7 +21784,7 @@ class ProjectWriteWorkErrorMessageContractTests(unittest.TestCase):
             submit(harness.service, lambda _result: None)
         self.assertEqual(
             str(raised.exception),
-            PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_EDITING_TAKEOFF,
+            PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_EDITING_TAKEOFF,
         )
         self.assertEqual(harness.provider.requests, [])
 

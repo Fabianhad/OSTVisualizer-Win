@@ -39,7 +39,7 @@ from ost_visualizer.infrastructure.mdb.schema_compatibility import (
 from ost_visualizer.shared.texts import (
     MDB_WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
     MDB_WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
-    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
+    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_COLUMNS,
 )
 from tests.helpers.mdb.operations import (
     _SqliteCursorWrapper,
@@ -1331,7 +1331,8 @@ class MdbWriterWriteContractTests(_SqliteWriterCase):
         # The person sees one sentence; the table, columns and operation are
         # developer detail kept as a note, so tracebacks in the log still name them.
         self.assertEqual(
-            str(missing.exception), MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE
+            str(missing.exception),
+            MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_COLUMNS,
         )
         self.assertEqual(
             missing.exception.__notes__,
@@ -1347,7 +1348,8 @@ class MdbWriterWriteContractTests(_SqliteWriterCase):
                 cursor, schema, "Items", {"Ghost": 1}, (), "add ghost"
             )
         self.assertEqual(
-            str(empty.exception), MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE
+            str(empty.exception),
+            MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_COLUMNS,
         )
         self.assertEqual(
             empty.exception.__notes__,
@@ -1448,7 +1450,8 @@ class MdbWriterWriteContractTests(_SqliteWriterCase):
                 cursor, schema, "Items", {"Ghost": 1}, (), "[UID]=?", [1], "retag"
             )
         self.assertEqual(
-            str(refused.exception), MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE
+            str(refused.exception),
+            MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_COLUMNS,
         )
         self.assertEqual(
             refused.exception.__notes__,

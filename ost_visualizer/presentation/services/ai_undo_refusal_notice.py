@@ -7,7 +7,7 @@ from shiboken6 import isValid
 from ...application.dtos.ai_takeoff_dtos import UntrustedText
 from ..texts import (
     AI_UNDO_REFUSAL_NOTICE_BUTTON_DISCARD_ENTRY,
-    AI_UNDO_REFUSAL_NOTICE_LABEL_COULD_NOT_BE_UNDONE,
+    AI_UNDO_REFUSAL_NOTICE_MESSAGE_COULD_NOT_BE_UNDONE,
     AI_UNDO_REFUSAL_NOTICE_MESSAGE_THE_ENTRY_COULD_NOT_BE_DISCARDED,
     AI_UNDO_REFUSAL_NOTICE_MESSAGE_YOUR_OLDER_UNDO_STEPS_STAY_BLOCKED,
     AI_UNDO_REFUSAL_NOTICE_TITLE_UNDO_AI_CHANGE,
@@ -43,7 +43,7 @@ class AiUndoRefusalNotice(QtCore.QObject):
         box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
         box.setText(
-            AI_UNDO_REFUSAL_NOTICE_LABEL_COULD_NOT_BE_UNDONE.format(
+            AI_UNDO_REFUSAL_NOTICE_MESSAGE_COULD_NOT_BE_UNDONE.format(
                 action_label=UntrustedText.of(label).value,
                 reason=UntrustedText.of(message).value,
             )

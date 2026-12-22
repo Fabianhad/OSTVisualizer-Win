@@ -57,9 +57,9 @@ from ...texts import (
     COVER_SHEET_DIALOG_HEADER_SHOW,
     COVER_SHEET_DIALOG_ITEM_CUSTOM,
     COVER_SHEET_DIALOG_ITEM_PAGE_SIZE,
+    COVER_SHEET_DIALOG_ITEM_PAGE_SIZE_INCHES,
+    COVER_SHEET_DIALOG_ITEM_PAGE_SIZE_METRIC,
     COVER_SHEET_DIALOG_ITEM_UNAVAILABLE,
-    COVER_SHEET_DIALOG_ITEM_X,
-    COVER_SHEET_DIALOG_ITEM_X_2,
     COVER_SHEET_DIALOG_LABEL_BASE_MEASUREMENT,
     COVER_SHEET_DIALOG_LABEL_BID_DATE,
     COVER_SHEET_DIALOG_LABEL_BID_TIME,
@@ -1054,9 +1054,13 @@ class CoverSheetDialog(QtWidgets.QDialog):
         for name, pw, ph in PREF_PAGE_SIZES:
             lw, lh = max(pw, ph), min(pw, ph)
             if lw >= _MIN_METRIC_PAGE_DIMENSION:
-                label = COVER_SHEET_DIALOG_ITEM_X_2.format(name=name, lh=lh, lw=lw)
+                label = COVER_SHEET_DIALOG_ITEM_PAGE_SIZE_METRIC.format(
+                    name=name, lh=lh, lw=lw
+                )
             else:
-                label = COVER_SHEET_DIALOG_ITEM_X.format(name=name, lh=lh, lw=lw)
+                label = COVER_SHEET_DIALOG_ITEM_PAGE_SIZE_INCHES.format(
+                    name=name, lh=lh, lw=lw
+                )
             self.combo_pref_page_size.addItem(label, (pw, ph))
         defaults_form.addRow(
             COVER_SHEET_DIALOG_LABEL_PAGE_SIZE, self.combo_pref_page_size

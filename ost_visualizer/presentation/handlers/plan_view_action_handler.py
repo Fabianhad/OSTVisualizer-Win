@@ -101,7 +101,7 @@ from ..texts import (
     PLAN_VIEW_ACTION_HANDLER_TITLE_ANNOTATION_TEXT,
     PLAN_VIEW_ACTION_HANDLER_TITLE_DATABASE_WRITE,
     PLAN_VIEW_ACTION_HANDLER_TITLE_DELETE_NAMED_VIEW,
-    PLAN_VIEW_ACTION_HANDLER_TITLE_HOT_LINK_HISTORY,
+    PLAN_VIEW_ACTION_HANDLER_TITLE_HOTLINK_HISTORY,
     PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE,
 )
 from ..utils.annotation_defaults import build_placed_annotation_spec
@@ -2164,7 +2164,7 @@ class PlanViewActionHandler:
         except AnnotationHistoryDependencyError as error:
             show_warning(
                 self._plan_view,
-                PLAN_VIEW_ACTION_HANDLER_TITLE_HOT_LINK_HISTORY,
+                PLAN_VIEW_ACTION_HANDLER_TITLE_HOTLINK_HISTORY,
                 str(error),
                 error,
             )

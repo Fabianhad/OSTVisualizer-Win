@@ -27,11 +27,11 @@ from ...shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_A_PROPERTY_MUTATION_TAKEOFF_IS_NO,
     PROJECT_WRITE_SERVICE_MESSAGE_AN_AI_CONDITION_COULD_NOT_BE,
     PROJECT_WRITE_SERVICE_MESSAGE_DATABASE_RELOAD_FAILED_AFTER_SAVING_CONDITION,
-    PROJECT_WRITE_SERVICE_MESSAGE_REASSIGNMENT_REQUIRES_EXACTLY_THE_ORIGINAL_CONDI,
-    PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_DUPLICATING_AND,
-    PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_EDITING_TAKEOFF,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT_2,
+    PROJECT_WRITE_SERVICE_MESSAGE_REASSIGNMENT_REQUIRES_EXACTLY_THE_ORIGINAL_CONDITION,
+    PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_DUPLICATING_AND_REASSIGNING,
+    PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_EDITING_TAKEOFF,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT_BE_CREATED,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT_BE_REMOVED,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITIONS_COULD_NOT_BE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_TAKEOFF_INSERTION_WAS_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_TAKEOFFS_COULD_NOT_BE,
@@ -102,7 +102,7 @@ from ...shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_INSERTION_RETURNED_AN_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_POSITION_UPDATE_WAS_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_ROTATION_UPDATE_WAS_INCOMPLETE,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_NOT_SENT,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_NOT_SENT,
 )
 from ..dtos.active_bid_locked_error import ActiveBidLockedError
 from ..dtos.ai_changeset_write_dtos import (
@@ -1267,7 +1267,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return (), ()
         if tuple(source_uids) != (assignment.condition_uid,):
             raise ValueError(
-                PROJECT_WRITE_SERVICE_MESSAGE_REASSIGNMENT_REQUIRES_EXACTLY_THE_ORIGINAL_CONDI
+                PROJECT_WRITE_SERVICE_MESSAGE_REASSIGNMENT_REQUIRES_EXACTLY_THE_ORIGINAL_CONDITION
             )
         bid_value = int(bid_uid)
         return (
@@ -3294,7 +3294,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             )
             if {item.resource for item in captured_versions} != set(guarded_resources):
                 raise ValueError(
-                    PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_EDITING_TAKEOFF
+                    PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_EDITING_TAKEOFF
                 )
         mutation_type = (
             CollaborationMutationType.ANNOTATION_UPDATE
@@ -4249,7 +4249,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 )
                 if new_folder is None:
                     raise RuntimeError(
-                        PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT_2
+                        PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT_BE_CREATED
                     )
                 folder_uid = str(new_folder)
                 created_folder = True
@@ -4383,7 +4383,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 database_id, [plan.folder_uid]
             ):
                 raise RuntimeError(
-                    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT
+                    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT_BE_REMOVED
                 )
             for uid in plan.takeoff_uids:
                 recorder.record(
@@ -4521,7 +4521,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             }:
                 self._event_bus.publish(
                     AppEvents.STATUS_NOTICE,
-                    message=SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_FROM_BEFORE_THE_RESTART_NOT_SENT.format(
+                    message=SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_NOT_SENT.format(
                         kinds=waiting_change_kinds((change.mutation_type,))
                     ),
                 )
@@ -6274,7 +6274,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             )
             if {item.resource for item in captured_versions} != set(guarded_resources):
                 raise ValueError(
-                    PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_DUPLICATING_AND
+                    PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_DUPLICATING_AND_REASSIGNING
                 )
 
         def duplicate(recorder):

@@ -73,10 +73,10 @@ from ...texts import (
     IMAGE_SHOW_MODE_ITEM_ORIGINAL,
     IMAGE_SHOW_MODE_ITEM_OVERLAY,
     PDF_EXPORTER_LABEL_TAKEOFF,
+    PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED,
-    PDF_EXPORTER_MESSAGE_THE_OVERLAY_OF_PAGE_WAS_EXPORTED_AS_A_PICTURE,
 )
 from ...utils.image_show_mode import mode_to_flags
 from ..core.geometry.ost_linear_geom import (
@@ -649,7 +649,7 @@ class PDFExporter:
                 export_data, page, page_info, temp_dir
             )
             warnings.append(
-                PDF_EXPORTER_MESSAGE_THE_OVERLAY_OF_PAGE_WAS_EXPORTED_AS_A_PICTURE.format(
+                PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY.format(
                     page_name=self._page_display_name(page)
                 )
             )

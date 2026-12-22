@@ -99,7 +99,7 @@ from ost_visualizer.presentation.texts import (
     PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATIONS_COULD_NOT_BE_SAVED,
     PLAN_VIEW_ACTION_HANDLER_TITLE_DATABASE_WRITE,
     PLAN_VIEW_ACTION_HANDLER_TITLE_DELETE_NAMED_VIEW,
-    PLAN_VIEW_ACTION_HANDLER_TITLE_HOT_LINK_HISTORY,
+    PLAN_VIEW_ACTION_HANDLER_TITLE_HOTLINK_HISTORY,
     PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE,
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE,
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE,
@@ -17089,7 +17089,7 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
             undo.redo()
         warning.assert_called_once_with(
             plan_view,
-            PLAN_VIEW_ACTION_HANDLER_TITLE_HOT_LINK_HISTORY,
+            PLAN_VIEW_ACTION_HANDLER_TITLE_HOTLINK_HISTORY,
             HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
             Raised(
                 "AnnotationHistoryDependencyError",
@@ -17129,7 +17129,7 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
             undo.undo()
         warning.assert_called_once_with(
             plan_view,
-            PLAN_VIEW_ACTION_HANDLER_TITLE_HOT_LINK_HISTORY,
+            PLAN_VIEW_ACTION_HANDLER_TITLE_HOTLINK_HISTORY,
             HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
             Raised(
                 "AnnotationHistoryDependencyError",

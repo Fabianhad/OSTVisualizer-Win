@@ -17,10 +17,10 @@ from ..config import (
 from ..texts import (
     UPDATE_DIALOG_BUTTON_NO_LATER,
     UPDATE_DIALOG_BUTTON_YES_DOWNLOAD,
-    UPDATE_DIALOG_LABEL_A_HREF_VIEW_FULL_RELEASE_NOTES,
     UPDATE_DIALOG_LABEL_A_NEW_VERSION_OF_OST_VISUALIZER,
     UPDATE_DIALOG_LABEL_CHANGELOG,
     UPDATE_DIALOG_LABEL_UPDATE_AVAILABLE,
+    UPDATE_DIALOG_LABEL_VIEW_FULL_RELEASE_NOTES,
     UPDATE_DIALOG_MESSAGE_NO_RELEASE_NOTES_ARE_AVAILABLE,
     UPDATE_DIALOG_TITLE_UPDATE_AVAILABLE,
 )
@@ -127,7 +127,7 @@ class UpdateDialog(QtWidgets.QDialog):
         link_url = self.version_info.release_url or self.version_info.release_notes_url
         if link_url:
             return QtWidgets.QLabel(
-                UPDATE_DIALOG_LABEL_A_HREF_VIEW_FULL_RELEASE_NOTES.format(
+                UPDATE_DIALOG_LABEL_VIEW_FULL_RELEASE_NOTES.format(
                     escape=html.escape(link_url, quote=True)
                 ),
                 self,

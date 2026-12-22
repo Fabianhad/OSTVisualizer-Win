@@ -6,8 +6,8 @@ from dataclasses import dataclass, replace
 from ...shared.texts import (
     AI_CHANGESET_LABEL_AI_SLAB,
     AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_CREATE_AT_MOST,
-    AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_HOLD_AT_MOST,
-    AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_HOLD_AT_MOST_2,
+    AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_HOLD_AT_MOST_TAKEOFFS,
+    AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_HOLD_AT_MOST_VERTICES,
     AI_CHANGESET_MESSAGE_A_POLYGON_MAY_HAVE_AT_MOST,
     AI_CHANGESET_MESSAGE_A_POLYGON_MUST_ENCLOSE_AN_AREA,
     AI_CHANGESET_MESSAGE_A_POLYGON_NEEDS_AT_LEAST_THREE,
@@ -380,7 +380,7 @@ class AiChangeset:
         if len(self.takeoffs) > MAX_CHANGESET_TAKEOFFS:
             raise ChangesetError(
                 ERROR_CHANGESET_TOO_LARGE,
-                AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_HOLD_AT_MOST.format(
+                AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_HOLD_AT_MOST_TAKEOFFS.format(
                     max_changeset_takeoffs=MAX_CHANGESET_TAKEOFFS
                 ),
             )
@@ -403,7 +403,7 @@ class AiChangeset:
         if self.vertex_count > MAX_CHANGESET_VERTICES:
             raise ChangesetError(
                 ERROR_CHANGESET_TOO_LARGE,
-                AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_HOLD_AT_MOST_2.format(
+                AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_HOLD_AT_MOST_VERTICES.format(
                     max_changeset_vertices=MAX_CHANGESET_VERTICES
                 ),
             )

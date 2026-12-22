@@ -32,7 +32,7 @@ from ost_visualizer.infrastructure.mdb.xml_documents import (
     parse_xml_text,
 )
 from ost_visualizer.shared.texts import (
-    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
+    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_COLUMNS,
     PAGE_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
 )
 from tests.helpers.mdb.import_export_support import (
@@ -1804,7 +1804,7 @@ class PageOperationsRealContractTests(unittest.TestCase):
 
         self.assertEqual(
             str(logs.records[0].exc_info[1]),
-            MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
+            MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_COLUMNS,
         )
         self.assertEqual(
             logs.records[0].exc_info[1].__notes__,
