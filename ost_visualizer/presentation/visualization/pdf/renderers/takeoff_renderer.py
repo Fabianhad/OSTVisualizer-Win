@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import Any
 
 from PySide6.QtCore import QPointF, Qt
@@ -65,9 +66,9 @@ class TakeoffRenderer:
         uid: str,
         condition_uid: str,
         *,
-        is_negative: bool = False,
         takeoff: Takeoff | None = None,
         hole_positions: list[list[float]] | None = None,
+        attachments: Sequence[Condition] = (),
     ) -> QGraphicsItem | list[QGraphicsItem]:
         pattern_type = condition.pattern or 1
         qcolor = QColor(color)
@@ -113,7 +114,7 @@ class TakeoffRenderer:
                     pitem.setData(0, uid)
                     pitem.setData(1, condition_uid)
                 items.extend(pattern_items)
-        if is_negative:
+        if takeoff is not None and takeoff.is_negative:
             neg_indicator = self._create_negative_indicator(path)
             if neg_indicator is not None:
                 for ind_item in (neg_indicator, *neg_indicator.childItems()):
@@ -121,7 +122,7 @@ class TakeoffRenderer:
                     ind_item.setData(1, condition_uid)
                 items.append(neg_indicator)
         label_items = self._create_condition_label_items(
-            path, condition, qcolor, uid, takeoff, hole_positions
+            path, condition, qcolor, uid, takeoff, hole_positions, attachments
         )
         items.extend(label_items)
         return items if len(items) > 1 else items[0]
@@ -152,11 +153,14 @@ class TakeoffRenderer:
         uid: str,
         takeoff: Takeoff | None,
         hole_positions: list[list[float]] | None,
+        attachments: Sequence[Condition],
     ) -> list[QGraphicsTextItem]:
         labels: list[QGraphicsTextItem] = []
         dimension_label: QGraphicsTextItem | None = None
         if condition.is_area and condition.display_dimension:
-            text = self._dimension_label_text(condition, takeoff, hole_positions)
+            text = self._dimension_label_text(
+                condition, takeoff, hole_positions, attachments
+            )
             if text:
                 dimension_label = self._create_centered_condition_text_item(
                     path,
@@ -341,6 +345,7 @@ class TakeoffRenderer:
         condition,
         takeoff: Takeoff | None,
         hole_positions: list[list[float]] | None,
+        attachments: Sequence[Condition] = (),
     ) -> str:
         if takeoff is None:
             return ""
@@ -359,6 +364,13 @@ class TakeoffRenderer:
                 thickness=condition.thickness,
                 position=takeoff.position,
                 hole_positions=hole_positions,
+                attachment_footprint=sum(
+                    attachment.width * attachment.depth for attachment in attachments
+                ),
+                attachment_perimeter=sum(
+                    2.0 * (attachment.width + attachment.depth)
+                    for attachment in attachments
+                ),
                 rise=condition.rise,
                 run=condition.run,
                 grid_size1=condition.grid_size1,
@@ -501,6 +513,7 @@ class TakeoffRenderer:
         color: str,
         opacity: float = 0.5,
         line_width: float = 2.0,
+        attachments: Sequence[Condition] = (),
     ) -> QGraphicsPathItem | list[QGraphicsPathItem] | None:
         position = self._cs.parse_position(takeoff.position)
         if not position or len(position) < _POINT_COORDINATE_COUNT:
@@ -508,7 +521,6 @@ class TakeoffRenderer:
         path = self._create_path(condition, position, takeoff)
         if path is None or path.isEmpty():
             return None
-        is_negative = takeoff.is_negative
         return self._build_item(
             path,
             condition,
@@ -517,9 +529,9 @@ class TakeoffRenderer:
             line_width,
             takeoff.uid,
             takeoff.condition_uid,
-            is_negative=is_negative,
             takeoff=takeoff,
             hole_positions=None,
+            attachments=attachments,
         )
 
     def _create_path(
@@ -644,6 +656,7 @@ class TakeoffRenderer:
             self.set_page_info(page_info)
         takeoff_map = {t.uid: t for t in takeoffs}
         area_holes_map: dict[str, list[Takeoff]] = {}
+        area_attachments_map: dict[str, list[Condition]] = {}
         child_uids: set = set()
         for takeoff in takeoffs:
             parent_uid = takeoff.parent_uid
@@ -665,6 +678,14 @@ class TakeoffRenderer:
                     ):
                         area_holes_map.setdefault(parent_uid, []).append(takeoff)
                         child_uids.add(takeoff.uid)
+                    elif (
+                        child_condition
+                        and child_condition.is_attachment
+                        and takeoff.page_uid == parent.page_uid
+                    ):
+                        area_attachments_map.setdefault(parent_uid, []).append(
+                            child_condition
+                        )
         items = []
         for takeoff in takeoffs:
             takeoff_uid = takeoff.uid
@@ -686,12 +707,19 @@ class TakeoffRenderer:
             color = color_entry.hex
             item_opacity = color_entry.opacity
             holes = area_holes_map.get(takeoff_uid, [])
+            attachments = area_attachments_map.get(takeoff_uid, [])
             if holes and condition.condition_type == Condition.TYPE_AREA:
                 result = self._create_area_with_holes(
-                    takeoff, condition, holes, color, item_opacity
+                    takeoff, condition, holes, color, item_opacity, attachments
                 )
             else:
-                result = self._create_path_item(takeoff, condition, color, item_opacity)
+                result = self._create_path_item(
+                    takeoff,
+                    condition,
+                    color,
+                    item_opacity,
+                    attachments=attachments,
+                )
             if result:
                 items.append((takeoff_uid, result))
         for hole_uid in child_uids:
@@ -726,6 +754,7 @@ class TakeoffRenderer:
         holes: list[dict],
         color: str,
         opacity: float,
+        attachments: Sequence[Condition],
     ) -> QGraphicsPathItem | list[QGraphicsPathItem] | None:
         position = self._cs.parse_position(takeoff.position)
         if (
@@ -752,7 +781,6 @@ class TakeoffRenderer:
                 parent_path = parent_path.subtracted(hole_path)
         if parent_path.isEmpty():
             return None
-        is_negative = takeoff.is_negative
         return self._build_item(
             parent_path,
             condition,
@@ -761,7 +789,7 @@ class TakeoffRenderer:
             2.0,
             takeoff.uid,
             takeoff.condition_uid,
-            is_negative=is_negative,
             takeoff=takeoff,
             hole_positions=[hole.position for hole in holes if hole.position],
+            attachments=attachments,
         )

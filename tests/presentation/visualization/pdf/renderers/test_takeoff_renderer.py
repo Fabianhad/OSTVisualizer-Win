@@ -1,7 +1,9 @@
 import math
 import os
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
+from typing import ClassVar
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -14,17 +16,33 @@ from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsTextItem,
 )
+from shiboken6 import delete
 
 from ost_visualizer.domain.entities import pattern as pattern_values, shape as shapes
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.services.condition_quantity_service import (
+    compute_page_quantities,
+)
+from ost_visualizer.domain.services.uom_service import (
+    CALC_AREA,
+    CALC_AREA_MINUS_ATTACHMENTS,
+    CALC_AREA_PERIMETER,
+    CALC_AREA_VOLUME,
+    CALC_PERIMETER_PLUS_ATTACHMENTS,
+    CALC_TILE_COUNT_VISIBLE,
+    CALC_VOLUME_MINUS_ATTACHMENTS,
+)
 from ost_visualizer.presentation.components.plan_view.components.zoom_handler import (
     ZoomHandlerMixin,
 )
+from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.visualization.pdf.renderers.takeoff_renderer import (
     TakeoffRenderer,
 )
+from tests.presentation.components.plan_view import overlay_support as plan_support
 
 _LINE_ELEMENT_COUNT = 2
 _HORIZONTAL_EPSILON = 1e-9
@@ -225,42 +243,6 @@ class TakeoffRendererConditionBehaviorTests(unittest.TestCase):
         self.assertNotEqual(name_center, dimension_center)
         self.assertGreater(len(grid_items), 1)
 
-    def test_linear_horizontal_pattern_follows_linear_direction(self):
-        condition = Condition(
-            uid="c1",
-            condition_type=Condition.TYPE_LINEAR,
-            color_fill=0,
-            pattern=pattern_values.HORIZONTAL,
-            spacing=2.0,
-            thickness=8.0,
-        )
-        takeoff = Takeoff(
-            uid="t1",
-            condition_uid="c1",
-            position=[0.0, 0.0, 20.0, 20.0],
-        )
-        items = self._render_takeoff_items(condition, takeoff)
-        pattern_item = items[1]
-        self._assert_parallel_angle(self._path_line_angle(pattern_item), math.pi / 4.0)
-
-    def test_linear_vertical_pattern_is_perpendicular_to_linear_direction(self):
-        condition = Condition(
-            uid="c1",
-            condition_type=Condition.TYPE_LINEAR,
-            color_fill=0,
-            pattern=pattern_values.VERTICAL,
-            spacing=2.0,
-            thickness=8.0,
-        )
-        takeoff = Takeoff(
-            uid="t1",
-            condition_uid="c1",
-            position=[0.0, 0.0, 20.0, 20.0],
-        )
-        items = self._render_takeoff_items(condition, takeoff)
-        pattern_item = items[1]
-        self._assert_parallel_angle(self._path_line_angle(pattern_item), -math.pi / 4.0)
-
     def test_oriented_linear_diagonal_pattern_uses_configured_spacing(self):
         condition = Condition(
             uid="c1",
@@ -344,23 +326,6 @@ class TakeoffRendererConditionBehaviorTests(unittest.TestCase):
                     self.assertEqual(item.pen().capStyle(), Qt.PenCapStyle.FlatCap)
                     self._assert_line_avoids_rect(item, 8.0, 8.0, 12.0, 12.0)
 
-    def test_area_linear_pattern_without_backout_still_renders_lines(self):
-        condition = Condition(
-            uid="c1",
-            condition_type=Condition.TYPE_AREA,
-            color_fill=0,
-            pattern=pattern_values.HORIZONTAL,
-            spacing=2.0,
-        )
-        takeoff = Takeoff(
-            uid="t1",
-            condition_uid="c1",
-            position=[0.0, 0.0, 20.0, 0.0, 20.0, 20.0, 0.0, 20.0],
-        )
-        items = self._render_takeoff_items(condition, takeoff)
-        pattern_items = self._line_path_items(items[1:])
-        self.assertGreater(len(pattern_items), 0)
-
     def test_area_solid_fill_excludes_backout_hole(self):
         condition = Condition(
             uid="c1",
@@ -422,40 +387,6 @@ class TakeoffRendererConditionBehaviorTests(unittest.TestCase):
         anchor = renderer._path_centroid(visible_path)
         self.assertIsNotNone(anchor)
         self.assertTrue(visible_path.contains(QtCore.QPointF(*anchor)))
-
-    def test_area_display_name_uses_centroid_when_dimension_is_not_present(self):
-        renderer = TakeoffRenderer(FakeCoordinateSystem(), FakeColorService())
-        condition = Condition(
-            uid="c1",
-            name="Area Label",
-            condition_type=Condition.TYPE_AREA,
-            color_fill=0,
-            pattern=0,
-            spacing=0.0,
-            display_name=True,
-            display_dimension=False,
-        )
-        takeoff = Takeoff(
-            uid="t1",
-            condition_uid="c1",
-            position=[0.0, 0.0, 12.0, 0.0, 12.0, 12.0, 0.0, 12.0],
-        )
-        rendered = renderer.create_all_path_items(
-            [takeoff],
-            {"c1": condition},
-            {"c1": SimpleNamespace(hex="#123456", opacity=1.0)},
-            inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
-        )
-        items = rendered[0][1]
-        items = items if isinstance(items, list) else [items]
-        name_label = next(
-            item
-            for item in items
-            if isinstance(item, QGraphicsTextItem) and item.data(3) == "display_name"
-        )
-        name_center = name_label.mapToScene(name_label.boundingRect().center())
-        self.assertAlmostEqual(name_center.x(), 6.0)
-        self.assertAlmostEqual(name_center.y(), 6.0)
 
     def test_area_display_dimension_uses_negative_indicator_centroid_anchor(self):
         renderer = TakeoffRenderer(FakeCoordinateSystem(), FakeColorService())
@@ -539,7 +470,7 @@ class TakeoffRendererConditionBehaviorTests(unittest.TestCase):
             ]
         )
 
-    def test_condition_label_style_fields_render_after_overlay_rebuild(self):
+    def test_each_condition_label_uses_its_own_style_fields(self):
         renderer = TakeoffRenderer(FakeCoordinateSystem(), FakeColorService())
         condition = Condition(
             uid="c1",
@@ -920,11 +851,9 @@ class _CoordinateSystem:
         return float(value)
 
 
-class _ColorService:
-    def get_2d_color_for_takeoff(
-        self, takeoff, _condition, color_map, _selections=None, *, inactive_object_color
-    ):
-        return color_map[takeoff.condition_uid]
+class _DoubledUnits(_CoordinateSystem):
+    def ost_to_pdf_points(self, value):
+        return 2.0 * float(value)
 
 
 def _colors(condition_uid="c1", hex_color="#123456", opacity=1.0):
@@ -937,10 +866,10 @@ class _AppCase(unittest.TestCase):
         cls._app = QApplication.instance() or QApplication([])
 
     def renderer(self, **kwargs):
-        return TakeoffRenderer(_CoordinateSystem(**kwargs), _ColorService())
+        return TakeoffRenderer(_CoordinateSystem(**kwargs), FakeColorService())
 
     def render(self, takeoffs, conditions, cs=None, color_map=None, **kwargs):
-        renderer = TakeoffRenderer(cs or _CoordinateSystem(), _ColorService())
+        renderer = TakeoffRenderer(cs or _CoordinateSystem(), FakeColorService())
         conditions = (
             conditions
             if isinstance(conditions, dict)
@@ -995,6 +924,22 @@ def _square(x, y, size):
     return [x, y, x + size, y, x + size, y + size, x, y + size]
 
 
+def _area(uid, position, condition_uid="c1", **kwargs):
+    return Takeoff(uid=uid, condition_uid=condition_uid, position=position, **kwargs)
+
+
+def _dimension_text(rendered, uid):
+    return next(
+        item.toPlainText()
+        for item in dict(rendered)[uid]
+        if item.data(3) == "display_dimension"
+    )
+
+
+def _is_filled(item):
+    return item.brush().style() == Qt.BrushStyle.SolidPattern
+
+
 class PrimaryItemTests(_AppCase):
     def test_the_main_item_is_a_cosmetic_outline_with_the_translucent_fill(self):
         condition = _area_condition()
@@ -1010,6 +955,39 @@ class PrimaryItemTests(_AppCase):
         self.assertEqual(item.brush().color().name(), "#336699")
         self.assertAlmostEqual(item.brush().color().alphaF(), 0.5, places=2)
         self.assertEqual((item.data(0), item.data(1)), ("t1", "c1"))
+
+    def test_the_color_service_decides_the_color_from_the_whole_request(self):
+        requests = []
+
+        class RecordingColors:
+            def get_2d_color_for_takeoff(self, *args, **kwargs):
+                requests.append((args, kwargs))
+                return SimpleNamespace(hex="#00ff00", opacity=0.25)
+
+        condition = _area_condition()
+        takeoff = _area("t", _square(0, 0, 20))
+        colors = _colors()
+        selections = {"page": "area"}
+        ((_uid, item),) = TakeoffRenderer(
+            _CoordinateSystem(), RecordingColors()
+        ).create_all_path_items(
+            [takeoff],
+            {"c1": condition},
+            colors,
+            page_area_selections=selections,
+            inactive_object_color="#010203",
+        )
+        self.assertEqual(
+            requests,
+            [
+                (
+                    (takeoff, condition, colors, selections),
+                    {"inactive_object_color": "#010203"},
+                )
+            ],
+        )
+        self.assertEqual(item.pen().color(), QColor("#00ff00"))
+        self.assertAlmostEqual(item.brush().color().alphaF(), 0.25, places=2)
 
     def test_a_backed_out_area_keeps_the_same_outline_style(self):
         condition = _area_condition()
@@ -1037,11 +1015,11 @@ class PrimaryItemTests(_AppCase):
 
     def test_the_coordinate_system_is_exposed(self):
         cs = _CoordinateSystem()
-        self.assertIs(TakeoffRenderer(cs, _ColorService()).coordinate_system, cs)
+        self.assertIs(TakeoffRenderer(cs, FakeColorService()).coordinate_system, cs)
 
     def test_page_info_reaches_the_coordinate_system_only_when_given(self):
         cs = _CoordinateSystem()
-        renderer = TakeoffRenderer(cs, _ColorService())
+        renderer = TakeoffRenderer(cs, FakeColorService())
         condition = _line_condition()
         takeoff = Takeoff(uid="t1", condition_uid="c1", position=[0.0, 0.0, 10.0, 0.0])
         for page_info in (None, {}):
@@ -1070,6 +1048,40 @@ class PrimaryItemTests(_AppCase):
         )
         self.assertIsInstance(item, QGraphicsPathItem)
         self.assertEqual((item.data(0), item.data(1)), ("u", "c"))
+
+
+class SkippedTakeoffTests(_AppCase):
+    def test_a_takeoff_without_a_drawable_shape_is_dropped(self):
+        count = Condition(uid="c1", condition_type=Condition.TYPE_COUNT)
+        line = _line_condition()
+        cases = {
+            "unknown type": (Condition(uid="c1", condition_type=9), [100.0, 50.0]),
+            "zero-length linear": (line, [5.0, 5.0, 5.0, 5.0]),
+            "linear without a position": (line, []),
+            "linear with three values": (line, [1.0, 2.0, 3.0]),
+            "count with one value": (count, [5.0]),
+        }
+        for label, (condition, position) in cases.items():
+            for cs in (_CoordinateSystem(), FakeCoordinateSystem()):
+                with self.subTest(label, coordinate_system=type(cs).__name__):
+                    takeoff = Takeoff(uid="t", condition_uid="c1", position=position)
+                    self.assertEqual(self.render([takeoff], [condition], cs), [])
+
+    def test_takeoffs_after_a_skipped_one_are_still_drawn(self):
+        square = _square(0, 0, 5)
+        skipped = {
+            "backout": _area("s", square, parent_uid="p"),
+            "missing condition": _area("s", square, "gone"),
+            "missing color": _area("s", square, "c2"),
+        }
+        for label, takeoff in skipped.items():
+            with self.subTest(label):
+                rendered = self.render(
+                    [_area("p", _square(0, 0, 9)), takeoff, _area("last", square)],
+                    [_area_condition(), _area_condition(uid="c2")],
+                    color_map=_colors(),
+                )
+                self.assertEqual([uid for uid, _ in rendered][:2], ["p", "last"])
 
 
 class PatternOwnershipTests(_AppCase):
@@ -1103,6 +1115,39 @@ class PatternOwnershipTests(_AppCase):
             linear,
         )
         self.assertEqual(len(line_items), 1)
+
+    def test_a_grid_replaces_the_line_pattern_of_an_area(self):
+        condition = _area_condition(
+            pattern=pattern_values.HORIZONTAL,
+            spacing=1.0,
+            grid=True,
+            grid_size1=5.0,
+            grid_size2=5.0,
+        )
+        _outline, *lines = self.items(_area("t", _square(0, 0, 20)), condition)
+        self.assertEqual(len(lines), 3 + 3)
+        for line in lines:
+            self.assertEqual(line.pen().widthF(), 2.0)
+            self.assertEqual(line.pen().color(), QColor("#123456"))
+
+    def test_hatch_and_grid_spacing_use_page_units_and_the_view_scale(self):
+        horizontal = {"pattern": pattern_values.HORIZONTAL}
+        cases = (
+            ({**horizontal, "spacing": 2.0}, [12.0, 24.0]),
+            ({**horizontal, "spacing": 0.0}, [24.0]),
+            ({"grid": True, "grid_size1": 90.0, "grid_size2": 2.0}, [12.0, 24.0]),
+        )
+        for fields, expected in cases:
+            with self.subTest(**fields):
+                _outline, *lines = self.items(
+                    _area("t", _square(0, 0, 30)),
+                    _area_condition(**fields),
+                    cs=_DoubledUnits(page_info={"view_scale": 3.0}),
+                )
+                self.assertEqual([_elements(line)[0][1] for line in lines], expected)
+                for line in lines:
+                    self.assertEqual(line.pen().color(), QColor("#123456"))
+                    self.assertEqual(line.pen().widthF(), 2.0)
 
     def test_an_area_pattern_stays_on_the_page_axes_even_if_the_outline_is_rotated(
         self,
@@ -1204,6 +1249,18 @@ class GridSpacingTests(_AppCase):
                 {"grid_size1": 2.0, "grid_size2": 0.0, "gap": 0.0, "spacing": 0.0},
                 (2.0, 4.0),
             ),
+            (
+                {"grid_size1": 3.0, "grid_size2": -2.0, "gap": 0.0, "spacing": 9.0},
+                (3.0, 9.0),
+            ),
+            (
+                {"grid_size1": -0.5, "grid_size2": -0.5, "gap": 0.0, "spacing": 9.0},
+                (9.0, 9.0),
+            ),
+            (
+                {"grid_size1": 3.0, "grid_size2": 5.0, "gap": -0.5, "spacing": 9.0},
+                (3.0, 5.0),
+            ),
         )
         for fields, expected in cases:
             with self.subTest(**fields):
@@ -1213,17 +1270,17 @@ class GridSpacingTests(_AppCase):
 
 
 class LabelStyleTests(_AppCase):
-    def _label(self, **style):
+    def _label(self, kind="display_name", **style):
         takeoff = Takeoff(uid="t1", condition_uid="c1", position=[0, 0], **style)
         return self.renderer()._make_condition_text_item(
-            "Label", QColor("#abcdef"), "t1", "c1", "display_name", takeoff
+            "Label", QColor("#abcdef"), "t1", "c1", kind, takeoff
         )
 
     def test_nothing_set_uses_the_condition_colour_and_default_font(self):
         label = self._label()
         self.assertEqual(label.defaultTextColor(), QColor("#abcdef"))
         self.assertEqual(label.font().pointSize(), 9)
-        self.assertEqual(label.font().family(), QtGuiFontFamily())
+        self.assertEqual(label.font().family(), QFont().family())
         self.assertFalse(
             label.font().bold() or label.font().italic() or label.font().underline()
         )
@@ -1254,17 +1311,51 @@ class LabelStyleTests(_AppCase):
         )
 
     def test_each_emphasis_flag_acts_on_its_own(self):
-        for flag in ("bold", "italic", "underline"):
-            with self.subTest(flag=flag):
-                font = self._label(**{f"name_font_{flag}": True}).font()
-                self.assertEqual(
-                    (font.bold(), font.italic(), font.underline()),
-                    (flag == "bold", flag == "italic", flag == "underline"),
+        for kind in ("name", "dimension"):
+            for flag in ("bold", "italic", "underline"):
+                with self.subTest(kind=kind, flag=flag):
+                    label = self._label(
+                        f"display_{kind}", **{f"{kind}_font_{flag}": True}
+                    )
+                    font = label.font()
+                    self.assertEqual(
+                        (font.bold(), font.italic(), font.underline()),
+                        (flag == "bold", flag == "italic", flag == "underline"),
+                    )
+                    self.assertEqual(label.defaultTextColor(), QColor("#abcdef"))
+
+    def test_a_name_without_a_dimension_label_uses_the_name_font_fields(self):
+        cases = (
+            (_area_condition, _square(0, 0, 20)),
+            (_line_condition, [0.0, 0.0, 20.0, 0.0]),
+        )
+        for make_condition, position in cases:
+            with self.subTest(condition=make_condition.__name__):
+                takeoff = Takeoff(
+                    uid="t",
+                    condition_uid="c1",
+                    position=position,
+                    name_font_color=0x332211,
+                    name_font_size=20,
                 )
-                self.assertEqual(
-                    self._label(**{f"name_font_{flag}": True}).defaultTextColor(),
-                    QColor("#abcdef"),
+                _path, label = self.items(
+                    takeoff, make_condition(name="Wall", display_name=True)
                 )
+                self.assertEqual(label.defaultTextColor().name(), "#112233")
+                self.assertEqual(label.font().pointSize(), 20)
+
+    def test_labels_of_a_drawn_area_carry_its_takeoff_and_condition_ids(self):
+        condition = _area_condition(
+            name="Slab", display_name=True, display_dimension=True
+        )
+        _path, *labels = self.items(_area("t", _square(0, 0, 20)), condition)
+        self.assertEqual(
+            [tuple(label.data(key) for key in range(4)) for label in labels],
+            [
+                ("t", "c1", "condition_label", "display_dimension"),
+                ("t", "c1", "condition_label", "display_name"),
+            ],
+        )
 
     def test_labels_are_selectable_and_tagged(self):
         label = self._label()
@@ -1311,11 +1402,6 @@ class LabelStyleTests(_AppCase):
         )
 
 
-def QtGuiFontFamily():
-
-    return QFont().family()
-
-
 class LabelTextAndPlacementTests(_AppCase):
     def test_the_dimension_text_lists_all_three_quantities(self):
         condition = _area_condition(display_dimension=True, calc_type1=11, uom1=4)
@@ -1327,6 +1413,60 @@ class LabelTextAndPlacementTests(_AppCase):
         self.assertEqual(
             self.renderer()._dimension_label_text(condition, None, None), ""
         )
+
+    def test_every_quantity_setting_of_the_condition_reaches_the_label(self):
+        cases = {
+            "slope": (
+                {"calc_type1": CALC_AREA, "uom1": 4, "rise": 3.0, "run": 4.0},
+                "180.00 IN²\n0.00 EA\n0.00 EA",
+            ),
+            "grid": (
+                {
+                    "calc_type1": CALC_TILE_COUNT_VISIBLE,
+                    "grid_size1": 2.0,
+                    "grid_size2": 5.0,
+                    "gap": 1.0,
+                },
+                "8.00 EA\n0.00 EA\n0.00 EA",
+            ),
+            "rounding": (
+                {
+                    "calc_type1": CALC_AREA,
+                    "uom1": 4,
+                    "round_quantity": True,
+                    "round_up": 100.0,
+                },
+                "200.00 IN²\n0.00 EA\n0.00 EA",
+            ),
+            "three calculations": (
+                {
+                    "calc_type1": CALC_AREA,
+                    "uom1": 4,
+                    "calc_type2": CALC_AREA_PERIMETER,
+                    "uom2": 1,
+                    "calc_type3": CALC_AREA_VOLUME,
+                    "uom3": 8,
+                    "thickness": 12.0,
+                },
+                "144.00 IN²\n48.00 IN\n1.00 CF",
+            ),
+        }
+        for label, (fields, expected) in cases.items():
+            with self.subTest(label):
+                rendered = self.render(
+                    [_area("t", _square(0, 0, 12))],
+                    [_area_condition(display_dimension=True, **fields)],
+                )
+                self.assertEqual(_dimension_text(rendered, "t"), expected)
+
+    def test_a_dimension_needs_an_area_and_a_name_label_needs_a_name(self):
+        line = _line_condition(name="Wall", display_dimension=True)
+        self.assertEqual(
+            len(self.items(_area("t", [0.0, 0.0, 20.0, 0.0]), line)),
+            1,
+        )
+        unnamed = _area_condition(name="", display_name=True)
+        self.assertEqual(len(self.items(_area("t", _square(0, 0, 20)), unnamed)), 1)
 
     def test_a_backed_out_area_shows_the_remaining_quantity(self):
         condition = _area_condition(
@@ -1387,6 +1527,14 @@ class LabelTextAndPlacementTests(_AppCase):
         self.assertAlmostEqual(centre.x(), 120.0, places=6)
         self.assertAlmostEqual(centre.y(), 205.0, places=6)
 
+    def test_a_name_is_centred_on_a_triangle_centroid_not_on_its_bounds(self):
+        condition = _area_condition(name="Slab", display_name=True)
+        triangle = _area("t", [0.0, 0.0, 30.0, 0.0, 0.0, 60.0])
+        _path, label = self.items(triangle, condition)
+        centre = label.mapToScene(label.boundingRect().center())
+        self.assertAlmostEqual(centre.x(), 10.0, places=6)
+        self.assertAlmostEqual(centre.y(), 20.0, places=6)
+
     def test_a_path_without_an_area_centroid_centres_on_its_bounds(self):
         renderer = self.renderer()
         path = QPainterPath()
@@ -1410,6 +1558,132 @@ class LabelTextAndPlacementTests(_AppCase):
         self.assertAlmostEqual(
             label.pos().x() + label.boundingRect().width() / 2.0, 130.0, places=6
         )
+
+
+class AttachmentQuantityTests(_AppCase):
+    CONDITIONS: ClassVar = {
+        "c1": _area_condition(
+            display_dimension=True,
+            thickness=12.0,
+            calc_type1=CALC_AREA_MINUS_ATTACHMENTS,
+            uom1=4,
+            calc_type2=CALC_VOLUME_MINUS_ATTACHMENTS,
+            uom2=8,
+            calc_type3=CALC_PERIMETER_PLUS_ATTACHMENTS,
+            uom3=1,
+        ),
+        "door": Condition(
+            uid="door", condition_type=Condition.TYPE_ATTACHMENT, width=3.0, depth=4.0
+        ),
+        "line": _line_condition(uid="line", width=5.0, depth=7.0),
+    }
+    PLAIN = "144.00 IN²\n1.00 CF\n48.00 IN"
+    ONE_DOOR = "132.00 IN²\n0.92 CF\n62.00 IN"
+
+    @staticmethod
+    def _parent(**kwargs):
+        return _area("1", _square(0, 0, 12), page_uid="page", **kwargs)
+
+    @staticmethod
+    def _child(uid="2", condition_uid="door", position=(6.0, 6.0), **kwargs):
+        fields = {"parent_uid": "1", "page_uid": "page", **kwargs}
+        return _area(uid, list(position), condition_uid, **fields)
+
+    def test_the_label_counts_the_attachments_the_condition_total_counts(self):
+        backout = self._child("3", "c1", _square(0, 0, 6))
+        cases = {
+            "no attachment": ([], self.PLAIN),
+            "one": ([self._child()], self.ONE_DOOR),
+            "two": (
+                [self._child(), self._child("4")],
+                "120.00 IN²\n0.83 CF\n76.00 IN",
+            ),
+            "backout only": ([backout], "108.00 IN²\n0.75 CF\n72.00 IN"),
+            "backout and attachment": (
+                [backout, self._child()],
+                "96.00 IN²\n0.67 CF\n86.00 IN",
+            ),
+            "negative attachment": ([self._child(is_negative=True)], self.ONE_DOOR),
+            "loose attachment": ([self._child(parent_uid="0")], self.PLAIN),
+            "attachment of another area": (
+                [
+                    _area("9", _square(20, 0, 12), page_uid="page"),
+                    self._child(parent_uid="9"),
+                ],
+                self.PLAIN,
+            ),
+            "attachment on another page": ([self._child(page_uid="p2")], self.PLAIN),
+            "attachment without a condition": (
+                [self._child(condition_uid="gone")],
+                self.PLAIN,
+            ),
+            "linear child": (
+                [self._child(condition_uid="line", position=(1.0, 1.0, 9.0, 1.0))],
+                self.PLAIN,
+            ),
+        }
+        for label, (others, expected) in cases.items():
+            for is_negative in (False, True):
+                with self.subTest(label, is_negative=is_negative):
+                    takeoffs = [self._parent(is_negative=is_negative), *others]
+                    text = _dimension_text(self.render(takeoffs, self.CONDITIONS), "1")
+                    self.assertEqual(text.replace("-", ""), expected)
+                    parents = [t for t in takeoffs if t.uid != "9"]
+                    totals = compute_page_quantities(self.CONDITIONS, parents)["c1"]
+                    self.assertEqual(
+                        [line.split()[0] for line in expected.split("\n")],
+                        [f"{abs(total):.2f}" for total in totals],
+                    )
+
+    def test_a_partial_plan_refresh_updates_the_label_of_the_parent(self):
+        renderer = TakeoffRenderer(_CoordinateSystem(), FakeColorService())
+        plan = TakeoffPlanView(
+            color_service=plan_support.FakeColorService(),
+            rendering_service=plan_support.FakeRenderingService(),
+            load_coordinator=plan_support.FakeLoadCoordinator(),
+            takeoff_renderer=renderer,
+            annotation_renderer=plan_support.FakeAnnotationRenderer(),
+            linear_geometry=plan_support.FakeLinearGeometry(),
+        )
+        self.addCleanup(delete, plan)
+        self.addCleanup(plan.cleanup)
+        page = Page(uid="page", name="Page", width_pts=100.0, height_pts=100.0)
+        colors = {uid: _colors(uid)[uid] for uid in self.CONDITIONS}
+        first, door = self._parent(), self._child()
+        second = _area("8", _square(20, 0, 12), page_uid="page")
+        bystander = _area("9", _square(40, 0, 12), page_uid="page")
+
+        def shown():
+            return {
+                item.data(0): item
+                for item in plan.scene().items()
+                if item.data(3) == "display_dimension"
+            }
+
+        areas = [first, second, bystander]
+        plan.load_page(page, areas, self.CONDITIONS, colors)
+        untouched = shown()["9"]
+        steps = (
+            ("added", [door], self.ONE_DOOR, self.PLAIN),
+            ("moved", [replace(door, position=[7.0, 7.0])], self.ONE_DOOR, self.PLAIN),
+            ("reparented", [replace(door, parent_uid="8")], self.PLAIN, self.ONE_DOOR),
+            ("removed", [], self.PLAIN, self.PLAIN),
+        )
+        for label, children, first_text, second_text in steps:
+            with self.subTest(label):
+                self.assertTrue(
+                    plan.refresh_current_page_overlays(
+                        page,
+                        [*areas, *children],
+                        self.CONDITIONS,
+                        colors,
+                        changed_takeoff_uids=[door.uid],
+                    )
+                )
+                labels = shown()
+                self.assertEqual(labels["1"].toPlainText(), first_text)
+                self.assertEqual(labels["8"].toPlainText(), second_text)
+                self.assertIs(labels["9"], untouched)
 
 
 class CentroidTests(_AppCase):
@@ -1509,6 +1783,12 @@ class CentroidTests(_AppCase):
         anchor = self.renderer()._path_centroid(self._path(mirrored))
         self.assertAlmostEqual(anchor[0], 3.125 * 22.5, places=9)
         self.assertAlmostEqual(anchor[1], 3.125 * 31.5, places=9)
+
+    def test_the_search_grid_starts_at_its_first_column(self):
+        outline = [(100, 100), (0, 100), (0, 0), (3, 0), (3, 98), (100, 98)]
+        anchor = self.renderer()._path_centroid(self._path(outline))
+        self.assertAlmostEqual(anchor[0], 3.125 * 0.5, places=9)
+        self.assertAlmostEqual(anchor[1], 3.125 * 22.5, places=9)
 
     def test_the_search_grid_works_at_a_tiny_scale(self):
         scale = 0.005
@@ -1661,6 +1941,15 @@ class BuildPatternFillTests(_AppCase):
             self.assertEqual(item.pen().color(), QColor("#336699"))
             self.assertEqual(item.pen().widthF(), 1.0)
 
+    def test_the_hatch_spacing_uses_page_units_and_the_view_scale(self):
+        renderer = TakeoffRenderer(
+            _DoubledUnits(page_info={"view_scale": 3.0}), FakeColorService()
+        )
+        _brush, lines = renderer.build_pattern_fill(
+            self._path(), pattern_values.HORIZONTAL, QColor("#336699"), 1.0, 1.0, 1.0
+        )
+        self.assertEqual([_elements(line)[0][1] for line in lines], [6.0, 12.0, 18.0])
+
     def test_the_orientation_turns_the_hatch_lines(self):
         _brush, items = self.renderer().build_pattern_fill(
             self._path(),
@@ -1678,11 +1967,12 @@ class BuildPatternFillTests(_AppCase):
 
     def test_patterns_without_lines_return_no_items(self):
         for pattern in (pattern_values.NONE, pattern_values.TRANSPARENT):
-            brush, items = self.renderer().build_pattern_fill(
-                self._path(), pattern, QColor("#336699"), 0.5, 5.0, 1.0
-            )
-            self.assertEqual(items, [])
-            self.assertEqual(brush is None, pattern == pattern_values.NONE)
+            with self.subTest(pattern=pattern):
+                brush, items = self.renderer().build_pattern_fill(
+                    self._path(), pattern, QColor("#336699"), 0.5, 5.0, 1.0
+                )
+                self.assertEqual(items, [])
+                self.assertEqual(brush is None, pattern == pattern_values.NONE)
 
 
 class LinearPathGeometryTests(_AppCase):
@@ -1714,6 +2004,14 @@ class LinearPathGeometryTests(_AppCase):
         cs = _CoordinateSystem(page_info={})
         (item,) = self.items(takeoff, condition, cs=cs)
         self.assertEqual(item.path().boundingRect(), QRectF(0.0, -4.0, 20.0, 8.0))
+
+    def test_a_linear_without_thickness_is_one_unit_wide(self):
+        (item,) = self.items(
+            _area("t", [0.0, 0.0, 20.0, 0.0]),
+            _line_condition(thickness=0.0),
+            cs=_DoubledUnits(page_info={"view_scale": 3.0}),
+        )
+        self.assertEqual(item.path().boundingRect().height(), 6.0)
 
     def test_a_curved_linear_is_an_arc_band_through_the_control_point(self):
         condition = _line_condition(thickness=4.0)
@@ -1764,6 +2062,7 @@ class LinearPathGeometryTests(_AppCase):
             (-1, [0.0, 0.0, 100.0, 0.0, 50.0, 30.0], False),
             (0, [0.0, 0.0, 100.0, 0.0], False),
             (5, [0.0, 0.0, 100.0, 0.0], False),
+            (0, [0.0, 0.0, 100.0, 0.0, 50.0], False),
         )
         for curve, position, curved in cases:
             with self.subTest(curve=curve, values=len(position)):
@@ -1803,6 +2102,20 @@ class CountGeometryTests(_AppCase):
         self.assertEqual(plain, QRectF(85.0, 45.0, 30.0, 10.0))
         self.assertEqual(zoomed, QRectF(70.0, 40.0, 60.0, 20.0))
         self.assertEqual(unscaled, plain)
+
+    def test_an_attachment_is_drawn_at_its_full_size(self):
+        condition = Condition(
+            uid="c1",
+            condition_type=Condition.TYPE_ATTACHMENT,
+            shape=shapes.RECTANGLE,
+            width=30.0,
+            depth=10.0,
+            display_size=50.0,
+        )
+        takeoff = Takeoff(uid="t", condition_uid="c1", position=[100.0, 50.0])
+        self.assertEqual(
+            self._bounds(condition, takeoff), QRectF(85.0, 45.0, 30.0, 10.0)
+        )
 
     def test_the_marker_turns_about_its_position(self):
         condition = Condition(
@@ -1903,22 +2216,71 @@ class AreaAndHoleValidityTests(_AppCase):
                     [],
                 )
 
-    def test_invalid_hole_positions_are_ignored_but_do_not_stop_the_parent(self):
-        condition = _area_condition()
-        parent = Takeoff(uid="p", condition_uid="c1", position=_square(0, 0, 40))
-        for hole_position in (
+    def test_an_invalid_backout_cuts_nothing_and_does_not_stop_a_valid_one(self):
+        parent = Takeoff(uid=1, condition_uid="c1", position=_square(0, 0, 40))
+        good = Takeoff(
+            uid=3, condition_uid="c1", parent_uid=1, position=_square(20, 20, 5)
+        )
+        for position in (
+            [],
             [1.0, 2.0, 3.0, 4.0],
             [1.0, 1.0, 5.0, 1.0, 5.0, 5.0, 3.0],
         ):
-            with self.subTest(hole=hole_position):
-                hole = Takeoff(
-                    uid="h", condition_uid="c1", parent_uid="p", position=hole_position
+            with self.subTest(position=position):
+                bad = Takeoff(
+                    uid=2, condition_uid="c1", parent_uid=1, position=position
                 )
-                rendered = self.render([parent, hole], [condition])
-                self.assertEqual([uid for uid, _ in rendered], ["p"])
-                item = rendered[0][1]
-                item = item[0] if isinstance(item, list) else item
-                self.assertTrue(item.path().contains(QPointF(2.0, 3.0)))
+                rendered = self.render([parent, bad, good], [_area_condition()])
+                self.assertEqual([uid for uid, _ in rendered], [1, 3])
+                path = rendered[0][1].path()
+                self.assertTrue(path.contains(QPointF(4.0, 2.0)))
+                self.assertFalse(path.contains(QPointF(22.0, 22.0)))
+
+    def test_only_the_backout_is_kept_when_its_parent_has_nothing_to_show(self):
+        hole = _area("h", _square(0, 0, 40), parent_uid="p")
+        for position in (
+            [],
+            [0.0, 0.0, 10.0, 0.0],
+            [0.0, 0.0, 90.0, 0.0, 90.0, 90.0, 1.0],
+            _square(5, 5, 10),
+        ):
+            with self.subTest(position=position):
+                rendered = self.render(
+                    [_area("p", position), hole], [_area_condition()]
+                )
+                self.assertEqual([uid for uid, _ in rendered], ["h"])
+
+    def test_a_negative_backed_out_area_keeps_its_marker_and_opacity(self):
+        rendered = self.render(
+            [
+                _area("p", _square(0, 0, 40), is_negative=True),
+                _area("h", _square(2, 2, 5), parent_uid="p"),
+            ],
+            [_area_condition()],
+            color_map=_colors(opacity=0.25),
+        )
+        outline, marker = rendered[0][1]
+        self.assertAlmostEqual(outline.brush().color().alphaF(), 0.25, places=2)
+        self.assertEqual(len(marker.childItems()), 2)
+
+    def test_the_cut_and_the_carrier_go_through_the_coordinate_system(self):
+        rendered = dict(
+            self.render(
+                [
+                    _area("p", _square(0, 0, 40)),
+                    _area("h", _square(10, 10, 5), parent_uid="p"),
+                ],
+                [_area_condition()],
+                _CoordinateSystem(scale=2.0, dx=100.0, dy=-50.0),
+            )
+        )
+        outline = rendered["p"].path()
+        self.assertEqual(outline.boundingRect(), QRectF(100.0, -50.0, 80.0, 80.0))
+        self.assertFalse(outline.contains(QPointF(125.0, -25.0)))
+        self.assertTrue(outline.contains(QPointF(112.0, 12.0)))
+        self.assertEqual(
+            rendered["h"].path().boundingRect(), QRectF(120.0, -30.0, 10.0, 10.0)
+        )
 
 
 class HoleParentingTests(_AppCase):
@@ -1956,6 +2318,26 @@ class HoleParentingTests(_AppCase):
                 self.assertEqual(
                     sorted(uid for uid, _ in rendered), sorted([others[0].uid, "k"])
                 )
+                self.assertTrue(_is_filled(dict(rendered)["k"]))
+
+    def test_a_child_of_an_unknown_parent_or_condition_is_not_a_backout(self):
+        parent = _area("p", _square(0, 0, 40))
+        cases = {
+            "unknown parent": ([], "c1", "k"),
+            "parent without a condition": (
+                [replace(parent, condition_uid="x")],
+                "c1",
+                "k",
+            ),
+            "child without a condition": ([parent], "x", "p"),
+        }
+        for label, (others, condition_uid, drawn_uid) in cases.items():
+            with self.subTest(label):
+                child = _area("k", _square(2, 2, 5), condition_uid, parent_uid="p")
+                ((uid, item),) = self.render([*others, child], [_area_condition()])
+                self.assertEqual(uid, drawn_uid)
+                self.assertTrue(_is_filled(item))
+                self.assertTrue(item.path().contains(QPointF(4.0, 4.0)))
 
     def test_parent_ids_zero_and_none_mean_no_parent(self):
         area = _area_condition()

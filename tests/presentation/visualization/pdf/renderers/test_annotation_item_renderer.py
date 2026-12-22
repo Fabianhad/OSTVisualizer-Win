@@ -1,7 +1,6 @@
 import math
 import os
 import unittest
-from unittest.mock import patch
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
@@ -23,7 +22,6 @@ from PySide6.QtWidgets import (
     QStyleOptionGraphicsItem,
 )
 
-import tests.presentation.components.plan_view.test_view as view_fixtures
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
@@ -58,6 +56,7 @@ from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_ren
     update_dimension_text_item,
 )
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
+    calculate_annotation_geometry,
     create_cloud_path_points,
 )
 from tests.integration.annotations.dimension_support import (
@@ -74,42 +73,13 @@ _FULL_CHANNEL = 255
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-class _IdentityCoordinateSystem:
-    @staticmethod
-    def transform_vertices_to_2d(values):
-        return list(values)
-
-    @staticmethod
-    def ost_to_pdf_coordinates(values, _page_info):
-        return [
-            (values[index], values[index + 1]) for index in range(0, len(values) - 1, 2)
-        ]
-
-
-class FakeCoordinateSystem:
-    def update_page_info(self, _page_info):
-        pass
-
-    def transform_vertices_to_2d(self, values):
-        return list(values)
-
-    def transform_to_2d(self, x, y):
-        return x, y
-
-    def pdf_points_to_screen_pixels(self, value):
-        return value
-
-    def ost_to_screen_pixels(self, value):
-        return value
-
-
 class AnnotationRendererZOrderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._app = QApplication.instance() or QApplication([])
 
     def test_highlight_annotation_renders_in_paper_highlight_band(self):
-        renderer = AnnotationItemRenderer(FakeCoordinateSystem())
+        renderer = AnnotationItemRenderer(_identity_cs())
         highlight = BidAnnotation(
             uid="h1",
             annotation_type="highlight",
@@ -139,7 +109,7 @@ class AnnotationRendererZOrderTests(unittest.TestCase):
         self.assertLess(by_uid["h1"].zValue(), by_uid["r1"].zValue())
 
     def test_rotated_highlight_annotation_uses_paper_highlight_band(self):
-        renderer = AnnotationItemRenderer(FakeCoordinateSystem())
+        renderer = AnnotationItemRenderer(_identity_cs())
         highlight = BidAnnotation(
             uid="h1",
             annotation_type="highlight",
@@ -161,7 +131,7 @@ class HighlightRenderingTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def _render_annotation(self, annotation):
-        renderer = AnnotationItemRenderer(_IdentityCoordinateSystem())
+        renderer = AnnotationItemRenderer(_identity_cs())
         results, uid_to_items = renderer.create_all_annotation_items(
             [(annotation.uid, annotation)]
         )
@@ -408,6 +378,9 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         self.assertTrue(
             items[1].flags() & QGraphicsTextItem.GraphicsItemFlag.ItemIsSelectable
         )
+        self.assertFalse(
+            items[1].flags() & QGraphicsTextItem.GraphicsItemFlag.ItemIsMovable
+        )
         self.assertEqual([item.data(0) for item in uid_to_items["d1"]], ["d1", "d1"])
 
     def test_vertical_dimension_renders_perpendicular_ticks(self):
@@ -423,11 +396,6 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         results, _uid_to_items = renderer.create_all_annotation_items(
             [("d2", annotation)], _dimension_support__page_info(), "p1"
         )
-        path = results[0][0].path()
-        tick_start = path.elementAt(2)
-        tick_end = path.elementAt(3)
-        self.assertAlmostEqual(tick_start.y, tick_end.y)
-        self.assertNotAlmostEqual(tick_start.x, tick_end.x)
         self.assertEqual(results[1][0].toPlainText(), "10' - 0\"")
         self.assertEqual(
             _path_elements(results[0][0]),
@@ -443,7 +411,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         self.assertEqual(_text_center(results[1][0]), (6.0, 60.0))
         self.assertEqual(results[1][0].rotation(), 90.0)
 
-    def test_angled_dimension_renders_without_crashing(self):
+    def test_angled_dimension_turns_its_ticks_and_label_with_the_line(self):
         renderer = AnnotationItemRenderer(OSTCoordinateSystem())
         annotation = BidAnnotation(
             uid="d3",
@@ -577,60 +545,6 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         # The clip box keeps the stored 40 x 20 box so the empty item stays hittable.
         self.assertEqual(text_item.clip_rect(), QRectF(0.0, 0.0, 40.0, 20.0))
         self.assertEqual((text_item.pos().x(), text_item.pos().y()), (40.0, 70.0))
-
-
-class TextAnnotationNativeLifecycleTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
-    def setUp(self):
-        self.errors = []
-        hook = patch(
-            "sys.excepthook", side_effect=lambda *args: self.errors.append(args)
-        )
-        hook.start()
-        self.addCleanup(hook.stop)
-        self.addCleanup(lambda: self.assertEqual(self.errors, []))
-        fixture = view_fixtures.TakeoffPlanViewOverlayRefreshTests()
-        self.addCleanup(fixture.doCleanups)
-        self.view = fixture._make_plan_view()
-        self.annotation, self.item = fixture._add_text_annotation(
-            self.view, text="Before", page_uid="p1"
-        )
-        self.changes = []
-        self.view.annotation_text_properties_flushed.connect(self.changes.extend)
-
-    def test_reconstructed_text_keeps_long_words_and_newlines_for_qt_wrapping(self):
-        content = "a" * 150 + "\nsecond\nline"
-        renderer = AnnotationItemRenderer(
-            self.view._scene_builder.get_coordinate_system()
-        )
-        items = renderer._render_text(
-            {
-                "content": content,
-                "center_x": 10,
-                "center_y": 10,
-                "box_width": 40,
-                "box_height": 100,
-                "font_size": 12,
-                "font_name": "Arial",
-            },
-            "#000000",
-        )
-        self.assertEqual(len(items), 1)
-        text_item = items[0][0]
-        self.assertEqual(text_item.toPlainText(), content)
-        document = text_item.document()
-        self.assertEqual(document.blockCount(), 3)
-        self.assertEqual(
-            document.defaultTextOption().wrapMode(),
-            QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere,
-        )
-        # The unbroken 150 character word wraps onto several lines inside the box.
-        self.assertGreater(document.firstBlock().layout().lineCount(), 1)
-        self.assertLessEqual(document.size().width(), text_item.textWidth() + 1.0)
-        self.assertEqual(text_item.clip_rect().size().toTuple(), (40.0, 100.0))
 
 
 RED = QColor("#ff0000")
@@ -775,10 +689,11 @@ class PathItemPixelTests(_AppCase):
 
     def test_a_single_vertex_draws_nothing(self):
         for kind in ("polygon", "cloud", "ink"):
-            with self.subTest(kind=kind):
-                results, by_uid = self._items(self._annotation(kind, [5.0, 5.0]))
-                self.assertEqual(results, [])
-                self.assertEqual(by_uid, {f"{kind}-1": []})
+            for position in ([5.0, 5.0], [5.0]):
+                with self.subTest(kind=kind, position=position):
+                    results, by_uid = self._items(self._annotation(kind, position))
+                    self.assertEqual(results, [])
+                    self.assertEqual(by_uid, {f"{kind}-1": []})
 
     def test_every_outline_is_an_unfilled_cosmetic_stroke_in_the_annotation_style(self):
         samples = {
@@ -829,6 +744,16 @@ class PathItemPixelTests(_AppCase):
         self.assertAlmostEqual(bounds.right(), 320.0, delta=0.5)
         self.assertAlmostEqual(bounds.bottom(), 320.0, delta=0.5)
 
+    def test_a_cloud_ends_exactly_on_its_first_vertex(self):
+        # Qt snaps a nearly closed end unless the start has a zero coordinate.
+        position = [0.0, 0.0, 200.0, 0.0, 200.0, 200.0, 0.0, 200.0]
+        (item,), _ = self._items(self._annotation("cloud", position))
+        path = item[0].path()
+        first = path.elementAt(0)
+        last = path.elementAt(path.elementCount() - 1)
+        self.assertEqual((first.x, first.y), (0.0, 0.0))
+        self.assertEqual((last.x, last.y), (0.0, 0.0))
+
     def test_a_cloud_item_follows_the_scallop_curves_of_an_uneven_outline(self):
 
         points = [(130.0, 40.0), (330.0, 90.0), (280.0, 250.0), (90.0, 180.0)]
@@ -878,16 +803,15 @@ class LineAndArrowTests(_AppCase):
         self.assertNotAlmostEqual(barb_a[1], barb_b[1])
         self.assertAlmostEqual(barb_a[0], barb_b[0], 4)
         image = _render([item], 140, 100)
-        self.assertTrue(
-            _is_ink(image, round(barb_a[0]), round(barb_a[1]))
-            or _is_ink(image, round(barb_b[0]), round(barb_b[1]))
-        )
-        self.assertTrue(
-            any(
-                _is_ink(image, round(barb[0]), round(barb[1]))
-                for barb in (barb_a, barb_b)
-            )
-        )
+        for barb in (barb_a, barb_b):
+            with self.subTest(barb=barb):
+                self.assertTrue(
+                    any(
+                        _is_ink(image, round(barb[0]) + dx, round(barb[1]) + dy)
+                        for dx in (-1, 0, 1)
+                        for dy in (-1, 0, 1)
+                    )
+                )
 
     def test_the_barbs_are_at_least_twenty_four_long_and_grow_with_the_width(self):
         for width, expected in (
@@ -1010,6 +934,12 @@ class DimensionPathAndLabelTests(_AppCase):
         )
         self.assertEqual(label.font().pointSize(), 6)
 
+    def test_a_fractional_label_font_size_is_cut_off(self):
+        label = create_dimension_text_item(
+            self._dimension(font_size=13), "#000", _identity_cs(), 0.75
+        )
+        self.assertEqual(label.font().pointSize(), 9)  # 13 * 0.75 = 9.75
+
     def test_label_item_is_sized_to_its_text_and_added_without_a_margin(self):
         cs = _identity_cs()
         label = create_dimension_text_item(
@@ -1054,9 +984,13 @@ class DimensionPathAndLabelTests(_AppCase):
             position=[0.0, 0.0, 0.004, 0.0],
             color="#ff0000",
         )
-        results, by_uid = self._items(
-            annotation, _ScalingCoordinateSystem(1.0, 0.0, 0.0)
+        cs = _identity_cs()
+        geometry = calculate_annotation_geometry(
+            annotation, cs.transform_vertices_to_2d
         )
+        # 0.004 inches is formatted as an empty label.
+        self.assertEqual(geometry["dimension"]["label"], "")
+        results, by_uid = self._items(annotation, cs)
         self.assertEqual(len(results), 1)
         self.assertIsInstance(results[0][0], QGraphicsPathItem)
         self.assertEqual(len(by_uid["d"]), 1)
@@ -1097,6 +1031,21 @@ class DimensionPathAndLabelTests(_AppCase):
                 self.assertLessEqual(distance, 18.0 + 1e-9)
                 distances.append(round(distance, 6))
         self.assertEqual(len(set(distances)), 1)
+
+    def test_a_label_just_past_vertical_is_turned_upright(self):
+        for x2, y2 in ((-1.0, 100.0), (-1.0, -100.0)):
+            with self.subTest(end=(x2, y2)):
+                label = create_dimension_text_item(
+                    self._dimension(x1=0.0, y1=0.0, x2=x2, y2=y2),
+                    "#000",
+                    _identity_cs(),
+                    1.0,
+                )
+                self.assertAlmostEqual(
+                    label.rotation(),
+                    math.degrees(math.atan2(y2, x2)) + 180.0,
+                    places=6,
+                )
 
     def test_the_label_offset_follows_the_font_height_within_six_and_eighteen(self):
         cs = _ScalingCoordinateSystem(points_scale=1.0)
@@ -1226,6 +1175,38 @@ class TextItemTests(_AppCase):
         self.assertEqual(item.textWidth(), 40.0)
         self.assertEqual(item.defaultTextColor(), QColor("#336699"))
         self.assertEqual(item.zValue(), ANNOTATION_BODY_Z)
+
+    def test_a_fractional_font_size_is_cut_off(self):
+        item = self._text(font_size=13)
+        self.assertEqual(item.font().pointSize(), 9)  # 13 * 0.75 = 9.75
+
+    def test_text_is_never_drawn_smaller_than_one_point(self):
+        for points_scale, font_size in ((1.0, 1), (0.15, 8)):
+            with self.subTest(points_scale=points_scale, font_size=font_size):
+                cs = _ScalingCoordinateSystem(points_scale=points_scale)
+                item = self._text(cs, font_size=font_size)
+                self.assertEqual(item.font().pointSize(), 1)
+
+    def test_text_keeps_long_words_and_newlines_for_qt_wrapping(self):
+        content = "a" * 150 + "\nsecond\nline"
+        text_item = self._text(
+            content=content,
+            center_x=10,
+            center_y=10,
+            box_width=40,
+            box_height=100,
+        )
+        self.assertEqual(text_item.toPlainText(), content)
+        document = text_item.document()
+        self.assertEqual(document.blockCount(), 3)
+        self.assertEqual(
+            document.defaultTextOption().wrapMode(),
+            QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere,
+        )
+        # The unbroken 150 character word wraps onto several lines inside the box.
+        self.assertGreater(document.firstBlock().layout().lineCount(), 1)
+        self.assertLessEqual(document.size().width(), text_item.textWidth() + 1.0)
+        self.assertEqual(text_item.clip_rect().size().toTuple(), (40.0, 100.0))
 
 
 class RotatedShapeAndBoundsTests(_AppCase):
@@ -1499,7 +1480,7 @@ class RotatedShapeAndBoundsTests(_AppCase):
         self.assertFalse(oval.path().contains(QPointF(12.0, 22.0)))
         self.assertTrue(rect.path().contains(QPointF(12.0, 22.0)))
 
-    def test_a_rotated_oval_keeps_its_rotation_about_the_centre(self):
+    def test_an_oval_stored_with_zero_rotation_is_left_unrotated(self):
         annotation = BidAnnotation(
             uid="ov",
             annotation_type="oval",
@@ -1577,10 +1558,15 @@ class DispatchTests(_AppCase):
         for kind, position in (
             ("oval", [10.0, 10.0, 10.0, 10.0]),
             ("rect", [10.0, 10.0, 10.0, 10.0]),
+            ("rect", [5.0] * 8),
+            ("rect", [5.0] * 8 + [0.5]),
+            ("line", [5.0] * 4),
+            ("ink", [5.0] * 4),
+            ("polygon", [5.0] * 6),
             ("highlight", [0.0, 0.0, 10.0, 0.0, 10.0, 5.0]),
             ("dimension", [5.0, 5.0, 5.0, 5.0]),
         ):
-            with self.subTest(kind=kind):
+            with self.subTest(kind=kind, position=position):
                 results, by_uid = self._render(kind, position, color="#ff0000")
                 self.assertEqual(results, [])
                 self.assertEqual(by_uid, {"x": []})
@@ -1605,6 +1591,7 @@ class DispatchTests(_AppCase):
         line = BidAnnotation(
             uid="line", annotation_type="line", position=[0.0, 0.0, 10.0, 0.0]
         )
+        renderer.create_all_annotation_items([("line", line)])
         renderer.create_all_annotation_items([("line", line)], None, "p1")
         renderer.create_all_annotation_items([("line", line)], {}, "p1")
         self.assertEqual(cs.page_infos, [])
@@ -1751,6 +1738,8 @@ class NamedViewItemTests(_AppCase):
         big = create_named_view_label_font(_ScalingCoordinateSystem(points_scale=4.0))
         self.assertEqual(big.pointSize(), 36)  # 12 * 4 * 0.75
         self.assertTrue(big.bold())
+        cut = create_named_view_label_font(_ScalingCoordinateSystem(points_scale=1.3))
+        self.assertEqual(cut.pointSize(), 11)  # 12 * 1.3 * 0.75 = 11.7
 
     def test_a_named_view_is_a_green_frame_with_a_green_label_tab(self):
         frame, background, label = self._named_view()

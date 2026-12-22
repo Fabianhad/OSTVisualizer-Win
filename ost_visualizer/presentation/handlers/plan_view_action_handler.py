@@ -3283,6 +3283,14 @@ class PlanViewActionHandler:
                 logger.exception(
                     "Failed to publish queued-placement pending-state rollback"
                 )
+            try:
+                self._publish_takeoffs_changed_for_pages(
+                    self._takeoff_spec_page_uids(specs),
+                    list(pending_uids),
+                    [str(spec.condition_uid) for spec in specs],
+                )
+            except Exception:
+                logger.exception("Failed to publish queued-placement preview removal")
             raise
         if operation_id in self._pending_takeoff_placements:
             self._pending_takeoff_placements[operation_id] = replace(

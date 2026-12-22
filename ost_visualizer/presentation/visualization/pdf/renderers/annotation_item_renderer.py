@@ -281,7 +281,7 @@ class AnnotationItemRenderer:
             * self.FONT_SIZE_ADJUSTMENT
         )
         scaled_box_width = self._cs.ost_to_screen_pixels(box_width)
-        font = QFont(text_info["font_name"], int(scaled_font_size))
+        font = QFont(text_info["font_name"], max(int(scaled_font_size), 1))
         font.setBold(text_info.get("font_bold", False))
         font.setItalic(text_info.get("font_italic", False))
         font.setUnderline(text_info.get("font_underline", False))

@@ -172,6 +172,10 @@
 - **Clearing a page folder's name in the Cover Sheet no longer loses its move.**
   The folder now moves and keeps its name. Moving another folder into it in the
   same step could leave the Cover Sheet unreadable.
+- **Very small text annotations are no longer drawn too large.** Text too small
+  for the current scale was drawn at 12 points when the page loaded.
+- **A takeoff that could not be placed no longer stays on the plan.** With a
+  shared SQL database, a failed placement could leave its preview behind.
 - **Duplicate Bid refuses a damaged bid.** A bid with a takeoff attached to a
   takeoff on another page was copied into a bid that could not be opened. It is
   now refused and nothing is written.
@@ -179,6 +183,9 @@
   failed, for example because the database was locked, nothing was shown and the
   condition stayed. An error message now appears. If the condition was deleted
   but the bid could not be refreshed, a warning says that instead.
+- **Area labels on the plan count attached takeoffs.** The quantity written on
+  an area ignored the takeoffs attached to it, so it could differ from the
+  condition's total.
 - **Deleting a bid removes all its progress records.** Records linked only to a
   labor activity of the bid stayed behind in the database.
 - **A damaged takeoff link no longer blocks an OST export.** If a takeoff was

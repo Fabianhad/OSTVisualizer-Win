@@ -97,7 +97,10 @@ class PageCachePdfSource:
                 float(box[2]) + origin_x,
                 float(box[3]) + origin_y,
             )
-        key = (*_cache_key(file_path, page_index), native_box)
+        try:
+            key = (*_cache_key(file_path, page_index), native_box)
+        except OSError:
+            return PdfVectorSegmentsDto()
         with self._paths_lock:
             cached = self._paths.get(key)
             if cached is not None:
