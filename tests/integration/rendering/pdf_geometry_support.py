@@ -65,13 +65,18 @@ def _write_pdf(
         ),
     ]
     if source_line_annotation:
+        extra_keys = (
+            source_line_annotation if isinstance(source_line_annotation, bytes) else b""
+        )
         appearance = b"q\n1 0 1 RG 8 w 70 80 m 220 170 l S\nQ"
         objects.extend(
             (
                 (
                     b"5 0 obj\n<< /Type /Annot /Subtype /Line /P 3 0 R "
                     b"/Rect [64 74 226 176] /L [70 80 220 170] /C [1 0 1] "
-                    b"/Border [0 0 8] /AP << /N 6 0 R >> >>\nendobj\n"
+                    b"/Border [0 0 8] "
+                    + extra_keys
+                    + b"/AP << /N 6 0 R >> >>\nendobj\n"
                 ),
                 (
                     b"6 0 obj\n<< /Type /XObject /Subtype /Form "

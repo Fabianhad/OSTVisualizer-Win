@@ -7,7 +7,6 @@ import zlib
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-import contextlib
 
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 from tests.helpers import skips
@@ -77,12 +76,12 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
         return float(match.group(1))
 
     def _stream(self, block):
-        match = re.search(r"stream\r?\n(.*?)\r?\n?endstream", block, re.DOTALL)
+        match = re.search(r"stream\r?\n(.*?)endstream", block, re.DOTALL)
         self.assertIsNotNone(match)
         data = match.group(1).encode("latin-1")
-        with contextlib.suppress(zlib.error):
-            data = zlib.decompress(data)
-        return data.decode("latin-1", errors="ignore")
+        if "/FlateDecode" in block:
+            data = zlib.decompressobj().decompress(data)
+        return data.decode("latin-1")
 
     @staticmethod
     def _native_oval(*, stroke_width):
@@ -101,8 +100,16 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
     def test_rotated_appearance_uses_transformed_radius_vectors(self):
         oval = self._native_oval(stroke_width=2.0)
         pdf_text = self._write_pdf(oval)
-        _annotation, appearance = self._annotation_and_appearance(pdf_text)
+        annotation, appearance = self._annotation_and_appearance(pdf_text)
+        rect = self._array(annotation, "Rect")
+        for actual, expected in zip(
+            self._array(appearance, "Matrix"),
+            [1.0, 0.0, 0.0, 1.0, -rect[0], -rect[1]],
+            strict=True,
+        ):
+            self.assertAlmostEqual(actual, expected, places=3)
         commands = self._stream(appearance)
+        self.assertTrue(commands.startswith("0.784314 0.196078 0.0784314 RG "))
         start_index = commands.index(" m ")
         start_prefix = commands[:start_index]
         start = [
@@ -126,9 +133,25 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
             (oval.center_x - oval.y_axis_dx, oval.center_y - oval.y_axis_dy),
             (oval.center_x + oval.x_axis_dx, oval.center_y + oval.x_axis_dy),
         )
-        for segment, endpoint in zip(segments, expected_endpoints, strict=False):
+        kappa = 0.5522847498
+        x_axis = (oval.x_axis_dx, oval.x_axis_dy)
+        y_axis = (oval.y_axis_dx, oval.y_axis_dy)
+        quarters = ((1, 0), (0, 1), (-1, 0), (0, -1), (1, 0))
+        for index, (segment, endpoint) in enumerate(
+            zip(segments, expected_endpoints, strict=True)
+        ):
             self.assertAlmostEqual(segment[4], endpoint[0], places=3)
             self.assertAlmostEqual(segment[5], endpoint[1], places=3)
+            leaving, arriving = quarters[index], quarters[index + 1]
+            for offset, near, far in ((0, leaving, arriving), (2, arriving, leaving)):
+                x_factor = near[0] + kappa * far[0]
+                y_factor = near[1] + kappa * far[1]
+                for axis, center in enumerate((oval.center_x, oval.center_y)):
+                    self.assertAlmostEqual(
+                        segment[offset + axis],
+                        center + x_factor * x_axis[axis] + y_factor * y_axis[axis],
+                        places=6,
+                    )
         self.assertRegex(commands, r"c h S\s*$")
 
     def test_annotation_bounds_expand_by_half_stroke_without_changing_geometry(self):
@@ -142,9 +165,9 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
         thick_rect = self._array(thick_annotation, "Rect")
         thin_bbox = self._array(thin_appearance, "BBox")
         thick_bbox = self._array(thick_appearance, "BBox")
-        for rect_value, bbox_value in zip(thin_rect, thin_bbox, strict=False):
+        for rect_value, bbox_value in zip(thin_rect, thin_bbox, strict=True):
             self.assertAlmostEqual(rect_value, bbox_value, places=3)
-        for rect_value, bbox_value in zip(thick_rect, thick_bbox, strict=False):
+        for rect_value, bbox_value in zip(thick_rect, thick_bbox, strict=True):
             self.assertAlmostEqual(rect_value, bbox_value, places=3)
         for low_index, high_index in ((0, 2), (1, 3)):
             self.assertAlmostEqual(
@@ -161,7 +184,7 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
             thick.center_x + x_extent + 6.0,
             thick.center_y + y_extent + 6.0,
         ]
-        for actual, expected in zip(thick_rect, expected_thick_rect, strict=False):
+        for actual, expected in zip(thick_rect, expected_thick_rect, strict=True):
             self.assertAlmostEqual(actual, expected, places=4)
         self.assertAlmostEqual(self._border_width(thick_annotation), 12.0)
         self.assertIn("/RD [ 6 6 6 6 ]", thick_annotation)
@@ -209,7 +232,7 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
                 1_000_000.0 + large_x_extent + 1.0,
                 -1_000_000.0 + large_y_extent + 1.0,
             ],
-            strict=False,
+            strict=True,
         ):
             self.assertAlmostEqual(actual, expected, places=2)
         normal = self._native_oval(stroke_width=2.0)
@@ -225,7 +248,7 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
         for normal_value, reversed_value in zip(
             self._array(normal_annotation, "Rect"),
             self._array(reversed_annotation, "Rect"),
-            strict=False,
+            strict=True,
         ):
             self.assertAlmostEqual(normal_value, reversed_value, places=4)
 
@@ -384,7 +407,162 @@ class PdfWriterAnnotationValidationTests(unittest.TestCase):
                     self.assertIn(message, writer.get_last_error())
 
 
+class NativePdfPageCopyTests(unittest.TestCase):
+    def setUp(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.directory = Path(temp_dir.name)
+        self.source = self.directory / "source.pdf"
+        pages = []
+        for width in (100.0, 200.0, 300.0):
+            page = ost_pdf_writer.PageExportData()
+            page.is_blank = True
+            page.page_width = width
+            page.page_height = 50.0
+            pages.append(page)
+        writer = ost_pdf_writer.PDFWriter()
+        self.assertTrue(
+            writer.merge_pages_with_annotations(pages, str(self.source)),
+            writer.get_last_error(),
+        )
+
+    def test_copy_page_writes_only_the_requested_page(self):
+        for index, width in enumerate((100.0, 200.0, 300.0)):
+            with self.subTest(index=index):
+                output = self.directory / f"page-{index}.pdf"
+                writer = ost_pdf_writer.PDFWriter()
+                self.assertTrue(
+                    writer.copy_page(str(self.source), index, str(output)),
+                    writer.get_last_error(),
+                )
+                (geometry,) = writer.get_page_geometries(str(output))
+                self.assertEqual(tuple(geometry.media_box), (0.0, 0.0, width, 50.0))
+
+    def test_copy_page_reports_a_missing_page_or_file_and_writes_nothing(self):
+        missing = self.directory / "missing.pdf"
+        for source, index, message in (
+            (self.source, -1, "Page index out of range: -1"),
+            (self.source, 3, "Page index out of range: 3"),
+            (missing, 0, "Failed to copy page: "),
+        ):
+            with self.subTest(message=message):
+                output = self.directory / "refused.pdf"
+                writer = ost_pdf_writer.PDFWriter()
+                self.assertFalse(writer.copy_page(str(source), index, str(output)))
+                self.assertTrue(
+                    writer.get_last_error().startswith(message),
+                    writer.get_last_error(),
+                )
+                self.assertFalse(output.exists())
+
+
+class NativePdfPageValidationTests(unittest.TestCase):
+    def setUp(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.directory = Path(temp_dir.name)
+        self.source = self.directory / "source.pdf"
+        _pdf_geometry_support__write_pdf(self.source, 72.0, 72.0)
+
+    def _page(self, **changes):
+        page = ost_pdf_writer.PageExportData()
+        values = {
+            "source_pdf": str(self.source),
+            "page_width": 72.0,
+            "page_height": 72.0,
+            "source_width": 72.0,
+            "source_height": 72.0,
+            **changes,
+        }
+        for name, value in values.items():
+            setattr(page, name, value)
+        return page
+
+    def test_an_invalid_page_is_named_and_leaves_the_existing_file_alone(self):
+        overlay = {
+            "overlay_pdf": str(self.source),
+            "overlay_width": 72.0,
+            "overlay_height": 72.0,
+        }
+        singular = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        nonfinite = [1.0, 0.0, 0.0, 1.0, math.nan, 0.0]
+        cases = (
+            ({"page_width": -1.0}, "canonical dimensions must be"),
+            ({"page_height": math.inf}, "canonical dimensions must be"),
+            ({"source_width": 0.0}, "source dimensions must be"),
+            ({"source_height": math.nan}, "source dimensions must be"),
+            ({**overlay, "overlay_matrix": singular}, "overlay matrix must be"),
+            ({**overlay, "overlay_matrix": nonfinite}, "overlay matrix must be"),
+            ({**overlay, "overlay_width": 0.0}, "overlay dimensions must be"),
+            ({**overlay, "overlay_height": math.inf}, "overlay dimensions must be"),
+            ({**overlay, "overlay_page_index": -1}, "overlay page index must not"),
+            ({"overlay_blend_mode": "Nope"}, "unknown overlay blend mode: Nope"),
+            ({"base_tint_rgb": [0, 256, 0]}, "layer tint channels"),
+            ({"overlay_tint_rgb": [0, 0, -1]}, "layer tint channels"),
+            ({"page_index": 1}, "Page index out of range: 1"),
+            ({"page_index": -1}, "Page index out of range: -1"),
+            ({**overlay, "overlay_page_index": 1}, "Page index out of range: 1"),
+            (
+                {"source_pdf": str(self.directory / "missing.pdf")},
+                "Failed to merge pages: ",
+            ),
+        )
+        output = self.directory / "output.pdf"
+        output.write_bytes(b"previous")
+        for changes, message in cases:
+            with self.subTest(message=message, fields=sorted(changes)):
+                writer = ost_pdf_writer.PDFWriter()
+                self.assertFalse(
+                    writer.merge_pages_with_annotations(
+                        [self._page(**changes)], str(output)
+                    )
+                )
+                self.assertIn(message, writer.get_last_error())
+                self.assertEqual(output.read_bytes(), b"previous")
+        writer = ost_pdf_writer.PDFWriter()
+        self.assertFalse(
+            writer.merge_pages_with_annotations(
+                [self._page(), self._page(rotation=45)], str(output)
+            )
+        )
+        self.assertTrue(
+            writer.get_last_error().startswith("PDF export page 1: "),
+            writer.get_last_error(),
+        )
+        self.assertTrue(
+            writer.merge_pages_with_annotations([self._page()], str(output)),
+            writer.get_last_error(),
+        )
+
+
 class NativePdfPageGeometryTests(unittest.TestCase):
+    def test_native_geometry_reads_every_value_inherited_from_the_page_tree(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_path = Path(temp_dir) / "inherited.pdf"
+            _pdf_geometry_support__write_pdf(
+                source_path,
+                600.0,
+                800.0,
+                origin=(5.0, 6.0),
+                crop_box=(-50.0, 20.0, 100.0, 120.0),
+                user_unit=2.5,
+                inherited=True,
+                rotation=180,
+            )
+            (geometry,) = ost_pdf_writer.PDFWriter().get_page_geometries(
+                str(source_path)
+            )
+            self.assertEqual(tuple(geometry.media_box), (5.0, 6.0, 605.0, 806.0))
+            self.assertEqual(tuple(geometry.crop_box), (-50.0, 20.0, 100.0, 120.0))
+            self.assertEqual(tuple(geometry.visible_box), (5.0, 20.0, 100.0, 120.0))
+            self.assertEqual((geometry.user_unit, geometry.rotation), (2.5, 180))
+            _pdf_geometry_support__write_pdf(source_path, 600.0, 800.0)
+            (geometry,) = ost_pdf_writer.PDFWriter().get_page_geometries(
+                str(source_path)
+            )
+            self.assertEqual(tuple(geometry.crop_box), (0.0, 0.0, 600.0, 800.0))
+            self.assertEqual((geometry.user_unit, geometry.rotation), (1.0, 0))
+
     def test_native_geometry_rejects_invalid_rotation_and_user_unit(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             for name, options, message in (
@@ -395,6 +573,24 @@ class NativePdfPageGeometryTests(unittest.TestCase):
                     {"crop_box": (10.0, 10.0, 10.0, 20.0)},
                     "degenerate /CropBox",
                 ),
+                (
+                    "user-unit-above-limit",
+                    {"user_unit": 75001.0},
+                    "page 0: PDF page has an invalid /UserUnit",
+                ),
+                ("user-unit-below-one", {"user_unit": 0.5}, "invalid /UserUnit"),
+                (
+                    "crop-outside",
+                    {"crop_box": (700.0, 0.0, 900.0, 100.0)},
+                    "/CropBox does not intersect its /MediaBox",
+                ),
+                (
+                    "crop-with-a-name",
+                    {"crop_box": ("/A", 0, 1, 1)},
+                    "non-numeric /CropBox",
+                ),
+                ("short-crop", {"crop_box": (0, 1, 1)}, "invalid /CropBox"),
+                ("fractional-rotation", {"rotation": 90.5}, "non-integer /Rotate"),
             ):
                 with self.subTest(name=name):
                     source_path = Path(temp_dir) / f"invalid-{name}.pdf"

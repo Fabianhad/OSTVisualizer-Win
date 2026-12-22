@@ -1,4 +1,3 @@
-import contextlib
 import re
 import tempfile
 import unittest
@@ -40,10 +39,12 @@ class PdfElevationCalloutTests(unittest.TestCase):
             AnnotationCaptionResolver(uom_service),
         )
         self.condition = _elevation_support__area_condition(layer_uid="layer-1")
-        self.takeoff = _elevation_support__area_takeoff()
+        self.takeoff = _elevation_support__area_takeoff(
+            position=[250.0, 250.0, 350.0, 250.0, 350.0, 350.0, 250.0, 350.0]
+        )
         self.page_info = {
             "scale_factor1": 1.0,
-            "scale_factor2": 1.0,
+            "scale_factor2": 72.0,
             "rotation": 0,
             "flip_x": False,
             "flip_y": False,
@@ -60,6 +61,7 @@ class PdfElevationCalloutTests(unittest.TestCase):
             inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
             caption_settings=AnnotationCaptionSettingsDto(False, ()),
             elevation_callouts_enabled=True,
+            elevation_callout_color="#ff0033",
         )
         self.assertEqual(len(callouts), 1)
         page = ost_pdf_writer.PageExportData()
@@ -77,26 +79,31 @@ class PdfElevationCalloutTests(unittest.TestCase):
         appearance_streams = []
         for match in re.finditer(rb"stream\r?\n(.*?)endstream", pdf_bytes, re.DOTALL):
             stream = match.group(1)
-            with contextlib.suppress(zlib.error):
-                stream = zlib.decompress(stream)
+            stream = zlib.decompressobj().decompress(stream)
             if b"F9" in stream:
                 appearance_streams.append(stream)
         self.assertEqual(len(appearance_streams), 1)
-        for expected_line in _elevation_support__EXPECTED_PDF_CALLOUT_LINES:
-            self.assertIn(expected_line.encode("ascii"), appearance_streams[0])
         # The four lines are separate text-show operators in the given order,
         # not one joined string.
         shown_lines = [
-            text.replace(b"'", b"'")
-            for text in re.findall(rb"\((.*?)\) Tj", appearance_streams[0])
+            (float(x), float(y), text.decode("ascii"))
+            for x, y, text in re.findall(
+                rb"1 0 0 1 (\S+) (\S+) Tm \((.*?)\) Tj", appearance_streams[0]
+            )
         ]
+        # Every line is centered on x = 300 and the lines are 11.5 pt apart.
         self.assertEqual(
             shown_lines,
-            [
-                line.encode("ascii")
-                for line in _elevation_support__EXPECTED_PDF_CALLOUT_LINES
-            ],
+            list(
+                zip(
+                    (294.5, 280.5, 283.25, 282.0),
+                    (505.0, 493.5, 482.0, 470.5),
+                    _elevation_support__EXPECTED_PDF_CALLOUT_LINES,
+                    strict=True,
+                )
+            ),
         )
+        self.assertIn(b"/DA (1 0 0.2 rg /Helv 10 Tf)", pdf_bytes)
         # Centered 180 x 52 pt callout box (_ELEVATION_CALLOUT_BOX_WIDTH/HEIGHT).
         self.assertIn(b"/Q 1", pdf_bytes)
         rect = [
@@ -105,4 +112,4 @@ class PdfElevationCalloutTests(unittest.TestCase):
             .group(1)
             .split()
         ]
-        self.assertEqual((rect[2] - rect[0], rect[3] - rect[1]), (180.0, 52.0))
+        self.assertEqual(rect, [210.0, 466.0, 390.0, 518.0])

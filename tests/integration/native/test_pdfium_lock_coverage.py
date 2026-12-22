@@ -58,18 +58,24 @@ class _PdfiumLockCase(unittest.TestCase):
         self.assertGreater(probe.entries, 0, "path never reached PDFium")
         self.assertEqual(probe.unlocked, 0, "PDFium entered without the lock")
 
+    def assertPageEntries(self, probe):
+        self.assertGreaterEqual(probe.entries, 2, "call never reached the page")
+        self.assertEqual(probe.unlocked, 0, "PDFium entered without the lock")
+
+    def assertEntryCount(self, probe, entries):
+        self.assertEqual((probe.entries, probe.unlocked), (entries, 0))
+
 
 class RendererMethodLockTests(_PdfiumLockCase):
     def test_every_renderer_method_enters_pdfium_under_the_lock(self):
         token = ost_pdf.RenderCancelToken()
         calls = {
-            "page_count": lambda r: r.page_count(),
             "page_size": lambda r: r.page_size(0),
             "page_label": lambda r: r.page_label(0),
             "page_info": lambda r: r.page_info(0),
             "all_page_info": lambda r: r.all_page_info(),
             "extract_path_segments": lambda r: r.extract_path_segments(0),
-            "extract_path_items": lambda r: r.extract_path_items(0, 100),
+            "extract_path_items": lambda r: r.extract_path_items(0, 100).items,
             "extract_text_runs": lambda r: r.extract_text_runs(0),
             "render_page": lambda r: r.render_page(0, 0.5, 0),
             "render_page_cancellable": lambda r: r.render_page_cancellable(
@@ -89,9 +95,22 @@ class RendererMethodLockTests(_PdfiumLockCase):
                 renderer = ost_pdf.PDFRenderer()
                 self.assertTrue(renderer.open(self.pdf_path))
                 with _PdfiumEntries() as probe:
-                    call(renderer)
+                    result = call(renderer)
                 renderer.close()
-                self.assertLockedEntries(probe)
+                if name == "page_label":
+                    self.assertEqual(result, "")
+                else:
+                    self.assertTrue(result)
+                self.assertPageEntries(probe)
+
+    def test_page_count_enters_pdfium_under_the_lock(self):
+        renderer = ost_pdf.PDFRenderer()
+        self.assertTrue(renderer.open(self.pdf_path))
+        with _PdfiumEntries() as probe:
+            page_count = renderer.page_count()
+        renderer.close()
+        self.assertEqual(page_count, 1)
+        self.assertLockedEntries(probe)
 
     def test_open_and_close_enter_pdfium_under_the_lock(self):
         renderer = ost_pdf.PDFRenderer()
@@ -100,8 +119,9 @@ class RendererMethodLockTests(_PdfiumLockCase):
         renderer.page_size(0)
         with _PdfiumEntries() as closed:
             renderer.close()
-        self.assertLockedEntries(opened)
-        self.assertLockedEntries(closed)
+        self.assertEntryCount(opened, 1)
+        # The parsed page and the document.
+        self.assertEntryCount(closed, 2)
 
     def test_reopening_releases_the_parsed_pages_under_the_lock(self):
         renderer = ost_pdf.PDFRenderer()
@@ -110,7 +130,8 @@ class RendererMethodLockTests(_PdfiumLockCase):
         with _PdfiumEntries() as reopened:
             self.assertTrue(renderer.open(self.pdf_path))
         renderer.close()
-        self.assertLockedEntries(reopened)
+        # The old page and document are released before the new load.
+        self.assertEntryCount(reopened, 3)
 
     def test_dropping_an_open_renderer_releases_pdfium_under_the_lock(self):
         renderer = ost_pdf.PDFRenderer()
@@ -119,7 +140,7 @@ class RendererMethodLockTests(_PdfiumLockCase):
         with _PdfiumEntries() as dropped:
             del renderer
             gc.collect()
-        self.assertLockedEntries(dropped)
+        self.assertEntryCount(dropped, 2)
 
     def test_explicit_shutdown_and_initialize_hold_the_lock(self):
         code = f"""
@@ -183,7 +204,6 @@ class PythonCallerLockTests(_PdfiumLockCase):
             "render_frame": lambda: renderer.render_frame(
                 self.pdf_path, 0, 0.5, 0.0, 0.0, 50.0, 50.0, 0
             ),
-            "page_count": lambda: renderer.get_page_count(self.pdf_path),
             "page_size": lambda: renderer.get_page_size(self.pdf_path, 0),
             "page_info": lambda: renderer.get_page_info(self.pdf_path, 0),
             "text_runs": lambda: renderer.extract_text_runs(self.pdf_path, 0),
@@ -192,8 +212,18 @@ class PythonCallerLockTests(_PdfiumLockCase):
         for name, call in calls.items():
             with self.subTest(call=name):
                 with _PdfiumEntries() as probe:
-                    call()
-                self.assertLockedEntries(probe)
+                    result = call()
+                if name != "close":
+                    self.assertTrue(result)
+                self.assertPageEntries(probe)
+
+    def test_page_renderer_page_count_holds_the_lock(self):
+        renderer = PageRenderer()
+        self.addCleanup(renderer.close)
+        with _PdfiumEntries() as probe:
+            page_count = renderer.get_page_count(self.pdf_path)
+        self.assertEqual(page_count, 1)
+        self.assertLockedEntries(probe)
 
     def test_worker_page_cache_dropped_without_clear_releases_under_the_lock(self):
 
@@ -203,14 +233,15 @@ class PythonCallerLockTests(_PdfiumLockCase):
             target=lambda shared: sizes.append(shared.get_page_size(self.pdf_path, 0)),
             args=(cache,),
         )
-        with _PdfiumEntries() as probe:
+        with _PdfiumEntries() as opened:
             worker.start()
             worker.join()
-            self.assertEqual(sizes, [(200.0, 100.0)])
-            sizes.append(cache.get_page_size(self.pdf_path, 0))
+        self.assertEqual(sizes, [(200.0, 100.0)])
+        self.assertEntryCount(opened, 3)
+        with _PdfiumEntries() as dropped:
             del cache
             gc.collect()
-        self.assertLockedEntries(probe)
+        self.assertEntryCount(dropped, 2)
 
     def test_snap_vector_extraction_holds_the_lock(self):
 

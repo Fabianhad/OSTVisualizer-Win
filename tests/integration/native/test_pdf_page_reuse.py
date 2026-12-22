@@ -1,11 +1,13 @@
 import random
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
 from ost_visualizer.application.utils.non_cryptographic_random import (
     NonCryptographicRandom,
 )
+from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 
@@ -47,6 +49,20 @@ def _write_two_page_pdf(path: Path) -> Path:
     return path
 
 
+def _write_blank_pages(path: Path, widths) -> Path:
+    pages = []
+    for width in widths:
+        page = ost_pdf_writer.PageExportData()
+        page.is_blank = True
+        page.page_width = width
+        page.page_height = 50.0
+        pages.append(page)
+    writer = ost_pdf_writer.PDFWriter()
+    if not writer.merge_pages_with_annotations(pages, str(path)):
+        raise _could_not_open(path)
+    return path
+
+
 def _random_page_content(rng: random.Random) -> str:
     commands = ["0 0 0 RG 0.6 w"]
     for _index in range(rng.randint(50, 400)):
@@ -73,6 +89,23 @@ def _fresh(path: Path) -> ost_pdf.PDFRenderer:
 
 def _render_bytes(rendered) -> bytes:
     return bytes(rendered.to_bytes())
+
+
+def _text_runs(renderer: ost_pdf.PDFRenderer):
+    return [
+        (
+            run.text,
+            run.left,
+            run.right,
+            run.bottom,
+            run.top,
+            [
+                (char.text, char.left, char.right, char.bottom, char.top)
+                for char in run.chars
+            ],
+        )
+        for run in renderer.extract_text_runs(0)
+    ]
 
 
 class PdfPageReuseTests(unittest.TestCase):
@@ -105,6 +138,19 @@ class PdfPageReuseTests(unittest.TestCase):
             renderer.render_page_frame(1, 1.0, 0.0, 0.0, 100.0, 100.0, 0)
         self.assertEqual(renderer.page_loads(), 2)
 
+    def test_a_third_page_replaces_the_least_recently_used_one(self):
+        path = _write_blank_pages(self.directory / "three.pdf", (100.0, 200.0, 300.0))
+        renderer = _fresh(path)
+        self.addCleanup(renderer.close)
+        widths_and_loads = [
+            (renderer.page_size(index)[0], renderer.page_loads())
+            for index in (0, 1, 0, 2, 0, 1)
+        ]
+        self.assertEqual(
+            widths_and_loads,
+            [(100.0, 1), (200.0, 2), (100.0, 2), (300.0, 3), (100.0, 3), (200.0, 4)],
+        )
+
     def test_reopen_discards_pages_of_the_previous_document(self):
         first = _write_two_page_pdf(self.directory / "first.pdf")
         second = write_content_pdf(
@@ -126,7 +172,7 @@ class PdfPageReuseTests(unittest.TestCase):
         self.assertEqual(renderer.page_loads(), 2)
         self.assertIsNone(renderer.page_info(0))
 
-    def test_cancelled_render_leaves_the_reused_page_renderable(self):
+    def test_render_cancelled_before_it_starts_leaves_the_page_renderable(self):
         path = _write_two_page_pdf(self.directory / "two.pdf")
         renderer = _fresh(path)
         self.addCleanup(renderer.close)
@@ -142,6 +188,27 @@ class PdfPageReuseTests(unittest.TestCase):
         self.addCleanup(fresh.close)
         expected = fresh.render_page_frame(0, 2.0, 0.0, 0.0, 100.0, 100.0, 0)
         self.assertEqual(_render_bytes(reused), _render_bytes(expected))
+
+    def test_cancelling_a_running_render_leaves_the_reused_page_renderable(self):
+        lines = "\n".join(
+            f"{i % 600} {i * 7 % 780} m {i * 13 % 600} {i * 11 % 780} l S"
+            for i in range(40000)
+        )
+        path = write_content_pdf(self.directory / "heavy.pdf", "0.5 w\n" + lines)
+        renderer = _fresh(path)
+        self.addCleanup(renderer.close)
+        renderer.page_size(0)
+        token = ost_pdf.RenderCancelToken()
+        timer = threading.Timer(0.02, token.cancel)
+        timer.start()
+        self.addCleanup(timer.join)
+        renderer.render_page_frame_cancellable(0, 2.0, 0.0, 0.0, 600.0, 780.0, 0, token)
+        reused = renderer.render_page_frame(0, 1.0, 0.0, 0.0, 600.0, 780.0, 0)
+        fresh = _fresh(path)
+        self.addCleanup(fresh.close)
+        expected = fresh.render_page_frame(0, 1.0, 0.0, 0.0, 600.0, 780.0, 0)
+        self.assertEqual(_render_bytes(reused), _render_bytes(expected))
+        self.assertEqual(renderer.page_loads(), 1)
 
     def test_reused_pages_match_fresh_renderers_on_random_pages(self):
         rng = NonCryptographicRandom(20261009)
@@ -177,16 +244,7 @@ class PdfPageReuseTests(unittest.TestCase):
                         list(reused.extract_path_segments(0)),
                         list(fresh.extract_path_segments(0)),
                     )
-                    self.assertEqual(
-                        [
-                            (run.text, run.left, run.top)
-                            for run in reused.extract_text_runs(0)
-                        ],
-                        [
-                            (run.text, run.left, run.top)
-                            for run in fresh.extract_text_runs(0)
-                        ],
-                    )
+                    self.assertEqual(_text_runs(reused), _text_runs(fresh))
                 fresh.close()
             self.assertEqual(reused.page_loads(), 1)
 

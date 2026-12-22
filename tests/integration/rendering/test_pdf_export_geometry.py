@@ -71,6 +71,13 @@ def _expected_a_visible_magenta_source_annotation() -> AssertionError:
     return AssertionError("Expected a visible magenta source annotation")
 
 
+def _drawing_tokens(stream) -> list[str | float]:
+    return [
+        round(float(token), 3) if re.fullmatch(r"-?[\d.]+", token) else token
+        for token in stream.split()
+    ]
+
+
 class NativePdfExportGeometryTests(unittest.TestCase):
     def test_rectangles_stored_with_a_rotation_export_at_their_own_size(self):
         width, height = 3024.0, 2160.0
@@ -122,8 +129,34 @@ class NativePdfExportGeometryTests(unittest.TestCase):
         self.assertEqual(len(exported), len(expected))
         for got, want in zip(exported, expected, strict=False):
             for got_value, want_value in zip(got, want, strict=False):
-                self.assertAlmostEqual(got_value, want_value, places=1)
-            self.assertGreater(got[0], 100.0)
+                self.assertAlmostEqual(got_value, want_value, delta=0.006)
+
+    def _export_annotations(self, page, annotations) -> str:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = Path(temp_dir) / "export.pdf"
+            result = self._exporter().export(
+                [PageExportData(page)],
+                str(output_path),
+                "condition",
+                False,
+                AnnotationCaptionSettingsDto(False, ()),
+                PdfElevationCallouts(enabled=False),
+                inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
+                bid_annotations=annotations,
+            )
+            self.assertTrue(result.success, result.error_message)
+            return output_path.read_bytes().decode("latin-1", errors="ignore")
+
+    @staticmethod
+    def _drawing(pdf_text, block) -> list[str | float]:
+        stream = _pdf_geometry_support__appearance_stream(
+            _pdf_geometry_support__appearance_block(pdf_text, block)
+        )
+        return _drawing_tokens(stream)
+
+    def _assert_array(self, block, key, expected):
+        actual = _pdf_geometry_support__array_values(block, key)
+        self.assertEqual([round(value, 3) for value in actual], expected, key)
 
     @staticmethod
     def _exporter():
@@ -177,6 +210,14 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 position=[360.0, 600.0, 720.0, 660.0],
                 color="#ffff00",
             )
+            line = BidAnnotation(
+                uid="line",
+                annotation_type="line",
+                page_uid=page.uid,
+                position=[60.0, 70.0, 180.0, 130.0],
+                color="#884422",
+                width=2.0,
+            )
             exporter = self._exporter()
             page_info = exporter._build_page_info(page)
             result = exporter.export(
@@ -187,7 +228,7 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 AnnotationCaptionSettingsDto(False, ()),
                 PdfElevationCallouts(enabled=False),
                 inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
-                bid_annotations=[rectangle, highlight],
+                bid_annotations=[rectangle, highlight, line],
             )
             self.assertTrue(result.success, result.error_message)
             self.assertEqual(
@@ -214,10 +255,39 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 _pdf_geometry_support__array_values(square, "Rect"),
                 [360.0, 1248.0, 720.0, 1488.0],
             )
+            self._assert_array(square, "C", [0.2, 0.4, 0.6])
+            self.assertRegex(square, r"/W 2\b(?!\.)")
+            self.assertEqual(
+                self._drawing(pdf_text, square),
+                _drawing_tokens("0.2 0.4 0.6 RG 2 w 362 1250 356 236 re S"),
+            )
             polygon = _pdf_geometry_support__annotation_blocks(pdf_text, "Polygon")[0]
             self.assertEqual(
                 _pdf_geometry_support__array_values(polygon, "Vertices"),
                 [360.0, 1488.0, 720.0, 1488.0, 720.0, 1248.0, 360.0, 1248.0],
+            )
+            self._assert_array(polygon, "Rect", [354.5, 1242.5, 725.5, 1493.5])
+            self._assert_array(polygon, "C", [1.0, 0.0, 0.0])
+            self.assertRegex(polygon, r"/FillOpacity 0\.50*\b")
+            self.assertRegex(
+                _pdf_geometry_support__appearance_block(pdf_text, polygon),
+                r"/ca 0\.50*\b",
+            )
+            self.assertEqual(
+                self._drawing(pdf_text, polygon),
+                _drawing_tokens(
+                    "q /GS0 gs 1 0 0 rg 1 0 0 RG 1 w 360 1488 m 720 1488 l "
+                    "720 1248 l 360 1248 l h b Q"
+                ),
+            )
+            line_block = _pdf_geometry_support__annotation_blocks(pdf_text, "Line")[0]
+            self._assert_array(line_block, "Rect", [53.0, 1591.0, 187.0, 1665.0])
+            self._assert_array(line_block, "C", [0.533, 0.267, 0.133])
+            self.assertEqual(
+                self._drawing(pdf_text, line_block),
+                _drawing_tokens(
+                    "0.533 0.267 0.133 RG 2 w 60 1658 m 180 1598 l S",
+                ),
             )
             highlight_block = _pdf_geometry_support__annotation_blocks(
                 pdf_text, "Highlight"
@@ -225,6 +295,17 @@ class NativePdfExportGeometryTests(unittest.TestCase):
             self.assertEqual(
                 _pdf_geometry_support__array_values(highlight_block, "QuadPoints"),
                 [360.0, 1128.0, 720.0, 1128.0, 360.0, 1068.0, 720.0, 1068.0],
+            )
+            self._assert_array(
+                highlight_block, "Rect", [349.393, 1068.0, 730.607, 1128.0]
+            )
+            self.assertEqual(
+                self._drawing(pdf_text, highlight_block),
+                _drawing_tokens(
+                    "/R0 gs 1 1 0 rg 360 1128 m 720 1128 l "
+                    "734.142 1113.858 734.142 1082.142 720 1068 c 360 1068 l "
+                    "345.858 1082.142 345.858 1113.858 360 1128 c f"
+                ),
             )
             old_scaled_x = 360.0 * (36.0 / 42.0)
             old_scaled_y = (2160.0 - 600.0) * (24.0 / 30.0)
@@ -363,6 +444,49 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                     self._magenta_bounds(expected_image),
                 )
 
+    def test_source_annotation_coordinate_keys_follow_the_page(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_path = Path(temp_dir) / "annotated-source.pdf"
+            _pdf_geometry_support__write_pdf(
+                source_path,
+                400.0,
+                300.0,
+                origin=(10.0, 20.0),
+                crop_box=(20.0, 30.0, 390.0, 310.0),
+                rotation=90,
+                inherited=True,
+                source_line_annotation=(
+                    b"/QuadPoints [70 80 220 80 70 170 220 170] "
+                    b"/Vertices [70 80 220 170] "
+                    b"/InkList [[70 80 220 170] [220 170 70 80]] "
+                    b"/CL [70 80 220 170] "
+                    b"/Path [[70 80] [220 170]] "
+                ),
+            )
+            pdf_text = self._export_annotations(self._page(source_path), [])
+        (block,) = _pdf_geometry_support__annotation_blocks(pdf_text, "Line")
+        for key, expected in (
+            ("QuadPoints", [50.0, 320.0, 50.0, 170.0, 140.0, 320.0, 140.0, 170.0]),
+            ("Vertices", [50.0, 320.0, 140.0, 170.0]),
+            ("CL", [50.0, 320.0, 140.0, 170.0]),
+        ):
+            with self.subTest(key=key):
+                self._assert_array(block, key, expected)
+        for key, expected in (
+            ("InkList", [[50.0, 320.0, 140.0, 170.0], [140.0, 170.0, 50.0, 320.0]]),
+            ("Path", [[50.0, 320.0], [140.0, 170.0]]),
+        ):
+            with self.subTest(key=key):
+                nested = re.search(rf"/{key} \[((?:\s*\[[^\]]*\])+)\s*\]", block)
+                self.assertIsNotNone(nested, block)
+                self.assertEqual(
+                    [
+                        [float(value) for value in points.split()]
+                        for points in re.findall(r"\[([^\]]*)\]", nested.group(1))
+                    ],
+                    expected,
+                )
+
     def test_source_annotation_geometry_applies_user_unit_once(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             source_path = Path(temp_dir) / "annotated-user-unit.pdf"
@@ -376,7 +500,7 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 rotation=90,
                 user_unit=2.0,
                 inherited=True,
-                source_line_annotation=True,
+                source_line_annotation=b"/BS << /W 8 /S /S >> /LL 10 /LLE 5 ",
             )
             page = self._page(source_path, stored_width=999.0, stored_height=888.0)
             result = self._exporter().export(
@@ -400,6 +524,11 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 _pdf_geometry_support__array_values(source_line[0], "Border"),
                 [0.0, 0.0, 16.0],
             )
+            for key, expected in (("W", 16.0), ("LL", 20.0), ("LLE", 10.0)):
+                with self.subTest(key=key):
+                    length = re.search(rf"/{key} ([\d.]+)", source_line[0])
+                    self.assertIsNotNone(length, source_line[0])
+                    self.assertEqual(float(length.group(1)), expected)
 
     def test_rotated_and_multi_quad_highlights_have_native_pdf_appearances(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -458,6 +587,18 @@ class NativePdfExportGeometryTests(unittest.TestCase):
             for block in blocks
         )
         self.assertEqual(quad_lengths, [8, 16])
+        rotated_block = min(
+            blocks,
+            key=lambda block: len(
+                _pdf_geometry_support__array_values(block, "QuadPoints")
+            ),
+        )
+        self._assert_array(
+            rotated_block,
+            "QuadPoints",
+            [100.0, 700.0, 300.0, 660.0, 90.0, 650.0, 290.0, 610.0],
+        )
+        self._assert_array(rotated_block, "Rect", [85.255, 610.0, 304.745, 700.0])
         for block in blocks:
             self.assertIn("/BM /Multiply", block)
             self.assertIn("/CA 1", block)
@@ -475,6 +616,32 @@ class NativePdfExportGeometryTests(unittest.TestCase):
             self.assertEqual(stream.count(" c "), quad_count * 2)
             self.assertEqual(stream.count(" c f "), quad_count)
             self.assertNotIn(" S", stream)
+
+    def test_an_ink_without_a_stroke_does_not_drop_the_next_one(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_path = Path(temp_dir) / "source.pdf"
+            _pdf_geometry_support__write_pdf(source_path, 600.0, 800.0)
+            page = self._page(source_path, stored_width=600.0, stored_height=800.0)
+            inks = [
+                BidAnnotation(
+                    uid=uid,
+                    annotation_type="ink",
+                    page_uid=page.uid,
+                    position=position,
+                    color="#ff0000",
+                    width=2.0,
+                )
+                for uid, position in (
+                    ("broken", [5.0, 5.0]),
+                    ("valid", [0.0, 10.0, 20.0, 30.0, 40.0]),
+                )
+            ]
+            pdf_text = self._export_annotations(page, inks)
+        (block,) = _pdf_geometry_support__annotation_blocks(pdf_text, "Ink")
+        self.assertEqual(
+            self._drawing(pdf_text, block),
+            _drawing_tokens("1 0 0 RG 2 w 10 780 m 30 760 l S"),
+        )
 
     def test_vector_geometry_matrix_keeps_source_and_takeoffs_in_one_space(self):
         content = (
@@ -671,6 +838,7 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                     renderer.close()
                 self.assertIsNotNone(source_image)
                 self.assertIsNotNone(output_image)
+                self.assertEqual(len(set(self._corner_colors(source_image))), 4)
                 transform = QTransform()
                 transform.translate(source_image.width() / 2, source_image.height() / 2)
                 transform.rotate(-user_rotation)
@@ -745,6 +913,7 @@ class NativePdfExportGeometryTests(unittest.TestCase):
         )
         self.assertEqual(tuple(output_geometry.visible_box), (0.0, 0.0, 740.0, 560.0))
         self.assertEqual(output_geometry.user_unit, 1.0)
+        self.assertEqual(len(set(self._corner_colors(source_image))), 4)
         self.assertEqual(
             self._corner_colors(output_image), self._corner_colors(expected_image)
         )

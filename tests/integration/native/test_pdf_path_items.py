@@ -44,6 +44,18 @@ class PdfPathItemsTests(unittest.TestCase):
         self.assertFalse(extraction.truncated)
         return list(extraction.items)
 
+    def segments(self, content):
+        path = write_content_pdf(
+            Path(self.directory.name) / "segments.pdf",
+            content,
+        )
+        renderer = ost_pdf.PDFRenderer()
+        self.assertTrue(renderer.open(str(path)))
+        try:
+            return list(renderer.extract_path_segments(0))
+        finally:
+            renderer.close()
+
     def test_stroke_width_dash_and_color_are_scaled_by_the_transform(self):
         (item,) = self.items(
             "2 0 0 2 0 0 cm 0.5 w [3 2] 0 d 1 0 0 RG 10 10 m 50 10 l S"
@@ -58,6 +70,17 @@ class PdfPathItemsTests(unittest.TestCase):
         self.assertFalse(item.filled)
         self.assertFalse(item.curve)
         self.assertFalse(item.closed)
+
+    def test_a_turned_and_stretched_transform_moves_points_and_scales_the_stroke(self):
+        content = "0 2 -3 0 100 50 cm 4 w [1] 0 d 10 20 m 30 20 l S"
+        (item,) = self.items(content)
+        self.assertEqual(
+            (item.x1, item.y1, item.x2, item.y2), (40.0, 70.0, 40.0, 110.0)
+        )
+        self.assertAlmostEqual(item.stroke_width, 4.0 * math.sqrt(6.0), places=4)
+        self.assertEqual(len(item.dash), 1)
+        self.assertAlmostEqual(item.dash[0], math.sqrt(6.0), places=4)
+        self.assertEqual(self.segments(content), [(40.0, 70.0, 40.0, 110.0)])
 
     def test_huge_dash_arrays_are_capped_per_piece(self):
         dash = " ".join("1 2" for _ in range(10000))
@@ -91,7 +114,10 @@ class PdfPathItemsTests(unittest.TestCase):
 
     def test_stroke_and_fill_sets_both_flags(self):
         items = self.items("0 1 0 rg 1 0 0 RG 10 10 20 20 re B")
-        self.assertTrue(all(item.stroked and item.filled for item in items))
+        self.assertEqual(
+            [(i.stroked, i.filled, i.stroke_rgba, i.fill_rgba, i.curve) for i in items],
+            [(True, True, 0xFF0000FF, 0x00FF00FF, False)] * 4,
+        )
 
     def test_bezier_curves_are_flattened_close_to_the_circle(self):
         items = self.items("1 w " + _circle(200.0, 300.0, 50.0) + "h S")
@@ -113,17 +139,29 @@ class PdfPathItemsTests(unittest.TestCase):
         self.assertAlmostEqual(first.x1, last.x2, places=3)
         self.assertAlmostEqual(first.y1, last.y2, places=3)
 
+    def test_a_circle_is_split_by_its_length_between_two_and_32_pieces_per_curve(self):
+        for radius, count in ((50.0, 128), (10.0, 36), (1.0, 8)):
+            with self.subTest(radius=radius):
+                items = self.items(_circle(200.0, 300.0, radius) + "S")
+                self.assertEqual([i.segment_index for i in items], list(range(count)))
+                self.assertTrue(all(item.curve for item in items))
+
     def test_curves_are_still_ignored_by_extract_path_segments(self):
-        path = write_content_pdf(
-            Path(self.directory.name) / "curve.pdf",
-            "1 w " + _circle(200.0, 300.0, 50.0) + "S",
+        self.assertEqual(self.segments("1 w " + _circle(200.0, 300.0, 50.0) + "S"), [])
+
+    def test_path_segments_include_the_closing_line(self):
+        self.assertEqual(
+            self.segments("0 0 m 5 0 l 5 5 l h S 20 20 10 10 re S"),
+            [
+                (0.0, 0.0, 5.0, 0.0),
+                (5.0, 0.0, 5.0, 5.0),
+                (5.0, 5.0, 0.0, 0.0),
+                (20.0, 20.0, 30.0, 20.0),
+                (30.0, 20.0, 30.0, 30.0),
+                (30.0, 30.0, 20.0, 30.0),
+                (20.0, 30.0, 20.0, 20.0),
+            ],
         )
-        renderer = ost_pdf.PDFRenderer()
-        self.assertTrue(renderer.open(str(path)))
-        try:
-            self.assertEqual(list(renderer.extract_path_segments(0)), [])
-        finally:
-            renderer.close()
 
     def test_form_xobjects_are_followed_with_their_matrices(self):
         items = self.items(
@@ -154,6 +192,30 @@ class PdfPathItemsTests(unittest.TestCase):
         self.assertAlmostEqual(item.y1, 23.0, places=4)
         self.assertAlmostEqual(item.x2, 19.0, places=4)
         self.assertAlmostEqual(item.y2, 23.0, places=4)
+
+    def test_a_turned_placement_is_composed_with_the_matrix_of_its_form(self):
+        (item,) = self.items(
+            "q 0 1 -1 0 100 0 cm /A Do Q",
+            forms=(("A", "2 0 0 1 0 5", "1 2 m 4 2 l S"),),
+        )
+        self.assertEqual((item.x1, item.y1, item.x2, item.y2), (93.0, 2.0, 93.0, 8.0))
+
+    def test_a_box_keeps_only_the_form_pieces_it_touches(self):
+        path = write_content_pdf(
+            Path(self.directory.name) / "form_box.pdf",
+            "q 1 0 0 1 100 200 cm /X1 Do Q",
+            forms=(("X1", "1 0 0 1 0 0", "0 0 m 10 0 l S 0 50 m 10 50 l S"),),
+        )
+        renderer = ost_pdf.PDFRenderer()
+        self.assertTrue(renderer.open(str(path)))
+        try:
+            boxed = renderer.extract_path_items(0, CAP, (90.0, 240.0, 120.0, 260.0))
+            self.assertEqual(
+                [(i.object_id, i.x1, i.y1, i.x2, i.y2) for i in boxed.items],
+                [("0.1", 100.0, 250.0, 110.0, 250.0)],
+            )
+        finally:
+            renderer.close()
 
     def test_ids_are_stable_and_unique_across_calls(self):
         content = (

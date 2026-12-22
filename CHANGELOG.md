@@ -157,6 +157,18 @@
 - **A page without a usable order number no longer stops an OST export.** If
   the stored order number of one page was empty or had decimals, the whole
   export ended with an error. Such a page is now exported in its place.
+- **A parenthesis in a text no longer stops a PDF export.** One unmatched
+  parenthesis in a text annotation, such as "1) first", or in a condition name
+  shown as a caption, ended the whole export with a message about write
+  permissions.
+- **Marks at the edge of a page stay in the exported PDF.** Lines, pen marks,
+  takeoffs and other marks that ended exactly on the page edge could be missing
+  from the exported file.
+- **All dimension labels appear in exported PDFs.** The labels of vertical
+  dimensions and of dimensions drawn from right to left were missing.
+- **PDF page names keep their accents.** Page names read from a PDF showed a
+  question mark for each accented or other special character. The text of a PDF
+  with emoji can now be read too.
 - **A condition that cannot be deleted now says so.** If deleting a condition
   failed, for example because the database was locked, nothing was shown and the
   condition stayed. An error message now appears. If the condition was deleted

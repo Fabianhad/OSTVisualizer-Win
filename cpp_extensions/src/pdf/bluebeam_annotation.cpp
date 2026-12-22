@@ -5,6 +5,8 @@
 #include <cmath>
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <locale>
 #include <random>
 #include <stdexcept>
 #include <qpdf/QUtil.hh>
@@ -16,6 +18,35 @@ namespace ost_pdf_writer
     constexpr double CLOUD_SCALLOP_SIZE_SCALE = 0.25;
     constexpr double MEASUREMENT_CAPTION_FONT_SIZE = 12.0;
     constexpr double MEASUREMENT_CAPTION_LINE_HEIGHT = 13.8;
+    class PdfNumberFormat final : public std::num_put<char>
+    {
+    protected:
+        iter_type do_put(iter_type out, std::ios_base &stream, char fill, double value) const override
+        {
+            if (std::isfinite(value) && (stream.flags() & std::ios_base::floatfield) == 0)
+            {
+                char text[64];
+                int length = std::snprintf(text, sizeof(text), "%.*g",
+                                           static_cast<int>(stream.precision()), value);
+                if (std::find(text, text + length, 'e') != text + length)
+                {
+                    const bool trim_zeros = std::abs(value) < 1e18;
+                    const std::string plain = QUtil::double_to_string(value, 12, trim_zeros);
+                    return std::copy(plain.begin(), plain.end(), out);
+                }
+            }
+            return std::num_put<char>::do_put(out, stream, fill, value);
+        }
+    };
+    class PdfStream final : public std::ostringstream
+    {
+    public:
+        PdfStream()
+        {
+            static const std::locale format(std::locale::classic(), new PdfNumberFormat);
+            imbue(format);
+        }
+    };
     std::string generate_nm()
     {
         static std::mt19937 rng(std::random_device{}());
@@ -177,7 +208,7 @@ namespace ost_pdf_writer
                                          const std::string &v_entry)
     {
         double c_x = 1.0 / (scale_factor1 * 72.0);
-        std::ostringstream oss;
+        PdfStream oss;
         oss << "<<\n";
         oss << "/Type /Measure\n";
         oss << "/Subtype /RL\n";
@@ -193,7 +224,7 @@ namespace ost_pdf_writer
     }
     std::string generate_bluebeam_polygon_dict(const BluebeamPolygon &polygon)
     {
-        std::ostringstream oss;
+        PdfStream oss;
         auto bb = compute_bbox(polygon.vertices);
         double rect_x1 = bb[0] - 5.5, rect_y1 = bb[1] - 5.5;
         double rect_x2 = bb[2] + 5.5, rect_y2 = bb[3] + 5.5;
@@ -255,7 +286,7 @@ namespace ost_pdf_writer
                 << "xmlns=\"http://www.w3.org/1999/xhtml\">";
             for (const std::string &line : polygon.caption.lines)
             {
-                oss << "<p>" << escape_xml(line) << "</p>";
+                oss << "<p>" << escape_pdf_string(escape_xml(line)) << "</p>";
             }
             oss << "</body>)\n";
         }
@@ -293,7 +324,7 @@ namespace ost_pdf_writer
     }
     std::string generate_helvetica_font_dict()
     {
-        std::ostringstream oss;
+        PdfStream oss;
         oss << "<<\n";
         oss << "/Name /Helv\n";
         oss << "/Type /Font\n";
@@ -608,7 +639,7 @@ namespace ost_pdf_writer
         auto [fill_r, fill_g, fill_b] = color_to_rgb(polygon.fill_color);
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(polygon.stroke_color);
         bool has_holes = !polygon.holes.empty();
-        std::ostringstream oss;
+        PdfStream oss;
         if (polygon.fill_opacity > 0.0)
         {
             oss << "q /GS0 gs ";
@@ -706,7 +737,7 @@ namespace ost_pdf_writer
     }
     std::string generate_bluebeam_arrow_dict(const BluebeamArrow &arrow)
     {
-        std::ostringstream oss;
+        PdfStream oss;
         std::array<double, 4> rect = compute_arrow_rect(arrow);
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(arrow.color);
         std::string pdf_date = arrow.created_date.empty() ? generate_pdf_date() : arrow.created_date;
@@ -736,7 +767,7 @@ namespace ost_pdf_writer
     {
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(arrow.color);
         ArrowGeometry head = compute_arrow_geometry(arrow);
-        std::ostringstream oss;
+        PdfStream oss;
         oss << stroke_r << " " << stroke_g << " " << stroke_b << " RG ";
         oss << stroke_r << " " << stroke_g << " " << stroke_b << " rg ";
         oss << arrow.width << " w ";
@@ -749,7 +780,7 @@ namespace ost_pdf_writer
     }
     std::string generate_bluebeam_rect_dict(const BluebeamRect &rect)
     {
-        std::ostringstream oss;
+        PdfStream oss;
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(rect.color);
         std::string pdf_date = rect.created_date.empty() ? generate_pdf_date() : rect.created_date;
         std::string nm = generate_nm();
@@ -779,7 +810,7 @@ namespace ost_pdf_writer
         double y = rect.min_y + inset;
         double w = width - 2 * inset;
         double h = height - 2 * inset;
-        std::ostringstream oss;
+        PdfStream oss;
         oss << stroke_r << " " << stroke_g << " " << stroke_b << " RG ";
         oss << rect.width << " w ";
         oss << x << " " << y << " " << w << " " << h << " re S ";
@@ -796,7 +827,7 @@ namespace ost_pdf_writer
     }
     std::string generate_bluebeam_line_dict(const BluebeamLine &line)
     {
-        std::ostringstream oss;
+        PdfStream oss;
         std::array<double, 4> rect = compute_line_rect(line);
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(line.color);
         std::string pdf_date = line.created_date.empty() ? generate_pdf_date() : line.created_date;
@@ -823,7 +854,7 @@ namespace ost_pdf_writer
     std::string generate_line_appearance_stream(const BluebeamLine &line)
     {
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(line.color);
-        std::ostringstream oss;
+        PdfStream oss;
         oss << stroke_r << " " << stroke_g << " " << stroke_b << " RG ";
         oss << line.width << " w ";
         oss << line.x1 << " " << line.y1 << " m ";
@@ -924,13 +955,13 @@ namespace ost_pdf_writer
     }
     std::string generate_bluebeam_dimension_dict(const BluebeamDimension &dimension)
     {
-        std::ostringstream oss;
+        PdfStream oss;
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(dimension.color);
         std::string hex_color = rgb_to_hex(dimension.color);
         std::string pdf_date = dimension.created_date.empty() ? generate_pdf_date() : dimension.created_date;
         std::string nm = generate_nm();
         std::string escaped_content = escape_pdf_string(dimension.content);
-        std::string xml_content = escape_xml(dimension.content);
+        std::string xml_content = escape_pdf_string(escape_xml(dimension.content));
         std::array<double, 4> rect = compute_dimension_rect(dimension);
         double font_size = std::max(1.0, dimension.font_size);
         double line_height = font_size * 1.15;
@@ -993,7 +1024,7 @@ namespace ost_pdf_writer
         double nx = -uy;
         double ny = ux;
         double tick_half = std::max(5.0, font_size * 0.4);
-        std::ostringstream oss;
+        PdfStream oss;
         oss << stroke_r << " " << stroke_g << " " << stroke_b << " RG ";
         oss << stroke_r << " " << stroke_g << " " << stroke_b << " rg ";
         oss << dimension.width << " w ";
@@ -1070,7 +1101,7 @@ namespace ost_pdf_writer
         const BluebeamOval &oval,
         const std::array<double, 4> &rect)
     {
-        std::ostringstream oss;
+        PdfStream oss;
         double stroke_inset = oval.width / 2.0;
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(oval.color);
         std::string pdf_date = oval.created_date.empty() ? generate_pdf_date() : oval.created_date;
@@ -1117,7 +1148,7 @@ namespace ost_pdf_writer
         auto left_to_bottom_2 = point(-kappa, -1.0);
         auto bottom_to_right_1 = point(kappa, -1.0);
         auto bottom_to_right_2 = point(1.0, -kappa);
-        std::ostringstream oss;
+        PdfStream oss;
         oss << stroke_r << " " << stroke_g << " " << stroke_b << " RG ";
         oss << oval_pdf_real(oval.width) << " w ";
         oss << oval_pdf_real(right[0]) << " " << oval_pdf_real(right[1]) << " m ";
@@ -1137,7 +1168,7 @@ namespace ost_pdf_writer
     }
     std::string generate_bluebeam_polygon_annot_dict(const BluebeamPolygonAnnot &poly)
     {
-        std::ostringstream oss;
+        PdfStream oss;
         auto rect = compute_polygon_annot_rect(poly);
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(poly.color);
         std::string pdf_date = poly.created_date.empty() ? generate_pdf_date() : poly.created_date;
@@ -1175,7 +1206,7 @@ namespace ost_pdf_writer
     std::string generate_polygon_annot_appearance_stream(const BluebeamPolygonAnnot &poly)
     {
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(poly.color);
-        std::ostringstream oss;
+        PdfStream oss;
         oss << stroke_r << " " << stroke_g << " " << stroke_b << " RG ";
         oss << poly.width << " w ";
         if (poly.is_cloud)
@@ -1217,7 +1248,7 @@ namespace ost_pdf_writer
     }
     std::string generate_bluebeam_ink_dict(const BluebeamInk &ink)
     {
-        std::ostringstream oss;
+        PdfStream oss;
         auto bb = compute_bbox_strokes(ink.strokes);
         double rect_x1 = bb[0] - 7.0, rect_y1 = bb[1] - 7.0;
         double rect_x2 = bb[2] + 7.0, rect_y2 = bb[3] + 7.0;
@@ -1253,7 +1284,7 @@ namespace ost_pdf_writer
     std::string generate_ink_appearance_stream(const BluebeamInk &ink)
     {
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(ink.color);
-        std::ostringstream oss;
+        PdfStream oss;
         oss << stroke_r << " " << stroke_g << " " << stroke_b << " RG ";
         oss << ink.width << " w ";
         for (const auto &stroke : ink.strokes)
@@ -1439,13 +1470,13 @@ namespace ost_pdf_writer
         std::string pdf_date = text.created_date.empty() ? generate_pdf_date() : text.created_date;
         std::string nm = generate_nm();
         std::string escaped_content = escape_pdf_string(text.content);
-        std::string xml_content = escape_xml(text.content);
+        std::string xml_content = escape_pdf_string(escape_xml(text.content));
         double line_height = text.font_size * 1.15;
         std::ostringstream lh_str;
         lh_str << std::fixed << std::setprecision(5) << line_height;
         std::string line_height_str = lh_str.str();
         std::string align = text.text_align.empty() ? "left" : text.text_align;
-        std::ostringstream oss;
+        PdfStream oss;
         oss << "<<\n";
         oss << "/BS << /W 0 /S /S /Type /Border >>\n";
         oss << "/C []\n";
@@ -1486,7 +1517,7 @@ namespace ost_pdf_writer
         double line_height = std::max(1.0, text.font_size * 1.15);
         std::vector<std::string> lines = wrap_text_lines(text.content, max_text_width, text.font_size);
         double y_text = text.max_y - margin - text.font_size;
-        std::ostringstream oss;
+        PdfStream oss;
         oss << "q 1 0 0 1 0 0 cm "
             << text.min_x << " " << text.min_y << " " << box_width << " " << box_height << " re W n "
             << "1 1 1 rg "
@@ -1609,7 +1640,7 @@ namespace ost_pdf_writer
         const BluebeamHighlight &highlight,
         const std::array<double, 4> &rect)
     {
-        std::ostringstream oss;
+        PdfStream oss;
         auto [r, g, b] = color_to_rgb(highlight.color);
         std::string pdf_date = highlight.created_date.empty() ? generate_pdf_date() : highlight.created_date;
         std::string nm = generate_nm();
@@ -1647,7 +1678,7 @@ namespace ost_pdf_writer
     std::string generate_highlight_appearance_stream(const BluebeamHighlight &highlight)
     {
         auto [r, g, b] = color_to_rgb(highlight.color);
-        std::ostringstream oss;
+        PdfStream oss;
         oss << std::setprecision(12);
         oss << "/R0 gs ";
         oss << r << " " << g << " " << b << " rg ";

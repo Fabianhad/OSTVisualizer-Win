@@ -145,6 +145,23 @@ namespace ost_pdf
                 text.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
             }
         }
+        struct DecodedCodepoint
+        {
+            unsigned int value;
+            bool is_pair;
+        };
+        DecodedCodepoint decode_utf16(unsigned int unit, unsigned int next_unit)
+        {
+            if (unit < 0xD800 || unit > 0xDFFF)
+            {
+                return {unit, false};
+            }
+            if (unit <= 0xDBFF && next_unit >= 0xDC00 && next_unit <= 0xDFFF)
+            {
+                return {0x10000 + ((unit - 0xD800) << 10) + (next_unit - 0xDC00), true};
+            }
+            return {'?', false};
+        }
         bool is_text_separator(unsigned int codepoint)
         {
             return codepoint == 0 ||
@@ -433,21 +450,29 @@ namespace ost_pdf
         }
         std::vector<char> buf(len);
         FPDF_GetPageLabel(DOC(), page_index, buf.data(), len);
-        std::string result;
-        for (unsigned long i = 0; i + 1 < len; i += 2)
+        const unsigned long unit_count = len / 2;
+        auto unit_at = [&buf](unsigned long index)
         {
-            unsigned char lo = static_cast<unsigned char>(buf[i]);
-            unsigned char hi = static_cast<unsigned char>(buf[i + 1]);
-            if (lo == 0 && hi == 0)
+            const unsigned int lo = static_cast<unsigned char>(buf[index * 2]);
+            const unsigned int hi = static_cast<unsigned char>(buf[index * 2 + 1]);
+            return lo | (hi << 8);
+        };
+        std::string result;
+        for (unsigned long i = 0; i < unit_count; ++i)
+        {
+            const unsigned int unit = unit_at(i);
+            if (unit == 0)
+            {
                 break;
-            if (hi == 0 && lo >= 0x20 && lo < 0x7F)
-            {
-                result.push_back(static_cast<char>(lo));
             }
-            else
+            const DecodedCodepoint decoded =
+                decode_utf16(unit, i + 1 < unit_count ? unit_at(i + 1) : 0);
+            if (decoded.is_pair)
             {
-                result.push_back('?');
+                ++i;
             }
+            const bool is_control = decoded.value < 0x20 || decoded.value == 0x7F;
+            append_utf8(result, is_control ? '?' : decoded.value);
         }
         return result;
     }
@@ -1039,8 +1064,10 @@ namespace ost_pdf
         const int char_count = FPDFText_CountChars(text_page);
         for (int char_index = 0; char_index < char_count; ++char_index)
         {
-            const unsigned int codepoint = FPDFText_GetUnicode(text_page, char_index);
-            if (is_text_separator(codepoint))
+            const DecodedCodepoint decoded = decode_utf16(
+                FPDFText_GetUnicode(text_page, char_index),
+                char_index + 1 < char_count ? FPDFText_GetUnicode(text_page, char_index + 1) : 0);
+            if (is_text_separator(decoded.value))
             {
                 finish_run();
                 continue;
@@ -1049,7 +1076,26 @@ namespace ost_pdf
             double right = 0.0;
             double bottom = 0.0;
             double top = 0.0;
-            if (!FPDFText_GetCharBox(text_page, char_index, &left, &right, &bottom, &top))
+            const bool has_box =
+                FPDFText_GetCharBox(text_page, char_index, &left, &right, &bottom, &top);
+            if (decoded.is_pair)
+            {
+                ++char_index;
+                double next_left = 0.0;
+                double next_right = 0.0;
+                double next_bottom = 0.0;
+                double next_top = 0.0;
+                if (has_box &&
+                    FPDFText_GetCharBox(
+                        text_page, char_index, &next_left, &next_right, &next_bottom, &next_top))
+                {
+                    left = std::min(left, next_left);
+                    right = std::max(right, next_right);
+                    bottom = std::min(bottom, next_bottom);
+                    top = std::max(top, next_top);
+                }
+            }
+            if (!has_box)
             {
                 finish_run();
                 continue;
@@ -1078,7 +1124,7 @@ namespace ost_pdf
                 current.top = std::max(current.top, top);
             }
             std::string char_text;
-            append_utf8(char_text, codepoint);
+            append_utf8(char_text, decoded.value);
             current.text += char_text;
             current.chars.push_back(
                 PDFTextChar{
