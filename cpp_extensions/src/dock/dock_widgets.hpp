@@ -130,6 +130,8 @@ namespace ost_dock
         Mode mode_ = Mode::Docked;
         bool updating_ = false;
     };
+    Qt::Edges resize_edges(const QSize &window, const QPoint &position);
+    Qt::CursorShape float_cursor(Qt::Edges edges);
     class FloatWindow : public QFrame
     {
     public:
@@ -146,12 +148,14 @@ namespace ost_dock
         void mousePressEvent(QMouseEvent *event) override;
         void mouseMoveEvent(QMouseEvent *event) override;
         void mouseReleaseEvent(QMouseEvent *event) override;
+        void enterEvent(QEnterEvent *event) override;
         void leaveEvent(QEvent *event) override;
         bool nativeEvent(const QByteArray &type, void *message, qintptr *result) override;
 
     private:
         int border() const;
         Qt::Edges edgesAt(const QPoint &position) const;
+        void updateCursor(const QPoint &global);
         DockHost *host_;
         QPointer<QWidget> content_;
         Ids ids_;

@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 745,
-  "method_count": 21950,
+  "module_count": 746,
+  "method_count": 21962,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -204031,6 +204031,315 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
+    "tests/integration/docking/test_float_cursor.py": {
+      "sha256": "e8a5b6f26f854e4a94b5a8df4a33d4ab9640571c9bcb5a1ff3ddde5c8d67cad0",
+      "methods": [
+        {
+          "name": "CursorDecisionTests.test_every_edge_and_corner_shows_its_direction",
+          "line": 56,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ZONES.items",
+            "self.assertEqual",
+            "self.subTest",
+            "shape_at"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: every edge and corner shows its direction. Failed first on the module before the fix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "CursorDecisionTests.test_every_other_point_shows_the_arrow",
+          "line": 61,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "range",
+            "self.assertEqual",
+            "shape_at"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: every other point shows the arrow. Failed first on the module before the fix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FloatCursorTests.test_an_edge_cursor_never_reaches_the_strip_or_the_content",
+          "line": 104,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assert_inside_is_free",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtCore.QCoreApplication.sendEvent",
+            "QtCore.QEvent",
+            "QtWidgets.QLineEdit",
+            "ZONES.items",
+            "field.cursor",
+            "field.cursor().shape",
+            "self.assertEqual",
+            "self.assert_inside_is_free",
+            "self.float_panel",
+            "self.send",
+            "self.subTest",
+            "window.cursor",
+            "window.cursor().shape"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: an edge cursor never reaches the strip or the content. Failed first on the module before the fix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FloatCursorTests.test_entering_straight_onto_an_edge_shows_its_cursor",
+          "line": 116,
+          "assertions": [
+            "self.assertEqual",
+            "self.assert_inside_is_free"
+          ],
+          "calls": [
+            "QtCore.QCoreApplication.sendEvent",
+            "QtCore.QPointF",
+            "QtGui.QEnterEvent",
+            "ZONES.items",
+            "point.toPoint",
+            "self.assertEqual",
+            "self.assert_inside_is_free",
+            "self.float_panel",
+            "self.subTest",
+            "window.cursor",
+            "window.cursor().shape",
+            "window.mapToGlobal",
+            "window.unsetCursor"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: entering straight onto an edge shows its cursor. Added after the fix; the native tests showed the direct-entry defect first, and mutants of the fix fail it.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FloatCursorTests.test_dragging_the_strip_shows_the_closed_hand_only_while_it_lasts",
+          "line": 129,
+          "assertions": [
+            "self.assertIsNone",
+            "self.assertEqual",
+            "self.assert_inside_is_free"
+          ],
+          "calls": [
+            "QtCore.QPoint",
+            "QtGui.QGuiApplication.overrideCursor",
+            "override.shape",
+            "self.assertEqual",
+            "self.assertIsNone",
+            "self.assert_inside_is_free",
+            "self.float_panel",
+            "self.scene.escape",
+            "self.scene.move",
+            "self.scene.press",
+            "self.scene.release",
+            "self.send",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: dragging the strip shows the closed hand only while it lasts. Added after the fix; the native tests showed the direct-entry defect first, and mutants of the fix fail it.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FloatCursorTests.test_a_point_resizes_exactly_where_its_cursor_says_so",
+          "line": 145,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertFalse"
+          ],
+          "calls": [
+            "ZONES.values",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.float_panel",
+            "self.host.is_interacting",
+            "self.send",
+            "self.subTest",
+            "shape_at"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: a point resizes exactly where its cursor says so. Failed first on the module before the fix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FloatCursorTests.test_the_cursor_is_checked_again_when_a_resize_ends",
+          "line": 164,
+          "assertions": [
+            "self.assertEqual",
+            "self.assert_inside_is_free",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.assert_inside_is_free",
+            "self.float_panel",
+            "self.scene.escape",
+            "self.send",
+            "self.subTest",
+            "window.cursor",
+            "window.cursor().shape",
+            "window.width"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: the cursor is checked again when a resize ends. Failed first on the module before the fix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FloatCursorTests.test_a_docked_or_slid_out_panel_sets_no_cursor_of_its_own",
+          "line": 183,
+          "assertions": [
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.assertFalse",
+            "self.assertEqual",
+            "self.assertIsNone"
+          ],
+          "calls": [
+            "QtGui.QGuiApplication.overrideCursor",
+            "self.app.processEvents",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertIsNone",
+            "self.assertTrue",
+            "self.content.parentWidget",
+            "self.content.parentWidget().testAttribute",
+            "self.content.window",
+            "self.float_panel",
+            "self.host.open_edge_panel",
+            "self.host.redock_items",
+            "self.host.set_auto_hidden",
+            "self.send",
+            "self.window.cursor",
+            "self.window.cursor().shape",
+            "stack.testAttribute",
+            "window.testAttribute"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: a docked or slid out panel sets no cursor of its own. Guards behavior that also held before the fix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FloatCursorTests.test_a_floating_toolbar_keeps_the_move_cursor_on_its_grip_only",
+          "line": 200,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtCore.QRect",
+            "self.assertEqual",
+            "self.host.float_items",
+            "self.scene.handle",
+            "self.scene.handle('bar0').cursor",
+            "self.scene.handle('bar0').cursor().shape",
+            "self.send",
+            "self.window.cursor",
+            "self.window.cursor().shape",
+            "self.window.width",
+            "toolbar.cursor",
+            "toolbar.cursor().shape",
+            "toolbar.window"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: a floating toolbar keeps the move cursor on its grip only. Guards behavior that also held before the fix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NativeFloatCursorTests.test_native_edge_strip_content_and_outside",
+          "line": 262,
+          "assertions": [],
+          "calls": [
+            "ZONES.items",
+            "self.float_over_the_text",
+            "self.mouse.expect",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: native edge strip content and outside. Failed first on the module before the fix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NativeFloatCursorTests.test_native_docking_and_closing_under_the_pointer_leave_no_cursor",
+          "line": 276,
+          "assertions": [],
+          "calls": [
+            "QtGui.QCursor.pos",
+            "self.app.processEvents",
+            "self.float_over_the_text",
+            "self.host.redock_items",
+            "self.host.set_item_visible",
+            "self.mouse.expect",
+            "self.scene.central.mapFromGlobal",
+            "self.subTest",
+            "self.window.close",
+            "spot.toTuple"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: native docking and closing under the pointer leave no cursor. Failed first on the module before the fix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NativeSidebarCursorTests.test_native_sidebars_of_the_main_window",
+          "line": 296,
+          "assertions": [],
+          "calls": [
+            "QtCore.QRect",
+            "RealMouse",
+            "host.float_items",
+            "host.redock_items",
+            "mouse.expect",
+            "self.app.processEvents",
+            "self.app.setAttribute",
+            "self.close",
+            "self.contents[panel.key].window",
+            "self.main_window",
+            "self.open_takeoff",
+            "self.scene.handle",
+            "self.subTest",
+            "window.move",
+            "window.setWindowFlag",
+            "window.set_pan_sidebar_visible"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: native sidebars of the main window. Failed first on the module before the fix.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -552739,7 +553048,7 @@
     }
   },
   "discovery": {
-    "count": 21991,
+    "count": 22003,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.integration.docking.test_sidebar_panels.PanelContract.test_a_restart_returns_it_where_it_was",

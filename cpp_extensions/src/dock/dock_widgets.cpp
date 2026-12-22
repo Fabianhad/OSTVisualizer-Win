@@ -36,6 +36,28 @@ namespace ost_dock
         constexpr Qt::WindowFlags OVERLAY_FLAGS =
             Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::NoDropShadowWindowHint;
     }
+    Qt::Edges resize_edges(const QSize &window, const QPoint &position)
+    {
+        Qt::Edges edges;
+        if (QRect(QPoint(), window).contains(position))
+        {
+            edges.setFlag(Qt::LeftEdge, position.x() < RESIZE_BORDER);
+            edges.setFlag(Qt::RightEdge, position.x() >= window.width() - RESIZE_BORDER);
+            edges.setFlag(Qt::TopEdge, position.y() < RESIZE_BORDER);
+            edges.setFlag(Qt::BottomEdge, position.y() >= window.height() - RESIZE_BORDER);
+        }
+        return edges;
+    }
+    Qt::CursorShape float_cursor(Qt::Edges edges)
+    {
+        const bool horizontal = edges & (Qt::LeftEdge | Qt::RightEdge);
+        const bool vertical = edges & (Qt::TopEdge | Qt::BottomEdge);
+        const bool falling = edges == (Qt::LeftEdge | Qt::TopEdge) || edges == (Qt::RightEdge | Qt::BottomEdge);
+        return horizontal && vertical ? (falling ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor)
+               : horizontal           ? Qt::SizeHorCursor
+               : vertical             ? Qt::SizeVerCursor
+                                      : Qt::ArrowCursor;
+    }
     ToolGrip::ToolGrip(DockHost *host, const std::string &id, QWidget *parent) : QWidget(parent), host_(host), id_(id)
     {
         setObjectName("dockGrip:" + text_of(id));
@@ -359,6 +381,14 @@ namespace ost_dock
         ids_ = ids;
         current_ = current;
         mode_ = mode;
+        if (mode == Mode::Floating)
+        {
+            setCursor(Qt::ArrowCursor);
+        }
+        else
+        {
+            unsetCursor();
+        }
         while (tabs_->count() > static_cast<int>(ids.size()))
         {
             tabs_->removeTab(tabs_->count() - 1);
@@ -515,15 +545,11 @@ namespace ost_dock
     }
     Qt::Edges FloatWindow::edgesAt(const QPoint &position) const
     {
-        Qt::Edges edges;
-        if (resizable_)
-        {
-            edges.setFlag(Qt::LeftEdge, position.x() < RESIZE_BORDER);
-            edges.setFlag(Qt::RightEdge, position.x() >= width() - RESIZE_BORDER);
-            edges.setFlag(Qt::TopEdge, position.y() < RESIZE_BORDER);
-            edges.setFlag(Qt::BottomEdge, position.y() >= height() - RESIZE_BORDER);
-        }
-        return edges;
+        return resizable_ ? resize_edges(size(), position) : Qt::Edges();
+    }
+    void FloatWindow::updateCursor(const QPoint &global)
+    {
+        setCursor(float_cursor(edgesAt(mapFromGlobal(global))));
     }
     void FloatWindow::mousePressEvent(QMouseEvent *event)
     {
@@ -537,15 +563,7 @@ namespace ost_dock
     {
         if (event->buttons() == Qt::NoButton)
         {
-            const Qt::Edges edges = edgesAt(event->position().toPoint());
-            const bool horizontal = edges & (Qt::LeftEdge | Qt::RightEdge);
-            const bool vertical = edges & (Qt::TopEdge | Qt::BottomEdge);
-            const bool falling = edges == (Qt::LeftEdge | Qt::TopEdge) || edges == (Qt::RightEdge | Qt::BottomEdge);
-            setCursor(
-                horizontal && vertical ? (falling ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor)
-                : horizontal           ? Qt::SizeHorCursor
-                : vertical             ? Qt::SizeVerCursor
-                                       : Qt::ArrowCursor);
+            updateCursor(event->globalPosition().toPoint());
         }
         host_->resizeMove(event->globalPosition().toPoint(), event->buttons());
     }
@@ -554,7 +572,12 @@ namespace ost_dock
         if (event->button() == Qt::LeftButton)
         {
             host_->resizeRelease();
+            updateCursor(event->globalPosition().toPoint());
         }
+    }
+    void FloatWindow::enterEvent(QEnterEvent *event)
+    {
+        updateCursor(event->globalPosition().toPoint());
     }
     void FloatWindow::leaveEvent(QEvent *)
     {

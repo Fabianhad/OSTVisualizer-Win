@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <tuple>
 #include "dock/dock_host.hpp"
+#include "dock/dock_widgets.hpp"
 #include "dock_digest.h"
 namespace nb = nanobind;
 using namespace ost_dock;
@@ -170,6 +171,11 @@ NB_MODULE(ost_dock, m)
         }
         const DropTarget target = toolbar_target(map, dragged, x, y);
         return std::make_tuple(std::string(drop_name(target.kind)), std::string(area_name(target.area)), target.index, target.target, rect_values(target.indicator)); }, nb::arg("host"), nb::arg("bars"), nb::arg("dragged"), nb::arg("x"), nb::arg("y"));
+     m.def("float_cursor", [](const std::tuple<int, int> &size, const std::tuple<int, int> &position)
+           {
+        const QSize window(std::get<0>(size), std::get<1>(size));
+        const QPoint point(std::get<0>(position), std::get<1>(position));
+        return static_cast<int>(float_cursor(resize_edges(window, point))); }, nb::arg("size"), nb::arg("position"));
      nb::class_<HostHandle>(m, "DockHost")
          .def(nb::init<std::uintptr_t>(), nb::arg("parent"))
          .def("address", [](const HostHandle &handle)

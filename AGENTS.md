@@ -1323,6 +1323,15 @@ infrastructure ----------|
   docked, floating or slid out. The panel label is its accessible name, the title
   of the frameless floating window (never drawn), the tab of panels that share a
   space, the edge button of a hidden panel and the menu entry.
+- Only a floating panel can be resized (`FloatWindow`, 5 px border). `resize_edges`
+  and `float_cursor` in `dock_widgets.cpp` alone decide where a press resizes and
+  which cursor shows there; `FloatWindow::updateCursor` applies them when the
+  pointer enters or moves and when a resize ends. A child widget without a cursor
+  shows that of its parent, and Qt sends no leave event when the pointer moves
+  onto a child, so a floating `StackWidget` sets the arrow for the strip and the
+  content. `tests/integration/docking/test_float_cursor.py` covers it; run its
+  native tests one per process with `QT_QPA_PLATFORM=windows` and leave the mouse
+  alone meanwhile.
 - A floating or slid-out panel is a tool window of the dock host. Code that asks
   which window owns the focus must treat it as the main window
   (`DockHost.owns_window`, see `resolve_current_area_selection_context`).

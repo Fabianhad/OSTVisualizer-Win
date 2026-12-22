@@ -51972,6 +51972,24 @@
       "changes_2026-12-22": [
         "2026-12-22 HTML export animation plays whole groups: the per-element timeline tests were replaced; removed: PlaybackOrderTests.test_groups_follow_the_list_and_items_go_from_the_lowest_up, PlaybackOrderTests.test_the_order_does_not_depend_on_the_input_order, PlaybackOrderTests.test_a_selected_group_plays_alone, PlaybackOrderTests.test_a_big_model_plays_within_a_minute_at_normal_speed, PlaybackOrderTests.test_the_group_name_is_that_of_the_last_shown_item, PlaybackControllerTests.test_play_reveals_one_item_at_a_time_through_the_groups, PlaybackControllerTests.test_restart_plays_from_the_beginning_in_every_state, PlaybackControllerTests.test_play_at_the_end_starts_over, PlaybackControllerTests.test_scrubbing_shows_exactly_that_many_items, PlaybackControllerTests.test_choosing_a_group_starts_it_from_the_beginning_in_the_same_state, PlaybackControllerTests.test_a_filter_change_continues_after_the_last_shown_item, PlaybackControllerTests.test_a_filter_change_keeps_a_part_step_and_a_finished_playback, PlaybackControllerTests.test_items_outside_the_played_group_are_hidden_and_plain_objects_stay, PlaybackControllerTests.test_the_status_text_names_the_group_and_the_count."
       ]
+    },
+    "tests/integration/docking/test_float_cursor.py": {
+      "status": "added 2026-12-22 (2026-12-22 cursor over floating panels); author notes, not independently reviewed",
+      "fixture_review": "CursorDecisionTests call the native decision without a window. FloatCursorTests send synthetic events to a real dock host offscreen. The Native classes move the real mouse and read the cursor from Windows, in a small window and in the real main window; they need QT_QPA_PLATFORM=windows and an unused mouse.",
+      "reviewed_tests": {
+        "CursorDecisionTests.test_every_edge_and_corner_shows_its_direction": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: every edge and corner shows its direction. Failed first on the module before the fix.",
+        "CursorDecisionTests.test_every_other_point_shows_the_arrow": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: every other point shows the arrow. Failed first on the module before the fix.",
+        "FloatCursorTests.test_an_edge_cursor_never_reaches_the_strip_or_the_content": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: an edge cursor never reaches the strip or the content. Failed first on the module before the fix.",
+        "FloatCursorTests.test_entering_straight_onto_an_edge_shows_its_cursor": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: entering straight onto an edge shows its cursor. Added after the fix; the native tests showed the direct-entry defect first, and mutants of the fix fail it.",
+        "FloatCursorTests.test_dragging_the_strip_shows_the_closed_hand_only_while_it_lasts": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: dragging the strip shows the closed hand only while it lasts. Added after the fix; the native tests showed the direct-entry defect first, and mutants of the fix fail it.",
+        "FloatCursorTests.test_a_point_resizes_exactly_where_its_cursor_says_so": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: a point resizes exactly where its cursor says so. Failed first on the module before the fix.",
+        "FloatCursorTests.test_the_cursor_is_checked_again_when_a_resize_ends": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: the cursor is checked again when a resize ends. Failed first on the module before the fix.",
+        "FloatCursorTests.test_a_docked_or_slid_out_panel_sets_no_cursor_of_its_own": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: a docked or slid out panel sets no cursor of its own. Guards behavior that also held before the fix.",
+        "FloatCursorTests.test_a_floating_toolbar_keeps_the_move_cursor_on_its_grip_only": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: a floating toolbar keeps the move cursor on its grip only. Guards behavior that also held before the fix.",
+        "NativeFloatCursorTests.test_native_edge_strip_content_and_outside": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: native edge strip content and outside. Failed first on the module before the fix.",
+        "NativeFloatCursorTests.test_native_docking_and_closing_under_the_pointer_leave_no_cursor": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: native docking and closing under the pointer leave no cursor. Failed first on the module before the fix.",
+        "NativeSidebarCursorTests.test_native_sidebars_of_the_main_window": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 cursor over floating panels: native sidebars of the main window. Failed first on the module before the fix."
+      }
     }
   },
   "subsystems": {
@@ -53731,6 +53749,14 @@
       "full_suite": "not run, by rule",
       "suites": "the docking, workspace and Pan sidebar tests, the dock host, sidebar, menu, main window and component builder modules, tests/architecture; PanelNameTests also with QT_QPA_PLATFORM=windows, one process per test; test_dock_hunt seeds 0-2999 and test_sidebar_panel_hunt seeds 0-1999, no failures; cheap guards",
       "mutation": "11 native mutants of dock_widgets.cpp built from a copy outside the repository and loaded in memory: 10 killed at first, the missing background survived because the themes give it the window color; the tests now use a distinct color and all 11 are killed",
+      "native_module": "ost_dock rebuilt"
+    },
+    "round_2026-12-22_float_cursor": {
+      "round": "2026-12-22 cursor over floating panels",
+      "base_commit": "f30bcf5a",
+      "full_suite": "not run, by rule",
+      "suites": "the docking, cursor, workspace and Pan sidebar tests, the dock host, sidebar, menu, main window and component builder modules, tests/architecture; the native classes of test_float_cursor with QT_QPA_PLATFORM=windows, one process per test; test_dock_hunt seeds 0-2999 and test_sidebar_panel_hunt seeds 0-1999, no failures; cheap guards",
+      "mutation": "16 native mutants of dock_widgets.cpp built from a copy outside the repository and loaded in memory, all killed by the offscreen tests",
       "native_module": "ost_dock rebuilt"
     }
   },

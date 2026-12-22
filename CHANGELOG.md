@@ -156,6 +156,9 @@
 
 ### Fixed
 
+- **The mouse pointer over a floating sidebar.** The resize arrow of an edge or
+  corner no longer stays on the title bar and the content, and it now appears as
+  soon as the pointer reaches the edge from outside.
 - **Tab leaves a text you are editing.** Pressing Tab while typing a text
   annotation or a named view's name added a tab to the text. It now keeps what
   you typed and moves to the next field, and Shift+Tab moves to the previous one.
