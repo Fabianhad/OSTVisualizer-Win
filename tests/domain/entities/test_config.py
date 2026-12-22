@@ -169,13 +169,6 @@ class PdfAnnotationCaptionSettingsTests(unittest.TestCase):
                 self.assertEqual(Config.from_dict(expected.to_dict()), expected)
 
 
-class TakeoffToolbarPreferencesTests(unittest.TestCase):
-    def test_invalid_preference_uses_existing_config_validation_contract(self):
-        for value in (None, "line_annotation_tool", [False]):
-            with self.subTest(value=value), self.assertRaises(TypeError):
-                Config.from_dict({"hidden_takeoff_toolbar_items": value})
-
-
 class ConditionElevationExportOptionTests(unittest.TestCase):
     FIELDS = (
         "ost_osp_export_drop_condition_elevation",
@@ -246,7 +239,6 @@ def custom_config():
         display_sheet_number_with_sheet_name=True,
         hotlink_target="main",
         show_toolbar_text=False,
-        hidden_takeoff_toolbar_items=("a_tool", "b_tool"),
         disable_high_resolution_images=True,
         enable_intelligent_paste=False,
         enable_advanced_mouse_controls=False,
@@ -352,7 +344,6 @@ class ConfigConstantTests(unittest.TestCase):
 
     def test_defaults_that_are_not_pinned_elsewhere(self):
         config = Config()
-        self.assertEqual(config.hidden_takeoff_toolbar_items, ())
         self.assertIs(config.display_page_index_with_sheet_name, False)
         self.assertIs(config.display_sheet_number_with_sheet_name, False)
         self.assertEqual(config.roping_selection_method, "touching")
@@ -421,7 +412,6 @@ class ConfigFullRoundTripTests(unittest.TestCase):
 
         payload = custom_config().to_dict()
         self.assertEqual(json.loads(json.dumps(payload)), payload)
-        self.assertEqual(payload["hidden_takeoff_toolbar_items"], ["a_tool", "b_tool"])
         self.assertEqual(payload["pdf_annotation_caption_ids"], ["area", "slope"])
         self.assertEqual(
             payload["default_text_font"],
@@ -537,24 +527,6 @@ class ConfigFullRoundTripTests(unittest.TestCase):
             ),
             ("blue", 3, None, " #ABC ", "#FFFF00", "x", ""),
         )
-
-    def test_hidden_toolbar_items_are_trimmed_deduplicated_sorted_and_blank_free(self):
-        self.assertEqual(
-            Config.normalize_hidden_toolbar_items([" b ", "a", "b", "", "  ", "a "]),
-            ("a", "b"),
-        )
-        self.assertEqual(Config.normalize_hidden_toolbar_items(("z", "y")), ("y", "z"))
-        self.assertEqual(Config.normalize_hidden_toolbar_items([]), ())
-        for bad in (None, "text", {"a"}, [1], ["a", None], 5):
-            with self.subTest(bad=bad):
-                with self.assertRaises(TypeError) as raised:
-                    Config.normalize_hidden_toolbar_items(bad)
-                self.assertEqual(
-                    str(raised.exception),
-                    "hidden_takeoff_toolbar_items must be a list of strings",
-                )
-        loaded = Config.from_dict({"hidden_takeoff_toolbar_items": [" b", "a", "b"]})
-        self.assertEqual(loaded.hidden_takeoff_toolbar_items, ("a", "b"))
 
     def test_caption_ids_must_be_a_list_and_are_kept_as_text_in_order(self):
         loaded = Config.from_dict(

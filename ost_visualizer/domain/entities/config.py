@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from ..errors import (
-    hidden_takeoff_toolbar_items_2,
     must_be_a_boolean,
     pdf_annotation_caption_ids_2,
 )
@@ -40,10 +39,6 @@ def _read_font(_owner: type, data: dict, key: str) -> FontDefinition:
     return FontDefinition.from_dict(data[key])
 
 
-def _read_hidden_toolbar_items(owner: type, data: dict, key: str) -> object:
-    return owner.normalize_hidden_toolbar_items(data[key])
-
-
 def _read_caption_ids(_owner: type, data: dict, key: str) -> tuple[str, ...]:
     caption_ids = data[key]
     if not isinstance(caption_ids, (list, tuple)):
@@ -61,7 +56,6 @@ _CONFIG_FIELD_READERS = (
     ("display_sheet_number_with_sheet_name", _read_bool),
     ("hotlink_target", _read_str),
     ("show_toolbar_text", _read_bool),
-    ("hidden_takeoff_toolbar_items", _read_hidden_toolbar_items),
     ("disable_high_resolution_images", _read_bool),
     ("enable_intelligent_paste", _read_bool),
     ("enable_advanced_mouse_controls", _read_bool),
@@ -204,7 +198,6 @@ class Config:
     display_sheet_number_with_sheet_name: bool = False
     hotlink_target: str = DEFAULT_HOTLINK_TARGET
     show_toolbar_text: bool = True
-    hidden_takeoff_toolbar_items: tuple[str, ...] = ()
     disable_high_resolution_images: bool = False
     enable_intelligent_paste: bool = True
     enable_advanced_mouse_controls: bool = True
@@ -253,14 +246,6 @@ class Config:
     pdf_page_naming: str = DEFAULT_PDF_PAGE_NAMING
     plan_texture_quality: str = DEFAULT_PLAN_TEXTURE_QUALITY
 
-    @staticmethod
-    def normalize_hidden_toolbar_items(values) -> tuple[str, ...]:
-        if not isinstance(values, (list, tuple)) or any(
-            not isinstance(value, str) for value in values
-        ):
-            raise hidden_takeoff_toolbar_items_2()
-        return tuple(sorted({value.strip() for value in values if value.strip()}))
-
     def to_dict(self) -> dict:
         return {
             "display_modes_synced": self.display_modes_synced,
@@ -276,7 +261,6 @@ class Config:
             ),
             "hotlink_target": self.hotlink_target,
             "show_toolbar_text": self.show_toolbar_text,
-            "hidden_takeoff_toolbar_items": list(self.hidden_takeoff_toolbar_items),
             "disable_high_resolution_images": self.disable_high_resolution_images,
             "enable_intelligent_paste": self.enable_intelligent_paste,
             "enable_advanced_mouse_controls": self.enable_advanced_mouse_controls,

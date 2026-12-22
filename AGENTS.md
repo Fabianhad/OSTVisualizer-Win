@@ -1198,22 +1198,18 @@ infrastructure ----------|
   -120 cm). `convert_elevation_in_name` rounds centimeters to two decimals before the
   whole-number check, so `1cm` converts to `1 cm`, not `1.00 cm`. Feet-only text such as
   a trailing `5'` and `2cm 4m` keep their previous handling.
-- Main's Takeoff strip (one dock toolbar per tool group) uses `Config.hidden_takeoff_toolbar_items` and
-  the ordered descriptors in `plan_tool_registry`. Options owns drafts until
-  Apply/OK; ConfigService and APP_CONFIG_UPDATED own persistence and live
-  projection. Hide toolbar presentation actions through the toolbar-owned
-  visibility controller, preserving the canonical shared QAction's visibility,
-  enablement, checked state, shortcut, and native toolbar focus policy. Overflow
-  wrappers combine their toolbar mask with source-action visibility. Preserve the
-  widgets' own enabled state across QWidgetAction visibility projection, including
-  live overflow widgets; an ancestor toolbar's disabled state is not that intent.
-  Failed Options saves restore the previous Config snapshot without publishing
+- Every item of every toolbar is always visible: there is no per-item visibility
+  setting. The user hides whole toolbars only, through View > Toolbars and the
+  grip menu, which the dock layout stores. Do not hide the action of a single
+  toolbar item to express permission or state; disable the shared QAction.
+  Overflow widgets come from `add_overflow_widget` and use the canonical shared
+  QAction or source widget.
+- `config.json` has no version marker. `Config.from_dict` reads only the keys it
+  knows, and a save writes only the current fields, so removing a setting needs
+  no migration: the old key is ignored and disappears with the next save
+  (`tests/integration/preferences/test_old_config_files.py`).
+- Failed Options saves restore the previous Config snapshot without publishing
   success, so the existing draft and reset flows can retry persistence.
-  A group's toolbar becomes unavailable (`DockHost.set_item_available`) with its
-  last visible control; that never changes the saved layout or the user's own
-  show/hide choice. Unknown saved IDs are retained but ignored; defaults clear the
-  hidden list. This preference does not customize workspace toolbars or detached
-  surfaces, and Tools > Options remains available for recovery.
 - Docking: each main tab page (Projects, Takeoff, Summary) holds one `DockHost`
   (`presentation/components/dock_host.py`), a thin adapter over the C++ module
   `ost_dock` (`cpp_extensions/src/dock/`). Do not use QDockWidget or

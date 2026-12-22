@@ -20,7 +20,7 @@ try:
 except ImportError as import_error:
     raise dock_module_unavailable(import_error) from import_error
 
-DOCK_API_VERSION = 2
+DOCK_API_VERSION = 3
 DOCK_AREA_TOP = "top"
 DOCK_AREA_LEFT = "left"
 DOCK_AREA_RIGHT = "right"
@@ -161,9 +161,6 @@ class DockHost(QtWidgets.QWidget):
 
     def set_item_visible(self, item_id: str, visible: bool) -> None:
         self._native.set_item_visible(item_id, visible)
-
-    def set_item_available(self, item_id: str, available: bool) -> None:
-        self._native.set_item_available(item_id, available)
 
     def float_items(self, item_ids: list[str], rect: QtCore.QRect) -> None:
         self._native.float_items(item_ids, rect.getRect())

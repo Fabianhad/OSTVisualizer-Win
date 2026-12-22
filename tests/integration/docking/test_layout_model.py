@@ -108,15 +108,6 @@ class DockLayoutModelTests(unittest.TestCase):
         self.model.set_visible("b", True)
         self.assertEqual(lines_of(self.model), [["c", "a", "b"]])
 
-    def test_an_unavailable_item_is_not_saved_as_hidden(self):
-        self.model.set_available("b", False)
-        self.assertFalse(self.model.shown("b"))
-        self.assertTrue(layout_of(self.model)["items"]["b"]["visible"])
-        self.model.reset()
-        self.assertFalse(self.model.shown("b"))
-        self.model.restore(self.model.save())
-        self.assertFalse(self.model.shown("b"))
-
     def test_reset_returns_to_the_default_from_anywhere(self):
         default = self.model.save()
         self.model.float_items(["a"], (10, 10, 90, 30), SCREEN)

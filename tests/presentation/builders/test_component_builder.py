@@ -34,8 +34,8 @@ from ost_visualizer.presentation.texts import (
     COMPONENT_BUILDER_TOOLTIP_HIDE_SHOW_PAN_SIDEBAR,
     NAVIGATION_TOOLBAR_LABEL,
 )
-from tests.presentation.components.toolbar_visibility_support import (
-    register_test_fonts as _toolbar_visibility_support_register_test_fonts,
+from tests.presentation.components.font_support import (
+    register_test_fonts as _font_support_register_test_fonts,
 )
 
 
@@ -180,24 +180,16 @@ class ComponentBuilderLayoutTests(unittest.TestCase):
         ui.host.close()
 
 
-class TakeoffToolbarVisibilityTests(unittest.TestCase):
+class TakeoffToolbarButtonTests(unittest.TestCase):
     _main_components = cross_surface.SceneControlPresentationTests._main_components
 
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        _toolbar_visibility_support_register_test_fonts()
+        _font_support_register_test_fonts()
 
     def setUp(self):
         self.bundle, self.zoom = self._main_components()
-        self.controller = self.bundle.takeoff_toolbar_visibility
-        self.host = self.controller.parent()
-        self.controller.apply_hidden_items(())
-
-    def item(self, key):
-        result = self.host.findChild(QtWidgets.QWidgetAction, key)
-        self.assertIsNotNone(result)
-        return result
 
     def test_wrapped_command_buttons_preserve_native_toolbar_presentation(self):
         reference = QtWidgets.QToolBar()
@@ -210,23 +202,19 @@ class TakeoffToolbarVisibilityTests(unittest.TestCase):
             native_button.toolButtonStyle(),
             QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly,
         )
-        for key in (
-            "select_tool",
-            "place_tool",
-            "pan_tool",
-            "zoom_tool",
-            "reset_view",
-            "zoom_in",
-            "zoom_out",
+        for label, text in (
+            ("Tools", "Select"),
+            ("Tools", "Place"),
+            ("Tools", "Pan"),
+            ("Tools", "Zoom"),
+            ("Zoom", "Reset View"),
+            ("Zoom", "Zoom In"),
+            ("Zoom", "Zoom Out"),
         ):
-            action = self.item(key)
-            toolbar = next(
-                bar
-                for bar in self.bundle.takeoff_toolbars.values()
-                if action in bar.actions()
-            )
+            toolbar = self.bundle.takeoff_toolbars[label]
+            (action,) = [a for a in toolbar.actions() if a.text() == text]
             button = toolbar.widgetForAction(action)
-            with self.subTest(key=key):
+            with self.subTest(toolbar=label, button=text):
                 self.assertIsInstance(button, QtWidgets.QToolButton)
                 self.assertIsNotNone(button.defaultAction())
                 self.assertEqual(button.defaultAction().text(), action.text())
@@ -243,7 +231,7 @@ class SidebarToggleBuilderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        _toolbar_visibility_support_register_test_fonts()
+        _font_support_register_test_fonts()
 
     def setUp(self):
         self.bundle, _zoom = self._main_components()
@@ -338,7 +326,7 @@ class DockedThreeDControlStripLayoutTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        _toolbar_visibility_support_register_test_fonts()
+        _font_support_register_test_fonts()
 
     def setUp(self):
 

@@ -3324,6 +3324,13 @@
       "proof": "test_main_toolbar_size",
       "fix": "it is as wide as its buttons and painted like the dock toolbars",
       "round": "2026-12-21 toolbar names, Main toolbar size and sidebar panels"
+    },
+    {
+      "file": "domain/entities/config.py, domain/aggregates/config_aggregate.py",
+      "defect": "a malformed list of hidden toolbar items reset every setting of config.json to its default",
+      "proof": "test_the_old_key_is_ignored_and_the_next_save_drops_it fails without the removal",
+      "fix": "the field is gone; unknown keys are ignored on load and not written back",
+      "round": "2026-12-21 removal of the per-item toolbar visibility settings"
     }
   ],
   "removed_tests": [
@@ -3930,6 +3937,122 @@
     {
       "test": "tests/integration/build/test_file_associations.py::InstalledFileAssociationTests.test_msi_creator_omits_name_for_default_registry_value",
       "reason": "2026-12-21 installer scope choice and Custom Setup removal: msicreator is no longer used; replaced by GeneratorOutputTests.test_a_default_registry_value_has_no_name_and_a_named_one_keeps_it in tests/tools/test_build_msi.py"
+    },
+    {
+      "test": "tests.domain.aggregates.test_config_aggregate.ConfigAggregateChoiceTests.test_hidden_toolbar_items_are_normalized_on_load",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.domain.entities.test_config.TakeoffToolbarPreferencesTests.test_invalid_preference_uses_existing_config_validation_contract",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.domain.entities.test_config.ConfigFullRoundTripTests.test_hidden_toolbar_items_are_trimmed_deduplicated_sorted_and_blank_free",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.docking.test_layout_model.DockLayoutModelTests.test_an_unavailable_item_is_not_saved_as_hidden",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.docking.test_toolbar_names.ToolbarNameTests.test_the_options_groups_show_the_reference_names",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.preferences.test_toolbar_preferences.TakeoffToolbarPreferencesTests.test_normalization_missing_and_unknown_keys_round_trip",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.preferences.test_toolbar_preferences.TakeoffToolbarPreferencesTests.test_apply_ok_cancel_and_restore_defaults_use_one_config_write",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.preferences.test_toolbar_preferences.TakeoffToolbarPreferencesTests.test_scoped_restore_clears_unknown_entries_without_resetting_other_preferences",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.preferences.test_toolbar_preferences.TakeoffToolbarPreferencesTests.test_reset_all_uses_existing_reset_lifecycle",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.preferences.test_toolbar_projection.TakeoffToolbarVisibilityTests.test_options_apply_projects_saved_state_and_recreated_toolbar_restores_it",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.shortcuts.test_hidden_toolbar_commands.TakeoffToolbarPreferencesTests.test_hidden_toolbar_command_keeps_real_shortcut_and_menu",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.visibility.test_toolbar_projection.TakeoffToolbarVisibilityTests.test_navigation_replacement_clear_and_view_refresh_retain_visibility",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.visibility.test_toolbar_projection.TakeoffToolbarVisibilityTests.test_access_and_tool_refresh_keep_visibility_independent",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.visibility.test_toolbar_projection.TakeoffToolbarVisibilityTests.test_hiding_every_item_hides_every_toolbar_and_any_item_restores_its_own",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.visibility.test_toolbar_projection.TakeoffToolbarVisibilityTests.test_hiding_and_showing_keeps_widget_level_disabled_state",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.integration.visibility.test_toolbar_projection.TakeoffToolbarVisibilityTests.test_deferred_remote_projection_retains_hidden_widgets",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.components.test_takeoff_toolbar_visibility.TakeoffToolbarVisibilityTests.test_default_layout_and_each_registered_item",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.components.test_takeoff_toolbar_visibility.TakeoffToolbarVisibilityTests.test_buttons_and_embedded_widgets_hide_without_destruction",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.components.test_takeoff_toolbar_visibility.TakeoffToolbarVisibilityTests.test_action_refresh_keeps_mask_and_restores_current_command_state",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.components.test_takeoff_toolbar_visibility.TakeoffToolbarVisibilityTests.test_hide_show_preserves_widget_enablement_and_updates_while_hidden",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.components.test_takeoff_toolbar_visibility.TakeoffToolbarVisibilityTests.test_hide_show_during_toolbar_disable_does_not_disable_children_permanently",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.components.test_takeoff_toolbar_visibility.TakeoffToolbarVisibilityTests.test_a_group_disappears_with_its_last_item_and_returns_with_any",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.components.test_takeoff_toolbar_visibility.TakeoffToolbarVisibilityTests.test_hidden_tools_do_not_change_the_saved_layout_or_the_menu_choice",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.components.test_takeoff_toolbar_visibility.TakeoffToolbarVisibilityTests.test_repeated_annotation_group_cycles_preserve_ownership_and_other_toolbars",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.components.test_takeoff_toolbar_visibility.TakeoffToolbarVisibilityTests.test_source_visibility_still_limits_user_visible_item",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.components.test_takeoff_toolbar_visibility.TakeoffToolbarVisibilityTests.test_constructor_rejects_bindings_that_differ_from_the_item_catalog",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.components.test_toolbar_overflow.TakeoffToolbarPreferencesTests.test_overflow_hide_show_cycles_reuse_command_without_duplicate_signals",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.components.test_toolbar_overflow.TakeoffToolbarPreferencesTests.test_disabled_command_stays_disabled_when_visibility_changes_in_open_overflow",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.presentation.dialogs.options.test_takeoff_toolbar_tab.TakeoffToolbarPreferencesTests.test_takeoff_toolbar_tab_uses_options_tab_layout_design",
+      "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
     }
   ],
   "evidence": [
@@ -17738,6 +17861,20 @@
         "tests/presentation/handlers/test_plan_view_action_handler.py: 0 added, 0 removed",
         "tests/presentation/test_main_window.py: 5 added, 43 removed"
       ]
+    },
+    {
+      "batch": "2026-12-21 removal of the per-item toolbar visibility settings",
+      "findings": [
+        "No production code ever hid a tool action, so the overflow wrapper's link to the source action's visibility and the dock model's availability state had no other user and were removed with the setting."
+      ],
+      "tests_added": [
+        "tests/integration/preferences/test_old_config_files.py.OldConfigFileTests.test_the_old_key_is_ignored_and_the_next_save_drops_it",
+        "tests/integration/preferences/test_old_config_files.py.OldConfigFileTests.test_reset_all_settings_works_after_an_old_file",
+        "tests/integration/preferences/test_old_config_files.py.OldConfigFileTests.test_the_window_shows_every_item_the_old_file_had_hidden",
+        "tests/presentation/dialogs/options/test_dialog.py.DialogPreferenceTests.test_every_page_belongs_to_a_tab_and_has_the_known_buttons",
+        "tests/presentation/dialogs/options/test_dialog.py.DialogPreferenceTests.test_a_change_on_each_page_enables_apply_until_it_is_undone"
+      ],
+      "tests_removed": 29
     }
   ],
   "modules": {
@@ -18557,6 +18694,9 @@
       "changes_2026-12-17": [
         "2026-12-17 newer local preview: three legacy-dict tests moved to tests/domain/entities/test_config.py (LegacyConfigDictTests); 51 -> 48 tests.",
         "2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): PlanTextureQualityConfigTests: low, balanced and high load unchanged and are not re-saved; an unknown value falls back to balanced with one warning and is saved corrected."
+      ],
+      "changes_2026-12-21": [
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed ConfigAggregateChoiceTests.test_hidden_toolbar_items_are_normalized_on_load"
       ]
     },
     "tests/domain/aggregates/test_file_state_aggregate.py": {
@@ -19052,7 +19192,6 @@
         "ElevationCalloutConfigTests.test_independent_callout_settings_round_trip_in_existing_config_payload": "Retained: contrasting HTML/PDF switches, content selections and colors survive whole Config equality.",
         "PdfAnnotationCaptionSettingsTests.test_missing_caption_configuration_uses_disabled_empty_defaults": "Retained: missing-key deserialization yields disabled and canonical empty caption state.",
         "PdfAnnotationCaptionSettingsTests.test_each_caption_identifier_loads_and_saves_independently": "Strengthened: independent nine persisted IDs and exact production order. Cases no longer disappear if the implementation-owned iterable becomes empty.",
-        "TakeoffToolbarPreferencesTests.test_invalid_preference_uses_existing_config_validation_contract": "Retained: None, scalar string and wrong element type exercise malformed toolbar preferences independently.",
         "ConditionElevationExportOptionTests.test_both_options_default_off_and_legacy_payloads_keep_them_off": "Added: both options default off and legacy payloads keep them off. Config fields ost_osp_export_drop_condition_elevation and csv_export_drop_condition_elevation: defaults, independent round trip, strict boolean parsing.",
         "ConditionElevationExportOptionTests.test_each_option_round_trips_independently": "Added: each option round trips independently. Config fields ost_osp_export_drop_condition_elevation and csv_export_drop_condition_elevation: defaults, independent round trip, strict boolean parsing.",
         "ConditionElevationExportOptionTests.test_non_boolean_values_are_rejected_with_the_key_name": "Added: non boolean values are rejected with the key name. Config fields ost_osp_export_drop_condition_elevation and csv_export_drop_condition_elevation: defaults, independent round trip, strict boolean parsing.",
@@ -19078,6 +19217,9 @@
       "changes_2026-12-17": [
         "2026-12-17 newer local preview: LegacyConfigDictTests holds the three legacy-dict tests moved from test_config_aggregate.py; 28 -> 31 tests.",
         "2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): plan_texture_quality joins the full round-trip sample; a config without it loads as balanced."
+      ],
+      "changes_2026-12-21": [
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed TakeoffToolbarPreferencesTests.test_invalid_preference_uses_existing_config_validation_contract, ConfigFullRoundTripTests.test_hidden_toolbar_items_are_trimmed_deduplicated_sorted_and_blank_free"
       ]
     },
     "tests/domain/entities/test_database_descriptor.py": {
@@ -25185,14 +25327,14 @@
         "ComponentBuilderLayoutTests.test_view_selector_shows_only_when_both_views_are_available": "Sequential visibility transitions verifying toolbar visibility, current index and stack resize. Sound; kept.",
         "ComponentBuilderLayoutTests.test_view_selector_handles_disabled_and_unavailable_views": "Strengthened: also re-enables both views (toolbar visible, selection preserved, no extra currentChanged) and the invisible+disabled 3D combination, in addition to the original enable/disable sequence.",
         "ComponentBuilderLayoutTests.test_view_selector_refresh_is_idempotent_and_preserves_valid_selection": "Added toolbar-hidden assertion in the single-available-view state; no spurious currentChanged emissions.",
-        "TakeoffToolbarVisibilityTests.test_wrapped_command_buttons_preserve_native_toolbar_presentation": "Verified by mutation that removing NoFocus or forcing autoRaise(False) fails every key. Strengthened: reference button values are pinned to literals (autoRaise True, NoFocus, IconOnly) so a changed reference cannot silently pass, each wrapped widget must be a QToolButton with the expected default action.",
         "SidebarToggleBuilderTests.test_the_toolbar_and_the_view_menu_list_the_sidebar_toggles_in_the_same_order": "Added: the toolbar and the view menu list the sidebar toggles in the same order. Real component bundle: sidebar toggle order equals the View menu order, the Pan toggle is checkable/labelled/accessible, and the left column holds Pan above Conditions/Layers.",
         "SidebarToggleBuilderTests.test_the_toggles_follow_the_on_screen_sidebar_layout_top_to_bottom": "Added: the toggles follow the on screen sidebar layout top to bottom. Real component bundle: sidebar toggle order equals the View menu order, the Pan toggle is checkable/labelled/accessible, and the left column holds Pan above Conditions/Layers.",
         "SidebarToggleBuilderTests.test_the_pan_toggle_is_checkable_labelled_and_themed_like_its_siblings": "Added: the pan toggle is checkable labelled and themed like its siblings. Real component bundle: sidebar toggle order equals the View menu order, the Pan toggle is checkable/labelled/accessible, and the left column holds Pan above Conditions/Layers.",
         "SidebarToggleBuilderTests.test_the_pan_toggle_button_has_an_accessible_name_and_tooltip": "Added: the pan toggle button has an accessible name and tooltip. Real component bundle: sidebar toggle order equals the View menu order, the Pan toggle is checkable/labelled/accessible, and the left column holds Pan above Conditions/Layers.",
         "DockedThreeDControlStripLayoutTests.test_strip_matches_the_toolbar_and_the_scene_takes_the_rest": "ADDED 2026-11-20 (author note; not independently reviewed): Real ComponentBuilder takeoff tab (native renderer stubbed): strip height equals the page/tool/zoom/scale toolbar and the viewer has >= 90% of the 3D frame at 1600x900 and 1000x700; failed first (356/256 px too tall).",
         "DockedThreeDControlStripLayoutTests.test_a_narrow_view_keeps_the_strip_height": "ADDED 2026-11-20 (author note; not independently reviewed): At 700 px width the strip height is unchanged.",
-        "SidebarToggleBuilderTests.test_the_pan_sidebar_starts_hidden_and_the_two_others_shown": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: replaces the old splitter or toolbar-name behaviour"
+        "SidebarToggleBuilderTests.test_the_pan_sidebar_starts_hidden_and_the_two_others_shown": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: replaces the old splitter or toolbar-name behaviour",
+        "TakeoffToolbarButtonTests.test_wrapped_command_buttons_preserve_native_toolbar_presentation": "ADAPTED 2026-12-21 (author note; not independently reviewed): 2026-12-21 removal of the per-item toolbar visibility settings: was TakeoffToolbarVisibilityTests.test_wrapped_command_buttons_preserve_native_toolbar_presentation; same assertions without the removed setting"
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -25202,7 +25344,8 @@
       ],
       "changes_2026-12-21": [
         "2026-12-21 custom docking system: added none; removed ComponentBuilderLayoutTests.test_plan_toolbar_layout_filter_coalesces_event_burst, ComponentBuilderLayoutTests.test_plan_toolbar_layout_filter_ignores_unrelated_events, ComponentBuilderLayoutTests.test_plan_toolbar_layout_filter_syncs_when_installed_on_a_real_widget, ComponentBuilderLayoutTests.test_plan_toolbar_layout_filter_drops_callback_after_owner_destruction, ComponentBuilderLayoutTests.test_plan_ribbon_toolbar_honors_preferred_vertical_docked_height, ComponentBuilderLayoutTests.test_plan_ribbon_toolbar_ignores_preferred_height_unless_vertical_and_docked; adapted to one dock toolbar per group",
-        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added SidebarToggleBuilderTests.test_the_pan_sidebar_starts_hidden_and_the_two_others_shown; removed SidebarToggleBuilderTests.test_the_pan_sidebar_starts_hidden_and_the_column_follows_the_two_sidebars, SidebarToggleBuilderTests.test_the_column_keeps_the_sidebar_width_and_gives_the_spare_height_to_the_top, SidebarToggleBuilderTests.test_the_conditions_pane_absorbs_height_changes_and_layers_keeps_its_size"
+        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added SidebarToggleBuilderTests.test_the_pan_sidebar_starts_hidden_and_the_two_others_shown; removed SidebarToggleBuilderTests.test_the_pan_sidebar_starts_hidden_and_the_column_follows_the_two_sidebars, SidebarToggleBuilderTests.test_the_column_keeps_the_sidebar_width_and_gives_the_spare_height_to_the_top, SidebarToggleBuilderTests.test_the_conditions_pane_absorbs_height_changes_and_layers_keeps_its_size",
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted TakeoffToolbarButtonTests.test_wrapped_command_buttons_preserve_native_toolbar_presentation; removed none"
       ]
     },
     "tests/presentation/components/plan_view/components/test_drag_handler.py": {
@@ -28764,26 +28907,6 @@
         "2026-12-18 network drop keeps waiting changes: disconnected no longer outranks the status notice (removed from the outranking loop)."
       ]
     },
-    "tests/presentation/components/test_takeoff_toolbar_visibility.py": {
-      "status": "reviewed; final fresh pass pending",
-      "fixture_review": "Uses the real ComponentBuilder via the cross-surface _main_components helper and real registry/QWidgetActions; verified item/spacer/toolbar behavior against TakeoffToolbarVisibilityController and toolbar_overflow helpers by mutation.",
-      "reviewed_tests": {
-        "TakeoffToolbarVisibilityTests.test_default_layout_and_each_registered_item": "Sound: ordered keys equal the registry catalog (24), all visible, unknown hidden key ignored, no separators.",
-        "TakeoffToolbarVisibilityTests.test_buttons_and_embedded_widgets_hide_without_destruction": "Sound: action hides, widget remains valid and identical after restore for button and embedded widget items.",
-        "TakeoffToolbarVisibilityTests.test_action_refresh_keeps_mask_and_restores_current_command_state": "Strengthened: also asserts the toolbar item is visible after unmasking; command state (disabled/checked) preserved and no trigger emission.",
-        "TakeoffToolbarVisibilityTests.test_hide_show_preserves_widget_enablement_and_updates_while_hidden": "Sound: mutation (drop enabled-state preservation in set_widget_action_visible) fails four subTests.",
-        "TakeoffToolbarVisibilityTests.test_hide_show_during_toolbar_disable_does_not_disable_children_permanently": "Sound: mutation (capture isEnabled instead of isEnabledTo parent) fails.",
-        "TakeoffToolbarVisibilityTests.test_repeated_annotation_group_cycles_preserve_ownership_and_other_toolbars": "Sound: 20 hide/show cycles keep actions, widget identity, size hint and other toolbars.",
-        "TakeoffToolbarVisibilityTests.test_source_visibility_still_limits_user_visible_item": "Strengthened: added hidden-by-user-then-unhide while source hidden stays hidden and unhide while source visible shows.",
-        "TakeoffToolbarVisibilityTests.test_constructor_rejects_bindings_that_differ_from_the_item_catalog": "ADDED: reordered and missing binding maps raise ValueError.",
-        "TakeoffToolbarVisibilityTests.test_a_group_disappears_with_its_last_item_and_returns_with_any": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: replaces the old one-strip or main-window toolbar behaviour",
-        "TakeoffToolbarVisibilityTests.test_hidden_tools_do_not_change_the_saved_layout_or_the_menu_choice": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: replaces the old one-strip or main-window toolbar behaviour"
-      },
-      "changes_2026-12-21": [
-        "2026-12-21 custom docking system: added TakeoffToolbarVisibilityTests.test_a_group_disappears_with_its_last_item_and_returns_with_any, TakeoffToolbarVisibilityTests.test_hidden_tools_do_not_change_the_saved_layout_or_the_menu_choice; removed TakeoffToolbarVisibilityTests.test_spacing_empty_strip_and_restoration; adapted to one dock toolbar per group",
-        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added none; removed none"
-      ]
-    },
     "tests/presentation/components/test_toolbar_overflow.py": {
       "status": "reviewed; final fresh pass pending",
       "fixture_review": "Real QToolBar/menu flows. _use_extension_menu used to hang if its callback failed (menu left open); now collects failures, always closes the menu and re-raises. Removed a self-import of the module and dead config-repository fixtures plus their imports from TakeoffToolbarPreferencesTests.",
@@ -28796,15 +28919,14 @@
         "ToolbarOverflowTests.test_overflow_action_button_uses_the_canonical_action_once": "Sound: three overflow clicks trigger the canonical command exactly three times.",
         "ToolbarOverflowTests.test_settings_overflow_uses_canonical_signals_and_values": "Strengthened: scale and area request payloads asserted exactly (file path, page uid, factors/area uid) instead of counts. Mutations (area_activated, browse enabled) fail.",
         "ToolbarOverflowTests.test_native_overflow_hosts_settings_combos": "Sound: both overflow combos visible in menu, canonical widget on toolbar row.",
-        "ToolbarOverflowTests.test_overflow_combo_accepts_keyboard_activation": "Sound: keyboard Down+Enter activates once; mutation (drop callback) fails.",
-        "TakeoffToolbarPreferencesTests.test_overflow_hide_show_cycles_reuse_command_without_duplicate_signals": "Sound: five hide/show cycles; menu click triggers command exactly once per cycle; actions and widget identity stable.",
-        "TakeoffToolbarPreferencesTests.test_disabled_command_stays_disabled_when_visibility_changes_in_open_overflow": "Sound: disabled command stays disabled in proxy and original through repeated visibility toggles while the overflow menu is open."
+        "ToolbarOverflowTests.test_overflow_combo_accepts_keyboard_activation": "Sound: keyboard Down+Enter activates once; mutation (drop callback) fails."
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLW0108 lambdas replaced by the callable itself or a local def with the same parameters."
       ],
       "changes_2026-12-21": [
-        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added ToolbarOverflowTests.test_settings_overflow_uses_canonical_signals_and_values, ToolbarOverflowTests.test_native_overflow_hosts_settings_combos; removed ToolbarOverflowTests.test_page_settings_overflow_uses_canonical_signals_and_values, ToolbarOverflowTests.test_native_overflow_hosts_page_settings_combos"
+        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added ToolbarOverflowTests.test_settings_overflow_uses_canonical_signals_and_values, ToolbarOverflowTests.test_native_overflow_hosts_settings_combos; removed ToolbarOverflowTests.test_page_settings_overflow_uses_canonical_signals_and_values, ToolbarOverflowTests.test_native_overflow_hosts_page_settings_combos",
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed TakeoffToolbarPreferencesTests.test_overflow_hide_show_cycles_reuse_command_without_duplicate_signals, TakeoffToolbarPreferencesTests.test_disabled_command_stays_disabled_when_visibility_changes_in_open_overflow"
       ]
     },
     "tests/presentation/components/test_viewer_cursors.py": {
@@ -33610,7 +33732,9 @@
         "OptionsPdfPageNamingTests.test_a_saved_file_name_choice_is_shown_and_kept": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: Options shows and collects Name imported PDF pages and enables Apply on a change.",
         "OptionsPdfPageNamingTests.test_choosing_the_file_name_enables_apply_and_is_collected": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: Options shows and collects Name imported PDF pages and enables Apply on a change.",
         "DialogPreferenceTests.test_options_dialog_applies_the_plan_quality_preference": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): errored first (no combo): Low, Balanced and High with their memory in MB and the tooltip; Apply enables only after a change and applies the chosen value.",
-        "DialogPreferenceTests.test_options_dialog_loads_the_saved_plan_quality": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): errored first: the saved value is selected and Apply stays disabled."
+        "DialogPreferenceTests.test_options_dialog_loads_the_saved_plan_quality": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): errored first: the saved value is selected and Apply stays disabled.",
+        "DialogPreferenceTests.test_every_page_belongs_to_a_tab_and_has_the_known_buttons": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 removal of the per-item toolbar visibility settings: pins the behaviour after the removal",
+        "DialogPreferenceTests.test_a_change_on_each_page_enables_apply_until_it_is_undone": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 removal of the per-item toolbar visibility settings: pins the behaviour after the removal"
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -33634,6 +33758,9 @@
       ],
       "changes_2026-12-17": [
         "2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): the 3D plan quality combo shows Low, Balanced and High with their memory, loads the saved value without enabling Apply, and applies a change."
+      ],
+      "changes_2026-12-21": [
+        "2026-12-21 removal of the per-item toolbar visibility settings: added DialogPreferenceTests.test_every_page_belongs_to_a_tab_and_has_the_known_buttons, DialogPreferenceTests.test_a_change_on_each_page_enables_apply_until_it_is_undone; renamed or adapted none; removed none"
       ]
     },
     "tests/presentation/dialogs/options/test_font_dialog.py": {
@@ -33666,16 +33793,6 @@
       },
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
-      ]
-    },
-    "tests/presentation/dialogs/options/test_takeoff_toolbar_tab.py": {
-      "status": "reviewed; final fresh pass pending",
-      "fixture_review": "Real OptionsDialog + ConfigService with temp JSON repository; TAKEOFF_TOOLBAR_ITEMS registry used as the oracle.",
-      "reviewed_tests": {
-        "TakeoffToolbarPreferencesTests.test_takeoff_toolbar_tab_uses_options_tab_layout_design": "Strengthened: besides layout types/spacing, now asserts check keys equal the registry, each check is parented to the group named by its spec and has the spec label, left/right column group order, and a 6/6 split of the 12 annotation checks."
-      },
-      "changes_2026-12-21": [
-        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added none; removed none"
       ]
     },
     "tests/presentation/dialogs/test_about_dialog.py": {
@@ -38608,7 +38725,8 @@
       ],
       "changes_2026-12-21": [
         "2026-12-21 custom docking system: added MainWindowA3ShellLayoutTests.test_each_toolbar_is_shown_by_its_own_preference, MainWindowA3ShellLayoutTests.test_reset_layout_returns_every_dock_toolbar, MainWindowA3ShellLayoutTests.test_the_main_toolbar_is_applied_while_the_window_marks_itself_as_syncing, MainWindowA3RealWiringTests.test_the_main_toolbar_reports_its_own_visibility; removed MainWindowA3ShellLayoutTests.test_toolbars_are_shown_by_preference_and_the_takeoff_ones_only_on_takeoff, MainWindowA3ShellLayoutTests.test_toolbars_are_applied_while_the_window_marks_itself_as_syncing, MainWindowA3RealWiringTests.test_every_workspace_toolbar_reports_its_own_visibility; adapted to one dock toolbar per group",
-        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added MainWindowA3PageAndAreaContextTests.test_a_floating_dock_window_counts_as_the_main_window, MainWindowA3RealWiringTests.test_the_overlay_toolbar_offer_align_and_reset_after_move, MainWindowA3RealWiringTests.test_the_overlay_toolbar_start_with_select_and_remove_overlay_image, MainWindowSecondPassGapTests.test_sidebar_setters_send_a_real_boolean_to_their_own_panel, MainWindowSecondPassGapTests.test_a_toolbar_that_changes_leaves_the_sidebar_toggles_alone; removed MainWindowSplitterBoundaryTests.test_saved_left_sizes_are_usable_only_with_two_positive_panes, MainWindowSplitterBoundaryTests.test_saved_left_sizes_scale_to_the_current_total_keeping_both_panes_visible, MainWindowSplitterBoundaryTests.test_a_one_pixel_sidebar_column_counts_as_visible, MainWindowSplitterBoundaryTests.test_the_restored_sidebar_width_never_exceeds_the_splitter, MainWindowSplitterBoundaryTests.test_a_missing_saved_width_restores_a_quarter_but_at_least_the_minimum_width, MainWindowSplitterBoundaryTests.test_the_sidebar_total_is_the_larger_of_the_pane_sizes_and_the_splitter_width, MainWindowSplitterBoundaryTests.test_a_hidden_left_pane_comes_back_at_half_the_height_when_nothing_was_saved, MainWindowSplitterBoundaryTests.test_a_hidden_left_pane_uses_the_saved_proportions_when_they_are_usable, WorkspaceStateCoordinatorDetachedWindowTests.test_hidden_left_splitter_size_does_not_replace_last_good_layout, WorkspaceStateCoordinatorDetachedWindowTests.test_visible_left_splitter_size_replaces_last_good_layout, WorkspaceStateCoordinatorDetachedWindowTests.test_empty_or_zero_total_splitter_sizes_are_not_applied, WorkspaceStateCoordinatorDetachedWindowTests.test_hidden_takeoff_sidebar_size_does_not_replace_last_good_width, WorkspaceStateCoordinatorDetachedWindowTests.test_restart_restore_applies_saved_sidebar_column_width_exactly, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_hidden_layer_restores_saved_splitter_ratio, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_hidden_layer_without_saved_layout_splits_evenly, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_visible_layer_pane_does_not_resize, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_single_hidden_sidebar_keeps_visible_column_width, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_hidden_sidebar_column_restores_exact_saved_width, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_hidden_sidebar_column_without_saved_width_uses_default, WorkspaceStateCoordinatorDetachedWindowTests.test_repeated_hidden_sidebar_column_restore_keeps_exact_saved_width, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_pane_after_both_sidebars_hidden_restores_saved_column_width, MainWindowA3SplitterTests.test_takeoff_splitter_reports_sizes_and_remembers_only_a_visible_sidebar, MainWindowA3SplitterTests.test_takeoff_splitter_restore_ignores_empty_and_all_zero_sizes, MainWindowA3SplitterTests.test_left_splitter_remembers_sizes_only_while_both_panes_are_visible, MainWindowA3SplitterTests.test_left_splitter_restore_validates_both_panes_before_remembering, MainWindowA3SplitterTests.test_left_column_splitter_requires_exactly_two_visible_panes, MainWindowA3SplitterTests.test_a_collapsed_left_pane_reopens_by_saved_ratio_or_half_the_height, MainWindowA3SplitterTests.test_scaling_saved_left_sizes_keeps_each_pane_at_least_one_pixel, MainWindowA3SplitterTests.test_a_collapsed_pan_pane_reopens_by_saved_ratio_or_the_default_height, MainWindowA3SplitterTests.test_a_collapsed_sidebar_column_reopens_at_its_saved_width_or_a_quarter, MainWindowA3SplitterTests.test_a_sidebar_pane_request_opens_the_column_before_the_pane, MainWindowA3ShellLayoutTests.test_the_left_column_is_shown_for_any_visible_left_sidebar_or_the_pan, MainWindowA3ShellLayoutTests.test_sidebar_toggles_change_the_action_first_and_only_then_the_pane, MainWindowA3SplitterBoundaryTests.test_a_one_pixel_sidebar_is_remembered_and_negative_sizes_clamp_to_zero, MainWindowA3SplitterBoundaryTests.test_the_left_splitter_boundaries_are_one_pixel_per_pane, MainWindowA3SplitterBoundaryTests.test_the_left_column_splitter_boundaries_are_exactly_two_one_pixel_panes, MainWindowA3SplitterBoundaryTests.test_reopening_a_left_pane_at_tiny_totals_keeps_both_panes_visible, MainWindowA3SplitterBoundaryTests.test_reopening_the_pan_pane_clamps_to_the_available_height, MainWindowA3SplitterBoundaryTests.test_reopening_the_sidebar_column_clamps_to_the_splitter_width, MainWindowA3SplitterBoundaryTests.test_scaling_keeps_each_saved_pane_at_least_one_pixel, MainWindowA3RealWiringTests.test_the_overlay_tools_offer_align_and_reset_after_move, MainWindowA3RealWiringTests.test_the_overlay_tools_start_with_select_and_remove_overlay_image, MainWindowSecondPassGapTests.test_sidebar_setters_coerce_their_argument_to_a_real_boolean; the removed tests covered the three splitters that no longer exist"
+        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added MainWindowA3PageAndAreaContextTests.test_a_floating_dock_window_counts_as_the_main_window, MainWindowA3RealWiringTests.test_the_overlay_toolbar_offer_align_and_reset_after_move, MainWindowA3RealWiringTests.test_the_overlay_toolbar_start_with_select_and_remove_overlay_image, MainWindowSecondPassGapTests.test_sidebar_setters_send_a_real_boolean_to_their_own_panel, MainWindowSecondPassGapTests.test_a_toolbar_that_changes_leaves_the_sidebar_toggles_alone; removed MainWindowSplitterBoundaryTests.test_saved_left_sizes_are_usable_only_with_two_positive_panes, MainWindowSplitterBoundaryTests.test_saved_left_sizes_scale_to_the_current_total_keeping_both_panes_visible, MainWindowSplitterBoundaryTests.test_a_one_pixel_sidebar_column_counts_as_visible, MainWindowSplitterBoundaryTests.test_the_restored_sidebar_width_never_exceeds_the_splitter, MainWindowSplitterBoundaryTests.test_a_missing_saved_width_restores_a_quarter_but_at_least_the_minimum_width, MainWindowSplitterBoundaryTests.test_the_sidebar_total_is_the_larger_of_the_pane_sizes_and_the_splitter_width, MainWindowSplitterBoundaryTests.test_a_hidden_left_pane_comes_back_at_half_the_height_when_nothing_was_saved, MainWindowSplitterBoundaryTests.test_a_hidden_left_pane_uses_the_saved_proportions_when_they_are_usable, WorkspaceStateCoordinatorDetachedWindowTests.test_hidden_left_splitter_size_does_not_replace_last_good_layout, WorkspaceStateCoordinatorDetachedWindowTests.test_visible_left_splitter_size_replaces_last_good_layout, WorkspaceStateCoordinatorDetachedWindowTests.test_empty_or_zero_total_splitter_sizes_are_not_applied, WorkspaceStateCoordinatorDetachedWindowTests.test_hidden_takeoff_sidebar_size_does_not_replace_last_good_width, WorkspaceStateCoordinatorDetachedWindowTests.test_restart_restore_applies_saved_sidebar_column_width_exactly, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_hidden_layer_restores_saved_splitter_ratio, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_hidden_layer_without_saved_layout_splits_evenly, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_visible_layer_pane_does_not_resize, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_single_hidden_sidebar_keeps_visible_column_width, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_hidden_sidebar_column_restores_exact_saved_width, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_hidden_sidebar_column_without_saved_width_uses_default, WorkspaceStateCoordinatorDetachedWindowTests.test_repeated_hidden_sidebar_column_restore_keeps_exact_saved_width, WorkspaceStateCoordinatorDetachedWindowTests.test_showing_pane_after_both_sidebars_hidden_restores_saved_column_width, MainWindowA3SplitterTests.test_takeoff_splitter_reports_sizes_and_remembers_only_a_visible_sidebar, MainWindowA3SplitterTests.test_takeoff_splitter_restore_ignores_empty_and_all_zero_sizes, MainWindowA3SplitterTests.test_left_splitter_remembers_sizes_only_while_both_panes_are_visible, MainWindowA3SplitterTests.test_left_splitter_restore_validates_both_panes_before_remembering, MainWindowA3SplitterTests.test_left_column_splitter_requires_exactly_two_visible_panes, MainWindowA3SplitterTests.test_a_collapsed_left_pane_reopens_by_saved_ratio_or_half_the_height, MainWindowA3SplitterTests.test_scaling_saved_left_sizes_keeps_each_pane_at_least_one_pixel, MainWindowA3SplitterTests.test_a_collapsed_pan_pane_reopens_by_saved_ratio_or_the_default_height, MainWindowA3SplitterTests.test_a_collapsed_sidebar_column_reopens_at_its_saved_width_or_a_quarter, MainWindowA3SplitterTests.test_a_sidebar_pane_request_opens_the_column_before_the_pane, MainWindowA3ShellLayoutTests.test_the_left_column_is_shown_for_any_visible_left_sidebar_or_the_pan, MainWindowA3ShellLayoutTests.test_sidebar_toggles_change_the_action_first_and_only_then_the_pane, MainWindowA3SplitterBoundaryTests.test_a_one_pixel_sidebar_is_remembered_and_negative_sizes_clamp_to_zero, MainWindowA3SplitterBoundaryTests.test_the_left_splitter_boundaries_are_one_pixel_per_pane, MainWindowA3SplitterBoundaryTests.test_the_left_column_splitter_boundaries_are_exactly_two_one_pixel_panes, MainWindowA3SplitterBoundaryTests.test_reopening_a_left_pane_at_tiny_totals_keeps_both_panes_visible, MainWindowA3SplitterBoundaryTests.test_reopening_the_pan_pane_clamps_to_the_available_height, MainWindowA3SplitterBoundaryTests.test_reopening_the_sidebar_column_clamps_to_the_splitter_width, MainWindowA3SplitterBoundaryTests.test_scaling_keeps_each_saved_pane_at_least_one_pixel, MainWindowA3RealWiringTests.test_the_overlay_tools_offer_align_and_reset_after_move, MainWindowA3RealWiringTests.test_the_overlay_tools_start_with_select_and_remove_overlay_image, MainWindowSecondPassGapTests.test_sidebar_setters_coerce_their_argument_to_a_real_boolean; the removed tests covered the three splitters that no longer exist",
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed none"
       ]
     },
     "tests/presentation/utils/test_annotation_defaults.py": {
@@ -43879,28 +43997,6 @@
         "SaveWorkflowsPreferenceTests.test_options_dialog_color_settings_publish_same_app_config_payload": "Strengthened: one repository save with TRANSPARENT mode and grayscale True besides the exact changed key order and payload. Killed with the publish-all-keys and no-publish mutants (class-wide)."
       }
     },
-    "tests/integration/preferences/test_toolbar_preferences.py": {
-      "status": "reviewed; final fresh pass pending",
-      "fixture_review": "Read Config.normalize_hidden_toolbar_items, TakeoffToolbarTab.hidden_items/restore_defaults, OptionsDialog apply/reset/accept and ConfigAggregate.update_options (rollback on OSError) with a real JSON repository under tempfile.TemporaryDirectory per test (setUp/addCleanup), a real EventBus and ConfigService. Only repository.save and the confirm/warning dialogs are patched for the failure paths. Added sys.excepthook capture (a slot exception would otherwise be swallowed: the 'return' removal mutant in the failed reset survived before) and independent reload/raw JSON checks.",
-      "reviewed_tests": {
-        "TakeoffToolbarPreferencesTests.test_normalization_missing_and_unknown_keys_round_trip": "Retained: missing key defaults to (), unknown/blank/duplicate/whitespace entries normalize to ('future_tool','line_annotation_tool'), reload from the file and raw JSON equal the literal list, and the dialog keeps an unknown key while restoring a known one. Killed: strip removed, unknown keys dropped.",
-        "TakeoffToolbarPreferencesTests.test_apply_ok_cancel_and_restore_defaults_use_one_config_write": "Strengthened: raw JSON after Apply is ['line_annotation_tool'] and after OK/restore is [] and reload gives (); the one-event-per-write counts are retained.",
-        "TakeoffToolbarPreferencesTests.test_scoped_restore_clears_unknown_entries_without_resetting_other_preferences": "Strengthened: the file keeps show_toolbar_text False while hidden items are [] (raw JSON and reload). Killed by restoring unknown entries.",
-        "TakeoffToolbarPreferencesTests.test_reset_all_uses_existing_reset_lifecycle": "Strengthened: precondition (the 'line_annotation_tool' check exists and is unchecked, so the old all() over checks could not be vacuous), the dialog shows it checked after reset and the file holds [].",
-        "TakeoffToolbarPreferencesTests.test_failed_apply_preserves_saved_state_and_retry_persists_and_publishes": "Retained: save error -> warning once, file bytes/model/events unchanged, Apply stays enabled; retry persists and publishes once (reload from file). Killed by removing the aggregate OSError rollback. The 'Apply stays enabled' re-update is an equivalent mutant.",
-        "TakeoffToolbarPreferencesTests.test_failed_reset_all_preserves_hidden_settings_until_retry": "Retained and now guarded by the excepthook capture: failed reset keeps model/file/check state, retry resets (reload from file). Killed by removing the early return after the failure warning (previously survived)."
-      }
-    },
-    "tests/integration/preferences/test_toolbar_projection.py": {
-      "status": "reviewed; final fresh pass pending",
-      "fixture_review": "Read AppConfigPresentationManager.apply/apply_updated_options, MainWindow.apply_takeoff_toolbar_visibility (bound onto a SimpleNamespace window), TakeoffToolbarVisibilityController.apply_hidden_items and the real toolbar from SceneControlPresentationTests._main_components. Real: OptionsDialog, ConfigService, EventBus, JSON repository in a temporary directory, toolbar actions; stand-ins: SimpleNamespace window, Mock detached window. Visibility is read from QAction state (no font metrics). The real home directory files were checked unchanged.",
-      "reviewed_tests": {
-        "TakeoffToolbarVisibilityTests.test_options_apply_projects_saved_state_and_recreated_toolbar_restores_it": "Strengthened: neighbour tool 'arrow_annotation_tool' stays visible after Apply, the saved JSON file holds ['line_annotation_tool'], and the exception hook fails the test if a slot raises. Killed: no hidden-items application, no apply in apply_updated_options, refresh flag hard-wired True."
-      },
-      "changes_2026-12-15": [
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
-      ]
-    },
     "tests/integration/quantities/test_condition_uom_parity.py": {
       "status": "reviewed; final fresh pass pending",
       "fixture_review": "Read normalize_condition_uoms_for_system, quantity_display.format_quantity_with_uom, compute_page_quantities, ConditionsSidebar.update_quantities, ConditionSummaryTab and EditConditionDialog (with ProjectReadService over a Mock repository, used only for UOM lookups). All expected numbers are hand-written literals ('1.25 m', '2.50 m2', 3.75 m3; imperial rounds 1.25/2.5/3.75 to '1 LF','2 SF','4 CF' per the existing formatter, which pins round-half-even for 2.5; roofing 120x120 in = 14400 sq in = 1 SQ). No font metrics: only item/combo text is read.",
@@ -45011,20 +45107,6 @@
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
       ]
     },
-    "tests/integration/visibility/test_toolbar_projection.py": {
-      "status": "reviewed; final fresh pass pending",
-      "fixture_review": "Read TakeoffToolbarVisibilityController, set_widget_action_visible and ToolbarOverflowWidgetAction, and the real ComponentBuilder main toolbar obtained through the surfaces test factory with bundled test fonts (register_test_fonts, so no dependence on installed fonts); offscreen, no sleeps. Mutation testing showed the original tests only asserted that hidden items were invisible: hiding every item, hiding the whole toolbar, the spacer rule and the enabled-state preservation all survived. Added an exact visibility oracle over the whole item catalogue (hidden keys invisible AND every other item visible AND toolbar not hidden) and three tests.",
-      "reviewed_tests": {
-        "TakeoffToolbarVisibilityTests.test_navigation_replacement_clear_and_view_refresh_retain_visibility": "Strengthened: exact visibility of all 24 catalogue items after each page/bid/clear/reload transition and view-stack switch, plus the toolbar staying visible. Killed: hiding every item and hiding the toolbar.",
-        "TakeoffToolbarVisibilityTests.test_access_and_tool_refresh_keep_visibility_independent": "Strengthened: the exact visibility oracle is applied while line is hidden and disabled, and again after unhiding, so visibility and enablement are shown to be independent in both directions. Retained: ToolbarStateCoordinator access refresh enables/disables the line tool.",
-        "TakeoffToolbarVisibilityTests.test_hiding_and_showing_keeps_widget_level_disabled_state": "Added: a widget that is disabled at widget level (page selector, a plain QWidgetAction; and an annotation tool overflow action) comes back disabled after hide/show while every other item's enabled state is exactly its baseline. Killed: removing the enabled-state restore in set_widget_action_visible.",
-        "TakeoffToolbarVisibilityTests.test_deferred_remote_projection_retains_hidden_widgets": "Strengthened: exact visibility oracle after a deferred remote plan projection completes with page selector, zoom selector and line tool hidden. Retained: the explicit queued bridge and manual thread pool make delivery deterministic (completion callback receives True).",
-        "TakeoffToolbarVisibilityTests.test_hiding_every_item_hides_every_toolbar_and_any_item_restores_its_own": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: replaces the old one-strip or main-window toolbar behaviour"
-      },
-      "changes_2026-12-21": [
-        "2026-12-21 custom docking system: added TakeoffToolbarVisibilityTests.test_hiding_every_item_hides_every_toolbar_and_any_item_restores_its_own; removed TakeoffToolbarVisibilityTests.test_hiding_every_item_hides_the_toolbar_and_any_item_restores_it, TakeoffToolbarVisibilityTests.test_navigation_spacer_needs_visible_items_on_both_sides; adapted to one dock toolbar per group"
-      ]
-    },
     "tests/integration/workspace/test_detached_restore.py": {
       "status": "reviewed; final fresh pass pending",
       "fixture_review": "Read WorkspaceStateCoordinator.eventFilter/_capture_detached_window_state and DetachedPageViewWindow.set_initial_window_state/show_when_page_ready/_show_initial_window with the real AnnotationViewWindow/ViewWindow classes (constructed via __new__ plus QMainWindow init with a controlled Page-ready delivery). The module did not default QT_QPA_PLATFORM, so run alone on Windows it opened real windows on the developer's actual screen, making the hard-coded geometry (e.g. 120,130,570,440) depend on the real display; it now defaults to the offscreen platform. The virtual-monitor test drives subprocess probes with an explicit offscreen screens.json written into a temp directory (fake monitors at +/-x offsets, synchronous or asynchronous window-system events, then a changed or missing second monitor), so screen size and DPI are controlled, and no user profile is read or written (verified with redirected APPDATA/LOCALAPPDATA/USERPROFILE). QTest.qWaitForWindowExposed and QSignalSpy.wait are event-driven waits, not sleeps.",
@@ -45280,13 +45362,6 @@
         "2026-12-21 phase B undo history: FakeUndoService accepts dependencies.",
         "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added none; removed none"
       ]
-    },
-    "tests/integration/shortcuts/test_hidden_toolbar_commands.py": {
-      "status": "reviewed; final fresh pass pending",
-      "fixture_review": "Real QMainWindow/QMenu/QToolBar/QAction, real ShortcutManager.apply_to_action and the real ToolbarOverflowWidgetAction, driven by real QTest key events in the offscreen platform. The unused setUp (temporary JSON config repository, ConfigAggregate, ConfigService, EventBus) and unused class attributes are leftovers and are not read by the test; they are harmless and left alone. The key is now derived from the action's own shortcut instead of a literal PageDown.",
-      "reviewed_tests": {
-        "TakeoffToolbarPreferencesTests.test_hidden_toolbar_command_keeps_real_shortcut_and_menu": "Strengthened: the toolbar wrapper's hidden state was only asserted after command.setEnabled(False) had re-synchronised it (mutant dropping _sync_visibility SURVIVED). Now asserts visible before, hidden immediately after set_toolbar_visible(False) while the command stays visible and the shortcut still fires, then disabled commands do not fire. Mutants killed: no visibility sync, hiding also hides or disables the real action, shortcut not applied."
-      }
     },
     "tests/integration/surfaces/test_presentation.py": {
       "status": "reviewed; final fresh pass pending",
@@ -48835,6 +48910,9 @@
         "2026-12-16 qt-themes palette themes: five ThemeSourceTests and the exclusive-choice menu test added; the menu structure test renamed and rewritten; ThemeApplyTests gained monokai and modern_light, StartupThemeTests gained nord and github_light, HtmlExportThemeTests gained nord, one_dark_two, github_light and catppuccin_latte (HTML export maps a palette theme to its dark or light side; failed first with appTheme 'nord').",
         "2026-12-16 test isolation and native contract: children now get env=isolated_child_environment(...) (own temporary USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP; no variable into the real profile) instead of inheriting os.environ; failing first: test_child_process_isolation listed this call; passes with a scratch parent profile that stays free of .ost_visualizer files.",
         "2026-12-16 theme consistency: test_page_folders_follow_a_switch_and_new_combos_too expects the folder rows in the switched palette's text color (#eeeeee) instead of its disabled color; the hidden-condition check stays on the disabled color."
+      ],
+      "changes_2026-12-21": [
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed none"
       ]
     },
     "tests/integration/pages/test_page_switch_takeoff_stability.py": {
@@ -49690,6 +49768,9 @@
       "changes_2026-12-15": [
         "2026-12-15 TRY004: type-check raises go through error factories (same type and message, AST-substituted proof).",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-21": [
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed none"
       ]
     },
     "tests/infrastructure/database/test_sql_text.py": {
@@ -49774,7 +49855,8 @@
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
       ],
       "changes_2026-12-21": [
-        "2026-12-21 custom docking system: added none; removed none; adapted to one dock toolbar per group"
+        "2026-12-21 custom docking system: added none; removed none; adapted to one dock toolbar per group",
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed none"
       ]
     },
     "tests/presentation/utils/test_condition_icon.py": {
@@ -50784,7 +50866,8 @@
       },
       "changes_2026-12-21": [
         "2026-12-21 custom docking system: added DockHuntTests.test_random_sequences_keep_every_item_reachable, DockHuntTests.test_the_sequence_that_docked_a_floating_toolbar_again; removed none",
-        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added none; removed none"
+        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added none; removed none",
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed none"
       ]
     },
     "tests/integration/docking/test_layout_model.py": {
@@ -50797,7 +50880,6 @@
         "DockLayoutModelTests.test_a_floating_tab_group_forms_moves_and_returns_home": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
         "DockLayoutModelTests.test_a_panel_hides_at_its_edge_and_comes_back": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
         "DockLayoutModelTests.test_hidden_items_keep_their_place": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
-        "DockLayoutModelTests.test_an_unavailable_item_is_not_saved_as_hidden": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
         "DockLayoutModelTests.test_reset_returns_to_the_default_from_anywhere": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
         "DockLayoutModelTests.test_wrong_requests_are_refused_and_change_nothing": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
         "DockLayoutModelTests.test_random_layouts_keep_every_item_once_and_round_trip": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
@@ -50821,7 +50903,8 @@
       },
       "changes_2026-12-21": [
         "2026-12-21 custom docking system: added DockLayoutModelTests.test_toolbars_reorder_change_line_and_change_area, DockLayoutModelTests.test_a_line_that_empties_does_not_shift_the_target_line, DockLayoutModelTests.test_floating_toolbars_return_to_their_exact_place_in_any_order, DockLayoutModelTests.test_panels_stack_tab_and_split, DockLayoutModelTests.test_a_floating_tab_group_forms_moves_and_returns_home, DockLayoutModelTests.test_a_panel_hides_at_its_edge_and_comes_back, DockLayoutModelTests.test_hidden_items_keep_their_place, DockLayoutModelTests.test_an_unavailable_item_is_not_saved_as_hidden, DockLayoutModelTests.test_reset_returns_to_the_default_from_anywhere, DockLayoutModelTests.test_wrong_requests_are_refused_and_change_nothing, DockLayoutModelTests.test_random_layouts_keep_every_item_once_and_round_trip, DockLayoutTextTests.test_every_truncation_is_refused_without_touching_the_layout, DockLayoutTextTests.test_damaged_values_are_refused, DockLayoutTextTests.test_ordinary_json_formatting_is_accepted, DockLayoutTextTests.test_names_outside_ascii_survive, DockLayoutTextTests.test_removed_items_are_dropped_and_new_ones_join_their_default_place, DockGeometryTests.test_a_line_wraps_and_a_wide_toolbar_shrinks_to_the_width, DockGeometryTests.test_a_line_without_shown_toolbars_takes_no_room, DockGeometryTests.test_a_reachable_window_on_the_same_screen_is_not_moved, DockGeometryTests.test_an_unreachable_window_comes_back, DockGeometryTests.test_a_removed_screen_maps_to_the_remaining_one, DockGeometryTests.test_a_resized_or_rescaled_screen_rescales_the_position, DockGeometryTests.test_toolbar_drop_zones; removed none",
-        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added DockLayoutTextTests.test_a_new_item_is_as_visible_as_in_the_default, DockLayoutTextTests.test_sizes_that_no_screen_has_stay_readable, PanelLengthTests.test_the_strongest_stretch_takes_the_rest, PanelLengthTests.test_too_little_room_shrinks_the_fixed_panels_down_to_their_minimum, PanelLengthTests.test_any_panels_fill_the_room_and_keep_their_minimum; removed none"
+        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added DockLayoutTextTests.test_a_new_item_is_as_visible_as_in_the_default, DockLayoutTextTests.test_sizes_that_no_screen_has_stay_readable, PanelLengthTests.test_the_strongest_stretch_takes_the_rest, PanelLengthTests.test_too_little_room_shrinks_the_fixed_panels_down_to_their_minimum, PanelLengthTests.test_any_panels_fill_the_room_and_keep_their_minimum; removed none",
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed DockLayoutModelTests.test_an_unavailable_item_is_not_saved_as_hidden"
       ]
     },
     "tests/integration/docking/test_layout_persistence.py": {
@@ -50866,7 +50949,8 @@
       },
       "changes_2026-12-21": [
         "2026-12-21 custom docking system: added TakeoffToolbarDockingTests.test_the_default_layout_is_the_strip_above_everything_and_three_at_the_right, TakeoffToolbarDockingTests.test_each_toolbar_works_in_each_area_floating_and_after_a_restore, TakeoffToolbarDockingTests.test_a_tool_button_runs_its_command_from_every_place, TakeoffToolbarDockingTests.test_the_combos_shrink_in_a_vertical_toolbar_and_grow_back, TakeoffToolbarDockingTests.test_the_strip_wraps_and_every_toolbar_stays_inside_a_narrow_window, TakeoffToolbarDockingTests.test_a_sidebar_like_panel_shares_the_tab_with_the_strip, TakeoffToolbarDockingTests.test_every_theme_leaves_the_layout_and_the_commands_unchanged; removed none",
-        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added none; removed none"
+        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added none; removed none",
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed none"
       ]
     },
     "tests/presentation/components/test_dock_host.py": {
@@ -50894,7 +50978,6 @@
         "DockToolbarTests.test_floating_stays_floating_after_reset_and_an_immediate_restore": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
         "DockToolbarTests.test_a_restore_during_a_drag_ends_the_drag": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
         "DockToolbarTests.test_an_unreadable_layout_raises_and_changes_nothing": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
-        "DockToolbarTests.test_hiding_reports_once_and_available_does_not": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
         "DockToolbarTests.test_the_grip_asks_for_the_item_menu": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
         "DockToolbarTests.test_a_toolbar_that_grows_pushes_its_neighbour": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
         "DockPanelTests.test_dropping_on_a_title_makes_tabs_and_on_an_end_makes_a_stack": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
@@ -50913,11 +50996,13 @@
         "DockLifetimeTests.test_hosted_widgets_live_and_die_with_the_window": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 custom docking system: covers the dock model, widgets, persistence or conversion",
         "DockPanelTests.test_escape_in_an_editor_or_a_dialog_leaves_the_edge_panel_open": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: replaces the old splitter or toolbar-name behaviour",
         "DockPanelTests.test_panels_with_rules_keep_their_length_and_their_least_width": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: replaces the old splitter or toolbar-name behaviour",
-        "DockPanelTests.test_a_wide_column_leaves_room_for_the_other_one_and_the_middle": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: replaces the old splitter or toolbar-name behaviour"
+        "DockPanelTests.test_a_wide_column_leaves_room_for_the_other_one_and_the_middle": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: replaces the old splitter or toolbar-name behaviour",
+        "DockToolbarTests.test_hiding_reports_once_and_reset_shows_the_item_again": "ADAPTED 2026-12-21 (author note; not independently reviewed): 2026-12-21 removal of the per-item toolbar visibility settings: was DockToolbarTests.test_hiding_reports_once_and_available_does_not; same assertions without the removed setting"
       },
       "changes_2026-12-21": [
         "2026-12-21 custom docking system: added UnshownDockHostTests.test_a_host_that_was_never_shown_leaves_its_central_widget_a_usable_size, DockModuleTests.test_the_module_was_built_with_the_qt_version_pyside_runs, DockModuleTests.test_an_old_interface_and_a_load_failure_name_the_remedy, DockModuleTests.test_the_adapter_uses_only_bound_names, DockModuleTests.test_a_deleted_host_raises_instead_of_crashing, DockModuleTests.test_a_wrong_widget_type_is_refused, DockToolbarTests.test_each_toolbar_docks_in_each_area_with_its_orientation, DockToolbarTests.test_a_toolbar_floats_and_a_double_click_returns_it_to_its_place, DockToolbarTests.test_a_horizontal_drag_of_the_grip_reorders_the_row, DockToolbarTests.test_escape_cancels_at_any_moment_and_the_late_release_does_nothing, DockToolbarTests.test_escape_puts_a_moved_floating_window_back, DockToolbarTests.test_escape_reaches_the_application_when_nothing_is_dragged, DockToolbarTests.test_a_small_movement_is_not_a_drag, DockToolbarTests.test_a_lost_mouse_button_a_hidden_tab_and_a_dialog_end_the_drag, DockToolbarTests.test_the_indicator_marks_the_drop_and_ignores_the_mouse, DockToolbarTests.test_rows_wrap_when_the_window_narrows_and_unwrap_when_it_widens, DockToolbarTests.test_floating_items_follow_their_tab, DockToolbarTests.test_a_layout_restored_in_a_hidden_tab_floats_only_when_it_opens, DockToolbarTests.test_items_saved_off_screen_come_back_and_keep_their_saved_place, DockToolbarTests.test_floating_stays_floating_after_reset_and_an_immediate_restore, DockToolbarTests.test_a_restore_during_a_drag_ends_the_drag, DockToolbarTests.test_an_unreadable_layout_raises_and_changes_nothing, DockToolbarTests.test_hiding_reports_once_and_available_does_not, DockToolbarTests.test_the_grip_asks_for_the_item_menu, DockToolbarTests.test_a_toolbar_that_grows_pushes_its_neighbour, DockPanelTests.test_dropping_on_a_title_makes_tabs_and_on_an_end_makes_a_stack, DockPanelTests.test_a_tab_click_changes_the_panel_and_a_tab_drag_takes_only_that_panel, DockPanelTests.test_floating_panels_tab_together_and_the_group_drags_as_one, DockPanelTests.test_title_buttons_detach_attach_close_and_hide_at_the_edge, DockPanelTests.test_an_edge_tab_slides_out_and_closes_in_every_way, DockPanelTests.test_the_pin_of_an_open_edge_panel_docks_it_again, DockPanelTests.test_splitters_resize_and_escape_restores, DockPanelTests.test_a_floating_panel_resizes_from_its_border, DockPanelTests.test_closing_a_floating_window_hides_a_panel_and_docks_a_toolbar, DockPanelTests.test_maximize_and_restore_keep_the_layout, DockPanelTests.test_buttons_have_names_and_take_the_keyboard, DockThemeTests.test_no_colour_is_written_in_the_sources, DockThemeTests.test_every_theme_repaints_the_titles_without_moving_anything, DockLifetimeTests.test_hosted_widgets_live_and_die_with_the_window; removed none",
-        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added DockPanelTests.test_escape_in_an_editor_or_a_dialog_leaves_the_edge_panel_open, DockPanelTests.test_panels_with_rules_keep_their_length_and_their_least_width, DockPanelTests.test_a_wide_column_leaves_room_for_the_other_one_and_the_middle; removed none"
+        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added DockPanelTests.test_escape_in_an_editor_or_a_dialog_leaves_the_edge_panel_open, DockPanelTests.test_panels_with_rules_keep_their_length_and_their_least_width, DockPanelTests.test_a_wide_column_leaves_room_for_the_other_one_and_the_middle; removed none",
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted DockToolbarTests.test_hiding_reports_once_and_reset_shows_the_item_again; removed none"
       ]
     },
     "tests/integration/docking/test_main_toolbar_size.py": {
@@ -50981,13 +51066,34 @@
         "ToolbarNameTests.test_the_items_use_the_reference_names": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: reference toolbar names and the saved-id migration",
         "ToolbarNameTests.test_the_view_menu_and_the_grip_menu_show_the_reference_names": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: reference toolbar names and the saved-id migration",
         "ToolbarNameTests.test_grips_and_floating_windows_show_the_reference_names": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: reference toolbar names and the saved-id migration",
-        "ToolbarNameTests.test_the_options_groups_show_the_reference_names": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: reference toolbar names and the saved-id migration",
         "ToolbarNameTests.test_the_old_identifiers_are_left_only_in_the_migration": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: reference toolbar names and the saved-id migration",
         "OldToolbarLayoutTests.test_old_mixed_and_new_layouts_open_as_they_were": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: reference toolbar names and the saved-id migration",
         "OldToolbarLayoutTests.test_a_damaged_old_layout_is_still_kept_aside": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: reference toolbar names and the saved-id migration"
       },
       "changes_2026-12-21": [
-        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added ToolbarNameTests.test_the_items_use_the_reference_names, ToolbarNameTests.test_the_view_menu_and_the_grip_menu_show_the_reference_names, ToolbarNameTests.test_grips_and_floating_windows_show_the_reference_names, ToolbarNameTests.test_the_options_groups_show_the_reference_names, ToolbarNameTests.test_the_old_identifiers_are_left_only_in_the_migration, OldToolbarLayoutTests.test_old_mixed_and_new_layouts_open_as_they_were, OldToolbarLayoutTests.test_a_damaged_old_layout_is_still_kept_aside; removed none"
+        "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added ToolbarNameTests.test_the_items_use_the_reference_names, ToolbarNameTests.test_the_view_menu_and_the_grip_menu_show_the_reference_names, ToolbarNameTests.test_grips_and_floating_windows_show_the_reference_names, ToolbarNameTests.test_the_options_groups_show_the_reference_names, ToolbarNameTests.test_the_old_identifiers_are_left_only_in_the_migration, OldToolbarLayoutTests.test_old_mixed_and_new_layouts_open_as_they_were, OldToolbarLayoutTests.test_a_damaged_old_layout_is_still_kept_aside; removed none",
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed ToolbarNameTests.test_the_options_groups_show_the_reference_names"
+      ]
+    },
+    "tests/integration/preferences/test_failed_option_saves.py": {
+      "status": "added 2026-12-21 (2026-12-21 removal of the per-item toolbar visibility settings); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "FailedOptionSaveTests.test_failed_apply_preserves_saved_state_and_retry_persists_and_publishes": "ADAPTED 2026-12-21 (author note; not independently reviewed): 2026-12-21 removal of the per-item toolbar visibility settings: was TakeoffToolbarPreferencesTests.test_failed_apply_preserves_saved_state_and_retry_persists_and_publishes; same assertions without the removed setting",
+        "FailedOptionSaveTests.test_failed_reset_all_preserves_saved_settings_until_retry": "ADAPTED 2026-12-21 (author note; not independently reviewed): 2026-12-21 removal of the per-item toolbar visibility settings: was TakeoffToolbarPreferencesTests.test_failed_reset_all_preserves_hidden_settings_until_retry; same assertions without the removed setting"
+      },
+      "changes_2026-12-21": [
+        "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted FailedOptionSaveTests.test_failed_apply_preserves_saved_state_and_retry_persists_and_publishes, FailedOptionSaveTests.test_failed_reset_all_preserves_saved_settings_until_retry; removed none"
+      ]
+    },
+    "tests/integration/preferences/test_old_config_files.py": {
+      "status": "added 2026-12-21 (2026-12-21 removal of the per-item toolbar visibility settings); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "OldConfigFileTests.test_the_old_key_is_ignored_and_the_next_save_drops_it": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 removal of the per-item toolbar visibility settings: pins the behaviour after the removal",
+        "OldConfigFileTests.test_reset_all_settings_works_after_an_old_file": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 removal of the per-item toolbar visibility settings: pins the behaviour after the removal",
+        "OldConfigFileTests.test_the_window_shows_every_item_the_old_file_had_hidden": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 removal of the per-item toolbar visibility settings: pins the behaviour after the removal"
+      },
+      "changes_2026-12-21": [
+        "2026-12-21 removal of the per-item toolbar visibility settings: added OldConfigFileTests.test_the_old_key_is_ignored_and_the_next_save_drops_it, OldConfigFileTests.test_reset_all_settings_works_after_an_old_file, OldConfigFileTests.test_the_window_shows_every_item_the_old_file_had_hidden; renamed or adapted none; removed none"
       ]
     }
   },
@@ -52636,6 +52742,13 @@
       "hunt": "real Takeoff tab seeds 0..4999 and generated host seeds 0..2999, 0 failures on the final build",
       "mutation": "C++ 17 of 17 killed (scratch builds, unmutated baseline 0 failures); Python 26 of 26 killed in memory after 5 test gaps (4 C++, 1 Python) were closed",
       "full_suite": "all 744 modules passed in separate processes, split over several runs, before the commit"
+    },
+    "round_2026-12-21_toolbar_items_always_visible": {
+      "round": "2026-12-21 removal of the per-item toolbar visibility settings",
+      "base_commit": "ba1b1aae",
+      "hunt": "generated host seeds 0..2999 and real Takeoff tab seeds 0..4999, 0 failures on the rebuilt dock module",
+      "mutation": "8 of 8 killed in memory, unmutated baseline 0 failures",
+      "full_suite": "run before the commit, in separate processes: the 740 modules were 151 affected and 25 architecture modules, which passed after the change, 563 remaining modules and the network-drop module. 559 of the 563 passed. test_bid_switch_last_page, test_overlay_image_buttons, test_detached_duplicate and test_delete_focus_routing failed because On-Screen Takeoff was open on the computer, which turns editing off; they fail the same way on ba1b1aae, and all 12 of their tests passed with its status event reported as closed. The network-drop module passed with 2,000 of its seeds."
     }
   },
   "skip_observations": [

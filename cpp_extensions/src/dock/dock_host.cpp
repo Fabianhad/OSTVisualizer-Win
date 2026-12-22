@@ -191,14 +191,6 @@ namespace ost_dock
         }
         changed();
     }
-    void DockHost::setItemAvailable(const std::string &id, bool available)
-    {
-        if (model_.item(id).available != available)
-        {
-            model_.set_available(id, available);
-            project();
-        }
-    }
     void DockHost::floatItems(const Ids &ids, const QRect &rect)
     {
         const QPoint center = rect.center();

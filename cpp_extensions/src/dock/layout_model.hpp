@@ -52,7 +52,6 @@ namespace ost_dock
         Kind kind = Kind::Toolbar;
         Mode mode = Mode::Docked;
         bool visible = true;
-        bool available = true;
     };
     struct Stack
     {
@@ -97,7 +96,6 @@ namespace ost_dock
         std::string current_of(const Ids &shown, const std::string &wanted) const;
         Ids float_group_of(const std::string &id) const;
         void set_visible(const std::string &id, bool visible);
-        void set_available(const std::string &id, bool available);
         void dock_toolbar(const std::string &id, Area area, int line, const std::string &before, bool new_line);
         void dock_panels(const Ids &ids, Area area, int stack);
         void tab_panels(const Ids &ids, const std::string &target);

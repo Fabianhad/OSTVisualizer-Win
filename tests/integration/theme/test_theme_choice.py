@@ -295,7 +295,6 @@ class ThemeApplyTests(_Fixture):
     def _window(self):
         return SimpleNamespace(
             _refresh_annotation_style_controls=lambda: None,
-            apply_takeoff_toolbar_visibility=lambda _items: None,
             takeoff_sidebar=None,
             plan_view=None,
             get_annotation_window=lambda: None,

@@ -98,10 +98,6 @@ def pdf_annotation_caption_ids_2() -> TypeError:
     return TypeError("pdf_annotation_caption_ids must be a list")
 
 
-def hidden_takeoff_toolbar_items_2() -> TypeError:
-    return TypeError("hidden_takeoff_toolbar_items must be a list of strings")
-
-
 def database_descriptor_is_not_for_sql() -> TypeError:
     return TypeError("Database descriptor is not for SQL Server")
 

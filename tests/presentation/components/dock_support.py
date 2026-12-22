@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from shiboken6 import isValid
 
 from ost_visualizer.presentation.components.dock_host import DockHost
-from tests.presentation.components.toolbar_visibility_support import (
+from tests.presentation.components.font_support import (
     register_test_fonts,
 )
 

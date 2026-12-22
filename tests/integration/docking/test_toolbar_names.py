@@ -9,9 +9,6 @@ from pathlib import Path
 from PySide6 import QtCore, QtWidgets
 
 import tests.integration.docking.test_layout_persistence as persistence
-from ost_visualizer.presentation.dialogs.options.takeoff_toolbar_tab import (
-    TakeoffToolbarTab,
-)
 from ost_visualizer.presentation.texts import MENU_BUILDER_MENU_TOOLBARS
 from ost_visualizer.presentation.utils.dock_items import (
     DOCK_TAB_TAKEOFF,
@@ -82,15 +79,6 @@ class ToolbarNameTests(persistence.DockLayoutPersistenceTests):
                 self.assertEqual(grip.window().windowTitle(), name)
                 host.redock_items([key])
             self.close(window)
-
-    def test_the_options_groups_show_the_reference_names(self):
-        self.enterContext(self.main_window())
-        tab = TakeoffToolbarTab()
-        self.addCleanup(tab.deleteLater)
-        self.assertEqual(
-            {group.title() for group in tab.findChildren(QtWidgets.QGroupBox)},
-            {"Navigation", "Tools", "Annotation", "Zoom", "Settings"},
-        )
 
     def test_the_old_identifiers_are_left_only_in_the_migration(self):
         old = re.compile("|".join(OLD_KEYS.values()))

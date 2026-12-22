@@ -611,28 +611,6 @@ class ConfigAggregateChoiceTests(unittest.TestCase):
         aggregate, _ = _loaded(replace(Config(), pdf_annotation_caption_ids=()))
         self.assertEqual(aggregate.snapshot().pdf_annotation_caption_ids, ())
 
-    def test_hidden_toolbar_items_are_normalized_on_load(self):
-        aggregate, _ = _loaded(
-            replace(Config(), hidden_takeoff_toolbar_items=("b", "a"))
-        )
-        self.assertEqual(aggregate.snapshot().hidden_takeoff_toolbar_items, ("a", "b"))
-        logger = _RecordingLogger()
-        aggregate, repository = _loaded(
-            replace(
-                Config(), show_toolbar_text=False, hidden_takeoff_toolbar_items="text"
-            ),
-            logger,
-        )
-        # An unusable value is a load failure: everything resets to defaults and is saved.
-        self.assertEqual(aggregate.snapshot(), Config())
-        self.assertEqual(
-            logger.messages(),
-            [
-                "hidden_takeoff_toolbar_items must be a list of strings; resetting to defaults"
-            ],
-        )
-        self.assertEqual(repository.saved, [Config()])
-
 
 class ConfigAggregateCorrectionSaveTests(unittest.TestCase):
     GOOD_FONT = FontDefinition("Arial", "Bold", 12, 700, False, False)

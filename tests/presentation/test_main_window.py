@@ -2428,9 +2428,6 @@ class MainWindowPreferenceTests(unittest.TestCase):
                 self.annotation_style_refreshes = 0
                 self.opengl_viewer = FakeViewer()
 
-            def apply_takeoff_toolbar_visibility(self, hidden_items):
-                self.hidden_toolbar_items = hidden_items
-
             def get_mesh_window(self):
                 return None
 
@@ -2453,7 +2450,6 @@ class MainWindowPreferenceTests(unittest.TestCase):
         MainWindow.apply_config_preferences(window)
         self.assertEqual(edge_calls, [True])
         self.assertEqual(window.annotation_style_refreshes, 1)
-        self.assertEqual(window.hidden_toolbar_items, ())
         self.assertEqual(
             window.cover_sheet_button.toolButtonStyle(),
             QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly,
@@ -7233,15 +7229,7 @@ class MainWindowA3ShellAccessorTests(unittest.TestCase):
             show_dialog=lambda: log.append("dialog")
         )
         window.show_license_dialog()
-
-        def apply_hidden_items(items):
-            return log.append(items)
-
-        window._takeoff_toolbar_visibility = SimpleNamespace(
-            apply_hidden_items=apply_hidden_items
-        )
-        window.apply_takeoff_toolbar_visibility(("a", "b"))
-        self.assertEqual(log, ["dialog", ("a", "b")])
+        self.assertEqual(log, ["dialog"])
 
     def test_several_imports_into_an_orphan_target_say_so_once(self):
         window = _startup_import__startup_import_window()

@@ -38,10 +38,6 @@ EXPECTED = {
         ("<label>",),
         Raised(ValueError, "<label> has unexpected fields"),
     ),
-    "hidden_takeoff_toolbar_items_2": (
-        (),
-        Raised(TypeError, "hidden_takeoff_toolbar_items must be a list of strings"),
-    ),
     "invalid_license_cache_invalid_expiry_date": (
         (),
         Raised(ValueError, "Invalid license cache: invalid expiry_date"),

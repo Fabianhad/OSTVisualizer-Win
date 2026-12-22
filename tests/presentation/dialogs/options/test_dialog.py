@@ -60,7 +60,6 @@ from ost_visualizer.presentation.texts import (
     OPTIONS_TAB_FONTS_COLORS,
     OPTIONS_TAB_MCP_SETUP,
     OPTIONS_TAB_OPTIONS,
-    OPTIONS_TAB_TAKEOFF_TOOLBAR,
     OPTIONS_TOOLTIP_PDF_PAGE_NAMING,
     OPTIONS_TOOLTIP_PLAN_QUALITY,
     OPTIONS_TOOLTIP_TOWER_CRANE,
@@ -702,12 +701,66 @@ class DialogPreferenceTests(unittest.TestCase):
 
     def test_options_dialog_contains_options_export_and_mcp_setup_tabs(self):
         dialog = OptionsDialog(Config())
-        self.assertEqual(dialog._tabs.count(), 5)
+        self.assertEqual(dialog._tabs.count(), 4)
         self.assertEqual(dialog._tabs.tabText(0), OPTIONS_TAB_OPTIONS)
-        self.assertEqual(dialog._tabs.tabText(1), OPTIONS_TAB_TAKEOFF_TOOLBAR)
-        self.assertEqual(dialog._tabs.tabText(2), OPTIONS_TAB_FONTS_COLORS)
-        self.assertEqual(dialog._tabs.tabText(3), OPTIONS_TAB_EXPORT)
-        self.assertEqual(dialog._tabs.tabText(4), OPTIONS_TAB_MCP_SETUP)
+        self.assertEqual(dialog._tabs.tabText(1), OPTIONS_TAB_FONTS_COLORS)
+        self.assertEqual(dialog._tabs.tabText(2), OPTIONS_TAB_EXPORT)
+        self.assertEqual(dialog._tabs.tabText(3), OPTIONS_TAB_MCP_SETUP)
+        dialog.close()
+
+    def test_every_page_belongs_to_a_tab_and_has_the_known_buttons(self):
+        dialog = OptionsDialog(Config())
+        pages = [dialog._tabs.widget(index) for index in range(dialog._tabs.count())]
+        self.assertEqual(
+            pages,
+            [
+                dialog._options_tab,
+                dialog._fonts_colors_tab,
+                dialog._export_tab,
+                dialog._mcp_setup_tab,
+            ],
+        )
+        self.assertTrue(all(map(dialog._tabs.isTabVisible, range(len(pages)))))
+        buttons = [
+            [button.text() for button in page.findChildren(QtWidgets.QPushButton)]
+            for page in pages
+        ]
+        self.assertEqual(
+            buttons,
+            [
+                [""],
+                ["Change Font...", "Change Color..."],
+                ["", ""],
+                [
+                    "Copy Setup JSON",
+                    "Copy Codex TOML",
+                    "Copy Setup Command",
+                    "Copy AI Takeoff JSON",
+                ],
+            ],
+        )
+        dialog.close()
+
+    def test_a_change_on_each_page_enables_apply_until_it_is_undone(self):
+        dialog = OptionsDialog(Config())
+        apply_button = _preferences_support__apply_button(dialog)
+        fonts = dialog._fonts_colors_tab
+
+        def recolor(changed):
+            color = "#123456" if changed else Config().default_text_color
+            fonts.load_config(Config(default_text_color=color))
+            fonts.changed.emit()
+
+        for page, change in (
+            ("options", dialog._toolbar_text_check.click),
+            ("fonts", recolor),
+            ("export", dialog._caption_master_check.click),
+        ):
+            with self.subTest(page=page):
+                change(*([True] if change is recolor else []))
+                self.assertTrue(apply_button.isEnabled())
+                change(*([False] if change is recolor else []))
+                self.assertFalse(apply_button.isEnabled())
         dialog.close()
 
     def test_export_tab_defaults_off_with_every_caption_unselected_and_disabled(self):
@@ -1051,7 +1104,6 @@ class OptionsDialogFontColorTests(unittest.TestCase):
                 [dialog._tabs.tabText(i) for i in range(dialog._tabs.count())],
                 [
                     "Options",
-                    OPTIONS_TAB_TAKEOFF_TOOLBAR,
                     OPTIONS_TAB_FONTS_COLORS,
                     OPTIONS_TAB_EXPORT,
                     OPTIONS_TAB_MCP_SETUP,

@@ -105,8 +105,8 @@ class DockWalk:
                     Qt.MouseButton.NoButton,
                 )
             else:
-                self.host.set_item_available(item, False)
-                self.host.set_item_available(item, True)
+                self.scene.tabs.setCurrentIndex(0)
+                self.scene.tabs.setCurrentIndex(1)
             if self.host.save_layout() != before:
                 self.steps.append(("changed by a cancelled drag", item))
                 self.default = ""

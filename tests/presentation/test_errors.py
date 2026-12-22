@@ -265,12 +265,6 @@ EXPECTED = {
             RuntimeError, "SQL New Project requires the collaboration edit coordinator"
         ),
     ),
-    "takeoff_toolbar_bindings_must_match": (
-        (),
-        Raised(
-            ValueError, "Takeoff toolbar bindings must match its ordered item catalog"
-        ),
-    ),
     "takeoff_uid_must_be_numeric": (
         ("<uid>",),
         Raised(ValueError, "Takeoff UID must be numeric for draw ordering: '<uid>'"),

@@ -16,11 +16,6 @@ from tests.presentation.builders.component_widget_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from shiboken6 import delete, isValid
-
-from tests.presentation.components.toolbar_visibility_support import (
-    register_test_fonts as _toolbar_visibility_support_register_test_fonts,
-)
 
 
 class ToolbarOverflowTests(unittest.TestCase):
@@ -154,7 +149,6 @@ class ToolbarOverflowTests(unittest.TestCase):
             toolbar.addAction(f"Overflow action {index}")
         source = QtWidgets.QComboBox()
         source.addItems(["One", "Two"])
-        visibility_action = QtGui.QAction("Page", host)
 
         def set_current_index(index):
             return source.setCurrentIndex(index)
@@ -169,7 +163,6 @@ class ToolbarOverflowTests(unittest.TestCase):
                 parent,
             ),
             text="Page",
-            visibility_action=visibility_action,
         )
         host.resize(180, 100)
         source.setCurrentIndex(1)
@@ -183,19 +176,6 @@ class ToolbarOverflowTests(unittest.TestCase):
             self.assertIsNotNone(combo)
             return combo.currentText(), combo.isEnabled()
 
-        self.assertEqual(self._use_extension_menu(toolbar, inspect), ("Two", False))
-        visibility_action.setVisible(False)
-        self.app.processEvents()
-
-        def hidden_inspect(menu):
-            combo = menu.findChild(
-                QtWidgets.QComboBox, "takeoffToolbarOverflowPageCombo"
-            )
-            return combo is not None and combo.isVisible()
-
-        self.assertFalse(self._use_extension_menu(toolbar, hidden_inspect))
-        visibility_action.setVisible(True)
-        self.app.processEvents()
         self.assertEqual(self._use_extension_menu(toolbar, inspect), ("Two", False))
         source.setEnabled(True)
         source.setCurrentIndex(0)
@@ -414,98 +394,3 @@ class ToolbarOverflowTests(unittest.TestCase):
         self.assertEqual(source.currentIndex(), 1)
         self.assertEqual(activations, [1])
         overflow.close()
-
-
-class TakeoffToolbarPreferencesTests(unittest.TestCase):
-    _overflow_toolbar = ToolbarOverflowTests._overflow_toolbar
-    _use_extension_menu = ToolbarOverflowTests._use_extension_menu
-
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        _toolbar_visibility_support_register_test_fonts()
-
-    def test_overflow_hide_show_cycles_reuse_command_without_duplicate_signals(self):
-        host, toolbar = self._overflow_toolbar()
-        self.addCleanup(lambda: delete(host) if isValid(host) else None)
-        command = QtGui.QAction("Select", host)
-        calls = []
-        command.triggered.connect(lambda: calls.append(True))
-
-        def button(parent):
-            result = QtWidgets.QToolButton(parent)
-            result.setObjectName("visibilityOverflowButton")
-            result.setDefaultAction(command)
-            return result
-
-        original = button(toolbar)
-        wrapper = add_overflow_widget(
-            toolbar,
-            original,
-            overflow_factory=button,
-            text="Select",
-            visibility_action=command,
-        )
-        original_actions = toolbar.actions()
-        host.resize(180, 100)
-        self.app.processEvents()
-
-        def click(menu):
-            proxy = menu.findChild(QtWidgets.QToolButton, "visibilityOverflowButton")
-            self.assertIsNotNone(proxy)
-            self.assertIs(proxy.defaultAction(), command)
-            proxy.click()
-
-        for cycle in range(5):
-            wrapper.set_toolbar_visible(False)
-            command.setEnabled(False)
-            command.setEnabled(True)
-            self.app.processEvents()
-            self.assertFalse(wrapper.isVisible())
-            wrapper.set_toolbar_visible(True)
-            self.app.processEvents()
-            self._use_extension_menu(toolbar, click)
-            self.assertEqual(len(calls), cycle + 1)
-            self.assertEqual(toolbar.actions(), original_actions)
-            self.assertIs(toolbar.widgetForAction(wrapper), original)
-            self.assertTrue(isValid(original))
-        host.close()
-
-    def test_disabled_command_stays_disabled_when_visibility_changes_in_open_overflow(
-        self,
-    ):
-        host, toolbar = self._overflow_toolbar()
-        self.addCleanup(lambda: delete(host) if isValid(host) else None)
-        command = QtGui.QAction("Select", host)
-        command.setEnabled(False)
-
-        def button(parent):
-            result = QtWidgets.QToolButton(parent)
-            result.setDefaultAction(command)
-            return result
-
-        original = button(toolbar)
-        wrapper = add_overflow_widget(
-            toolbar,
-            original,
-            overflow_factory=button,
-            text="Select",
-            visibility_action=command,
-        )
-        host.resize(180, 100)
-        self.app.processEvents()
-
-        def inspect(menu):
-            for _ in range(3):
-                wrapper.set_toolbar_visible(False)
-                wrapper.set_toolbar_visible(True)
-                proxies = [
-                    w for w in wrapper.createdWidgets() if w.parentWidget() is menu
-                ]
-                self.assertEqual(len(proxies), 1)
-                self.assertFalse(proxies[0].isEnabled())
-                self.assertFalse(original.isEnabled())
-                self.assertIs(proxies[0].defaultAction(), command)
-
-        self._use_extension_menu(toolbar, inspect)
-        host.close()

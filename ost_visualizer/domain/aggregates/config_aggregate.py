@@ -341,9 +341,6 @@ class ConfigAggregate:
             ),
             hotlink_target=choices["hotlink_target"],
             show_toolbar_text=bool(config.show_toolbar_text),
-            hidden_takeoff_toolbar_items=Config.normalize_hidden_toolbar_items(
-                config.hidden_takeoff_toolbar_items
-            ),
             disable_high_resolution_images=bool(config.disable_high_resolution_images),
             enable_intelligent_paste=bool(config.enable_intelligent_paste),
             enable_advanced_mouse_controls=bool(config.enable_advanced_mouse_controls),

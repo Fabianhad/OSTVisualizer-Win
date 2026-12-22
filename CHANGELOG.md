@@ -67,9 +67,12 @@
   the window, and it has the same height, spacing and grip as the other
   toolbars.
 - **Toolbars have new names.** Plan Tools is now Takeoff Tools and Overlay Tools
-  is now Overlay, in View > Toolbars and wherever else they are named. Tools >
-  Options > Takeoff Toolbar lists its groups as Navigation, Tools, Annotation,
-  Zoom and Settings. Saved toolbar arrangements stay as they were.
+  is now Overlay, in View > Toolbars and wherever else they are named. Saved
+  toolbar arrangements stay as they were.
+- **Every toolbar shows all its buttons.** Buttons you had hidden in Options are
+  visible again. To save space, hide a whole toolbar under View > Toolbars, or
+  move it or let it float. The hidden buttons in an older settings file are ignored,
+  and your other settings stay as they were.
 - **A damaged window layout file is kept.** When the saved window or toolbar
   layout cannot be read, the program starts with the original layout and keeps a
   copy of the file instead of overwriting it.
@@ -130,6 +133,12 @@
   and takeoffs the database would not place ("3 takeoffs were not placed."),
   are now short status-bar messages instead of message boxes. Like the
   lock messages, they never cover a more important SQL status.
+
+### Removed
+
+- **The Takeoff Toolbar page of Options.** Options no longer hides single toolbar
+  buttons, and its Restore Default Toolbar button is gone. View > Toolbars and
+  View > Reset Layout do that job for whole toolbars.
 
 ### Fixed
 

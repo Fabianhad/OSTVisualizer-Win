@@ -18,15 +18,10 @@ from ..actions.action_ids import (
     ACTION_CUT,
     ACTION_DELETE,
     ACTION_DUPLICATE,
-    ACTION_NEXT_PAGE,
     ACTION_OPEN_FILES,
     ACTION_PASTE,
-    ACTION_PREVIOUS_PAGE,
     ACTION_REDO,
-    ACTION_RESET_VIEW,
     ACTION_UNDO,
-    ACTION_ZOOM_IN,
-    ACTION_ZOOM_OUT,
 )
 from ..adapters.hotlink_event_adapter import HotlinkEventAdapter
 from ..components.condition_summary import ConditionSummaryTab
@@ -51,7 +46,6 @@ from ..components.settings_bar import (
     SettingsBarAreaCallbacks,
 )
 from ..components.status_panel import StatusPanel
-from ..components.takeoff_toolbar_visibility import TakeoffToolbarVisibilityController
 from ..components.toolbar_overflow import (
     SettingsOverflowWidget,
     SyncedComboOverflowWidget,
@@ -183,11 +177,8 @@ from ..utils.dock_items import (
     TAKEOFF_STRIP_TOOLBARS,
 )
 from ..utils.plan_tool_registry import (
-    PAGE_SELECTOR_ITEM,
-    PAGE_SETTINGS_ITEM,
     PLAN_ANNOTATION_TOOL_SPECS,
     PLAN_TOOL_SPECS,
-    ZOOM_SELECTOR_ITEM,
 )
 from ..utils.toolbar_orientation import fit_combo_to_orientation
 from ..visualization.native_page_plane import NativePageImagePlaneProvider
@@ -252,7 +243,6 @@ class ComponentBundle:
     main_toolbar: QtWidgets.QToolBar
     takeoff_toolbars: dict[str, QtWidgets.QToolBar]
     dock_hosts: dict[str, DockHost]
-    takeoff_toolbar_visibility: TakeoffToolbarVisibilityController
     view_2d_action: QtGui.QAction
     view_3d_action: QtGui.QAction
     new_project_action: QtGui.QAction
@@ -379,7 +369,6 @@ class ComponentBuilder:
             main_toolbar=parts.workspace_main_toolbar,
             takeoff_toolbars=parts.takeoff_toolbars,
             dock_hosts=parts.dock_hosts,
-            takeoff_toolbar_visibility=parts.takeoff_toolbar_visibility,
             view_2d_action=parts.btn_2d_action,
             view_3d_action=parts.btn_3d_action,
             new_project_action=parts.new_project_action,
@@ -584,7 +573,6 @@ class ComponentBuilder:
                 parts.page_combo, orientation, VIEWER_PAGE_COMBO_MIN_WIDTH
             )
         )
-        parts.takeoff_toolbar_items = {}
 
         def _create_action_button(
             parent: QtWidgets.QWidget, action: QtGui.QAction
@@ -607,18 +595,15 @@ class ComponentBuilder:
         btn_prev_page = QtWidgets.QToolButton()
         btn_prev_page.setDefaultAction(parts.previous_page_action)
         btn_prev_page.setIconSize(QtCore.QSize(*DEFAULT_ICON_SIZE))
-        parts.takeoff_toolbar_items[ACTION_PREVIOUS_PAGE] = add_overflow_widget(
+        add_overflow_widget(
             navigation_toolbar,
             btn_prev_page,
             overflow_factory=lambda parent: parts._create_action_button(
                 parent, parts.previous_page_action
             ),
             text=parts.previous_page_action.text(),
-            visibility_action=parts.previous_page_action,
         )
-        parts.takeoff_toolbar_items[PAGE_SELECTOR_ITEM] = navigation_toolbar.addWidget(
-            parts.page_combo
-        )
+        navigation_toolbar.addWidget(parts.page_combo)
         parts.next_page_action = QtGui.QAction(
             ACTION_NEXT_PAGE_LABEL, parts.viewer_container
         )
@@ -628,14 +613,13 @@ class ComponentBuilder:
         btn_next_page = QtWidgets.QToolButton()
         btn_next_page.setDefaultAction(parts.next_page_action)
         btn_next_page.setIconSize(QtCore.QSize(*DEFAULT_ICON_SIZE))
-        parts.takeoff_toolbar_items[ACTION_NEXT_PAGE] = add_overflow_widget(
+        add_overflow_widget(
             navigation_toolbar,
             btn_next_page,
             overflow_factory=lambda parent: parts._create_action_button(
                 parent, parts.next_page_action
             ),
             text=parts.next_page_action.text(),
-            visibility_action=parts.next_page_action,
         )
 
         def _update_page_nav_actions(_uid=None) -> None:
@@ -700,7 +684,7 @@ class ComponentBuilder:
                     action,
                     spec.annotation_type,
                 )
-                parts.takeoff_toolbar_items[spec.action_key] = add_overflow_widget(
+                add_overflow_widget(
                     annotation_toolbar,
                     split_button,
                     overflow_factory=(
@@ -711,17 +695,15 @@ class ComponentBuilder:
                         )
                     ),
                     text=action.text(),
-                    visibility_action=action,
                 )
             else:
-                parts.takeoff_toolbar_items[spec.action_key] = add_overflow_widget(
+                add_overflow_widget(
                     tools_toolbar,
                     parts._create_action_button(tools_toolbar, action),
                     overflow_factory=lambda parent, command=action: (
                         parts._create_action_button(parent, command)
                     ),
                     text=action.text(),
-                    visibility_action=action,
                 )
         apply_annotation_tool_icon_color(parts.plan_tool_actions)
         parts.select_action = parts.plan_tool_actions["select_tool"]
@@ -748,19 +730,18 @@ class ComponentBuilder:
         )
         IconManager.apply(parts.zoom_out_action, IconId.ZOOM_OUT)
         parts.zoom_out_action.setToolTip(ACTION_ZOOM_OUT_TOOLTIP)
-        for key, command in (
-            (ACTION_RESET_VIEW, parts.fit_action),
-            (ACTION_ZOOM_IN, parts.zoom_in_action),
-            (ACTION_ZOOM_OUT, parts.zoom_out_action),
+        for command in (
+            parts.fit_action,
+            parts.zoom_in_action,
+            parts.zoom_out_action,
         ):
-            parts.takeoff_toolbar_items[key] = add_overflow_widget(
+            add_overflow_widget(
                 zoom_toolbar,
                 parts._create_action_button(zoom_toolbar, command),
                 overflow_factory=lambda parent, action=command: (
                     parts._create_action_button(parent, action)
                 ),
                 text=command.text(),
-                visibility_action=command,
             )
 
     def _build_zoom_combo(self, parts: _ComponentBuildState) -> None:
@@ -902,7 +883,7 @@ class ComponentBuilder:
                 on_text_submitted=_on_overflow_zoom_text_submitted,
             )
 
-        parts.takeoff_toolbar_items[ZOOM_SELECTOR_ITEM] = add_overflow_widget(
+        add_overflow_widget(
             parts.takeoff_toolbars[ZOOM_TOOLBAR_LABEL],
             parts.zoom_combo,
             overflow_factory=_create_zoom_overflow_widget,
@@ -945,7 +926,7 @@ class ComponentBuilder:
         )
         settings_toolbar = parts.takeoff_toolbars[SETTINGS_TOOLBAR_LABEL]
         settings_toolbar.orientationChanged.connect(parts.settings_bar.set_orientation)
-        parts.takeoff_toolbar_items[PAGE_SETTINGS_ITEM] = add_overflow_widget(
+        add_overflow_widget(
             settings_toolbar,
             parts.settings_bar,
             overflow_factory=lambda parent: SettingsOverflowWidget(
@@ -957,9 +938,6 @@ class ComponentBuilder:
             parts.takeoff_dock.add_toolbar(
                 spec.key, spec.label, parts.takeoff_toolbars[spec.label]
             )
-        parts.takeoff_toolbar_visibility = TakeoffToolbarVisibilityController(
-            parts.takeoff_dock, parts.takeoff_toolbar_items
-        )
         parts.plan_view.set_selection_enabled(True)
         parts._undo_svc = UndoRedoService(event_bus=parts.event_bus)
         parts._undo_svc.set_dialog_parent(parts.plan_view)

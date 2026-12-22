@@ -1,4 +1,4 @@
-"""Font fixture shared by toolbar visibility and preference tests."""
+"""Font fixture shared by the tests that build toolbars and dialogs."""
 
 import os
 from pathlib import Path

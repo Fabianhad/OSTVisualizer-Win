@@ -146,12 +146,7 @@ namespace ost_dock
     }
     void LayoutModel::reset()
     {
-        Layout next = default_;
-        for (auto &[id, item] : next.items)
-        {
-            item.available = this->item(id).available;
-        }
-        layout_ = std::move(next);
+        layout_ = default_;
     }
     const Layout &LayoutModel::layout() const
     {
@@ -191,8 +186,7 @@ namespace ost_dock
     }
     bool LayoutModel::shown(const std::string &id) const
     {
-        const Item &value = item(id);
-        return value.visible && value.available;
+        return item(id).visible;
     }
     Ids LayoutModel::shown_in_mode(const Ids &ids, Mode mode) const
     {
@@ -228,10 +222,6 @@ namespace ost_dock
     void LayoutModel::set_visible(const std::string &id, bool visible)
     {
         item_ref(id).visible = visible;
-    }
-    void LayoutModel::set_available(const std::string &id, bool available)
-    {
-        item_ref(id).available = available;
     }
     void LayoutModel::require_kind(const Ids &ids, Kind kind) const
     {
@@ -519,7 +509,6 @@ namespace ost_dock
             const auto known = layout_.items.find(entry->first);
             if (known != layout_.items.end() && known->second.kind == entry->second.kind)
             {
-                entry->second.available = known->second.available;
                 ++entry;
                 continue;
             }

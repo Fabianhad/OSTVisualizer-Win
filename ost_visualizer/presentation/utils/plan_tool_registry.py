@@ -14,13 +14,6 @@ from ...domain.entities.annotation import (
     ANNOTATION_TYPE_RECT,
     ANNOTATION_TYPE_TEXT,
 )
-from ..actions.action_ids import (
-    ACTION_NEXT_PAGE,
-    ACTION_PREVIOUS_PAGE,
-    ACTION_RESET_VIEW,
-    ACTION_ZOOM_IN,
-    ACTION_ZOOM_OUT,
-)
 from ..managers.icon_manager import IconId
 from ..texts import (
     ACTION_ARROW_ANNOTATION_LABEL,
@@ -39,7 +32,6 @@ from ..texts import (
     ACTION_LINE_ANNOTATION_TOOLTIP,
     ACTION_NAMED_VIEW_LABEL,
     ACTION_NAMED_VIEW_TOOLTIP,
-    ACTION_NEXT_PAGE_LABEL,
     ACTION_OVAL_ANNOTATION_LABEL,
     ACTION_OVAL_ANNOTATION_TOOLTIP,
     ACTION_PAN_LABEL,
@@ -48,26 +40,14 @@ from ..texts import (
     ACTION_PLACE_TOOLTIP,
     ACTION_POLYGON_ANNOTATION_LABEL,
     ACTION_POLYGON_ANNOTATION_TOOLTIP,
-    ACTION_PREVIOUS_PAGE_LABEL,
     ACTION_RECTANGLE_ANNOTATION_LABEL,
     ACTION_RECTANGLE_ANNOTATION_TOOLTIP,
-    ACTION_RESET_VIEW_LABEL,
     ACTION_SELECT_LABEL,
     ACTION_SELECT_TOOLTIP,
     ACTION_TEXT_ANNOTATION_LABEL,
     ACTION_TEXT_ANNOTATION_TOOLTIP,
-    ACTION_ZOOM_IN_LABEL,
     ACTION_ZOOM_LABEL,
-    ACTION_ZOOM_OUT_LABEL,
     ACTION_ZOOM_TOOLTIP,
-    ANNOTATION_TOOLBAR_LABEL,
-    NAVIGATION_TOOLBAR_LABEL,
-    PLAN_TOOL_REGISTRY_LABEL_PAGE_SELECTOR,
-    PLAN_TOOL_REGISTRY_LABEL_SETTINGS_SCALE_AND_AREA,
-    PLAN_TOOL_REGISTRY_LABEL_ZOOM_PERCENTAGE,
-    SETTINGS_TOOLBAR_LABEL,
-    TOOLS_TOOLBAR_LABEL,
-    ZOOM_TOOLBAR_LABEL,
 )
 
 
@@ -197,58 +177,4 @@ PLAN_TOOL_ACTION_KEYS = tuple(spec.action_key for spec in PLAN_TOOL_SPECS)
 PLAN_TOOL_MENU_ITEMS = tuple(("shared", spec.action_key) for spec in PLAN_TOOL_SPECS)
 PLAN_TOOL_CONTEXT_ACTIONS = tuple(
     (spec.label, spec.action_key) for spec in PLAN_TOOL_SPECS
-)
-PAGE_SELECTOR_ITEM = "page_selector"
-ZOOM_SELECTOR_ITEM = "zoom_selector"
-PAGE_SETTINGS_ITEM = "page_settings"
-
-
-@dataclass(frozen=True)
-class TakeoffToolbarItemSpec:
-    key: str
-    label: str
-    group: str
-
-
-TAKEOFF_TOOLBAR_ITEMS = (
-    TakeoffToolbarItemSpec(
-        ACTION_PREVIOUS_PAGE,
-        ACTION_PREVIOUS_PAGE_LABEL,
-        NAVIGATION_TOOLBAR_LABEL,
-    ),
-    TakeoffToolbarItemSpec(
-        PAGE_SELECTOR_ITEM,
-        PLAN_TOOL_REGISTRY_LABEL_PAGE_SELECTOR,
-        NAVIGATION_TOOLBAR_LABEL,
-    ),
-    TakeoffToolbarItemSpec(
-        ACTION_NEXT_PAGE,
-        ACTION_NEXT_PAGE_LABEL,
-        NAVIGATION_TOOLBAR_LABEL,
-    ),
-    *(
-        TakeoffToolbarItemSpec(spec.action_key, spec.label, TOOLS_TOOLBAR_LABEL)
-        for spec in TOOLS_TOOLBAR_SPECS
-    ),
-    *(
-        TakeoffToolbarItemSpec(spec.action_key, spec.label, ANNOTATION_TOOLBAR_LABEL)
-        for spec in PLAN_ANNOTATION_TOOL_SPECS
-    ),
-    TakeoffToolbarItemSpec(
-        ACTION_RESET_VIEW,
-        ACTION_RESET_VIEW_LABEL,
-        ZOOM_TOOLBAR_LABEL,
-    ),
-    TakeoffToolbarItemSpec(ACTION_ZOOM_IN, ACTION_ZOOM_IN_LABEL, ZOOM_TOOLBAR_LABEL),
-    TakeoffToolbarItemSpec(ACTION_ZOOM_OUT, ACTION_ZOOM_OUT_LABEL, ZOOM_TOOLBAR_LABEL),
-    TakeoffToolbarItemSpec(
-        ZOOM_SELECTOR_ITEM,
-        PLAN_TOOL_REGISTRY_LABEL_ZOOM_PERCENTAGE,
-        ZOOM_TOOLBAR_LABEL,
-    ),
-    TakeoffToolbarItemSpec(
-        PAGE_SETTINGS_ITEM,
-        PLAN_TOOL_REGISTRY_LABEL_SETTINGS_SCALE_AND_AREA,
-        SETTINGS_TOOLBAR_LABEL,
-    ),
 )

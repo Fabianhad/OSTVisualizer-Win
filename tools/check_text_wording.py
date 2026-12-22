@@ -218,26 +218,7 @@ CASE_EXEMPTIONS = {
     "OPTIONS_LABEL_PDF_ELEVATION_CALLOUT_COLOR": (
         "Field label (sentence case) that is also the title of its color dialog."
     ),
-    "PLAN_TOOL_REGISTRY_LABEL_SETTINGS_SCALE_AND_AREA": (
-        "Names the Settings toolbar group and its Scale and Area controls."
-    ),
     "THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION": "Title of the exported HTML page (Title Case).",
-    "ANNOTATION_TOOLBAR_LABEL": (
-        "Group title matched against TakeoffToolbarItemSpec.group in "
-        "plan_tool_registry (a lookup key)."
-    ),
-    "NAVIGATION_TOOLBAR_LABEL": (
-        "Group title matched against TakeoffToolbarItemSpec.group in "
-        "plan_tool_registry (a lookup key)."
-    ),
-    "TOOLS_TOOLBAR_LABEL": (
-        "Group title matched against TakeoffToolbarItemSpec.group in "
-        "plan_tool_registry (a lookup key)."
-    ),
-    "ZOOM_TOOLBAR_LABEL": (
-        "Group title matched against TakeoffToolbarItemSpec.group in "
-        "plan_tool_registry (a lookup key)."
-    ),
 }
 TITLE_KINDS = frozenset({"title", "button", "action", "menu", "tab", "group", "header"})
 SENTENCE_KINDS = frozenset({"tooltip", "option"})

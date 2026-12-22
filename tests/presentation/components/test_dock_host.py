@@ -323,7 +323,7 @@ class DockToolbarTests(unittest.TestCase):
                 self.host.restore_layout(text)
             self.assertEqual(self.host.save_layout(), before)
 
-    def test_hiding_reports_once_and_available_does_not(self):
+    def test_hiding_reports_once_and_reset_shows_the_item_again(self):
         reported = []
         self.host.item_visibility_changed.connect(
             lambda item, visible: reported.append((item, visible))
@@ -331,13 +331,9 @@ class DockToolbarTests(unittest.TestCase):
         self.host.set_item_visible("bar1", False)
         self.host.set_item_visible("bar1", False)
         self.assertFalse(self.scene.toolbars["bar1"].isVisible())
-        self.host.set_item_available("bar0", False)
-        self.assertFalse(self.scene.toolbars["bar0"].isVisible())
-        self.assertTrue(self.host.is_item_visible("bar0"))
         self.host.reset_layout()
         self.assertEqual(reported, [("bar1", False), ("bar1", True)])
         self.assertTrue(self.scene.toolbars["bar1"].isVisible())
-        self.assertFalse(self.scene.toolbars["bar0"].isVisible())
 
     def test_the_grip_asks_for_the_item_menu(self):
         asked = []

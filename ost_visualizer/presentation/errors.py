@@ -32,10 +32,6 @@ def unknown_takeoff_transform(transform_kind) -> ValueError:
     return ValueError(f"Unknown takeoff transform: {transform_kind}")
 
 
-def takeoff_toolbar_bindings_must_match() -> ValueError:
-    return ValueError("Takeoff toolbar bindings must match its ordered item catalog")
-
-
 def dock_module_unavailable(error: ImportError) -> ImportError:
     return ImportError(
         f"The docking module ost_dock cannot be loaded ({error}); "

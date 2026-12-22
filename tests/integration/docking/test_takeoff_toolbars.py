@@ -22,7 +22,7 @@ from ost_visualizer.presentation.utils.dock_items import (
 )
 from ost_visualizer.presentation.utils.palette_themes import build_palette
 from tests.presentation.components.dock_support import DockScene, application
-from tests.presentation.components.toolbar_visibility_support import (
+from tests.presentation.components.font_support import (
     register_test_fonts,
 )
 
@@ -170,7 +170,7 @@ class TakeoffToolbarDockingTests(unittest.TestCase):
         zoom_in = next(
             action
             for action in self.toolbars["zoom_toolbar"].actions()
-            if action.objectName() == "zoom_in"
+            if action.text() == "Zoom In"
         )
         button = self.toolbars["zoom_toolbar"].widgetForAction(zoom_in)
         fired = []

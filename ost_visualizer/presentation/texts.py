@@ -113,7 +113,6 @@ NOTES_TAG_WARNING_TITLE = "Notes Tag"
 # Options dialog
 OPTIONS_DIALOG_TITLE = "Options"
 OPTIONS_TAB_OPTIONS = "Options"
-OPTIONS_TAB_TAKEOFF_TOOLBAR = "Takeoff Toolbar"
 OPTIONS_TAB_FONTS_COLORS = "Fonts/Colors"
 OPTIONS_TAB_EXPORT = "Export"
 OPTIONS_TAB_MCP_SETUP = "MCP Setup"
@@ -721,8 +720,6 @@ MCP_SETUP_TAB_LABEL_LETS_AN_AI_TOOL_READ_SHEETS = (
 MCP_SETUP_TAB_OPTION_ALLOW_AI_TAKEOFF_TOOLS_WHILE_OST = (
     "Allow AI takeoff tools while OST Visualizer is open"
 )
-# Dialogs, module dialogs.options.takeoff_toolbar_tab
-TAKEOFF_TOOLBAR_TAB_BUTTON_RESTORE_DEFAULT_TOOLBAR = "Restore Default Toolbar"
 # Dialogs, module dialogs.payroll_class_dialog
 PAYROLL_CLASS_DIALOG_HEADER_PAYROLL_CLASS = "Payroll Class"
 PAYROLL_CLASS_DIALOG_BUTTON_OK = "OK"
@@ -2652,10 +2649,6 @@ AI_CHANGESET_APPLIER_MESSAGE_THE_SCALE_WAS_NOT_SAVED = "The scale was not saved.
 ANNOTATION_STYLE_CONTROLS_ACTION_LEFT = "Left"
 ANNOTATION_STYLE_CONTROLS_ACTION_CENTER = "Center"
 ANNOTATION_STYLE_CONTROLS_ACTION_RIGHT = "Right"
-# Utils, module utils.plan_tool_registry
-PLAN_TOOL_REGISTRY_LABEL_PAGE_SELECTOR = "Page selector"
-PLAN_TOOL_REGISTRY_LABEL_ZOOM_PERCENTAGE = "Zoom percentage"
-PLAN_TOOL_REGISTRY_LABEL_SETTINGS_SCALE_AND_AREA = "Settings (Scale and Area)"
 # Visualization, module visualization.exporters.osp_exporter
 OSP_EXPORTER_LABEL_COLLECTING = "Collecting {file_name}"
 OSP_EXPORTER_STATUS_BUILDING_OST = "Building OST"

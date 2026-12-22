@@ -21,7 +21,6 @@ from ...texts import (
     OPTIONS_TAB_FONTS_COLORS,
     OPTIONS_TAB_MCP_SETUP,
     OPTIONS_TAB_OPTIONS,
-    OPTIONS_TAB_TAKEOFF_TOOLBAR,
     OPTIONS_WARNING_CSV_DROP_ELEVATION,
     OPTIONS_WARNING_OST_OSP_DROP_ELEVATION,
     OPTIONS_WARNING_TITLE_DROP_ELEVATION,
@@ -32,7 +31,6 @@ from .export_tab import ExportTab
 from .fonts_colors_tab import FontsColorsTab
 from .mcp_setup_tab import McpSetupTab
 from .options_tab import OptionsTab
-from .takeoff_toolbar_tab import TakeoffToolbarTab
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -61,7 +59,6 @@ class OptionsDialog(QtWidgets.QDialog):
         self._reset_all_button: QtWidgets.QPushButton | None = None
         self._tabs: QtWidgets.QTabWidget | None = None
         self._options_tab: OptionsTab | None = None
-        self._takeoff_toolbar_tab: TakeoffToolbarTab | None = None
         self._fonts_colors_tab: FontsColorsTab | None = None
         self._export_tab: ExportTab | None = None
         self._mcp_setup_tab: McpSetupTab | None = None
@@ -90,8 +87,6 @@ class OptionsDialog(QtWidgets.QDialog):
         self._options_tab = OptionsTab(self._tabs)
         self._bind_options_tab_widgets()
         self._tabs.addTab(self._options_tab, OPTIONS_TAB_OPTIONS)
-        self._takeoff_toolbar_tab = TakeoffToolbarTab(self._tabs)
-        self._tabs.addTab(self._takeoff_toolbar_tab, OPTIONS_TAB_TAKEOFF_TOOLBAR)
         self._fonts_colors_tab = FontsColorsTab(self._tabs)
         self._tabs.addTab(self._fonts_colors_tab, OPTIONS_TAB_FONTS_COLORS)
         self._export_tab = ExportTab(self._tabs)
@@ -209,9 +204,6 @@ class OptionsDialog(QtWidgets.QDialog):
             self._mcp_setup_tab.refresh_status()
 
     def _load_config(self) -> None:
-        self._takeoff_toolbar_tab.load_hidden_items(
-            self._applied_config.hidden_takeoff_toolbar_items
-        )
         self._toolbar_text_check.setChecked(self._applied_config.show_toolbar_text)
         self._display_modes_sync_check.setChecked(
             self._applied_config.display_modes_synced
@@ -353,7 +345,6 @@ class OptionsDialog(QtWidgets.QDialog):
         self._export_tab.update_callout_controls_enabled()
 
     def _connect_change_signals(self) -> None:
-        self._takeoff_toolbar_tab.changed.connect(self._update_apply_enabled)
         buttons = (
             self._toolbar_text_check,
             self._display_modes_sync_check,
@@ -470,7 +461,6 @@ class OptionsDialog(QtWidgets.QDialog):
             show_tower_crane=self._tower_crane_check.isChecked(),
             plan_texture_quality=self._plan_quality_combo.currentData(),
             show_toolbar_text=self._toolbar_text_check.isChecked(),
-            hidden_takeoff_toolbar_items=self._takeoff_toolbar_tab.hidden_items(),
             roping_selection_method=(
                 Config.ROPING_SELECTION_INCLUSIVE
                 if self._roping_inclusive_radio.isChecked()
@@ -673,7 +663,6 @@ class OptionsDialog(QtWidgets.QDialog):
         self._apply_callback = None
         self._reset_callback = None
         self._options_tab = None
-        self._takeoff_toolbar_tab = None
         self._fonts_colors_tab = None
         self._export_tab = None
         self._mcp_setup_tab = None

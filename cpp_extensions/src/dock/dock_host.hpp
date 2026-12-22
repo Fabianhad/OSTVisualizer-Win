@@ -52,7 +52,6 @@ namespace ost_dock
         std::string saveLayout() const;
         void restoreLayout(const std::string &text);
         void setItemVisible(const std::string &id, bool visible);
-        void setItemAvailable(const std::string &id, bool available);
         void floatItems(const Ids &ids, const QRect &rect);
         void redock(const Ids &ids);
         void setAutoHidden(const std::string &id, bool hidden);
