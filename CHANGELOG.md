@@ -134,6 +134,10 @@
   are now short status-bar messages instead of message boxes. Like the
   lock messages, they never cover a more important SQL status.
 
+- **Clearer names for texts in the code.** 123 text constants whose names no
+  longer matched their text were renamed, and a new check keeps names and texts
+  together. No text in the program changed.
+
 ### Removed
 
 - **The Takeoff Toolbar page of Options.** Options no longer hides single toolbar
