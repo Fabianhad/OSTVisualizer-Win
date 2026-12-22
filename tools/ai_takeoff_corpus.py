@@ -403,14 +403,14 @@ def hand_values(path: Path) -> dict[tuple[str, int], list[dict]]:
         return values
     for row in read_csv(path):
         try:
-            values[(row["pdf"], int(row["page"]))].append(
-                {
-                    "seed_pts": [float(row["seed_x"]), float(row["seed_y"])],
-                    "expected_sf": float(row["expected_sf"]),
-                }
-            )
+            page = (row["pdf"], int(row["page"]))
+            value = {
+                "seed_pts": [float(row["seed_x"]), float(row["seed_y"])],
+                "expected_sf": float(row["expected_sf"]),
+            }
         except (KeyError, TypeError, ValueError):
             continue
+        values[page].append(value)
     return values
 
 
@@ -445,6 +445,19 @@ def long_path(path: Path) -> str:
     return "\\\\?\\" + text
 
 
+def _copy_complete(source: Path, target: Path) -> None:
+    partial = target.with_name(f"{target.name}.part")
+    try:
+        with (
+            open(long_path(source), "rb") as reader,
+            open(partial, "wb") as writer,
+        ):
+            shutil.copyfileobj(reader, writer)
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
 def copy_sample(
     source: Path,
     out: Path,
@@ -464,13 +477,8 @@ def copy_sample(
             if target.exists():
                 continue
             try:
-                with (
-                    open(long_path(source / row["rel"]), "rb") as reader,
-                    open(target, "wb") as writer,
-                ):
-                    shutil.copyfileobj(reader, writer)
+                _copy_complete(source / row["rel"], target)
             except OSError as exc:
-                target.unlink(missing_ok=True)
                 unreadable.add(row["rel"])
                 echo(
                     f"skipped (unreadable: {type(exc).__name__}): {row['rel']}",

@@ -34,7 +34,11 @@ from tools.ai_takeoff_corpus import (
     text_lines,
     width_bucket,
 )
-from tools.errors import pdf_did_not_open, scratch_access_database_was_not_created
+from tools.errors import (
+    pdf_did_not_open,
+    scratch_access_bid_was_not_created,
+    scratch_access_database_was_not_created,
+)
 
 _MIN_POLYGON_POINTS = 3
 _VISIBLE_OFFSET_THRESHOLD = 0.01
@@ -126,6 +130,8 @@ def prepare(pdf: Path, work: Path, out: Path) -> int:
                 ],
             },
         )
+        if bid_uid is None:
+            raise scratch_access_bid_was_not_created()
         pages = access.MdbReader(connections).get_bid_data(str(db), bid_uid)[3]
     finally:
         connections.close()

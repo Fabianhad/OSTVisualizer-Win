@@ -273,6 +273,10 @@ EXPECTED = {
         (),
         Raised(ValueError, "the scale factor must be positive"),
     ),
+    "scratch_access_bid_was_not_created": (
+        (),
+        Raised(RuntimeError, "scratch Access bid was not created"),
+    ),
     "scratch_access_database_was_not_created": (
         (),
         Raised(RuntimeError, "scratch Access database was not created"),

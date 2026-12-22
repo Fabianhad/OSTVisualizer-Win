@@ -6,6 +6,7 @@ import sys
 import tempfile
 import types
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -14,10 +15,13 @@ from unittest import mock
 import tests.helpers.mdb.schema_support as access
 from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     AiTakeoffRequestError,
+    ElementOptions,
     RegionSearchOptions,
 )
 from ost_visualizer.domain.services.ai_linework import LineSegment
+from ost_visualizer.domain.services.ai_sheet_text import PlanScale, ScaleCandidate
 from ost_visualizer.presentation.services import ai_takeoff_pdf_source
+from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from tests.helpers import skips
 from tests.helpers.child_environment import isolated_child_environment
@@ -27,17 +31,10 @@ from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 from tools import ai_takeoff_corpus as corpus, ai_takeoff_corpus_worker as worker
 from tools.ai_takeoff_corpus import RUN_COLUMNS, TextRun
 
-_CENTRE_MIN = 40.0
-_CENTRE_MAX = 60.0
-_ARM_CENTRE_LIMIT = 30
-_MAX_BOX_RATIO = 0.8
-_QUADRANT_COUNT = 4
-
-
+PLAN_TITLE = "BT /F1 14 Tf 450 60 Td (FOUNDATION PLAN) Tj ET\n"
+SHEET_NUMBER = "BT /F1 20 Tf 520 20 Td (S-101) Tj ET\n"
 TITLE = (
-    "BT /F1 14 Tf 450 60 Td (FOUNDATION PLAN) Tj ET\n"
-    'BT /F1 9 Tf 450 45 Td (SCALE: 1/8" = 1\'-0") Tj ET\n'
-    "BT /F1 20 Tf 520 20 Td (S-101) Tj ET\n"
+    PLAN_TITLE + 'BT /F1 9 Tf 450 45 Td (SCALE: 1/8" = 1\'-0") Tj ET\n' + SHEET_NUMBER
 )
 TWO_PLANS = (
     "BT /F1 14 Tf 60 400 Td (FRAMING PLAN) Tj ET\n"
@@ -52,7 +49,12 @@ def _page_runs_keeps_asking_for_pages() -> AssertionError:
     return AssertionError("page_runs keeps asking for pages")
 
 
-def _pages_pdf(path, contents, width=612, height=792):
+def _sheets_keeps_asking_for_pages() -> AssertionError:
+    return AssertionError("sheets keeps asking for pages")
+
+
+def _pages_pdf(path, contents, boxes=None):
+    boxes = boxes or {}
     count = len(contents)
     font = 3 + 2 * count
     objects = [
@@ -67,7 +69,8 @@ def _pages_pdf(path, contents, width=612, height=792):
         data = content.encode("latin-1")
         objects.append(
             (
-                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] "
+                f"<< /Type /Page /Parent 2 0 R "
+                f"{boxes.get(index, '/MediaBox [0 0 612 792]')} "
                 f"/Resources << /Font << /F1 {font} 0 R >> >> /Contents {4 + 2 * index} 0 R >>"
             ).encode("latin-1")
         )
@@ -93,6 +96,32 @@ def _pages_pdf(path, contents, width=612, height=792):
     return Path(path)
 
 
+def _prepare_in_child(owner, pdf, prepared):
+    # Access databases are created in a child process: every in-process DAO
+    # engine stays alive until the test process ends and exhausts Jet's
+    # "client tasks" when the whole suite shares one process.
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tools.ai_takeoff_corpus_worker",
+            "prepare",
+            str(pdf),
+            str(prepared.parent),
+            str(prepared),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        env=isolated_child_environment(owner, QT_QPA_PLATFORM="offscreen"),
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(completed.stderr[-2000:])
+    return json.loads(prepared.read_text(encoding="utf-8"))
+
+
 class WorkerHelperTests(unittest.TestCase):
     def test_content_classes(self):
         self.assertEqual(
@@ -108,17 +137,28 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertEqual(worker._size_class(1000, 700), "other 14x10")
 
     def test_interior_points_fall_inside_the_region(self):
-        k = 2.0
-        square = [0, 0, 200, 0, 200, 200, 0, 200]
-        point = worker._interior_point(square, k)
-        self.assertTrue(
-            _CENTRE_MIN < point[0] < _CENTRE_MAX
-            and _CENTRE_MIN < point[1] < _CENTRE_MAX
-        )
-        ring = [0, 0, 300, 0, 300, 60, 60, 60, 60, 300, 0, 300]
-        point = worker._interior_point(ring, k)
-        self.assertIsNotNone(point)
-        self.assertTrue(point[0] < _ARM_CENTRE_LIMIT or point[1] < _ARM_CENTRE_LIMIT)
+        for name, ring, k, expected in (
+            (
+                "L-shaped room",
+                [0, 0, 300, 0, 300, 60, 60, 60, 60, 300, 0, 300],
+                2.0,
+                [71.25, 26.25],
+            ),
+            (
+                "strip along the right edge",
+                [0, 0, 1000, 0, 1000, 1000, 960, 1000, 960, 1, 0, 1],
+                1.0,
+                [975.0, 475.0],
+            ),
+            (
+                "strip along the left edge",
+                [0, 0, 1000, 0, 1000, 1, 40, 1, 40, 1000, 0, 1000],
+                1.0,
+                [25.0, 475.0],
+            ),
+        ):
+            with self.subTest(name):
+                self.assertEqual(worker._interior_point(ring, k), expected)
 
     def test_a_ring_without_inside_samples_has_no_interior_point(self):
         self.assertIsNone(worker._interior_point([0, 0, 100, 100, 0, 0.001], 1.0))
@@ -211,12 +251,6 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertTrue(worker.wall_filter_failure(False, 0.81, 50))
         self.assertFalse(worker.wall_filter_failure(False, 0.8, 50))
         self.assertTrue(worker.wall_filter_failure(False, 0.2, 0))
-
-    def test_plan_pages_are_spread_across_the_set(self):
-        self.assertEqual(corpus.spread(list(range(5)), 12), [0, 1, 2, 3, 4])
-        self.assertEqual(corpus.spread(list(range(100)), 4), [0, 33, 66, 99])
-        self.assertEqual(corpus.spread([7, 9, 11], 1), [7])
-        self.assertEqual(corpus.spread([], 3), [])
 
     def test_drawing_text_leaves_out_the_title_block(self):
 
@@ -333,6 +367,11 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertEqual(
             worker.region_shape([10, 10, 50, 10], 1.0, 100.0, 100.0), (False, 0.0)
         )
+        self.assertEqual(
+            worker.region_shape([0, 0, 50, 0], 1.0, 100.0, 100.0), (False, 0.0)
+        )
+        small = [0, 0, 0.5, 0, 0.5, 0.5, 0, 0.5]
+        self.assertEqual(worker.region_shape(small, 1.0, 0.5, 0.5), (True, 1.0))
         for width, height in ((0.0, 100.0), (100.0, 0.0), (-5.0, 100.0), (100.0, -5.0)):
             with self.subTest(width=width, height=height):
                 self.assertEqual(
@@ -379,6 +418,7 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertEqual(label(36 * 72, 24 * 72 + 65), "other 36x25")
         self.assertEqual(label(36 * 72, 20 * 72), "other 36x20")
         self.assertEqual(label(40 * 72, 24 * 72), "other 40x24")
+        self.assertEqual(label(48 * 72, 36.2 * 72), "ARCH E 36x48")
         self.assertEqual(label(11 * 72, 8.5 * 72), "Letter")
 
     def test_interior_points_start_at_the_centre_of_the_region(self):
@@ -563,11 +603,21 @@ class WorkerHelperTests(unittest.TestCase):
             "plan_scale": {"status": "none", "label": None},
             "title_block_crop_pts": None,
         }
-        row = worker.sheet_hint_row(4, hints)
-        self.assertEqual(row["title_block_crop"], False)
-        self.assertEqual(row["plan_scale_label"], "")
-        self.assertEqual(row["scale_views"], "{}")
-        self.assertEqual(row["scale_candidates"], 0)
+        self.assertEqual(
+            worker.sheet_hint_row(4, hints),
+            {
+                "index": 4,
+                "sheet_number": "",
+                "sheet_number_source": "",
+                "text_extractable": False,
+                "text_reason": "",
+                "plan_scale_status": "none",
+                "plan_scale_label": "",
+                "scale_candidates": 0,
+                "scale_views": "{}",
+                "title_block_crop": False,
+            },
+        )
 
     def test_peak_memory_converts_the_working_set_to_megabytes_with_one_decimal(self):
 
@@ -577,22 +627,22 @@ class WorkerHelperTests(unittest.TestCase):
         def memory_info(handle, reference, size):
             calls.append((handle, size))
             header.append(int.from_bytes(bytes(reference._obj)[:4], "little"))
-            reference._obj.PeakWorkingSetSize = int(5.25 * 1024 * 1024)
+            reference._obj.PeakWorkingSetSize = int(1000.25 * 1024 * 1024)
 
         libraries = {
             "psapi": SimpleNamespace(GetProcessMemoryInfo=memory_info),
             "kernel32": SimpleNamespace(GetCurrentProcess=lambda: 77),
         }
         with mock.patch.object(worker.ctypes, "WinDLL", lambda name: libraries[name]):
-            self.assertEqual(worker.peak_mb(), 5.2)
+            self.assertEqual(worker.peak_mb(), 1000.2)
         self.assertEqual(calls, [(77, worker.ctypes.sizeof(worker._Counters))])
         self.assertEqual(header, [worker.ctypes.sizeof(worker._Counters)])
 
     def test_long_line_lengths_are_summed_to_a_tenth_of_a_point(self):
 
-        items = [LineSegment(0, i, 72.26, i, width=2.0) for i in range(4)]
+        items = [LineSegment(0, i, 72.28, i, width=2.04) for i in range(4)]
         histogram = json.loads(worker.wall_profile(items)["long_width_histogram"])
-        self.assertEqual(histogram, {"2.0": 289.0})
+        self.assertEqual(histogram, {"2.04": 289.1})
 
     def test_peak_memory_is_reported_in_megabytes(self):
         value = worker.peak_mb()
@@ -602,36 +652,53 @@ class WorkerHelperTests(unittest.TestCase):
 
 @skips.requires_access
 class WorkerProcessTests(unittest.TestCase):
+    # Pages of the shared bid that differ from the standard synthetic plan.
+    (
+        NO_SCALE_LABEL,
+        QUARTER_SCALE,
+        CROPPED,
+        FRACTIONAL_SIZE,
+        GENERAL_NOTES,
+        TITLE_ONLY,
+        OPEN_LINE,
+    ) = range(7)
+    VARIANTS: ClassVar[list] = [
+        fx.s101_content() + PLAN_TITLE + SHEET_NUMBER,
+        fx.s101_content()
+        + PLAN_TITLE
+        + 'BT /F1 9 Tf 450 45 Td (SCALE: 1/4" = 1\'-0") Tj ET\n'
+        + SHEET_NUMBER,
+        fx.s101_content() + TITLE,
+        fx.s101_content() + TITLE,
+        "BT /F1 14 Tf 450 60 Td (GENERAL NOTES) Tj ET\n0 0 m 100 100 l S\n",
+        TITLE,
+        "2 w 100 100 m 400 100 l S\n" + TITLE,
+    ]
+    VARIANT_BOXES: ClassVar[dict] = {
+        CROPPED: "/MediaBox [0 0 700 900] /CropBox [36 36 648 828]",
+        FRACTIONAL_SIZE: "/MediaBox [0 0 612.34 791.66]",
+    }
+
     @classmethod
     def setUpClass(cls):
-        # One prepared scratch bid of the standard synthetic plan, shared by the tests
-        # that only read it (measure_page and sheets never write to the bid).
+        # Two prepared scratch bids shared by the tests that only read them
+        # (measure_page and sheets never write to the bid): the standard synthetic
+        # plan alone, and one page for each variant.
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         work = Path(directory.name)
-        pdf = write_content_pdf(work / "plan.pdf", fx.s101_content() + TITLE)
         cls.plan_path = work / "plan.json"
-        completed = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "tools.ai_takeoff_corpus_worker",
-                "prepare",
-                str(pdf),
-                str(work),
-                str(cls.plan_path),
-            ],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=300,
-            env=isolated_child_environment(cls, QT_QPA_PLATFORM="offscreen"),
-            check=False,
+        cls.plan = _prepare_in_child(
+            cls,
+            write_content_pdf(work / "plan.pdf", fx.s101_content() + TITLE),
+            cls.plan_path,
         )
-        if completed.returncode != 0:
-            raise RuntimeError(completed.stderr[-2000:])
-        cls.plan = json.loads(cls.plan_path.read_text(encoding="utf-8"))
         cls.plan_uid = cls.plan["pages"][0]["uid"]
+        cls.variants = _prepare_in_child(
+            cls,
+            _pages_pdf(work / "variants.pdf", cls.VARIANTS, cls.VARIANT_BOXES),
+            work / "variants.json",
+        )
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -687,7 +754,7 @@ class WorkerProcessTests(unittest.TestCase):
             },
         )
         self.assertNotIn("sheet_number", row)
-        self.assertIn(row["list_min_width_source"], ("suggested", "none"))
+        self.assertEqual(row["list_min_width_source"], "suggested")
         self.assertEqual(row["list_extraction_scope"], "page")
         self.assertEqual(row["box_quadrants_truncated"], "")
         self.assertEqual(row["proposal_holes_dropped"], 0)
@@ -737,6 +804,9 @@ class WorkerProcessTests(unittest.TestCase):
         self.assertEqual([hint["kind"] for hint in hints], ["plan", "plan", "unknown"])
         columns = set(RUN_COLUMNS)
         self.assertEqual(set(hints[0]) - {"index"} - columns, set())
+        in_process = self.work / "in_process.json"
+        self.assertEqual(worker.main(["sheets", str(prepared), str(in_process)]), 0)
+        self.assertEqual(json.loads(in_process.read_text(encoding="utf-8")), hints)
 
     def test_prepare_refuses_unreadable_pdfs_and_replaces_an_old_scratch_bid(self):
         bad = self.work / "bad.pdf"
@@ -765,17 +835,16 @@ class WorkerProcessTests(unittest.TestCase):
             (2.0, False),
         )
         self.assertEqual(row["suggested_min_width"], row["list_min_width"])
-        for prefix in ("default", "zero", "heavy"):
+        for prefix, segments in (("default", 24), ("zero", 28), ("heavy", 24)):
             with self.subTest(prefix=prefix):
                 self.assertEqual(row[f"{prefix}_status"], "ok")
                 self.assertTrue(row[f"{prefix}_found"])
                 self.assertFalse(row[f"{prefix}_touches_edge"])
-                self.assertTrue(0.0 < row[f"{prefix}_box_ratio"] < _MAX_BOX_RATIO)
-                self.assertGreater(row[f"{prefix}_segments"], 0)
+                self.assertEqual(row[f"{prefix}_box_ratio"], 0.0081)
+                self.assertEqual(row[f"{prefix}_segments"], segments)
                 self.assertFalse(row[f"{prefix}_wall_failure"])
-                self.assertIn(row[f"{prefix}_open_gaps"], (0, 1, 2))
-                self.assertIsInstance(row[f"{prefix}_dashed_outline"], bool)
-                self.assertLess(row[f"{prefix}_seconds"], corpus.PROXY_TIMEOUT_S)
+                self.assertEqual(row[f"{prefix}_open_gaps"], 0)
+                self.assertIs(row[f"{prefix}_dashed_outline"], False)
         self.assertEqual(row["zero_min_width"], 0.0)
         self.assertEqual(row["heavy_min_width"], row["heaviest_long_width"])
         self.assertEqual(
@@ -798,45 +867,31 @@ class WorkerProcessTests(unittest.TestCase):
             (row["extraction_truncated"], row["box_quadrants_truncated"]), (False, "")
         )
         self.assertEqual(row["seed_source"], "largest_region")
-        self.assertIn(row["seed_status"], ("ok", "empty"))
+        self.assertEqual(
+            (row["seed_status"], row["seed_method"], row["seed_area_sf"]),
+            ("ok", "vector", 48.6667),
+        )
         with mock.patch.object(ai_takeoff_pdf_source, "MAX_PAGE_PATH_ITEMS", 8):
             truncated = worker.measure_page(prepared, uid, [])
         self.assertTrue(truncated["extraction_truncated"])
-        self.assertIsInstance(truncated["box_quadrants_truncated"], int)
-        self.assertTrue(0 < truncated["box_quadrants_truncated"] <= _QUADRANT_COUNT)
+        self.assertEqual(truncated["box_quadrants_truncated"], 3)
         self.assertEqual(truncated["list_extraction_scope"], "box")
 
     def test_plans_without_regions_skip_seeding_and_a_missed_hand_seed_stops(self):
-        pdf = write_content_pdf(
-            self.work / "open.pdf", "2 w 100 100 m 400 100 l S\n" + TITLE
-        )
-        prepared_path = self.work / "open.json"
-        self.call("prepare", str(pdf), str(self.work), str(prepared_path))
-        prepared = json.loads(prepared_path.read_text(encoding="utf-8"))
-        uid = prepared["pages"][0]["uid"]
-        unseeded = worker.measure_page(prepared, uid, [])
+        unseeded = self.measure_variant(self.OPEN_LINE)
         self.assertEqual(
             (unseeded["kind"], unseeded["seed_status"]), ("plan", "skipped")
         )
-        missed = worker.measure_page(
-            prepared, uid, [{"seed_pts": [-500.0, -500.0], "expected_sf": 5.0}]
+        missed = self.measure_variant(
+            self.OPEN_LINE, [{"seed_pts": [-500.0, -500.0], "expected_sf": 5.0}]
         )
         self.assertEqual(missed["seed_source"], "hand")
         self.assertNotIn("hand_error_pct", missed)
         self.assertNotIn("proposal_status", missed)
 
-    def prepared_plan(self, content, **options):
-        pdf = write_content_pdf(self.work / "plan.pdf", content, **options)
-        prepared = self.prepare_in_subprocess(pdf, "plan.json")
-        return pdf, prepared, prepared["pages"][0]["uid"]
-
-    def prepare_in_subprocess(self, pdf, json_name):
-        # Access databases are created in a child process: every in-process DAO
-        # engine stays alive until the test process ends and exhausts Jet's
-        # "client tasks" when the whole suite shares one process.
-        prepared_path = self.work / json_name
-        self.call("prepare", str(pdf), str(self.work), str(prepared_path))
-        return json.loads(prepared_path.read_text(encoding="utf-8"))
+    def measure_variant(self, index, seeds=()):
+        uid = self.variants["pages"][index]["uid"]
+        return worker.measure_page(self.variants, uid, list(seeds))
 
     def test_the_measured_row_reports_the_page_text_and_linework_counts(self):
         prepared, uid = self.plan, self.plan_uid
@@ -905,13 +960,8 @@ class WorkerProcessTests(unittest.TestCase):
             self.assertAlmostEqual(row[key], fx.ROOM_AREA_SF, delta=0.1)
 
     def test_a_page_without_a_scale_label_is_measured_at_the_default_scale(self):
-        title = (
-            "BT /F1 14 Tf 450 60 Td (FOUNDATION PLAN) Tj ET\n"
-            "BT /F1 20 Tf 520 20 Td (S-101) Tj ET\n"
-        )
-        _pdf, prepared, uid = self.prepared_plan(fx.s101_content() + title)
         seeds = [{"seed_pts": fx.SEED_PTS, "expected_sf": round(fx.ROOM_AREA_SF, 2)}]
-        row = worker.measure_page(prepared, uid, seeds)
+        row = self.measure_variant(self.NO_SCALE_LABEL, seeds)
         self.assertEqual(
             (row["scale_status"], row["plan_scale_status"], row["plan_scale_label"]),
             ("none", "none", ""),
@@ -921,14 +971,8 @@ class WorkerProcessTests(unittest.TestCase):
         self.assertAlmostEqual(row["seed_area_sf"], fx.ROOM_AREA_SF, delta=0.1)
 
     def test_a_page_with_its_own_scale_label_is_measured_again_at_that_scale(self):
-        title = (
-            "BT /F1 14 Tf 450 60 Td (FOUNDATION PLAN) Tj ET\n"
-            'BT /F1 9 Tf 450 45 Td (SCALE: 1/4" = 1\'-0") Tj ET\n'
-            "BT /F1 20 Tf 520 20 Td (S-101) Tj ET\n"
-        )
-        _pdf, prepared, uid = self.prepared_plan(fx.s101_content() + title)
         seeds = [{"seed_pts": fx.SEED_PTS, "expected_sf": round(fx.ROOM_AREA_SF, 2)}]
-        row = worker.measure_page(prepared, uid, seeds)
+        row = self.measure_variant(self.QUARTER_SCALE, seeds)
         self.assertEqual(
             (row["plan_scale_status"], row["scale_used"]),
             ("resolved", '1/4"=1\'-0"'),
@@ -937,27 +981,11 @@ class WorkerProcessTests(unittest.TestCase):
         self.assertAlmostEqual(row["default_area_sf"], fx.ROOM_AREA_SF / 4, delta=0.1)
 
     def test_a_cropped_page_reports_that_its_visible_area_is_offset(self):
-        boxes = "/MediaBox [0 0 700 900] /CropBox [36 36 648 828]"
-        _pdf, prepared, uid = self.prepared_plan(
-            fx.s101_content() + TITLE, page_boxes=boxes
-        )
-        row = worker.measure_page(prepared, uid, [])
+        row = self.measure_variant(self.CROPPED)
         self.assertEqual(
             (row["visible_offset"], row["width_pts"], row["height_pts"]),
             ("yes", 612.0, 792.0),
         )
-
-    def test_a_vector_heavy_page_with_little_drawing_text_is_flagged_as_callouts(self):
-        lines = "".join(
-            f"{10 + i % 50} {100 + i} m {40 + i % 50} {100 + i} l S\n"
-            for i in range(600)
-        )
-        _pdf, prepared, uid = self.prepared_plan(lines + TITLE)
-        row = worker.measure_page(prepared, uid, [])
-        self.assertEqual(row["kind"], "plan")
-        self.assertGreaterEqual(row["segments"], 500)
-        self.assertEqual(row["drawing_text_runs"], 0)
-        self.assertTrue(row["callouts_as_lines"])
 
     def test_measuring_and_listing_remove_their_temporary_folders_and_clear_the_cache(
         self,
@@ -982,7 +1010,14 @@ class WorkerProcessTests(unittest.TestCase):
             self.assertEqual(cleared.call_count, 1)
             worker.sheets(prepared, self.work / "sheets.json")
             self.assertEqual(cleared.call_count, 2)
-        self.assertEqual(len(created), 2)
+            with self.assertRaises(AiTakeoffRequestError):
+                worker.measure_page(prepared, "missing-page", [])
+            self.assertEqual(cleared.call_count, 3)
+            with self.assertRaises(KeyError):
+                worker.sheets(dict(prepared, pages=[]), self.work / "failed.json")
+            self.assertEqual(cleared.call_count, 4)
+        self.assertFalse((self.work / "failed.json").exists())
+        self.assertEqual(len(created), 4)
         self.assertFalse(any(Path(directory.name).exists() for directory in created))
 
     def test_main_dispatches_each_command_and_adds_the_peak_memory(self):
@@ -1055,53 +1090,22 @@ class WorkerProcessTests(unittest.TestCase):
         Path(prepared["db"]).unlink()
         self.assertFalse(pdf.exists() or Path(prepared["db"]).exists())
 
-    def test_sheet_hints_in_process_cover_every_page_with_its_kind_in_page_order(self):
-        pdf = _pages_pdf(
-            self.work / "set.pdf", [TITLE, TWO_PLANS, "0 0 m 100 100 l S\n"]
-        )
-        self.prepare_in_subprocess(pdf, "set.json")
-        prepared_path = self.work / "set.json"
-        out = self.work / "set_sheets.json"
-        self.assertEqual(worker.main(["sheets", str(prepared_path), str(out)]), 0)
-        hints = json.loads(out.read_text(encoding="utf-8"))
-        self.assertEqual([hint["index"] for hint in hints], [0, 1, 2])
-        self.assertEqual([hint["kind"] for hint in hints], ["plan", "plan", "unknown"])
-        self.assertEqual(
-            [
-                (h["sheet_number"], h["text_extractable"], h["text_reason"])
-                for h in hints
-            ],
-            [("S-101", True, ""), ("S-102", True, ""), ("", False, "no_text")],
-        )
-        self.assertEqual(
-            [(h["plan_scale_status"], h["scale_candidates"]) for h in hints],
-            [("resolved", 1), ("ambiguous", 2), ("none", 0)],
-        )
-
     def test_pages_without_a_plan_or_without_linework_are_not_traced_in_process(self):
-        skipped = ("skipped",) * 3
-        keys = ("list_status", "filtered_status", "seed_status")
-        notes = write_content_pdf(
-            self.work / "notes.pdf",
-            "BT /F1 14 Tf 450 60 Td (GENERAL NOTES) Tj ET\n0 0 m 100 100 l S\n",
-        )
-        prepared = self.prepare_in_subprocess(notes, "notes.json")
-        row = worker.measure_page(prepared, prepared["pages"][0]["uid"], [])
-        self.assertEqual((row["kind"], row["segments"]), ("general_notes", 1))
-        self.assertEqual(tuple(row[key] for key in keys), skipped)
-        self.assertNotIn("dominant_wall_width", row)
-        empty = write_content_pdf(self.work / "empty.pdf", TITLE)
-        prepared = self.prepare_in_subprocess(empty, "empty.json")
-        row = worker.measure_page(prepared, prepared["pages"][0]["uid"], [])
-        self.assertEqual((row["kind"], row["segments"]), ("plan", 0))
-        self.assertEqual(tuple(row[key] for key in keys), skipped)
-        self.assertNotIn("dominant_wall_width", row)
+        for index, kind, segments in (
+            (self.GENERAL_NOTES, "general_notes", 1),
+            (self.TITLE_ONLY, "plan", 0),
+        ):
+            with self.subTest(kind=kind):
+                row = self.measure_variant(index)
+                self.assertEqual((row["kind"], row["segments"]), (kind, segments))
+                self.assertEqual(
+                    (row["list_status"], row["filtered_status"], row["seed_status"]),
+                    ("skipped",) * 3,
+                )
+                self.assertNotIn("dominant_wall_width", row)
 
     def test_page_dimensions_are_reported_to_a_tenth_of_a_point(self):
-        _pdf, prepared, uid = self.prepared_plan(
-            fx.s101_content() + TITLE, width=612.34, height=791.66
-        )
-        row = worker.measure_page(prepared, uid, [])
+        row = self.measure_variant(self.FRACTIONAL_SIZE)
         self.assertEqual((row["width_pts"], row["height_pts"]), (612.3, 791.7))
 
     def test_truncated_pages_count_only_the_quadrants_that_are_still_truncated(self):
@@ -1137,24 +1141,6 @@ class WorkerProcessTests(unittest.TestCase):
             ],
             ["S-101"],
         )
-
-    def test_pages_that_are_not_plans_are_measured_but_not_traced(self):
-        pdf = write_content_pdf(
-            self.work / "notes.pdf",
-            "BT /F1 14 Tf 450 60 Td (GENERAL NOTES) Tj ET\n0 0 m 100 100 l S\n",
-        )
-        prepared = self.work / "notes.json"
-        self.call("prepare", str(pdf), str(self.work), str(prepared))
-        bid = json.loads(prepared.read_text(encoding="utf-8"))
-        out = self.work / "notes_p1.json"
-        self.call("page", str(prepared), bid["pages"][0]["uid"], "[]", str(out))
-        row = json.loads(out.read_text(encoding="utf-8"))
-        self.assertEqual(row["kind"], "general_notes")
-        self.assertEqual(
-            (row["list_status"], row["filtered_status"], row["seed_status"]),
-            ("skipped",) * 3,
-        )
-        self.assertEqual(row["segments"], 1)
 
 
 class WorkerSupportTests(unittest.TestCase):
@@ -1405,6 +1391,406 @@ class WorkerSupportTests(unittest.TestCase):
         self.assertEqual(platform("windows"), "windows")
 
 
+class PrepareTests(unittest.TestCase):
+    """The order and the cleanup of prepare, with a fake renderer and database."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name)
+        self.pdf = self.work / "set.pdf"
+        self.out = self.work / "set.json"
+        self.events = []
+        self.bids = []
+
+    def prepare(self, *, infos=None, bid=None):
+        events, bids = self.events, self.bids
+
+        class Renderer:
+            def open(self, path):
+                return True
+
+            all_page_info = mock.Mock(
+                side_effect=infos,
+                return_value=[
+                    SimpleNamespace(
+                        effective_width_pts=720.0, effective_height_pts=360.0
+                    )
+                ],
+            )
+
+            def close(self):
+                events.append("renderer closed")
+
+        class Creator:
+            def create_database(self, db, name):
+                events.append(f"database created, old file present: {db.exists()}")
+                return True
+
+        class Connections:
+            def close(self):
+                events.append("connections closed")
+
+        class Writer:
+            def __init__(self, connections):
+                pass
+
+            def create_bid(self, db, project, data):
+                events.append("bid created")
+                bids.append((db, project, data))
+                if isinstance(bid, Exception):
+                    raise bid
+                return bid
+
+        class Reader:
+            def __init__(self, connections):
+                pass
+
+            def get_bid_data(self, db, bid_uid):
+                events.append("bid read")
+                pages = {
+                    "p2": SimpleNamespace(page_index=1),
+                    "p1": SimpleNamespace(page_index=0),
+                }
+                return (None, None, None, pages if bid_uid else {})
+
+        with (
+            mock.patch.object(ost_pdf, "PDFRenderer", Renderer),
+            mock.patch.multiple(
+                access,
+                DatabaseCreator=Creator,
+                MdbConnectionManager=Connections,
+                MdbWriter=Writer,
+                MdbReader=Reader,
+            ),
+            mock.patch.object(worker, "DEFAULT_SCALE", (0.25, 24.0)),
+        ):
+            return worker.prepare(self.pdf, self.work, self.out)
+
+    def test_the_bid_gets_every_page_at_the_default_scale_and_all_files_are_closed(
+        self,
+    ):
+        db = self.work / "set.mdb"
+        db.write_bytes(b"old scratch bid")
+        self.assertEqual(self.prepare(bid="7"), 0)
+        self.assertEqual(
+            self.events,
+            [
+                "renderer closed",
+                "database created, old file present: False",
+                "bid created",
+                "bid read",
+                "connections closed",
+            ],
+        )
+        page = {
+            "name": "Page 1",
+            "width": 10.0,
+            "height": 5.0,
+            "scale_factor1": 0.25,
+            "scale_factor2": 24.0,
+            "image_path": str(self.pdf),
+            "index": 1,
+        }
+        self.assertEqual(
+            self.bids,
+            [(str(db), None, {"job_name": "Corpus scratch", "pages": [page]})],
+        )
+        self.assertEqual(
+            json.loads(self.out.read_text(encoding="utf-8")),
+            {
+                "db": str(db),
+                "bid_uid": "7",
+                "pdf": str(self.pdf),
+                "pages": [{"uid": "p1", "index": 0}, {"uid": "p2", "index": 1}],
+            },
+        )
+
+    def test_a_pdf_whose_pages_cannot_be_read_is_closed(self):
+        with self.assertRaises(ZeroDivisionError):
+            self.prepare(infos=ZeroDivisionError())
+        self.assertEqual(self.events, ["renderer closed"])
+        self.assertFalse(self.out.exists())
+
+    def test_a_bid_that_cannot_be_written_closes_the_connections(self):
+        with self.assertRaises(ZeroDivisionError):
+            self.prepare(bid=ZeroDivisionError())
+        self.assertEqual(self.events[-2:], ["bid created", "connections closed"])
+        self.assertFalse(self.out.exists())
+
+    def test_a_bid_that_was_not_created_fails_instead_of_preparing_no_pages(self):
+        with self.assertRaisesRegex(RuntimeError, "bid was not created"):
+            self.prepare(bid=None)
+        self.assertEqual(self.events[-2:], ["bid created", "connections closed"])
+        self.assertFalse(self.out.exists())
+
+    def test_main_passes_the_pdf_the_work_folder_and_the_output_to_prepare(self):
+        with mock.patch.object(worker, "prepare", return_value=0) as prepare:
+            self.assertEqual(
+                worker.main(["prepare", str(self.pdf), str(self.work), str(self.out)]),
+                0,
+            )
+        prepare.assert_called_once_with(self.pdf, self.work, self.out)
+
+
+class SheetPagingTests(unittest.TestCase):
+    def test_sheets_are_read_page_by_page_until_there_is_no_cursor(self):
+        calls = []
+        hints = {
+            "text_extractable": True,
+            "reason": None,
+            "sheet_number": None,
+            "sheet_number_source": None,
+            "scale_candidates": [],
+            "plan_scale": {"status": "none", "label": None},
+            "title_block_crop_pts": None,
+        }
+        listings = {
+            None: {
+                "data": {"sheets": [{"page_uid": "b"}]},
+                "meta": {"next_cursor": "c1"},
+            },
+            "c1": {"data": {"sheets": [{"page_uid": "a"}]}, "meta": {}},
+        }
+
+        class Read:
+            def list_sheets(self, cursor=None, text_hints=False):
+                calls.append((cursor, text_hints))
+                if len(calls) > len(listings):
+                    raise _sheets_keeps_asking_for_pages()
+                return listings[cursor]
+
+            def sheet_hint_snapshots(self, listed):
+                return "snapshots"
+
+            def sheet_text_hints(self, listed, snapshots):
+                sheets = listed["data"]["sheets"]
+                return {"data": {"sheets": [dict(s, text_hints=hints) for s in sheets]}}
+
+            def page_snapshot(self, page_uid):
+                return SimpleNamespace(is_pdf=False)
+
+        prepared = {"pages": [{"uid": "a", "index": 0}, {"uid": "b", "index": 1}]}
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(
+                worker, "_scratch_read_service", return_value=(Read(), [])
+            ),
+        ):
+            out = Path(directory) / "sheets.json"
+            self.assertEqual(worker.sheets(prepared, out), 0)
+            rows = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(calls, [(None, True), ("c1", True)])
+        self.assertEqual([(r["index"], r["kind"]) for r in rows], [(0, ""), (1, "")])
+
+
+@dataclass
+class _ScaledPage:
+    uid: str
+    scale_factor1: float = 0.125
+    scale_factor2: float = 12.0
+
+
+class _RecordingProposal:
+    """Answers the region searches in order and records every request."""
+
+    def __init__(self, searches, proposed):
+        self.searches = list(searches)
+        self.proposed = proposed
+        self.calls = []
+        self.elements = []
+
+    def find_regions(self, snapshot, whole, options=None):
+        self.calls.append((whole, options))
+        return self.answer(self.searches.pop(0))
+
+    def propose_element(self, kind, page_uid, options=None):
+        self.elements.append((kind, page_uid, options))
+        return self.answer(self.proposed)
+
+    @staticmethod
+    def answer(outcome):
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def _found_regions(*regions):
+    return {
+        "status": "ok",
+        "data": {
+            "regions": list(regions),
+            "segment_count": 9,
+            "filters": {"min_width": 0.5, "min_width_source": "suggested"},
+            "extraction_scope": "page",
+        },
+    }
+
+
+class PlanPageMeasurementTests(unittest.TestCase):
+    """The searches and the proposal one plan page asks for, and what it records."""
+
+    WHOLE: ClassVar[list] = [0.0, 0.0, 200.0, 100.0]
+    SEEDS: ClassVar[list] = [
+        {"seed_pts": [5.0, 6.0], "expected_sf": 10.0},
+        {"seed_pts": [7.0, 8.0], "expected_sf": 99.0},
+    ]
+    REGION: ClassVar[dict] = {
+        "id": "r1",
+        "polygon_ost": [20, 20, 80, 20, 80, 60, 20, 60],
+        "method": "vector",
+        "area_sf": 10.01234,
+        "leak_risk": True,
+        "gaps": [1, 2],
+        "unlocated_gaps_up_to_in": 7.5,
+    }
+    PROPOSED: ClassVar[dict] = {
+        "status": "ok",
+        "data": {
+            "geometry": {
+                "outline_vertices": [9, 4],
+                "hole_vertices": [6, 3],
+                "area_change_pct": 0.05,
+                "holes_dropped": 2,
+            },
+            "assumptions": [{"subject": "zeta"}, {"subject": "alpha"}],
+        },
+    }
+
+    def measure(self, searches, seeds=(), *, length=100, scale=None, proposed=None):
+        proposal = _RecordingProposal(searches, proposed or self.PROPOSED)
+        snapshot = SimpleNamespace(ost_per_page_point=1.0)
+        self.rescaled = []
+
+        def service(pages):
+            self.rescaled.append(pages)
+            return SimpleNamespace(page_snapshot=lambda page_uid: snapshot)
+
+        deps = SimpleNamespace(
+            suggested_min_width=lambda lines: 1.0,
+            heavy_width_threshold=lambda lines: 1.75,
+            AiTakeoffProposalService=lambda *args: proposal,
+            AiChangesetProposals=lambda store: store,
+            AiChangesetStore=lambda: None,
+            raster_fill_region=None,
+        )
+        page = worker._MeasuredPage(
+            read=None,
+            snapshot=snapshot,
+            page_list=[_ScaledPage("a"), _ScaledPage("b")],
+            width=200.0,
+            height=100.0,
+            runs=[],
+            line_items=[LineSegment(0, i, length, i, width=2.0) for i in range(5)],
+            kind="plan",
+            scale=scale,
+            truncated=False,
+        )
+        row = {}
+        worker._measure_plan_page(row, deps, page, "a", service, list(seeds))
+        return row, proposal
+
+    def test_a_seeded_page_is_searched_six_times_with_the_first_hand_seed(self):
+        row, proposal = self.measure([_found_regions()] * 6, self.SEEDS)
+        seeded = [
+            RegionSearchOptions(
+                seed_pts=[5.0, 6.0], min_width=min_width, max_gap_in=36.0
+            )
+            for min_width in (None, 0.0, 2.0, 1.75)
+        ]
+        self.assertEqual(
+            proposal.calls,
+            [
+                (self.WHOLE, options)
+                for options in (
+                    RegionSearchOptions(limit=50),
+                    RegionSearchOptions(min_width=1.75, max_gap_in=36.0, limit=50),
+                    *seeded,
+                )
+            ],
+        )
+        self.assertEqual(
+            (
+                row["list_min_width"],
+                row["list_min_width_source"],
+                row["list_extraction_scope"],
+            ),
+            (0.5, "suggested", "page"),
+        )
+
+    def test_refused_searches_are_recorded_and_leave_the_page_unseeded(self):
+        row, proposal = self.measure([RuntimeError(), RuntimeError()])
+        self.assertEqual(
+            (row["list_status"], row["filtered_status"], row["seed_status"]),
+            ("exception:RuntimeError", "exception:RuntimeError", "skipped"),
+        )
+        self.assertNotIn("list_min_width", row)
+        self.assertEqual(len(proposal.calls), 2)
+
+    def test_a_page_without_long_lines_has_no_heavy_search_and_a_refused_seed_stops(
+        self,
+    ):
+        row, proposal = self.measure(
+            [_found_regions()] * 4 + [RuntimeError()], self.SEEDS, length=10
+        )
+        self.assertEqual(len(proposal.calls), 5)
+        self.assertNotIn("heavy_status", row)
+        self.assertEqual(row["seed_status"], "exception:RuntimeError")
+        self.assertNotIn("seed_method", row)
+        self.assertEqual(proposal.elements, [])
+
+    def test_the_seeded_region_and_its_slab_proposal_are_recorded(self):
+        row, proposal = self.measure(
+            [_found_regions()] * 5 + [_found_regions(self.REGION)], self.SEEDS
+        )
+        expected = {
+            "seed_status": "ok",
+            "seed_method": "vector",
+            "seed_area_sf": 10.01234,
+            "seed_gaps": 2,
+            "seed_leak": True,
+            "seed_unlocated": 7.5,
+            "hand_expected_sf": 10.0,
+            "hand_error_pct": 0.123,
+            "proposal_status": "ok",
+            "proposal_subjects": '{"alpha": 1, "zeta": 1}',
+            "proposal_assumptions": 2,
+            "proposal_outline_vertices": 4,
+            "proposal_hole_vertices": 3,
+            "proposal_area_change_pct": 0.05,
+            "proposal_holes_dropped": 2,
+        }
+        self.assertEqual({key: row.get(key) for key in expected}, expected)
+        self.assertGreaterEqual(row["seed_seconds"], 0.0)
+        self.assertEqual(
+            proposal.elements,
+            [
+                (
+                    "slab",
+                    "a",
+                    ElementOptions(region_id="r1", thickness_in=4.0, top_elev_in=0.0),
+                )
+            ],
+        )
+
+    def test_a_refused_proposal_is_recorded_without_its_geometry(self):
+        row, _proposal = self.measure(
+            [_found_regions()] * 5 + [_found_regions(self.REGION)],
+            self.SEEDS,
+            proposed=RuntimeError(),
+        )
+        self.assertEqual(row["proposal_status"], "exception:RuntimeError")
+        self.assertNotIn("proposal_subjects", row)
+
+    def test_the_page_scale_replaces_both_factors_of_the_measured_page_only(self):
+        scale = ScaleCandidate("1\"=10'", 1.0, 120.0, (0, 0, 1, 1), "", "plan", None)
+        row, _proposal = self.measure([_found_regions()] * 2, scale=scale)
+        self.assertEqual(
+            self.rescaled, [[_ScaledPage("a", 1.0, 120.0), _ScaledPage("b")]]
+        )
+        self.assertEqual(row["scale_used"], "1\"=10'")
+
+
 def _synthetic_lines(count, y0=100):
     return "".join(
         f"{10 + i % 50} {y0 + i} m {40 + i % 50} {y0 + i} l S\n" for i in range(count)
@@ -1449,28 +1835,17 @@ class MeasurementBoundaryTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         work = Path(directory.name)
-        pdf = _pages_pdf(work / "boundaries.pdf", cls.PAGES)
-        prepared = work / "boundaries.json"
-        completed = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "tools.ai_takeoff_corpus_worker",
-                "prepare",
-                str(pdf),
-                str(work),
-                str(prepared),
-            ],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=300,
-            env=isolated_child_environment(cls, QT_QPA_PLATFORM="offscreen"),
-            check=False,
+        cls.prepared = _prepare_in_child(
+            cls,
+            _pages_pdf(work / "boundaries.pdf", cls.PAGES),
+            work / "boundaries.json",
         )
-        if completed.returncode != 0:
-            raise RuntimeError(completed.stderr[-2000:])
-        cls.prepared = json.loads(prepared.read_text(encoding="utf-8"))
+        # The worker imports the app's modules on first use. Without this unpatched
+        # measurement, a module first imported inside a test's mock.patch would keep
+        # the patched function for the rest of the process.
+        cls.room = worker.measure_page(
+            cls.prepared, cls.prepared["pages"][cls.ROOM]["uid"], []
+        )
 
     def measure(self, index):
         return worker.measure_page(
@@ -1537,6 +1912,19 @@ class MeasurementBoundaryTests(unittest.TestCase):
                 with mock.patch(target, lambda *args, value=origin: value):
                     row = self.measure(self.NO_TEXT)
                 self.assertEqual(row["visible_offset"], expected)
+
+    def test_a_scale_found_only_on_the_sheet_is_reported_but_not_used(self):
+        candidate = ScaleCandidate(
+            '1/4"=1\'-0"', 0.25, 12.0, (0, 0, 1, 1), "", "plan", None
+        )
+        target = "ost_visualizer.domain.services.ai_sheet_text.plan_scale"
+        self.assertEqual(self.room["scale_used"], '1/8"=1\'-0"')
+        with mock.patch(target, return_value=PlanScale("sheet", candidate)):
+            row = self.measure(self.ROOM)
+        self.assertEqual(
+            (row["plan_scale_status"], row["plan_scale_label"], row["scale_used"]),
+            ("sheet", "", "default 1/8"),
+        )
 
     def test_the_heavy_threshold_is_rounded_to_three_decimals(self):
         target = "ost_visualizer.domain.services.ai_linework.heavy_width_threshold"

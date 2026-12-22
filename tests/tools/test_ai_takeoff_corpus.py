@@ -2,9 +2,7 @@
 
 import contextlib
 import csv
-import csv as csv_module
 import dataclasses
-import importlib
 import io
 import itertools
 import json
@@ -198,7 +196,8 @@ class ScaleParsingTests(unittest.TestCase):
         self.assertEqual(parse_scales("TENTS AND COVERS"), [])
 
     def test_page_scale_status(self):
-        self.assertEqual(page_scale([_line('SCALE: 1/8"=1\'-0"')])[:1], ("single",))
+        status, chosen, hits = page_scale([_line('SCALE: 1/8"=1\'-0"')])
+        self.assertEqual((status, chosen.label, hits), ("single", '1/8"=1\'-0"', 1))
         status, chosen, hits = page_scale(
             [_line('1/4"=1\'-0"'), _line('1/8"=1\'-0"'), _line('1/8"=1\'-0"')]
         )
@@ -223,10 +222,23 @@ class SmallHelperTests(unittest.TestCase):
     def test_file_patterns(self):
         cases = {
             "S-101.pdf": "S-###",
+            "s-101.pdf": "S-###",
             "S2.01.pdf": "S#.#",
+            "s2.01.pdf": "S#.#",
             "S201.pdf": "S###",
+            "s201.pdf": "S###",
             "1. Structural SET.pdf": "set",
+            "STRUCT.pdf": "set",
+            "set a.pdf": "set",
+            "DRAWINGS.pdf": "set",
+            "PERMIT.pdf": "set",
+            "BID.pdf": "set",
+            "IFC.pdf": "set",
+            "CD.pdf": "set",
             "UD0201.pdf": "other",
+            "US-101.pdf": "other",
+            "XS2.01.pdf": "other",
+            "BS201.pdf": "other",
         }
         for name, label in cases.items():
             with self.subTest(name=name):
@@ -236,42 +248,6 @@ class SmallHelperTests(unittest.TestCase):
         self.assertEqual(corpus.percentile([3.0, 1.0, 2.0], 0.5), 2.0)
         self.assertEqual(corpus.percentile([1.0, 2.0], 0.5), 1.5)
         self.assertIsNone(corpus.percentile([], 0.5))
-
-    def test_structural_paths(self):
-        self.assertEqual(
-            corpus.structural_parts(_structural("2024", "24-001 X", "S1.pdf")),
-            ("2024", "24-001 X"),
-        )
-        self.assertIsNone(
-            corpus.structural_parts(
-                str(
-                    Path(
-                        "2022",
-                        "P",
-                        "01. Drawings",
-                        "1. Drawings",
-                        "3. Structural",
-                        "a",
-                        "S.pdf",
-                    )
-                )
-            )
-        )
-        self.assertIsNone(
-            corpus.structural_parts(
-                str(
-                    Path(
-                        "2024",
-                        "P",
-                        "01. Drawings",
-                        "1. Drawings",
-                        "2. Arch",
-                        "a",
-                        "A.pdf",
-                    )
-                )
-            )
-        )
 
     def test_local_names_hide_the_path(self):
         name = corpus.local_name(_structural("2024", "Client Name", "S1.pdf"))
@@ -483,6 +459,42 @@ class CommandLineTests(unittest.TestCase):
             )
 
 
+class InventoryTests(unittest.TestCase):
+    def listed(self, source):
+        with tempfile.TemporaryDirectory() as out:
+            return corpus.inventory(source, Path(out))
+
+    def test_only_pdf_files_of_projects_with_a_structural_folder_are_listed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            (source / "2025" / "A-without-drawings").mkdir(parents=True)
+            rel = _structural("2025", "B", "S1.pdf")
+            (source / rel).parent.mkdir(parents=True)
+            (source / rel).write_bytes(b"xx")
+            (source / rel).with_name("folder.pdf").mkdir()
+            self.assertEqual(self.listed(source), [{"rel": rel, "size": 2}])
+
+    def test_files_are_listed_in_path_order(self):
+        rels = [
+            _structural("2025", "A", "S1.pdf"),
+            _structural("2025", "A", "S2.pdf"),
+            _structural("2025", "B", "S1.pdf"),
+        ]
+        rglob, iterdir = Path.rglob, Path.iterdir
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(
+                Path, "rglob", lambda path, pattern: reversed([*rglob(path, pattern)])
+            ),
+            mock.patch.object(Path, "iterdir", lambda path: reversed([*iterdir(path)])),
+        ):
+            source = Path(directory)
+            for rel in rels:
+                (source / rel).parent.mkdir(parents=True, exist_ok=True)
+                (source / rel).write_bytes(b"x")
+            self.assertEqual([row["rel"] for row in self.listed(source)], rels)
+
+
 class OutputFolderTests(unittest.TestCase):
     def test_other_spellings_of_a_folder_inside_the_root_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -501,6 +513,7 @@ class OutputFolderTests(unittest.TestCase):
             self.assertFalse(corpus.inside(Path(directory) / "repository", root))
 
     def test_output_inside_the_repository_is_refused(self):
+        self.assertEqual(corpus.REPO_ROOT, REPO_ROOT)
         self.assertTrue(corpus.inside_repository(corpus.REPO_ROOT / "corpus_out"))
         self.assertFalse(corpus.inside_repository(corpus.DEFAULT_ROOT))
         with self.assertRaises(SystemExit):
@@ -567,9 +580,6 @@ class OutputFolderTests(unittest.TestCase):
                 sorted(p.name for p in source.iterdir()), ["corpus_run_1.csv"]
             )
             self.assertFalse((corpus.REPO_ROOT / "corpus_summary_9.md").exists())
-            contextlib = importlib.import_module("contextlib")
-            io = importlib.import_module("io")
-
             for argv, message in (
                 (
                     [
@@ -645,7 +655,16 @@ class OutputFolderTests(unittest.TestCase):
             os.chdir(directory)
             try:
                 done = corpus._run_child(
-                    [sys.executable, "-c", "import tools.ai_takeoff_corpus_worker"], 60
+                    [
+                        sys.executable,
+                        "-c",
+                        (
+                            "import os, sys, tools.ai_takeoff_corpus_worker; "
+                            "sys.exit(not os.path.samefile(os.getcwd(), sys.argv[1]))"
+                        ),
+                        str(REPO_ROOT),
+                    ],
+                    60,
                 )
             finally:
                 os.chdir(previous)
@@ -706,6 +725,44 @@ class HandValueTests(unittest.TestCase):
                 dict(corpus.hand_values(Path(directory) / "missing.csv")), {}
             )
 
+    GOOD: ClassVar[dict] = {
+        ("a.pdf", 2): [{"seed_pts": [1.0, 2.0], "expected_sf": 3.0}]
+    }
+
+    def read(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "hand_values.csv"
+            path.write_text(text, encoding="utf-8")
+            return dict(corpus.hand_values(path))
+
+    def test_a_bad_row_neither_registers_its_page_nor_hides_the_next_row(self):
+        for bad in (
+            "a.pdf,x,1,2,3",
+            "a.pdf,3,oops,2,100",
+            "a.pdf,3,1,oops,100",
+            "a.pdf,3,1,2,oops",
+            "a.pdf,3",
+            "a.pdf",
+        ):
+            with self.subTest(bad=bad):
+                self.assertEqual(
+                    self.read(
+                        f"pdf,page,seed_x,seed_y,expected_sf\n{bad}\na.pdf,2,1,2,3\n"
+                    ),
+                    self.GOOD,
+                )
+
+    def test_a_file_saved_by_excel_with_a_byte_order_mark_is_read(self):
+        self.assertEqual(
+            self.read("\ufeffpdf,page,seed_x,seed_y,expected_sf\na.pdf,2,1,2,3\n"),
+            self.GOOD,
+        )
+
+    def test_a_file_without_a_needed_column_gives_no_values(self):
+        for text in ("pdf,seed_x\na.pdf,1\n", "pdf,page,seed_x\na.pdf,2,1\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.read(text), {})
+
 
 class SheetHintMergeTests(unittest.TestCase):
     def test_hints_join_their_page_rows_and_failures_are_marked(self):
@@ -731,6 +788,11 @@ class SheetHintMergeTests(unittest.TestCase):
         failed = [{"rel": "b.pdf", "page": 1}]
         corpus.merge_sheet_hints(failed, "hang", [])
         self.assertEqual(failed, [{"rel": "b.pdf", "page": 1, "sheets_status": "hang"}])
+
+    def test_a_hint_never_replaces_a_measured_value(self):
+        rows = [{"page": 1, "kind": KIND_PLAN}]
+        corpus.merge_sheet_hints(rows, "ok", [{"index": 0, "kind": KIND_DETAIL}])
+        self.assertEqual(rows, [{"page": 1, "kind": KIND_PLAN, "sheets_status": "ok"}])
 
 
 def _plan(**values):
@@ -1158,24 +1220,6 @@ class NotMeasuredReportTests(unittest.TestCase):
         self.assertNotIn("not_measured (", text)
 
 
-class ChildProcessTests(unittest.TestCase):
-    def test_timeouts_are_hangs_and_failures_name_the_exception(self):
-        hang = corpus._run_child(
-            [sys.executable, "-c", "import time; time.sleep(5)"], 0.5
-        )
-        self.assertEqual(hang["status"], "hang")
-        error = corpus._run_child(
-            [sys.executable, "-c", "raise MemoryError('secret text')"], 30
-        )
-        self.assertEqual(error, {"status": "error", "error": "exit 1: MemoryError"})
-        crash = corpus._run_child([sys.executable, "-c", NATIVE_CRASH], 30)
-        self.assertEqual(crash["status"], "crash")
-        self.assertEqual(
-            corpus._run_child([sys.executable, "-c", "pass"], 30),
-            {"status": "ok", "error": ""},
-        )
-
-
 class FailureCategoryTests(unittest.TestCase):
     def names(self, **fields):
         row = {
@@ -1328,6 +1372,12 @@ class FailureCategoryTests(unittest.TestCase):
             ],
         )
 
+    def test_a_failed_page_after_an_unmeasured_one_is_still_listed(self):
+        rows = [{"status": "not_measured"}, {"status": "hang", "error": "e"}]
+        self.assertEqual(
+            corpus.failure_categories(rows), [("page failed: hang (e)", [rows[1]])]
+        )
+
 
 class SamplingBoundaryTests(unittest.TestCase):
     def test_structural_files_sit_at_least_six_levels_deep_in_a_known_year(self):
@@ -1371,6 +1421,11 @@ class SamplingBoundaryTests(unittest.TestCase):
         ]
         chosen = corpus.stratified_sample(rows, 5, max_bytes=1000)
         self.assertEqual([row["size"] for row in chosen], ["1000"])
+
+    def test_files_outside_the_structural_folders_are_skipped_wherever_they_are(self):
+        structural = {"rel": _structural("2025", "A", "S-1.pdf"), "size": "1"}
+        rows = [{"rel": "x.pdf", "size": "1"}, structural]
+        self.assertEqual(corpus.stratified_sample(rows, 2), [structural])
 
 
 class ReportExactnessTests(unittest.TestCase):
@@ -1535,6 +1590,32 @@ class ReportExactnessTests(unittest.TestCase):
             self.section(self.report_lines(rows), "## Outlined text"),
         )
 
+    def test_pages_without_a_seeded_call_are_outside_the_vector_region_rate(self):
+        lines = _report_lines(
+            [
+                _plan_row(1, seed_status="ok", seed_method="vector"),
+                _plan_row(2, seed_status="skipped"),
+                _plan_row(3),
+            ]
+        )
+        self.assertIn(
+            "| Plan: seeded call returned a vector region | 1/1 (100%) |", lines
+        )
+
+    def test_extractable_text_counts_the_pages_with_text(self):
+        rows = [_plan_row(page) for page in range(1, 4)]
+        rows.append(_plan_row(4, text_runs=0))
+        self.assertIn("| Extractable text | 3/4 (75%) |", _report_lines(rows))
+
+    def test_the_width_histogram_is_sorted_by_width_class(self):
+        lines = _report_lines([_plan_row(1, widths='{">=2": 6, "<0.5": 4}')])
+        self.assertEqual(
+            self.section(lines, "## Line kinds and widths by project (proxy for firm)")[
+                2:
+            ],
+            ["| J01 | 1 | 0 | 0 | 0 | 0 | <0.5 4, >=2 6 |"],
+        )
+
 
 class ReportPredicateTests(unittest.TestCase):
     def test_a_region_that_escaped_without_a_leak_warning_is_a_missed_leak(self):
@@ -1634,7 +1715,7 @@ class CommandLineDefaultsTests(unittest.TestCase):
             with open(
                 out / "inventory.csv", "w", newline="", encoding="utf-8"
             ) as handle:
-                csv_module.writer(handle).writerow(["rel", "size"])
+                csv.writer(handle).writerow(["rel", "size"])
             code, _error = self.run_main(
                 ["sample", "--out", str(out)],
                 stratified_sample=lambda rows, count, max_bytes: (
@@ -1653,7 +1734,7 @@ class CommandLineDefaultsTests(unittest.TestCase):
             with open(
                 out / "inventory.csv", "w", newline="", encoding="utf-8"
             ) as handle:
-                csv_module.writer(handle).writerow(["rel", "size"])
+                csv.writer(handle).writerow(["rel", "size"])
             self.run_main(
                 ["sample", "--out", str(out), "--count", "7", "--max-mb", "2"],
                 stratified_sample=lambda rows, count, max_bytes: (
@@ -1682,15 +1763,17 @@ class CommandLineDefaultsTests(unittest.TestCase):
         self.assertEqual((calls[1][1], calls[1][3]), (30.0, 4))
 
     def test_an_output_folder_inside_the_repository_is_refused_with_the_reason(self):
-        code, error = self.run_main(
-            [
-                "inventory",
-                "--out",
-                str(corpus.REPO_ROOT / "corpus_out"),
-                "--source",
-                "x",
-            ]
-        )
+        with tempfile.TemporaryDirectory() as folder:
+            repository = Path(folder) / "repository"
+            source = Path(folder) / "share"
+            repository.mkdir()
+            source.mkdir()
+            target = repository / "corpus_out"
+            code, error = self.run_main(
+                ["inventory", "--out", str(target), "--source", str(source)],
+                REPO_ROOT=repository,
+            )
+            self.assertFalse(target.exists())
         self.assertEqual(code, 2)
         self.assertTrue(
             error.endswith(
@@ -1699,7 +1782,6 @@ class CommandLineDefaultsTests(unittest.TestCase):
             ),
             error,
         )
-        self.assertFalse((corpus.REPO_ROOT / "corpus_out").exists())
 
     def test_the_output_folder_is_created_when_it_is_missing(self):
         with (
@@ -1722,7 +1804,7 @@ class CommandLineDefaultsTests(unittest.TestCase):
             with open(
                 out / "inventory.csv", "w", newline="", encoding="utf-8"
             ) as handle:
-                csv_module.writer(handle).writerow(["rel", "size"])
+                csv.writer(handle).writerow(["rel", "size"])
             printed = io.StringIO()
             with (
                 contextlib.redirect_stdout(printed),
@@ -1734,6 +1816,59 @@ class CommandLineDefaultsTests(unittest.TestCase):
             ):
                 corpus.main(["sample", "--out", str(out)])
         self.assertEqual(printed.getvalue().splitlines(), ["a.pdf", "b.pdf"])
+
+    def test_an_unknown_command_is_a_usage_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code, error = self.run_main(["nonsense", "--out", folder])
+        self.assertEqual(code, 2)
+        self.assertIn("invalid choice", error)
+
+    def test_the_default_root_is_used_without_an_output_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "share"
+            source.mkdir()
+            root = Path(folder) / "root"
+            code, _error = self.run_main(
+                ["inventory", "--source", str(source)], DEFAULT_ROOT=root
+            )
+            self.assertEqual(code, 0)
+            self.assertTrue((root / "inventory.csv").is_file())
+
+    def test_sampling_with_a_source_builds_a_missing_inventory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, out = Path(folder) / "share", Path(folder) / "out"
+            rel = _structural("2025", "A", "S-1.pdf")
+            (source / rel).parent.mkdir(parents=True)
+            (source / rel).write_bytes(b"x")
+            code, _error = self.run_main(
+                ["sample", "--source", str(source), "--out", str(out)]
+            )
+            self.assertEqual(code, 0)
+            for name in ("inventory.csv", "sample.csv"):
+                with self.subTest(name=name):
+                    self.assertEqual(
+                        [row["rel"] for row in corpus.read_csv(out / name)], [rel]
+                    )
+
+    def test_a_run_file_outside_the_source_is_reported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "share"
+            source.mkdir()
+            run_csv = Path(folder) / "corpus_run_1.csv"
+            corpus.write_csv(run_csv, [_plan_row(1)], corpus.RUN_COLUMNS)
+            code, error = self.run_main(
+                [
+                    "report",
+                    "--source",
+                    str(source),
+                    "--out",
+                    str(Path(folder) / "out"),
+                    "--run",
+                    str(run_csv),
+                ]
+            )
+            self.assertEqual(code, 0, error)
+            self.assertTrue((Path(folder) / "corpus_summary_1.md").is_file())
 
 
 class ReportTests(unittest.TestCase):
@@ -1855,7 +1990,7 @@ class ReportTests(unittest.TestCase):
             [("P01", "J01", "2025\\A\\a.pdf"), ("P02", "J02", "2025\\B\\b.pdf")],
         )
 
-    def test_pentest_sections_and_the_fix_list(self):
+    def test_pentest_sections(self):
         def plan(page, rel="2025\\A\\a.pdf", **values):
             row = {
                 "rel": rel,
@@ -1959,14 +2094,6 @@ class ReportTests(unittest.TestCase):
         ):
             with self.subTest(expected=expected):
                 self.assertIn(expected, text)
-        fixes = text.split("## Prioritized fix list", 1)[1]
-        order = [
-            fixes.index(name)
-            for name in ("Wall-width suggestion", "Outlined-text fallback")
-        ]
-        self.assertEqual(order, sorted(order))
-        self.assertIn("Leak guard coverage", fixes)
-        self.assertIn("Examples: P01 p1", fixes)
 
     def test_hand_values_without_expected_areas_are_not_measured(self):
         rows = [{"rel": "a.pdf", "page": "1", "status": "ok", "kind": KIND_PLAN}]
@@ -2125,6 +2252,8 @@ class RunCsvContractTests(unittest.TestCase):
         self.assertEqual(corpus.spread(list(range(10)), 1), [0])
         self.assertEqual(corpus.spread(list(range(10)), 2), [0, 9])
         self.assertEqual(corpus.spread(list(range(10)), 3), [0, 4, 9])
+        self.assertEqual(corpus.spread(list(range(100)), 4), [0, 33, 66, 99])
+        self.assertEqual(corpus.spread([7, 9, 11], 1), [7])
         self.assertEqual(corpus.spread([], 3), [])
 
 
@@ -2218,13 +2347,14 @@ class LineGroupingBoundaryTests(unittest.TestCase):
         self.assertEqual([line.text for line in apart], ["A", "B"])
 
     def test_the_line_position_is_the_mean_of_every_run_already_in_it(self):
-        runs = [
-            self.run_at(100.0, "A", left=0),
-            self.run_at(100.0, "B", left=30),
-            self.run_at(100.0, "C", left=60),
-            self.run_at(100.0, "D", left=90),
-        ]
-        self.assertEqual([line.text for line in text_lines(runs)], ["A B C D"])
+        for middle, expected in ((106.5, ["A B C"]), (107.5, ["A B", "C"])):
+            with self.subTest(middle=middle):
+                runs = [
+                    self.run_at(100.0, "A", left=0),
+                    self.run_at(104.0, "B", left=30),
+                    self.run_at(middle, "C", left=60),
+                ]
+                self.assertEqual([line.text for line in text_lines(runs)], expected)
 
     def test_zero_height_runs_use_a_tiny_positive_tolerance(self):
         def flat(middle, text, left):
@@ -2311,10 +2441,39 @@ class PageKindDecisionTests(unittest.TestCase):
             ("TYPICAL DETAILS", KIND_DETAIL),
             ("COLUMN SCHEDULE", KIND_SCHEDULE),
             ("GENERAL STRUCTURAL NOTES", KIND_NOTES),
+            ("STRUCTURAL NOTES", KIND_NOTES),
+            ("SPECIFICATIONS", KIND_NOTES),
+            ("COLUMN SCHEDULES", KIND_SCHEDULE),
+            ("FRAMING PLANS", KIND_PLAN),
+            ("TYPICAL DETAIL", KIND_DETAIL),
             ("COVER", KIND_UNKNOWN),
         ):
             with self.subTest(text=text):
                 self.assertEqual(classify_page([_title(text)], WIDTH, HEIGHT)[0], kind)
+
+    def test_a_title_block_hit_outweighs_two_drawing_hits_of_an_earlier_kind(self):
+        lines = [
+            _line("FLOOR PLAN"),
+            _line("ROOF PLAN", top=300.0),
+            _title("TYPICAL SECTION"),
+        ]
+        self.assertEqual(classify_page(lines, WIDTH, HEIGHT)[0], KIND_SECTION)
+
+    def test_a_kind_word_inside_a_longer_word_is_not_a_kind(self):
+        for text in (
+            "SPECIFICATIONSHEET",
+            "UNSCHEDULED WORK",
+            "PLANTING",
+            "AIRPLANE",
+            "FLOORPLAN",
+            "INTERSECTION",
+            "DETAILED",
+            "REELEVATION",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    classify_page([_title(text)], WIDTH, HEIGHT)[0], KIND_UNKNOWN
+                )
 
 
 class SheetNumberBoundaryTests(unittest.TestCase):
@@ -2329,6 +2488,16 @@ class SheetNumberBoundaryTests(unittest.TestCase):
     def test_a_long_line_made_only_of_the_number_is_still_a_sheet_number(self):
         spaced = "S" + " " * 30 + "101"
         self.assertEqual(sheet_number([_line(spaced)], WIDTH, HEIGHT), "S101")
+
+    def test_text_that_only_resembles_a_sheet_number(self):
+        for text, expected in (
+            ("DS-101", ""),
+            ("S-1234", ""),
+            ("S101AB", ""),
+            ("S1.234", "S1"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(sheet_number([_title(text)], WIDTH, HEIGHT), expected)
 
 
 class ScaleParsingBoundaryTests(unittest.TestCase):
@@ -2362,6 +2531,30 @@ class ScaleParsingBoundaryTests(unittest.TestCase):
 
     def test_a_zero_numerator_without_a_whole_part_is_not_a_scale(self):
         self.assertEqual(parse_scales('0/8"=1\'-0"'), [])
+
+    def test_every_way_of_writing_inches_and_feet_is_read(self):
+        eighth = ('1/8"=1\'-0"', 0.125, 12.0)
+        twenty = ("1\"=20'", 1.0, 240.0)
+        for text, expected in (
+            ("1/8''=1'-0''", eighth),
+            ("1/8\u2033=1\u2032-0\u2033", eighth),
+            ("1/8 IN. = 1 FT.", eighth),
+            ("1/8 in = 1 ft", eighth),
+            ("1 in = 20 ft", twenty),
+            ("1\"=12.5'", ("1\"=12.5'", 1.0, 150.0)),
+            ("not to scale", ("NTS", None, None)),
+            ("graphic scale", ("graphic", None, None)),
+        ):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(
+                    [(hit.label, hit.sf1, hit.sf2) for hit in parse_scales(text)],
+                    [expected],
+                )
+
+    def test_text_that_only_resembles_a_scale_is_not_one(self):
+        for text in ("11\"=20'", "NTSC", "PHOTOGRAPHIC SCALE", "GRAPHIC SCALES"):
+            with self.subTest(text=text):
+                self.assertEqual(parse_scales(text), [])
 
 
 class SamplingPolicyTests(unittest.TestCase):
@@ -2428,6 +2621,31 @@ class SamplingPolicyTests(unittest.TestCase):
             chosen = corpus.stratified_sample(rows, 3, seed=seed)
             first_2023_projects.add(Path(chosen[1]["rel"]).parts[1])
         self.assertGreaterEqual(len(first_2023_projects), 3)
+
+    def test_the_years_take_turns_in_order_whatever_the_order_of_the_rows(self):
+        rows = [
+            {"rel": _structural(year, f"{year}-P", "S-1.pdf"), "size": "1"}
+            for year in ("2025", "2024", "2023")
+        ]
+        rows.append({"rel": _structural("2026", "BIG", "Struct.pdf"), "size": "99"})
+        self.assertEqual(
+            [
+                Path(row["rel"]).parts[0]
+                for row in corpus.stratified_sample(rows, len(rows))
+            ],
+            ["2026", "2023", "2024", "2025"],
+        )
+
+    def test_the_seed_decides_between_equal_files_of_one_project(self):
+        rows = [
+            {"rel": _structural("2025", "A", f"S-10{index}.pdf"), "size": "1"}
+            for index in range(5)
+        ]
+        rows.append({"rel": _structural("2024", "BIG", "Struct.pdf"), "size": "99"})
+        second = {
+            corpus.stratified_sample(rows, 2, seed=seed)[1]["rel"] for seed in range(12)
+        }
+        self.assertGreater(len(second), 1)
 
 
 class _FlushCounter(io.StringIO):
@@ -2733,6 +2951,33 @@ class RunLoopContractTests(unittest.TestCase):
             {(r["rel"], r["pages_in_pdf"]) for r in rows}, {(self.REL, "5")}
         )
 
+    def test_worker_files_are_read_as_utf_8_and_the_first_hand_value_is_listed(self):
+        def write(path, payload):
+            Path(path).write_text(
+                json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+            )
+            return OK
+
+        bid = {"pdf": "\u00c1.pdf", "pages": [{"uid": "u0", "index": 0}]}
+        handlers = {
+            "prepare": lambda c: write(c[6], bid),
+            "sheets": lambda c: write(c[5], [{"index": 0, "sheet_number": "\u00c11"}]),
+            "page": lambda c: write(c[7], {"status": "ok", "title": "\u00c1REA"}),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            _write_sample(
+                out,
+                [self.REL],
+                hand=[(self.REL, "1", "1", "2", "50"), (self.REL, "1", "3", "4", "60")],
+            )
+            path, _commands, _printed = _drive(out, handlers)
+            (row,) = corpus.read_csv(path)
+        self.assertEqual(
+            (row["title"], row["sheet_number"], row["hand_expected_sf"]),
+            ("\u00c1REA", "\u00c11", "50.0"),
+        )
+
 
 class CopySampleContractTests(unittest.TestCase):
     RELS: ClassVar[list] = [_structural("2025", f"P{i}", "S-101.pdf") for i in range(3)]
@@ -2841,6 +3086,88 @@ class CopySampleContractTests(unittest.TestCase):
         )
         self.assertEqual(self.selection_rounds(()), ([everything, []], []))
 
+    def test_a_file_already_copied_does_not_stop_the_files_after_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = self.share(directory, (0, 1, 2))
+            out = Path(directory) / "out"
+            files = out / "files"
+            files.mkdir(parents=True)
+            chosen = corpus.stratified_sample(self.rows(), 3)
+            first, *others = [corpus.local_name(row["rel"]) for row in chosen]
+            (files / first).write_bytes(b"copied on an earlier run")
+            corpus.copy_sample(source, out, self.rows(), 3, float("inf"))
+            for name in others:
+                self.assertTrue((files / name).read_bytes().startswith(b"pdf body"))
+
+    def test_files_over_the_size_limit_are_not_copied(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = self.share(directory, (0, 1, 2))
+            copied = corpus.copy_sample(
+                source, Path(directory) / "out", self.rows(), 3, 10
+            )
+        self.assertEqual([row["rel"] for row in copied], self.RELS[:1])
+
+    def test_every_file_is_opened_by_its_long_path_and_any_read_error_skips_it(self):
+        opened = []
+        real = corpus.long_path
+
+        def recorded(path):
+            opened.append(path)
+            return real(path)
+
+        printed = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            source = self.share(directory, (1, 2))
+            (source / self.RELS[0]).mkdir(parents=True)
+            with (
+                mock.patch.object(corpus, "long_path", recorded),
+                contextlib.redirect_stdout(printed),
+            ):
+                copied = corpus.copy_sample(
+                    source, Path(directory) / "out", self.rows(), 3, float("inf")
+                )
+            self.assertEqual(set(opened), {source / rel for rel in self.RELS})
+        self.assertEqual(sorted(row["rel"] for row in copied), self.RELS[1:])
+        self.assertEqual(
+            printed.getvalue().splitlines(),
+            [f"skipped (unreadable: PermissionError): {self.RELS[0]}"],
+        )
+
+    def test_a_copy_that_stops_halfway_is_never_taken_for_a_finished_one(self):
+        name = corpus.local_name(self.RELS[0])
+        rows = self.rows()[:1]
+        for failure in (OSError("share gone"), KeyboardInterrupt()):
+            with (
+                self.subTest(failure=type(failure).__name__),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                source = self.share(directory, (0,))
+                out = Path(directory) / "out"
+                files = out / "files"
+                during = []
+
+                def stop(reader, writer, during=during, files=files, failure=failure):
+                    writer.write(b"par")
+                    during.extend(path.name for path in files.iterdir())
+                    raise failure
+
+                expected = (
+                    contextlib.nullcontext()
+                    if isinstance(failure, OSError)
+                    else self.assertRaises(KeyboardInterrupt)
+                )
+                with (
+                    mock.patch.object(corpus.shutil, "copyfileobj", stop),
+                    contextlib.redirect_stdout(io.StringIO()),
+                    expected,
+                ):
+                    corpus.copy_sample(source, out, rows, 1, float("inf"))
+                self.assertEqual(list(files.iterdir()), [])
+                corpus.copy_sample(source, out, rows, 1, float("inf"))
+                self.assertEqual((files / name).read_bytes(), b"pdf body 0")
+                self.assertEqual(len(during), 1)
+                self.assertNotIn(name, during)
+
 
 class WriteCsvContractTests(unittest.TestCase):
     def test_missing_folders_are_created_and_existing_ones_reused(self):
@@ -2851,6 +3178,19 @@ class WriteCsvContractTests(unittest.TestCase):
             corpus.write_csv(path, rows, ("rel", "page"))
             self.assertEqual(
                 path.read_text(encoding="utf-8").splitlines(), ["rel,page", "r,1"]
+            )
+
+    def test_files_are_utf_8_whatever_the_locale(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "x.csv"
+            corpus.write_csv(path, [{"rel": "Ca\u00f1\u00f3n.pdf"}], ("rel",))
+            self.assertEqual(
+                path.read_bytes(), "rel\r\nCa\u00f1\u00f3n.pdf\r\n".encode()
+            )
+            path.write_bytes('rel,title\nCa\u00f1\u00f3n.pdf,"a\r\nb"\n'.encode())
+            self.assertEqual(
+                corpus.read_csv(path),
+                [{"rel": "Ca\u00f1\u00f3n.pdf", "title": "a\r\nb"}],
             )
 
 
@@ -2883,6 +3223,21 @@ class SamplingFairnessTests(unittest.TestCase):
                 self.assertEqual(
                     [Path(row["rel"]).name for row in chosen[:4]],
                     ["Struct big1.pdf", "Struct big2.pdf", "S-101.pdf", "S-102.pdf"],
+                )
+
+    def test_the_pattern_of_a_small_set_counts_for_the_next_picks(self):
+        rows = [
+            {"rel": _structural("2023", "BIG", "other.pdf"), "size": "99"},
+            {"rel": _structural("2024", "A", "S-101.pdf"), "size": "1"},
+            {"rel": _structural("2025", "B", "S-102.pdf"), "size": "1"},
+            {"rel": _structural("2025", "B", "S2.01.pdf"), "size": "1"},
+        ]
+        for seed in range(10):
+            with self.subTest(seed=seed):
+                chosen = corpus.stratified_sample(rows, 3, seed=seed)
+                self.assertEqual(
+                    [Path(row["rel"]).name for row in chosen],
+                    ["other.pdf", "S-101.pdf", "S2.01.pdf"],
                 )
 
 
@@ -2936,6 +3291,7 @@ class ChildProcessContractTests(unittest.TestCase):
         for line, name in (
             ("ValueError: x", "ValueError"),
             ("ost.errors.CustomError: x", "ost.errors.CustomError"),
+            ("concurrent.BrokenException: x", "concurrent.BrokenException"),
             ("KeyboardInterrupt", "KeyboardInterrupt"),
             ("SystemExit: 3", "SystemExit"),
             ("  OSError: indented", "OSError"),
@@ -2962,6 +3318,25 @@ class PathContainmentTests(unittest.TestCase):
             corpus.os, "stat", return_value=types.SimpleNamespace(st_ino=0, st_dev=1)
         ):
             self.assertIs(corpus._has_root_as_ancestor(Path("a"), Path("b")), False)
+
+    def test_the_same_file_number_on_another_drive_is_not_the_root(self):
+        def stat(path):
+            return types.SimpleNamespace(st_ino=7, st_dev=int(str(path) == "root"))
+
+        with mock.patch.object(corpus.os, "stat", stat):
+            self.assertIs(corpus._has_root_as_ancestor(Path("a"), Path("root")), False)
+
+    def test_a_relative_path_is_looked_up_from_the_working_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            (root / "tools").mkdir(parents=True)
+            previous = os.getcwd()
+            os.chdir(root / "tools")
+            try:
+                found = corpus._has_root_as_ancestor(Path("new"), root)
+            finally:
+                os.chdir(previous)
+        self.assertIs(found, True)
 
 
 class ModuleEntryPointTests(unittest.TestCase):
@@ -3138,6 +3513,16 @@ class PerProjectTableTests(unittest.TestCase):
             ],
         )
 
+    def test_plan_pages_that_were_not_measured_are_not_counted_as_plans(self):
+        lines = _report_lines(
+            [
+                _plan_row(1),
+                _plan_row(2, status="hang"),
+                _plan_row(3, status="not_measured"),
+            ]
+        )
+        self.assertIn("| J01 | 3 | 1 | n/a | 0 | 1/3 (33%) | n/a | n/a |", lines)
+
 
 class ReportThresholdTests(unittest.TestCase):
     def table_row(self, lines, heading, first_cell):
@@ -3230,6 +3615,16 @@ class ReportThresholdTests(unittest.TestCase):
             ],
         )
 
+    def test_a_width_setting_is_listed_even_when_an_earlier_one_was_not_seeded(self):
+        lines = _report_lines([_plan_row(1, zero_found=True, zero_box_ratio=0.2)])
+        self.assertIn("| zero | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0.20 |", lines)
+
+    def test_a_page_with_a_blank_text_count_has_no_text(self):
+        lines = _report_lines([_plan_row(1, text_runs=""), _plan_row(2)])
+        self.assertIn(
+            "| Vector pages without any text (outlined text) | 1/2 (50%) |", lines
+        )
+
 
 class CompareContractTests(unittest.TestCase):
     def test_the_comparison_is_a_titled_two_column_table_ending_in_one_newline(self):
@@ -3269,6 +3664,44 @@ class CompareContractTests(unittest.TestCase):
             table["Truncated plan pages still truncated in a quarter-page box"],
             "2/3 (67%)",
         )
+
+    def test_pages_read_whole_are_outside_the_quarter_page_rate(self):
+        after = [
+            _plan_row(1, extraction_truncated=True, box_quadrants_truncated=1),
+            _plan_row(2, extraction_truncated=False, box_quadrants_truncated=0),
+        ]
+        table = {name: new for name, _old, new in corpus.compare_metrics([], after)}
+        self.assertEqual(
+            table["Truncated plan pages still truncated in a quarter-page box"],
+            "1/1 (100%)",
+        )
+
+    def test_only_sheet_numbers_made_of_zeros_are_zero_sheet_numbers(self):
+        for number, expected in (
+            ("SA-0", "1/1 (100%)"),
+            ("S0A", "1/1 (100%)"),
+            ("S-00", "1/1 (100%)"),
+            ("S0.1", "0/1 (0%)"),
+            ("S-01", "0/1 (0%)"),
+        ):
+            with self.subTest(number=number):
+                after = [_plan_row(1, sheet_number=number)]
+                table = {
+                    name: new for name, _old, new in corpus.compare_metrics([], after)
+                }
+                self.assertEqual(table["Zero sheet numbers (S0 style)"], expected)
+
+    def test_the_summary_and_the_comparison_are_utf_8_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            run_csv = folder / "corpus_run_\u00f1.csv"
+            corpus.write_csv(run_csv, [_plan_row(1)], corpus.RUN_COLUMNS)
+            for path in (
+                corpus.report(run_csv, folder / "s.md"),
+                corpus.compare(run_csv, run_csv, folder / "c.md"),
+            ):
+                with self.subTest(name=path.name):
+                    self.assertIn("corpus_run_\u00f1".encode(), path.read_bytes())
 
 
 class PlanScaleResolutionTests(unittest.TestCase):

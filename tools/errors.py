@@ -6,6 +6,10 @@ def scratch_access_database_was_not_created() -> RuntimeError:
     return RuntimeError("scratch Access database was not created")
 
 
+def scratch_access_bid_was_not_created() -> RuntimeError:
+    return RuntimeError("scratch Access bid was not created")
+
+
 def unexpected_structure() -> ValueError:
     return ValueError("unexpected structure")
 
