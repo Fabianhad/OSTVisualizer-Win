@@ -98,6 +98,19 @@ All three folders that appeared under `C:\` (`T`, `outside`, `OSTVTemp`) were si
 - Still open: 5 Awaiting Verification, 8 In Progress and 18 Blocked. `test_main_window` waits for question 17 and `test_deferred_persistence_manager` for question 18.
 - New owner decisions: what an OST export does with characters that XML forbids, and with tabs (`known_defects_2026-12-22` of `test_ost_exporter`).
 
+## Test quality review, continuous round (2026-12-22, stopped by the owner)
+
+Start here. The ledger section is `audit_2026-11-05_checkpoint.continuous_2026-12-22`; it supersedes the counts above.
+
+- Official figure: 135 Verified modules, all with test and production file unchanged since their verdict (133 before the round).
+- Closed: `test_raw_bid_integrity`, `test_pdf_elevation_callout`, `test_pdf_physical_geometry`, `test_pdf_annotation_captions`.
+- Reopened: `test_project_write_service` and `test_ui_event_coordinator` changed with the condition delete dialog; only that difference needs a verifier.
+- Open: 15 Awaiting Verification, 12 In Progress, 2 Blocked. Each has its next step in `modules.<path>.outstanding`, starting with "resume here". For the modules a verifier sent back, the gaps are in `continuous_unverified_2026-12-22.rework_verdict`.
+- Partial sweeps of stopped agents were discarded. Start those sweeps again.
+- Decided by the owner: deleting conditions stays refused on an Access file with a partial labor or takeoff schema (`owner_decision_2026-12-22` of `test_condition_operations`). Opening an old file does not upgrade its schema.
+- Still to decide: `owner_questions` of the section (39 questions). Suspected defects nobody confirmed: `stopped.suspected_defects_not_confirmed`.
+- Next: write the tests for the modules sent back, then verify every Awaiting Verification module with a new agent, then audit `test_input_handler`, `test_drag_handler`, `test_annotation_renderer`, the first half of `test_main_window` and the four small integration modules.
+
 ## Where the next round starts
 
 1. **Decide the owner questions** above; questions 9 (manager `close()` guards) and 17/18 unblock modules directly.
