@@ -870,6 +870,20 @@ CONDITION_ACTION_HANDLER_MESSAGE_THE_FOLDERS_WERE_DELETED_BUT_THE = (
     "The folders were deleted, but the conditions list could not be refreshed. "
     "Reopen the database to see the latest conditions."
 )
+CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DELETE_THE_CONDITION = (
+    "Failed to delete the condition. {db_locked_hint}"
+)
+CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DELETE_THE_CONDITIONS = (
+    "Failed to delete the conditions. {db_locked_hint}"
+)
+CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_DELETED_BUT_THE = (
+    "The condition was deleted, but the conditions list could not be refreshed. "
+    "Reopen the database to see the latest conditions."
+)
+CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITIONS_WERE_DELETED_BUT_THE = (
+    "The conditions were deleted, but the conditions list could not be refreshed. "
+    "Reopen the database to see the latest conditions."
+)
 CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_THE_CONDITION_FOLDER = (
     "Failed to create the condition folder. {db_locked_hint}"
 )

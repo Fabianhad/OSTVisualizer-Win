@@ -852,13 +852,13 @@ class ProjectWriteService(DatabaseMutationWriteService):
             reload_success=self.reload_and_notify(db_path),
         )
 
-    def delete_conditions(
+    def delete_conditions_result(
         self, db_path: str, bid_uid: str, condition_uids: list[str]
-    ) -> bool:
+    ) -> WriteReloadResult:
         if not condition_uids:
-            return True
+            return WriteReloadResult(write_success=True, reload_success=True)
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path, bid_uid):
-            return False
+            return WriteReloadResult()
         parsed_bid_uid = int(bid_uid) if bid_uid else None
         collection = ResourceRef(
             "conditions_collection", bid_uid or "unknown", parsed_bid_uid
@@ -875,21 +875,28 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 recorder.record(collection, ChangeOperation.UPDATE)
             return success
 
-        mutation = self._execute_database_mutation(db_path, (collection,), delete)
-        success = bool(
-            mutation.outcome_status == MutationOutcomeStatus.COMMITTED
-            and mutation.value
-        )
-        return bool(
-            success
-            and self.reload_conditions_and_notify(
+        try:
+            mutation = self._execute_database_mutation(db_path, (collection,), delete)
+        except Exception as exc:
+            self.logger.exception(
+                "Failed to delete conditions %s in %s", condition_uids, db_path
+            )
+            return WriteReloadResult(failure_reason=str(exc))
+        if (
+            mutation.outcome_status != MutationOutcomeStatus.COMMITTED
+            or not mutation.value
+        ):
+            return WriteReloadResult()
+        return WriteReloadResult(
+            write_success=True,
+            reload_success=self.reload_conditions_and_notify(
                 db_path,
                 bid_uid,
                 condition_uids,
                 [],
                 [ChangeOperation.DELETE],
                 invalidates_undo=True,
-            )
+            ),
         )
 
     def create_condition_result(

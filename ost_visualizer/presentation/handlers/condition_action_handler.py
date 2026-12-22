@@ -47,7 +47,9 @@ from ..texts import (
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_CONDITION,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_THE_CONDITION_FOLDER,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DELETE_CONDITION_FOLDERS,
+    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DELETE_THE_CONDITION,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DELETE_THE_CONDITION_FOLDER,
+    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DELETE_THE_CONDITIONS,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DUPLICATE_THE_CONDITION,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DUPLICATE_THE_CONDITIONS,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_RENAME_THE_CONDITION_FOLDER,
@@ -60,9 +62,11 @@ from ..texts import (
     CONDITION_ACTION_HANDLER_MESSAGE_THE_COMMITTED_CONDITION_RESULT_WAS_INCOMPLETE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_CREATED_BUT_THE,
+    CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_DELETED_BUT_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_DUPLICATED_BUT_THE_CONDITIONS,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_MOVED_BUT_THE_CONDITIONS,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_UPDATED_BUT_THE_CONDITIONS,
+    CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITIONS_WERE_DELETED_BUT_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITIONS_WERE_RENUMBERED_BUT_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_FOLDER_WAS_CREATED_BUT_THE_CONDITIONS,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_FOLDER_WAS_DELETED_BUT_THE,
@@ -1516,9 +1520,7 @@ class ConditionActionHandler:
             message,
         )
 
-    def _report_folder_write_failure(
-        self, title: str, message: str, context: str
-    ) -> None:
+    def _report_write_failure(self, title: str, message: str, context: str) -> None:
         if self._project_data.is_current_bid_locked():
             logger.warning("%s: the active bid is locked", context)
             return
@@ -1612,11 +1614,28 @@ class ConditionActionHandler:
                 ),
             )
             return
-        success = write_service.delete_conditions(
+        result = write_service.delete_conditions_result(
             bid_ref.file_path, bid_ref.bid_uid, confirmed_uids
         )
-        if not success:
-            logger.warning("Failed to delete conditions %s", confirmed_uids)
+        single = len(confirmed_uids) == 1
+        if not result.write_success:
+            template = (
+                CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DELETE_THE_CONDITION
+                if single
+                else CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DELETE_THE_CONDITIONS
+            )
+            self._report_write_failure(
+                CONDITION_ACTION_HANDLER_TITLE_DELETE_CONDITIONS,
+                template.format(db_locked_hint=DB_LOCKED_HINT),
+                f"Failed to delete conditions {confirmed_uids}",
+            )
+            return
+        if result.refresh_failed:
+            self._warn_condition_refresh_failed(
+                CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_DELETED_BUT_THE
+                if single
+                else CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITIONS_WERE_DELETED_BUT_THE
+            )
             return
         self._coordinator.placement.force_exit()
         self._coordinator.ensure_select_mode()
@@ -1760,7 +1779,7 @@ class ConditionActionHandler:
             bid_ref.file_path, bid_ref.bid_uid, folder_name, parent
         )
         if not result.write_success or not result.value:
-            self._report_folder_write_failure(
+            self._report_write_failure(
                 CONDITION_ACTION_HANDLER_TITLE_CREATE_CONDITION_FOLDER,
                 CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_THE_CONDITION_FOLDER.format(
                     db_locked_hint=DB_LOCKED_HINT
@@ -1811,7 +1830,7 @@ class ConditionActionHandler:
             bid_ref.file_path, folder_uid, new_name
         )
         if not result.write_success:
-            self._report_folder_write_failure(
+            self._report_write_failure(
                 CONDITION_ACTION_HANDLER_TITLE_RENAME_CONDITION_FOLDER,
                 CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_RENAME_THE_CONDITION_FOLDER.format(
                     db_locked_hint=DB_LOCKED_HINT
@@ -1952,7 +1971,7 @@ class ConditionActionHandler:
                     folder_count=len(delete_uids), db_locked_hint=DB_LOCKED_HINT
                 )
             )
-            self._report_folder_write_failure(
+            self._report_write_failure(
                 CONDITION_ACTION_HANDLER_TITLE_DELETE_CONDITION_FOLDERS,
                 message,
                 f"Failed to delete condition folders {delete_uids}",

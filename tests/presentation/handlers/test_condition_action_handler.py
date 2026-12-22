@@ -209,11 +209,11 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             def uses_sql_collaboration_mutations(_database_id):
                 return False
 
-            def delete_conditions(self, _file_path, _bid_uid, condition_uids):
+            def delete_conditions_result(self, _file_path, _bid_uid, condition_uids):
                 for uid in condition_uids:
                     conditions.pop(uid, None)
                 sidebar.load_conditions(conditions, {}, "Project")
-                return True
+                return WriteReloadResult(None, True, True)
 
         coordinator = SimpleNamespace(
             ui_access_manager=Access(),
@@ -350,7 +350,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 return False
 
             @staticmethod
-            def delete_conditions(_file_path, _bid_uid, condition_uids):
+            def delete_conditions_result(_file_path, _bid_uid, condition_uids):
                 for uid in condition_uids:
                     conditions.pop(uid, None)
                 if revoke_place_access_after_write:
@@ -359,7 +359,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 # Authoritative projection occurs before the handler installs its
                 # captured fallback selection.
                 toolbar.refresh()
-                return True
+                return WriteReloadResult(None, True, True)
 
         handler = ConditionActionHandler(
             coordinator=coordinator,
@@ -467,7 +467,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             coordinator=coordinator,
             project_write_service=SimpleNamespace(
                 uses_sql_collaboration_mutations=lambda _database_id: False,
-                delete_conditions=lambda *args: delete_calls.append(args) or True,
+                delete_conditions_result=lambda *args: (
+                    delete_calls.append(args) or WriteReloadResult(None, True, True)
+                ),
             ),
             project_read_service=None,
             project_data=SimpleNamespace(
@@ -543,9 +545,12 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         handler._coordinator.placement = SimpleNamespace(
             force_exit=lambda: exits.append(True)
         )
+        handler._project_data.is_current_bid_locked = lambda: False
         handler._write_service = SimpleNamespace(
             uses_sql_collaboration_mutations=lambda _database_id: False,
-            delete_conditions=lambda *args: delete_calls.append(args) or False,
+            delete_conditions_result=lambda *args: (
+                delete_calls.append(args) or WriteReloadResult(None, False, False)
+            ),
         )
         with (
             patch(
@@ -553,12 +558,13 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 "confirm_delete_conditions",
                 lambda _parent, names: [uid for uid, _name in names],
             ),
-            self.assertLogs(
-                "ost_visualizer.presentation.handlers.condition_action_handler",
-                level="WARNING",
-            ),
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "show_error"
+            ) as error,
         ):
             handler.on_delete_requested(["c3"])
+        error.assert_called_once()
         self.assertEqual(delete_calls, [("db.mdb", "bid-1", ["c3"])])
         self.assertEqual(exits, [])
         self.assertEqual(sidebar.get_selected_condition_uids(), ["c3"])
@@ -589,7 +595,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 return True
 
             @staticmethod
-            def delete_conditions(*_args):
+            def delete_conditions_result(*_args):
                 raise _sql_condition_deletion_must_not_run()
 
             @staticmethod
@@ -2765,7 +2771,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             coordinator=coordinator,
             project_write_service=SimpleNamespace(
                 uses_sql_collaboration_mutations=lambda _database_id: False,
-                delete_conditions=lambda *args: writes.append(args) or True,
+                delete_conditions_result=lambda *args: (
+                    writes.append(args) or WriteReloadResult(None, True, True)
+                ),
             ),
             project_read_service=None,
             project_data=SimpleNamespace(
@@ -3374,7 +3382,9 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
                         ),
                     )
                 )
-                delete_conditions = staticmethod(failed("delete conditions.", False))
+                delete_conditions_result = staticmethod(
+                    failed("delete conditions.", WriteReloadResult(None, False, False))
+                )
                 duplicate_conditions_result = staticmethod(
                     failed("duplicate", WriteReloadResult([], False, False))
                 )
@@ -4391,7 +4401,7 @@ class _SecondPassConditions:
             ("create_condition_result", None),
             ("update_condition", SimpleNamespace(success=True, error="")),
             ("duplicate_conditions_result", None),
-            ("delete_conditions", True),
+            ("delete_conditions_result", WriteReloadResult(None, True, True)),
             ("renumber_conditions", True),
             ("renumber_conditions_result", WriteReloadResult(True, True, True)),
             ("create_condition_folder_result", None),
@@ -6447,7 +6457,8 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
                 harness.replacement = replacement
                 self._run(harness, lambda h: h.on_delete_requested(["c1"]))
                 self.assertEqual(
-                    harness.call("delete_conditions"), [(("database", "7", ["c1"]), {})]
+                    harness.call("delete_conditions_result"),
+                    [(("database", "7", ["c1"]), {})],
                 )
                 self.assertEqual(
                     [
@@ -6462,14 +6473,75 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
                     ],
                 )
 
-    def test_access_delete_failure_keeps_the_placement_and_logs(self):
+    def test_access_delete_failure_shows_an_error_and_keeps_the_placement(self):
+        for uids, message in (
+            (
+                ["c1"],
+                "Failed to delete the condition. " + _SECOND_PASS_DB_LOCKED_HINT,
+            ),
+            (
+                ["c1", "c2"],
+                "Failed to delete the conditions. " + _SECOND_PASS_DB_LOCKED_HINT,
+            ),
+        ):
+            with self.subTest(uids=uids):
+                harness = _SecondPassConditions(sql=False)
+                harness.script["delete_conditions_result"] = WriteReloadResult(
+                    None, False, False
+                )
+                with patch(f"{_COND_MODULE}.show_error") as error:
+                    logger = self._run(
+                        harness, lambda h, *, uids=uids: h.on_delete_requested(uids)
+                    )
+                error.assert_called_once_with(
+                    "window",
+                    "Delete Conditions",
+                    message,
+                    context=f"Failed to delete conditions {uids}",
+                    logger=logger,
+                )
+                harness.warning.assert_not_called()
+                self.assertEqual(
+                    [
+                        e
+                        for e in harness.events
+                        if e[0] in ("placement_exit", "highlight")
+                    ],
+                    [],
+                )
+
+    def test_a_failed_access_delete_of_a_locked_bid_only_logs(self):
         harness = _SecondPassConditions(sql=False)
-        harness.script["delete_conditions"] = False
-        logger = self._run(harness, lambda h: h.on_delete_requested(["c1"]))
-        logger.warning.assert_called_once()
-        self.assertEqual(
-            [e for e in harness.events if e[0] in ("placement_exit", "highlight")], []
+        harness.locked = True
+        harness.script["delete_conditions_result"] = WriteReloadResult(
+            None, False, False
         )
+        with patch(f"{_COND_MODULE}.show_error") as error:
+            logger = self._run(harness, lambda h: h.on_delete_requested(["c1"]))
+        error.assert_not_called()
+        logger.warning.assert_called_once()
+
+    def test_an_access_delete_that_cannot_refresh_says_the_conditions_are_deleted(self):
+        for uids, subject in (
+            (["c1"], "The condition was deleted"),
+            (["c1", "c2"], "The conditions were deleted"),
+        ):
+            with self.subTest(uids=uids):
+                harness = _SecondPassConditions(sql=False)
+                harness.script["delete_conditions_result"] = WriteReloadResult(
+                    None, True, False
+                )
+                with patch(f"{_COND_MODULE}.show_error") as error:
+                    self._run(
+                        harness, lambda h, *, uids=uids: h.on_delete_requested(uids)
+                    )
+                error.assert_not_called()
+                harness.warning.assert_called_once_with(
+                    "window",
+                    "Refresh Error",
+                    f"{subject}, but the conditions list could not be refreshed. "
+                    "Reopen the database to see the latest conditions.",
+                )
 
     def test_sql_delete_queues_with_the_confirmed_uids_and_finishes_when_committed(
         self,

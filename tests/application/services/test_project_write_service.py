@@ -4434,7 +4434,11 @@ def _local_rows(d=_Harness.DATABASE):
             {"create_bid": "13"},
             lambda s: s.create_bid_result(d, None, {}),
         ),
-        ("delete_conditions", {}, lambda s: s.delete_conditions(d, "7", ["c1", "c2"])),
+        (
+            "delete_conditions_result",
+            {},
+            lambda s: s.delete_conditions_result(d, "7", ["c1", "c2"]),
+        ),
         (
             "create_condition_folder_result",
             {"insert_condition_folder": "f9"},
@@ -4684,11 +4688,15 @@ def _local_rows(d=_Harness.DATABASE):
         ("insert_takeoffs empty", {}, lambda s: s.insert_takeoffs(d, "7", [])),
         ("delete_projects empty", {}, lambda s: s.delete_projects(d, [])),
         ("move_bids empty", {}, lambda s: s.move_bids(d, [], "4")),
-        ("delete_conditions empty", {}, lambda s: s.delete_conditions(d, "7", [])),
         (
-            "delete_conditions without bid",
+            "delete_conditions_result empty",
             {},
-            lambda s: s.delete_conditions(d, "", ["c1"]),
+            lambda s: s.delete_conditions_result(d, "7", []),
+        ),
+        (
+            "delete_conditions_result without bid",
+            {},
+            lambda s: s.delete_conditions_result(d, "", ["c1"]),
         ),
         ("renumber_conditions empty", {}, lambda s: s.renumber_conditions(d, "7", [])),
         ("save_takeoff_positions empty", {}, lambda s: s.save_takeoff_positions(d, [])),
@@ -5948,8 +5956,9 @@ _LOCAL_EXPECTED = {
         "reload C:/jobs/test.mdb\n"
         "event REFRESH\n"
     ),
-    "delete_conditions": (
-        "result=True\n"
+    "delete_conditions_result": (
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call delete_conditions.execute('C:/jobs/test.mdb', '7', ['c1', 'c2'])\n"
         "request conditions_collection:7@7 child=False editors=False type=project_write\n"
         "value True\n"
@@ -6518,9 +6527,13 @@ _LOCAL_EXPECTED = {
     "insert_takeoffs empty": ("result=[]\n"),
     "delete_projects empty": ("result=True\n"),
     "move_bids empty": ("result=True\n"),
-    "delete_conditions empty": ("result=True\n"),
-    "delete_conditions without bid": (
-        "result=True\n"
+    "delete_conditions_result empty": (
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+    ),
+    "delete_conditions_result without bid": (
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call delete_conditions.execute('C:/jobs/test.mdb', '', ['c1'])\n"
         "request conditions_collection:unknown@None child=False editors=False type=project_write\n"
         "value True\n"
@@ -9172,37 +9185,47 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['project_bids:orphan@None'] records=2 values=['13'] "
         "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
-    "delete_conditions|failure": (
-        "False | "
+    "delete_conditions_result|failure": (
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions|denied": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    "delete_conditions_result|denied": (
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions|locked": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    "delete_conditions_result|locked": (
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions|conflict": (
-        "False | "
+    "delete_conditions_result|conflict": (
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=['conditions_collection:7@7'] records=0 "
         "values=[None] verify=0 reloads=0 "
         "events=['SynchronizationConflictEvent']"
     ),
-    "delete_conditions|unknown": (
-        "False | "
+    "delete_conditions_result|unknown": (
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=3 values=[None] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions|reload_failed": (
-        "False | "
+    "delete_conditions_result|reload_failed": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=3 values=[True] verify=0 reloads=1 events=[]"
     ),
-    "delete_conditions|other_database": (
-        "True | "
+    "delete_conditions_result|other_database": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=3 "
         "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
-    "delete_conditions|equivalent_path": (
-        "True | "
+    "delete_conditions_result|equivalent_path": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:7@7'] records=3 "
         "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
@@ -11289,61 +11312,84 @@ _LOCAL_SCENARIO_EXPECTED = {
     "move_bids empty|equivalent_path": (
         "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions empty|failure": ("no use case is reached"),
-    "delete_conditions empty|denied": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    "delete_conditions_result empty|failure": ("no use case is reached"),
+    "delete_conditions_result empty|denied": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions empty|locked": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    "delete_conditions_result empty|locked": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions empty|conflict": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    "delete_conditions_result empty|conflict": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions empty|unknown": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    "delete_conditions_result empty|unknown": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions empty|reload_failed": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    "delete_conditions_result empty|reload_failed": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions empty|other_database": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    "delete_conditions_result empty|other_database": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions empty|equivalent_path": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    "delete_conditions_result empty|equivalent_path": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions without bid|failure": (
-        "False | "
+    "delete_conditions_result without bid|failure": (
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions without bid|denied": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    "delete_conditions_result without bid|denied": (
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions without bid|locked": (
-        "True | "
+    "delete_conditions_result without bid|locked": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=2 "
         "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
-    "delete_conditions without bid|conflict": (
-        "False | "
+    "delete_conditions_result without bid|conflict": (
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=['conditions_collection:unknown@None'] records=0 "
         "values=[None] verify=0 reloads=0 "
         "events=['SynchronizationConflictEvent']"
     ),
-    "delete_conditions without bid|unknown": (
-        "False | "
+    "delete_conditions_result without bid|unknown": (
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
-    "delete_conditions without bid|reload_failed": (
-        "False | "
+    "delete_conditions_result without bid|reload_failed": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=2 values=[True] verify=0 reloads=1 events=[]"
     ),
-    "delete_conditions without bid|other_database": (
-        "True | "
+    "delete_conditions_result without bid|other_database": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=2 "
         "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
-    "delete_conditions without bid|equivalent_path": (
-        "True | "
+    "delete_conditions_result without bid|equivalent_path": (
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=2 "
         "values=[True] verify=0 reloads=1 events=['ConditionsChangedEvent']"
     ),
@@ -16416,9 +16462,9 @@ class ConditionFolderLockedBidParityTests(unittest.TestCase):
             (
                 "delete conditions.",
                 {},
-                lambda s, d, b: s.delete_conditions(d, b, ["c1", "c2"]),
-                True,
-                False,
+                lambda s, d, b: s.delete_conditions_result(d, b, ["c1", "c2"]),
+                (None, True, True),
+                (None, False, False),
                 lambda s, d, b, cb: s.queue_conditions_delete(d, b, ["c1", "c2"], cb),
             ),
             (
@@ -16522,6 +16568,22 @@ class ConditionFolderLockedBidParityTests(unittest.TestCase):
                 )
                 self.assertEqual(callbacks, [])
                 self._assert_untouched(harness)
+
+    def test_a_condition_delete_the_database_refuses_is_logged_and_reported_as_a_failure(
+        self,
+    ):
+        refused = RuntimeError("Too few parameters. Expected 1.")
+        harness = _Harness({"delete_conditions": refused}, sql=False)
+        with self.assertLogs(harness.service.logger, "ERROR") as logs:
+            result = harness.service.delete_conditions_result(
+                _Harness.DATABASE, "7", ["c1"]
+            )
+        self.assertEqual(
+            result, WriteReloadResult(None, False, False, failure_reason=str(refused))
+        )
+        self.assertIs(logs.records[0].exc_info[1], refused)
+        self.assertEqual(harness.reloads, [])
+        self.assertEqual(harness.events.published, [])
 
     def test_a_locked_active_bid_of_another_database_is_not_blocked(self):
         for operation in self._operations():

@@ -11012,12 +11012,12 @@ class SummaryTabCoordinatorTests(unittest.TestCase):
             def uses_sql_collaboration_mutations(_database_id):
                 return False
 
-            def delete_conditions(self, _file_path, _bid_uid, condition_uids):
+            def delete_conditions_result(self, _file_path, _bid_uid, condition_uids):
                 for uid in condition_uids:
                     conditions.pop(uid, None)
                 condition_event_projections.append("conditions_changed")
                 reload_summary()
-                return True
+                return WriteReloadResult(None, True, True)
 
         class FakeSidebar:
             def window(self):

@@ -157,6 +157,10 @@
 - **A page without a usable order number no longer stops an OST export.** If
   the stored order number of one page was empty or had decimals, the whole
   export ended with an error. Such a page is now exported in its place.
+- **A condition that cannot be deleted now says so.** If deleting a condition
+  failed, for example because the database was locked, nothing was shown and the
+  condition stayed. An error message now appears. If the condition was deleted
+  but the bid could not be refreshed, a warning says that instead.
 - **A damaged workspace file no longer stops loading.** A saved toolbar and
   sidebar layout from an earlier version that was damaged in one rare way
   could raise an error while the settings were read. It is now skipped over
