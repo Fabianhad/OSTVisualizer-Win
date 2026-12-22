@@ -1233,7 +1233,7 @@ class VisualizeWithThreejsPipelineTests(unittest.TestCase):
 def _extract_js_function(source, name):
     start = source.index(f"function {name}(")
     depth = 0
-    for index in range(source.index("{", start), len(source)):
+    for index in range(source.index(") {", start) + 2, len(source)):
         if source[index] == "{":
             depth += 1
         elif source[index] == "}":

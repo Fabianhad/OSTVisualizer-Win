@@ -358,6 +358,7 @@
     }
 
     #player {
+      container-type: inline-size;
       width: 100%;
       max-width: 720px;
       display: flex;
@@ -390,12 +391,45 @@
     }
 
     #player-status {
-      flex: 1 1 90px;
+      flex: 1 1 100%;
       min-width: 0;
-      text-align: right;
+      display: flex;
+      flex-wrap: wrap;
+      white-space: pre;
+    }
+
+    #player-volume,
+    #player-step {
+      flex: none;
+    }
+
+    #player-label {
+      flex: 1 1 160px;
+      min-width: 0;
+      display: flex;
+    }
+
+    #player-group {
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
-      white-space: nowrap;
+    }
+
+    @container (min-width: 660px) {
+      #player-status {
+        flex: 1 1 auto;
+        flex-wrap: nowrap;
+        justify-content: flex-end;
+      }
+
+      #player-label {
+        display: contents;
+      }
+
+      #player-group {
+        flex: 0 1 max-content;
+        width: 4ch;
+      }
     }
 
     #player-position {
@@ -552,13 +586,22 @@
     }
 
     .visibility-name {
+      flex: 1;
       min-width: 0;
-      overflow-wrap: anywhere;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .visibility-volume {
+      flex: none;
+      font-family: var(--f-mono);
+      font-size: 12px;
+      white-space: nowrap;
     }
 
     .visibility-select {
       flex: none;
-      margin-left: auto;
       padding: 4px 6px;
       font-size: 11px;
     }
@@ -717,7 +760,9 @@
           <button type="button" id="player-slower">Slower</button>
           <output id="player-speed" aria-label="Speed">1x</output>
           <button type="button" id="player-faster">Faster</button>
-          <output id="player-status" aria-live="off"></output>
+          <output id="player-status" aria-live="off"><span id="player-volume"></span
+            ><span id="player-label"><span id="player-group"></span
+            ><span id="player-step"></span></span></output>
           <input id="player-position" type="range" min="1" max="1" step="1" value="1"
             aria-label="Animation position" />
         </div>
@@ -883,6 +928,9 @@
     const fasterButton = document.getElementById("player-faster");
     const playerSpeed = document.getElementById("player-speed");
     const playerStatus = document.getElementById("player-status");
+    const playerVolume = document.getElementById("player-volume");
+    const playerGroup = document.getElementById("player-group");
+    const playerStep = document.getElementById("player-step");
     const playerPosition = document.getElementById("player-position");
     const planView = document.getElementById("plan-view");
     const planContent = document.getElementById("plan-content");
@@ -925,7 +973,9 @@
       "Drag to orbit, scroll or pinch to zoom, right-drag or two fingers to pan.";
     const TIP_PLAN = "Drag to pan, scroll or pinch to zoom.";
     const VISIBILITY_GROUPS = ["layer", "condition", "area"];
+    const CUBIC_FEET_PER_CUBIC_YARD = 27;
     let visibilityGroup = "layer";
+    let groupVolumes = new Map();
     let edgesEnabled = viewOptions.edges === true;
     // Tower cranes (sceneData.tower_cranes) are visual only; this toggle hides them all.
     let towerCraneEnabled = viewOptions.tower_crane !== false;
@@ -1320,7 +1370,8 @@
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.checked = entry.visible;
-      checkbox.setAttribute("aria-label", entry.name);
+      const volumeText = formatCubicYards(groupVolumes.get(entry.uid) || 0);
+      checkbox.setAttribute("aria-label", `${entry.name}, ${volumeText}`);
       checkbox.addEventListener("change", () => {
         setGroupVisible(registry, entry.uid, checkbox.checked);
       });
@@ -1338,7 +1389,10 @@
         row.append(checkbox, name);
       }
 
-      row.append(createGroupSelectButton(entry));
+      const volume = document.createElement("span");
+      volume.className = "visibility-volume";
+      volume.textContent = volumeText;
+      row.append(volume, createGroupSelectButton(entry));
       rows.set(entry.uid, row);
       return row;
     }
@@ -1462,6 +1516,11 @@
       conditionRows.clear();
       areaRows.clear();
       updateVisibilityGroupOptions();
+      groupVolumes = sumGroupVolumes(
+        sceneElements,
+        (element) => element[`${visibilityGroup}Uid`],
+        (element) => elementStats(element.object).volumeCf,
+      );
       let entryCount = 0;
       if (visibilityGroup === "condition") {
         entryCount = renderConditionSection();
@@ -1523,6 +1582,8 @@
       playBuildUp: true,
       playGroupUid: "",
       playGroupName: "",
+      playVolume: 0,
+      playTotalVolume: 0,
     };
     const CLICK_MOVE_LIMIT = 4;
     const TAP_MOVE_LIMIT = 8;
@@ -1632,16 +1693,19 @@
       groupUidOf,
       selectedUid,
       restName,
+      volumeOf,
     ) {
       const groups = new Map(
         entries.map((entry) => [
           entry.uid,
-          { uid: entry.uid, name: entry.name, ids: [] },
+          { uid: entry.uid, name: entry.name, ids: [], volume: 0 },
         ]),
       );
-      const rest = { uid: "", name: restName, ids: [] };
-      elements.forEach((element) => {
-        (groups.get(groupUidOf(element)) || rest).ids.push(element.id);
+      const rest = { uid: "", name: restName, ids: [], volume: 0 };
+      const groupOf = (element) => groups.get(groupUidOf(element)) || rest;
+      elements.forEach((element) => groupOf(element).ids.push(element.id));
+      sumGroupVolumes(elements, groupOf, volumeOf).forEach((volume, group) => {
+        group.volume = volume;
       });
       return [...groups.values(), rest].filter(
         (group) =>
@@ -1654,8 +1718,11 @@
       const steps = new Map(
         groups.flatMap((group, index) => group.ids.map((id) => [id, index + 1])),
       );
+      const volumes = [0];
+      groups.forEach((group, i) => volumes.push(volumes[i] + group.volume));
       return {
         count: groups.length,
+        volumeThrough: (step) => volumes[step],
         stepOf: (id) => steps.get(id) || 0,
         stepOfGroup: (uid) => groups.findIndex((group) => group.uid === uid) + 1,
         groupAt: (step) => groups[step - 1],
@@ -1686,6 +1753,8 @@
               playStep: step,
               playCount: timeline.count,
               playGroupName: step ? timeline.groupAt(step).name : "",
+              playVolume: timeline.volumeThrough(step),
+              playTotalVolume: timeline.volumeThrough(timeline.count),
             },
             patch,
           ),
@@ -1771,12 +1840,25 @@
       return controller;
     }
 
+    function playbackStatusParts(state) {
+      const count = state.playCount;
+      if (!count) return { volume: "", name: "", step: "Nothing to play" };
+      const stopped = state.playStatus === "stopped";
+      const total = formatCubicYards(state.playTotalVolume);
+      const volume = stopped
+        ? total
+        : `${formatCubicYards(state.playVolume)} of ${total}`;
+      const groupCount = count === 1 ? "1 group" : `${count} groups`;
+      return {
+        volume: state.playTotalVolume > 0 ? `${volume}   ` : "",
+        name: stopped ? "" : state.playGroupName,
+        step: stopped ? groupCount : `: ${state.playStep} of ${count}`,
+      };
+    }
+
     function playbackStatusText(state) {
-      if (!state.playCount) return "Nothing to play";
-      if (state.playStatus === "stopped") {
-        return state.playCount === 1 ? "1 group" : `${state.playCount} groups`;
-      }
-      return `${state.playGroupName}: ${state.playStep} of ${state.playCount}`;
+      const { volume, name, step } = playbackStatusParts(state);
+      return volume + name + step;
     }
 
     // The theme color farthest from the element's own, so it always stands out.
@@ -1803,6 +1885,7 @@
           (element) => element[`${visibilityGroup}Uid`],
           groupUid,
           FALLBACK_VISIBILITY_NAME,
+          (element) => elementStats(element.object).volumeCf,
         ),
       ),
     );
@@ -1833,11 +1916,14 @@
         state.playSpeed === PLAY_SPEEDS[PLAY_SPEEDS.length - 1];
       playButton.textContent = playing ? "Pause" : "Play";
       playerSpeed.textContent = `${state.playSpeed}x`;
-      playerStatus.textContent = playbackStatusText(state);
-      playerStatus.title = playerStatus.textContent;
+      const { volume, name, step } = playbackStatusParts(state);
+      playerVolume.textContent = volume;
+      playerGroup.textContent = name;
+      playerStep.textContent = step;
+      playerStatus.title = playbackStatusText(state);
       playerPosition.max = String(Math.max(state.playCount, 1));
       playerPosition.value = String(state.playStep);
-      playerPosition.setAttribute("aria-valuetext", playerStatus.textContent);
+      playerPosition.setAttribute("aria-valuetext", playerStatus.title);
     }
 
     const takeoffs2D = Array.isArray(sceneData.takeoffs_2d)
@@ -4977,6 +5063,39 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
       );
     }
 
+    function formatCubicYards(volumeCf) {
+      const text = (volumeCf / CUBIC_FEET_PER_CUBIC_YARD).toLocaleString(
+        undefined,
+        {
+          minimumFractionDigits: volumeCf === 0 ? 0 : 1,
+          maximumFractionDigits: 1,
+        },
+      );
+      return `${text} CY`;
+    }
+
+    function sumGroupVolumes(elements, groupUidOf, volumeOf) {
+      const totals = new Map();
+      elements.forEach((element) => {
+        const volume = volumeOf(element);
+        if (!Number.isFinite(volume)) return;
+        const uid = groupUidOf(element);
+        totals.set(uid, (totals.get(uid) || 0) + volume);
+      });
+      return totals;
+    }
+
+    function elementStats(object) {
+      const data = object.userData;
+      if (data.hoverGeometry && data.hoverStats === undefined) {
+        data.hoverStats = elementHoverStats(
+          data.hoverGeometry.positions,
+          data.hoverGeometry.index,
+        );
+      }
+      return data.hoverStats || {};
+    }
+
     // Line 1: the condition name. Line 2: elevations, plan area and volume,
     // three spaces apart; a missing value leaves its field out. Null means the
     // navigation hint.
@@ -4991,7 +5110,7 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
         );
       }
       if (Number.isFinite(info.volumeCf)) {
-        fields.push(`${(info.volumeCf / 27).toFixed(1)} CY`);
+        fields.push(formatCubicYards(info.volumeCf));
       }
       const name = `<b>${escapeHtml(info.name)}</b>`;
       return fields.length
@@ -4999,26 +5118,18 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
         : name;
     }
 
-    // Elements carry their stats (computed once); caps use their element's;
-    // cranes show the condition name only.
+    // Caps use their element's stats; cranes show the condition name only.
     function hoverInfo(hit) {
       if (!hit) return null;
       const data = hit.object.userData;
       const source = data.hoverOf || hit.object;
-      const geometry = source.userData.hoverGeometry;
-      if (geometry && source.userData.hoverStats === undefined) {
-        source.userData.hoverStats = elementHoverStats(
-          geometry.positions,
-          geometry.index,
-        );
-      }
       return Object.assign(
         {
           name: data.hoverName,
           bottom: source.userData.hoverBottom,
           top: source.userData.hoverTop,
         },
-        source.userData.hoverStats || {},
+        elementStats(source),
       );
     }
 
@@ -5105,6 +5216,8 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
           "playCount",
           "playSpeed",
           "playGroupName",
+          "playVolume",
+          "playTotalVolume",
         )
       ) {
         renderPlayer(state);

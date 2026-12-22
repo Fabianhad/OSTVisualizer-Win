@@ -30,6 +30,8 @@ _HOVER_FUNCTIONS = (
     "sectionCutRemovesPoint",
     "firstHoverHit",
     "elementHoverStats",
+    "elementStats",
+    "formatCubicYards",
     "escapeHtml",
     "hoverTipHtml",
     "hoverInfo",
@@ -158,6 +160,7 @@ class HoverTipScriptTests(unittest.TestCase):
         )
         script = f"""
         const TIP_3D = {json.dumps(HINT)};
+        const CUBIC_FEET_PER_CUBIC_YARD = 27;
         const sectionCutUniform = {{value: {{
           x: {cut}[0], y: {cut}[1], z: {cut}[2], w: {cut}[3] }} }};
         {functions}

@@ -648,7 +648,13 @@ infrastructure ----------|
   native datum (`hover_elevations`: bottom = lowest point, top = its upward
   faces; `geometries[].hover_bottom` / `hover_top`); plan area and volume are
   computed once per element in the page (`elementHoverStats`, closed meshes
-  only). A missing value leaves its field out. Otherwise it shows the navigation hint. `pointermove` only
+  only). Each row of the Visibility panel shows the CY of its group:
+  `sumGroupVolumes` adds the cubic feet of the same per-element stats
+  (`elementStats`, cached) and `formatCubicYards` converts and rounds once, for the
+  rows and the tip alike, so never add rounded values or compute a volume a second
+  way. The total ignores filters, pages and playback; cranes and open meshes add
+  nothing, and an element counts once, in its one layer, condition and area.
+  A missing value leaves its field out. Otherwise it shows the navigation hint. `pointermove` only
   stores the position; `animate()` raycasts at most once per frame, skipping
   hidden objects and the cut-away side, and naming caps and cranes.
 - Selection and animation in the HTML export: all their state is in one
@@ -677,7 +683,15 @@ infrastructure ----------|
   over. Choosing a group or another Show by starts from the beginning in the same
   play status; a filter, page or crane change keeps the place in the current
   group, or in the nearest earlier one still there; Stop shows the whole model;
-  Plan pauses.
+  Plan pauses. The player text starts with the CY of the steps up to the current one
+  (`playVolume`, in both modes) and of the whole played scope (`playTotalVolume`).
+  `buildPlaybackGroups` adds them with `sumGroupVolumes` from the visible elements
+  only, so with every filter on they agree with the rows, and with filters they may
+  be lower. A scope without volume shows no CY. `playbackStatusParts` keeps the
+  group name apart, because it is the only part the layout may cut. The text has
+  its own line under the buttons; the `@container` rule moves it to the right of
+  the button row when the player is wide enough, and `width: 4ch` on
+  `#player-group` is the least room a name needs to stay there.
   `animate()` is the only clock and passes the frame time to
   `playback.advance`, which counts a gap over 250 ms as 250 ms, so add no timer.
   The export still loads its fonts, three.js and pdf.js from the network; the

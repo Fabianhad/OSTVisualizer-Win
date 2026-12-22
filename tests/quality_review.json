@@ -40899,7 +40899,8 @@
         "2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): no test changed; test_every_inline_script_parses failed on HEAD a2c32217 because {{APP_THEME}} was split by a formatter in the committed template, and passes after the placeholder fix."
       ],
       "changes_2026-12-22": [
-        "2026-12-22 HTML export selection and animation player: the section-cut test expects a fifth clipped material, the outline of the selected element."
+        "2026-12-22 HTML export selection and animation player: the section-cut test expects a fifth clipped material, the outline of the selected element.",
+        "2026-12-22 HTML export cubic yards per group: the shared _extract_js_function starts at the function body, so a default parameter such as options = {} no longer ends it early; no test changed."
       ]
     },
     "tests/presentation/visualization/renderers/threejs/test_two_d_takeoff_processor.py": {
@@ -50284,6 +50285,9 @@
     "tests/presentation/visualization/renderers/threejs/test_hover_text.py": {
       "changes_2026-12-14": [
         "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 HTML export cubic yards per group: the script tests load elementStats and formatCubicYards, which hoverInfo and hoverTipHtml now use; no expected value changed."
       ]
     },
     "tests/presentation/visualization/renderers/threejs/test_tower_crane_scene.py": {
@@ -51103,7 +51107,8 @@
         "PlanTileMathReferenceTests.test_the_viewer_selection_and_geometry_match_the_python_reference": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): the viewer selection and geometry match the python reference. Errored first on the template without the functions (11 of 12; the size check passed on HEAD as intended); 21 template mutants killed in memory."
       },
       "changes_2026-12-22": [
-        "2026-12-22 HTML export selection and animation player: TEMPLATE_BYTES_BUDGET raised from 155,000 to 175,000: the player and selection added about 24 KB of template text; the test still refuses images and a second PDF."
+        "2026-12-22 HTML export selection and animation player: TEMPLATE_BYTES_BUDGET raised from 155,000 to 175,000: the player and selection added about 24 KB of template text; the test still refuses images and a second PDF.",
+        "2026-12-22 HTML export player text beside the buttons: TEMPLATE_BYTES_BUDGET raised from 175,000 to 175,200 for the layout rule (the template is 175,131 bytes)."
       ]
     },
     "tests/presentation/visualization/native_plan_tiles_support.py": {
@@ -51967,10 +51972,38 @@
         "ViewerWiringTests.test_selection_and_hover_share_picking_and_the_quantities_text": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: selection and hover share picking and the quantities text. Failed first on the template without the feature.",
         "ViewerWiringTests.test_the_player_is_a_labelled_group_of_native_controls": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the player is a labelled group of native controls. Failed first on the template without the feature.",
         "ExportedFileTests.test_the_same_model_gives_the_same_file": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the same model gives the same file. Guard on the generated file; it holds on HEAD too.",
-        "ExportedFileTests.test_the_file_names_no_address_beyond_the_libraries_it_already_loads": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the file names no address beyond the libraries it already loads. Guard on the generated file; it holds on HEAD too."
+        "ExportedFileTests.test_the_file_names_no_address_beyond_the_libraries_it_already_loads": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the file names no address beyond the libraries it already loads. Guard on the generated file; it holds on HEAD too.",
+        "GroupVolumeTests.test_a_volume_has_one_decimal_and_thousands_separators_and_zero_is_plain": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: a volume has one decimal and thousands separators and zero is plain. Its class failed first on the template without the totals.",
+        "GroupVolumeTests.test_a_total_is_rounded_once_after_adding": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: a total is rounded once after adding. Its class failed first on the template without the totals.",
+        "GroupVolumeTests.test_items_without_a_volume_add_nothing": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: items without a volume add nothing. Its class failed first on the template without the totals.",
+        "GroupVolumeTests.test_each_mode_shows_the_totals_of_its_groups": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: each mode shows the totals of its groups. Its class failed first on the template without the totals.",
+        "GroupVolumeTests.test_the_mode_the_list_falls_back_to_gets_its_own_totals": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: the mode the list falls back to gets its own totals. Its class failed first on the template without the totals.",
+        "GroupVolumeTests.test_filters_pages_and_the_animation_do_not_change_the_totals": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: filters pages and the animation do not change the totals. Its class failed first on the template without the totals.",
+        "GroupVolumeTests.test_a_group_of_one_element_reads_as_the_info_box_does": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: a group of one element reads as the info box does. Its class failed first on the template without the totals.",
+        "GroupVolumeTests.test_an_element_is_measured_only_once": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: an element is measured only once. Its class failed first on the template without the totals.",
+        "GroupVolumeTests.test_a_row_reads_out_its_volume_and_keeps_its_tooltip_and_button": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: a row reads out its volume and keeps its tooltip and button. Its class failed first on the template without the totals.",
+        "GroupVolumeTests.test_long_names_are_cut_and_the_volume_keeps_its_width": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: long names are cut and the volume keeps its width. Its class failed first on the template without the totals.",
+        "GroupVolumeTests.test_an_exported_model_totals_the_cut_meshes_it_shows": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: an exported model totals the cut meshes it shows. Its class failed first on the template without the totals.",
+        "PlaybackGroupTests.test_an_unassigned_group_without_a_volume_counts_as_zero": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: an unassigned group without a volume counts as zero. Added for a surviving mutant.",
+        "PlaybackControllerTests.test_the_volume_comes_three_spaces_before_the_step_label": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: the volume comes three spaces before the step label. Failed first on the template without the player volumes.",
+        "PlaybackControllerTests.test_only_the_group_name_is_the_part_that_may_be_cut": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: only the group name is the part that may be cut. Failed first on the template without the player volumes.",
+        "PlaybackVolumeTests.test_each_step_adds_the_volume_of_its_group_in_both_modes": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: each step adds the volume of its group in both modes. Failed first on the template without the player volumes.",
+        "PlaybackVolumeTests.test_scrubbing_restart_and_stop_recompute_the_progress": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: scrubbing restart and stop recompute the progress. Failed first on the template without the player volumes.",
+        "PlaybackVolumeTests.test_a_chosen_group_has_its_own_total": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: a chosen group has its own total. Failed first on the template without the player volumes.",
+        "PlaybackVolumeTests.test_a_filter_change_recomputes_both_numbers_at_the_same_place": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: a filter change recomputes both numbers at the same place. Failed first on the template without the player volumes.",
+        "PlaybackVolumeTests.test_the_text_does_not_change_between_two_steps": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: the text does not change between two steps. Failed first on the template without the player volumes.",
+        "GroupVolumeTests.test_the_player_counts_the_visible_meshes_the_rows_count": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: the player counts the visible meshes the rows count. Failed first on the template without the player volumes.",
+        "GroupVolumeTests.test_the_page_shows_the_whole_text_and_updates_it_with_the_volume": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: the page shows the whole text and updates it with the volume. Failed first on the template without the player volumes.",
+        "ViewerWiringTests.test_the_player_text_follows_its_volumes_and_is_not_announced": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: the player text follows its volumes and is not announced. Failed first on the template without the player volumes.",
+        "ViewerWiringTests.test_the_player_cuts_the_group_name_but_never_a_number": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: the player cuts the group name but never a number. Failed first on the template without the player volumes.",
+        "ViewerWiringTests.test_a_wide_player_puts_its_text_at_the_right_of_the_button_row": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player text beside the buttons: pins the container rule; failed first on the template without it. Whether the text really fits is checked in a browser only.",
+        "ViewerWiringTests.test_the_player_keeps_buttons_speed_text_and_slider_in_this_order": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player text beside the buttons: guards the order and the full-width slider, which also held before."
       },
       "changes_2026-12-22": [
-        "2026-12-22 HTML export animation plays whole groups: the per-element timeline tests were replaced; removed: PlaybackOrderTests.test_groups_follow_the_list_and_items_go_from_the_lowest_up, PlaybackOrderTests.test_the_order_does_not_depend_on_the_input_order, PlaybackOrderTests.test_a_selected_group_plays_alone, PlaybackOrderTests.test_a_big_model_plays_within_a_minute_at_normal_speed, PlaybackOrderTests.test_the_group_name_is_that_of_the_last_shown_item, PlaybackControllerTests.test_play_reveals_one_item_at_a_time_through_the_groups, PlaybackControllerTests.test_restart_plays_from_the_beginning_in_every_state, PlaybackControllerTests.test_play_at_the_end_starts_over, PlaybackControllerTests.test_scrubbing_shows_exactly_that_many_items, PlaybackControllerTests.test_choosing_a_group_starts_it_from_the_beginning_in_the_same_state, PlaybackControllerTests.test_a_filter_change_continues_after_the_last_shown_item, PlaybackControllerTests.test_a_filter_change_keeps_a_part_step_and_a_finished_playback, PlaybackControllerTests.test_items_outside_the_played_group_are_hidden_and_plain_objects_stay, PlaybackControllerTests.test_the_status_text_names_the_group_and_the_count."
+        "2026-12-22 HTML export animation plays whole groups: the per-element timeline tests were replaced; removed: PlaybackOrderTests.test_groups_follow_the_list_and_items_go_from_the_lowest_up, PlaybackOrderTests.test_the_order_does_not_depend_on_the_input_order, PlaybackOrderTests.test_a_selected_group_plays_alone, PlaybackOrderTests.test_a_big_model_plays_within_a_minute_at_normal_speed, PlaybackOrderTests.test_the_group_name_is_that_of_the_last_shown_item, PlaybackControllerTests.test_play_reveals_one_item_at_a_time_through_the_groups, PlaybackControllerTests.test_restart_plays_from_the_beginning_in_every_state, PlaybackControllerTests.test_play_at_the_end_starts_over, PlaybackControllerTests.test_scrubbing_shows_exactly_that_many_items, PlaybackControllerTests.test_choosing_a_group_starts_it_from_the_beginning_in_the_same_state, PlaybackControllerTests.test_a_filter_change_continues_after_the_last_shown_item, PlaybackControllerTests.test_a_filter_change_keeps_a_part_step_and_a_finished_playback, PlaybackControllerTests.test_items_outside_the_played_group_are_hidden_and_plain_objects_stay, PlaybackControllerTests.test_the_status_text_names_the_group_and_the_count.",
+        "2026-12-22 HTML export cubic yards per group: GroupVolumeTests added; it runs the page's own list, filter and playback functions under Node with a small stand-in for the document.",
+        "2026-12-22 HTML export player cubic yards: PlaybackVolumeTests and 7 other tests added; the group, timeline and initial-state tests also expect the volumes; the panel tests build the playback from the page's own statement instead of a copy.",
+        "2026-12-22 HTML export player text beside the buttons: 2 structure tests added."
       ]
     },
     "tests/integration/docking/test_float_cursor.py": {
@@ -53758,6 +53791,30 @@
       "suites": "the docking, cursor, workspace and Pan sidebar tests, the dock host, sidebar, menu, main window and component builder modules, tests/architecture; the native classes of test_float_cursor with QT_QPA_PLATFORM=windows, one process per test; test_dock_hunt seeds 0-2999 and test_sidebar_panel_hunt seeds 0-1999, no failures; cheap guards",
       "mutation": "16 native mutants of dock_widgets.cpp built from a copy outside the repository and loaded in memory, all killed by the offscreen tests",
       "native_module": "ost_dock rebuilt"
+    },
+    "round_2026-12-22_export_group_volumes": {
+      "round": "2026-12-22 HTML export cubic yards per group",
+      "base_commit": "d4d9f05e",
+      "full_suite": "not run, by rule",
+      "suites": "the visualization, rendering and theme test folders, tests/architecture and the wording guard test; cheap guards",
+      "mutation": "24 template mutants in memory over the totals, the formatting, the rows and the name style, all killed",
+      "browser": "headless Edge with generated scenes: three modes, playing and Hide All, 61 rows with long names at 1280, 360 and 320 px, both themes, 6,000 elements and 432,000 triangles"
+    },
+    "round_2026-12-22_export_player_volume": {
+      "round": "2026-12-22 HTML export player cubic yards",
+      "base_commit": "d4d9f05e",
+      "full_suite": "not run, by rule",
+      "suites": "the visualization, rendering and theme test folders, tests/architecture and the wording guard test; cheap guards",
+      "mutation": "30 template mutants in memory over the volumes, the text, its drawing and its layout; 29 killed at first, 1 needed a new test case; all are killed",
+      "browser": "headless Edge with generated scenes: three modes, play to the end, scrubbing, filters, crane, Stop, both themes, long names and 61 groups at 1280, 900, 360 and 320 px"
+    },
+    "round_2026-12-22_export_player_layout": {
+      "round": "2026-12-22 HTML export player text beside the buttons",
+      "base_commit": "d4d9f05e",
+      "full_suite": "not run, by rule",
+      "suites": "the visualization, rendering and theme test folders, tests/architecture and the wording guard test; cheap guards",
+      "mutation": "14 template mutants in memory over the layout rules and the control order, all killed",
+      "browser": "headless Edge with a generated scene: eight player states at 1600, 1280, 900, 600, 360 and 320 px, both themes, and the width at which the text moves beside the buttons"
     }
   },
   "skip_observations": [

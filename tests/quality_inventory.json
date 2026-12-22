@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
   "module_count": 746,
-  "method_count": 21962,
+  "method_count": 21987,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -231150,7 +231150,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/rendering/test_export_plan_tiles.py": {
-      "sha256": "3a0adafae389adbb313785510ac1741cd777416cd828a2a783f346d16b582e8f",
+      "sha256": "a1b5d44bffba27b55dce3849029d14a9618edf1265a6c69a1a12a3ab4aa6cefd",
       "methods": [
         {
           "name": "PlanTileMathReferenceTests.test_the_viewer_selection_and_geometry_match_the_python_reference",
@@ -231550,11 +231550,11 @@
       "duplicate_method_names": []
     },
     "tests/integration/rendering/test_export_viewer_controls.py": {
-      "sha256": "efe884d756bd45b090567b3b92d8218fcfcfb9c295d0ebe9db9c52113aa6f0b7",
+      "sha256": "41db5fe7a1f0bc3eb29b1a57337267eabd355841a58fa9f343cfdbccea1b559c",
       "methods": [
         {
           "name": "ViewerStoreTests.test_subscribers_hear_real_changes_once_with_both_states",
-          "line": 110,
+          "line": 115,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231570,7 +231570,7 @@
         },
         {
           "name": "ViewerStoreTests.test_the_initial_state_is_not_shared_between_stores",
-          "line": 122,
+          "line": 127,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231586,7 +231586,7 @@
         },
         {
           "name": "SelectionTests.test_a_click_selects_switches_and_clears",
-          "line": 148,
+          "line": 155,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231602,7 +231602,7 @@
         },
         {
           "name": "SelectionTests.test_selecting_or_clearing_drops_the_hover_info",
-          "line": 164,
+          "line": 171,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231618,7 +231618,7 @@
         },
         {
           "name": "SelectionTests.test_hover_info_is_ignored_while_something_is_selected",
-          "line": 176,
+          "line": 183,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231634,7 +231634,7 @@
         },
         {
           "name": "SelectionTests.test_a_selection_that_is_no_longer_shown_is_cleared",
-          "line": 195,
+          "line": 202,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231650,7 +231650,7 @@
         },
         {
           "name": "SelectionTests.test_the_highlight_is_the_theme_color_that_differs_most",
-          "line": 212,
+          "line": 219,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231666,7 +231666,7 @@
         },
         {
           "name": "PressTrackerTests.test_a_still_click_gives_its_position",
-          "line": 237,
+          "line": 244,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231682,7 +231682,7 @@
         },
         {
           "name": "PressTrackerTests.test_a_drag_is_not_a_click_even_when_it_returns",
-          "line": 245,
+          "line": 252,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231698,7 +231698,7 @@
         },
         {
           "name": "PressTrackerTests.test_other_buttons_a_second_finger_and_a_cancel_are_not_clicks",
-          "line": 260,
+          "line": 267,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231714,7 +231714,7 @@
         },
         {
           "name": "PressTrackerTests.test_one_press_is_one_click",
-          "line": 288,
+          "line": 295,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231730,7 +231730,7 @@
         },
         {
           "name": "PressTrackerTests.test_a_tap_allows_more_movement_but_a_long_press_is_not_a_tap",
-          "line": 294,
+          "line": 301,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231746,7 +231746,7 @@
         },
         {
           "name": "ViewerKeyTests.test_escape_clears_and_space_plays_unless_a_control_uses_the_key",
-          "line": 314,
+          "line": 321,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231762,7 +231762,7 @@
         },
         {
           "name": "ViewerKeyTests.test_only_controls_with_their_own_space_key_keep_it",
-          "line": 331,
+          "line": 338,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231778,7 +231778,7 @@
         },
         {
           "name": "PlaybackGroupTests.test_groups_follow_the_list_without_empty_ones_and_unassigned_is_last",
-          "line": 354,
+          "line": 362,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231794,7 +231794,7 @@
         },
         {
           "name": "PlaybackGroupTests.test_there_is_no_unassigned_group_when_every_item_has_one",
-          "line": 365,
+          "line": 378,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -231810,8 +231810,24 @@
           "second_pass_note": ""
         },
         {
+          "name": "PlaybackGroupTests.test_an_unassigned_group_without_a_volume_counts_as_zero",
+          "line": 385,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: an unassigned group without a volume counts as zero. Added for a surviving mutant.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "PlaybackGroupTests.test_a_selected_group_plays_alone",
-          "line": 372,
+          "line": 392,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231827,7 +231843,7 @@
         },
         {
           "name": "PlaybackGroupTests.test_the_timeline_has_one_step_per_group",
-          "line": 376,
+          "line": 398,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231843,7 +231859,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_each_step_adds_a_whole_group_and_the_end_pauses",
-          "line": 395,
+          "line": 431,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231859,7 +231875,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_one_group_at_a_time_hides_the_previous_group_until_the_end",
-          "line": 424,
+          "line": 460,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231875,7 +231891,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_time_counts_not_frames",
-          "line": 450,
+          "line": 486,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231891,7 +231907,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_a_long_gap_between_frames_moves_a_quarter_second_at_most",
-          "line": 461,
+          "line": 497,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231907,7 +231923,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_pause_keeps_the_place_and_the_paused_time_does_not_count",
-          "line": 471,
+          "line": 507,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231923,7 +231939,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_pause_does_nothing_unless_playing",
-          "line": 493,
+          "line": 529,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231939,7 +231955,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_stop_shows_the_whole_model_and_nothing_runs_afterwards",
-          "line": 497,
+          "line": 533,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231955,7 +231971,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_restart_plays_from_the_first_group_in_every_state",
-          "line": 517,
+          "line": 553,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231971,7 +231987,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_play_starts_over_once_everything_is_shown",
-          "line": 528,
+          "line": 564,
           "assertions": [
             "self.assertEqual"
           ],
@@ -231987,7 +232003,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_toggle_plays_and_pauses",
-          "line": 551,
+          "line": 587,
           "assertions": [
             "self.assertEqual"
           ],
@@ -232003,7 +232019,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_scrubbing_forward_adds_groups_and_back_removes_them",
-          "line": 559,
+          "line": 595,
           "assertions": [
             "self.assertEqual"
           ],
@@ -232019,7 +232035,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_the_clock_waits_while_the_slider_is_held",
-          "line": 582,
+          "line": 618,
           "assertions": [
             "self.assertEqual"
           ],
@@ -232035,7 +232051,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_speed_steps_between_a_quarter_and_four_times",
-          "line": 601,
+          "line": 637,
           "assertions": [
             "self.assertEqual"
           ],
@@ -232051,7 +232067,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_a_chosen_group_is_one_step_that_ends_paused",
-          "line": 614,
+          "line": 650,
           "assertions": [
             "self.assertEqual"
           ],
@@ -232067,7 +232083,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_choosing_a_group_starts_from_the_beginning_in_the_same_state",
-          "line": 632,
+          "line": 668,
           "assertions": [
             "self.assertEqual"
           ],
@@ -232083,7 +232099,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_a_filter_change_keeps_the_place_in_the_current_group",
-          "line": 654,
+          "line": 690,
           "assertions": [
             "self.assertEqual"
           ],
@@ -232099,7 +232115,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_a_filter_change_inside_a_group_and_after_the_end_moves_nothing",
-          "line": 677,
+          "line": 713,
           "assertions": [
             "self.assertEqual"
           ],
@@ -232115,7 +232131,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_nothing_to_play_stops_and_refuses_every_command",
-          "line": 700,
+          "line": 736,
           "assertions": [
             "self.assertEqual"
           ],
@@ -232131,7 +232147,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_objects_that_are_no_element_stay_during_playback",
-          "line": 710,
+          "line": 746,
           "assertions": [
             "self.assertEqual"
           ],
@@ -232147,7 +232163,7 @@
         },
         {
           "name": "PlaybackControllerTests.test_the_status_text_names_the_group_and_its_step",
-          "line": 719,
+          "line": 755,
           "assertions": [
             "self.assertEqual"
           ],
@@ -232162,8 +232178,345 @@
           "second_pass_note": ""
         },
         {
+          "name": "PlaybackControllerTests.test_the_volume_comes_three_spaces_before_the_step_label",
+          "line": 767,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: the volume comes three spaces before the step label. Failed first on the template without the player volumes.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_only_the_group_name_is_the_part_that_may_be_cut",
+          "line": 793,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: only the group name is the part that may be cut. Failed first on the template without the player volumes.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackVolumeTests.test_each_step_adds_the_volume_of_its_group_in_both_modes",
+          "line": 823,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.subTest",
+            "self.volumes_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: each step adds the volume of its group in both modes. Failed first on the template without the player volumes.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackVolumeTests.test_scrubbing_restart_and_stop_recompute_the_progress",
+          "line": 849,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.volumes_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: scrubbing restart and stop recompute the progress. Failed first on the template without the player volumes.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackVolumeTests.test_a_chosen_group_has_its_own_total",
+          "line": 869,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.volumes_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: a chosen group has its own total. Failed first on the template without the player volumes.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackVolumeTests.test_a_filter_change_recomputes_both_numbers_at_the_same_place",
+          "line": 891,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.volumes_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: a filter change recomputes both numbers at the same place. Failed first on the template without the player volumes.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackVolumeTests.test_the_text_does_not_change_between_two_steps",
+          "line": 912,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.volumes_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: the text does not change between two steps. Failed first on the template without the player volumes.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_the_player_counts_the_visible_meshes_the_rows_count",
+          "line": 1057,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.panel_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: the player counts the visible meshes the rows count. Failed first on the template without the player volumes.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_the_page_shows_the_whole_text_and_updates_it_with_the_volume",
+          "line": 1088,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.panel_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: the page shows the whole text and updates it with the volume. Failed first on the template without the player volumes.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_a_volume_has_one_decimal_and_thousands_separators_and_zero_is_plain",
+          "line": 1107,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: a volume has one decimal and thousands separators and zero is plain. Its class failed first on the template without the totals.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_a_total_is_rounded_once_after_adding",
+          "line": 1125,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: a total is rounded once after adding. Its class failed first on the template without the totals.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_items_without_a_volume_add_nothing",
+          "line": 1135,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: items without a volume add nothing. Its class failed first on the template without the totals.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_each_mode_shows_the_totals_of_its_groups",
+          "line": 1144,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.panel_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: each mode shows the totals of its groups. Its class failed first on the template without the totals.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_the_mode_the_list_falls_back_to_gets_its_own_totals",
+          "line": 1164,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.panel_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: the mode the list falls back to gets its own totals. Its class failed first on the template without the totals.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_filters_pages_and_the_animation_do_not_change_the_totals",
+          "line": 1170,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.panel_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: filters pages and the animation do not change the totals. Its class failed first on the template without the totals.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_a_group_of_one_element_reads_as_the_info_box_does",
+          "line": 1188,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.panel_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: a group of one element reads as the info box does. Its class failed first on the template without the totals.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_an_element_is_measured_only_once",
+          "line": 1201,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.panel_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: an element is measured only once. Its class failed first on the template without the totals.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_a_row_reads_out_its_volume_and_keeps_its_tooltip_and_button",
+          "line": 1213,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.panel_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: a row reads out its volume and keeps its tooltip and button. Its class failed first on the template without the totals.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_long_names_are_cut_and_the_volume_keeps_its_width",
+          "line": 1238,
+          "assertions": [
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "' '.join",
+            "css.split",
+            "css.split('.visibility-name {', 1)[1].split",
+            "css.split('.visibility-volume {', 1)[1].split",
+            "self.assertIn",
+            "self.html.split"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: long names are cut and the volume keeps its width. Its class failed first on the template without the totals.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GroupVolumeTests.test_an_exported_model_totals_the_cut_meshes_it_shows",
+          "line": 1253,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Path",
+            "Takeoff",
+            "_embedded_scene",
+            "export_html",
+            "json.dumps",
+            "same_type_negative_takeoffs",
+            "self.assertEqual",
+            "self.run_js",
+            "str",
+            "target.read_text",
+            "tempfile.TemporaryDirectory"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export cubic yards per group: an exported model totals the cut meshes it shows. Its class failed first on the template without the totals.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "ViewerWiringTests.test_the_drawing_loop_is_the_only_clock",
-          "line": 742,
+          "line": 1287,
           "assertions": [
             "self.assertInFunction",
             "self.assertEqual",
@@ -232183,7 +232536,7 @@
         },
         {
           "name": "ViewerWiringTests.test_filters_playback_and_selection_share_one_visibility_path",
-          "line": 749,
+          "line": 1294,
           "assertions": [
             "self.assertInFunction",
             "self.assertInFunction",
@@ -232200,7 +232553,7 @@
         },
         {
           "name": "ViewerWiringTests.test_every_change_of_the_shown_groups_is_drawn",
-          "line": 761,
+          "line": 1306,
           "assertions": [
             "self.assertInFunction"
           ],
@@ -232214,8 +232567,99 @@
           "second_pass_note": ""
         },
         {
+          "name": "ViewerWiringTests.test_the_player_text_follows_its_volumes_and_is_not_announced",
+          "line": 1313,
+          "assertions": [
+            "self.assertInFunction",
+            "self.assertIn"
+          ],
+          "calls": [
+            "_compact_code",
+            "self.assertIn",
+            "self.assertInFunction"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: the player text follows its volumes and is not announced. Failed first on the template without the player volumes.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ViewerWiringTests.test_the_player_cuts_the_group_name_but_never_a_number",
+          "line": 1328,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "' '.join",
+            "css.split",
+            "css.split(f'{selector} {{', 1)[1].split",
+            "rule",
+            "rule('#player-volume, #player-step').strip",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.html.split"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player cubic yards: the player cuts the group name but never a number. Failed first on the template without the player volumes.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ViewerWiringTests.test_a_wide_player_puts_its_text_at_the_right_of_the_button_row",
+          "line": 1341,
+          "assertions": [
+            "self.assertIn",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "' '.join",
+            "css.split",
+            "css.split('#player {', 1)[1].split",
+            "css.split('@container (min-width: 660px) {', 1)[1].split",
+            "rule.strip",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.html.split",
+            "wide.split"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player text beside the buttons: pins the container rule; failed first on the template without it. Whether the text really fits is checked in a browser only.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ViewerWiringTests.test_the_player_keeps_buttons_speed_text_and_slider_in_this_order",
+          "line": 1360,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIn"
+          ],
+          "calls": [
+            "' '.join",
+            "' '.join(self.html.split()).split",
+            "re.findall",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.html.split",
+            "self.html.split('id=\"player\"', 1)[1].split",
+            "slider.split"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export player text beside the buttons: guards the order and the full-width slider, which also held before.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "ViewerWiringTests.test_the_slider_moves_only_between_two_or_more_groups",
-          "line": 768,
+          "line": 1378,
           "assertions": [
             "self.assertInFunction"
           ],
@@ -232230,7 +232674,7 @@
         },
         {
           "name": "ViewerWiringTests.test_selection_and_hover_share_picking_and_the_quantities_text",
-          "line": 776,
+          "line": 1386,
           "assertions": [
             "self.assertInFunction",
             "self.assertInFunction",
@@ -232250,7 +232694,7 @@
         },
         {
           "name": "ViewerWiringTests.test_the_player_is_a_labelled_group_of_native_controls",
-          "line": 786,
+          "line": 1396,
           "assertions": [
             "self.assertRegex",
             "self.assertIn"
@@ -232269,7 +232713,7 @@
         },
         {
           "name": "ExportedFileTests.test_the_same_model_gives_the_same_file",
-          "line": 811,
+          "line": 1421,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -232289,7 +232733,7 @@
         },
         {
           "name": "ExportedFileTests.test_the_file_names_no_address_beyond_the_libraries_it_already_loads",
-          "line": 822,
+          "line": 1432,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn"
@@ -514059,11 +514503,11 @@
       "duplicate_method_names": []
     },
     "tests/presentation/visualization/renderers/threejs/test_hover_text.py": {
-      "sha256": "7b7d2cbdd9d0e750fa0876482f25a24ec01a84c40311cd9f228a61c609b12396",
+      "sha256": "10cb222ffbda757045476ee252bf425fb9cccbb6b769ba699b4a1a9291fbe1f1",
       "methods": [
         {
           "name": "HoverElevationTests.test_elevations_use_the_app_formatter_to_the_nearest_eighth",
-          "line": 65,
+          "line": 67,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -514084,7 +514528,7 @@
         },
         {
           "name": "HoverElevationTests.test_negative_values_and_rounding_to_zero",
-          "line": 85,
+          "line": 87,
           "assertions": [
             "self.assertEqual"
           ],
@@ -514103,7 +514547,7 @@
         },
         {
           "name": "HoverElevationTests.test_a_flat_top_is_one_value_and_a_sloped_top_a_range",
-          "line": 99,
+          "line": 101,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -514122,7 +514566,7 @@
         },
         {
           "name": "HoverElevationTests.test_missing_geometry_has_no_elevations",
-          "line": 109,
+          "line": 111,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone"
@@ -514139,7 +514583,7 @@
         },
         {
           "name": "HoverElevationTests.test_the_export_geometry_carries_name_and_elevation_text",
-          "line": 113,
+          "line": 115,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -514161,7 +514605,7 @@
         },
         {
           "name": "HoverElevationTests.test_the_condition_name_drops_its_elevation_suffix",
-          "line": 122,
+          "line": 124,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -514178,7 +514622,7 @@
         },
         {
           "name": "HoverTipScriptTests.test_an_element_shows_its_name_then_elevations_area_and_volume",
-          "line": 171,
+          "line": 174,
           "assertions": [
             "self.assertEqual"
           ],
@@ -514194,7 +514638,7 @@
         },
         {
           "name": "HoverTipScriptTests.test_a_sloped_top_range_is_shown_as_given",
-          "line": 185,
+          "line": 188,
           "assertions": [
             "self.assertEqual"
           ],
@@ -514210,7 +514654,7 @@
         },
         {
           "name": "HoverTipScriptTests.test_nothing_under_the_pointer_gives_the_hint",
-          "line": 198,
+          "line": 201,
           "assertions": [
             "self.assertEqual",
             "self.assertIn"
@@ -514230,7 +514674,7 @@
         },
         {
           "name": "HoverTipScriptTests.test_a_hovered_element_combines_app_elevations_and_page_stats",
-          "line": 205,
+          "line": 208,
           "assertions": [
             "self.assertEqual"
           ],
@@ -514246,7 +514690,7 @@
         },
         {
           "name": "HoverTipScriptTests.test_missing_values_leave_their_fields_out",
-          "line": 221,
+          "line": 224,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -514264,7 +514708,7 @@
         },
         {
           "name": "HoverTipScriptTests.test_hidden_objects_and_the_cut_away_side_are_skipped",
-          "line": 238,
+          "line": 241,
           "assertions": [
             "self.assertEqual"
           ],
@@ -514280,7 +514724,7 @@
         },
         {
           "name": "HoverTipScriptTests.test_picking_is_throttled_to_the_animation_frame_and_styled",
-          "line": 257,
+          "line": 260,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -514466,7 +514910,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/visualization/renderers/threejs/test_threejs_renderer.py": {
-      "sha256": "ca3f0369412152711d01ff5c9662f15a008df747f5cd991df548d49c8f009d60",
+      "sha256": "b37f52038bfe9ff2b106ebdd9e301364a747da15dc7c9f67e8de978334f373a1",
       "methods": [
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_offers_section_cut_sliders_next_to_edges",
@@ -553048,7 +553492,7 @@
     }
   },
   "discovery": {
-    "count": 22003,
+    "count": 22028,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.integration.docking.test_sidebar_panels.PanelContract.test_a_restart_returns_it_where_it_was",

@@ -16,6 +16,7 @@ from ost_visualizer.presentation.visualization.renderers.threejs.threejs_rendere
 from tests.helpers import skips
 from tests.presentation.visualization.exporters.boolean_rule_support import (
     export_html,
+    same_type_negative_takeoffs,
 )
 from tests.presentation.visualization.renderers.threejs.test_threejs_renderer import (
     _MINIMAL_SCENE,
@@ -34,7 +35,10 @@ _FUNCTIONS = (
     "buildPlaybackGroups",
     "createPlaybackTimeline",
     "createPlaybackController",
+    "playbackStatusParts",
     "playbackStatusText",
+    "formatCubicYards",
+    "sumGroupVolumes",
     "pickHighlightColor",
 )
 _CONSTANTS = (
@@ -45,6 +49,7 @@ _CONSTANTS = (
     "PLAY_SPEEDS",
     "PLAY_STEP_SECONDS",
     "PLAY_MAX_FRAME_MS",
+    "CUBIC_FEET_PER_CUBIC_YARD",
 )
 _KNOWN_ADDRESSES = {
     "https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap",
@@ -57,9 +62,9 @@ _KNOWN_ADDRESSES = {
 _PLAYBACK_JS = """
 const store = createViewerStore(INITIAL_VIEWER_STATE);
 let groups = [
-  { uid: "a", name: "Area A", ids: ["a1", "a2", "a3"] },
-  { uid: "b", name: "Area B", ids: ["b1", "b2"] },
-  { uid: "c", name: "Area C", ids: ["c1"] },
+  { uid: "a", name: "Area A", ids: ["a1", "a2", "a3"], volume: 27 * 100 },
+  { uid: "b", name: "Area B", ids: ["b1", "b2"], volume: 0 },
+  { uid: "c", name: "Area C", ids: ["c1"], volume: 27 * 20.5 },
 ];
 const playback = createPlaybackController(store, (uid) =>
   createPlaybackTimeline(groups.filter((group) => !uid || group.uid === uid)));
@@ -140,6 +145,8 @@ class ViewerStoreTests(_ViewerLogicTestCase):
                 "playBuildUp": True,
                 "playGroupUid": "",
                 "playGroupName": "",
+                "playVolume": 0,
+                "playTotalVolume": 0,
             },
         )
 
@@ -341,14 +348,15 @@ class ViewerKeyTests(_ViewerLogicTestCase):
 
 class PlaybackGroupTests(_ViewerLogicTestCase):
     ELEMENTS = """
-        const element = (id, areaUid) => ({ id, areaUid });
+        const element = (id, areaUid, volume) => ({ id, areaUid, volume });
         const elements = [
-          element("roof", "a2"), element("wall", "a1"), element("loose", ""),
-          element("pad", "a1"), element("odd", "gone"),
+          element("roof", "a2", null), element("wall", "a1", 5), element("loose", "", 1),
+          element("pad", "a1", 7), element("odd", "gone", 2),
         ];
         const entries = [{ uid: "a1", name: "One" }, { uid: "empty", name: "Empty" }, { uid: "a2", name: "Two" }];
         const build = (selected, list = elements) =>
-          buildPlaybackGroups(list, entries, (item) => item.areaUid, selected, "Unassigned");
+          buildPlaybackGroups(list, entries, (item) => item.areaUid, selected, "Unassigned",
+            (item) => item.volume);
     """
 
     def test_groups_follow_the_list_without_empty_ones_and_unassigned_is_last(self):
@@ -356,9 +364,14 @@ class PlaybackGroupTests(_ViewerLogicTestCase):
         self.assertEqual(
             out[0],
             [
-                {"uid": "a1", "name": "One", "ids": ["wall", "pad"]},
-                {"uid": "a2", "name": "Two", "ids": ["roof"]},
-                {"uid": "", "name": "Unassigned", "ids": ["loose", "odd"]},
+                {"uid": "a1", "name": "One", "ids": ["wall", "pad"], "volume": 12},
+                {"uid": "a2", "name": "Two", "ids": ["roof"], "volume": 0},
+                {
+                    "uid": "",
+                    "name": "Unassigned",
+                    "ids": ["loose", "odd"],
+                    "volume": 3,
+                },
             ],
         )
 
@@ -369,22 +382,45 @@ class PlaybackGroupTests(_ViewerLogicTestCase):
         self.assertEqual([group["uid"] for group in out[0]], ["a1", "a2"])
         self.assertEqual(out[1], [])
 
+    def test_an_unassigned_group_without_a_volume_counts_as_zero(self):
+        out = self.run_js(
+            self.ELEMENTS
+            + 'out.push(build("", [element("crane", "", null)])[0].volume);'
+        )
+        self.assertEqual(out, [0])
+
     def test_a_selected_group_plays_alone(self):
         out = self.run_js(self.ELEMENTS + 'out.push(build("a2"), build("empty"));')
-        self.assertEqual(out, [[{"uid": "a2", "name": "Two", "ids": ["roof"]}], []])
+        self.assertEqual(
+            out, [[{"uid": "a2", "name": "Two", "ids": ["roof"], "volume": 0}], []]
+        )
 
     def test_the_timeline_has_one_step_per_group(self):
         out = self.run_js(
             """
             const timeline = createPlaybackTimeline([
-              { uid: "a", name: "A", ids: ["1", "2"] }, { uid: "b", name: "B", ids: ["3"] }]);
+              { uid: "a", name: "A", ids: ["1", "2"], volume: 0.1 },
+              { uid: "b", name: "B", ids: ["3"], volume: 0.2 }]);
             out.push(timeline.count, ["1", "2", "3", "x"].map((id) => timeline.stepOf(id)));
             out.push(["a", "b", "x"].map((uid) => timeline.stepOfGroup(uid)));
             out.push([1, 2].map((step) => timeline.groupAt(step).name));
-            out.push(createPlaybackTimeline([]).count);
+            out.push([0, 1, 2].map((step) => timeline.volumeThrough(step)));
+            const empty = createPlaybackTimeline([]);
+            out.push(empty.count, empty.volumeThrough(0));
             """
         )
-        self.assertEqual(out, [2, [1, 1, 2, 0], [1, 2, 0], ["A", "B"], 0])
+        self.assertEqual(
+            out,
+            [
+                2,
+                [1, 1, 2, 0],
+                [1, 2, 0],
+                ["A", "B"],
+                [0, 0.1, 0.1 + 0.2],
+                0,
+                0,
+            ],
+        )
 
 
 class PlaybackControllerTests(_ViewerLogicTestCase):
@@ -728,6 +764,515 @@ class PlaybackControllerTests(_ViewerLogicTestCase):
             out, ["Nothing to play", "1 group", "8 groups", "East: 2 of 8"]
         )
 
+    def test_the_volume_comes_three_spaces_before_the_step_label(self):
+        out = self.run_js(
+            """
+            const text = (patch) => playbackStatusText(Object.assign({}, INITIAL_VIEWER_STATE,
+              { playCount: 16, playStep: 4, playGroupName: "1st-PT4-SG #3",
+                playVolume: 493 * 27, playTotalVolume: 3743 * 27 }, patch));
+            out.push(text({ playStatus: "paused" }), text({ playStatus: "playing" }));
+            out.push(text({ playCount: 3 }));
+            out.push(text({ playStatus: "paused", playVolume: 0 }));
+            out.push(text({ playStatus: "paused", playVolume: 0, playTotalVolume: 0 }));
+            out.push(text({ playVolume: 0, playTotalVolume: 0 }));
+            """
+        )
+        playing = "493.0 CY of 3,743.0 CY   1st-PT4-SG #3: 4 of 16"
+        self.assertEqual(
+            out,
+            [
+                playing,
+                playing,
+                "3,743.0 CY   3 groups",
+                "0 CY of 3,743.0 CY   1st-PT4-SG #3: 4 of 16",
+                "1st-PT4-SG #3: 4 of 16",
+                "16 groups",
+            ],
+        )
+
+    def test_only_the_group_name_is_the_part_that_may_be_cut(self):
+        out = self.run_js(
+            """
+            const parts = (patch) => playbackStatusParts(Object.assign({}, INITIAL_VIEWER_STATE,
+              { playCount: 2, playStep: 1, playGroupName: "East", playVolume: 27,
+                playTotalVolume: 54 }, patch));
+            out.push(parts({ playStatus: "playing" }), parts({}));
+            """
+        )
+        self.assertEqual(
+            out,
+            [
+                {"volume": "1.0 CY of 2.0 CY   ", "name": "East", "step": ": 1 of 2"},
+                {"volume": "2.0 CY   ", "name": "", "step": "2 groups"},
+            ],
+        )
+
+
+class PlaybackVolumeTests(_ViewerLogicTestCase):
+    """The volumes are 100, 0 and 20.5 CY."""
+
+    def volumes_js(self, body):
+        return self.play_js(
+            """
+            const cy = () => [store.get().playVolume, store.get().playTotalVolume]
+              .map((volume) => volume / 27);
+            """
+            + body
+        )
+
+    def test_each_step_adds_the_volume_of_its_group_in_both_modes(self):
+        for mode in ("true", "false"):
+            with self.subTest(build_up=mode):
+                out = self.volumes_js(
+                    f"""
+                    store.set({{ playBuildUp: {mode} }});
+                    playback.play(); start();
+                    out.push(cy());
+                    run(2100); out.push(cy());
+                    run(2000); out.push(cy());
+                    run(2000); out.push(cy(), store.get().playStatus);
+                    out.push(store.get().playVolume === store.get().playTotalVolume);
+                    """
+                )
+                self.assertEqual(
+                    out,
+                    [
+                        [100, 120.5],
+                        [100, 120.5],
+                        [120.5, 120.5],
+                        [120.5, 120.5],
+                        "paused",
+                        True,
+                    ],
+                )
+
+    def test_scrubbing_restart_and_stop_recompute_the_progress(self):
+        out = self.volumes_js(
+            """
+            playback.seek(3); out.push(cy());
+            playback.seek(1); out.push(cy());
+            playback.seek(3); playback.restart(); out.push(cy());
+            playback.seek(3); playback.stop(); out.push(cy()[1], playbackStatusText(store.get()));
+            """
+        )
+        self.assertEqual(
+            out,
+            [
+                [120.5, 120.5],
+                [100, 120.5],
+                [100, 120.5],
+                120.5,
+                "120.5 CY   3 groups",
+            ],
+        )
+
+    def test_a_chosen_group_has_its_own_total(self):
+        out = self.volumes_js(
+            """
+            playback.seek(2);
+            for (const uid of ["c", "b", ""]) {
+              playback.setGroup(uid);
+              out.push(cy(), playbackStatusText(store.get()));
+            }
+            """
+        )
+        self.assertEqual(
+            out,
+            [
+                [20.5, 20.5],
+                "20.5 CY of 20.5 CY   Area C: 1 of 1",
+                [0, 0],
+                "Area B: 1 of 1",
+                [100, 120.5],
+                "100.0 CY of 120.5 CY   Area A: 1 of 3",
+            ],
+        )
+
+    def test_a_filter_change_recomputes_both_numbers_at_the_same_place(self):
+        out = self.volumes_js(
+            """
+            playback.seek(3);
+            groups = groups.map((group) => group.uid === "a"
+              ? Object.assign({}, group, { ids: ["a1"], volume: 27 * 40 }) : group);
+            playback.rescope();
+            out.push(cy(), store.get().playStep);
+            groups = groups.slice(1);
+            playback.rescope();
+            out.push(cy(), store.get().playGroupName);
+            groups = [];
+            playback.rescope();
+            out.push(cy(), playbackStatusText(store.get()));
+            """
+        )
+        self.assertEqual(
+            out,
+            [[60.5, 60.5], 3, [20.5, 20.5], "Area C", [0, 0], "Nothing to play"],
+        )
+
+    def test_the_text_does_not_change_between_two_steps(self):
+        out = self.volumes_js(
+            """
+            playback.play(); start();
+            let changes = 0;
+            store.subscribe((state, before) => {
+              if (playbackStatusText(state) !== playbackStatusText(before)) changes += 1;
+            });
+            run(1900); out.push(changes);
+            run(300); out.push(changes);
+            """
+        )
+        self.assertEqual(out, [0, 1])
+
+
+_VOLUME_FUNCTIONS = (
+    "elementHoverStats",
+    "elementStats",
+)
+_PANEL_FUNCTIONS = (
+    *_VOLUME_FUNCTIONS,
+    "escapeHtml",
+    "hoverTipHtml",
+    "hoverInfo",
+    "compareByName",
+    "compareConditionEntries",
+    "isGroupVisible",
+    "isObjectVisible",
+    "isObjectShown",
+    "setRenderedObjectVisible",
+    "renderObjectVisibility",
+    "applyObjectVisibility",
+    "updateVisibilityRows",
+    "setGroupVisible",
+    "setRegistryVisible",
+    "getVisibilityGroupRegistry",
+    "createVisibilityRow",
+    "createGroupSelectButton",
+    "renderGroupSelection",
+    "renderVisibilitySection",
+    "groupConditionEntries",
+    "renderConditionSection",
+    "getListedGroupEntries",
+    "updateVisibilityGroupOptions",
+    "buildLayerPanel",
+    "setVisibilityGroup",
+    "renderPlayer",
+)
+_BOX_MESH_JS = """
+const boxMesh = (cubicYards, open = false) => {
+  const w = 36, h = 36, d = 36 * cubicYards;
+  const positions = [0,0,0, w,0,0, w,h,0, 0,h,0, 0,0,d, w,0,d, w,h,d, 0,h,d];
+  const index = [0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4, 3,6,2, 3,7,6,
+    1,2,6, 1,6,5, 0,4,7, 0,7,3];
+  return { positions, index: open ? index.slice(3) : index };
+};
+"""
+_PANEL_JS = (
+    _BOX_MESH_JS
+    + """
+class Node_ {
+  constructor(tag) {
+    Object.assign(this, { tag, children: [], attributes: {}, listeners: {},
+      dataset: {}, style: {}, className: "", textContent: "" });
+    this.classList = { toggle() {} };
+  }
+  append(...nodes) { this.children.push(...nodes); }
+  appendChild(node) { this.children.push(node); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  addEventListener(name, run) { this.listeners[name] = run; }
+  set innerHTML(_text) { this.children = []; }
+  all() { return this.children.flatMap((node) => [node, ...node.all()]); }
+  querySelectorAll(query) {
+    return this.all().filter((node) => `.${node.className.split(" ")[0]}` === query);
+  }
+  querySelector(query) {
+    return this.all().find((node) =>
+      query.startsWith("input") ? node.tag === "input"
+        : node.className.split(" ").includes(query.slice(1)));
+  }
+}
+const document = { createElement: (tag) => new Node_(tag) };
+const layerList = new Node_("div");
+const visibilityGroupSelect = { value: "", options: VISIBILITY_GROUPS.map((value) => ({ value })) };
+const layerShowAll = {}, layerHideAll = {};
+const layerRows = new Map(), conditionRows = new Map(), areaRows = new Map();
+const updatePageComboRows = () => {};
+const refs = (names) => new Map(names.map(([uid, name], refNo) =>
+  [uid, { uid, name, visible: true, refNo }]));
+const layerVisibility = refs([["l1", "Concrete"], ["l2", "Cranes"], ["__unlayered__", "Unlayered"]]);
+const conditionVisibility = refs([["c1", "Slab"], ["c2", "Wall"]]);
+const areaVisibility = refs([["a1", "East"], ["a2", "West"]]);
+const page3dVisibility = refs([["p1", "First"], ["p2", "Second"]]);
+let towerCraneEnabled = true;
+const visibilityObjects = [];
+const sceneElements = new Map();
+const add = (id, layerUid, conditionUid, areaUid, pageUid, mesh) => {
+  const userData = { elementId: id, layerUid, conditionUid, areaUid, pageUid,
+    usesPage3dVisibility: true, hoverName: id, hoverGeometry: mesh };
+  const object = { isObject3D: true, visible: true, userData };
+  visibilityObjects.push(object);
+  sceneElements.set(id, { id, layerUid, conditionUid, areaUid, object });
+};
+add("m1", "l1", "c1", "a1", "p1", boxMesh(1000));
+add("m2", "l1", "c2", "a1", "p2", boxMesh(234.56));
+add("m3", "__unlayered__", "c2", "", "p1", boxMesh(2.25));
+add("open", "l1", "c1", "a2", "p1", boxMesh(50, true));
+add("crane", "l2", "c1", "a2", "p1", undefined);
+let visibilityGroup = "layer";
+let groupVolumes = new Map();
+const viewerStore = createViewerStore(INITIAL_VIEWER_STATE);
+const selection = createSelectionController(viewerStore, () => true);
+PAGE_PLAYBACK
+const rows = () => [...layerRows.values(), ...conditionRows.values(), ...areaRows.values()];
+const texts = () => rows().map((row) => ["visibility-name", "visibility-volume"]
+  .map((name) => row.querySelector(`.${name}`).textContent).join(": "));
+buildLayerPanel();
+"""
+)
+_LAYER_TEXTS = ["Concrete: 1,234.6 CY", "Cranes: 0 CY", "Unlayered: 2.3 CY"]
+
+
+class GroupVolumeTests(_ViewerLogicTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.logic = "\n".join(
+            [cls.logic]
+            + [
+                _js_constant(cls.html, name)
+                for name in (
+                    "VISIBILITY_GROUPS",
+                    "FALLBACK_VISIBILITY_NAME",
+                    "UNASSIGNED_CDN_TYPE_UID",
+                    "UNASSIGNED_CDN_TYPE_NAME",
+                )
+            ]
+            + [_extract_js_function(cls.html, name) for name in _PANEL_FUNCTIONS]
+        )
+
+    def panel_js(self, body):
+        start = self.html.index("const playback = createPlaybackController(")
+        playback = self.html[start : self.html.index("\n    );", start) + 7]
+        return self.run_js(_PANEL_JS.replace("PAGE_PLAYBACK", playback) + body)
+
+    def test_the_player_counts_the_visible_meshes_the_rows_count(self):
+        out = self.panel_js(
+            """
+            const text = () => playbackStatusText(viewerStore.get());
+            out.push(text());
+            playback.seek(1); out.push(text());
+            playback.seek(3); out.push(text());
+            setVisibilityGroup("area"); out.push(text());
+            playback.seek(3); out.push(text());
+            page3dVisibility.get("p2").visible = false;
+            applyObjectVisibility(); out.push(text());
+            playback.setGroup("a1"); out.push(text());
+            setGroupVisible(areaVisibility, "a1", false); out.push(text());
+            playback.setGroup(""); out.push(text());
+            """
+        )
+        self.assertEqual(
+            out,
+            [
+                "1,236.8 CY   3 groups",
+                "1,234.6 CY of 1,236.8 CY   Concrete: 1 of 3",
+                "1,236.8 CY of 1,236.8 CY   Unlayered: 3 of 3",
+                "1,234.6 CY of 1,236.8 CY   East: 1 of 3",
+                "1,236.8 CY of 1,236.8 CY   Unassigned: 3 of 3",
+                "1,002.3 CY of 1,002.3 CY   Unassigned: 3 of 3",
+                "1,000.0 CY of 1,000.0 CY   East: 1 of 1",
+                "Nothing to play",
+                "2.3 CY   2 groups",
+            ],
+        )
+
+    def test_the_page_shows_the_whole_text_and_updates_it_with_the_volume(self):
+        out = self.panel_js(
+            """
+            const control = () => new Node_("control");
+            const [player, playButton, restartButton, stopButton, slowerButton, fasterButton,
+              playerSpeed, playerStatus, playerVolume, playerGroup, playerStep,
+              playerPosition] = Array.from({ length: 12 }, control);
+            playback.seek(1);
+            renderPlayer(viewerStore.get());
+            out.push([playerVolume, playerGroup, playerStep].map((part) => part.textContent));
+            out.push(playerStatus.title, playerPosition.attributes["aria-valuetext"]);
+            """
+        )
+        full = "1,234.6 CY of 1,236.8 CY   Concrete: 1 of 3"
+        self.assertEqual(
+            out,
+            [["1,234.6 CY of 1,236.8 CY   ", "Concrete", ": 1 of 3"], full, full],
+        )
+
+    def test_a_volume_has_one_decimal_and_thousands_separators_and_zero_is_plain(self):
+        out = self.run_js(
+            "for (const yards of [0, 0.04, 0.06, 12, 124.46, 999.96, 1234567.89])"
+            " out.push(formatCubicYards(yards * 27));"
+        )
+        self.assertEqual(
+            out,
+            [
+                "0 CY",
+                "0.0 CY",
+                "0.1 CY",
+                "12.0 CY",
+                "124.5 CY",
+                "1,000.0 CY",
+                "1,234,567.9 CY",
+            ],
+        )
+
+    def test_a_total_is_rounded_once_after_adding(self):
+        out = self.run_js(
+            """
+            const items = [0.04, 0.04, 0.04].map((yards) => ({ uid: "a", cf: yards * 27 }));
+            const total = sumGroupVolumes(items, (item) => item.uid, (item) => item.cf);
+            out.push(formatCubicYards(total.get("a")));
+            """
+        )
+        self.assertEqual(out, ["0.1 CY"])
+
+    def test_items_without_a_volume_add_nothing(self):
+        out = self.run_js(
+            """
+            const items = [["a", 5], ["a", null], ["a", undefined], ["a", NaN], ["b", null], ["", 7]];
+            out.push(Array.from(sumGroupVolumes(items, (item) => item[0], (item) => item[1])));
+            """
+        )
+        self.assertEqual(out, [[["a", 5], ["", 7]]])
+
+    def test_each_mode_shows_the_totals_of_its_groups(self):
+        out = self.panel_js(
+            """
+            out.push(texts());
+            for (const mode of ["condition", "area", "layer"]) {
+              setVisibilityGroup(mode);
+              out.push(texts());
+            }
+            """
+        )
+        self.assertEqual(
+            out,
+            [
+                _LAYER_TEXTS,
+                ["Slab: 1,000.0 CY", "Wall: 236.8 CY"],
+                ["East: 1,234.6 CY", "West: 0 CY"],
+                _LAYER_TEXTS,
+            ],
+        )
+
+    def test_the_mode_the_list_falls_back_to_gets_its_own_totals(self):
+        out = self.panel_js(
+            "layerVisibility.clear(); buildLayerPanel(); out.push(visibilityGroup, texts());"
+        )
+        self.assertEqual(out, ["condition", ["Slab: 1,000.0 CY", "Wall: 236.8 CY"]])
+
+    def test_filters_pages_and_the_animation_do_not_change_the_totals(self):
+        out = self.panel_js(
+            """
+            const check = () => { out.push(texts()); buildLayerPanel(); out.push(texts()); };
+            playback.play();
+            check();
+            playback.stop();
+            setGroupVisible(layerVisibility, "l1", false);
+            check();
+            setRegistryVisible(conditionVisibility, false);
+            page3dVisibility.get("p1").visible = false;
+            applyObjectVisibility();
+            check();
+            out.push(visibilityObjects.some((object) => object.visible));
+            """
+        )
+        self.assertEqual(out, [_LAYER_TEXTS] * 6 + [False])
+
+    def test_a_group_of_one_element_reads_as_the_info_box_does(self):
+        out = self.panel_js(
+            """
+            setVisibilityGroup("condition");
+            out.push(texts()[0]);
+            out.push(hoverTipHtml(hoverInfo({ object: sceneElements.get("m1").object })));
+            """
+        )
+        self.assertEqual(
+            out,
+            ["Slab: 1,000.0 CY", "<b>m1</b><span>9,000 SF   1,000.0 CY</span>"],
+        )
+
+    def test_an_element_is_measured_only_once(self):
+        out = self.panel_js(
+            """
+            const before = sceneElements.get("m1").object.userData.hoverStats;
+            setVisibilityGroup("area");
+            hoverInfo({ object: sceneElements.get("m1").object });
+            out.push(before !== undefined
+              && before === sceneElements.get("m1").object.userData.hoverStats);
+            """
+        )
+        self.assertEqual(out, [True])
+
+    def test_a_row_reads_out_its_volume_and_keeps_its_tooltip_and_button(self):
+        out = self.panel_js(
+            """
+            const row = rows()[0];
+            const button = row.querySelector(".visibility-select");
+            out.push(row.title, row.querySelector("input").attributes["aria-label"]);
+            out.push(row.children.map((node) => node.className || node.tag));
+            out.push(button.title, button.attributes["aria-label"]);
+            button.listeners.click();
+            out.push(viewerStore.get().playGroupUid, texts());
+            """
+        )
+        self.assertEqual(
+            out,
+            [
+                "Concrete",
+                "Concrete, 1,234.6 CY",
+                ["input", "visibility-name", "visibility-volume", "visibility-select"],
+                "Play only Concrete",
+                "Select Concrete",
+                "l1",
+                _LAYER_TEXTS,
+            ],
+        )
+
+    def test_long_names_are_cut_and_the_volume_keeps_its_width(self):
+        css = " ".join(self.html.split())
+        name = css.split(".visibility-name {", 1)[1].split("}", 1)[0]
+        volume = css.split(".visibility-volume {", 1)[1].split("}", 1)[0]
+        for rule in (
+            "flex: 1;",
+            "min-width: 0;",
+            "overflow: hidden;",
+            "text-overflow: ellipsis;",
+            "white-space: nowrap;",
+        ):
+            self.assertIn(rule, name)
+        self.assertIn("flex: none;", volume)
+        self.assertIn("white-space: nowrap;", volume)
+
+    def test_an_exported_model_totals_the_cut_meshes_it_shows(self):
+        takeoffs = [
+            *same_type_negative_takeoffs(),
+            Takeoff(uid="whole", condition_uid="count", position=[100.0, 0.0]),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "export.html"
+            self.assertEqual(export_html(takeoffs, target), str(target))
+            scene = _embedded_scene(target.read_text(encoding="utf-8"))
+        out = self.run_js(
+            f"""
+            const elements = {json.dumps(scene["geometries"])}.map((item) => ({{
+              uid: item.condition_uid, object: {{ userData: {{
+                hoverGeometry: {{ positions: item.vertices, index: item.indices }} }} }} }}));
+            const volumes = elements.map((item) => elementStats(item.object).volumeCf * 1728);
+            const totals = sumGroupVolumes(elements, (item) => item.uid,
+              (item) => elementStats(item.object).volumeCf);
+            out.push(volumes.map(Math.round), Array.from(totals.keys()),
+              Math.round(totals.get("count") * 1728));
+            """
+        )
+        self.assertEqual(out, [[2000, 4000], ["count"], 6000])
+
 
 class ViewerWiringTests(unittest.TestCase):
     @classmethod
@@ -764,6 +1309,71 @@ class ViewerWiringTests(unittest.TestCase):
             'if (changed("playStatus", "playFirst", "playStep", "playGroupUid")) {'
             " renderObjectVisibility(); }",
         )
+
+    def test_the_player_text_follows_its_volumes_and_is_not_announced(self):
+        self.assertInFunction(
+            "renderViewerState",
+            """if (changed("playStatus", "playStep", "playCount", "playSpeed",
+            "playGroupName", "playVolume", "playTotalVolume",)) { renderPlayer(state); }""",
+        )
+        self.assertIn(
+            _compact_code(
+                """<output id="player-status" aria-live="off"><span id="player-volume"></span
+                ><span id="player-label"><span id="player-group"></span
+                ><span id="player-step"></span></span></output>"""
+            ),
+            _compact_code(self.html),
+        )
+
+    def test_the_player_cuts_the_group_name_but_never_a_number(self):
+        css = " ".join(self.html.split())
+
+        def rule(selector):
+            return css.split(f"{selector} {{", 1)[1].split("}", 1)[0]
+
+        for text in ("min-width: 0;", "overflow: hidden;", "text-overflow: ellipsis;"):
+            self.assertIn(text, rule("#player-group"))
+        self.assertEqual(rule("#player-volume, #player-step").strip(), "flex: none;")
+        self.assertIn("flex: 1 1 100%;", rule("#player-status"))
+        self.assertIn("flex-wrap: wrap;", rule("#player-status"))
+        self.assertIn("white-space: pre;", rule("#player-status"))
+
+    def test_a_wide_player_puts_its_text_at_the_right_of_the_button_row(self):
+        css = " ".join(self.html.split())
+        self.assertIn(
+            "container-type: inline-size;",
+            css.split("#player {", 1)[1].split("}", 1)[0],
+        )
+        wide = css.split("@container (min-width: 660px) {", 1)[1].split("} }", 1)[0]
+        self.assertEqual(
+            [rule.strip() for rule in wide.split("}")],
+            [
+                (
+                    "#player-status { flex: 1 1 auto; flex-wrap: nowrap;"
+                    " justify-content: flex-end;"
+                ),
+                "#player-label { display: contents;",
+                "#player-group { flex: 0 1 max-content; width: 4ch;",
+            ],
+        )
+
+    def test_the_player_keeps_buttons_speed_text_and_slider_in_this_order(self):
+        markup = self.html.split('id="player"', 1)[1].split("</div>", 1)[0]
+        self.assertEqual(
+            re.findall(r'<(?:button|output|input)[^>]* id="player-([a-z]+)"', markup),
+            [
+                "play",
+                "restart",
+                "stop",
+                "slower",
+                "speed",
+                "faster",
+                "status",
+                "position",
+            ],
+        )
+        slider = " ".join(self.html.split()).split("#player-position {", 1)[1]
+        self.assertIn("flex: 1 1 100%;", slider.split("}", 1)[0])
 
     def test_the_slider_moves_only_between_two_or_more_groups(self):
         self.assertInFunction(

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 2026-12-22
 
 ### Added
 
@@ -35,6 +35,14 @@
   of the next one join them. Press Select next to a group to play only that one.
   It has Play, Pause, Restart, Stop, a slider and speeds from 0.25x to 4x, and
   Space plays and pauses.
+  Before the current step it shows the cubic yards built so far and the total,
+  such as "493.0 CY of 3,743.0 CY".
+- **Cubic yards in the HTML export's Visibility list.** Each layer, condition or
+  area now shows its total volume in cubic yards (CY) next to its name, and the
+  numbers follow the Show by choice. A total always counts the whole group in the
+  exported pages, also while parts are hidden or the animation plays. Long names
+  are shortened, and pointing at the row shows the full name. Volumes of 1,000 CY
+  or more now have thousands separators, also in the element information.
 - **Align an overlay by picking points.** Align Overlay Image, next to
   Move Overlay Image, lines the overlay up with the drawing: click a point on the
   overlay, then the same point on the drawing, up to three times. Numbered
