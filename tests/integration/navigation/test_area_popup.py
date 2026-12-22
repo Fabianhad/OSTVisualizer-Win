@@ -9,7 +9,7 @@ from PySide6.QtTest import QTest
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.events.event_bus import EventBus
-from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
+from ost_visualizer.presentation.components.settings_bar import SettingsBar
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
@@ -33,7 +33,7 @@ class AreaComboPopupSyncTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self._original_style_name = self.app.style().objectName()
-        self._bars: list[PageSettingsBar] = []
+        self._bars: list[SettingsBar] = []
 
     def tearDown(self) -> None:
         for bar in self._bars:
@@ -48,7 +48,7 @@ class AreaComboPopupSyncTests(unittest.TestCase):
         self.app.processEvents()
 
     def _make_bar(self, *, database_id: str = "db.mdb", bid_uid: str = "bid-1"):
-        bar = PageSettingsBar(
+        bar = SettingsBar(
             _IconProvider(),
             event_bus=EventBus(),
             refresh_areas_fn=lambda _file_path: None,
@@ -69,7 +69,7 @@ class AreaComboPopupSyncTests(unittest.TestCase):
         self._bars.append(bar)
         return bar
 
-    def _click_popup_area(self, bar: PageSettingsBar, area_uid: str) -> None:
+    def _click_popup_area(self, bar: SettingsBar, area_uid: str) -> None:
         combo = bar.area_combo
         combo.showPopup()
         self.app.processEvents()
@@ -87,9 +87,7 @@ class AreaComboPopupSyncTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(combo.get_current_area_uid(), area_uid)
 
-    def _open_and_assert_popup_area(
-        self, bar: PageSettingsBar, expected_uid: str
-    ) -> None:
+    def _open_and_assert_popup_area(self, bar: SettingsBar, expected_uid: str) -> None:
         combo = bar.area_combo
         combo.showPopup()
         self.app.processEvents()
@@ -182,7 +180,7 @@ class AreaComboPopupSyncTests(unittest.TestCase):
         self.app.processEvents()
         page = SimpleNamespace(scale_factor1=1.0, scale_factor2=1.0)
         coordinator = SimpleNamespace(
-            _page_settings_bar=bar,
+            _settings_bar=bar,
             project_data=SimpleNamespace(
                 get_page=lambda page_uid: page if page_uid == "page-2" else None,
                 get_page_area_selections=lambda: {"page-2": "area-1"},
@@ -190,7 +188,7 @@ class AreaComboPopupSyncTests(unittest.TestCase):
             ),
             ui_state_manager=SimpleNamespace(selected_area_uid=""),
         )
-        UIEventCoordinator._update_page_settings_bar(coordinator, "page-2")
+        UIEventCoordinator._update_settings_bar(coordinator, "page-2")
         self.assertTrue(bar.area_combo._popup.isVisible())
         self._open_and_assert_popup_area(bar, "area-1")
         self.assertEqual(coordinator.ui_state_manager.selected_area_uid, "area-1")

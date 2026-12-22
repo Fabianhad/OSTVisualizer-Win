@@ -36,6 +36,24 @@ def takeoff_toolbar_bindings_must_match() -> ValueError:
     return ValueError("Takeoff toolbar bindings must match its ordered item catalog")
 
 
+def dock_module_unavailable(error: ImportError) -> ImportError:
+    return ImportError(
+        f"The docking module ost_dock cannot be loaded ({error}); "
+        "rebuild it with scripts/setup-cpp.ps1"
+    )
+
+
+def dock_module_is_stale(version: int, expected: int) -> ImportError:
+    return ImportError(
+        f"The docking module ost_dock is an old build (interface {version}, "
+        f"expected {expected}); rebuild it with scripts/setup-cpp.ps1"
+    )
+
+
+def saved_dock_layout_unreadable() -> ValueError:
+    return ValueError("The saved dock layout is not readable text")
+
+
 def eventbus_subscription_cleanup_failed(errors) -> ExceptionGroup:
     return ExceptionGroup("EventBus subscription cleanup failed", errors)
 

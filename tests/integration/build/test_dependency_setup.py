@@ -239,6 +239,56 @@ class SetupReproducibilityTests(unittest.TestCase):
         self.assertIn("QPDF 12.3.1 is installed; expected 12.3.2", mismatch.stderr)
         self.assertEqual(match.returncode, 0, match.stderr or match.stdout)
 
+    def test_the_qt_sdk_must_exist_and_match_the_pyside_pin(self) -> None:
+        command = (
+            "$ErrorActionPreference = 'Stop'; "
+            "Import-Module $env:OSTV_NATIVE_DEPENDENCY_MODULE -Force; "
+            "try { Assert-QtInstallation -ProjectRoot $env:OSTV_ROOT } "
+            "catch { [Console]::Out.WriteLine($_.Exception.Message); exit 3 }"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            sdk = Path(tmp) / "qt"
+            root.mkdir()
+            sdk.mkdir()
+            (root / "requirements.txt").write_text(
+                "pyodbc\nPySide6==6.10.2\n", encoding="ascii"
+            )
+            environment = {"OSTV_ROOT": str(root), "QT6_DIR": str(sdk)}
+            missing = self._run_native_dependency_helper(command, **environment)
+            widgets = sdk / "lib/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake"
+            widgets.parent.mkdir(parents=True)
+            widgets.write_text("", encoding="ascii")
+            version = sdk / "include/QtCore/qtcoreversion.h"
+            version.parent.mkdir(parents=True)
+            version.write_text('#define QTCORE_VERSION_STR "6.9.3"\n', "ascii")
+            mismatch = self._run_native_dependency_helper(command, **environment)
+            version.write_text('#define QTCORE_VERSION_STR "6.10.2"\n', "ascii")
+            match = self._run_native_dependency_helper(command, **environment)
+        advice = "Install Qt 6.10.2 for MSVC 2022 64-bit"
+        self.assertEqual(missing.returncode, 3, missing.stderr)
+        self.assertIn(f"No Qt SDK with Qt Widgets was found at {sdk}", missing.stdout)
+        self.assertIn(advice, missing.stdout)
+        self.assertEqual(mismatch.returncode, 3, mismatch.stderr)
+        self.assertIn("is version 6.9.3, but PySide6 6.10.2 needs", mismatch.stdout)
+        self.assertIn(advice, mismatch.stdout)
+        self.assertEqual(match.returncode, 0, match.stderr or match.stdout)
+        self.assertEqual(match.stdout.strip(), "6.10.2")
+
+    def test_native_builds_check_the_qt_sdk_before_they_download_or_build(
+        self,
+    ) -> None:
+        for name, later in (
+            ("setup-cpp.ps1", "Invoke-VerifiedDownload -Url"),
+            ("native-module-build.psm1", "cmake --build"),
+        ):
+            with self.subTest(script=name):
+                script = (PROJECT_ROOT / "scripts" / name).read_text(encoding="utf-8")
+                self.assertLess(
+                    script.index("Assert-QtInstallation -ProjectRoot $ProjectRoot"),
+                    script.index(later),
+                )
+
     def test_staged_dependency_failing_validation_is_never_committed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

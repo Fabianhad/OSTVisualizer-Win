@@ -79,7 +79,7 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
             project_data_svc=data,
             project_write_svc=action_fixture.FakeWriteService(),
             annotation_write_svc=writer,
-            page_settings_bar=action_fixture.FakePageSettingsBar(),
+            settings_bar=action_fixture.FakeSettingsBar(),
             undo_svc=undo,
             event_bus=action_fixture.FakeEventBus(),
             deferred_persistence_manager=action_fixture.FakeDeferredPersistence(),

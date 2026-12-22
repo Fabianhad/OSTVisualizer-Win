@@ -40,7 +40,7 @@ class SectionCutControls(QtWidgets.QWidget):
         self._viewer = viewer
         self._sliders: dict[str, QtWidgets.QSlider] = {}
         self._values: dict[str, QtWidgets.QLabel] = {}
-        self._height_reference: QtWidgets.QWidget | None = None
+        self._height_reference: QtWidgets.QToolBar | None = None
         self.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Preferred,
             QtWidgets.QSizePolicy.Policy.Fixed,
@@ -81,7 +81,7 @@ class SectionCutControls(QtWidgets.QWidget):
         viewer.scene_content_changed.connect(self.refresh)
         self.refresh()
 
-    def set_height_reference(self, toolbar: QtWidgets.QWidget) -> None:
+    def set_height_reference(self, toolbar: QtWidgets.QToolBar) -> None:
         self._height_reference = toolbar
         toolbar.installEventFilter(self)
         self.updateGeometry()
@@ -101,7 +101,11 @@ class SectionCutControls(QtWidgets.QWidget):
 
     def _with_reference_height(self, hint: QtCore.QSize) -> QtCore.QSize:
         reference = self._height_reference
-        if reference is not None and isValid(reference):
+        if (
+            reference is not None
+            and isValid(reference)
+            and reference.orientation() == QtCore.Qt.Orientation.Horizontal
+        ):
             hint.setHeight(reference.sizeHint().height())
         return hint
 

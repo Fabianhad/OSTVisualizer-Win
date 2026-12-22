@@ -233,7 +233,7 @@ class RefreshScopeTests(unittest.TestCase):
         coordinator.ui_state_manager = self.fixture.coordinator.ui_state_manager
         coordinator.project_data = self.fixture.data
         coordinator._viewer = Mock()
-        coordinator._update_page_settings_bar = Mock()
+        coordinator._update_settings_bar = Mock()
         coordinator._apply_pending_hotlink_named_view_focus = Mock()
         coordinator._request_or_defer_mesh_refresh = Mock()
         coordinator._is_summary_tab_active = lambda: True

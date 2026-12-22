@@ -11,12 +11,17 @@ class InMemoryWorkspaceStateRepository:
 
     def __init__(self, initial_state: WorkspaceState | None = None) -> None:
         self._state = deepcopy(initial_state or WorkspaceState())
+        self.kept_aside = 0
 
     def load(self) -> WorkspaceState:
         return deepcopy(self._state)
 
     def save(self, state: WorkspaceState) -> None:
         self._state = deepcopy(state)
+
+    def keep_aside(self) -> str:
+        self.kept_aside += 1
+        return "workspace_state.unreadable-test.json"
 
 
 def make_workspace_state_model() -> WorkspaceStateAggregate:

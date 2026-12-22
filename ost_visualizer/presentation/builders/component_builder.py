@@ -5,7 +5,6 @@ from math import isclose
 from types import SimpleNamespace
 
 from PySide6 import QtCore, QtGui, QtWidgets
-from shiboken6 import isValid
 
 from ...application.dtos.detached_view_navigation import (
     DetachedViewNavigationSource,
@@ -32,13 +31,11 @@ from ..actions.action_ids import (
 from ..adapters.hotlink_event_adapter import HotlinkEventAdapter
 from ..components.condition_summary import ConditionSummaryTab
 from ..components.conditions_sidebar import ConditionsSidebar
+from ..components.content_tool_bar import ContentToolBar
+from ..components.dock_host import DOCK_AREA_LEFT, DOCK_AREA_RIGHT, DockHost
 from ..components.layers_sidebar import BidLayersSidebar
 from ..components.mesh_view import OpenGLViewer
 from ..components.page_combo import PageComboBox
-from ..components.page_settings_bar import (
-    PageSettingsBar,
-    PageSettingsBarAreaCallbacks,
-)
 from ..components.pan_sidebar import PanSidebar
 from ..components.plan_view.view import TakeoffPlanView
 from ..components.popup_tracking_combo import (
@@ -49,10 +46,14 @@ from ..components.popup_tracking_combo import (
 from ..components.project_tree_view import ProjectView
 from ..components.scene_navigation_controls import SceneNavigationControls
 from ..components.section_cut_controls import SectionCutControls
+from ..components.settings_bar import (
+    SettingsBar,
+    SettingsBarAreaCallbacks,
+)
 from ..components.status_panel import StatusPanel
 from ..components.takeoff_toolbar_visibility import TakeoffToolbarVisibilityController
 from ..components.toolbar_overflow import (
-    PageSettingsOverflowWidget,
+    SettingsOverflowWidget,
     SyncedComboOverflowWidget,
     add_overflow_widget,
 )
@@ -67,9 +68,11 @@ from ..config import (
     INLINE_MARGINS,
     NO_MARGINS,
     NO_SPACING,
+    PAN_SIDEBAR_DEFAULT_HEIGHT,
     SIDEBAR_MIN_WIDTH,
     TAB_INDEX_SUMMARY,
     TAB_INDEX_TAKEOFF,
+    VIEWER_PAGE_COMBO_MIN_WIDTH,
     VIEWER_ZOOM_COMBO_WIDTH,
     VIEWER_ZOOM_FACTOR,
     VIEWER_ZOOM_LEVELS,
@@ -109,6 +112,7 @@ from ..texts import (
     ACTION_ZOOM_IN_TOOLTIP,
     ACTION_ZOOM_OUT_LABEL,
     ACTION_ZOOM_OUT_TOOLTIP,
+    ANNOTATION_TOOLBAR_LABEL,
     ANNOTATION_VIEW_WINDOW_ACTION_LABEL,
     ANNOTATION_WINDOW_TITLE,
     COMPONENT_BUILDER_ACCESSIBLE_PAN_SIDEBAR,
@@ -129,7 +133,7 @@ from ..texts import (
     COMPONENT_BUILDER_ACTION_UNDO,
     COMPONENT_BUILDER_LABEL_COVER_SHEET,
     COMPONENT_BUILDER_LABEL_NEW,
-    COMPONENT_BUILDER_LABEL_PAGE_SETTINGS,
+    COMPONENT_BUILDER_LABEL_SETTINGS,
     COMPONENT_BUILDER_LABEL_ZOOM,
     COMPONENT_BUILDER_TAB_PROJECTS,
     COMPONENT_BUILDER_TAB_SUMMARY,
@@ -153,18 +157,30 @@ from ..texts import (
     DETACH_3D_VIEW_TOOLTIP,
     MAIN_TOOLBAR_LABEL,
     MENU_BUILDER_ACTION_REMOVE_OVERLAY_IMAGE,
-    OVERLAY_TOOLS_TOOLBAR_LABEL,
-    PLAN_TOOLS_TOOLBAR_LABEL,
+    NAVIGATION_TOOLBAR_LABEL,
+    SETTINGS_TOOLBAR_LABEL,
+    TOOLS_TOOLBAR_LABEL,
     VIEW_LABEL,
-    VIEW_TOOLBAR_LABEL,
     VIEW_WINDOW_TITLE,
     VIEWER_2D_LABEL,
     VIEWER_2D_TOOLTIP,
     VIEWER_3D_TOOLTIP,
+    ZOOM_TOOLBAR_LABEL,
 )
 from ..utils.annotation_style_controls import (
     apply_annotation_tool_icon_color,
     create_annotation_tool_split_button,
+)
+from ..utils.dock_items import (
+    CONDITIONS_PANEL,
+    DOCK_TAB_PROJECTS,
+    DOCK_TAB_SUMMARY,
+    DOCK_TAB_TAKEOFF,
+    LAYERS_PANEL,
+    PAN_PANEL,
+    SIDEBAR_PANELS,
+    TAKEOFF_SIDE_TOOLBARS,
+    TAKEOFF_STRIP_TOOLBARS,
 )
 from ..utils.plan_tool_registry import (
     PAGE_SELECTOR_ITEM,
@@ -173,72 +189,12 @@ from ..utils.plan_tool_registry import (
     PLAN_TOOL_SPECS,
     ZOOM_SELECTOR_ITEM,
 )
+from ..utils.toolbar_orientation import fit_combo_to_orientation
 from ..visualization.native_page_plane import NativePageImagePlaneProvider
 
 _SELECTABLE_VIEW_COUNT = 2
 
-
 logger = logging.getLogger(__name__)
-
-
-class _PlanRibbonToolBar(QtWidgets.QToolBar):
-    def __init__(self, parent: QtWidgets.QWidget | None = None):
-        super().__init__(parent)
-        self._preferred_docked_height = 0
-
-    def set_preferred_docked_height(self, height: int) -> None:
-        height = max(0, int(height))
-        if self._preferred_docked_height == height:
-            return
-        self._preferred_docked_height = height
-        self.updateGeometry()
-
-    def sizeHint(self) -> QtCore.QSize:
-        hint = super().sizeHint()
-        if (
-            not self.isFloating()
-            and self.orientation() == QtCore.Qt.Orientation.Vertical
-            and self._preferred_docked_height > 0
-        ):
-            hint.setHeight(max(hint.height(), self._preferred_docked_height))
-        return hint
-
-    def minimumSizeHint(self) -> QtCore.QSize:
-        hint = super().minimumSizeHint()
-        if (
-            not self.isFloating()
-            and self.orientation() == QtCore.Qt.Orientation.Vertical
-            and self._preferred_docked_height > 0
-        ):
-            hint.setHeight(max(hint.height(), self._preferred_docked_height))
-        return hint
-
-
-class _PlanToolbarLayoutSyncFilter(QtCore.QObject):
-    def __init__(self, callback, parent: QtCore.QObject | None = None):
-        super().__init__(parent)
-        self._callback = callback
-        self._sync_pending = False
-
-    def eventFilter(self, watched, event) -> bool:
-        if (
-            event.type()
-            in (
-                QtCore.QEvent.Type.Show,
-                QtCore.QEvent.Type.Resize,
-                QtCore.QEvent.Type.LayoutRequest,
-            )
-            and not self._sync_pending
-        ):
-            self._sync_pending = True
-            QtCore.QTimer.singleShot(0, self._run_callback)
-        return super().eventFilter(watched, event)
-
-    def _run_callback(self) -> None:
-        if not isValid(self):
-            return
-        self._sync_pending = False
-        self._callback()
 
 
 class _TakeoffViewSelectorController(QtCore.QObject):
@@ -290,10 +246,12 @@ class ComponentBundle:
     plan_view: TakeoffPlanView
     view_stack: QtWidgets.QStackedWidget
     status_panel: StatusPanel
-    plan_tools_toolbar: QtWidgets.QToolBar
-    overlay_tools_toolbar: QtWidgets.QToolBar
+    takeoff_tools_toolbar: QtWidgets.QToolBar
+    overlay_toolbar: QtWidgets.QToolBar
     view_toolbar: QtWidgets.QToolBar
     main_toolbar: QtWidgets.QToolBar
+    takeoff_toolbars: dict[str, QtWidgets.QToolBar]
+    dock_hosts: dict[str, DockHost]
     takeoff_toolbar_visibility: TakeoffToolbarVisibilityController
     view_2d_action: QtGui.QAction
     view_3d_action: QtGui.QAction
@@ -324,10 +282,8 @@ class ComponentBundle:
     align_overlay_action: QtGui.QAction
     reset_overlay_image_action: QtGui.QAction
     cover_sheet_button: QtWidgets.QToolButton
-    page_settings_bar: PageSettingsBar
+    settings_bar: SettingsBar
     bid_layers_sidebar: BidLayersSidebar
-    takeoff_splitter: QtWidgets.QSplitter
-    left_splitter: QtWidgets.QSplitter
     layers_toggle_action: QtGui.QAction
     conditions_toggle_action: QtGui.QAction
     annotation_window_action: QtGui.QAction
@@ -335,7 +291,6 @@ class ComponentBundle:
     place_action: QtGui.QAction = None
     mesh_window_action: QtGui.QAction = None
     pan_sidebar: PanSidebar = None
-    left_column_splitter: QtWidgets.QSplitter = None
     pan_toggle_action: QtGui.QAction = None
     plan_view_handler: object = None
     undo_service: object = None
@@ -389,13 +344,13 @@ class ComponentBuilder:
         self._build_projects_tab(parts)
         self._build_view_switcher(parts)
         self._build_viewer_stack(parts)
-        self._build_page_navigation(parts)
+        self._build_navigation_toolbar(parts)
         self._build_plan_tool_actions(parts)
         self._build_zoom_combo(parts)
         self._build_zoom_handlers(parts)
-        self._build_page_settings_bar(parts)
+        self._build_settings_bar(parts)
         self._connect_view_navigation(parts)
-        self._connect_cursor_tools(parts)
+        self._connect_tools_toolbar(parts)
         self._build_ribbon_toolbars(parts)
         self._build_window_actions(parts)
         self._build_new_button(parts)
@@ -404,7 +359,7 @@ class ComponentBuilder:
         self._build_sidebars(parts)
         self._build_sidebar_toggles(parts)
         self._build_summary_tab(parts)
-        self._sync_toolbar_layout(parts)
+        self._connect_area_placement(parts)
         return ComponentBundle(
             central_widget=parts.central_widget,
             tab_widget=parts.tab_widget,
@@ -418,10 +373,12 @@ class ComponentBuilder:
             plan_view=parts.plan_view,
             view_stack=parts.view_stack,
             status_panel=parts.status_panel,
-            plan_tools_toolbar=parts.plan_tools_toolbar,
-            overlay_tools_toolbar=parts.overlay_tools_toolbar,
+            takeoff_tools_toolbar=parts.takeoff_tools_toolbar,
+            overlay_toolbar=parts.overlay_toolbar,
             view_toolbar=parts.workspace_view_toolbar,
             main_toolbar=parts.workspace_main_toolbar,
+            takeoff_toolbars=parts.takeoff_toolbars,
+            dock_hosts=parts.dock_hosts,
             takeoff_toolbar_visibility=parts.takeoff_toolbar_visibility,
             view_2d_action=parts.btn_2d_action,
             view_3d_action=parts.btn_3d_action,
@@ -452,10 +409,8 @@ class ComponentBuilder:
             align_overlay_action=parts.align_overlay_action,
             reset_overlay_image_action=parts.reset_overlay_image_action,
             cover_sheet_button=parts.cover_sheet_button,
-            page_settings_bar=parts.page_settings_bar,
+            settings_bar=parts.settings_bar,
             bid_layers_sidebar=parts.bid_layers_sidebar,
-            takeoff_splitter=parts.takeoff_splitter,
-            left_splitter=parts.left_splitter,
             layers_toggle_action=parts.layers_toggle_action,
             conditions_toggle_action=parts.conditions_toggle_action,
             annotation_window_action=parts.ann_action,
@@ -463,7 +418,6 @@ class ComponentBuilder:
             place_action=parts.place_action,
             mesh_window_action=parts.mesh_window_action,
             pan_sidebar=parts.pan_sidebar,
-            left_column_splitter=parts.left_column_splitter,
             pan_toggle_action=parts.pan_toggle_action,
             plan_view_handler=parts._plan_view_handler,
             undo_service=parts._undo_svc,
@@ -476,8 +430,10 @@ class ComponentBuilder:
         parts.central_layout.setSpacing(NO_SPACING)
         parts.tab_widget = QtWidgets.QTabWidget(parts.central_widget)
         parts.tab_widget.setDocumentMode(True)
+        parts.dock_hosts = {}
         projects_tab = QtWidgets.QWidget()
-        bids_layout = QtWidgets.QVBoxLayout(projects_tab)
+        projects_content = QtWidgets.QWidget(projects_tab)
+        bids_layout = QtWidgets.QVBoxLayout(projects_content)
         bids_layout.setContentsMargins(*NO_MARGINS)
         bids_layout.setSpacing(COMPACT_SPACING)
         parts.project_view = ProjectView(
@@ -489,13 +445,32 @@ class ComponentBuilder:
             ),
         )
         bids_layout.addWidget(parts.project_view)
+        self._add_dock_host(parts, DOCK_TAB_PROJECTS, projects_tab, projects_content)
+        parts.dock_hosts[DOCK_TAB_PROJECTS].remember_default_layout()
         parts.tab_widget.addTab(projects_tab, COMPONENT_BUILDER_TAB_PROJECTS)
+
+    @staticmethod
+    def _add_dock_host(
+        parts: _ComponentBuildState,
+        key: str,
+        page: QtWidgets.QWidget,
+        central: QtWidgets.QWidget | None = None,
+    ) -> DockHost:
+        host = DockHost(page)
+        layout = QtWidgets.QVBoxLayout(page)
+        layout.setContentsMargins(*NO_MARGINS)
+        layout.setSpacing(NO_SPACING)
+        layout.addWidget(host)
+        if central is not None:
+            host.set_central_widget(central)
+        parts.dock_hosts[key] = host
+        return host
 
     def _build_view_switcher(self, parts: _ComponentBuildState) -> None:
         parts.takeoff_tab = QtWidgets.QWidget()
-        parts.takeoff_layout = QtWidgets.QHBoxLayout(parts.takeoff_tab)
-        parts.takeoff_layout.setContentsMargins(*NO_MARGINS)
-        parts.takeoff_layout.setSpacing(NO_SPACING)
+        parts.takeoff_dock = self._add_dock_host(
+            parts, DOCK_TAB_TAKEOFF, parts.takeoff_tab
+        )
         parts.page_combo = PageComboBox()
         parts.page_combo.page_selection_changed.connect(
             parts.ui_event_handler.handle_page_selection
@@ -597,14 +572,17 @@ class ComponentBuilder:
         parts.btn_3d.clicked.connect(lambda: parts.view_stack.setCurrentIndex(0))
         parts.btn_2d.clicked.connect(lambda: parts.view_stack.setCurrentIndex(1))
 
-    def _build_page_navigation(self, parts: _ComponentBuildState) -> None:
-        parts.main_toolbar = QtWidgets.QToolBar(parts.viewer_container)
-        parts.main_toolbar.setMovable(False)
-        parts.main_toolbar.setFloatable(False)
-        parts.main_toolbar.setIconSize(QtCore.QSize(*DEFAULT_ICON_SIZE))
-        parts.section_cut_controls.set_height_reference(parts.main_toolbar)
-        parts.main_toolbar.setToolButtonStyle(
-            QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly
+    def _build_navigation_toolbar(self, parts: _ComponentBuildState) -> None:
+        parts.takeoff_toolbars = {
+            spec.label: self._create_dock_toolbar(parts.viewer_container)
+            for spec in TAKEOFF_STRIP_TOOLBARS
+        }
+        navigation_toolbar = parts.takeoff_toolbars[NAVIGATION_TOOLBAR_LABEL]
+        parts.section_cut_controls.set_height_reference(navigation_toolbar)
+        navigation_toolbar.orientationChanged.connect(
+            lambda orientation: fit_combo_to_orientation(
+                parts.page_combo, orientation, VIEWER_PAGE_COMBO_MIN_WIDTH
+            )
         )
         parts.takeoff_toolbar_items = {}
 
@@ -630,7 +608,7 @@ class ComponentBuilder:
         btn_prev_page.setDefaultAction(parts.previous_page_action)
         btn_prev_page.setIconSize(QtCore.QSize(*DEFAULT_ICON_SIZE))
         parts.takeoff_toolbar_items[ACTION_PREVIOUS_PAGE] = add_overflow_widget(
-            parts.main_toolbar,
+            navigation_toolbar,
             btn_prev_page,
             overflow_factory=lambda parent: parts._create_action_button(
                 parent, parts.previous_page_action
@@ -638,7 +616,7 @@ class ComponentBuilder:
             text=parts.previous_page_action.text(),
             visibility_action=parts.previous_page_action,
         )
-        parts.takeoff_toolbar_items[PAGE_SELECTOR_ITEM] = parts.main_toolbar.addWidget(
+        parts.takeoff_toolbar_items[PAGE_SELECTOR_ITEM] = navigation_toolbar.addWidget(
             parts.page_combo
         )
         parts.next_page_action = QtGui.QAction(
@@ -651,7 +629,7 @@ class ComponentBuilder:
         btn_next_page.setDefaultAction(parts.next_page_action)
         btn_next_page.setIconSize(QtCore.QSize(*DEFAULT_ICON_SIZE))
         parts.takeoff_toolbar_items[ACTION_NEXT_PAGE] = add_overflow_widget(
-            parts.main_toolbar,
+            navigation_toolbar,
             btn_next_page,
             overflow_factory=lambda parent: parts._create_action_button(
                 parent, parts.next_page_action
@@ -678,14 +656,14 @@ class ComponentBuilder:
         _update_page_nav_actions()
         parts.page_combo.active_page_changed.connect(_update_page_nav_actions)
         parts.page_combo.navigation_state_changed.connect(_update_page_nav_actions)
-        page_nav_spacer = QtWidgets.QWidget()
-        page_nav_spacer.setFixedWidth(6)
-        parts.page_nav_spacer_action = parts.main_toolbar.addWidget(page_nav_spacer)
 
     def _build_plan_tool_actions(self, parts: _ComponentBuildState) -> None:
         plan_tool_group = QtGui.QActionGroup(parts.viewer_container)
         plan_tool_group.setExclusive(True)
         parts.plan_tool_actions = {}
+        tools_toolbar = parts.takeoff_toolbars[TOOLS_TOOLBAR_LABEL]
+        annotation_toolbar = parts.takeoff_toolbars[ANNOTATION_TOOLBAR_LABEL]
+        zoom_toolbar = parts.takeoff_toolbars[ZOOM_TOOLBAR_LABEL]
 
         def _create_annotation_split_button(
             parent: QtWidgets.QWidget,
@@ -723,7 +701,7 @@ class ComponentBuilder:
                     spec.annotation_type,
                 )
                 parts.takeoff_toolbar_items[spec.action_key] = add_overflow_widget(
-                    parts.main_toolbar,
+                    annotation_toolbar,
                     split_button,
                     overflow_factory=(
                         lambda parent, tool_action=action, annotation_type=spec.annotation_type: (
@@ -737,8 +715,8 @@ class ComponentBuilder:
                 )
             else:
                 parts.takeoff_toolbar_items[spec.action_key] = add_overflow_widget(
-                    parts.main_toolbar,
-                    parts._create_action_button(parts.main_toolbar, action),
+                    tools_toolbar,
+                    parts._create_action_button(tools_toolbar, action),
                     overflow_factory=lambda parent, command=action: (
                         parts._create_action_button(parent, command)
                     ),
@@ -776,8 +754,8 @@ class ComponentBuilder:
             (ACTION_ZOOM_OUT, parts.zoom_out_action),
         ):
             parts.takeoff_toolbar_items[key] = add_overflow_widget(
-                parts.main_toolbar,
-                parts._create_action_button(parts.main_toolbar, command),
+                zoom_toolbar,
+                parts._create_action_button(zoom_toolbar, command),
                 overflow_factory=lambda parent, action=command: (
                     parts._create_action_button(parent, action)
                 ),
@@ -925,13 +903,13 @@ class ComponentBuilder:
             )
 
         parts.takeoff_toolbar_items[ZOOM_SELECTOR_ITEM] = add_overflow_widget(
-            parts.main_toolbar,
+            parts.takeoff_toolbars[ZOOM_TOOLBAR_LABEL],
             parts.zoom_combo,
             overflow_factory=_create_zoom_overflow_widget,
             text=COMPONENT_BUILDER_LABEL_ZOOM,
         )
 
-    def _build_page_settings_bar(self, parts: _ComponentBuildState) -> None:
+    def _build_settings_bar(self, parts: _ComponentBuildState) -> None:
         def load_bid_areas(file_path, bid_uid):
             if parts.project_write_service.uses_sql_collaboration_mutations(file_path):
                 return parts.project_data_service.get_bid_area_snapshot()
@@ -949,11 +927,11 @@ class ComponentBuilder:
                 return None
             return areas
 
-        parts.page_settings_bar = PageSettingsBar(
+        parts.settings_bar = SettingsBar(
             get_page_fn=parts.project_data_service.get_page,
             icon_provider=self.window.icon_provider,
             event_bus=parts.event_bus,
-            area_callbacks=PageSettingsBarAreaCallbacks(
+            area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=load_bid_areas,
                 used_area_uids_fn=parts.project_data_service.get_area_uids_with_takeoff,
                 save_areas_fn=parts.project_write_service.save_bid_areas_result,
@@ -965,18 +943,22 @@ class ComponentBuilder:
             ui_access_manager=parts.ui_access_manager,
             workspace_state_model=parts.workspace_state_model,
         )
+        settings_toolbar = parts.takeoff_toolbars[SETTINGS_TOOLBAR_LABEL]
+        settings_toolbar.orientationChanged.connect(parts.settings_bar.set_orientation)
         parts.takeoff_toolbar_items[PAGE_SETTINGS_ITEM] = add_overflow_widget(
-            parts.main_toolbar,
-            parts.page_settings_bar,
-            overflow_factory=lambda parent: PageSettingsOverflowWidget(
-                parts.page_settings_bar, parent
+            settings_toolbar,
+            parts.settings_bar,
+            overflow_factory=lambda parent: SettingsOverflowWidget(
+                parts.settings_bar, parent
             ),
-            text=COMPONENT_BUILDER_LABEL_PAGE_SETTINGS,
+            text=COMPONENT_BUILDER_LABEL_SETTINGS,
         )
+        for spec in TAKEOFF_STRIP_TOOLBARS:
+            parts.takeoff_dock.add_toolbar(
+                spec.key, spec.label, parts.takeoff_toolbars[spec.label]
+            )
         parts.takeoff_toolbar_visibility = TakeoffToolbarVisibilityController(
-            parts.main_toolbar,
-            parts.takeoff_toolbar_items,
-            parts.page_nav_spacer_action,
+            parts.takeoff_dock, parts.takeoff_toolbar_items
         )
         parts.plan_view.set_selection_enabled(True)
         parts._undo_svc = UndoRedoService(event_bus=parts.event_bus)
@@ -991,7 +973,7 @@ class ComponentBuilder:
             project_data_svc=parts.project_data_service,
             project_write_svc=parts.project_write_service,
             annotation_write_svc=parts.annotation_write_service,
-            page_settings_bar=parts.page_settings_bar,
+            settings_bar=parts.settings_bar,
             undo_svc=parts._undo_svc,
             event_bus=parts.event_bus,
             ui_access_manager=parts.ui_access_manager,
@@ -1092,7 +1074,7 @@ class ComponentBuilder:
             )
         )
 
-    def _connect_cursor_tools(self, parts: _ComponentBuildState) -> None:
+    def _connect_tools_toolbar(self, parts: _ComponentBuildState) -> None:
         def _on_place_toggled(checked: bool) -> None:
             if not checked:
                 return
@@ -1203,48 +1185,24 @@ class ComponentBuilder:
         parts.zoom_out_action.triggered.connect(parts._on_zoom_out)
 
     def _build_ribbon_toolbars(self, parts: _ComponentBuildState) -> None:
-        parts.plan_tools_toolbar = _PlanRibbonToolBar(self.window)
-        parts.plan_tools_toolbar.setObjectName("planToolsToolbar")
-        parts.plan_tools_toolbar.setWindowTitle(PLAN_TOOLS_TOOLBAR_LABEL)
-        parts.plan_tools_toolbar.setMovable(True)
-        parts.plan_tools_toolbar.setFloatable(True)
-        parts.plan_tools_toolbar.setOrientation(QtCore.Qt.Orientation.Vertical)
-        parts.plan_tools_toolbar.setIconSize(QtCore.QSize(*DEFAULT_ICON_SIZE))
-        parts.plan_tools_toolbar.setToolButtonStyle(
-            QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly
-        )
-        parts.plan_tools_toolbar.setSizePolicy(
-            QtWidgets.QSizePolicy.Policy.Fixed,
-            QtWidgets.QSizePolicy.Policy.MinimumExpanding,
-        )
-        parts.workspace_view_toolbar = _PlanRibbonToolBar(self.window)
-        parts.workspace_view_toolbar.setObjectName("viewToolbar")
-        parts.workspace_view_toolbar.setWindowTitle(VIEW_TOOLBAR_LABEL)
-        parts.workspace_view_toolbar.setMovable(True)
-        parts.workspace_view_toolbar.setFloatable(True)
-        parts.workspace_view_toolbar.setOrientation(QtCore.Qt.Orientation.Vertical)
-        parts.workspace_view_toolbar.setIconSize(QtCore.QSize(*DEFAULT_ICON_SIZE))
-        parts.workspace_view_toolbar.setToolButtonStyle(
-            QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly
-        )
-        parts.workspace_view_toolbar.setSizePolicy(
-            QtWidgets.QSizePolicy.Policy.Fixed,
-            QtWidgets.QSizePolicy.Policy.MinimumExpanding,
-        )
-        parts.overlay_tools_toolbar = _PlanRibbonToolBar(self.window)
-        parts.overlay_tools_toolbar.setObjectName("overlayToolsToolbar")
-        parts.overlay_tools_toolbar.setWindowTitle(OVERLAY_TOOLS_TOOLBAR_LABEL)
-        parts.overlay_tools_toolbar.setMovable(True)
-        parts.overlay_tools_toolbar.setFloatable(True)
-        parts.overlay_tools_toolbar.setOrientation(QtCore.Qt.Orientation.Vertical)
-        parts.overlay_tools_toolbar.setIconSize(QtCore.QSize(*DEFAULT_ICON_SIZE))
-        parts.overlay_tools_toolbar.setToolButtonStyle(
-            QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly
-        )
-        parts.overlay_tools_toolbar.setSizePolicy(
-            QtWidgets.QSizePolicy.Policy.Fixed,
-            QtWidgets.QSizePolicy.Policy.MinimumExpanding,
-        )
+        def _create_side_toolbar(object_name: str) -> QtWidgets.QToolBar:
+            toolbar = self._create_dock_toolbar(self.window)
+            toolbar.setObjectName(object_name)
+            toolbar.setOrientation(QtCore.Qt.Orientation.Vertical)
+            return toolbar
+
+        parts.takeoff_tools_toolbar = _create_side_toolbar("takeoffToolsToolbar")
+        parts.workspace_view_toolbar = _create_side_toolbar("viewToolbar")
+        parts.overlay_toolbar = _create_side_toolbar("overlayToolbar")
+
+    @staticmethod
+    def _create_dock_toolbar(parent: QtWidgets.QWidget) -> QtWidgets.QToolBar:
+        toolbar = QtWidgets.QToolBar(parent)
+        toolbar.setMovable(False)
+        toolbar.setFloatable(False)
+        toolbar.setIconSize(QtCore.QSize(*DEFAULT_ICON_SIZE))
+        toolbar.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly)
+        return toolbar
 
     def _build_window_actions(self, parts: _ComponentBuildState) -> None:
         parts.ann_action = QtGui.QAction(
@@ -1288,14 +1246,14 @@ class ComponentBuilder:
         parts.backout_action.setToolTip(_BACKOUT_DISABLED_TOOLTIP)
         parts.backout_action.setCheckable(True)
         parts.backout_action.setEnabled(False)
-        parts.plan_tools_toolbar.addAction(parts.backout_action)
+        parts.takeoff_tools_toolbar.addAction(parts.backout_action)
         parts.add_overlay_image_action = QtGui.QAction(
             ACTION_SELECT_OVERLAY_IMAGE_LABEL, parts.viewer_container
         )
         IconManager.apply(parts.add_overlay_image_action, IconId.ADD_OVERLAY_IMAGE)
         parts.add_overlay_image_action.setToolTip(ACTION_SELECT_OVERLAY_IMAGE_TOOLTIP)
         parts.add_overlay_image_action.setEnabled(False)
-        parts.overlay_tools_toolbar.addAction(parts.add_overlay_image_action)
+        parts.overlay_toolbar.addAction(parts.add_overlay_image_action)
         parts.remove_overlay_image_action = QtGui.QAction(
             MENU_BUILDER_ACTION_REMOVE_OVERLAY_IMAGE, parts.viewer_container
         )
@@ -1306,7 +1264,7 @@ class ComponentBuilder:
             ACTION_REMOVE_OVERLAY_IMAGE_TOOLTIP
         )
         parts.remove_overlay_image_action.setEnabled(False)
-        parts.overlay_tools_toolbar.addAction(parts.remove_overlay_image_action)
+        parts.overlay_toolbar.addAction(parts.remove_overlay_image_action)
         parts.move_overlay_action = QtGui.QAction(
             ACTION_MOVE_OVERLAY_IMAGE_LABEL, parts.viewer_container
         )
@@ -1316,7 +1274,7 @@ class ComponentBuilder:
         parts.move_overlay_action.triggered.connect(
             lambda _checked=False: parts.plan_view.show_overlay_move_handle()
         )
-        parts.overlay_tools_toolbar.addAction(parts.move_overlay_action)
+        parts.overlay_toolbar.addAction(parts.move_overlay_action)
         parts.align_overlay_action = QtGui.QAction(
             ACTION_ALIGN_OVERLAY_IMAGE_LABEL, parts.viewer_container
         )
@@ -1326,17 +1284,18 @@ class ComponentBuilder:
         parts.align_overlay_action.triggered.connect(
             lambda _checked=False: parts.plan_view.start_overlay_alignment()
         )
-        parts.overlay_tools_toolbar.addAction(parts.align_overlay_action)
+        parts.overlay_toolbar.addAction(parts.align_overlay_action)
         parts.reset_overlay_image_action = QtGui.QAction(
             ACTION_RESET_OVERLAY_IMAGE_LABEL, parts.viewer_container
         )
         IconManager.apply(parts.reset_overlay_image_action, IconId.RESET_OVERLAY_IMAGE)
         parts.reset_overlay_image_action.setToolTip(ACTION_RESET_OVERLAY_IMAGE_TOOLTIP)
         parts.reset_overlay_image_action.setEnabled(False)
-        parts.overlay_tools_toolbar.addAction(parts.reset_overlay_image_action)
+        parts.overlay_toolbar.addAction(parts.reset_overlay_image_action)
 
     def _build_new_button(self, parts: _ComponentBuildState) -> None:
-        parts.workspace_main_toolbar = QtWidgets.QToolBar(self.window)
+        parts.workspace_main_toolbar = ContentToolBar(self.window)
+        parts.workspace_main_toolbar.setObjectName("mainToolbar")
         parts.workspace_main_toolbar.setWindowTitle(MAIN_TOOLBAR_LABEL)
         parts.workspace_main_toolbar.setMovable(True)
         parts.workspace_main_toolbar.setFloatable(True)
@@ -1462,68 +1421,58 @@ class ComponentBuilder:
             QtCore.Qt.ToolBarArea.TopToolBarArea, parts.workspace_main_toolbar
         )
         parts.viewer_container_layout.addWidget(parts.view_toolbar)
-        parts.viewer_container_layout.addWidget(parts.main_toolbar)
         parts.viewer_container_layout.addWidget(parts.view_stack, 1)
-        self.window.addToolBar(
-            QtCore.Qt.ToolBarArea.RightToolBarArea, parts.plan_tools_toolbar
-        )
-        self.window.addToolBar(
-            QtCore.Qt.ToolBarArea.RightToolBarArea, parts.overlay_tools_toolbar
-        )
-        self.window.addToolBar(
-            QtCore.Qt.ToolBarArea.RightToolBarArea, parts.workspace_view_toolbar
-        )
-        parts.plan_tools_toolbar.setVisible(False)
-        parts.overlay_tools_toolbar.setVisible(False)
-        parts.workspace_view_toolbar.setVisible(False)
+        for spec, toolbar in zip(
+            TAKEOFF_SIDE_TOOLBARS,
+            (
+                parts.takeoff_tools_toolbar,
+                parts.overlay_toolbar,
+                parts.workspace_view_toolbar,
+            ),
+            strict=True,
+        ):
+            toolbar.setWindowTitle(spec.label)
+            parts.takeoff_dock.add_toolbar(
+                spec.key, spec.label, toolbar, DOCK_AREA_RIGHT
+            )
 
     def _build_sidebars(self, parts: _ComponentBuildState) -> None:
         parts.conditions_sidebar = ConditionsSidebar(
             parts.takeoff_tab, uom_label_fn=parts.project_read_service.get_uom_label
         )
         parts.bid_layers_sidebar = BidLayersSidebar(parts.takeoff_tab)
-        parts.left_splitter = QtWidgets.QSplitter(
-            QtCore.Qt.Orientation.Vertical, parts.takeoff_tab
-        )
-        parts.left_splitter.addWidget(parts.conditions_sidebar)
-        parts.left_splitter.addWidget(parts.bid_layers_sidebar)
-        parts.left_splitter.setMinimumWidth(SIDEBAR_MIN_WIDTH)
-        parts.left_splitter.setStretchFactor(0, 1)
-        parts.left_splitter.setStretchFactor(1, 0)
         parts.pan_sidebar = PanSidebar(parts.takeoff_tab)
-        parts.pan_sidebar.setVisible(False)
-        parts.left_column_splitter = QtWidgets.QSplitter(
-            QtCore.Qt.Orientation.Vertical, parts.takeoff_tab
+        dock = parts.takeoff_dock
+        for spec, sidebar in zip(
+            SIDEBAR_PANELS,
+            (parts.pan_sidebar, parts.conditions_sidebar, parts.bid_layers_sidebar),
+            strict=True,
+        ):
+            dock.add_panel(
+                spec.key,
+                spec.label,
+                sidebar,
+                DOCK_AREA_LEFT,
+                least_width=SIDEBAR_MIN_WIDTH,
+                stretch=spec.stretch,
+            )
+        dock.set_central_widget(parts.viewer_container)
+        dock.set_area_extent(DOCK_AREA_LEFT, SIDEBAR_MIN_WIDTH)
+        dock.set_panel_length(PAN_PANEL.key, PAN_SIDEBAR_DEFAULT_HEIGHT)
+        dock.set_panel_length(
+            LAYERS_PANEL.key, parts.bid_layers_sidebar.sizeHint().height()
         )
-        parts.left_column_splitter.addWidget(parts.pan_sidebar)
-        parts.left_column_splitter.addWidget(parts.left_splitter)
-        parts.left_column_splitter.setMinimumWidth(SIDEBAR_MIN_WIDTH)
-        parts.left_column_splitter.setStretchFactor(0, 0)
-        parts.left_column_splitter.setStretchFactor(1, 1)
-        parts.left_column_splitter.setCollapsible(0, False)
-        parts.left_column_splitter.setCollapsible(1, True)
-        parts.takeoff_splitter = QtWidgets.QSplitter(
-            QtCore.Qt.Orientation.Horizontal, parts.takeoff_tab
-        )
-        parts.takeoff_splitter.addWidget(parts.left_column_splitter)
-        parts.takeoff_splitter.addWidget(parts.viewer_container)
-        parts.takeoff_splitter.setStretchFactor(0, 0)
-        parts.takeoff_splitter.setStretchFactor(1, 1)
+        dock.set_item_visible(PAN_PANEL.key, False)
+        dock.remember_default_layout()
 
     def _build_sidebar_toggles(self, parts: _ComponentBuildState) -> None:
-        def _sync_left_sidebar_visibility() -> None:
-            left_splitter_shown = (
-                not parts.conditions_sidebar.isHidden()
-                or not parts.bid_layers_sidebar.isHidden()
-            )
-            parts.left_splitter.setVisible(left_splitter_shown)
-            parts.left_column_splitter.setVisible(left_splitter_shown)
-
         parts.layers_toggle_action = QtGui.QAction(
             COMPONENT_BUILDER_ACTION_LAYERS_SIDEBAR, parts.viewer_container
         )
         parts.layers_toggle_action.setCheckable(True)
-        parts.layers_toggle_action.setChecked(not parts.bid_layers_sidebar.isHidden())
+        parts.layers_toggle_action.setChecked(
+            parts.takeoff_dock.is_item_visible(LAYERS_PANEL.key)
+        )
         parts.layers_toggle_action.setToolTip(
             COMPONENT_BUILDER_TOOLTIP_HIDE_SHOW_LAYERS_SIDEBAR
         )
@@ -1533,7 +1482,7 @@ class ComponentBuilder:
         )
         parts.conditions_toggle_action.setCheckable(True)
         parts.conditions_toggle_action.setChecked(
-            not parts.conditions_sidebar.isHidden()
+            parts.takeoff_dock.is_item_visible(CONDITIONS_PANEL.key)
         )
         parts.conditions_toggle_action.setToolTip(
             COMPONENT_BUILDER_TOOLTIP_HIDE_SHOW_CONDITIONS_SIDEBAR
@@ -1543,7 +1492,9 @@ class ComponentBuilder:
             COMPONENT_BUILDER_ACTION_PAN_SIDEBAR, parts.viewer_container
         )
         parts.pan_toggle_action.setCheckable(True)
-        parts.pan_toggle_action.setChecked(not parts.pan_sidebar.isHidden())
+        parts.pan_toggle_action.setChecked(
+            parts.takeoff_dock.is_item_visible(PAN_PANEL.key)
+        )
         parts.pan_toggle_action.setToolTip(
             COMPONENT_BUILDER_TOOLTIP_HIDE_SHOW_PAN_SIDEBAR
         )
@@ -1557,14 +1508,13 @@ class ComponentBuilder:
         parts.workspace_view_toolbar.addAction(parts.ann_action)
         parts.workspace_view_toolbar.addAction(parts.view_window_action)
         parts.workspace_view_toolbar.addAction(parts.mesh_window_action)
-        parts.takeoff_layout.addWidget(parts.takeoff_splitter)
-        _sync_left_sidebar_visibility()
         parts.tab_widget.addTab(parts.takeoff_tab, COMPONENT_BUILDER_TAB_TAKEOFF)
         parts.tab_widget.setTabVisible(TAB_INDEX_TAKEOFF, False)
 
     def _build_summary_tab(self, parts: _ComponentBuildState) -> None:
         parts.summary_tab = QtWidgets.QWidget()
-        summary_layout = QtWidgets.QVBoxLayout(parts.summary_tab)
+        summary_content = QtWidgets.QWidget(parts.summary_tab)
+        summary_layout = QtWidgets.QVBoxLayout(summary_content)
         summary_layout.setContentsMargins(*NO_MARGINS)
         summary_layout.setSpacing(NO_SPACING)
         parts.condition_summary_tab = ConditionSummaryTab(
@@ -1580,75 +1530,24 @@ class ComponentBuilder:
             ),
         )
         summary_layout.addWidget(parts.condition_summary_tab)
+        self._add_dock_host(parts, DOCK_TAB_SUMMARY, parts.summary_tab, summary_content)
+        parts.dock_hosts[DOCK_TAB_SUMMARY].remember_default_layout()
         parts.tab_widget.addTab(parts.summary_tab, COMPONENT_BUILDER_TAB_SUMMARY)
         parts.tab_widget.setTabVisible(TAB_INDEX_SUMMARY, False)
         parts.central_layout.addWidget(parts.tab_widget)
         parts.status_panel = StatusPanel(parts.central_widget)
 
-    def _sync_toolbar_layout(self, parts: _ComponentBuildState) -> None:
-        def _sync_plan_toolbar_heights() -> None:
-            docked_toolbars = (
-                parts.plan_tools_toolbar,
-                parts.overlay_tools_toolbar,
-                parts.workspace_view_toolbar,
-            )
-            if not isValid(self.window) or any(
-                not isValid(toolbar) for toolbar in docked_toolbars
-            ):
-                return
-            if any(
-                toolbar.isFloating()
-                or self.window.toolBarArea(toolbar)
-                != QtCore.Qt.ToolBarArea.RightToolBarArea
-                for toolbar in docked_toolbars
-            ):
-                for toolbar in docked_toolbars:
-                    toolbar.set_preferred_docked_height(0)
-                return
-            host = self.window.centralWidget() or self.window
-            available_height = host.height()
-            if available_height <= 0:
-                available_height = self.window.contentsRect().height()
-            if available_height <= 0:
-                return
-            target_height = max(1, available_height // len(docked_toolbars))
-            for toolbar in docked_toolbars:
-                toolbar.set_preferred_docked_height(target_height)
-
-        def _schedule_plan_toolbar_height_sync(*_args) -> None:
-            QtCore.QTimer.singleShot(0, _sync_plan_toolbar_heights)
-
-        toolbar_layout_sync_filter = _PlanToolbarLayoutSyncFilter(
-            _sync_plan_toolbar_heights, self.window
-        )
-        self.window.installEventFilter(toolbar_layout_sync_filter)
-        parts.plan_tools_toolbar.topLevelChanged.connect(
-            _schedule_plan_toolbar_height_sync
-        )
-        parts.overlay_tools_toolbar.topLevelChanged.connect(
-            _schedule_plan_toolbar_height_sync
-        )
-        parts.workspace_view_toolbar.topLevelChanged.connect(
-            _schedule_plan_toolbar_height_sync
-        )
-        parts.plan_tools_toolbar.visibilityChanged.connect(
-            _schedule_plan_toolbar_height_sync
-        )
-        parts.overlay_tools_toolbar.visibilityChanged.connect(
-            _schedule_plan_toolbar_height_sync
-        )
-        parts.workspace_view_toolbar.visibilityChanged.connect(
-            _schedule_plan_toolbar_height_sync
-        )
-
+    def _connect_area_placement(self, parts: _ComponentBuildState) -> None:
         def _on_area_placement_in_progress(in_progress: bool) -> None:
-            parts.left_splitter.setEnabled(not in_progress)
-            parts.main_toolbar.setEnabled(not in_progress)
+            parts.conditions_sidebar.setEnabled(not in_progress)
+            parts.bid_layers_sidebar.setEnabled(not in_progress)
+            for strip_toolbar in parts.takeoff_toolbars.values():
+                strip_toolbar.setEnabled(not in_progress)
             parts.view_toolbar.setEnabled(not in_progress)
             parts.tab_widget.tabBar().setEnabled(not in_progress)
             parts.workspace_main_toolbar.setEnabled(not in_progress)
-            parts.plan_tools_toolbar.setEnabled(not in_progress)
-            parts.overlay_tools_toolbar.setEnabled(not in_progress)
+            parts.takeoff_tools_toolbar.setEnabled(not in_progress)
+            parts.overlay_toolbar.setEnabled(not in_progress)
             parts.workspace_view_toolbar.setEnabled(not in_progress)
             self.window.menuBar().setEnabled(not in_progress)
             if in_progress:
@@ -1659,8 +1558,6 @@ class ComponentBuilder:
         parts.plan_view.area_placement_in_progress.connect(
             _on_area_placement_in_progress
         )
-        parts.workspace_main_toolbar.setObjectName("mainToolbar")
-        _sync_plan_toolbar_heights()
 
     def create_menu(self, dependencies: MenuDependencies) -> MenuController:
         menu_controller = MenuController(

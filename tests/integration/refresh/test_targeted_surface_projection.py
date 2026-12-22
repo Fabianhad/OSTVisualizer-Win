@@ -230,7 +230,7 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
             result.append(picker.save_fn(SimpleNamespace(deleted_uids=[])))
             return QtWidgets.QDialog.DialogCode.Accepted
 
-        module = "ost_visualizer.presentation.components.page_settings_bar"
+        module = "ost_visualizer.presentation.components.settings_bar"
         with (
             patch(module + ".BidAreaPickerDialog", Picker),
             patch(module + ".exec_with_ost_blocking", execute),
@@ -269,7 +269,7 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
             bar.load_bid_areas(case.bid_ref, newer, selected_uid="a2")
             return QtWidgets.QDialog.DialogCode.Rejected
 
-        module = "ost_visualizer.presentation.components.page_settings_bar"
+        module = "ost_visualizer.presentation.components.settings_bar"
         with (
             patch(module + ".BidAreaPickerDialog", Picker),
             patch(module + ".exec_with_ost_blocking", execute),
@@ -305,7 +305,7 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
             bar.load_bid_areas(case.bid_ref, newer, selected_uid="a2")
             return QtWidgets.QDialog.DialogCode.Rejected
 
-        module = "ost_visualizer.presentation.components.page_settings_bar"
+        module = "ost_visualizer.presentation.components.settings_bar"
         with (
             patch(module + ".BidAreaPickerDialog", Picker),
             patch(module + ".exec_with_ost_blocking", execute),
@@ -380,7 +380,7 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
                 else QtWidgets.QDialog.DialogCode.Rejected
             )
 
-        module = "ost_visualizer.presentation.components.page_settings_bar"
+        module = "ost_visualizer.presentation.components.settings_bar"
         with (
             patch(module + ".BidAreaPickerDialog", Picker),
             patch(module + ".exec_with_ost_blocking", execute),
@@ -476,7 +476,7 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
                 else QtWidgets.QDialog.DialogCode.Accepted
             )
 
-        module = "ost_visualizer.presentation.components.page_settings_bar"
+        module = "ost_visualizer.presentation.components.settings_bar"
         with (
             patch(module + ".BidAreaPickerDialog", Picker),
             patch(module + ".exec_with_ost_blocking", execute),

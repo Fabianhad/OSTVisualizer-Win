@@ -8,8 +8,21 @@ DETACH_3D_VIEW_TOOLTIP = "Detach 3D view"
 SHOW_TOOLBARS_MENU_TITLE = "Show Toolbars"
 MAIN_TOOLBAR_LABEL = "Main"
 VIEW_TOOLBAR_LABEL = "View"
-PLAN_TOOLS_TOOLBAR_LABEL = "Plan Tools"
-OVERLAY_TOOLS_TOOLBAR_LABEL = "Overlay Tools"
+TAKEOFF_TOOLS_TOOLBAR_LABEL = "Takeoff Tools"
+OVERLAY_TOOLBAR_LABEL = "Overlay"
+PAN_PANEL_LABEL = "Pan"
+CONDITIONS_PANEL_LABEL = "Conditions"
+LAYERS_PANEL_LABEL = "Layers"
+NAVIGATION_TOOLBAR_LABEL = "Navigation"
+TOOLS_TOOLBAR_LABEL = "Tools"
+ANNOTATION_TOOLBAR_LABEL = "Annotation"
+ZOOM_TOOLBAR_LABEL = "Zoom"
+SETTINGS_TOOLBAR_LABEL = "Settings"
+DOCK_HOST_TOOLTIP_CLOSE = "Close"
+DOCK_HOST_TOOLTIP_DETACH = "Detach"
+DOCK_HOST_TOOLTIP_ATTACH = "Dock"
+DOCK_HOST_TOOLTIP_HIDE_AT_EDGE = "Hide at the edge"
+DOCK_HOST_TOOLTIP_KEEP_OPEN = "Keep open"
 # 3D view
 VIEWER_2D_LABEL = "2D View"
 VIEWER_2D_TOOLTIP = "2D plan view"
@@ -1221,16 +1234,16 @@ DETACHED_PAGE_VIEW_MANAGER_TITLE_SET_SCALE = "Set Scale"
 DETACHED_PAGE_VIEW_MANAGER_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE = (
     "The page scale could not be saved, so the previous scale is kept."
 )
-# Components, module components.page_settings_bar
-PAGE_SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE = "Bid Areas Unavailable"
-PAGE_SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE = (
+# Components, module components.settings_bar
+SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE = "Bid Areas Unavailable"
+SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE = (
     "The bid areas could not be loaded. Close and reopen the database, then try again."
 )
-PAGE_SETTINGS_BAR_CHOICE_CUSTOM_SCALE = "Custom scale"
-PAGE_SETTINGS_BAR_TOOLTIP_AREA = "Area"
-PAGE_SETTINGS_BAR_LABEL_AREA = "Area"
-PAGE_SETTINGS_BAR_TITLE_BID_AREAS = "Bid Areas"
-PAGE_SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD = (
+SETTINGS_BAR_CHOICE_CUSTOM_SCALE = "Custom scale"
+SETTINGS_BAR_TOOLTIP_AREA = "Area"
+SETTINGS_BAR_LABEL_AREA = "Area"
+SETTINGS_BAR_TITLE_BID_AREAS = "Bid Areas"
+SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD = (
     "The areas were saved, but could not be refreshed. Reopen the bid to reload them."
 )
 # Components, module components.plan_view.components.input_handler
@@ -1840,6 +1853,7 @@ MENU_BUILDER_ACTION_SELECT_OBJECTS_IN_CURRENT_AREA = "Select Objects in Current 
 MENU_BUILDER_ACTION_SET_SCALE = "Set Scale..."
 MENU_BUILDER_ACTION_RENAME_PAGE = "Rename Page..."
 MENU_BUILDER_MENU_TOOLBARS = "Toolbars"
+MENU_BUILDER_ACTION_RESET_LAYOUT = "Reset Layout"
 MENU_BUILDER_MENU_TAKEOFF = "Takeoff"
 MENU_BUILDER_MENU_TAKEOFF_TABS = "Takeoff Tabs"
 MENU_BUILDER_MENU_THEME = "Theme"
@@ -2118,7 +2132,7 @@ OVERLAY_CONTEXT_MENU_FILE_FILTER_IMAGES_PDF_TIF_TIFF_ALL_FILES = (
     "Images (*.pdf *.tif *.tiff);;All Files (*)"
 )
 # Builders, module builders.component_builder
-COMPONENT_BUILDER_LABEL_PAGE_SETTINGS = "Page settings"
+COMPONENT_BUILDER_LABEL_SETTINGS = "Settings"
 COMPONENT_BUILDER_LABEL_ZOOM = "Zoom"
 # Components, module components.area_combo
 AREA_COMBO_LABEL_UNASSIGNED = "(Unassigned)"
@@ -2291,12 +2305,6 @@ MCP_SETUP_TAB_BUTTON_COPY_CODEX_TOML = "Copy Codex TOML"
 MCP_SETUP_TAB_LABEL_CODEX = "Codex"
 MCP_SETUP_TAB_LABEL_CLAUDE_DESKTOP_OR_CURSOR = "Claude Desktop or Cursor"
 MCP_SETUP_TAB_BUTTON_COPY_SETUP_JSON = "Copy Setup JSON"
-# Dialogs, module dialogs.options.takeoff_toolbar_tab
-TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_SETTINGS = "Page Settings"
-TAKEOFF_TOOLBAR_TAB_LABEL_VIEW_CONTROLS = "View controls"
-TAKEOFF_TOOLBAR_TAB_LABEL_CURSOR_TOOLS = "Cursor tools"
-TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_NAVIGATION = "Page navigation"
-TAKEOFF_TOOLBAR_TAB_LABEL_ANNOTATION_TOOLS = "Annotation tools"
 # Handlers, module handlers.condition_action_handler
 CONDITION_ACTION_HANDLER_TITLE_CONDITION_TYPES = "Condition Types"
 CONDITION_ACTION_HANDLER_TITLE_CREATE_CONDITION = "Create Condition"
@@ -2647,7 +2655,7 @@ ANNOTATION_STYLE_CONTROLS_ACTION_RIGHT = "Right"
 # Utils, module utils.plan_tool_registry
 PLAN_TOOL_REGISTRY_LABEL_PAGE_SELECTOR = "Page selector"
 PLAN_TOOL_REGISTRY_LABEL_ZOOM_PERCENTAGE = "Zoom percentage"
-PLAN_TOOL_REGISTRY_LABEL_PAGE_SETTINGS_SCALE_AND_AREA = "Page Settings (Scale and Area)"
+PLAN_TOOL_REGISTRY_LABEL_SETTINGS_SCALE_AND_AREA = "Settings (Scale and Area)"
 # Visualization, module visualization.exporters.osp_exporter
 OSP_EXPORTER_LABEL_COLLECTING = "Collecting {file_name}"
 OSP_EXPORTER_STATUS_BUILDING_OST = "Building OST"

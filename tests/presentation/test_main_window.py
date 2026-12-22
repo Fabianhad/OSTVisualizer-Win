@@ -91,11 +91,10 @@ from ost_visualizer.presentation.actions.action_ids import (
     ACTION_OPEN_FILES,
 )
 from ost_visualizer.presentation.components.condition_summary import ConditionSummaryTab
+from ost_visualizer.presentation.components.dock_host import DockHost
 from ost_visualizer.presentation.config import (
     MAIN_MARGINS,
     NO_SPACING,
-    PAN_SIDEBAR_DEFAULT_HEIGHT as _A3_PAN_DEFAULT_HEIGHT,
-    SIDEBAR_MIN_WIDTH as _A3_SIDEBAR_MIN_WIDTH,
     TAB_INDEX_PROJECTS,
     TAB_INDEX_SUMMARY,
     TAB_INDEX_TAKEOFF,
@@ -149,12 +148,17 @@ from ost_visualizer.presentation.texts import (
     MAIN_WINDOW_TITLE_IMPORT_ERROR,
     MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
     MAIN_WINDOW_TITLE_SQL_COLLABORATION,
-    OVERLAY_TOOLS_TOOLBAR_LABEL,
-    PLAN_TOOLS_TOOLBAR_LABEL,
+    OVERLAY_TOOLBAR_LABEL,
     PROGRESS_DIALOG_LABEL_DATABASE_SETUP,
     PROGRESS_DIALOG_LABEL_IMPORTING,
     SHOW_TOOLBARS_MENU_TITLE,
+    TAKEOFF_TOOLS_TOOLBAR_LABEL,
     VIEW_TOOLBAR_LABEL,
+)
+from ost_visualizer.presentation.utils.dock_items import (
+    DOCK_TAB_TAKEOFF,
+    DOCK_TOOLBARS,
+    TAKEOFF_STRIP_TOOLBARS,
 )
 from ost_visualizer.presentation.utils.persistent_header import (
     PersistentHeaderController,
@@ -199,7 +203,6 @@ from ost_visualizer.domain.entities.workspace_state import (
 from ost_visualizer.presentation import texts
 from tests.presentation.coordinators.workspace_restore_support import (
     FakeCheckAction as _detached_support_FakeCheckAction,
-    FakeSplitterForSidebarSizes as _detached_support_FakeSplitterForSidebarSizes,
     _encoded_geometry as _detached_support__encoded_geometry,
 )
 
@@ -1902,105 +1905,6 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
         self.assertTrue(window._collaboration_shutdown_pending)
         self.assertEqual(scheduled, [(0, window._begin_application_shutdown)])
         self.assertFalse(event.accepted)
-
-
-class MainWindowSplitterBoundaryTests(unittest.TestCase):
-    @staticmethod
-    def window(**splitters):
-        window = MainWindow.__new__(MainWindow)
-        for name, splitter in splitters.items():
-            setattr(window, name, splitter)
-        return window
-
-    @staticmethod
-    def splitter(sizes, **options):
-        return _detached_support_FakeSplitterForSidebarSizes(sizes, **options)
-
-    def test_saved_left_sizes_are_usable_only_with_two_positive_panes(self):
-        valid = MainWindow._has_valid_left_splitter_sizes
-        self.assertTrue(valid([1, 1]))
-        self.assertTrue(valid([300, 200, 0]))
-        for sizes in ([], [5], [0, 5], [5, 0], [-1, 5], [5, -1], [0, 0]):
-            with self.subTest(sizes=sizes):
-                self.assertFalse(valid(sizes))
-
-    def test_saved_left_sizes_scale_to_the_current_total_keeping_both_panes_visible(
-        self,
-    ):
-        scale = MainWindow._scale_left_splitter_sizes
-        self.assertEqual(scale([100, 300], 400), [100, 300])
-        self.assertEqual(scale([100, 300], 800), [200, 600])
-        self.assertEqual(scale([1, 2], 10), [3, 7])
-        self.assertEqual(scale([1, 1000], 10), [1, 9])
-        self.assertEqual(scale([1000, 1], 10), [9, 1])
-        self.assertEqual(scale([1, 1], 1), [1, 1])
-        self.assertEqual(scale([1, 1], 0), [1, 1])
-        self.assertEqual(scale([3, 1], 2.9), [1, 1])
-
-    def test_a_one_pixel_sidebar_column_counts_as_visible(self):
-        window = self.window(_takeoff_splitter=self.splitter([1, 1999], width=2000))
-        window._last_takeoff_splitter_sizes = [360, 1640]
-        MainWindow._ensure_sidebar_column_visible(window)
-        self.assertEqual(window._takeoff_splitter.applied_sizes, [])
-
-    def test_the_restored_sidebar_width_never_exceeds_the_splitter(self):
-        window = self.window(_takeoff_splitter=self.splitter([0, 2000], width=2000))
-        window._last_takeoff_splitter_sizes = [5000, 1]
-        MainWindow._ensure_sidebar_column_visible(window)
-        self.assertEqual(window._takeoff_splitter.applied_sizes, [[1999, 1]])
-
-    def test_a_missing_saved_width_restores_a_quarter_but_at_least_the_minimum_width(
-        self,
-    ):
-        wide = self.window(_takeoff_splitter=self.splitter([0, 4000], width=4000))
-        wide._last_takeoff_splitter_sizes = []
-        MainWindow._ensure_sidebar_column_visible(wide)
-        self.assertEqual(wide._takeoff_splitter.applied_sizes, [[1000, 3000]])
-        narrow = self.window(_takeoff_splitter=self.splitter([0, 1000], width=1000))
-        narrow._last_takeoff_splitter_sizes = [0, 1000]
-        MainWindow._ensure_sidebar_column_visible(narrow)
-        self.assertEqual(narrow._takeoff_splitter.applied_sizes, [[320, 680]])
-
-    def test_the_sidebar_total_is_the_larger_of_the_pane_sizes_and_the_splitter_width(
-        self,
-    ):
-        window = self.window(_takeoff_splitter=self.splitter([0, 3000], width=1000))
-        window._last_takeoff_splitter_sizes = []
-        MainWindow._ensure_sidebar_column_visible(window)
-        self.assertEqual(window._takeoff_splitter.applied_sizes, [[750, 2250]])
-        tiny = self.window(_takeoff_splitter=self.splitter([0, 0], width=0))
-        tiny._last_takeoff_splitter_sizes = []
-        MainWindow._ensure_sidebar_column_visible(tiny)
-        self.assertEqual(tiny._takeoff_splitter.applied_sizes, [[1, 1]])
-
-    def test_a_hidden_left_pane_comes_back_at_half_the_height_when_nothing_was_saved(
-        self,
-    ):
-        for index in (0, 1):
-            with self.subTest(index=index):
-                sizes = [0, 898] if index == 0 else [898, 0]
-                window = self.window(_left_splitter=self.splitter(sizes, height=898))
-                window._last_left_splitter_sizes = []
-                MainWindow._ensure_left_splitter_pane_visible(window, index)
-                self.assertEqual(window._left_splitter.applied_sizes, [[449, 449]])
-        window = self.window(_left_splitter=self.splitter([1, 897], height=898))
-        window._last_left_splitter_sizes = []
-        MainWindow._ensure_left_splitter_pane_visible(window, 0)
-        self.assertEqual(window._left_splitter.applied_sizes, [])
-        tiny = self.window(_left_splitter=self.splitter([0, 0], height=0))
-        tiny._last_left_splitter_sizes = []
-        MainWindow._ensure_left_splitter_pane_visible(tiny, 0)
-        self.assertEqual(tiny._left_splitter.applied_sizes, [[1, 1]])
-
-    def test_a_hidden_left_pane_uses_the_saved_proportions_when_they_are_usable(self):
-        window = self.window(_left_splitter=self.splitter([0, 800], height=800))
-        window._last_left_splitter_sizes = [100, 300]
-        MainWindow._ensure_left_splitter_pane_visible(window, 0)
-        self.assertEqual(window._left_splitter.applied_sizes, [[200, 600]])
-        window = self.window(_left_splitter=self.splitter([0, 800], height=800))
-        window._last_left_splitter_sizes = [0, 300]
-        MainWindow._ensure_left_splitter_pane_visible(window, 0)
-        self.assertEqual(window._left_splitter.applied_sizes, [[400, 400]])
 
 
 class MainWindowTakeoffPageNavigationTests(unittest.TestCase):
@@ -4088,140 +3992,6 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         self.assertTrue(calls[0][1]["initial_is_maximized"])
         self.assertTrue(calls[0][1]["initial_is_fullscreen"])
 
-    def test_hidden_left_splitter_size_does_not_replace_last_good_layout(self):
-        window = MainWindow.__new__(MainWindow)
-        window._left_splitter = _detached_support_FakeSplitterForSidebarSizes()
-        window._last_left_splitter_sizes = [220, 380]
-        MainWindow.set_left_splitter_sizes(window, [600, 0])
-        self.assertEqual(window._last_left_splitter_sizes, [220, 380])
-        self.assertEqual(window._left_splitter.applied_sizes, [[600, 0]])
-
-    def test_visible_left_splitter_size_replaces_last_good_layout(self):
-        window = MainWindow.__new__(MainWindow)
-        window._left_splitter = _detached_support_FakeSplitterForSidebarSizes()
-        window._last_left_splitter_sizes = [220, 380]
-        MainWindow.set_left_splitter_sizes(window, [260, 340])
-        self.assertEqual(window._last_left_splitter_sizes, [260, 340])
-        self.assertEqual(window._left_splitter.applied_sizes, [[260, 340]])
-
-    def test_empty_or_zero_total_splitter_sizes_are_not_applied(self):
-        window = MainWindow.__new__(MainWindow)
-        window._left_splitter = _detached_support_FakeSplitterForSidebarSizes()
-        window._takeoff_splitter = _detached_support_FakeSplitterForSidebarSizes()
-        window._last_left_splitter_sizes = [220, 380]
-        window._last_takeoff_splitter_sizes = [360, 1640]
-        for sizes in ([], [0, 0], [-5, -7]):
-            MainWindow.set_left_splitter_sizes(window, sizes)
-            MainWindow.set_takeoff_splitter_sizes(window, sizes)
-        self.assertEqual(window._left_splitter.applied_sizes, [])
-        self.assertEqual(window._takeoff_splitter.applied_sizes, [])
-        self.assertEqual(window._last_left_splitter_sizes, [220, 380])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [360, 1640])
-
-    def test_hidden_takeoff_sidebar_size_does_not_replace_last_good_width(self):
-        window = MainWindow.__new__(MainWindow)
-        window._takeoff_splitter = _detached_support_FakeSplitterForSidebarSizes()
-        window._last_takeoff_splitter_sizes = [360, 1640]
-        MainWindow.set_takeoff_splitter_sizes(window, [0, 2000])
-        self.assertEqual(window._takeoff_splitter.applied_sizes, [[0, 2000]])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [360, 1640])
-
-    def test_restart_restore_applies_saved_sidebar_column_width_exactly(self):
-        window = MainWindow.__new__(MainWindow)
-        window._takeoff_splitter = _detached_support_FakeSplitterForSidebarSizes(
-            [0, 0], width=2000
-        )
-        window._last_takeoff_splitter_sizes = []
-        MainWindow.set_takeoff_splitter_sizes(window, [360, 1640])
-        self.assertEqual(window._takeoff_splitter.applied_sizes, [[360, 1640]])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [360, 1640])
-
-    def test_showing_hidden_layer_restores_saved_splitter_ratio(self):
-        window = MainWindow.__new__(MainWindow)
-        window._left_splitter = _detached_support_FakeSplitterForSidebarSizes(
-            [898, 0], height=898
-        )
-        window._last_left_splitter_sizes = [651, 242]
-        MainWindow._ensure_left_splitter_pane_visible(window, 1)
-        self.assertEqual(window._left_splitter.applied_sizes, [[655, 243]])
-
-    def test_showing_hidden_layer_without_saved_layout_splits_evenly(self):
-        for hidden_index, sizes in ((1, [898, 0]), (0, [0, 898])):
-            with self.subTest(hidden_index=hidden_index):
-                window = MainWindow.__new__(MainWindow)
-                window._left_splitter = _detached_support_FakeSplitterForSidebarSizes(
-                    sizes, height=898
-                )
-                window._last_left_splitter_sizes = []
-                MainWindow._ensure_left_splitter_pane_visible(window, hidden_index)
-                self.assertEqual(window._left_splitter.applied_sizes, [[449, 449]])
-
-    def test_showing_visible_layer_pane_does_not_resize(self):
-        window = MainWindow.__new__(MainWindow)
-        window._left_splitter = _detached_support_FakeSplitterForSidebarSizes(
-            [500, 398], height=898
-        )
-        window._last_left_splitter_sizes = [651, 242]
-        MainWindow._ensure_left_splitter_pane_visible(window, 1)
-        self.assertEqual(window._left_splitter.applied_sizes, [])
-
-    def test_showing_single_hidden_sidebar_keeps_visible_column_width(self):
-        window = MainWindow.__new__(MainWindow)
-        window._takeoff_splitter = _detached_support_FakeSplitterForSidebarSizes(
-            [360, 1640], width=2000
-        )
-        window._last_takeoff_splitter_sizes = [360, 1640]
-        MainWindow._ensure_sidebar_column_visible(window)
-        self.assertEqual(window._takeoff_splitter.applied_sizes, [])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [360, 1640])
-
-    def test_showing_hidden_sidebar_column_restores_exact_saved_width(self):
-        window = MainWindow.__new__(MainWindow)
-        window._takeoff_splitter = _detached_support_FakeSplitterForSidebarSizes(
-            [0, 2000], width=2000
-        )
-        window._last_takeoff_splitter_sizes = [360, 1640]
-        MainWindow._ensure_sidebar_column_visible(window)
-        self.assertEqual(window._takeoff_splitter.applied_sizes, [[360, 1640]])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [360, 1640])
-
-    def test_showing_hidden_sidebar_column_without_saved_width_uses_default(self):
-        window = MainWindow.__new__(MainWindow)
-        window._takeoff_splitter = _detached_support_FakeSplitterForSidebarSizes(
-            [0, 2000], width=2000
-        )
-        window._last_takeoff_splitter_sizes = []
-        MainWindow._ensure_sidebar_column_visible(window)
-        self.assertEqual(window._takeoff_splitter.applied_sizes, [[500, 1500]])
-
-    def test_repeated_hidden_sidebar_column_restore_keeps_exact_saved_width(self):
-        window = MainWindow.__new__(MainWindow)
-        window._takeoff_splitter = _detached_support_FakeSplitterForSidebarSizes(
-            [0, 2000], width=2000
-        )
-        window._last_takeoff_splitter_sizes = [360, 1640]
-        MainWindow._ensure_sidebar_column_visible(window)
-        window._takeoff_splitter._sizes = [0, 2000]
-        MainWindow._ensure_sidebar_column_visible(window)
-        self.assertEqual(
-            window._takeoff_splitter.applied_sizes,
-            [[360, 1640], [360, 1640]],
-        )
-
-    def test_showing_pane_after_both_sidebars_hidden_restores_saved_column_width(self):
-        window = MainWindow.__new__(MainWindow)
-        window._takeoff_splitter = _detached_support_FakeSplitterForSidebarSizes(
-            [0, 2000], width=2000
-        )
-        window._last_takeoff_splitter_sizes = [360, 1640]
-        window._left_splitter = _detached_support_FakeSplitterForSidebarSizes(
-            [898, 0], height=898
-        )
-        window._last_left_splitter_sizes = [651, 242]
-        MainWindow._ensure_sidebar_pane_visible(window, 1)
-        self.assertEqual(window._takeoff_splitter.applied_sizes, [[360, 1640]])
-        self.assertEqual(window._left_splitter.applied_sizes, [[655, 243]])
-
 
 class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
     @classmethod
@@ -5891,188 +5661,6 @@ class MainWindowA3ShutdownBookkeepingTests(unittest.TestCase):
         app.processEvents()
 
 
-class MainWindowA3SplitterTests(unittest.TestCase):
-    """Real splitters: reading, restoring and re-opening collapsed panes."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.app = _app()
-
-    def _splitter(self, orientation, sizes, extent=400):
-        splitter = QtWidgets.QSplitter(orientation)
-        splitter.setHandleWidth(0)
-        for _ in sizes:
-            splitter.addWidget(QtWidgets.QWidget())
-        splitter.resize(
-            extent if orientation == QtCore.Qt.Orientation.Horizontal else 200,
-            200 if orientation == QtCore.Qt.Orientation.Horizontal else extent,
-        )
-        splitter.setSizes(sizes)
-        self.addCleanup(splitter.deleteLater)
-        return splitter
-
-    def _window(self):
-        window = MainWindow.__new__(MainWindow)
-        window._last_takeoff_splitter_sizes = []
-        window._last_left_splitter_sizes = []
-        window._last_left_column_splitter_sizes = []
-        window._takeoff_splitter = self._splitter(
-            QtCore.Qt.Orientation.Horizontal, [100, 300], 400
-        )
-        window._left_splitter = self._splitter(
-            QtCore.Qt.Orientation.Vertical, [100, 300], 400
-        )
-        window._left_column_splitter = self._splitter(
-            QtCore.Qt.Orientation.Vertical, [100, 300], 400
-        )
-        return window
-
-    def test_takeoff_splitter_reports_sizes_and_remembers_only_a_visible_sidebar(self):
-        window = self._window()
-        self.assertEqual(window.get_takeoff_splitter_sizes(), [100, 300])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [100, 300])
-        window._takeoff_splitter.setSizes([0, 400])
-        self.assertEqual(window.get_takeoff_splitter_sizes(), [0, 400])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [100, 300])
-
-    def test_takeoff_splitter_restore_ignores_empty_and_all_zero_sizes(self):
-        window = self._window()
-        window.set_takeoff_splitter_sizes([])
-        window.set_takeoff_splitter_sizes([0, 0])
-        self.assertEqual(window._takeoff_splitter.sizes(), [100, 300])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [])
-        window.set_takeoff_splitter_sizes([-5, 200])
-        self.assertEqual(window._takeoff_splitter.sizes()[0], 0)
-        self.assertEqual(window._last_takeoff_splitter_sizes, [])
-        window.set_takeoff_splitter_sizes([150, 250])
-        self.assertEqual(window._takeoff_splitter.sizes(), [150, 250])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [150, 250])
-
-    def test_left_splitter_remembers_sizes_only_while_both_panes_are_visible(self):
-        window = self._window()
-        self.assertEqual(window.get_left_splitter_sizes(), [100, 300])
-        self.assertEqual(window._last_left_splitter_sizes, [100, 300])
-        window._left_splitter.setSizes([0, 400])
-        self.assertEqual(window.get_left_splitter_sizes(), [0, 400])
-        window._left_splitter.setSizes([400, 0])
-        self.assertEqual(window.get_left_splitter_sizes(), [400, 0])
-        self.assertEqual(window._last_left_splitter_sizes, [100, 300])
-
-    def test_left_splitter_restore_validates_both_panes_before_remembering(self):
-        window = self._window()
-        window.set_left_splitter_sizes([])
-        window.set_left_splitter_sizes([0, 0])
-        self.assertEqual(window._left_splitter.sizes(), [100, 300])
-        window.set_left_splitter_sizes([0, 200])
-        self.assertEqual(window._last_left_splitter_sizes, [])
-        window.set_left_splitter_sizes([200, 0])
-        self.assertEqual(window._last_left_splitter_sizes, [])
-        window.set_left_splitter_sizes([250, 150])
-        self.assertEqual(window._last_left_splitter_sizes, [250, 150])
-        self.assertEqual(window._left_splitter.sizes(), [250, 150])
-
-    def test_left_column_splitter_requires_exactly_two_visible_panes(self):
-        window = self._window()
-        self.assertEqual(window.get_left_column_splitter_sizes(), [100, 300])
-        self.assertEqual(window._last_left_column_splitter_sizes, [100, 300])
-        window._left_column_splitter.setSizes([0, 400])
-        window.get_left_column_splitter_sizes()
-        self.assertEqual(window._last_left_column_splitter_sizes, [100, 300])
-        window._last_left_column_splitter_sizes = []
-        window.set_left_column_splitter_sizes([100])
-        window.set_left_column_splitter_sizes([0, 0])
-        window.set_left_column_splitter_sizes([1, 2, 3])
-        self.assertEqual(window._left_column_splitter.sizes(), [0, 400])
-        window.set_left_column_splitter_sizes([120, 280])
-        self.assertEqual(window._left_column_splitter.sizes(), [120, 280])
-        self.assertEqual(window._last_left_column_splitter_sizes, [120, 280])
-        window.set_left_column_splitter_sizes([0, 400])
-        self.assertEqual(window._last_left_column_splitter_sizes, [120, 280])
-
-    def test_a_collapsed_left_pane_reopens_by_saved_ratio_or_half_the_height(self):
-        window = self._window()
-        window._left_splitter.setSizes([0, 400])
-        window._last_left_splitter_sizes = [100, 300]
-        window._ensure_left_splitter_pane_visible(0)
-        self.assertEqual(window._left_splitter.sizes(), [100, 300])
-        window._left_splitter.setSizes([400, 0])
-        window._last_left_splitter_sizes = [300, 100]
-        window._ensure_left_splitter_pane_visible(1)
-        self.assertEqual(window._left_splitter.sizes(), [300, 100])
-        window._left_splitter.setSizes([0, 400])
-        window._last_left_splitter_sizes = []
-        window._ensure_left_splitter_pane_visible(0)
-        self.assertEqual(window._left_splitter.sizes(), [200, 200])
-        window._left_splitter.setSizes([400, 0])
-        window._ensure_left_splitter_pane_visible(1)
-        self.assertEqual(window._left_splitter.sizes(), [200, 200])
-        before = window._left_splitter.sizes()
-        window._ensure_left_splitter_pane_visible(0)
-        self.assertEqual(window._left_splitter.sizes(), before)
-
-    def test_scaling_saved_left_sizes_keeps_each_pane_at_least_one_pixel(self):
-        scale = MainWindow._scale_left_splitter_sizes
-        self.assertEqual(scale([100, 300], 800), [200, 600])
-        self.assertEqual(scale([1, 999], 10), [1, 9])
-        self.assertEqual(scale([999, 1], 10), [9, 1])
-        self.assertEqual(scale([5, 5], 0), [1, 1])
-        self.assertEqual(scale([0, 0], 10), [1, 9])
-        self.assertTrue(MainWindow._has_valid_left_splitter_sizes([1, 1]))
-        self.assertFalse(MainWindow._has_valid_left_splitter_sizes([1]))
-        self.assertFalse(MainWindow._has_valid_left_splitter_sizes([0, 1]))
-        self.assertFalse(MainWindow._has_valid_left_splitter_sizes([1, 0]))
-
-    def test_a_collapsed_pan_pane_reopens_by_saved_ratio_or_the_default_height(self):
-        window = self._window()
-        window._left_column_splitter.setSizes([0, 400])
-        window._last_left_column_splitter_sizes = [100, 300]
-        window._ensure_pan_pane_visible()
-        self.assertEqual(window._left_column_splitter.sizes(), [100, 300])
-        window._left_column_splitter.setSizes([0, 400])
-        window._last_left_column_splitter_sizes = []
-        window._ensure_pan_pane_visible()
-        pan = min(max(1, _A3_PAN_DEFAULT_HEIGHT), 399)
-        self.assertEqual(window._left_column_splitter.sizes(), [pan, 400 - pan])
-        window._left_column_splitter.setSizes([0, 400])
-        window._last_left_column_splitter_sizes = [0, 300]
-        window._ensure_pan_pane_visible()
-        self.assertEqual(window._left_column_splitter.sizes(), [pan, 400 - pan])
-        before = window._left_column_splitter.sizes()
-        window._ensure_pan_pane_visible()
-        self.assertEqual(window._left_column_splitter.sizes(), before)
-
-    def test_a_collapsed_sidebar_column_reopens_at_its_saved_width_or_a_quarter(self):
-        window = self._window()
-        window._takeoff_splitter.setSizes([0, 400])
-        window._last_takeoff_splitter_sizes = [120, 280]
-        window._ensure_sidebar_column_visible()
-        self.assertEqual(window._takeoff_splitter.sizes(), [120, 280])
-        window._takeoff_splitter.setSizes([0, 400])
-        window._last_takeoff_splitter_sizes = [0, 400]
-        window._ensure_sidebar_column_visible()
-        expected = max(_A3_SIDEBAR_MIN_WIDTH, 400 // 4)
-        self.assertEqual(window._takeoff_splitter.sizes(), [expected, 400 - expected])
-        window._takeoff_splitter.setSizes([0, 400])
-        window._last_takeoff_splitter_sizes = [10_000, 1]
-        window._ensure_sidebar_column_visible()
-        self.assertEqual(window._takeoff_splitter.sizes(), [399, 1])
-        before = window._takeoff_splitter.sizes()
-        window._ensure_sidebar_column_visible()
-        self.assertEqual(window._takeoff_splitter.sizes(), before)
-
-    def test_a_sidebar_pane_request_opens_the_column_before_the_pane(self):
-        window = self._window()
-        order = []
-        window._ensure_sidebar_column_visible = lambda: order.append("column")
-
-        def append(index):
-            return order.append(index)
-
-        window._ensure_left_splitter_pane_visible = append
-        window._ensure_sidebar_pane_visible(1)
-        self.assertEqual(order, ["column", 1])
-
-
 class MainWindowA3DetachedWindowActionTests(unittest.TestCase):
     """Annotation / View window visibility, restore rules and action sync."""
 
@@ -6440,7 +6028,7 @@ class MainWindowA3PassThroughAndStateTests(unittest.TestCase):
             get_popup_size=lambda: [300, 200],
             set_popup_size=lambda size: restored.setdefault("main_page", size),
         )
-        window._page_settings_bar = SimpleNamespace(
+        window._settings_bar = SimpleNamespace(
             get_dropdown_popup_sizes=lambda: {"page_settings": [1, 2]},
             set_dropdown_popup_sizes=lambda sizes: restored.setdefault(
                 "bar", dict(sizes)
@@ -6818,8 +6406,14 @@ class MainWindowA3PageAndAreaContextTests(unittest.TestCase):
                 lambda w=widget: w.deleteLater() if _a3_is_valid(w) else None
             )
         window.plan_view = self.plan
-        window._page_settings_bar = self.bar
+        window._settings_bar = self.bar
         self.detached = []
+        self.floating = []
+        window._dock_hosts = {
+            DOCK_TAB_TAKEOFF: SimpleNamespace(
+                owns_window=lambda owner: owner in self.floating
+            )
+        }
         window._annotation_view_manager = SimpleNamespace(
             get_window=lambda: self.detached[0] if self.detached else None
         )
@@ -6856,7 +6450,7 @@ class MainWindowA3PageAndAreaContextTests(unittest.TestCase):
         window.plan_view = None
         self.assertIsNone(self._resolve(window, active=window).plan_view)
         window = self._area_window()
-        window._page_settings_bar = None
+        window._settings_bar = None
         self.assertIsNone(self._resolve(window, active=window).plan_view)
         window = self._area_window()
         _a3_delete(self.plan)
@@ -6872,6 +6466,16 @@ class MainWindowA3PageAndAreaContextTests(unittest.TestCase):
         context = self._resolve(window, focus=other, active=window)
         self.assertIs(context.parent, window)
         self.assertIsNone(context.plan_view)
+
+    def test_a_floating_dock_window_counts_as_the_main_window(self):
+        window = self._area_window()
+        floating = QtWidgets.QWidget()
+        self.addCleanup(floating.deleteLater)
+        self.floating.append(floating)
+        context = self._resolve(window, focus=floating, active=floating)
+        self.assertIs(context.parent, window)
+        self.assertIs(context.plan_view, self.plan)
+        self.assertEqual(context.area_uid, "area-1")
 
     def test_a_detached_window_supplies_its_own_plan_and_area(self):
         window = self._area_window()
@@ -6969,6 +6573,21 @@ class MainWindowA3PageAndAreaContextTests(unittest.TestCase):
         self.assertIsNone(context.plan_view)
 
 
+class _A3PanelHost:
+    """A dock host that only knows the visibility of its panels."""
+
+    def __init__(self, changed):
+        self.visible = {}
+        self.changed = changed
+
+    def is_item_visible(self, key):
+        return self.visible[key]
+
+    def set_item_visible(self, key, visible):
+        self.visible[key] = visible
+        self.changed(key, visible)
+
+
 class MainWindowA3ShellLayoutTests(unittest.TestCase):
     """Toolbars, workspace tabs, sidebars and the status panel on real widgets."""
 
@@ -6986,62 +6605,60 @@ class MainWindowA3ShellLayoutTests(unittest.TestCase):
         window.tab_widget = SimpleNamespace(currentIndex=lambda: self.tab)
         window._workspace_toolbar_visibility = {
             window.MAIN_TOOLBAR_KEY: True,
-            window.VIEW_TOOLBAR_KEY: True,
-            window.PLAN_TOOLS_TOOLBAR_KEY: True,
-            window.OVERLAY_TOOLS_TOOLBAR_KEY: True,
         }
+        self.dock = DockHost(self.holder)
+        for spec in DOCK_TOOLBARS:
+            self.dock.add_toolbar(spec.key, spec.label, QtWidgets.QToolBar())
+        self.dock.remember_default_layout()
+        window._dock_hosts = {DOCK_TAB_TAKEOFF: self.dock}
         window._syncing_toolbar_visibility = False
-        for name in (
-            "_main_toolbar",
-            "_plan_tools_toolbar",
-            "_overlay_tools_toolbar",
-            "_view_toolbar",
-        ):
-            setattr(window, name, QtWidgets.QToolBar(self.holder))
+        window._main_toolbar = QtWidgets.QToolBar(self.holder)
         self.saves = []
         window._workspace_state_coordinator = SimpleNamespace(
             request_save=lambda: self.saves.append("save")
         )
         return window
 
-    def test_toolbars_are_shown_by_preference_and_the_takeoff_ones_only_on_takeoff(
+    def test_each_toolbar_is_shown_by_its_own_preference(self):
+        window = self._window(TAB_INDEX_TAKEOFF)
+        keys = [window.MAIN_TOOLBAR_KEY, *(spec.key for spec in DOCK_TOOLBARS)]
+        self.assertEqual(
+            window.get_workspace_toolbar_visibility_state(), dict.fromkeys(keys, True)
+        )
+        for key in keys:
+            with self.subTest(key=key):
+                window.set_workspace_toolbar_preference(key, False)
+                self.assertEqual(
+                    window.get_workspace_toolbar_visibility_state(),
+                    {**dict.fromkeys(keys, True), key: False},
+                )
+                self.assertEqual(
+                    window._main_toolbar.isHidden(), key == window.MAIN_TOOLBAR_KEY
+                )
+                self.assertFalse(window._syncing_toolbar_visibility)
+                window.set_workspace_toolbar_preference(key, True)
+
+    def test_reset_layout_returns_every_dock_toolbar(self):
+        window = self._window()
+        default = self.dock.save_layout()
+        self.dock.set_item_visible(window.TAKEOFF_TOOLS_TOOLBAR_KEY, False)
+        self.dock.float_items([window.VIEW_TOOLBAR_KEY], QtCore.QRect(10, 10, 60, 60))
+        self.assertNotEqual(self.dock.save_layout(), default)
+        window.reset_dock_layout()
+        self.assertEqual(self.dock.save_layout(), default)
+
+    def test_the_main_toolbar_is_applied_while_the_window_marks_itself_as_syncing(
         self,
     ):
-        window = self._window(TAB_INDEX_TAKEOFF)
-        window._apply_workspace_toolbar_visibility()
-        toolbars = (
-            window._main_toolbar,
-            window._plan_tools_toolbar,
-            window._overlay_tools_toolbar,
-            window._view_toolbar,
-        )
-        self.assertEqual([t.isHidden() for t in toolbars], [False] * 4)
-        self.assertFalse(window._syncing_toolbar_visibility)
-        window._workspace_toolbar_visibility[window.MAIN_TOOLBAR_KEY] = False
-        window._workspace_toolbar_visibility[window.VIEW_TOOLBAR_KEY] = False
-        window._apply_workspace_toolbar_visibility()
-        self.assertEqual([t.isHidden() for t in toolbars], [True, False, False, True])
-        self.tab = TAB_INDEX_PROJECTS
-        window._workspace_toolbar_visibility[window.MAIN_TOOLBAR_KEY] = True
-        window._apply_workspace_toolbar_visibility()
-        self.assertEqual([t.isHidden() for t in toolbars], [False, True, True, True])
-
-    def test_toolbars_are_applied_while_the_window_marks_itself_as_syncing(self):
         window = self._window()
         seen = []
-        window._set_toolbar_visible = lambda toolbar, key, available: seen.append(
-            (key, available, window._syncing_toolbar_visibility)
+        window._main_toolbar = SimpleNamespace(
+            setVisible=lambda visible: seen.append(
+                (visible, window._syncing_toolbar_visibility)
+            )
         )
         window._apply_workspace_toolbar_visibility()
-        self.assertEqual(
-            seen,
-            [
-                (window.MAIN_TOOLBAR_KEY, True, True),
-                (window.PLAN_TOOLS_TOOLBAR_KEY, True, True),
-                (window.OVERLAY_TOOLS_TOOLBAR_KEY, True, True),
-                (window.VIEW_TOOLBAR_KEY, True, True),
-            ],
-        )
+        self.assertEqual(seen, [(True, True)])
         self.assertFalse(window._syncing_toolbar_visibility)
 
     def test_toolbar_visibility_is_not_syncing_when_a_toolbar_update_fails(self):
@@ -7051,31 +6668,34 @@ class MainWindowA3ShellLayoutTests(unittest.TestCase):
             window._apply_workspace_toolbar_visibility()
         self.assertFalse(window._syncing_toolbar_visibility)
 
+    def hidden_dock_toolbars(self):
+        return [
+            spec.key
+            for spec in DOCK_TOOLBARS
+            if not self.dock.is_item_visible(spec.key)
+        ]
+
     def test_user_toolbar_changes_are_remembered_unless_the_window_is_syncing(self):
         window = self._window()
-        window._on_workspace_toolbar_visibility_changed(window.VIEW_TOOLBAR_KEY, False)
+        window._on_workspace_toolbar_visibility_changed(window.MAIN_TOOLBAR_KEY, False)
         self.assertIs(
-            window._workspace_toolbar_visibility[window.VIEW_TOOLBAR_KEY], False
+            window._workspace_toolbar_visibility[window.MAIN_TOOLBAR_KEY], False
         )
         window._syncing_toolbar_visibility = True
-        window._on_workspace_toolbar_visibility_changed(window.VIEW_TOOLBAR_KEY, True)
+        window._on_workspace_toolbar_visibility_changed(window.MAIN_TOOLBAR_KEY, True)
         self.assertIs(
-            window._workspace_toolbar_visibility[window.VIEW_TOOLBAR_KEY], False
+            window._workspace_toolbar_visibility[window.MAIN_TOOLBAR_KEY], False
         )
 
     def test_a_toolbar_preference_is_applied_and_saved(self):
         window = self._window()
-        window.set_workspace_toolbar_preference(window.PLAN_TOOLS_TOOLBAR_KEY, False)
-        self.assertIs(
-            window._workspace_toolbar_visibility[window.PLAN_TOOLS_TOOLBAR_KEY], False
+        window.set_workspace_toolbar_preference(window.TAKEOFF_TOOLS_TOOLBAR_KEY, False)
+        self.assertEqual(
+            self.hidden_dock_toolbars(), [window.TAKEOFF_TOOLS_TOOLBAR_KEY]
         )
-        self.assertTrue(window._plan_tools_toolbar.isHidden())
         self.assertEqual(self.saves, ["save"])
-        window.set_workspace_toolbar_preference(window.PLAN_TOOLS_TOOLBAR_KEY, 1)
-        self.assertIs(
-            window._workspace_toolbar_visibility[window.PLAN_TOOLS_TOOLBAR_KEY], True
-        )
-        self.assertFalse(window._plan_tools_toolbar.isHidden())
+        window.set_workspace_toolbar_preference(window.TAKEOFF_TOOLS_TOOLBAR_KEY, 1)
+        self.assertEqual(self.hidden_dock_toolbars(), [])
         self.assertEqual(self.saves, ["save", "save"])
 
     def test_the_toolbar_state_snapshot_is_a_copy_and_restores_known_keys_only(self):
@@ -7089,33 +6709,41 @@ class MainWindowA3ShellLayoutTests(unittest.TestCase):
             {window.VIEW_TOOLBAR_KEY: 0, "unknown": True}
         )
         self.assertIs(
-            window._workspace_toolbar_visibility[window.VIEW_TOOLBAR_KEY], False
+            window.get_workspace_toolbar_visibility_state()[window.VIEW_TOOLBAR_KEY],
+            False,
         )
-        self.assertNotIn("unknown", window._workspace_toolbar_visibility)
-        self.assertTrue(window._view_toolbar.isHidden())
+        self.assertNotIn("unknown", window.get_workspace_toolbar_visibility_state())
+        self.assertEqual(self.hidden_dock_toolbars(), [window.VIEW_TOOLBAR_KEY])
         self.assertEqual(self.saves, [])
 
     def test_the_toolbar_popup_menu_lists_every_toolbar_and_toggles_the_preference(
         self,
     ):
         window = self._window(TAB_INDEX_PROJECTS)
-        window._workspace_toolbar_visibility[window.OVERLAY_TOOLS_TOOLBAR_KEY] = False
+        self.dock.set_item_visible(window.OVERLAY_TOOLBAR_KEY, False)
+        toggle = _A3QAction("a sidebar")
+        window._panel_toggle_actions = {"panel": toggle}
         menu = window.createPopupMenu()
         self.addCleanup(menu.deleteLater)
         self.assertEqual(menu.title(), SHOW_TOOLBARS_MENU_TITLE)
-        actions = menu.actions()
+        *actions, separator, sidebar = menu.actions()
+        self.assertTrue(separator.isSeparator())
+        self.assertIs(sidebar, toggle)
         self.assertEqual(
             [a.text() for a in actions],
             [
                 MAIN_TOOLBAR_LABEL,
                 VIEW_TOOLBAR_LABEL,
-                PLAN_TOOLS_TOOLBAR_LABEL,
-                OVERLAY_TOOLS_TOOLBAR_LABEL,
+                TAKEOFF_TOOLS_TOOLBAR_LABEL,
+                OVERLAY_TOOLBAR_LABEL,
+                *(spec.label for spec in TAKEOFF_STRIP_TOOLBARS),
             ],
         )
         self.assertTrue(all(a.isCheckable() for a in actions))
-        self.assertEqual([a.isChecked() for a in actions], [True, True, True, False])
-        self.assertEqual([a.isEnabled() for a in actions], [True, False, False, False])
+        self.assertEqual(
+            [a.isChecked() for a in actions], [True, True, True, False] + [True] * 5
+        )
+        self.assertEqual([a.isEnabled() for a in actions], [True] + [False] * 8)
         actions[0].setChecked(False)
         self.assertIs(
             window._workspace_toolbar_visibility[window.MAIN_TOOLBAR_KEY], False
@@ -7123,8 +6751,8 @@ class MainWindowA3ShellLayoutTests(unittest.TestCase):
         self.assertTrue(window._main_toolbar.isHidden())
         self.assertEqual(self.saves, ["save"])
         self.tab = TAB_INDEX_TAKEOFF
-        enabled = [a.isEnabled() for a in window.createPopupMenu().actions()]
-        self.assertEqual(enabled, [True, True, True, True])
+        enabled = [a.isEnabled() for a in window.createPopupMenu().actions()[:9]]
+        self.assertEqual(enabled, [True] * 9)
 
     def test_takeoff_view_tabs_can_never_both_be_hidden(self):
         window = self._window()
@@ -7204,11 +6832,6 @@ class MainWindowA3ShellLayoutTests(unittest.TestCase):
 
     def _sidebar_window(self):
         window = self._window()
-        window._conditions_sidebar = QtWidgets.QWidget(self.holder)
-        window._bid_layers_sidebar = QtWidgets.QWidget(self.holder)
-        window._pan_sidebar = QtWidgets.QWidget(self.holder)
-        window._left_splitter = QtWidgets.QSplitter(self.holder)
-        window._left_column_splitter = QtWidgets.QSplitter(self.holder)
         window.status_panel = QtWidgets.QWidget(self.holder)
         window._conditions_toggle_action = _A3QAction("conditions")
         window._layers_toggle_action = _A3QAction("layers")
@@ -7221,101 +6844,15 @@ class MainWindowA3ShellLayoutTests(unittest.TestCase):
             window._status_bar_action,
         ):
             action.setCheckable(True)
-        self.ensured = []
-        window._ensure_sidebar_column_visible = lambda: self.ensured.append("column")
-        window._ensure_pan_pane_visible = lambda: self.ensured.append("pan")
-
-        def append(index):
-            return self.ensured.append(index)
-
-        window._ensure_sidebar_pane_visible = append
+        window._panel_toggle_actions = {
+            "pan_panel": window._pan_toggle_action,
+            "conditions_panel": window._conditions_toggle_action,
+            "layers_panel": window._layers_toggle_action,
+        }
+        window._dock_hosts = {
+            DOCK_TAB_TAKEOFF: _A3PanelHost(window._on_dock_item_visibility_changed)
+        }
         return window
-
-    def test_the_left_column_is_shown_for_any_visible_left_sidebar_or_the_pan(self):
-        window = self._sidebar_window()
-        for (
-            conditions_hidden,
-            layers_hidden,
-            pan_hidden,
-            left_hidden,
-            column_hidden,
-        ) in (
-            (True, True, True, True, True),
-            (False, True, True, False, False),
-            (True, False, True, False, False),
-            (True, True, False, True, False),
-            (False, False, False, False, False),
-        ):
-            with self.subTest(
-                conditions_hidden=conditions_hidden,
-                layers_hidden=layers_hidden,
-                pan_hidden=pan_hidden,
-            ):
-                window._conditions_sidebar.setHidden(conditions_hidden)
-                window._bid_layers_sidebar.setHidden(layers_hidden)
-                window._pan_sidebar.setHidden(pan_hidden)
-                window._sync_left_splitter_visibility()
-                self.assertEqual(window._left_splitter.isHidden(), left_hidden)
-                self.assertEqual(window._left_column_splitter.isHidden(), column_hidden)
-
-    def test_sidebar_toggles_change_the_action_first_and_only_then_the_pane(self):
-        window = self._sidebar_window()
-        for setter, getter, action_name, widget_name, ensured in (
-            (
-                "set_pan_sidebar_visible",
-                "is_pan_sidebar_visible",
-                "_pan_toggle_action",
-                "_pan_sidebar",
-                ["column", "pan"],
-            ),
-            (
-                "set_layers_sidebar_visible",
-                "is_layers_sidebar_visible",
-                "_layers_toggle_action",
-                "_bid_layers_sidebar",
-                [1],
-            ),
-            (
-                "set_conditions_sidebar_visible",
-                "is_conditions_sidebar_visible",
-                "_conditions_toggle_action",
-                "_conditions_sidebar",
-                [0],
-            ),
-        ):
-            with self.subTest(setter=setter):
-                action = getattr(window, action_name)
-                widget = getattr(window, widget_name)
-                for sidebar in (
-                    window._conditions_sidebar,
-                    window._bid_layers_sidebar,
-                    window._pan_sidebar,
-                ):
-                    sidebar.setHidden(True)
-                action.setChecked(False)
-                self.ensured.clear()
-                getattr(window, setter)(True)
-                # the action owns the change: the pane waits for its toggled handler
-                self.assertTrue(action.isChecked())
-                self.assertTrue(widget.isHidden())
-                self.assertEqual(self.ensured, [])
-                window._left_splitter.setHidden(True)
-                window._left_column_splitter.setHidden(True)
-                getattr(window, setter)(True)
-                self.assertFalse(widget.isHidden())
-                self.assertIs(getattr(window, getter)(), True)
-                self.assertEqual(self.ensured, ensured)
-                self.assertFalse(window._left_column_splitter.isHidden())
-                if setter != "set_pan_sidebar_visible":
-                    self.assertFalse(window._left_splitter.isHidden())
-                self.ensured.clear()
-                getattr(window, setter)(False)
-                self.assertFalse(action.isChecked())
-                getattr(window, setter)(False)
-                self.assertTrue(widget.isHidden())
-                self.assertIs(getattr(window, getter)(), False)
-                self.assertEqual(self.ensured, [])
-                self.assertTrue(window._left_column_splitter.isHidden())
 
     def test_the_status_panel_follows_its_action_without_feeding_back(self):
         window = self._sidebar_window()
@@ -7333,226 +6870,6 @@ class MainWindowA3ShellLayoutTests(unittest.TestCase):
         self.assertIs(window.is_status_bar_visible(), True)
         self.assertTrue(window._status_bar_action.isChecked())
         self.assertEqual(toggles, [])
-
-
-class _A3Splitter:
-    """Minimal QSplitter stand-in with exact integer sizes (no handle or layout)."""
-
-    def __init__(self, sizes, extent=0):
-        self._sizes = list(sizes)
-        self.extent = extent
-        self.applied = []
-
-    def sizes(self):
-        return list(self._sizes)
-
-    def setSizes(self, sizes):
-        self.applied.append(list(sizes))
-        self._sizes = list(sizes)
-
-    def height(self):
-        return self.extent
-
-    def width(self):
-        return self.extent
-
-
-class MainWindowA3SplitterBoundaryTests(unittest.TestCase):
-    """Exact pixel arithmetic at the one-pixel and tiny-total boundaries."""
-
-    def _window(self, **splitters):
-        window = MainWindow.__new__(MainWindow)
-        window._last_takeoff_splitter_sizes = []
-        window._last_left_splitter_sizes = []
-        window._last_left_column_splitter_sizes = []
-        window._takeoff_splitter = splitters.get("takeoff", _A3Splitter([0, 0]))
-        window._left_splitter = splitters.get("left", _A3Splitter([0, 0]))
-        window._left_column_splitter = splitters.get("column", _A3Splitter([0, 0]))
-        return window
-
-    def test_a_one_pixel_sidebar_is_remembered_and_negative_sizes_clamp_to_zero(self):
-        window = self._window(takeoff=_A3Splitter([1, 399]))
-        self.assertEqual(window.get_takeoff_splitter_sizes(), [1, 399])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [1, 399])
-        window._takeoff_splitter = _A3Splitter([-4, 10])
-        self.assertEqual(window.get_takeoff_splitter_sizes(), [0, 10])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [1, 399])
-        window.set_takeoff_splitter_sizes([1, 0])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [1, 0])
-        self.assertEqual(window._takeoff_splitter.applied, [[1, 0]])
-        window.set_takeoff_splitter_sizes([0, 1])
-        self.assertEqual(window._last_takeoff_splitter_sizes, [1, 0])
-        self.assertEqual(window._takeoff_splitter.applied[-1], [0, 1])
-        window.set_takeoff_splitter_sizes([-3, 0])
-        self.assertEqual(len(window._takeoff_splitter.applied), 2)
-
-    def test_the_left_splitter_boundaries_are_one_pixel_per_pane(self):
-        window = self._window(left=_A3Splitter([1, 1]))
-        self.assertEqual(window.get_left_splitter_sizes(), [1, 1])
-        self.assertEqual(window._last_left_splitter_sizes, [1, 1])
-        for sizes in ([0, 1], [1, 0], [7], [-2, 9]):
-            window._left_splitter = _A3Splitter(sizes)
-            window.get_left_splitter_sizes()
-            self.assertEqual(window._last_left_splitter_sizes, [1, 1], sizes)
-        window._left_splitter = _A3Splitter([-2, 9])
-        self.assertEqual(window.get_left_splitter_sizes(), [0, 9])
-        window = self._window()
-        window.set_left_splitter_sizes([1, 1])
-        self.assertEqual(window._last_left_splitter_sizes, [1, 1])
-        for sizes in ([0, 1], [1, 0], [5]):
-            window.set_left_splitter_sizes(sizes)
-            self.assertEqual(window._last_left_splitter_sizes, [1, 1], sizes)
-            self.assertEqual(window._left_splitter.applied[-1], sizes)
-        window.set_left_splitter_sizes([-1, 1])
-        self.assertEqual(window._left_splitter.applied[-1], [0, 1])
-        applied = len(window._left_splitter.applied)
-        window.set_left_splitter_sizes([-1, 0])
-        self.assertEqual(len(window._left_splitter.applied), applied)
-
-    def test_the_left_column_splitter_boundaries_are_exactly_two_one_pixel_panes(self):
-        window = self._window(column=_A3Splitter([1, 1]))
-        window.get_left_column_splitter_sizes()
-        self.assertEqual(window._last_left_column_splitter_sizes, [1, 1])
-        for sizes in ([0, 1], [1, 0], [3], [-1, 4]):
-            window._left_column_splitter = _A3Splitter(sizes)
-            result = window.get_left_column_splitter_sizes()
-            self.assertEqual(result, [max(0, s) for s in sizes])
-            self.assertEqual(window._last_left_column_splitter_sizes, [1, 1], sizes)
-        window = self._window()
-        window.set_left_column_splitter_sizes([1, 1])
-        self.assertEqual(window._left_column_splitter.applied, [[1, 1]])
-        self.assertEqual(window._last_left_column_splitter_sizes, [1, 1])
-        window.set_left_column_splitter_sizes([0, 2])
-        window.set_left_column_splitter_sizes([2, 0])
-        window.set_left_column_splitter_sizes([1, 0])
-        self.assertEqual(
-            window._left_column_splitter.applied[-3:], [[0, 2], [2, 0], [1, 0]]
-        )
-        self.assertEqual(window._last_left_column_splitter_sizes, [1, 1])
-        window.set_left_column_splitter_sizes([-1, 0])
-        window.set_left_column_splitter_sizes([1])
-        window.set_left_column_splitter_sizes([1, 1, 1])
-        self.assertEqual(len(window._left_column_splitter.applied), 4)
-
-    def test_reopening_a_left_pane_at_tiny_totals_keeps_both_panes_visible(self):
-        cases = (
-            # sizes, extent, saved, index -> expected
-            ([0, 1], 0, [], 0, [1, 1]),
-            ([0, 3], 0, [], 0, [1, 2]),
-            ([3, 0], 0, [], 1, [2, 1]),
-            ([0, 1], 9, [], 0, [4, 5]),
-            ([0, 1], 9, [], 0, [4, 5]),
-            ([0, 1], 0, [1, 1], 0, [1, 1]),
-            ([0, 2], 0, [1, 1], 0, [1, 1]),
-            ([0, 3], 0, [1, 1], 0, [2, 1]),
-            ([0, 3], 0, [1, 2], 0, [1, 2]),
-            ([0, 1], 12, [3, 1], 0, [9, 3]),
-        )
-        for sizes, extent, saved, index, expected in cases:
-            with self.subTest(sizes=sizes, extent=extent, saved=saved, index=index):
-                window = self._window(left=_A3Splitter(sizes, extent))
-                window._last_left_splitter_sizes = saved
-                window._ensure_left_splitter_pane_visible(index)
-                self.assertEqual(window._left_splitter.sizes(), expected)
-        window = self._window(left=_A3Splitter([5, 6]))
-        window._ensure_left_splitter_pane_visible(1)
-        self.assertEqual(window._left_splitter.applied, [])
-
-    def test_reopening_the_pan_pane_clamps_to_the_available_height(self):
-        cases = (
-            # sizes, extent, saved -> expected
-            ([0, 3], 0, [], [min(max(1, _A3_PAN_DEFAULT_HEIGHT), 2), 1]),
-            ([0, 1], 0, [1, 1], [1, 1]),
-            ([0, 2], 0, [1, 1], [1, 1]),
-            ([0, 3], 0, [1, 1], [2, 1]),
-            ([0, 3], 0, [1, 3], [1, 2]),
-            ([0, 3], 0, [3, 1], [2, 1]),
-            ([0, 200], 0, [1, 1], [100, 100]),
-            (
-                [0, 200],
-                0,
-                [0, 5],
-                [
-                    min(max(1, _A3_PAN_DEFAULT_HEIGHT), 199),
-                    200 - min(max(1, _A3_PAN_DEFAULT_HEIGHT), 199),
-                ],
-            ),
-            (
-                [0, 200],
-                0,
-                [5, 0],
-                [
-                    min(max(1, _A3_PAN_DEFAULT_HEIGHT), 199),
-                    200 - min(max(1, _A3_PAN_DEFAULT_HEIGHT), 199),
-                ],
-            ),
-            ([0, 10], 500, [1, 3], [125, 375]),
-            (
-                [0, 1000],
-                0,
-                [5, 0],
-                [_A3_PAN_DEFAULT_HEIGHT, 1000 - _A3_PAN_DEFAULT_HEIGHT],
-            ),
-            (
-                [0, 1000],
-                0,
-                [0, 5],
-                [_A3_PAN_DEFAULT_HEIGHT, 1000 - _A3_PAN_DEFAULT_HEIGHT],
-            ),
-            # saved ratio rounds up to the whole height: clamped to total - 1
-            ([0, 2], 0, [3, 1], [1, 1]),
-            ([0, 3], 0, [7, 1], [2, 1]),
-        )
-        for sizes, extent, saved, expected in cases:
-            with self.subTest(sizes=sizes, extent=extent, saved=saved):
-                window = self._window(column=_A3Splitter(sizes, extent))
-                window._last_left_column_splitter_sizes = saved
-                window._ensure_pan_pane_visible()
-                self.assertEqual(window._left_column_splitter.sizes(), expected)
-        for sizes in ([5, 6], [1, 0], [4]):
-            window = self._window(column=_A3Splitter(sizes))
-            window._ensure_pan_pane_visible()
-            self.assertEqual(window._left_column_splitter.applied, [], sizes)
-        window = self._window(column=_A3Splitter([0]))
-        window._ensure_pan_pane_visible()
-        self.assertEqual(window._left_column_splitter.applied, [])
-
-    def test_reopening_the_sidebar_column_clamps_to_the_splitter_width(self):
-        cases = (
-            # sizes, width, saved -> expected
-            ([0, 3], 0, [2, 1], [2, 1]),
-            ([0, 3], 0, [1, 2], [1, 2]),
-            ([0, 3], 0, [3, 0], [2, 1]),
-            ([0, 3], 0, [9, 0], [2, 1]),
-            ([0, 3], 0, [0, 3], [2, 1]),
-            ([0, 2000], 0, [], [500, 1500]),
-            ([0, 2002], 0, [], [500, 1502]),
-            ([0, 2000], 0, [0, 5], [500, 1500]),
-            ([0, 2000], 0, [-5, 5], [500, 1500]),
-            ([0, 1], 4000, [], [1000, 3000]),
-            ([0, 1], 0, [1, 1], [1, 1]),
-        )
-        for sizes, width, saved, expected in cases:
-            with self.subTest(sizes=sizes, width=width, saved=saved):
-                window = self._window(takeoff=_A3Splitter(sizes, width))
-                window._last_takeoff_splitter_sizes = saved
-                window._ensure_sidebar_column_visible()
-                self.assertEqual(window._takeoff_splitter.sizes(), expected)
-        window = self._window(takeoff=_A3Splitter([1, 0]))
-        window._ensure_sidebar_column_visible()
-        self.assertEqual(window._takeoff_splitter.applied, [])
-
-    def test_scaling_keeps_each_saved_pane_at_least_one_pixel(self):
-        scale = MainWindow._scale_left_splitter_sizes
-        self.assertEqual(scale([1, 1], 2), [1, 1])
-        self.assertEqual(scale([1, 1], 3), [2, 1])
-        self.assertEqual(scale([3, 1], 4), [3, 1])
-        self.assertEqual(scale([0, 5], 6), [1, 5])
-        self.assertEqual(scale([5, 0], 6), [5, 1])
-        self.assertEqual(scale([0, 0], 6), [1, 5])
-        # a saved total of exactly one pixel is a real total, not the zero fallback
-        self.assertEqual(scale([1, 0], 6), [5, 1])
-        self.assertEqual(scale([0, 1], 6), [1, 5])
 
 
 class MainWindowA3AnnotationStyleTests(unittest.TestCase):
@@ -7858,9 +7175,6 @@ class MainWindowA3ShellAccessorTests(unittest.TestCase):
         window = MainWindow.__new__(MainWindow)
         names = {
             "get_view_stack": "_view_stack",
-            "get_left_splitter": "_left_splitter",
-            "get_takeoff_splitter": "_takeoff_splitter",
-            "get_left_column_splitter": "_left_column_splitter",
             "get_layers_toggle_action": "_layers_toggle_action",
             "get_conditions_toggle_action": "_conditions_toggle_action",
             "get_pan_toggle_action": "_pan_toggle_action",
@@ -7875,8 +7189,8 @@ class MainWindowA3ShellAccessorTests(unittest.TestCase):
             marker = object()
             setattr(window, attribute, marker)
             self.assertIs(getattr(window, getter)(), marker, getter)
-        window._plan_tools_toolbar = "plan"
-        window._overlay_tools_toolbar = "overlay"
+        window._takeoff_tools_toolbar = "plan"
+        window._overlay_toolbar = "overlay"
         window._view_toolbar = "view"
         window._main_toolbar = "main"
         window._cover_sheet_button = "cover"
@@ -8183,14 +7497,9 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
                 action.setChecked(original)
                 self.assertEqual(self.calls[-1], (name, (original,)))
 
-    def test_every_workspace_toolbar_reports_its_own_visibility(self):
+    def test_the_main_toolbar_reports_its_own_visibility(self):
         window = self.window
-        for toolbar, key in (
-            (window._main_toolbar, window.MAIN_TOOLBAR_KEY),
-            (window._plan_tools_toolbar, window.PLAN_TOOLS_TOOLBAR_KEY),
-            (window._overlay_tools_toolbar, window.OVERLAY_TOOLS_TOOLBAR_KEY),
-            (window._view_toolbar, window.VIEW_TOOLBAR_KEY),
-        ):
+        for toolbar, key in ((window._main_toolbar, window.MAIN_TOOLBAR_KEY),):
             with self.subTest(key=key):
                 self.calls.clear()
                 toolbar.visibilityChanged.emit(False)
@@ -8383,15 +7692,12 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
         self.assertIs(window._collaboration_shutdown_pending, False)
         self.assertIs(window._collaboration_shutdown_complete, False)
         self.assertIsNone(window.splash_screen)
-        self.assertEqual(window._last_left_column_splitter_sizes, [])
         self.assertIs(window._syncing_toolbar_visibility, False)
         self.assertEqual(
             window.get_workspace_toolbar_visibility_state(),
             {
                 window.MAIN_TOOLBAR_KEY: True,
-                window.VIEW_TOOLBAR_KEY: True,
-                window.PLAN_TOOLS_TOOLBAR_KEY: True,
-                window.OVERLAY_TOOLS_TOOLBAR_KEY: True,
+                **{spec.key: True for spec in DOCK_TOOLBARS},
             },
         )
 
@@ -8436,13 +7742,13 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
             window.handlers.delete._duplicate_action, toolbar._duplicate_action
         )
 
-    def test_the_overlay_tools_offer_align_and_reset_after_move(self):
+    def test_the_overlay_toolbar_offer_align_and_reset_after_move(self):
 
         window = self.window
         toolbar = self._toolbar()
         align = toolbar._align_overlay_action
         reset = toolbar._reset_overlay_image_action
-        actions = window._overlay_tools_toolbar.actions()
+        actions = window._overlay_toolbar.actions()
         self.assertEqual(actions[-3:], [toolbar._move_overlay_action, align, reset])
         self.assertEqual(align.text(), texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL)
         self.assertEqual(align.toolTip(), texts.ACTION_ALIGN_OVERLAY_IMAGE_TOOLTIP)
@@ -8469,13 +7775,13 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
             reset.trigger()
         self.assertEqual(calls, ["align", "reset"])
 
-    def test_the_overlay_tools_start_with_select_and_remove_overlay_image(self):
+    def test_the_overlay_toolbar_start_with_select_and_remove_overlay_image(self):
         window = self.window
         toolbar = self._toolbar()
         select = toolbar._add_overlay_image_action
         remove = toolbar._remove_overlay_image_action
         self.assertEqual(
-            window._overlay_tools_toolbar.actions()[-5:],
+            window._overlay_toolbar.actions()[-5:],
             [
                 select,
                 remove,
@@ -8520,8 +7826,8 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
         self.assertEqual(
             len(toolbar._annotation_tool_actions), len(PLAN_ANNOTATION_TOOL_SPECS)
         )
-        self.assertIs(toolbar._page_settings_bar, window._page_settings_bar)
-        self.assertIs(ui_event._page_settings_bar, window._page_settings_bar)
+        self.assertIs(toolbar._settings_bar, window._settings_bar)
+        self.assertIs(ui_event._settings_bar, window._settings_bar)
         self.assertIs(toolbar._bid_layers_sidebar, window._bid_layers_sidebar)
         self.assertIs(ui_event._sidebar.bid_layers_sidebar, window._bid_layers_sidebar)
         self.assertIs(ui_event._undo_service, window._undo_service)
@@ -9565,43 +8871,30 @@ class MainWindowSecondPassGapTests(unittest.TestCase):
             created, [("C:/Jobs/A.mdb", "proj"), ("c:\\jobs\\a.mdb", "proj")]
         )
 
-    def test_sidebar_setters_coerce_their_argument_to_a_real_boolean(self):
-        for setter, getter, action_name, widget_name in (
-            (
-                "set_pan_sidebar_visible",
-                "is_pan_sidebar_visible",
-                "_pan_toggle_action",
-                "_pan_sidebar",
-            ),
-            (
-                "set_layers_sidebar_visible",
-                "is_layers_sidebar_visible",
-                "_layers_toggle_action",
-                "_bid_layers_sidebar",
-            ),
-            (
-                "set_conditions_sidebar_visible",
-                "is_conditions_sidebar_visible",
-                "_conditions_toggle_action",
-                "_conditions_sidebar",
-            ),
+    def test_sidebar_setters_send_a_real_boolean_to_their_own_panel(self):
+        for name, key in (
+            ("pan", "pan_panel"),
+            ("layers", "layers_panel"),
+            ("conditions", "conditions_panel"),
         ):
-            with self.subTest(setter=setter):
+            with self.subTest(name=name):
                 window = self._sidebar_window()
-                action = getattr(window, action_name)
-                widget = getattr(window, widget_name)
-                widget.setHidden(True)
-                action.setChecked(False)
-                getattr(window, setter)("yes")
-                self.assertTrue(action.isChecked())
-                getattr(window, setter)("yes")
-                self.assertFalse(widget.isHidden())
-                self.assertIs(getattr(window, getter)(), True)
-                getattr(window, setter)(None)
-                self.assertFalse(action.isChecked())
-                getattr(window, setter)(None)
-                self.assertTrue(widget.isHidden())
-                self.assertIs(getattr(window, getter)(), False)
+                host = window._dock_hosts[DOCK_TAB_TAKEOFF]
+                action = getattr(window, f"_{name}_toggle_action")
+                setter = getattr(window, f"set_{name}_sidebar_visible")
+                shown = getattr(window, f"is_{name}_sidebar_visible")
+                for value, expected in (("yes", True), (None, False)):
+                    setter(value)
+                    self.assertEqual(host.visible, {key: expected})
+                    self.assertIs(host.visible[key], expected)
+                    self.assertIs(shown(), expected)
+                    self.assertIs(action.isChecked(), expected)
+
+    def test_a_toolbar_that_changes_leaves_the_sidebar_toggles_alone(self):
+        window = self._sidebar_window()
+        window._on_dock_item_visibility_changed("view_toolbar", True)
+        for action in window._panel_toggle_actions.values():
+            self.assertFalse(action.isChecked())
 
     def test_status_panel_setter_coerces_and_leaves_a_matching_action_alone(self):
         window = self._sidebar_window()

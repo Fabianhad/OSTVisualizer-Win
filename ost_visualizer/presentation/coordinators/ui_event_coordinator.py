@@ -527,7 +527,7 @@ class UIEventCoordinator:
         self._tab_widget = None
         self._bid_data_cache: dict[BidRef, Bid] = {}
         self._subscriptions = []
-        self._page_settings_bar = None
+        self._settings_bar = None
         self._undo_service = None
         self._suspended_layer_tool: _SuspendedLayerTool | None = None
         self._mesh_window: MeshViewWindow | None = None
@@ -648,9 +648,9 @@ class UIEventCoordinator:
         self._toolbar.set_place_action(action)
         self._toolbar.refresh()
 
-    def set_page_settings_bar(self, bar) -> None:
-        self._page_settings_bar = bar
-        self._toolbar.set_page_settings_bar(bar)
+    def set_settings_bar(self, bar) -> None:
+        self._settings_bar = bar
+        self._toolbar.set_settings_bar(bar)
         if bar:
             bar.scale_change_requested.connect(self._on_page_scale_changed)
             bar.custom_scale_requested.connect(self.open_set_scale_dialog)
@@ -1423,8 +1423,8 @@ class UIEventCoordinator:
             self._selected_takeoff_uids = ()
             self._selection_projected_condition_uids = set()
             self._sidebar.clear_sidebars()
-            if self._page_settings_bar:
-                self._page_settings_bar.clear_bid()
+            if self._settings_bar:
+                self._settings_bar.clear_bid()
 
     def _stage_takeoff_restore(
         self,
@@ -1530,8 +1530,8 @@ class UIEventCoordinator:
         needs_hydration = self._takeoff_workspace_bid_ref != bid_ref
         if needs_hydration:
             self.takeoff_sidebar.reset_expansion_memory()
-            if self._page_settings_bar:
-                self._page_settings_bar.load_bid_areas(
+            if self._settings_bar:
+                self._settings_bar.load_bid_areas(
                     bid_ref,
                     areas_with_takeoff=(self.project_data.get_area_uids_with_takeoff()),
                     selected_uid=self._pending_takeoff_selected_area_uid or None,
@@ -3782,7 +3782,7 @@ class UIEventCoordinator:
             return
         active_page_uid = self.ui_state_manager.active_page_uid
         if active_page_uid in affected:
-            self._update_page_settings_bar(active_page_uid)
+            self._update_settings_bar(active_page_uid)
             self._viewer.update_plan_view(
                 active_page_uid,
                 force_overlay_refresh=True,
@@ -4123,15 +4123,15 @@ class UIEventCoordinator:
             )
             self.takeoff_sidebar.restore_selection(valid_pages, active_page)
             if active_page:
-                self._update_page_settings_bar(active_page)
+                self._update_settings_bar(active_page)
                 self._sync_overlay_display_mode(active_page)
                 if not defer_plan_projection:
                     self._update_plan_view(active_page)
                 elif refresh_page_aggregates:
                     self._sidebar.update_conditions_quantities()
             else:
-                if self._page_settings_bar:
-                    self._page_settings_bar.clear_page()
+                if self._settings_bar:
+                    self._settings_bar.clear_page()
                 self._viewer.clear_plan_view()
                 if refresh_page_aggregates:
                     self._sidebar.update_conditions_quantities()
@@ -4317,17 +4317,17 @@ class UIEventCoordinator:
             self._undo_service.invalidate_remote_changes(
                 selected, unknown_types=("area",)
             )
-        if self._page_settings_bar and not page_controls_projected:
-            selected_area_uid = self._page_settings_bar.get_selected_area_uid()
+        if self._settings_bar and not page_controls_projected:
+            selected_area_uid = self._settings_bar.get_selected_area_uid()
             bid_areas = self.project_data.get_area_uids_with_takeoff()
-            self._page_settings_bar.load_bid_areas(
+            self._settings_bar.load_bid_areas(
                 selected,
                 areas=self.project_data.get_bid_area_snapshot(),
                 areas_with_takeoff=bid_areas,
                 selected_uid=selected_area_uid,
             )
             self.ui_state_manager.selected_area_uid = (
-                self._page_settings_bar.get_selected_area_uid() or ""
+                self._settings_bar.get_selected_area_uid() or ""
             )
             self._refresh_takeoff_dependent_page_controls(
                 self.ui_state_manager.active_page_uid,
@@ -4766,7 +4766,7 @@ class UIEventCoordinator:
                 self.takeoff_sidebar.set_page_has_takeoffs(
                     uid, self.project_data.has_takeoffs_for_pages([uid])
                 )
-        if not refresh_area_usage or not self._page_settings_bar:
+        if not refresh_area_usage or not self._settings_bar:
             return
         if bid_areas is None:
             bid_areas = self.project_data.get_area_uids_with_takeoff()
@@ -4775,9 +4775,9 @@ class UIEventCoordinator:
             page_areas = self.project_data.get_area_uids_with_takeoff_for_page(
                 active_page_uid
             )
-            self._page_settings_bar.update_area_usage(bid_areas, page_areas)
+            self._settings_bar.update_area_usage(bid_areas, page_areas)
         else:
-            self._page_settings_bar.update_area_usage(bid_areas)
+            self._settings_bar.update_area_usage(bid_areas)
 
     def _do_file_refresh(self, *, rebuild_project_tree: bool = True) -> None:
         hierarchy = self.project_data.get_hierarchy()
@@ -4931,9 +4931,9 @@ class UIEventCoordinator:
             self._activate_takeoff_workspace()
         elif self._tab_widget and self._tab_widget.currentIndex() == TAB_INDEX_SUMMARY:
             if active_page:
-                self._update_page_settings_bar(active_page)
-            elif self._page_settings_bar:
-                self._page_settings_bar.clear_page()
+                self._update_settings_bar(active_page)
+            elif self._settings_bar:
+                self._settings_bar.clear_page()
             self._load_condition_summary()
 
     def _finish_project_refresh(self, snap, has_file: bool) -> None:
@@ -5384,11 +5384,11 @@ class UIEventCoordinator:
                 bid_ref.file_path, bid_ref.bid_uid, active_uid
             )
         if active_uid:
-            self._update_page_settings_bar(active_uid)
+            self._update_settings_bar(active_uid)
             self._sync_overlay_display_mode(active_uid)
             self._update_native_page_textures()
-        elif self._page_settings_bar:
-            self._page_settings_bar.clear_page()
+        elif self._settings_bar:
+            self._settings_bar.clear_page()
         if active_uid and self.ui_access_manager.is_allowed(Feature.VIEW_2D):
             self._update_plan_view(active_uid)
         else:
@@ -5470,19 +5470,19 @@ class UIEventCoordinator:
         self._reset_takeoff_workspace_state()
         self.main_window.project_view.build_complete_structure(loaded_files)
 
-    def _update_page_settings_bar(self, page_uid: str) -> None:
-        if not self._page_settings_bar:
+    def _update_settings_bar(self, page_uid: str) -> None:
+        if not self._settings_bar:
             return
         if not page_uid:
-            self._page_settings_bar.clear_page()
+            self._settings_bar.clear_page()
             return
         page = self.project_data.get_page(page_uid)
         if not page:
-            self._page_settings_bar.clear_page()
+            self._settings_bar.clear_page()
             return
         selected_area = self.project_data.get_page_area_selections().get(page_uid)
         areas_for_page = self.project_data.get_area_uids_with_takeoff_for_page(page_uid)
-        self._page_settings_bar.load_page(
+        self._settings_bar.load_page(
             page_uid,
             page.scale_factor1,
             page.scale_factor2,
@@ -5490,7 +5490,7 @@ class UIEventCoordinator:
             areas_with_takeoff=areas_for_page,
         )
         self.ui_state_manager.selected_area_uid = (
-            self._page_settings_bar.get_selected_area_uid() or ""
+            self._settings_bar.get_selected_area_uid() or ""
         )
 
     def _update_page_selection(self, page_uids: list[str]) -> None:
@@ -5778,7 +5778,7 @@ class UIEventCoordinator:
         self, file_path: str, page_uid: str, sf1: float, sf2: float
     ) -> None:
         if not self._flush_deferred_for_file(file_path):
-            self._update_page_settings_bar(page_uid)
+            self._update_settings_bar(page_uid)
             return
         write_svc = self._project_write_service
 
@@ -5795,7 +5795,7 @@ class UIEventCoordinator:
                 and bid_ref.file_path == file_path
                 and self.ui_state_manager.active_page_uid == page_uid
             ):
-                self._update_page_settings_bar(page_uid)
+                self._update_settings_bar(page_uid)
 
         queued = write_svc.queue_page_setting_if_sql(
             file_path,
@@ -5806,7 +5806,7 @@ class UIEventCoordinator:
         )
         if queued is not None:
             if not queued:
-                self._update_page_settings_bar(page_uid)
+                self._update_settings_bar(page_uid)
             return
         success = False
         try:
@@ -5820,7 +5820,7 @@ class UIEventCoordinator:
                 context="Failed to save page scale",
             )
         if not success:
-            self._update_page_settings_bar(page_uid)
+            self._update_settings_bar(page_uid)
 
     def rotate_selected_takeoffs_left(self) -> None:
         if self._can_transform_selected_takeoffs():
@@ -6888,7 +6888,7 @@ class UIEventCoordinator:
         page_area_selections[page_uid] = area_uid or None
         if self.ui_state_manager.active_page_uid == page_uid:
             self.ui_state_manager.selected_area_uid = area_uid or ""
-            self._update_page_settings_bar(page_uid)
+            self._update_settings_bar(page_uid)
             if not self._viewer.update_page_area_selection(page_uid):
                 self._viewer.update_plan_view(page_uid)
             self.main_window.refresh_detached_plan_area_selection(page_uid)

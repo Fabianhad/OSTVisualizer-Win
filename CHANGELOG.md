@@ -4,6 +4,21 @@
 
 ### Added
 
+- **Toolbars you can move anywhere.** In the Takeoff tab, drag a toolbar by its
+  grip to any edge, reorder it in its row, or let it float, on another monitor
+  too. Several toolbars share a row and move to the next one when the window is
+  narrow. Double-clicking a floating toolbar's grip puts it back where it was, and
+  Escape cancels a drag. The arrangement returns after a restart, and
+  floating toolbars come back into view when their monitor is gone.
+- **Sidebars you can move anywhere.** The Pan, Conditions and Layers sidebars
+  now have a title bar. Drag a sidebar by its title to another edge of the
+  Takeoff tab, above or below another sidebar, onto another title to share one
+  space as tabs, or let it float, on another monitor too. The buttons in the
+  title hide the sidebar at the edge until you click its name, detach it, or
+  close it. The View menu, the View toolbar buttons and Ctrl+L (Layers) show
+  and hide the sidebars as before.
+- **Reset Layout.** View > Reset Layout puts every toolbar and sidebar back in
+  its original place. View > Toolbars now lists every toolbar of the Takeoff tab.
 - **Sharper plan in 3D.** The plan page on the ground of the 3D view and of
   the 3D HTML export stays sharp up close: the part near the camera is drawn
   with extra detail rendered on demand, and the far part is smoothed so it no
@@ -41,6 +56,23 @@
 
 ### Changed
 
+- **The Takeoff toolbar spans the full width under the tabs.** It is now five
+  toolbars (Navigation, Tools, Annotation, Zoom and Settings), so the sidebars
+  start one row lower. The Takeoff Tools, Overlay and View toolbars moved from
+  the main window into the Takeoff tab.
+- **The sidebars start where you left them.** They keep the width, heights and
+  visibility you had saved. The sidebar column can no longer be dragged shut;
+  close the sidebars or hide them at the edge instead.
+- **The Main toolbar is as wide as its buttons.** It no longer stretches across
+  the window, and it has the same height, spacing and grip as the other
+  toolbars.
+- **Toolbars have new names.** Plan Tools is now Takeoff Tools and Overlay Tools
+  is now Overlay, in View > Toolbars and wherever else they are named. Tools >
+  Options > Takeoff Toolbar lists its groups as Navigation, Tools, Annotation,
+  Zoom and Settings. Saved toolbar arrangements stay as they were.
+- **A damaged window layout file is kept.** When the saved window or toolbar
+  layout cannot be read, the program starts with the original layout and keeps a
+  copy of the file instead of overwriting it.
 - **Version details on the program files.** `Visualizer.exe` and the two MCP
   helpers now show their name, version, publisher and copyright in the file's
   Properties > Details and in Task Manager, taken from the same version number

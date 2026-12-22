@@ -55,7 +55,7 @@ class ToolbarStateCoordinator:
         self._add_overlay_image_action: QtGui.QAction | None = None
         self._remove_overlay_image_action: QtGui.QAction | None = None
         self._cover_sheet_button: QtWidgets.QToolButton | None = None
-        self._page_settings_bar = None
+        self._settings_bar = None
         self._bid_layers_sidebar = None
         self._place_action: QtGui.QAction | None = None
         self.plan_view = None
@@ -123,8 +123,8 @@ class ToolbarStateCoordinator:
     def set_cover_sheet_button(self, btn: QtWidgets.QToolButton) -> None:
         self._cover_sheet_button = btn
 
-    def set_page_settings_bar(self, bar) -> None:
-        self._page_settings_bar = bar
+    def set_settings_bar(self, bar) -> None:
+        self._settings_bar = bar
 
     def set_bid_layers_sidebar(self, sidebar) -> None:
         self._bid_layers_sidebar = sidebar
@@ -426,8 +426,8 @@ class ToolbarStateCoordinator:
             self._cover_sheet_button.setEnabled(
                 self._access.is_allowed(Feature.COVER_SHEET)
             )
-        if self._page_settings_bar:
-            self._page_settings_bar.set_interactive(
+        if self._settings_bar:
+            self._settings_bar.set_interactive(
                 page_context_current and plan_access.can_edit_page_settings
             )
 
@@ -640,7 +640,7 @@ class ToolbarStateCoordinator:
         self._add_overlay_image_action = None
         self._remove_overlay_image_action = None
         self._cover_sheet_button = None
-        self._page_settings_bar = None
+        self._settings_bar = None
         self._bid_layers_sidebar = None
         self._place_action = None
         self.plan_view = None

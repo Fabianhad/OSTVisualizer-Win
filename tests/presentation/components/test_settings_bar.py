@@ -10,9 +10,9 @@ from shiboken6 import delete
 
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.presentation.components.page_settings_bar import (
-    PageSettingsBar,
-    PageSettingsBarAreaCallbacks,
+from ost_visualizer.presentation.components.settings_bar import (
+    SettingsBar,
+    SettingsBarAreaCallbacks,
 )
 from tests.helpers.workspace_state import make_workspace_state_model
 
@@ -20,14 +20,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.texts import (
-    PAGE_SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
-    PAGE_SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
-    PAGE_SETTINGS_BAR_TITLE_BID_AREAS,
-    PAGE_SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
+    SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
+    SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
+    SETTINGS_BAR_TITLE_BID_AREAS,
+    SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
 )
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
-    MasterPageSettingsBar as _master_data_support_MasterPageSettingsBar,
+    MasterSettingsBar as _master_data_support_MasterSettingsBar,
     _app as _master_data_support__app,
 )
 
@@ -65,14 +65,14 @@ class PageAreaContinuationTests(unittest.TestCase):
                     ]
                     pages = {"page": SimpleNamespace(uid="page")}
                     load = Mock(side_effect=lambda *_args, areas=areas: list(areas))
-                    bar = PageSettingsBar(
+                    bar = SettingsBar(
                         Mock(),
                         Mock(),
                         Mock(),
                         access,
                         make_workspace_state_model(),
                         get_page_fn=pages.get,
-                        area_callbacks=PageSettingsBarAreaCallbacks(
+                        area_callbacks=SettingsBarAreaCallbacks(
                             load_areas_fn=load, save_areas_fn=lambda *args, **kwargs: {}
                         ),
                     )
@@ -130,7 +130,7 @@ class PageAreaContinuationTests(unittest.TestCase):
 
                     try:
                         with patch(
-                            "ost_visualizer.presentation.components.page_settings_bar.exec_with_ost_blocking",
+                            "ost_visualizer.presentation.components.settings_bar.exec_with_ost_blocking",
                             execute,
                         ):
                             bar._on_area_browse()
@@ -170,13 +170,13 @@ class PageAreaContinuationTests(unittest.TestCase):
                         )
 
 
-class PageSettingsScaleDisplayTests(unittest.TestCase):
+class SettingsBarScaleDisplayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = _master_data_support__app()
 
     def setUp(self):
-        self.bar = _master_data_support_MasterPageSettingsBar(
+        self.bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
             refresh_areas_fn=lambda _file_path: None,
@@ -224,7 +224,7 @@ class PageSettingsScaleDisplayTests(unittest.TestCase):
         self.assertEqual(self.bar.scale_combo.currentText(), '1/8" = 1\' 0"')
         self.assertEqual(
             self.bar.scale_combo.itemText(custom_index),
-            PAGE_SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
+            SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
         )
         self.bar.load_page("custom", 0.26, 12.0, "")
         self.assertEqual(self.bar.scale_combo.currentIndex(), custom_index)
@@ -244,7 +244,7 @@ class PageSettingsScaleDisplayTests(unittest.TestCase):
         self.assertTrue(self.bar.scale_combo.signalsBlocked())
         self.assertEqual(
             self.bar.scale_combo.itemText(self.bar.scale_combo.count() - 1),
-            PAGE_SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
+            SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
         )
         self.assertEqual(self.bar.scale_combo.currentIndex(), -1)
         self.bar.scale_combo.blockSignals(False)
@@ -336,13 +336,13 @@ class PageSettingsScaleDisplayTests(unittest.TestCase):
                 self.assertEqual(self.bar._current_scale_index, -1)
                 self.assertEqual(
                     self.bar.scale_combo.itemText(self.bar.scale_combo.count() - 1),
-                    PAGE_SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
+                    SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
                 )
 
 
 class MasterDataDialogButtonModeTests(unittest.TestCase):
     def test_page_settings_scale_activation_emits_one_request_per_commit(self):
-        bar = _master_data_support_MasterPageSettingsBar(
+        bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
             refresh_areas_fn=lambda _file_path: None,
@@ -384,7 +384,7 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
             bar.deleteLater()
 
     def test_page_settings_custom_scale_activation_restores_previous_scale(self):
-        bar = _master_data_support_MasterPageSettingsBar(
+        bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
             refresh_areas_fn=lambda _file_path: None,
@@ -420,7 +420,7 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         for blocker in ("access", "not_interactive", "no_page", "no_bid"):
             with self.subTest(blocker=blocker):
                 allowed = {"value": blocker != "access"}
-                bar = _master_data_support_MasterPageSettingsBar(
+                bar = _master_data_support_MasterSettingsBar(
                     _master_data_support_FakeIconProvider(),
                     event_bus=EventBus(),
                     refresh_areas_fn=lambda _file_path: None,
@@ -565,10 +565,10 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
             picker._on_saved_fn()
             return QtWidgets.QDialog.DialogCode.Accepted
 
-        bar = _master_data_support_MasterPageSettingsBar(
+        bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=event_bus,
-            area_callbacks=PageSettingsBarAreaCallbacks(
+            area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=load_areas, save_areas_fn=save_areas
             ),
             refresh_areas_fn=refresh_areas,
@@ -585,19 +585,19 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar.load_page("page-1", 1.0, 1.0, "")
         bar.set_interactive(True)
         try:
-            page_settings_bar = importlib.import_module(
-                "ost_visualizer.presentation.components.page_settings_bar"
+            settings_bar = importlib.import_module(
+                "ost_visualizer.presentation.components.settings_bar"
             )
 
-            old_dialog = page_settings_bar.BidAreaPickerDialog
-            old_exec = page_settings_bar.exec_with_ost_blocking
-            page_settings_bar.BidAreaPickerDialog = CapturingPicker
-            page_settings_bar.exec_with_ost_blocking = exec_picker
+            old_dialog = settings_bar.BidAreaPickerDialog
+            old_exec = settings_bar.exec_with_ost_blocking
+            settings_bar.BidAreaPickerDialog = CapturingPicker
+            settings_bar.exec_with_ost_blocking = exec_picker
             try:
                 bar._on_area_browse()
             finally:
-                page_settings_bar.BidAreaPickerDialog = old_dialog
-                page_settings_bar.exec_with_ost_blocking = old_exec
+                settings_bar.BidAreaPickerDialog = old_dialog
+                settings_bar.exec_with_ost_blocking = old_exec
             self.assertEqual(len(save_calls), 1)
             self.assertEqual(save_calls[0][:2], ("db.mdb", "bid-1"))
             self.assertEqual(
@@ -650,10 +650,10 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
             def deleteLater(self):
                 pass
 
-        bar = _master_data_support_MasterPageSettingsBar(
+        bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            area_callbacks=PageSettingsBarAreaCallbacks(
+            area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=lambda _file_path, _bid_uid: [],
                 save_areas_fn=lambda *args, **kwargs: save_calls.append((args, kwargs)),
             ),
@@ -672,19 +672,19 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
             return QtWidgets.QDialog.DialogCode.Accepted
 
         try:
-            page_settings_bar = importlib.import_module(
-                "ost_visualizer.presentation.components.page_settings_bar"
+            settings_bar = importlib.import_module(
+                "ost_visualizer.presentation.components.settings_bar"
             )
 
-            old_dialog = page_settings_bar.BidAreaPickerDialog
-            old_exec = page_settings_bar.exec_with_ost_blocking
-            page_settings_bar.BidAreaPickerDialog = CapturingPicker
-            page_settings_bar.exec_with_ost_blocking = exec_picker
+            old_dialog = settings_bar.BidAreaPickerDialog
+            old_exec = settings_bar.exec_with_ost_blocking
+            settings_bar.BidAreaPickerDialog = CapturingPicker
+            settings_bar.exec_with_ost_blocking = exec_picker
             try:
                 bar._on_area_browse()
             finally:
-                page_settings_bar.BidAreaPickerDialog = old_dialog
-                page_settings_bar.exec_with_ost_blocking = old_exec
+                settings_bar.BidAreaPickerDialog = old_dialog
+                settings_bar.exec_with_ost_blocking = old_exec
             self.assertEqual(save_calls, [])
             self.assertEqual(refresh_calls, [])
             self.assertIsNone(bar._bid_ref)
@@ -701,10 +701,10 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
                 raise failure
             return []
 
-        bar = _master_data_support_MasterPageSettingsBar(
+        bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            area_callbacks=PageSettingsBarAreaCallbacks(
+            area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=load_areas, save_areas_fn=lambda *args, **kwargs: None
             ),
             refresh_areas_fn=lambda *_args: None,
@@ -715,14 +715,14 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
             bar.load_bid_areas(BidRef("db.mdb", "bid-1"))
             bar.load_page("page-1", 1.0, 1.0, "")
             bar.set_interactive(True)
-            page_settings_bar = importlib.import_module(
-                "ost_visualizer.presentation.components.page_settings_bar"
+            settings_bar = importlib.import_module(
+                "ost_visualizer.presentation.components.settings_bar"
             )
 
             with (
-                patch.object(page_settings_bar, "show_warning") as warning,
+                patch.object(settings_bar, "show_warning") as warning,
                 patch.object(
-                    page_settings_bar,
+                    settings_bar,
                     "exec_with_ost_blocking",
                     side_effect=AssertionError("no picker without bid areas"),
                 ),
@@ -730,8 +730,8 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
                 bar._on_area_browse()
             warning.assert_called_once_with(
                 bar,
-                PAGE_SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
-                PAGE_SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
+                SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
+                SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
                 failure,
                 context="Failed to load bid areas for picker",
             )
@@ -739,10 +739,10 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
             bar.deleteLater()
 
     def test_page_settings_area_picker_stops_after_bar_is_destroyed(self):
-        bar = _master_data_support_MasterPageSettingsBar(
+        bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            area_callbacks=PageSettingsBarAreaCallbacks(
+            area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=lambda _file_path, _bid_uid: [],
                 save_areas_fn=lambda *_args, **_kwargs: {},
             ),
@@ -776,12 +776,12 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
 
         with (
             patch(
-                "ost_visualizer.presentation.components.page_settings_bar."
+                "ost_visualizer.presentation.components.settings_bar."
                 "BidAreaPickerDialog",
                 DestroyingPicker,
             ),
             patch(
-                "ost_visualizer.presentation.components.page_settings_bar."
+                "ost_visualizer.presentation.components.settings_bar."
                 "exec_with_ost_blocking",
                 side_effect=execute,
             ),
@@ -840,10 +840,10 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
             return QtWidgets.QDialog.DialogCode.Accepted
 
         area = BidArea("area-2", "bid-1", "", "Area 2", 1)
-        bar = _master_data_support_MasterPageSettingsBar(
+        bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            area_callbacks=PageSettingsBarAreaCallbacks(
+            area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=lambda _file_path, _bid_uid: [area],
                 save_areas_fn=lambda *args, **kwargs: sync_calls.append((args, kwargs)),
                 save_areas_async_fn=save_async,
@@ -856,19 +856,19 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar.load_page("page-1", 1.0, 1.0, "")
         bar.set_interactive(True)
         try:
-            page_settings_bar = importlib.import_module(
-                "ost_visualizer.presentation.components.page_settings_bar"
+            settings_bar = importlib.import_module(
+                "ost_visualizer.presentation.components.settings_bar"
             )
 
-            old_dialog = page_settings_bar.BidAreaPickerDialog
-            old_exec = page_settings_bar.exec_with_ost_blocking
-            page_settings_bar.BidAreaPickerDialog = CapturingPicker
-            page_settings_bar.exec_with_ost_blocking = exec_picker
+            old_dialog = settings_bar.BidAreaPickerDialog
+            old_exec = settings_bar.exec_with_ost_blocking
+            settings_bar.BidAreaPickerDialog = CapturingPicker
+            settings_bar.exec_with_ost_blocking = exec_picker
             try:
                 bar._on_area_browse()
             finally:
-                page_settings_bar.BidAreaPickerDialog = old_dialog
-                page_settings_bar.exec_with_ost_blocking = old_exec
+                settings_bar.BidAreaPickerDialog = old_dialog
+                settings_bar.exec_with_ost_blocking = old_exec
             self.assertEqual(len(async_calls), 1)
             self.assertEqual(async_calls[0][0], BidRef("sql-database", "bid-1"))
             self.assertEqual(
@@ -918,10 +918,10 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         def exec_picker(picker, _event_bus):
             return QtWidgets.QDialog.DialogCode.Rejected
 
-        bar = _master_data_support_MasterPageSettingsBar(
+        bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            area_callbacks=PageSettingsBarAreaCallbacks(
+            area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=lambda _file_path, _bid_uid: [],
                 save_areas_fn=lambda *args, **kwargs: sync_calls.append((args, kwargs)),
                 save_areas_async_fn=lambda *args: async_calls.append(args),
@@ -937,12 +937,12 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         try:
             with (
                 patch(
-                    "ost_visualizer.presentation.components.page_settings_bar."
+                    "ost_visualizer.presentation.components.settings_bar."
                     "BidAreaPickerDialog",
                     CapturingPicker,
                 ),
                 patch(
-                    "ost_visualizer.presentation.components.page_settings_bar."
+                    "ost_visualizer.presentation.components.settings_bar."
                     "exec_with_ost_blocking",
                     exec_picker,
                 ),
@@ -998,10 +998,10 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
             captured["on_saved_fn"]()
             return QtWidgets.QDialog.DialogCode.Accepted
 
-        bar = _master_data_support_MasterPageSettingsBar(
+        bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=event_bus,
-            area_callbacks=PageSettingsBarAreaCallbacks(
+            area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=lambda _file_path, _bid_uid: [
                     BidArea("area-1", "bid-1", "", "Area 1", 0)
                 ],
@@ -1019,25 +1019,22 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         try:
             with (
                 patch(
-                    "ost_visualizer.presentation.components.page_settings_bar."
+                    "ost_visualizer.presentation.components.settings_bar."
                     "BidAreaPickerDialog",
                     CapturingPicker,
                 ),
                 patch(
-                    "ost_visualizer.presentation.components.page_settings_bar."
+                    "ost_visualizer.presentation.components.settings_bar."
                     "exec_with_ost_blocking",
                     exec_picker,
                 ),
                 patch(
-                    "ost_visualizer.presentation.components.page_settings_bar."
-                    "show_warning"
+                    "ost_visualizer.presentation.components.settings_bar.show_warning"
                 ) as warning,
             ):
                 bar._on_area_browse()
             warning.assert_called_once()
-            self.assertEqual(
-                warning.call_args.args[1], PAGE_SETTINGS_BAR_TITLE_BID_AREAS
-            )
+            self.assertEqual(warning.call_args.args[1], SETTINGS_BAR_TITLE_BID_AREAS)
             self.assertTrue(results[0].write_success)
             self.assertFalse(results[0].reload_success)
             self.assertEqual(area_events, [])
@@ -1078,7 +1075,7 @@ class _AreaPickerStub:
         pass
 
 
-class PageSettingsAreaPickerBranchTests(unittest.TestCase):
+class SettingsBarAreaPickerBranchTests(unittest.TestCase):
     def setUp(self):
         _master_data_support__app()
         _AreaPickerStub.captured = {}
@@ -1090,7 +1087,7 @@ class PageSettingsAreaPickerBranchTests(unittest.TestCase):
         )
 
     def _bar(self, bid_ref, page_area_uid="", **kwargs):
-        bar = _master_data_support_MasterPageSettingsBar(
+        bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=self.event_bus,
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
@@ -1106,12 +1103,12 @@ class PageSettingsAreaPickerBranchTests(unittest.TestCase):
     def _browse(self, bar, exec_picker):
         with (
             patch(
-                "ost_visualizer.presentation.components.page_settings_bar."
+                "ost_visualizer.presentation.components.settings_bar."
                 "BidAreaPickerDialog",
                 _AreaPickerStub,
             ),
             patch(
-                "ost_visualizer.presentation.components.page_settings_bar."
+                "ost_visualizer.presentation.components.settings_bar."
                 "exec_with_ost_blocking",
                 exec_picker,
             ),
@@ -1124,7 +1121,7 @@ class PageSettingsAreaPickerBranchTests(unittest.TestCase):
         returned = []
         bar = self._bar(
             BidRef("sql-database", "bid-1"),
-            area_callbacks=PageSettingsBarAreaCallbacks(
+            area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=lambda _file_path, _bid_uid: [],
                 save_areas_async_fn=lambda *args: async_calls.append(args) or True,
             ),
@@ -1150,7 +1147,7 @@ class PageSettingsAreaPickerBranchTests(unittest.TestCase):
         area = BidArea("area-2", "bid-1", "", "Area 2", 1)
         bar = self._bar(
             BidRef("sql-database", "bid-1"),
-            area_callbacks=PageSettingsBarAreaCallbacks(
+            area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=lambda _file_path, _bid_uid: [],
                 save_areas_fn=lambda *args, **kwargs: {"new_0": "area-2"},
                 save_areas_async_fn=lambda *args: True,
@@ -1170,7 +1167,7 @@ class PageSettingsAreaPickerBranchTests(unittest.TestCase):
         area = BidArea("area-2", "bid-1", "", "Area 2", 1)
         bar = self._bar(
             BidRef("db.mdb", "bid-1"),
-            area_callbacks=PageSettingsBarAreaCallbacks(
+            area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=lambda _file_path, _bid_uid: [],
                 save_areas_fn=lambda *args, **kwargs: {"new_0": "area-2"},
             ),
@@ -1193,7 +1190,7 @@ class PageSettingsAreaPickerBranchTests(unittest.TestCase):
         area = BidArea("area-1", "bid-1", "", "Area 1", 1)
         bar = self._bar(
             BidRef("db.mdb", "bid-1"),
-            area_callbacks=PageSettingsBarAreaCallbacks(
+            area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=lambda _file_path, _bid_uid: [area],
                 save_areas_fn=lambda *args, **kwargs: {},
             ),

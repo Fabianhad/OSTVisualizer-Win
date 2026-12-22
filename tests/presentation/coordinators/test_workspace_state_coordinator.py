@@ -19,6 +19,7 @@ from ost_visualizer.domain.aggregates.workspace_state_aggregate import (
 from ost_visualizer.domain.entities.workspace_state import (
     DetachedWindowState,
     HeaderLayoutState,
+    SavedSidebars,
     WorkspaceState,
 )
 from ost_visualizer.presentation.coordinators.workspace_state_coordinator import (
@@ -27,7 +28,6 @@ from ost_visualizer.presentation.coordinators.workspace_state_coordinator import
 from ost_visualizer.presentation.interfaces.i_workspace_shell import IWorkspaceShell
 from tests.presentation.coordinators.workspace_restore_support import (
     FakeDetachedWindow as _detached_support_FakeDetachedWindow,
-    FakeSplitterForSidebarSizes as _detached_support_FakeSplitterForSidebarSizes,
     FakeWorkspaceSaveTimer as _detached_support_FakeWorkspaceSaveTimer,
     _encoded_geometry as _detached_support__encoded_geometry,
     _workspace_state_model as _detached_support__workspace_state_model,
@@ -49,66 +49,22 @@ def _failed(name) -> RuntimeError:
     return RuntimeError(f"{name} failed")
 
 
-class _SplitterCaptureShell:
-    """Shell double for state capture with configurable splitter geometry."""
+class _CaptureShell:
+    """Shell double for state capture."""
 
     def __init__(
         self,
         *,
-        takeoff_sizes,
-        left_sizes,
-        takeoff_visible=True,
-        left_visible=True,
-        conditions_visible=True,
-        layers_visible=True,
+        dock_hosts=None,
         summary_grouping=None,
-        column_sizes=None,
-        column_visible=True,
-        pan_visible=False,
     ):
         self._summary_grouping = summary_grouping or ConditionSummaryGrouping(
             by_type=True, by_area=True
         )
-        self._takeoff_sizes = takeoff_sizes
-        self._left_sizes = left_sizes
-        self._takeoff_visible = takeoff_visible
-        self._left_visible = left_visible
-        self._conditions_visible = conditions_visible
-        self._layers_visible = layers_visible
-        self._column_sizes = column_sizes if column_sizes is not None else [600, 220]
-        self._column_visible = column_visible
-        self._pan_visible = pan_visible
+        self._dock_hosts = dock_hosts or {}
 
-    def get_left_column_splitter_sizes(self):
-        return list(self._column_sizes)
-
-    def get_left_column_splitter(self):
-        return _detached_support_FakeSplitterForSidebarSizes(
-            visible=self._column_visible
-        )
-
-    def is_pan_sidebar_visible(self):
-        return self._pan_visible
-
-    def get_takeoff_splitter_sizes(self):
-        return list(self._takeoff_sizes)
-
-    def get_left_splitter_sizes(self):
-        return list(self._left_sizes)
-
-    def get_takeoff_splitter(self):
-        return _detached_support_FakeSplitterForSidebarSizes(
-            visible=self._takeoff_visible
-        )
-
-    def get_left_splitter(self):
-        return _detached_support_FakeSplitterForSidebarSizes(visible=self._left_visible)
-
-    def is_conditions_sidebar_visible(self):
-        return self._conditions_visible
-
-    def is_layers_sidebar_visible(self):
-        return self._layers_visible
+    def get_dock_hosts(self):
+        return self._dock_hosts
 
     def saveGeometry(self):
         return QtCore.QByteArray(b"main-geometry")
@@ -165,14 +121,10 @@ class _SplitterCaptureShell:
         return None
 
 
-def _capture_coordinator(shell, previous_takeoff_sizes, previous_left_sizes):
+def _capture_coordinator(shell):
     coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
     coordinator._shell = shell
     coordinator._state = WorkspaceState()
-    coordinator._state.takeoff_workspace.takeoff_splitter_sizes = list(
-        previous_takeoff_sizes
-    )
-    coordinator._state.takeoff_workspace.left_splitter_sizes = list(previous_left_sizes)
     coordinator.workspace_state_model, _repository = (
         _detached_support__workspace_state_model(coordinator._state)
     )
@@ -183,15 +135,13 @@ def _capture_coordinator(shell, previous_takeoff_sizes, previous_left_sizes):
 
 
 _CLEANUP_SIGNAL_NAMES = (
+    "dock-layout",
     "conditions",
     "summary",
     "expanded",
     "collapsed",
     "selection",
     "view-stack",
-    "takeoff-splitter",
-    "left-splitter",
-    "column-splitter",
     "popup",
     "page-settings",
     "layers",
@@ -235,9 +185,6 @@ def _build_cleanup_coordinator(failing_filter_attempts=1):
         itemSelectionChanged=Signal("selection"),
     )
     view_stack = SimpleNamespace(currentChanged=Signal("view-stack"))
-    takeoff_splitter = SimpleNamespace(splitterMoved=Signal("takeoff-splitter"))
-    left_splitter = SimpleNamespace(splitterMoved=Signal("left-splitter"))
-    column_splitter = SimpleNamespace(splitterMoved=Signal("column-splitter"))
     takeoff_sidebar = SimpleNamespace(
         popup_size_changed=Signal("popup"),
         active_page_changed=Signal("active-page"),
@@ -256,16 +203,15 @@ def _build_cleanup_coordinator(failing_filter_attempts=1):
         )
     }
     plan_view = SimpleNamespace(page_fully_loaded=Signal("page-loaded"))
+    dock_host = SimpleNamespace(layout_changed=Signal("dock-layout"))
     shell = SimpleNamespace(
+        get_dock_hosts=lambda: {"takeoff": dock_host},
         get_conditions_sidebar=lambda: conditions,
         get_condition_summary_tab=lambda: summary,
         get_project_tree=lambda: project_tree,
         get_view_stack=lambda: view_stack,
-        get_takeoff_splitter=lambda: takeoff_splitter,
-        get_left_splitter=lambda: left_splitter,
-        get_left_column_splitter=lambda: column_splitter,
         takeoff_sidebar=takeoff_sidebar,
-        get_page_settings_bar=lambda: page_settings,
+        get_settings_bar=lambda: page_settings,
         get_layers_toggle_action=lambda: actions["layers"],
         get_conditions_toggle_action=lambda: actions["conditions-action"],
         get_pan_toggle_action=lambda: actions["pan-action"],
@@ -372,119 +318,73 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         self.assertTrue(coordinator._cleaned_up)
         self.assertIn("conditions", fixture.disconnected)
 
-    def test_capture_ignores_not_visible_takeoff_splitter_placeholder_sizes(self):
-        class CaptureShell:
-            def get_takeoff_splitter_sizes(self):
-                return [47, 47]
-
-            def get_left_splitter_sizes(self):
-                return [12, 12]
-
-            def get_takeoff_splitter(self):
-                return _detached_support_FakeSplitterForSidebarSizes(visible=False)
-
-            def get_left_splitter(self):
-                return _detached_support_FakeSplitterForSidebarSizes(visible=False)
-
-            def get_left_column_splitter_sizes(self):
-                return [600, 220]
-
-            def get_left_column_splitter(self):
-                return _detached_support_FakeSplitterForSidebarSizes(visible=False)
-
-            def is_pan_sidebar_visible(self):
-                return False
-
-            def is_conditions_sidebar_visible(self):
-                return True
-
-            def is_layers_sidebar_visible(self):
-                return True
-
-            def saveGeometry(self):
-                return QtCore.QByteArray(b"main-geometry")
-
-            def saveState(self, _version):
-                return QtCore.QByteArray(b"main-state")
-
-            def isMaximized(self):
-                return False
-
-            def is_status_bar_visible(self):
-                return True
-
-            def get_project_expanded_node_keys(self):
-                return []
-
-            def is_project_group_by_job_status(self):
-                return False
-
-            def get_project_selected_node(self):
-                return None
-
-            def get_active_takeoff_view(self):
-                return "2d"
-
-            def is_takeoff_2d_tab_visible(self):
-                return True
-
-            def is_takeoff_3d_tab_visible(self):
-                return True
-
-            def get_workspace_toolbar_visibility_state(self):
-                return {}
-
-            def get_takeoff_dropdown_popup_sizes(self):
-                return {}
-
-            def get_annotation_styles_by_tool(self):
-                return {}
-
-            def is_conditions_group_by_type_enabled(self):
-                return True
-
-            def get_summary_grouping(self):
-                return ConditionSummaryGrouping(by_type=True, by_area=True)
-
-            def get_mesh_window(self):
-                return None
-
-            def get_annotation_window(self):
-                return None
-
-            def get_view_window(self):
-                return None
-
+    def _saved_sidebar_calls(self, saved):
+        calls = []
+        host = SimpleNamespace(
+            set_area_extent=lambda *args: calls.append(("extent", *args)),
+            set_panel_length=lambda *args: calls.append(("length", *args)),
+            set_item_visible=lambda *args: calls.append(("visible", *args)),
+        )
         coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-        coordinator._shell = CaptureShell()
-        coordinator._state = WorkspaceState()
-        coordinator._state.takeoff_workspace.left_splitter_sizes = [651, 242]
-        coordinator._state.takeoff_workspace.takeoff_splitter_sizes = [360, 1516]
-        coordinator.workspace_state_model, _repository = (
-            _detached_support__workspace_state_model(coordinator._state)
-        )
-        coordinator._pending_mesh_restore = False
-        coordinator._pending_annotation_restore = False
-        coordinator._pending_view_restore = False
-        captured = coordinator._capture_current_state()
-        self.assertEqual(captured.takeoff_workspace.left_splitter_sizes, [651, 242])
+        coordinator._shell = SimpleNamespace(get_dock_hosts=lambda: {"takeoff": host})
+        coordinator._restore_saved_sidebars(saved)
+        return calls
+
+    def test_old_sidebar_values_go_to_their_own_panel(self):
         self.assertEqual(
-            captured.takeoff_workspace.takeoff_splitter_sizes,
-            [360, 1516],
+            self._saved_sidebar_calls(
+                SavedSidebars(
+                    column_width=410,
+                    pan_height=260,
+                    conditions_height=360,
+                    layers_height=176,
+                    pan_visible=True,
+                    conditions_visible=False,
+                    layers_visible=True,
+                )
+            ),
+            [
+                ("extent", "left", 410),
+                ("length", "pan_panel", 260),
+                ("visible", "pan_panel", True),
+                ("length", "conditions_panel", 360),
+                ("visible", "conditions_panel", False),
+                ("length", "layers_panel", 176),
+                ("visible", "layers_panel", True),
+            ],
         )
+
+    def test_old_sidebar_values_that_are_missing_change_nothing(self):
+        self.assertEqual(self._saved_sidebar_calls(None), [])
+        self.assertEqual(self._saved_sidebar_calls(SavedSidebars()), [])
+
+    def test_capture_saves_the_layout_and_forgets_the_old_sidebar_values(self):
+        host = SimpleNamespace(save_layout=lambda: "layout")
+        coordinator = _capture_coordinator(_CaptureShell(dock_hosts={"takeoff": host}))
+        coordinator._state.saved_sidebars = SavedSidebars(column_width=410)
+        captured = coordinator._capture_current_state()
+        self.assertIsNone(captured.saved_sidebars)
+        self.assertEqual(captured.dock_layouts, {"takeoff": "layout"})
+
+    def test_show_main_window_keeps_the_saved_window_state(self):
+        for maximized, shown in ((True, "showMaximized"), (False, "show")):
+            with self.subTest(maximized=maximized):
+                shell = mock.create_autospec(IWorkspaceShell, instance=True)
+                coordinator = WorkspaceStateCoordinator.__new__(
+                    WorkspaceStateCoordinator
+                )
+                coordinator._shell = shell
+                coordinator._state = WorkspaceState()
+                coordinator._state.main_window.is_maximized = maximized
+                coordinator.show_main_window()
+                self.assertEqual([call[0] for call in shell.mock_calls], [shown])
 
     def test_capture_maps_each_summary_grouping_flag_independently(self):
         for flag in ("by_page", "by_type", "by_area"):
             with self.subTest(only=flag):
                 grouping = ConditionSummaryGrouping(**{flag: True})
                 coordinator = _capture_coordinator(
-                    _SplitterCaptureShell(
-                        takeoff_sizes=[300, 700],
-                        left_sizes=[180, 240],
-                        summary_grouping=grouping,
-                    ),
-                    previous_takeoff_sizes=[],
-                    previous_left_sizes=[],
+                    _CaptureShell(summary_grouping=grouping)
                 )
                 workspace = coordinator._capture_current_state().takeoff_workspace
                 self.assertEqual(
@@ -496,251 +396,10 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
                     (flag == "by_page", flag == "by_type", flag == "by_area"),
                 )
 
-    def test_capture_uses_visible_splitter_sizes(self):
-        coordinator = _capture_coordinator(
-            _SplitterCaptureShell(takeoff_sizes=[300, 700], left_sizes=[180, 240]),
-            previous_takeoff_sizes=[360, 1516],
-            previous_left_sizes=[651, 242],
-        )
-        captured = coordinator._capture_current_state()
-        self.assertEqual(captured.takeoff_workspace.takeoff_splitter_sizes, [300, 700])
-        self.assertEqual(captured.takeoff_workspace.left_splitter_sizes, [180, 240])
-
-    def test_capture_keeps_previous_sizes_when_visible_splitter_reports_zero_total(
-        self,
-    ):
-        coordinator = _capture_coordinator(
-            _SplitterCaptureShell(takeoff_sizes=[0, 0], left_sizes=[0, 0]),
-            previous_takeoff_sizes=[360, 1516],
-            previous_left_sizes=[651, 242],
-        )
-        captured = coordinator._capture_current_state()
-        self.assertEqual(captured.takeoff_workspace.takeoff_splitter_sizes, [360, 1516])
-        self.assertEqual(captured.takeoff_workspace.left_splitter_sizes, [651, 242])
-
-    def test_capture_without_previous_sizes_records_current_hidden_splitter_sizes(
-        self,
-    ):
-        coordinator = _capture_coordinator(
-            _SplitterCaptureShell(
-                takeoff_sizes=[47, 47],
-                left_sizes=[12, 12],
-                takeoff_visible=False,
-                left_visible=False,
-            ),
-            previous_takeoff_sizes=[],
-            previous_left_sizes=[],
-        )
-        captured = coordinator._capture_current_state()
-        self.assertEqual(captured.takeoff_workspace.takeoff_splitter_sizes, [47, 47])
-        self.assertEqual(captured.takeoff_workspace.left_splitter_sizes, [12, 12])
-
-    def test_capture_records_pan_sidebar_visibility_and_column_sizes(self):
-        for visible in (True, False):
-            with self.subTest(pan_visible=visible):
-                coordinator = _capture_coordinator(
-                    _SplitterCaptureShell(
-                        takeoff_sizes=[300, 700],
-                        left_sizes=[180, 240],
-                        column_sizes=[500, 260],
-                        pan_visible=visible,
-                    ),
-                    previous_takeoff_sizes=[],
-                    previous_left_sizes=[],
-                )
-                workspace = coordinator._capture_current_state().takeoff_workspace
-                self.assertIs(workspace.pan_sidebar_visible, visible)
-                self.assertEqual(workspace.left_column_pan_first_sizes, [500, 260])
-
-    def test_capture_keeps_previous_column_sizes_while_the_pan_sidebar_is_hidden(
-        self,
-    ):
-        coordinator = _capture_coordinator(
-            _SplitterCaptureShell(
-                takeoff_sizes=[300, 700],
-                left_sizes=[180, 240],
-                column_sizes=[900, 0],
-                pan_visible=False,
-            ),
-            previous_takeoff_sizes=[],
-            previous_left_sizes=[],
-        )
-        coordinator._state.takeoff_workspace.left_column_pan_first_sizes = [640, 260]
-        captured = coordinator._capture_current_state().takeoff_workspace
-        self.assertEqual(captured.left_column_pan_first_sizes, [640, 260])
-        self.assertFalse(captured.pan_sidebar_visible)
-
-    def test_capture_uses_current_column_sizes_while_the_pan_sidebar_is_visible(self):
-        coordinator = _capture_coordinator(
-            _SplitterCaptureShell(
-                takeoff_sizes=[300, 700],
-                left_sizes=[180, 240],
-                column_sizes=[500, 300],
-                pan_visible=True,
-            ),
-            previous_takeoff_sizes=[],
-            previous_left_sizes=[],
-        )
-        coordinator._state.takeoff_workspace.left_column_pan_first_sizes = [640, 260]
-        captured = coordinator._capture_current_state().takeoff_workspace
-        self.assertEqual(captured.left_column_pan_first_sizes, [500, 300])
-        self.assertTrue(captured.pan_sidebar_visible)
-
-    def test_capture_keeps_previous_column_sizes_when_the_column_is_not_visible(
-        self,
-    ):
-        coordinator = _capture_coordinator(
-            _SplitterCaptureShell(
-                takeoff_sizes=[300, 700],
-                left_sizes=[180, 240],
-                column_sizes=[12, 12],
-                column_visible=False,
-                pan_visible=True,
-            ),
-            previous_takeoff_sizes=[],
-            previous_left_sizes=[],
-        )
-        coordinator._state.takeoff_workspace.left_column_pan_first_sizes = [640, 260]
-        captured = coordinator._capture_current_state().takeoff_workspace
-        self.assertEqual(captured.left_column_pan_first_sizes, [640, 260])
-
-    def test_capture_keeps_previous_column_sizes_when_the_total_is_zero(self):
-        coordinator = _capture_coordinator(
-            _SplitterCaptureShell(
-                takeoff_sizes=[300, 700],
-                left_sizes=[180, 240],
-                column_sizes=[0, 0],
-                pan_visible=True,
-            ),
-            previous_takeoff_sizes=[],
-            previous_left_sizes=[],
-        )
-        coordinator._state.takeoff_workspace.left_column_pan_first_sizes = [640, 260]
-        captured = coordinator._capture_current_state().takeoff_workspace
-        self.assertEqual(captured.left_column_pan_first_sizes, [640, 260])
-
-    def test_hidden_pan_preservation_ignores_an_unusable_previous_layout(self):
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-        coordinator._shell = _SplitterCaptureShell(
-            takeoff_sizes=[], left_sizes=[], pan_visible=False
-        )
-        for previous in ([], [220], [0, 380], [220, 0]):
-            with self.subTest(previous=previous):
-                self.assertEqual(
-                    coordinator._preserve_hidden_column_sizes([700, 0], previous),
-                    [700, 0],
-                )
-        self.assertEqual(
-            coordinator._preserve_hidden_column_sizes([700, 0], [640, 260, 40]),
-            [640, 260],
-        )
-        coordinator._shell = _SplitterCaptureShell(
-            takeoff_sizes=[], left_sizes=[], pan_visible=True
-        )
-        self.assertEqual(
-            coordinator._preserve_hidden_column_sizes([500, 300], [640, 260]),
-            [500, 300],
-        )
-
-    def test_capture_restores_collapsed_takeoff_pane_when_both_sidebars_hidden(self):
-        coordinator = _capture_coordinator(
-            _SplitterCaptureShell(
-                takeoff_sizes=[0, 1900],
-                left_sizes=[651, 242],
-                conditions_visible=False,
-                layers_visible=False,
-            ),
-            previous_takeoff_sizes=[360, 1516],
-            previous_left_sizes=[651, 242],
-        )
-        captured = coordinator._capture_current_state()
-        self.assertEqual(captured.takeoff_workspace.takeoff_splitter_sizes, [360, 1900])
-        self.assertFalse(captured.takeoff_workspace.conditions_sidebar_visible)
-        self.assertFalse(captured.takeoff_workspace.layers_sidebar_visible)
-
-    def test_hidden_takeoff_splitter_preservation_only_fills_collapsed_first_pane(
-        self,
-    ):
-        cases = (
-            (
-                "both hidden, collapsed",
-                False,
-                False,
-                [0, 1500],
-                [360, 1516],
-                [360, 1500],
-            ),
-            ("conditions visible", True, False, [0, 1500], [360, 1516], [0, 1500]),
-            ("layers visible", False, True, [0, 1500], [360, 1516], [0, 1500]),
-            ("both hidden, open", False, False, [200, 1500], [360, 1516], [200, 1500]),
-            ("no previous layout", False, False, [0, 1500], [], [0, 1500]),
-            ("negative clamped", True, True, [-5, 1500], [360, 1516], [0, 1500]),
-        )
-        for label, conditions, layers, current, previous, expected in cases:
-            with self.subTest(label):
-                coordinator = WorkspaceStateCoordinator.__new__(
-                    WorkspaceStateCoordinator
-                )
-                coordinator._shell = _SplitterCaptureShell(
-                    takeoff_sizes=[],
-                    left_sizes=[],
-                    conditions_visible=conditions,
-                    layers_visible=layers,
-                )
-                self.assertEqual(
-                    coordinator._preserve_hidden_takeoff_splitter_sizes(
-                        current, previous
-                    ),
-                    expected,
-                )
-
-    def test_hidden_sidebar_preservation_ignores_unusable_previous_layout(self):
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-        coordinator._shell = _SplitterCaptureShell(
-            takeoff_sizes=[],
-            left_sizes=[],
-            conditions_visible=False,
-            layers_visible=True,
-        )
-        for previous in ([], [220], [0, 380], [220, 0]):
-            with self.subTest(previous=previous):
-                self.assertEqual(
-                    coordinator._preserve_hidden_splitter_sizes([0, 600], previous),
-                    [0, 600],
-                )
-        self.assertEqual(
-            coordinator._preserve_hidden_splitter_sizes([0, 600], [220, 380, 40]),
-            [220, 380],
-        )
-
     def test_capture_persists_summary_header_and_dialog_window_state(self):
         class CaptureShell:
-            def get_takeoff_splitter_sizes(self):
-                return [300, 700]
-
-            def get_left_splitter_sizes(self):
-                return [180, 240]
-
-            def get_takeoff_splitter(self):
-                return _detached_support_FakeSplitterForSidebarSizes(visible=True)
-
-            def get_left_splitter(self):
-                return _detached_support_FakeSplitterForSidebarSizes(visible=True)
-
-            def get_left_column_splitter_sizes(self):
-                return [600, 220]
-
-            def get_left_column_splitter(self):
-                return _detached_support_FakeSplitterForSidebarSizes(visible=True)
-
-            def is_pan_sidebar_visible(self):
-                return False
-
-            def is_conditions_sidebar_visible(self):
-                return True
-
-            def is_layers_sidebar_visible(self):
-                return True
+            def get_dock_hosts(self):
+                return {}
 
             def saveGeometry(self):
                 return QtCore.QByteArray(b"main-geometry")
@@ -870,70 +529,6 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
             ConditionSummaryGrouping(by_page=True, by_type=False, by_area=True),
         )
         self.assertIs(coordinator._shell.conditions_group_by_type, False)
-
-    def test_hidden_layer_sidebar_capture_keeps_last_valid_splitter_layout(self):
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-
-        class Shell:
-            def is_conditions_sidebar_visible(self):
-                return True
-
-            def is_layers_sidebar_visible(self):
-                return False
-
-        coordinator._shell = Shell()
-        self.assertEqual(
-            coordinator._preserve_hidden_splitter_sizes([600, 0], [220, 380]),
-            [220, 380],
-        )
-
-    def test_hidden_condition_sidebar_capture_keeps_last_valid_splitter_layout(self):
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-
-        class Shell:
-            def is_conditions_sidebar_visible(self):
-                return False
-
-            def is_layers_sidebar_visible(self):
-                return True
-
-        coordinator._shell = Shell()
-        self.assertEqual(
-            coordinator._preserve_hidden_splitter_sizes([0, 600], [220, 380]),
-            [220, 380],
-        )
-
-    def test_hidden_sidebars_capture_keeps_last_valid_splitter_layout(self):
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-
-        class Shell:
-            def is_conditions_sidebar_visible(self):
-                return False
-
-            def is_layers_sidebar_visible(self):
-                return False
-
-        coordinator._shell = Shell()
-        self.assertEqual(
-            coordinator._preserve_hidden_splitter_sizes([600, 0], [220, 380]),
-            [220, 380],
-        )
-
-    def test_visible_sidebars_capture_uses_current_splitter_layout(self):
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-
-        class Shell:
-            def is_conditions_sidebar_visible(self):
-                return True
-
-            def is_layers_sidebar_visible(self):
-                return True
-
-        coordinator._shell = Shell()
-        self.assertEqual(
-            coordinator._preserve_hidden_splitter_sizes([260, 340], [220, 380]),
-            [260, 340],
-        )
 
     def _coordinator_for_window(
         self,
@@ -1391,113 +986,12 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         self.assertEqual(lookups, [])
         self.assertEqual(coordinator._tracked_detached_windows, {})
 
-    def test_late_splitter_restore_after_cleanup_is_ignored(self):
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-        coordinator._cleaned_up = True
-        coordinator._shell = None
-        coordinator._restore_takeoff_splitter_sizes_after_show([100, 200])
-        coordinator._restore_left_splitter_sizes_after_show([30, 70])
-
-    def test_splitter_restore_after_show_applies_sizes_before_cleanup(self):
-        calls = []
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-        coordinator._cleaned_up = False
-        coordinator._shell = SimpleNamespace(
-            set_takeoff_splitter_sizes=lambda sizes: calls.append(("takeoff", sizes)),
-            set_left_splitter_sizes=lambda sizes: calls.append(("left", sizes)),
-            set_left_column_splitter_sizes=lambda sizes: calls.append(
-                ("column", sizes)
-            ),
-        )
-        coordinator._restore_takeoff_splitter_sizes_after_show([100, 200])
-        coordinator._restore_left_splitter_sizes_after_show([30, 70])
-        coordinator._restore_column_sizes_after_show([640, 260])
-        self.assertEqual(
-            calls,
-            [("takeoff", [100, 200]), ("left", [30, 70]), ("column", [640, 260])],
-        )
-
-    def test_show_main_window_schedules_the_column_size_restore(self):
-        shell = mock.create_autospec(IWorkspaceShell, instance=True)
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-        coordinator._cleaned_up = False
-        coordinator._shell = shell
-        coordinator._state = WorkspaceState()
-        coordinator._pending_takeoff_splitter_sizes = []
-        coordinator._pending_splitter_sizes = []
-        coordinator._pending_column_splitter_sizes = [640, 260]
-        scheduled = []
-        with mock.patch.object(
-            QtCore.QTimer,
-            "singleShot",
-            side_effect=lambda delay, callback: scheduled.append((delay, callback)),
-        ):
-            coordinator.show_main_window()
-        self.assertEqual([delay for delay, _callback in scheduled], [0])
-        shell.set_left_column_splitter_sizes.assert_not_called()
-        scheduled[0][1]()
-        shell.set_left_column_splitter_sizes.assert_called_once_with([640, 260])
-
-    def test_show_main_window_schedules_nothing_without_saved_column_sizes(self):
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-        coordinator._cleaned_up = False
-        coordinator._shell = mock.create_autospec(IWorkspaceShell, instance=True)
-        coordinator._state = WorkspaceState()
-        coordinator._pending_takeoff_splitter_sizes = []
-        coordinator._pending_splitter_sizes = []
-        coordinator._pending_column_splitter_sizes = []
-        with mock.patch.object(QtCore.QTimer, "singleShot") as single_shot:
-            coordinator.show_main_window()
-        single_shot.assert_not_called()
-
-    def test_column_restore_after_show_is_ignored_after_cleanup(self):
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-        coordinator._cleaned_up = True
-        coordinator._shell = None
-        coordinator._restore_column_sizes_after_show([640, 260])
-
-    def test_restore_applies_pan_visibility_and_column_sizes_in_order(self):
-        shell = mock.create_autospec(IWorkspaceShell, instance=True)
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-        coordinator._shell = shell
-        coordinator._state = WorkspaceState()
-        coordinator._state.takeoff_workspace.pan_sidebar_visible = True
-        coordinator._pending_splitter_sizes = [30, 70]
-        coordinator._pending_column_splitter_sizes = [640, 260]
-        coordinator._pending_takeoff_splitter_sizes = []
-        coordinator._restore_main_window_state = lambda _state: None
-        coordinator.restore_initial_state()
-        names = [entry[0] for entry in shell.mock_calls]
-        shell.set_pan_sidebar_visible.assert_called_once_with(True)
-        shell.set_left_column_splitter_sizes.assert_called_once_with([640, 260])
-        self.assertLess(
-            names.index("set_layers_sidebar_visible"),
-            names.index("set_pan_sidebar_visible"),
-        )
-        self.assertLess(
-            names.index("set_left_splitter_sizes"),
-            names.index("set_left_column_splitter_sizes"),
-        )
-
-    def test_restore_skips_column_sizes_when_none_are_saved(self):
-        shell = mock.create_autospec(IWorkspaceShell, instance=True)
-        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
-        coordinator._shell = shell
-        coordinator._state = WorkspaceState()
-        coordinator._pending_splitter_sizes = []
-        coordinator._pending_column_splitter_sizes = []
-        coordinator._pending_takeoff_splitter_sizes = []
-        coordinator._restore_main_window_state = lambda _state: None
-        coordinator.restore_initial_state()
-        shell.set_pan_sidebar_visible.assert_called_once_with(False)
-        shell.set_left_column_splitter_sizes.assert_not_called()
-
     def test_reset_to_defaults_persists_default_workspace_and_reapplies_state(self):
         coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
         timer = _detached_support_FakeWorkspaceSaveTimer(active=True)
         persisted = WorkspaceState()
         persisted.dialog_sizes["cover_sheet"] = [760, 560]
-        persisted.takeoff_workspace.left_splitter_sizes = [651, 242]
+        persisted.saved_sidebars = SavedSidebars(column_width=410)
         model, repository = _detached_support__workspace_state_model(persisted)
         self.assertEqual(model.state.dialog_sizes, {"cover_sheet": [760, 560]})
         restored = []
@@ -1505,12 +999,17 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         coordinator.workspace_state_model = model
         coordinator._state = WorkspaceState()
         coordinator._state.takeoff_workspace.active_view = "2d"
-        coordinator._pending_takeoff_splitter_sizes = [100, 200]
-        coordinator._pending_splitter_sizes = [30, 70]
-        coordinator._pending_column_splitter_sizes = [640, 260]
         coordinator._pending_mesh_restore = True
         coordinator._pending_annotation_restore = True
         coordinator._pending_view_restore = True
+        coordinator._shell = SimpleNamespace(
+            get_dock_hosts=lambda: {
+                tab: SimpleNamespace(
+                    reset_layout=lambda tab=tab: restored.append(f"reset {tab}")
+                )
+                for tab in ("projects", "takeoff")
+            }
+        )
         coordinator.restore_initial_state = lambda: restored.append("restore")
         coordinator.reset_to_defaults()
         self.assertTrue(timer.stopped)
@@ -1518,13 +1017,10 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         self.assertEqual(repository.load(), WorkspaceState())
         self.assertEqual(model.state, WorkspaceState())
         self.assertEqual(coordinator._state, WorkspaceState())
-        self.assertEqual(coordinator._pending_takeoff_splitter_sizes, [])
-        self.assertEqual(coordinator._pending_splitter_sizes, [])
-        self.assertEqual(coordinator._pending_column_splitter_sizes, [])
         self.assertFalse(coordinator._pending_mesh_restore)
         self.assertFalse(coordinator._pending_annotation_restore)
         self.assertFalse(coordinator._pending_view_restore)
-        self.assertEqual(restored, ["restore"])
+        self.assertEqual(restored, ["reset projects", "reset takeoff", "restore"])
 
     def test_untracking_detached_window_releases_filters_and_callbacks(self):
         coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
@@ -1628,26 +1124,11 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
 
     def test_detached_dropdown_sizes_survive_closed_window_state_capture(self):
         class CaptureShell:
+            def get_dock_hosts(self):
+                return {}
+
             def __init__(self):
                 self.dropdown_sizes = {"main_page": [220, 330]}
-
-            def get_takeoff_splitter_sizes(self):
-                return [300, 700]
-
-            def get_left_splitter_sizes(self):
-                return [180, 240]
-
-            def get_left_column_splitter_sizes(self):
-                return [600, 220]
-
-            def is_pan_sidebar_visible(self):
-                return False
-
-            def is_conditions_sidebar_visible(self):
-                return True
-
-            def is_layers_sidebar_visible(self):
-                return True
 
             def saveGeometry(self):
                 return QtCore.QByteArray(b"main-geometry")

@@ -73,7 +73,6 @@ from ost_visualizer.presentation.builders.component_builder import (
 )
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
 from ost_visualizer.presentation.components.page_combo import PageComboBox
-from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
 from ost_visualizer.presentation.components.plan_view.components import input_handler
 from ost_visualizer.presentation.components.plan_view.components.pdf_text import (
     PdfTextRect,
@@ -86,6 +85,7 @@ from ost_visualizer.presentation.components.popup_tracking_combo import (
 from ost_visualizer.presentation.components.scene_navigation_controls import (
     SceneNavigationControls,
 )
+from ost_visualizer.presentation.components.settings_bar import SettingsBar
 from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
 from ost_visualizer.presentation.controllers.menu_controller import MenuController
 from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
@@ -299,7 +299,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self.bid_ref = self.state.get_selected_bid_ref()
         self.bus = EventBus()
         self.access = SimpleNamespace(is_allowed=lambda _feature: True)
-        self.bar = PageSettingsBar(
+        self.bar = SettingsBar(
             FakeWindowIconProvider(),
             self.bus,
             lambda: None,
@@ -368,7 +368,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self.coordinator.project_data = self.data
         self.coordinator.ui_state_manager = self.state
         self.coordinator.ui_access_manager = self.access
-        self.coordinator._page_settings_bar = self.bar
+        self.coordinator._settings_bar = self.bar
         self.coordinator._viewer = self.viewer
         self.coordinator._tab_widget = None
         self.coordinator._status_panel = None
@@ -391,7 +391,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
     def refresh(self):
         self.viewer.update_plan_view(self.data.page.uid)
         self.manager.refresh_active_view()
-        self.coordinator._update_page_settings_bar(self.data.page.uid)
+        self.coordinator._update_settings_bar(self.data.page.uid)
 
     @staticmethod
     def _scene_center_color(surface):
@@ -1689,7 +1689,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         toolbar, _actions, coordinator = self._main_edit_action_projection()
         annotation = QtGui.QAction(self.main_plan)
         toolbar.set_annotation_tool_actions([annotation])
-        toolbar.set_page_settings_bar(self.bar)
+        toolbar.set_settings_bar(self.bar)
         coordinator._sidebar = SimpleNamespace(
             update_conditions_quantities=lambda: None
         )
@@ -3504,7 +3504,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             self.assertEqual(self.main_plan.current_page_uid, other_page.uid)
             self.state.active_page_uid = page.uid
             self.viewer.update_plan_view(page.uid)
-            self.coordinator._update_page_settings_bar(page.uid)
+            self.coordinator._update_settings_bar(page.uid)
             self._wait_for_scene_colors([expected_color] * 2)
             rig.pages.pop(other_page.uid)
             self.data.bid.pages_without_folder = [page]
@@ -3606,7 +3606,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         ]
         self.state.active_page_uid = other_page.uid
         self.viewer.update_plan_view(other_page.uid)
-        self.coordinator._update_page_settings_bar(other_page.uid)
+        self.coordinator._update_settings_bar(other_page.uid)
         return other_page
 
     def _complete_late_overlay_callback(self, rig, case, completion, expected):
@@ -3975,7 +3975,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 else:
                     self._save_local_placement_setting(page, setting_kind)
                 self.viewer.update_plan_view(page.uid)
-                self.coordinator._update_page_settings_bar(page.uid)
+                self.coordinator._update_settings_bar(page.uid)
                 if not remote and setting_kind in {"invert", "bitonal"}:
                     self.manager.refresh_active_view()
                 after_planes = planes()

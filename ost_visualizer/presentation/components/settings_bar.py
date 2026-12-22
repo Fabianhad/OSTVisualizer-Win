@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from PySide6 import QtWidgets
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from shiboken6 import isValid
 
 from ...application.dtos.write_reload_result import WriteReloadResult
@@ -17,18 +17,19 @@ from ..config import (
     NO_MARGINS,
     VIEWER_AREA_COMBO_WIDTH,
     VIEWER_SCALE_COMBO_WIDTH,
+    VIEWER_VERTICAL_COMBO_WIDTH,
 )
 from ..dialogs.areas_dialog import BidAreaPickerDialog
 from ..managers.ui_access_manager import Feature
 from ..texts import (
-    PAGE_SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
-    PAGE_SETTINGS_BAR_LABEL_AREA,
-    PAGE_SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD,
-    PAGE_SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
-    PAGE_SETTINGS_BAR_TITLE_BID_AREAS,
-    PAGE_SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
-    PAGE_SETTINGS_BAR_TOOLTIP_AREA,
     SCALE_TOOLTIP,
+    SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
+    SETTINGS_BAR_LABEL_AREA,
+    SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD,
+    SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
+    SETTINGS_BAR_TITLE_BID_AREAS,
+    SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
+    SETTINGS_BAR_TOOLTIP_AREA,
 )
 from ..utils.button_policy import apply_no_highlight_button_policy
 from ..utils.dialog import save_result_mapping, save_result_succeeded
@@ -48,7 +49,7 @@ _DROPDOWN_KEY_AREA = "main_area"
 
 
 @dataclass(frozen=True)
-class PageSettingsBarAreaCallbacks:
+class SettingsBarAreaCallbacks:
     load_areas_fn: Callable | None = None
     save_areas_fn: Callable | None = None
     save_areas_async_fn: Callable | None = None
@@ -56,7 +57,7 @@ class PageSettingsBarAreaCallbacks:
     used_area_uids_fn: Callable[[], set[str]] | None = None
 
 
-_NO_AREA_CALLBACKS = PageSettingsBarAreaCallbacks()
+_NO_AREA_CALLBACKS = SettingsBarAreaCallbacks()
 
 
 @dataclass
@@ -68,7 +69,7 @@ class _AreaPickerSession:
     areas_projected: bool = False
 
 
-class PageSettingsBar(QtWidgets.QWidget):
+class SettingsBar(QtWidgets.QWidget):
     scale_change_requested = Signal(str, str, float, float)
     custom_scale_requested = Signal(str, str)
     area_change_requested = Signal(str, str, str)
@@ -85,7 +86,7 @@ class PageSettingsBar(QtWidgets.QWidget):
         parent=None,
         *,
         get_page_fn: Callable,
-        area_callbacks: PageSettingsBarAreaCallbacks = _NO_AREA_CALLBACKS,
+        area_callbacks: SettingsBarAreaCallbacks = _NO_AREA_CALLBACKS,
     ):
         super().__init__(parent)
         self._icon_provider = icon_provider
@@ -120,18 +121,16 @@ class PageSettingsBar(QtWidgets.QWidget):
         for sf1, sf2, label in ALL_SCALES:
             self.scale_combo.addItem(label, (sf1, sf2))
         self._custom_scale_index = self.scale_combo.count()
-        self.scale_combo.addItem(
-            PAGE_SETTINGS_BAR_CHOICE_CUSTOM_SCALE, _CUSTOM_SCALE_DATA
-        )
+        self.scale_combo.addItem(SETTINGS_BAR_CHOICE_CUSTOM_SCALE, _CUSTOM_SCALE_DATA)
         self.scale_combo.setCurrentIndex(-1)
         self.scale_combo.activated.connect(self._on_scale_activated)
         self.scale_combo.popup_size_changed.connect(self.dropdown_size_changed)
         layout.addWidget(self.scale_combo)
-        layout.addWidget(QtWidgets.QLabel(PAGE_SETTINGS_BAR_LABEL_AREA))
+        layout.addWidget(QtWidgets.QLabel(SETTINGS_BAR_LABEL_AREA))
         self.area_combo = AreaComboBox()
         self.area_combo.setFixedWidth(VIEWER_AREA_COMBO_WIDTH)
         self.area_combo.setEnabled(False)
-        self.area_combo.setToolTip(PAGE_SETTINGS_BAR_TOOLTIP_AREA)
+        self.area_combo.setToolTip(SETTINGS_BAR_TOOLTIP_AREA)
         self.area_combo.area_activated.connect(self._on_area_activated)
         self.area_combo.popup_size_changed.connect(self.dropdown_size_changed)
         layout.addWidget(self.area_combo)
@@ -141,6 +140,21 @@ class PageSettingsBar(QtWidgets.QWidget):
         self.area_browse_btn.setEnabled(False)
         self.area_browse_btn.clicked.connect(self._on_area_browse)
         layout.addWidget(self.area_browse_btn)
+        self._layout = layout
+
+    def set_orientation(self, orientation: Qt.Orientation) -> None:
+        vertical = orientation == Qt.Orientation.Vertical
+        self._layout.setDirection(
+            QtWidgets.QBoxLayout.Direction.TopToBottom
+            if vertical
+            else QtWidgets.QBoxLayout.Direction.LeftToRight
+        )
+        self.scale_combo.setFixedWidth(
+            VIEWER_VERTICAL_COMBO_WIDTH if vertical else VIEWER_SCALE_COMBO_WIDTH
+        )
+        self.area_combo.setFixedWidth(
+            VIEWER_VERTICAL_COMBO_WIDTH if vertical else VIEWER_AREA_COMBO_WIDTH
+        )
 
     def load_bid_areas(
         self,
@@ -199,7 +213,7 @@ class PageSettingsBar(QtWidgets.QWidget):
         signals_were_blocked = self.scale_combo.blockSignals(True)
         try:
             self.scale_combo.setItemText(
-                self._custom_scale_index, PAGE_SETTINGS_BAR_CHOICE_CUSTOM_SCALE
+                self._custom_scale_index, SETTINGS_BAR_CHOICE_CUSTOM_SCALE
             )
             scale_idx = self._predefined_scale_index(sf1, sf2)
             if scale_idx < 0:
@@ -282,7 +296,7 @@ class PageSettingsBar(QtWidgets.QWidget):
         try:
             self.scale_combo.setCurrentIndex(-1)
             self.scale_combo.setItemText(
-                self._custom_scale_index, PAGE_SETTINGS_BAR_CHOICE_CUSTOM_SCALE
+                self._custom_scale_index, SETTINGS_BAR_CHOICE_CUSTOM_SCALE
             )
         finally:
             self.scale_combo.blockSignals(signals_were_blocked)
@@ -327,8 +341,8 @@ class PageSettingsBar(QtWidgets.QWidget):
         except Exception as exc:
             show_warning(
                 self,
-                PAGE_SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
-                PAGE_SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
+                SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
+                SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
                 exc,
                 context="Failed to load bid areas for picker",
             )
@@ -390,8 +404,8 @@ class PageSettingsBar(QtWidgets.QWidget):
                 if session.refresh_failed:
                     show_warning(
                         self,
-                        PAGE_SETTINGS_BAR_TITLE_BID_AREAS,
-                        PAGE_SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD,
+                        SETTINGS_BAR_TITLE_BID_AREAS,
+                        SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD,
                     )
                     return WriteReloadResult(
                         save_result_mapping(result),

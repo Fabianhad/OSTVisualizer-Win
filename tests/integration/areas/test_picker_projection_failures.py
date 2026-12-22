@@ -8,7 +8,7 @@ from ost_visualizer.application.services.project_read_service import ProjectRead
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
+from ost_visualizer.presentation.components.settings_bar import SettingsBar
 
 
 class AreaProjectionFailureTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class AreaProjectionFailureTests(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         bundle, _combo = case._main_components(read_service, writes)
         case.main_data.replace_bid_areas_after_local_save = Mock(return_value=True)
-        bar = bundle.central_widget.findChild(PageSettingsBar)
+        bar = bundle.central_widget.findChild(SettingsBar)
         with self.assertLogs(level="WARNING") as logs:
             result = bar._refresh_areas_fn("bid.mdb", "1", ())
         reader._connection.assert_called_once_with("bid.mdb")
@@ -60,7 +60,7 @@ class AreaProjectionFailureTests(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         bundle, _combo = case._main_components(read_service, writes)
         case.main_data.replace_bid_areas_after_local_save = Mock(return_value=True)
-        bar = bundle.central_widget.findChild(PageSettingsBar)
+        bar = bundle.central_widget.findChild(SettingsBar)
         result = bar._refresh_areas_fn("bid.mdb", "1", ("a9",))
         reader.get_area_family.assert_called_once_with("bid.mdb", "1")
         case.main_data.replace_bid_areas_after_local_save.assert_called_once_with(

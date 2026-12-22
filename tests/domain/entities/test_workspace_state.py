@@ -1,3 +1,4 @@
+import json
 import unittest
 from typing import ClassVar
 
@@ -276,61 +277,57 @@ class WorkspaceStateSerializationTests(unittest.TestCase):
         self.assertFalse(state.detached_windows.annotation_view.is_fullscreen)
 
 
-class PanSidebarWorkspaceStateTests(unittest.TestCase):
-    def test_pan_sidebar_defaults_to_hidden_with_no_saved_sizes(self):
-        state = TakeoffWorkspaceState()
-        self.assertIs(state.pan_sidebar_visible, False)
-        self.assertEqual(state.left_column_pan_first_sizes, [])
-        payload = state.to_dict()
-        self.assertIs(payload["pan_sidebar_visible"], False)
-        self.assertEqual(payload["left_column_pan_first_sizes"], [])
+class SavedSidebarTests(unittest.TestCase):
+    """The sidebar values of files before version five, for the dock panels."""
 
-    def test_visibility_and_vertical_sizes_round_trip(self):
-        state = WorkspaceState()
-        state.takeoff_workspace.pan_sidebar_visible = True
-        state.takeoff_workspace.left_column_pan_first_sizes = [640, 220]
-        restored = WorkspaceState.from_dict(state.to_dict())
-        self.assertIs(restored.takeoff_workspace.pan_sidebar_visible, True)
-        self.assertEqual(
-            restored.takeoff_workspace.left_column_pan_first_sizes, [640, 220]
-        )
-        again = WorkspaceState.from_dict(restored.to_dict())
-        self.assertEqual(again.to_dict(), restored.to_dict())
+    TAKEOFF: ClassVar = {
+        "takeoff_splitter_sizes": [410, 1000],
+        "left_column_pan_first_sizes": [260, 540],
+        "left_splitter_sizes": [360, 176],
+        "pan_sidebar_visible": True,
+        "conditions_sidebar_visible": False,
+        "layers_sidebar_visible": True,
+    }
+    SAVED = ws.SavedSidebars(410, 260, 360, 176, True, False, True)
 
-    def test_old_files_without_the_keys_load_with_the_defaults(self):
-        old = TakeoffWorkspaceState.from_dict(
-            {
-                "conditions_sidebar_visible": False,
-                "layers_sidebar_visible": True,
-                "left_splitter_sizes": [300, 200],
-            }
-        )
-        self.assertIs(old.pan_sidebar_visible, False)
-        self.assertEqual(old.left_column_pan_first_sizes, [])
-        self.assertIs(old.conditions_sidebar_visible, False)
-        self.assertEqual(old.left_splitter_sizes, [300, 200])
+    def load(self, takeoff, **document):
+        return WorkspaceState.from_dict({"takeoff_workspace": takeoff, **document})
 
-    def test_invalid_values_fall_back_without_touching_the_siblings(self):
-        state = TakeoffWorkspaceState.from_dict(
-            {
-                "pan_sidebar_visible": "yes",
-                "left_column_pan_first_sizes": ["a", -5, 7.9, None],
-                "layers_sidebar_visible": False,
-            }
-        )
-        self.assertIs(state.pan_sidebar_visible, False)
-        self.assertEqual(state.left_column_pan_first_sizes, [0, 7])
-        self.assertIs(state.layers_sidebar_visible, False)
+    def test_only_files_before_version_five_carry_them(self):
+        for version in (1, 2, 3, 4, "4", None, "x"):
+            with self.subTest(version=version):
+                state = self.load(self.TAKEOFF, schema_version=version)
+                self.assertEqual(state.saved_sidebars, self.SAVED)
+        for version in (5, 6):
+            state = self.load(self.TAKEOFF, schema_version=version)
+            self.assertIsNone(state.saved_sidebars)
+        self.assertIsNone(WorkspaceState().saved_sidebars)
 
-    def test_the_sibling_sidebar_keys_still_round_trip(self):
-        state = TakeoffWorkspaceState(
-            conditions_sidebar_visible=False,
-            layers_sidebar_visible=False,
-            left_splitter_sizes=[1, 2],
-            pan_sidebar_visible=True,
-        )
-        restored = TakeoffWorkspaceState.from_dict(state.to_dict())
-        self.assertEqual(restored, state)
+    def test_a_save_before_the_panels_took_them_keeps_them_and_their_version(self):
+        payload = self.load(self.TAKEOFF, schema_version=3).to_dict()
+        self.assertEqual(payload["schema_version"], 4)
+        again = WorkspaceState.from_dict(payload)
+        self.assertEqual(again.saved_sidebars, self.SAVED)
+        self.assertEqual(again.to_dict(), payload)
+        again.saved_sidebars = None
+        written = again.to_dict()
+        self.assertEqual(written["schema_version"], 5)
+        self.assertEqual(set(self.TAKEOFF) & set(written["takeoff_workspace"]), set())
+
+    def test_unusable_values_mean_the_default(self):
+        for sizes in (None, 7, "x", [], [5], [1, 2, 3], ["a", 5], [100_001, 1]):
+            with self.subTest(sizes=sizes):
+                saved = ws.SavedSidebars.from_dict(
+                    dict.fromkeys(self.TAKEOFF, sizes) | {"left_splitter_sizes": [3, 4]}
+                )
+                self.assertEqual(
+                    saved, ws.SavedSidebars(conditions_height=3, layers_height=4)
+                )
+        largest = ws.SavedSidebars.from_dict({"takeoff_splitter_sizes": [100_000, 1]})
+        self.assertEqual(largest.column_width, 100_000)
+        nothing_usable = {"pan_sidebar_visible": 1, "left_splitter_sizes": [0, 0]}
+        for damaged in (None, [], "x", 5, {}, nothing_usable):
+            self.assertIsNone(ws.SavedSidebars.from_dict(damaged))
 
 
 class WorkspaceFontColorCompatibilityTests(unittest.TestCase):
@@ -436,14 +433,16 @@ class WorkspaceCorruptDimensionTests(unittest.TestCase):
                     {
                         "dialog_sizes": {"bad": [invalid, 500], "valid": [900, 650]},
                         "takeoff_workspace": {
-                            "takeoff_splitter_sizes": [300, invalid, 400]
+                            "takeoff_splitter_sizes": [300, invalid],
+                            "dropdown_popup_sizes": {"a": [invalid, 5], "b": [6, 7]},
                         },
                     }
                 )
                 self.assertEqual(state.dialog_sizes, {"valid": [900, 650]})
                 self.assertEqual(
-                    state.takeoff_workspace.takeoff_splitter_sizes, [300, 400]
+                    state.takeoff_workspace.dropdown_popup_sizes, {"b": [6, 7]}
                 )
+                self.assertIsNone(state.saved_sidebars)
 
     def test_nonfinite_header_widths_do_not_discard_valid_sibling_columns(self):
         for invalid in (float("nan"), float("inf"), float("-inf")):
@@ -471,12 +470,6 @@ def custom_workspace():
         active_view="2d",
         view_2d_tab_visible=False,
         view_3d_tab_visible=False,
-        conditions_sidebar_visible=False,
-        layers_sidebar_visible=False,
-        takeoff_splitter_sizes=[300, 700],
-        left_splitter_sizes=[120, 480],
-        pan_sidebar_visible=True,
-        left_column_pan_first_sizes=[90, 210],
         dropdown_popup_sizes={"conditions": [320, 240]},
         conditions_group_by_type=False,
         summary_group_by_area=False,
@@ -500,6 +493,7 @@ def custom_workspace():
             {"name": 120, "qty": 80}, ["name", "qty"], "qty", True
         )
     }
+    state.dock_layouts = {"takeoff": '{"version": 1}'}
     state.dialog_sizes = {"layers": [640, 480]}
     state.dialog_maximized = {"layers": True, "areas": False}
     return state
@@ -523,9 +517,10 @@ class WorkspaceStateFullRoundTripTests(unittest.TestCase):
                 "header_layouts",
                 "dialog_sizes",
                 "dialog_maximized",
+                "dock_layouts",
             },
         )
-        self.assertEqual(payload["schema_version"], 3)
+        self.assertEqual(payload["schema_version"], 5)
         self.assertEqual(
             payload["main_window"],
             {
@@ -540,7 +535,7 @@ class WorkspaceStateFullRoundTripTests(unittest.TestCase):
             {
                 "main_toolbar_visible": False,
                 "view_toolbar_visible": False,
-                "plan_tools_toolbar_visible": False,
+                "takeoff_tools_toolbar_visible": False,
             },
         )
         self.assertEqual(
@@ -595,12 +590,6 @@ class WorkspaceStateFullRoundTripTests(unittest.TestCase):
                 "active_view",
                 "view_2d_tab_visible",
                 "view_3d_tab_visible",
-                "conditions_sidebar_visible",
-                "layers_sidebar_visible",
-                "takeoff_splitter_sizes",
-                "left_splitter_sizes",
-                "pan_sidebar_visible",
-                "left_column_pan_first_sizes",
                 "dropdown_popup_sizes",
                 "conditions_group_by_type",
                 "summary_group_by_area",
@@ -619,8 +608,8 @@ class WorkspaceStateFullRoundTripTests(unittest.TestCase):
 
     def test_defaults_are_the_documented_first_run_layout(self):
         state = WorkspaceState()
-        self.assertEqual(state.schema_version, 3)
-        self.assertEqual(WorkspaceState.CURRENT_SCHEMA_VERSION, 3)
+        self.assertEqual(state.schema_version, 5)
+        self.assertEqual(WorkspaceState.CURRENT_SCHEMA_VERSION, 5)
         self.assertEqual(
             (
                 state.main_window.geometry_b64,
@@ -636,25 +625,15 @@ class WorkspaceStateFullRoundTripTests(unittest.TestCase):
                 takeoff.active_view,
                 takeoff.view_2d_tab_visible,
                 takeoff.view_3d_tab_visible,
-                takeoff.conditions_sidebar_visible,
-                takeoff.layers_sidebar_visible,
-                takeoff.pan_sidebar_visible,
                 takeoff.conditions_group_by_type,
                 takeoff.summary_group_by_area,
                 takeoff.summary_group_by_type,
                 takeoff.summary_group_by_page,
             ),
-            ("3d", True, True, True, True, False, True, True, True, False),
+            ("3d", True, True, True, True, True, False),
         )
         self.assertEqual(
-            (
-                takeoff.takeoff_splitter_sizes,
-                takeoff.left_splitter_sizes,
-                takeoff.left_column_pan_first_sizes,
-                takeoff.dropdown_popup_sizes,
-                takeoff.annotation_styles,
-            ),
-            ([], [], [], {}, {}),
+            (takeoff.dropdown_popup_sizes, takeoff.annotation_styles), ({}, {})
         )
         project = state.project_workspace
         self.assertEqual(
@@ -669,7 +648,7 @@ class WorkspaceStateFullRoundTripTests(unittest.TestCase):
             (
                 state.toolbar_visibility.main_toolbar_visible,
                 state.toolbar_visibility.view_toolbar_visible,
-                state.toolbar_visibility.plan_tools_toolbar_visible,
+                state.toolbar_visibility.takeoff_tools_toolbar_visible,
             ),
             (True, True, True),
         )
@@ -729,16 +708,56 @@ class WorkspaceStateFullRoundTripTests(unittest.TestCase):
             WorkspaceState.from_dict({"schema_version": 1}).schema_version, 1
         )
         self.assertEqual(
-            WorkspaceState.from_dict({"schema_version": "x"}).schema_version, 3
+            WorkspaceState.from_dict({"schema_version": "x"}).schema_version, 5
         )
         self.assertEqual(
-            WorkspaceState.from_dict({"schema_version": None}).schema_version, 3
+            WorkspaceState.from_dict({"schema_version": None}).schema_version, 5
         )
         # The written version is always the current schema, whatever was read.
         self.assertEqual(
             WorkspaceState.from_dict({"schema_version": 9}).to_dict()["schema_version"],
-            3,
+            5,
         )
+
+    def test_toolbar_names_before_version_four_are_renamed_once(self):
+        def load(version, visibility, layout):
+            data = {
+                "toolbar_visibility": visibility,
+                "dock_layouts": {"takeoff": layout},
+            }
+            if version is not None:
+                data["schema_version"] = version
+            state = WorkspaceState.from_dict(data)
+            return (
+                state.toolbar_visibility.takeoff_tools_toolbar_visible,
+                state.dock_layouts["takeoff"],
+            )
+
+        old = '{"items": {"plan_tools_toolbar": 1}, "lines": [["plan_tools_toolbar"]]}'
+        new = old.replace("plan_tools_toolbar", "takeoff_tools_toolbar")
+        both = '{"items": {"plan_tools_toolbar": 1, "takeoff_tools_toolbar": 2}}'
+        hidden_old = {"plan_tools_toolbar_visible": False}
+        hidden_new = {"takeoff_tools_toolbar_visible": False}
+        for case, version, visibility, layout, wanted in (
+            ("old", 3, hidden_old, old, (False, new)),
+            ("no version", None, hidden_old, old, (False, new)),
+            ("unusable version", "x", hidden_old, json.loads(old), (False, new)),
+            ("already new", 3, hidden_new, new, (False, new)),
+            (
+                "both names",
+                3,
+                {**hidden_old, "takeoff_tools_toolbar_visible": True},
+                both,
+                (True, both),
+            ),
+            ("current version", 4, hidden_old, old, (True, old)),
+            ("not json", 3, [1], old[:-2], (True, old[:-2])),
+            ("no table", 3, {}, "[1]", (True, "[1]")),
+            ("items not a table", 3, {}, '{"items": 3}', (True, '{"items": 3}')),
+            ("too deep", 3, {}, "[" * 99_999, (True, "[" * 99_999)),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(load(version, visibility, layout), wanted)
 
 
 class WorkspaceStateCoercionTests(unittest.TestCase):
@@ -1064,9 +1083,6 @@ class WorkspaceStateSectionTests(unittest.TestCase):
                 (
                     "view_2d_tab_visible",
                     "view_3d_tab_visible",
-                    "conditions_sidebar_visible",
-                    "layers_sidebar_visible",
-                    "pan_sidebar_visible",
                     "conditions_group_by_type",
                     "summary_group_by_area",
                     "summary_group_by_type",
@@ -1080,7 +1096,7 @@ class WorkspaceStateSectionTests(unittest.TestCase):
             {
                 "main_toolbar_visible": bad,
                 "view_toolbar_visible": bad,
-                "plan_tools_toolbar_visible": bad,
+                "takeoff_tools_toolbar_visible": bad,
             }
         )
         self.assertEqual(toolbar, ws.ToolbarVisibilityState())
@@ -1092,14 +1108,14 @@ class WorkspaceStateSectionTests(unittest.TestCase):
             {
                 "main_toolbar_visible": False,
                 "view_toolbar_visible": False,
-                "plan_tools_toolbar_visible": False,
+                "takeoff_tools_toolbar_visible": False,
             }
         )
         self.assertEqual(
             (
                 explicit.main_toolbar_visible,
                 explicit.view_toolbar_visible,
-                explicit.plan_tools_toolbar_visible,
+                explicit.takeoff_tools_toolbar_visible,
             ),
             (False, False, False),
         )
@@ -1129,16 +1145,10 @@ class WorkspaceStateSectionTests(unittest.TestCase):
     def test_takeoff_workspace_lists_and_dropdown_sizes_follow_the_coercion_rules(self):
         loaded = TakeoffWorkspaceState.from_dict(
             {
-                "takeoff_splitter_sizes": [1, "2", -3],
-                "left_splitter_sizes": "x",
-                "left_column_pan_first_sizes": [4, None],
                 "dropdown_popup_sizes": {"a": [10, 20, 30], "b": [0, 5]},
                 "active_view": 5,
             }
         )
-        self.assertEqual(loaded.takeoff_splitter_sizes, [1, 2, 0])
-        self.assertEqual(loaded.left_splitter_sizes, [])
-        self.assertEqual(loaded.left_column_pan_first_sizes, [4])
         self.assertEqual(loaded.dropdown_popup_sizes, {"a": [10, 20]})
         self.assertEqual(loaded.active_view, "3d")
         self.assertEqual(
@@ -1153,10 +1163,6 @@ class WorkspaceStateSectionTests(unittest.TestCase):
             ],
             {"1": [3, 4]},
         )
-        lists = TakeoffWorkspaceState(takeoff_splitter_sizes=[1, 2]).to_dict()[
-            "takeoff_splitter_sizes"
-        ]
-        self.assertEqual(lists, [1, 2])
 
 
 class WorkspaceStateUnexpectedErrorTests(unittest.TestCase):

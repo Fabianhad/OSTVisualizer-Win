@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 from types import SimpleNamespace
@@ -11,27 +12,27 @@ from ost_visualizer.presentation.actions.action_ids import (
     ACTION_PAN_SIDEBAR,
 )
 from ost_visualizer.presentation.builders.component_builder import (
-    _PlanRibbonToolBar,
-    _PlanToolbarLayoutSyncFilter,
     _TakeoffViewSelectorController,
 )
 from ost_visualizer.presentation.components.menu_builder import MenuBuilder
 from ost_visualizer.presentation.config import SIDEBAR_MIN_WIDTH
 from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
+from ost_visualizer.presentation.utils.dock_items import (
+    DOCK_TAB_TAKEOFF,
+    SIDEBAR_PANELS,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from unittest.mock import patch
 
-from shiboken6 import isValid
-
 import tests.integration.surfaces.test_presentation as cross_surface
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
-from ost_visualizer.presentation.components.page_combo import PageComboBox
 from ost_visualizer.presentation.components.section_cut_controls import (
     SectionCutControls,
 )
 from ost_visualizer.presentation.texts import (
     COMPONENT_BUILDER_TOOLTIP_HIDE_SHOW_PAN_SIDEBAR,
+    NAVIGATION_TOOLBAR_LABEL,
 )
 from tests.presentation.components.toolbar_visibility_support import (
     register_test_fonts as _toolbar_visibility_support_register_test_fonts,
@@ -42,113 +43,6 @@ class ComponentBuilderLayoutTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-
-    def test_plan_toolbar_layout_filter_coalesces_event_burst(self):
-        calls = []
-        watched = QtCore.QObject()
-        sync_filter = _PlanToolbarLayoutSyncFilter(lambda: calls.append("sync"))
-        for event_type in (
-            QtCore.QEvent.Type.Show,
-            QtCore.QEvent.Type.Resize,
-            QtCore.QEvent.Type.LayoutRequest,
-        ):
-            consumed = sync_filter.eventFilter(watched, QtCore.QEvent(event_type))
-            self.assertIs(consumed, False)
-        self.assertEqual(calls, [])
-        self.app.processEvents()
-        self.assertEqual(calls, ["sync"])
-        sync_filter.eventFilter(
-            watched, QtCore.QEvent(QtCore.QEvent.Type.LayoutRequest)
-        )
-        self.assertEqual(calls, ["sync"])
-        self.app.processEvents()
-        self.assertEqual(calls, ["sync", "sync"])
-        self.app.processEvents()
-        self.assertEqual(calls, ["sync", "sync"])
-
-    def test_plan_toolbar_layout_filter_ignores_unrelated_events(self):
-        calls = []
-        watched = QtCore.QObject()
-        sync_filter = _PlanToolbarLayoutSyncFilter(lambda: calls.append("sync"))
-        for event_type in (
-            QtCore.QEvent.Type.Hide,
-            QtCore.QEvent.Type.Move,
-            QtCore.QEvent.Type.Paint,
-            QtCore.QEvent.Type.MouseMove,
-            QtCore.QEvent.Type.Timer,
-        ):
-            consumed = sync_filter.eventFilter(watched, QtCore.QEvent(event_type))
-            self.assertIs(consumed, False)
-        self.app.processEvents()
-        self.assertEqual(calls, [])
-
-    def test_plan_toolbar_layout_filter_syncs_when_installed_on_a_real_widget(self):
-        calls = []
-        host = QtWidgets.QWidget()
-        self.addCleanup(delete, host)
-        sync_filter = _PlanToolbarLayoutSyncFilter(lambda: calls.append("sync"), host)
-        host.installEventFilter(sync_filter)
-        host.resize(200, 100)
-        host.show()
-        self.app.processEvents()
-        self.assertEqual(calls, ["sync"])
-        host.resize(300, 150)
-        self.app.processEvents()
-        self.assertEqual(calls, ["sync", "sync"])
-
-    def test_plan_toolbar_layout_filter_drops_callback_after_owner_destruction(self):
-        calls = []
-        owner = QtWidgets.QWidget()
-        sync_filter = _PlanToolbarLayoutSyncFilter(lambda: calls.append("stale"), owner)
-        sync_filter.eventFilter(owner, QtCore.QEvent(QtCore.QEvent.Type.LayoutRequest))
-        delete(owner)
-        self.assertFalse(isValid(sync_filter))
-        self.app.processEvents()
-        self.assertEqual(calls, [])
-
-    def test_plan_ribbon_toolbar_honors_preferred_vertical_docked_height(self):
-        host = QtWidgets.QMainWindow()
-        self.addCleanup(delete, host)
-        toolbar = _PlanRibbonToolBar(host)
-        toolbar.setOrientation(QtCore.Qt.Orientation.Vertical)
-        host.addToolBar(QtCore.Qt.ToolBarArea.RightToolBarArea, toolbar)
-        self.assertFalse(toolbar.isFloating())
-        baseline_hint = toolbar.sizeHint()
-        baseline_minimum = toolbar.minimumSizeHint()
-        self.assertLess(baseline_hint.height(), 240)
-        self.assertLess(baseline_minimum.height(), 240)
-        toolbar.set_preferred_docked_height(240)
-        self.assertEqual(toolbar.sizeHint().height(), 240)
-        self.assertEqual(toolbar.minimumSizeHint().height(), 240)
-        self.assertEqual(toolbar.sizeHint().width(), baseline_hint.width())
-        toolbar.set_preferred_docked_height(-5)
-        self.assertEqual(toolbar.sizeHint(), baseline_hint)
-        self.assertEqual(toolbar.minimumSizeHint(), baseline_minimum)
-        toolbar.set_preferred_docked_height(240)
-        toolbar.set_preferred_docked_height(0)
-        self.assertEqual(toolbar.sizeHint(), baseline_hint)
-
-    def test_plan_ribbon_toolbar_ignores_preferred_height_unless_vertical_and_docked(
-        self,
-    ):
-        host = QtWidgets.QMainWindow()
-        self.addCleanup(delete, host)
-        docked_horizontal = _PlanRibbonToolBar(host)
-        host.addToolBar(QtCore.Qt.ToolBarArea.TopToolBarArea, docked_horizontal)
-        floating_vertical = _PlanRibbonToolBar()
-        self.addCleanup(delete, floating_vertical)
-        floating_vertical.setOrientation(QtCore.Qt.Orientation.Vertical)
-        self.assertTrue(floating_vertical.isFloating())
-        for name, toolbar in (
-            ("docked horizontal", docked_horizontal),
-            ("floating vertical", floating_vertical),
-        ):
-            with self.subTest(toolbar=name):
-                baseline_hint = toolbar.sizeHint()
-                baseline_minimum = toolbar.minimumSizeHint()
-                toolbar.set_preferred_docked_height(500)
-                self.assertEqual(toolbar.sizeHint(), baseline_hint)
-                self.assertEqual(toolbar.minimumSizeHint(), baseline_minimum)
 
     def _view_selector(
         self,
@@ -297,11 +191,11 @@ class TakeoffToolbarVisibilityTests(unittest.TestCase):
     def setUp(self):
         self.bundle, self.zoom = self._main_components()
         self.controller = self.bundle.takeoff_toolbar_visibility
-        self.toolbar = self.controller.parent()
+        self.host = self.controller.parent()
         self.controller.apply_hidden_items(())
 
     def item(self, key):
-        result = self.toolbar.findChild(QtWidgets.QWidgetAction, key)
+        result = self.host.findChild(QtWidgets.QWidgetAction, key)
         self.assertIsNotNone(result)
         return result
 
@@ -326,7 +220,12 @@ class TakeoffToolbarVisibilityTests(unittest.TestCase):
             "zoom_out",
         ):
             action = self.item(key)
-            button = self.toolbar.widgetForAction(action)
+            toolbar = next(
+                bar
+                for bar in self.bundle.takeoff_toolbars.values()
+                if action in bar.actions()
+            )
+            button = toolbar.widgetForAction(action)
             with self.subTest(key=key):
                 self.assertIsInstance(button, QtWidgets.QToolButton)
                 self.assertIsNotNone(button.defaultAction())
@@ -382,15 +281,13 @@ class SidebarToggleBuilderTests(unittest.TestCase):
         self.assertEqual(toolbar_order, menu_order)
 
     def test_the_toggles_follow_the_on_screen_sidebar_layout_top_to_bottom(self):
-        bundle = self.bundle
-        left = bundle.left_splitter
-        self.assertIs(left.widget(0), bundle.conditions_sidebar)
-        self.assertIs(left.widget(1), bundle.bid_layers_sidebar)
-        column = bundle.left_column_splitter
-        self.assertIs(column.widget(0), bundle.pan_sidebar)
-        self.assertIs(column.widget(1), left)
-        self.assertEqual(column.orientation(), QtCore.Qt.Orientation.Vertical)
-        self.assertIs(bundle.takeoff_splitter.widget(0), column)
+        host = self.bundle.dock_hosts[DOCK_TAB_TAKEOFF]
+        left = json.loads(host.save_layout())["areas"]["left"]
+        self.assertEqual(
+            [stack["tabs"] for stack in left["stacks"]],
+            [["pan_panel"], ["conditions_panel"], ["layers_panel"]],
+        )
+        self.assertEqual(left["extent"], SIDEBAR_MIN_WIDTH)
 
     def test_the_pan_toggle_is_checkable_labelled_and_themed_like_its_siblings(self):
         pan = self.bundle.pan_toggle_action
@@ -415,29 +312,15 @@ class SidebarToggleBuilderTests(unittest.TestCase):
         )
         self.assertTrue(button.isCheckable())
 
-    def test_the_pan_sidebar_starts_hidden_and_the_column_follows_the_two_sidebars(
-        self,
-    ):
-        self.assertTrue(self.bundle.pan_sidebar.isHidden())
-        self.assertFalse(self.bundle.pan_toggle_action.isChecked())
-        self.assertFalse(self.bundle.left_column_splitter.isHidden())
-
-    def test_the_column_keeps_the_sidebar_width_and_gives_the_spare_height_to_the_top(
-        self,
-    ):
-        column = self.bundle.left_column_splitter
-        self.assertEqual(column.minimumWidth(), SIDEBAR_MIN_WIDTH)
-        self.assertEqual(column.widget(0).sizePolicy().verticalStretch(), 0)
-        self.assertEqual(column.widget(1).sizePolicy().verticalStretch(), 1)
-        self.assertFalse(column.isCollapsible(0))
-        self.assertTrue(column.isCollapsible(1))
-
-    def test_the_conditions_pane_absorbs_height_changes_and_layers_keeps_its_size(self):
-        left = self.bundle.left_splitter
-        self.assertIs(left.widget(0), self.bundle.conditions_sidebar)
-        self.assertIs(left.widget(1), self.bundle.bid_layers_sidebar)
-        self.assertEqual(left.widget(0).sizePolicy().verticalStretch(), 1)
-        self.assertEqual(left.widget(1).sizePolicy().verticalStretch(), 0)
+    def test_the_pan_sidebar_starts_hidden_and_the_two_others_shown(self):
+        host = self.bundle.dock_hosts[DOCK_TAB_TAKEOFF]
+        for action in self.sidebar_actions().values():
+            shown = action is not self.bundle.pan_toggle_action
+            self.assertEqual(action.isChecked(), shown)
+        self.assertEqual(
+            [host.is_item_visible(panel.key) for panel in SIDEBAR_PANELS],
+            [False, True, True],
+        )
 
 
 def _native_renderer_off(_viewer):
@@ -467,15 +350,7 @@ class DockedThreeDControlStripLayoutTests(unittest.TestCase):
         self.host = self.bundle.central_widget.window()
         self.addCleanup(self.host.hide)
         container = self.bundle.view_stack.parentWidget()
-        self.toolbar = next(
-            bar
-            for bar in container.findChildren(QtWidgets.QToolBar)
-            if bar.parentWidget() is container
-            and any(
-                isinstance(bar.widgetForAction(action), PageComboBox)
-                for action in bar.actions()
-            )
-        )
+        self.toolbar = self.bundle.takeoff_toolbars[NAVIGATION_TOOLBAR_LABEL]
         self.strip = self.bundle.view_stack.findChild(SectionCutControls)
         self.viewer = self.bundle.opengl_viewer
         self.frame = self.viewer.parentWidget()

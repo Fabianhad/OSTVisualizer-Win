@@ -62,6 +62,7 @@ from ost_visualizer.presentation.texts import (
     UI_EVENT_COORDINATOR_TITLE_DELETE_PAGE,
     VIEW_TOOLBAR_LABEL,
 )
+from ost_visualizer.presentation.utils.dock_items import DOCK_TOOLBARS
 from ost_visualizer.presentation.utils.messagebox import DB_LOCKED_HINT
 from tests.helpers.call_recorder import bound_call_options
 from tests.helpers.sql.database_foundation_support import (
@@ -1283,7 +1284,7 @@ class ExportMenuStateTests(unittest.TestCase):
             is_takeoff_tab_active=lambda: True,
             is_summary_tab_active=lambda: False,
             get_takeoff_plan_view=lambda: plan_view,
-            get_page_settings_bar=lambda: SimpleNamespace(
+            get_settings_bar=lambda: SimpleNamespace(
                 get_selected_area_uid=lambda: "area-1"
             ),
             resolve_current_area_selection_context=lambda: CurrentAreaSelectionContext(
@@ -2074,6 +2075,7 @@ _REAL_MENU_WINDOW_NAMES = (
     "set_takeoff_3d_tab_visible",
     "get_workspace_toolbar_visibility_state",
     "set_workspace_toolbar_preference",
+    "reset_dock_layout",
     "show_license_dialog",
     "reset_workspace_state_to_defaults",
 )
@@ -2153,7 +2155,7 @@ class _RealMenuViewer:
 class _RealMenuWindow(QtWidgets.QMainWindow):
     MAIN_TOOLBAR_KEY = "main_toolbar"
     VIEW_TOOLBAR_KEY = "view_toolbar"
-    PLAN_TOOLS_TOOLBAR_KEY = "plan_tools_toolbar"
+    TAKEOFF_TOOLS_TOOLBAR_KEY = "takeoff_tools_toolbar"
 
     def __init__(self, env, calls):
         super().__init__()
@@ -2219,6 +2221,9 @@ class _RealMenuWindow(QtWidgets.QMainWindow):
         self._calls.log.append(
             ("window.set_workspace_toolbar_preference", (key, visible), {})
         )
+
+    def reset_dock_layout(self):
+        self._calls.log.append(("window.reset_dock_layout", (), {}))
 
     def show_license_dialog(self):
         self._calls.log.append(("window.show_license_dialog", (), {}))
@@ -2417,8 +2422,7 @@ class _RealMenuHarness:
 
 _REAL_MENU_TAKEOFF_KEYS = frozenset(
     {
-        "toggle_view_toolbar",
-        "toggle_plan_tools_toolbar",
+        *(spec.toggle_action for spec in DOCK_TOOLBARS),
         "toggle_2d_tab",
         "toggle_3d_tab",
         "zoom_in",
@@ -3123,8 +3127,7 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
                 "display_mode_2d",
                 "grayscale",
                 "main_toolbar_visible",
-                "view_toolbar_visible",
-                "plan_tools_toolbar_visible",
+                *(spec.visible_variable for spec in DOCK_TOOLBARS),
                 "page_invert",
                 "page_bitonal",
                 "show_overlay_image",
@@ -3143,8 +3146,7 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
                 key: actions[key].isChecked()
                 for key in (
                     "toggle_main_toolbar",
-                    "toggle_view_toolbar",
-                    "toggle_plan_tools_toolbar",
+                    *(spec.toggle_action for spec in DOCK_TOOLBARS),
                     "toggle_2d_tab",
                     "toggle_3d_tab",
                     "toggle_takeoff_display_modes_sync",
@@ -3157,8 +3159,8 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
             },
             {
                 "toggle_main_toolbar": True,
+                **{spec.toggle_action: True for spec in DOCK_TOOLBARS},
                 "toggle_view_toolbar": False,
-                "toggle_plan_tools_toolbar": True,
                 "toggle_2d_tab": True,
                 "toggle_3d_tab": False,
                 "toggle_takeoff_display_modes_sync": True,
@@ -3263,15 +3265,25 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
             ),
             "toggle_takeoff_grayscale": controller._toggle_takeoff_grayscale,
             "toggle_main_toolbar": controller._set_main_toolbar_visible,
-            "toggle_view_toolbar": controller._set_view_toolbar_visible,
-            "toggle_plan_tools_toolbar": controller._set_plan_tools_toolbar_visible,
+            "reset_layout": controller.window.reset_dock_layout,
             "toggle_2d_tab": controller._set_2d_tab_visible,
             "toggle_3d_tab": controller._set_3d_tab_visible,
             "options": controller._show_options_dialog,
             "show_about": controller._show_about_dialog,
             "show_keyboard_shortcuts": controller._show_keyboard_shortcuts_dialog,
         }
-        self.assertEqual(set(callbacks), set(table) | set(bound))
+        toolbar_commands = {spec.toggle_action: spec.key for spec in DOCK_TOOLBARS}
+        self.assertEqual(
+            set(callbacks), set(table) | set(bound) | set(toolbar_commands)
+        )
+        for command, key in toolbar_commands.items():
+            with self.subTest(command=command):
+                harness.calls.log.clear()
+                callbacks[command](False)
+                self.assertEqual(
+                    harness.calls.log,
+                    [("window.set_workspace_toolbar_preference", (key, False), {})],
+                )
         for key, method in bound.items():
             with self.subTest(command=key):
                 self.assertEqual(callbacks[key], method)
@@ -3318,6 +3330,9 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
             harness.calls.log, [("ui_event.toggle_page_invert", (True,), {})]
         )
         harness.calls.log.clear()
+        controller._actions["reset_layout"].trigger()
+        self.assertEqual(harness.calls.log, [("window.reset_dock_layout", (), {})])
+        harness.calls.log.clear()
         controller._actions["toggle_view_toolbar"].trigger()
         self.assertEqual(
             harness.calls.log,
@@ -3340,8 +3355,8 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
                 "display_mode_2d": Config.DISPLAY_MODE_ORIGINAL,
                 "grayscale": True,
                 "main_toolbar_visible": True,
+                **{spec.visible_variable: True for spec in DOCK_TOOLBARS},
                 "view_toolbar_visible": False,
-                "plan_tools_toolbar_visible": True,
                 "page_invert": True,
                 "page_bitonal": False,
                 "show_overlay_image": True,
@@ -3361,7 +3376,7 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
         env.toolbar_visibility = {
             "main_toolbar": False,
             "view_toolbar": True,
-            "plan_tools_toolbar": False,
+            "takeoff_tools_toolbar": False,
         }
         values = {name: getter() for name, getter in getters.items()}
         self.assertEqual(
@@ -3372,8 +3387,8 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
                 "display_mode_2d": Config.DISPLAY_MODE_ORIGINAL,
                 "grayscale": False,
                 "main_toolbar_visible": False,
-                "view_toolbar_visible": True,
-                "plan_tools_toolbar_visible": False,
+                **{spec.visible_variable: True for spec in DOCK_TOOLBARS},
+                "takeoff_tools_toolbar_visible": False,
                 "page_invert": False,
                 "page_bitonal": True,
                 "show_overlay_image": True,
@@ -3465,7 +3480,7 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
         callbacks = controller._get_menu_callbacks()
         callbacks["toggle_main_toolbar"](False)
         callbacks["toggle_view_toolbar"](True)
-        callbacks["toggle_plan_tools_toolbar"](False)
+        callbacks["toggle_takeoff_tools_toolbar"](False)
         self.assertEqual(
             harness.calls.log,
             [
@@ -3477,7 +3492,7 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
                 ("window.set_workspace_toolbar_preference", ("view_toolbar", True), {}),
                 (
                     "window.set_workspace_toolbar_preference",
-                    ("plan_tools_toolbar", False),
+                    ("takeoff_tools_toolbar", False),
                     {},
                 ),
             ],
@@ -5388,8 +5403,7 @@ class MenuControllerSecondPassResidualTests(unittest.TestCase):
                     "toggle_2d_tab",
                     "toggle_3d_tab",
                     "toggle_main_toolbar",
-                    "toggle_view_toolbar",
-                    "toggle_plan_tools_toolbar",
+                    *(spec.toggle_action for spec in DOCK_TOOLBARS),
                 )
             },
             {
@@ -5402,8 +5416,7 @@ class MenuControllerSecondPassResidualTests(unittest.TestCase):
                 "toggle_2d_tab": False,
                 "toggle_3d_tab": True,
                 "toggle_main_toolbar": False,
-                "toggle_view_toolbar": True,
-                "toggle_plan_tools_toolbar": True,
+                **{spec.toggle_action: True for spec in DOCK_TOOLBARS},
             },
         )
         checked_modes = [

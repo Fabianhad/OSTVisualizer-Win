@@ -6,7 +6,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..config import (
     VIEWER_OVERFLOW_COMBO_MIN_WIDTH,
-    VIEWER_OVERFLOW_PAGE_SETTINGS_COMBO_MIN_WIDTH,
+    VIEWER_OVERFLOW_SETTINGS_COMBO_MIN_WIDTH,
 )
 from ..texts import TOOLBAR_OVERFLOW_LABEL_AREA, TOOLBAR_OVERFLOW_LABEL_SCALE
 
@@ -176,7 +176,7 @@ class SyncedComboOverflowWidget(QtWidgets.QWidget):
         self.sync_from_source()
 
 
-class PageSettingsOverflowWidget(QtWidgets.QWidget):
+class SettingsOverflowWidget(QtWidgets.QWidget):
     _AREA_UID_ROLE = QtCore.Qt.ItemDataRole.UserRole
 
     def __init__(self, source, parent: QtWidgets.QWidget | None = None) -> None:
@@ -189,12 +189,12 @@ class PageSettingsOverflowWidget(QtWidgets.QWidget):
         layout.addWidget(QtWidgets.QLabel(TOOLBAR_OVERFLOW_LABEL_SCALE, self), 0, 0)
         self.scale_combo = QtWidgets.QComboBox(self)
         self.scale_combo.setObjectName("takeoffToolbarOverflowScaleCombo")
-        self.scale_combo.setMinimumWidth(VIEWER_OVERFLOW_PAGE_SETTINGS_COMBO_MIN_WIDTH)
+        self.scale_combo.setMinimumWidth(VIEWER_OVERFLOW_SETTINGS_COMBO_MIN_WIDTH)
         layout.addWidget(self.scale_combo, 0, 1, 1, 2)
         layout.addWidget(QtWidgets.QLabel(TOOLBAR_OVERFLOW_LABEL_AREA, self), 1, 0)
         self.area_combo = QtWidgets.QComboBox(self)
         self.area_combo.setObjectName("takeoffToolbarOverflowAreaCombo")
-        self.area_combo.setMinimumWidth(VIEWER_OVERFLOW_PAGE_SETTINGS_COMBO_MIN_WIDTH)
+        self.area_combo.setMinimumWidth(VIEWER_OVERFLOW_SETTINGS_COMBO_MIN_WIDTH)
         layout.addWidget(self.area_combo, 1, 1)
         self.area_browse_button = QtWidgets.QPushButton("...", self)
         self.area_browse_button.setObjectName("takeoffToolbarOverflowAreaBrowse")

@@ -19,6 +19,7 @@ from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
     ViewerSyncCoordinator,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
+from ost_visualizer.presentation.utils.dock_items import TAKEOFF_STRIP_TOOLBARS
 from ost_visualizer.presentation.utils.plan_tool_registry import (
     PAGE_SELECTOR_ITEM,
     PAGE_SETTINGS_ITEM,
@@ -41,13 +42,20 @@ class TakeoffToolbarVisibilityTests(unittest.TestCase):
     def setUp(self):
         self.bundle, self.zoom = self._main_components()
         self.controller = self.bundle.takeoff_toolbar_visibility
-        self.toolbar = self.controller.parent()
+        self.host = self.controller.parent()
         self.controller.apply_hidden_items(())
 
     def item(self, key):
-        result = self.toolbar.findChild(QtWidgets.QWidgetAction, key)
+        result = self.host.findChild(QtWidgets.QWidgetAction, key)
         self.assertIsNotNone(result)
         return result
+
+    def shown_toolbars(self):
+        return [
+            spec.key
+            for spec in TAKEOFF_STRIP_TOOLBARS
+            if self.host.is_item_shown(spec.key)
+        ]
 
     def assert_only_hidden_items_are_invisible(self, hidden):
         # Exact oracle for every catalog item: hidden ones are gone and, as the
@@ -59,7 +67,7 @@ class TakeoffToolbarVisibilityTests(unittest.TestCase):
             },
             {spec.key: spec.key not in hidden for spec in TAKEOFF_TOOLBAR_ITEMS},
         )
-        self.assertFalse(self.toolbar.isHidden())
+        self.assertTrue(self.shown_toolbars())
 
     def test_navigation_replacement_clear_and_view_refresh_retain_visibility(self):
         hidden = ("line_annotation_tool", PAGE_SETTINGS_ITEM, ZOOM_SELECTOR_ITEM)
@@ -115,30 +123,16 @@ class TakeoffToolbarVisibilityTests(unittest.TestCase):
         coordinator.refresh()
         self.assertTrue(line.isEnabled())
 
-    def test_hiding_every_item_hides_the_toolbar_and_any_item_restores_it(self):
+    def test_hiding_every_item_hides_every_toolbar_and_any_item_restores_its_own(self):
         every_key = tuple(spec.key for spec in TAKEOFF_TOOLBAR_ITEMS)
         self.controller.apply_hidden_items(every_key)
-        self.assertTrue(self.toolbar.isHidden())
+        self.assertEqual(self.shown_toolbars(), [])
         self.assertTrue(all(not self.item(key).isVisible() for key in every_key))
         self.controller.apply_hidden_items(every_key[:-1])
-        self.assertFalse(self.toolbar.isHidden())
+        self.assertEqual(self.shown_toolbars(), [TAKEOFF_STRIP_TOOLBARS[-1].key])
         self.assertTrue(self.item(every_key[-1]).isVisible())
         self.controller.apply_hidden_items(())
         self.assert_only_hidden_items_are_invisible(())
-
-    def test_navigation_spacer_needs_visible_items_on_both_sides(self):
-        spacer = self.controller._navigation_spacer
-        group = "Page navigation"
-        navigation = tuple(s.key for s in TAKEOFF_TOOLBAR_ITEMS if s.group == group)
-        others = tuple(s.key for s in TAKEOFF_TOOLBAR_ITEMS if s.group != group)
-        self.assertTrue(navigation and others)
-        self.assertTrue(spacer.isVisible())
-        self.controller.apply_hidden_items(navigation)
-        self.assertFalse(spacer.isVisible())
-        self.controller.apply_hidden_items(others)
-        self.assertFalse(spacer.isVisible())
-        self.controller.apply_hidden_items(navigation[:-1] + others[:-1])
-        self.assertTrue(spacer.isVisible())
 
     @staticmethod
     def held_widgets(action):

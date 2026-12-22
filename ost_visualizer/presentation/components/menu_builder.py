@@ -23,6 +23,7 @@ from ..actions.action_ids import (
     ACTION_PAN_SIDEBAR,
     ACTION_PREVIOUS_PAGE,
     ACTION_REMOVE_OVERLAY_IMAGE,
+    ACTION_RESET_LAYOUT,
     ACTION_RESET_VIEW,
     ACTION_ROTATE_IMAGE_LEFT,
     ACTION_ROTATE_IMAGE_RIGHT,
@@ -35,9 +36,7 @@ from ..actions.action_ids import (
     ACTION_SHOW_OVERLAY_IMAGE,
     ACTION_STATUS_BAR,
     ACTION_TOGGLE_MAIN_TOOLBAR,
-    ACTION_TOGGLE_PLAN_TOOLS_TOOLBAR,
     ACTION_TOGGLE_TAKEOFF_DISPLAY_MODES_SYNC,
-    ACTION_TOGGLE_VIEW_TOOLBAR,
     ACTION_ZOOM_IN,
     ACTION_ZOOM_OUT,
 )
@@ -75,6 +74,7 @@ from ..texts import (
     MENU_BUILDER_ACTION_REMOVE_OVERLAY_IMAGE,
     MENU_BUILDER_ACTION_RENAME_PAGE,
     MENU_BUILDER_ACTION_RENUMBER_CONDITIONS,
+    MENU_BUILDER_ACTION_RESET_LAYOUT,
     MENU_BUILDER_ACTION_ROTATE_IMAGE_LEFT,
     MENU_BUILDER_ACTION_ROTATE_IMAGE_RIGHT,
     MENU_BUILDER_ACTION_ROTATE_TAKEOFF_LEFT,
@@ -114,9 +114,8 @@ from ..texts import (
     MENU_BUILDER_MENU_TOOLBARS,
     MENU_BUILDER_MENU_TOOLS,
     MENU_BUILDER_MENU_VIEW,
-    PLAN_TOOLS_TOOLBAR_LABEL,
-    VIEW_TOOLBAR_LABEL,
 )
+from ..utils.dock_items import DOCK_TOOLBARS
 from ..utils.palette_themes import (
     DARK_PALETTE_THEMES,
     LIGHT_PALETTE_THEMES,
@@ -249,20 +248,18 @@ class MenuBuilder:
                             "main_toolbar_visible",
                             ACTION_TOGGLE_MAIN_TOOLBAR,
                         ),
-                        (
-                            "check",
-                            VIEW_TOOLBAR_LABEL,
-                            "view_toolbar_visible",
-                            ACTION_TOGGLE_VIEW_TOOLBAR,
-                        ),
-                        (
-                            "check",
-                            PLAN_TOOLS_TOOLBAR_LABEL,
-                            "plan_tools_toolbar_visible",
-                            ACTION_TOGGLE_PLAN_TOOLS_TOOLBAR,
+                        *(
+                            (
+                                "check",
+                                spec.label,
+                                spec.visible_variable,
+                                spec.toggle_action,
+                            )
+                            for spec in DOCK_TOOLBARS
                         ),
                     ],
                 ),
+                ("cmd", MENU_BUILDER_ACTION_RESET_LAYOUT, ACTION_RESET_LAYOUT),
                 (
                     "cascade",
                     MENU_BUILDER_MENU_TAKEOFF,

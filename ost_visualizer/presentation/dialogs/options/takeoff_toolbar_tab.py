@@ -3,12 +3,12 @@ from PySide6 import QtCore, QtWidgets
 from ....domain.entities.config import Config
 from ...config import COMPACT_SPACING, RELAXED_SPACING
 from ...texts import (
+    ANNOTATION_TOOLBAR_LABEL,
+    NAVIGATION_TOOLBAR_LABEL,
+    SETTINGS_TOOLBAR_LABEL,
     TAKEOFF_TOOLBAR_TAB_BUTTON_RESTORE_DEFAULT_TOOLBAR,
-    TAKEOFF_TOOLBAR_TAB_LABEL_ANNOTATION_TOOLS,
-    TAKEOFF_TOOLBAR_TAB_LABEL_CURSOR_TOOLS,
-    TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_NAVIGATION,
-    TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_SETTINGS,
-    TAKEOFF_TOOLBAR_TAB_LABEL_VIEW_CONTROLS,
+    TOOLS_TOOLBAR_LABEL,
+    ZOOM_TOOLBAR_LABEL,
 )
 from ...utils.plan_tool_registry import TAKEOFF_TOOLBAR_ITEMS
 
@@ -25,9 +25,7 @@ class TakeoffToolbarTab(QtWidgets.QWidget):
     def _setup_ui(self) -> None:
         tab_layout = QtWidgets.QVBoxLayout(self)
         tab_layout.setSpacing(RELAXED_SPACING)
-        annotation_group = self._build_group(
-            TAKEOFF_TOOLBAR_TAB_LABEL_ANNOTATION_TOOLS, columns=2
-        )
+        annotation_group = self._build_group(ANNOTATION_TOOLBAR_LABEL, columns=2)
         tab_layout.addWidget(annotation_group)
         lower_layout = QtWidgets.QHBoxLayout()
         lower_layout.setSpacing(RELAXED_SPACING)
@@ -35,18 +33,10 @@ class TakeoffToolbarTab(QtWidgets.QWidget):
         lower_right_layout = QtWidgets.QVBoxLayout()
         lower_layout.addLayout(lower_left_layout, 1)
         lower_layout.addLayout(lower_right_layout, 1)
-        lower_left_layout.addWidget(
-            self._build_group(TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_NAVIGATION)
-        )
-        lower_left_layout.addWidget(
-            self._build_group(TAKEOFF_TOOLBAR_TAB_LABEL_CURSOR_TOOLS)
-        )
-        lower_right_layout.addWidget(
-            self._build_group(TAKEOFF_TOOLBAR_TAB_LABEL_VIEW_CONTROLS)
-        )
-        lower_right_layout.addWidget(
-            self._build_group(TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_SETTINGS)
-        )
+        lower_left_layout.addWidget(self._build_group(NAVIGATION_TOOLBAR_LABEL))
+        lower_left_layout.addWidget(self._build_group(TOOLS_TOOLBAR_LABEL))
+        lower_right_layout.addWidget(self._build_group(ZOOM_TOOLBAR_LABEL))
+        lower_right_layout.addWidget(self._build_group(SETTINGS_TOOLBAR_LABEL))
         lower_left_layout.addStretch()
         lower_right_layout.addStretch()
         tab_layout.addLayout(lower_layout)

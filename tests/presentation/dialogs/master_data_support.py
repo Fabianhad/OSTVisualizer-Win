@@ -3,8 +3,8 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
 
-from ost_visualizer.presentation.components.page_settings_bar import (
-    PageSettingsBar as MasterPageSettingsBar,
+from ost_visualizer.presentation.components.settings_bar import (
+    SettingsBar as MasterSettingsBar,
 )
 from ost_visualizer.presentation.dialogs.areas_dialog import (
     BidAreaPickerDialog as MasterBidAreaPickerDialog,
@@ -39,7 +39,7 @@ MasterEmployeesDialog = with_workspace_state(MasterEmployeesDialog)
 MasterJobStatusesDialog = with_workspace_state(MasterJobStatusesDialog)
 MasterLayersDialog = with_workspace_state(MasterLayersDialog)
 MasterOpenFilesDialog = with_workspace_state(MasterOpenFilesDialog)
-MasterPageSettingsBar = with_workspace_state(MasterPageSettingsBar)
+MasterSettingsBar = with_workspace_state(MasterSettingsBar)
 MasterPayrollClassListDialog = with_workspace_state(MasterPayrollClassListDialog)
 
 

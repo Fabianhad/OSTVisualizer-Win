@@ -216,7 +216,7 @@ class AnnotationLayerOwnershipTests(unittest.TestCase):
             project_data_svc=self.data,
             project_write_svc=project_writer,
             annotation_write_svc=write_service,
-            page_settings_bar=Mock(),
+            settings_bar=Mock(),
             undo_svc=undo,
             event_bus=Mock(),
             deferred_persistence_manager=Mock(),

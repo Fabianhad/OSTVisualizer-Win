@@ -66,14 +66,14 @@ class TakeoffToolbarPreferencesTests(unittest.TestCase):
         self.assertEqual(
             set(groups),
             {
-                "Annotation tools",
-                "Page navigation",
-                "Cursor tools",
-                "View controls",
-                "Page Settings",
+                "Annotation",
+                "Navigation",
+                "Tools",
+                "Zoom",
+                "Settings",
             },
         )
-        annotation_layout = groups["Annotation tools"].layout()
+        annotation_layout = groups["Annotation"].layout()
         self.assertIsInstance(annotation_layout, QtWidgets.QHBoxLayout)
         self.assertEqual(annotation_layout.count(), 2)
         lower_layout = tab.layout().itemAt(1).layout()
@@ -99,11 +99,11 @@ class TakeoffToolbarPreferencesTests(unittest.TestCase):
         left_column, right_column = lower_columns
         self.assertEqual(
             [left_column.itemAt(index).widget() for index in range(2)],
-            [groups["Page navigation"], groups["Cursor tools"]],
+            [groups["Navigation"], groups["Tools"]],
         )
         self.assertEqual(
             [right_column.itemAt(index).widget() for index in range(2)],
-            [groups["View controls"], groups["Page Settings"]],
+            [groups["Zoom"], groups["Settings"]],
         )
         annotation_columns = [
             annotation_layout.itemAt(index).layout() for index in range(2)

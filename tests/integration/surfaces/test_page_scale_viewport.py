@@ -38,7 +38,7 @@ class ViewportHarness(unittest.TestCase):
             update_conditions_quantities=lambda: None,
             load_condition_summary_from_memory=lambda: None,
         )
-        self.coordinator._update_page_settings_bar = lambda _page_uid: None
+        self.coordinator._update_settings_bar = lambda _page_uid: None
         self.state.active_page_uid = self.data.page.uid
         self.main = self.main_plan
         self.side = self.detached.plan_view

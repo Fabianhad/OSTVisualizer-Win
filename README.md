@@ -24,8 +24,10 @@ Built for estimators and construction teams who work with OST project files dail
 - **HTML/PDF Elevation Callouts** -- Independently include visibility-aware four-row takeoff callouts with elevations and cubic-yard quantities in HTML and PDF exports from the Options dialog *(Commercial)*
 - **Condition Names Without Elevations** -- Optionally drop the elevation suffix from condition names in OST/OSP and Summary CSV exports from the Options dialog *(Commercial)*
 - **Font and Color Defaults** -- Set creation defaults for text, area labels, dimensions, style labels, highlights, and hot links from the Options dialog, and choose the live inactive-object color used across 2D, 3D, and exports
-- **Pan Sidebar** -- Toggle a docked mini-map from **View > Pan Sidebar** to see the visible area of the current Page and drag or click it to pan Main's 2D Plan view
-- **Takeoff Toolbar Preferences** -- Use **Tools > Options > Takeoff Toolbar** to hide or show individual navigation, cursor, annotation, zoom, and Page Settings controls in Main's horizontal Takeoff strip. Apply or OK saves your choices across restarts; Cancel discards unapplied edits. **Restore Default Toolbar** restores all controls after Apply/OK. Existing menu commands and shortcuts remain available, including Tools > Options when the strip is completely hidden. Other toolbars and detached windows keep their existing layout.
+- **Pan Sidebar** -- Toggle a mini-map from **View > Pan Sidebar** to see the visible area of the current Page and drag or click it to pan Main's 2D Plan view
+- **Dockable Toolbars** -- Drag a toolbar of the Takeoff tab by its dotted grip to the top, left, right or bottom of the tab, to another place in its row, or away from the edges to float it. Double-click the grip of a floating toolbar to put it back, and press Escape to cancel a drag. Show or hide each toolbar under **View > Toolbars** or by right-clicking a grip. Each tab remembers its own arrangement across restarts and screen changes, and **View > Reset Layout** restores the original one
+- **Dockable Sidebars** -- Drag the Pan, Conditions or Layers sidebar by its title to the left, right, top or bottom of the Takeoff tab, onto the title of another sidebar to make tabs, to the end of another sidebar to stack them, or away from the edges to float it, on another monitor too. The title buttons hide it at the edge (click its name there to slide it out), detach it, or close it; the View menu and the View toolbar bring it back
+- **Takeoff Toolbar Preferences** -- Use **Tools > Options > Takeoff Toolbar** to hide or show individual controls of the Navigation, Tools, Annotation, Zoom and Settings toolbars. Apply or OK saves your choices across restarts; Cancel discards unapplied edits. **Restore Default Toolbar** restores all controls after Apply/OK. Existing menu commands and shortcuts remain available, including Tools > Options when the strip is completely hidden. Other toolbars and detached windows keep their existing layout.
 - **Condition Management** -- Create, edit, duplicate, and organize conditions across bids *(Commercial)*
 - **Duplicate and Reassign Takeoff** -- Right-click a Condition in Main's 2D Plan and choose **Duplicate and Reassign Takeoff** below **Duplicate** to copy the Condition and move only its displayed-Page Takeoffs to the copy in one transaction *(Commercial)*
 - **Select Condition Objects** -- In Main's 2D Plan view, right-click a Condition and choose **Select Objects** below **Rename** to replace the selection with that Condition's selectable Takeoffs on the displayed Page *(Commercial)*
@@ -537,7 +539,7 @@ Run client setup, development, architecture, and build commands from the reposit
 
 ## Building from source
 
-Requires Python 3.10+, Visual Studio 2022 (MSVC x64), CMake 3.20+, and Qt 6.10.2 (default path `C:\Qt\6.10.2\msvc2022_64`, or set `QT6_DIR`).
+Requires Python 3.10+, Visual Studio 2022 or later (MSVC x64), CMake 3.20+, and the Qt 6.10.2 SDK for MSVC 2022 64-bit (default path `C:\Qt\6.10.2\msvc2022_64`, or set `QT6_DIR`). The SDK version must equal the PySide6 version in `requirements.txt`, because the docking module shares its Qt libraries; the build stops and says what to install when it is missing or different.
 
 ```powershell
 .\scripts\setup.ps1          # Create venv, install Python dependencies

@@ -134,10 +134,13 @@ class MainWindowStartupTests(unittest.TestCase):
             window._view_window_manager._ui_access_manager,
             window.ui_access_manager,
         )
-        left_splitter = window.get_left_splitter()
-        self.assertEqual(left_splitter.minimumWidth(), 320)
-        self.assertIs(left_splitter.widget(0), window._conditions_sidebar)
-        self.assertIs(left_splitter.widget(1), window._bid_layers_sidebar)
+        takeoff = window.get_dock_hosts()["takeoff"]
+        for sidebar in (
+            window._pan_sidebar,
+            window._conditions_sidebar,
+            window._bid_layers_sidebar,
+        ):
+            self.assertTrue(takeoff.isAncestorOf(sidebar))
 
     def _assert_ai_takeoff_services(self, window, controller, app_data_dir):
         bridge = window._ai_takeoff_bridge

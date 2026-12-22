@@ -1,7 +1,7 @@
-from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
+from ost_visualizer.presentation.components.settings_bar import SettingsBar
 from tests.helpers.workspace_state import with_workspace_state
 
-PageSettingsBar = with_workspace_state(PageSettingsBar)
+SettingsBar = with_workspace_state(SettingsBar)
 
 
 class _AllowPageSettingsAccess:

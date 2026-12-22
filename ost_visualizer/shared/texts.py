@@ -2223,3 +2223,10 @@ SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_PASTE = "paste"
 SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_PAGE_SETTING = "page setting"
 SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_PROJECT_CHANGE = "project change"
 SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_IMPORT = "import"
+
+# Workspace state
+WORKSPACE_STATE_LOG_REPLACED = (
+    "Unreadable workspace state is replaced by its default (%s); %s"
+)
+WORKSPACE_STATE_LOG_KEPT = "the saved file is kept as {name}"
+WORKSPACE_STATE_LOG_NOT_KEPT = "no copy of the saved file could be kept: {error}"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import ClassVar
 
@@ -12,6 +13,20 @@ from .annotation import (
 from .annotation_style import AnnotationStyle
 
 _SIZE_DIMENSIONS = 2
+_TOOLBAR_NAMES_SCHEMA_VERSION = 4
+_SIDEBAR_PANELS_SCHEMA_VERSION = 5
+_RENAMED_TOOLBARS = {
+    "page_navigation_toolbar": "navigation_toolbar",
+    "cursor_tools_toolbar": "tools_toolbar",
+    "annotation_tools_toolbar": "annotation_toolbar",
+    "view_controls_toolbar": "zoom_toolbar",
+    "page_settings_toolbar": "settings_toolbar",
+    "overlay_tools_toolbar": "overlay_toolbar",
+    "plan_tools_toolbar": "takeoff_tools_toolbar",
+}
+_OLD_TAKEOFF_TOOLS_VISIBLE_KEY = "plan_tools_toolbar_visible"
+_TAKEOFF_TOOLS_VISIBLE_KEY = "takeoff_tools_toolbar_visible"
+_MAX_PANE_LENGTH = 100_000
 _MIN_COLUMN_WIDTH = 30
 _MAX_COLUMN_WIDTH = 2000
 
@@ -30,6 +45,7 @@ WORKSPACE_KEY_DETACHED_WINDOWS = "detached_windows"
 WORKSPACE_KEY_HEADER_LAYOUTS = "header_layouts"
 WORKSPACE_KEY_DIALOG_SIZES = "dialog_sizes"
 WORKSPACE_KEY_DIALOG_MAXIMIZED = "dialog_maximized"
+WORKSPACE_KEY_DOCK_LAYOUTS = "dock_layouts"
 WORKSPACE_KEY_ACTIVE_VIEW = "active_view"
 WORKSPACE_KEY_SELECTED_NODE = "selected_node"
 WORKSPACE_KEY_KIND = "kind"
@@ -86,6 +102,62 @@ def _coerce_size_dict(value) -> dict[str, list[int]]:
         if len(size) >= _SIZE_DIMENSIONS and size[0] > 0 and size[1] > 0:
             result[str(key)] = size[:2]
     return result
+
+
+def _coerce_dock_layouts(value) -> dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        return {"": json.dumps(value)}
+    return {
+        str(key): layout if isinstance(layout, str) else json.dumps(layout)
+        for key, layout in value.items()
+    }
+
+
+def _rename_in(value, names: dict[str, str]):
+    if isinstance(value, str):
+        return names.get(value, value)
+    if isinstance(value, list):
+        return [_rename_in(item, names) for item in value]
+    if isinstance(value, dict):
+        return {
+            names.get(key, key): _rename_in(item, names) for key, item in value.items()
+        }
+    return value
+
+
+def _rename_toolbars_in_layout(layout: str) -> str:
+    try:
+        saved = json.loads(layout)
+    except (ValueError, RecursionError):
+        return layout
+    items = saved.get("items") if isinstance(saved, dict) else None
+    if not isinstance(items, dict):
+        return layout
+    names = {
+        old: new
+        for old, new in _RENAMED_TOOLBARS.items()
+        if old in items and new not in items
+    }
+    return json.dumps(_rename_in(saved, names)) if names else layout
+
+
+def _with_renamed_toolbars(data: dict) -> dict:
+    migrated = dict(data)
+    visibility = data.get(WORKSPACE_KEY_TOOLBAR_VISIBILITY)
+    if isinstance(visibility, dict) and _OLD_TAKEOFF_TOOLS_VISIBLE_KEY in visibility:
+        migrated[WORKSPACE_KEY_TOOLBAR_VISIBILITY] = {
+            _TAKEOFF_TOOLS_VISIBLE_KEY: visibility[_OLD_TAKEOFF_TOOLS_VISIBLE_KEY],
+            **visibility,
+        }
+    layouts = data.get(WORKSPACE_KEY_DOCK_LAYOUTS)
+    if isinstance(layouts, dict):
+        migrated[WORKSPACE_KEY_DOCK_LAYOUTS] = {
+            tab: _rename_toolbars_in_layout(layout)
+            for tab, layout in _coerce_dock_layouts(layouts).items()
+        }
+    return migrated
 
 
 def _coerce_bool_dict(value) -> dict[str, bool]:
@@ -216,18 +288,66 @@ class MainWindowWorkspaceState:
         )
 
 
+def _saved_pane_lengths(value) -> tuple[int, int]:
+    lengths = _coerce_int_list(value)
+    if len(lengths) != _SIZE_DIMENSIONS or max(lengths) > _MAX_PANE_LENGTH:
+        return 0, 0
+    return lengths[0], lengths[1]
+
+
+def _saved_visibility(value) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+@dataclass(frozen=True)
+class SavedSidebars:
+    column_width: int = 0
+    pan_height: int = 0
+    conditions_height: int = 0
+    layers_height: int = 0
+    pan_visible: bool | None = None
+    conditions_visible: bool | None = None
+    layers_visible: bool | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "takeoff_splitter_sizes": [self.column_width, 0],
+            "left_column_pan_first_sizes": [self.pan_height, 0],
+            "left_splitter_sizes": [self.conditions_height, self.layers_height],
+            "pan_sidebar_visible": self.pan_visible,
+            "conditions_sidebar_visible": self.conditions_visible,
+            "layers_sidebar_visible": self.layers_visible,
+        }
+
+    @classmethod
+    def from_dict(cls, data) -> SavedSidebars | None:
+        if not isinstance(data, dict):
+            return None
+        column_width, _ = _saved_pane_lengths(data.get("takeoff_splitter_sizes"))
+        pan_height, _ = _saved_pane_lengths(data.get("left_column_pan_first_sizes"))
+        conditions_height, layers_height = _saved_pane_lengths(
+            data.get("left_splitter_sizes")
+        )
+        saved = cls(
+            column_width=column_width,
+            pan_height=pan_height,
+            conditions_height=conditions_height,
+            layers_height=layers_height,
+            pan_visible=_saved_visibility(data.get("pan_sidebar_visible")),
+            conditions_visible=_saved_visibility(
+                data.get("conditions_sidebar_visible")
+            ),
+            layers_visible=_saved_visibility(data.get("layers_sidebar_visible")),
+        )
+        return saved if saved != cls() else None
+
+
 @dataclass
 class TakeoffWorkspaceState:
     VALID_ACTIVE_VIEWS: ClassVar[frozenset[str]] = WORKSPACE_VALID_ACTIVE_VIEWS
     active_view: str = WORKSPACE_ACTIVE_VIEW_3D
     view_2d_tab_visible: bool = True
     view_3d_tab_visible: bool = True
-    conditions_sidebar_visible: bool = True
-    layers_sidebar_visible: bool = True
-    takeoff_splitter_sizes: list[int] = field(default_factory=list)
-    left_splitter_sizes: list[int] = field(default_factory=list)
-    pan_sidebar_visible: bool = False
-    left_column_pan_first_sizes: list[int] = field(default_factory=list)
     dropdown_popup_sizes: dict[str, list[int]] = field(default_factory=dict)
     conditions_group_by_type: bool = True
     summary_group_by_area: bool = True
@@ -240,12 +360,6 @@ class TakeoffWorkspaceState:
             WORKSPACE_KEY_ACTIVE_VIEW: self.active_view,
             "view_2d_tab_visible": self.view_2d_tab_visible,
             "view_3d_tab_visible": self.view_3d_tab_visible,
-            "conditions_sidebar_visible": self.conditions_sidebar_visible,
-            "layers_sidebar_visible": self.layers_sidebar_visible,
-            "takeoff_splitter_sizes": list(self.takeoff_splitter_sizes),
-            "left_splitter_sizes": list(self.left_splitter_sizes),
-            "pan_sidebar_visible": self.pan_sidebar_visible,
-            "left_column_pan_first_sizes": list(self.left_column_pan_first_sizes),
             "dropdown_popup_sizes": {
                 str(key): list(value)
                 for key, value in self.dropdown_popup_sizes.items()
@@ -278,18 +392,6 @@ class TakeoffWorkspaceState:
             active_view=active_view,
             view_2d_tab_visible=_coerce_bool(data.get("view_2d_tab_visible"), True),
             view_3d_tab_visible=_coerce_bool(data.get("view_3d_tab_visible"), True),
-            conditions_sidebar_visible=_coerce_bool(
-                data.get("conditions_sidebar_visible"), True
-            ),
-            layers_sidebar_visible=_coerce_bool(
-                data.get("layers_sidebar_visible"), True
-            ),
-            takeoff_splitter_sizes=_coerce_int_list(data.get("takeoff_splitter_sizes")),
-            left_splitter_sizes=_coerce_int_list(data.get("left_splitter_sizes")),
-            pan_sidebar_visible=_coerce_bool(data.get("pan_sidebar_visible"), False),
-            left_column_pan_first_sizes=_coerce_int_list(
-                data.get("left_column_pan_first_sizes")
-            ),
             dropdown_popup_sizes=_coerce_size_dict(data.get("dropdown_popup_sizes")),
             conditions_group_by_type=_coerce_bool(
                 data.get("conditions_group_by_type"), True
@@ -437,13 +539,13 @@ class DetachedWindowsState:
 class ToolbarVisibilityState:
     main_toolbar_visible: bool = True
     view_toolbar_visible: bool = True
-    plan_tools_toolbar_visible: bool = True
+    takeoff_tools_toolbar_visible: bool = True
 
     def to_dict(self) -> dict:
         return {
             "main_toolbar_visible": self.main_toolbar_visible,
             "view_toolbar_visible": self.view_toolbar_visible,
-            "plan_tools_toolbar_visible": self.plan_tools_toolbar_visible,
+            _TAKEOFF_TOOLS_VISIBLE_KEY: self.takeoff_tools_toolbar_visible,
         }
 
     @classmethod
@@ -459,8 +561,8 @@ class ToolbarVisibilityState:
                 data.get("view_toolbar_visible"),
                 True,
             ),
-            plan_tools_toolbar_visible=_coerce_bool(
-                data.get("plan_tools_toolbar_visible"),
+            takeoff_tools_toolbar_visible=_coerce_bool(
+                data.get(_TAKEOFF_TOOLS_VISIBLE_KEY),
                 True,
             ),
         )
@@ -468,7 +570,7 @@ class ToolbarVisibilityState:
 
 @dataclass
 class WorkspaceState:
-    CURRENT_SCHEMA_VERSION: ClassVar[int] = 3
+    CURRENT_SCHEMA_VERSION: ClassVar[int] = 5
     schema_version: int = CURRENT_SCHEMA_VERSION
     main_window: MainWindowWorkspaceState = field(
         default_factory=MainWindowWorkspaceState
@@ -486,12 +588,19 @@ class WorkspaceState:
     header_layouts: dict[str, HeaderLayoutState] = field(default_factory=dict)
     dialog_sizes: dict[str, list[int]] = field(default_factory=dict)
     dialog_maximized: dict[str, bool] = field(default_factory=dict)
+    dock_layouts: dict[str, str] = field(default_factory=dict)
+    saved_sidebars: SavedSidebars | None = None
 
     def to_dict(self) -> dict:
+        schema_version = self.CURRENT_SCHEMA_VERSION
+        takeoff_workspace = self.takeoff_workspace.to_dict()
+        if self.saved_sidebars is not None:
+            schema_version = _SIDEBAR_PANELS_SCHEMA_VERSION - 1
+            takeoff_workspace.update(self.saved_sidebars.to_dict())
         return {
-            WORKSPACE_KEY_SCHEMA_VERSION: self.CURRENT_SCHEMA_VERSION,
+            WORKSPACE_KEY_SCHEMA_VERSION: schema_version,
             WORKSPACE_KEY_MAIN_WINDOW: self.main_window.to_dict(),
-            WORKSPACE_KEY_TAKEOFF_WORKSPACE: self.takeoff_workspace.to_dict(),
+            WORKSPACE_KEY_TAKEOFF_WORKSPACE: takeoff_workspace,
             WORKSPACE_KEY_PROJECT_WORKSPACE: self.project_workspace.to_dict(),
             WORKSPACE_KEY_TOOLBAR_VISIBILITY: self.toolbar_visibility.to_dict(),
             WORKSPACE_KEY_DETACHED_WINDOWS: self.detached_windows.to_dict(),
@@ -504,19 +613,29 @@ class WorkspaceState:
                 for key, size in _coerce_size_dict(self.dialog_sizes).items()
             },
             WORKSPACE_KEY_DIALOG_MAXIMIZED: _coerce_bool_dict(self.dialog_maximized),
+            WORKSPACE_KEY_DOCK_LAYOUTS: dict(self.dock_layouts),
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> WorkspaceState:
         if not isinstance(data, dict):
             return cls()
-        raw_schema = data.get(WORKSPACE_KEY_SCHEMA_VERSION, cls.CURRENT_SCHEMA_VERSION)
         try:
-            schema_version = max(1, int(raw_schema))
+            stored_version = max(1, int(data.get(WORKSPACE_KEY_SCHEMA_VERSION)))
+            schema_version = stored_version
         except (TypeError, ValueError, OverflowError):
+            stored_version = 1
             schema_version = cls.CURRENT_SCHEMA_VERSION
+        if stored_version < _TOOLBAR_NAMES_SCHEMA_VERSION:
+            data = _with_renamed_toolbars(data)
+        saved_sidebars = None
+        if stored_version < _SIDEBAR_PANELS_SCHEMA_VERSION:
+            saved_sidebars = SavedSidebars.from_dict(
+                data.get(WORKSPACE_KEY_TAKEOFF_WORKSPACE)
+            )
         return cls(
             schema_version=schema_version,
+            saved_sidebars=saved_sidebars,
             main_window=MainWindowWorkspaceState.from_dict(
                 data.get(WORKSPACE_KEY_MAIN_WINDOW, {})
             ),
@@ -544,4 +663,5 @@ class WorkspaceState:
             dialog_maximized=_coerce_bool_dict(
                 data.get(WORKSPACE_KEY_DIALOG_MAXIMIZED)
             ),
+            dock_layouts=_coerce_dock_layouts(data.get(WORKSPACE_KEY_DOCK_LAYOUTS)),
         )

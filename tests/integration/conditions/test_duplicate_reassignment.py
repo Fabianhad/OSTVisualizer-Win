@@ -41,7 +41,7 @@ from ost_visualizer.domain.entities.hierarchy_data import (
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.components import conditions_sidebar as sidebar_module
-from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
+from ost_visualizer.presentation.components.settings_bar import SettingsBar
 from ost_visualizer.presentation.coordinators.placement_coordinator import (
     PlacementCoordinator,
 )
@@ -102,7 +102,7 @@ class ConditionDuplicateReassignmentTests(unittest.TestCase):
             project_data_svc=self.data,
             project_write_svc=self.write,
             annotation_write_svc=Mock(spec=AnnotationWriteService),
-            page_settings_bar=Mock(spec=PageSettingsBar),
+            settings_bar=Mock(spec=SettingsBar),
             undo_svc=self.undo,
             event_bus=EventBus(),
             deferred_persistence_manager=Mock(spec=DeferredPersistenceManager),

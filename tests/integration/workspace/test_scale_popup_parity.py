@@ -8,8 +8,8 @@ from PySide6 import QtCore, QtWidgets
 
 from ost_visualizer.domain.entities.annotation_view import AnnotationView
 from ost_visualizer.infrastructure.events.event_bus import EventBus
-from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
 from ost_visualizer.presentation.components.resizable_combo import ResizableComboBox
+from ost_visualizer.presentation.components.settings_bar import SettingsBar
 from ost_visualizer.presentation.config import (
     VIEWER_SCALE_COMBO_WIDTH,
 )
@@ -69,7 +69,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             return window
 
     def test_annotation_scale_uses_main_resizable_combo_contract(self):
-        main_bar = PageSettingsBar(
+        main_bar = SettingsBar(
             _detached_support_FakeWindowIconProvider(),
             EventBus(),
             lambda _file_path: None,

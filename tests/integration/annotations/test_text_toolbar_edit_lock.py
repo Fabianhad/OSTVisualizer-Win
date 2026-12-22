@@ -47,7 +47,7 @@ from tests.presentation.handlers.test_plan_view_action_handler import (
     FakeAnnotationWriteService,
     FakeDeferredPersistence,
     FakeEventBus,
-    FakePageSettingsBar,
+    FakeSettingsBar,
     FakeUndoService,
     FakeWriteService,
 )
@@ -95,7 +95,7 @@ class _Surface:
             project_data_svc=self.harness.data,
             project_write_svc=self.write,
             annotation_write_svc=annotation_writes,
-            page_settings_bar=FakePageSettingsBar(),
+            settings_bar=FakeSettingsBar(),
             undo_svc=FakeUndoService(),
             event_bus=self.bus,
             deferred_persistence_manager=FakeDeferredPersistence(),

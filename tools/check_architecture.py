@@ -467,6 +467,7 @@ PYD_ALLOWED_DIRS = {
     "ost_snap": "presentation/components/plan_view/components",
     "ost_coord_transform": "domain/services",
     "ost_linear_geom": "presentation/visualization/core/geometry",
+    "ost_dock": "presentation/components",
 }
 # C++ modules may only be imported from files within their canonical layer.
 # Map module name -> allowed layer prefix for the importing file.
@@ -519,7 +520,7 @@ def cmake_destination_problems(text: str) -> list:
 
 CPP_IMPORT_RE = re.compile(
     r"(?:from\s+\S+\s+import\s+|import\s+)(ost_(?:geometry|renderer|pdf_writer|pdf|"
-    r"earcut|dxf|image|cab|winevent|geom_utils|snap|coord_transform|linear_geom))\b"
+    r"earcut|dxf|image|cab|winevent|geom_utils|snap|coord_transform|linear_geom|dock))\b"
 )
 
 

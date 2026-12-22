@@ -114,7 +114,7 @@ class PageScaleSurfaceSyncRegressionTests(unittest.TestCase):
         coordinator._project_write_service = SimpleNamespace(
             uses_sql_collaboration_mutations=lambda _database_id: False
         )
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator._takeoff_workspace_bid_ref = bid_ref
         coordinator._pending_takeoff_page_uids = None
         coordinator._pending_takeoff_active_page_uid = None

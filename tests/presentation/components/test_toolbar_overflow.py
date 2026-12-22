@@ -6,12 +6,12 @@ from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.components.toolbar_overflow import (
-    PageSettingsOverflowWidget,
+    SettingsOverflowWidget,
     SyncedComboOverflowWidget,
     add_overflow_widget,
 )
 from tests.presentation.builders.component_widget_support import (
-    PageSettingsBar as _component_widget_support_PageSettingsBar,
+    SettingsBar as _component_widget_support_SettingsBar,
     _AllowPageSettingsAccess as _component_widget_support__AllowPageSettingsAccess,
 )
 
@@ -290,8 +290,8 @@ class ToolbarOverflowTests(unittest.TestCase):
         self.assertEqual(triggered, ["dimension", "dimension", "dimension"])
         host.close()
 
-    def test_page_settings_overflow_uses_canonical_signals_and_values(self):
-        source = _component_widget_support_PageSettingsBar(
+    def test_settings_overflow_uses_canonical_signals_and_values(self):
+        source = _component_widget_support_SettingsBar(
             icon_provider=None,
             event_bus=None,
             refresh_areas_fn=lambda _file_path: None,
@@ -320,7 +320,7 @@ class ToolbarOverflowTests(unittest.TestCase):
                 (file_path, page_uid, area_uid)
             )
         )
-        overflow = PageSettingsOverflowWidget(source)
+        overflow = SettingsOverflowWidget(source)
         scale_index = next(
             index
             for index in range(overflow.scale_combo.count())
@@ -356,9 +356,9 @@ class ToolbarOverflowTests(unittest.TestCase):
         overflow.deleteLater()
         source.deleteLater()
 
-    def test_native_overflow_hosts_page_settings_combos(self):
+    def test_native_overflow_hosts_settings_combos(self):
         host, toolbar = self._overflow_toolbar()
-        source = _component_widget_support_PageSettingsBar(
+        source = _component_widget_support_SettingsBar(
             icon_provider=None,
             event_bus=None,
             refresh_areas_fn=lambda _file_path: None,
@@ -368,8 +368,8 @@ class ToolbarOverflowTests(unittest.TestCase):
         action = add_overflow_widget(
             toolbar,
             source,
-            overflow_factory=lambda parent: PageSettingsOverflowWidget(source, parent),
-            text="Page settings",
+            overflow_factory=lambda parent: SettingsOverflowWidget(source, parent),
+            text="Settings",
         )
         host.resize(1200, 100)
         self.app.processEvents()

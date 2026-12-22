@@ -75,7 +75,7 @@ Test runs and checks are on demand, except the cheap guards, which run after eve
 
 Test gating and golden files: tests that need a live server, licensed files, a native desktop or minutes of runtime are skipped unless opted in. Every skip uses `tests/helpers/skips.py`: a named decorator (`requires_slow_tests`, `requires_sql_integration`, `requires_access`, `requires_native_windows_qt`, ...) or `skips.unless(condition, skips.REASON)`, decided before the test body runs; `skips.skip_now(REASON)` only for the runtime reasons in `RUNTIME_REASONS`. Every reason is a constant that starts with "Requires", names the variable or capability and says how to enable it, and `tests/architecture/test_skip_rules.py` rejects `unittest.skip*`, `skipTest`, `SkipTest`, `expectedFailure` and unknown reasons. A setup failure (Access could not create a database, a misconfigured opted-in SQL run) fails, never skips. The switches (`OSTV_SLOW_TESTS=1` for the full-size 20,000-segment scenarios, about 20 s each; `OSTV_SQL_INTEGRATION`, `OSTV_SQL_CLIENT_INTEGRATION` and `OSTV_SQL_LIFECYCLE_TESTS` with their `OSTV_SQL_*` variables for the live SQL Server tests, which create, drop and verify the removal of their own `OSTV_IT_*` database on localhost only; `QT_QPA_PLATFORM=windows`; `OSTV_REFERENCE_MDB`, a copy only; the licensed S-100/S101 sheets; the presentation corpus), their safety rules and commands are listed under "Optional switches" in `tests/README.md`; `python tools\summarize_skips.py <log>` groups the skips of a verbose run by reason. Golden files are change detectors generated from production, not independent specifications. `tests/mcp_server/server_surface_golden.json` and `tests/mcp_takeoff/tool_catalog_golden.json` are rewritten only with an explicit flag after the production change (`python -m tests.mcp_server.test_server --regenerate-surface-golden`, `python -m tests.mcp_takeoff.test_tool_catalog --regenerate-tool-catalog-golden`), reviewed together with the diff of the golden, and never regenerated just to make a failing run pass. `tests/infrastructure/mdb/access_reference_ddl_golden.json` and `tests/helpers/mdb/ost_attribute_order_golden.py` are edited by hand, deliberately, when the Access or OST format knowledge changes.
 
-C++ extensions require Visual Studio 2022 or 2026 (CMake picks the newest installed), CMake, and Qt 6.10.2 at `C:\Qt\6.10.2\msvc2022_64`. `.\scripts\setup-cpp.ps1` configures `cpp_extensions/build` and builds every native module; when calling CMake by hand in Windows PowerShell, quote a `-D` option whose value has a dot (`'-DCMAKE_POLICY_VERSION_MINIMUM=3.5'`), or PowerShell splits it at the dot. After a native source change, rebuild that module's target, or every target (the 13 modules the app imports, listed under C++ modules below): `cmake --build cpp_extensions/build --config Release --target ost_geometry ost_renderer ost_pdf ost_pdf_writer ost_earcut ost_dxf ost_image ost_cab ost_winevent ost_geom_utils ost_snap ost_coord_transform ost_linear_geom`; the post-build step copies each `.pyd` to its destination. `.pyd` files are not tracked, so a source change without a rebuild, or a binary copied in from another build, leaves an old binary in place: `tests/architecture/test_native_binding_contract.py` compares every module with the names its nanobind source binds and fails naming the module, the missing members and the rebuild command (never make it skip), and `scripts/build.ps1` and `scripts/build-visualizer.ps1` call `Invoke-NativeModuleBuild` (`scripts/native-module-build.psm1`: an incremental build of every target, then that test) before Nuitka (`tests/integration/native/test_pdf_renderer.py` also skips itself when `pdf_renderer.cpp` is newer than the binary).
+C++ extensions require Visual Studio 2022 or 2026 (CMake picks the newest installed), CMake, and the Qt SDK (MSVC 2022 64-bit) in exactly the PySide6 version pinned in `requirements.txt`, now Qt 6.10.2, at `C:\Qt\6.10.2\msvc2022_64` or where the `QT6_DIR` environment variable points. CMake, `setup-cpp.ps1` and the release builds stop with a message that names the folder, the version found and the version needed when the SDK is missing or different (`Assert-QtInstallation` in `scripts/native-dependency-install.psm1`); upgrade PySide6 and the SDK together. `.\scripts\setup-cpp.ps1` configures `cpp_extensions/build` and builds every native module; when calling CMake by hand in Windows PowerShell, quote a `-D` option whose value has a dot (`'-DCMAKE_POLICY_VERSION_MINIMUM=3.5'`), or PowerShell splits it at the dot. After a native source change, rebuild that module's target, or every target (the 14 modules the app imports, listed under C++ modules below): `cmake --build cpp_extensions/build --config Release --target ost_geometry ost_renderer ost_pdf ost_pdf_writer ost_earcut ost_dxf ost_image ost_cab ost_winevent ost_geom_utils ost_snap ost_coord_transform ost_linear_geom ost_dock`; the post-build step copies each `.pyd` to its destination. `.pyd` files are not tracked, so a source change without a rebuild, or a binary copied in from another build, leaves an old binary in place: `tests/architecture/test_native_binding_contract.py` compares every module with the names its nanobind source binds and fails naming the module, the missing members and the rebuild command (never make it skip), and `scripts/build.ps1` and `scripts/build-visualizer.ps1` call `Invoke-NativeModuleBuild` (`scripts/native-module-build.psm1`: an incremental build of every target, then that test) before Nuitka (`tests/integration/native/test_pdf_renderer.py` also skips itself when `pdf_renderer.cpp` is newer than the binary).
 PySide6 6.10.2 and the downloaded PDFium/QPDF archives are exact-version inputs;
 the other Python requirements intentionally remain unpinned. Native archive URLs
 and SHA-256 digests must be updated together from the authoritative upstream
@@ -1198,7 +1198,7 @@ infrastructure ----------|
   -120 cm). `convert_elevation_in_name` rounds centimeters to two decimals before the
   whole-number check, so `1cm` converts to `1 cm`, not `1.00 cm`. Feet-only text such as
   a trailing `5'` and `2cm 4m` keep their previous handling.
-- Main's horizontal Takeoff strip uses `Config.hidden_takeoff_toolbar_items` and
+- Main's Takeoff strip (one dock toolbar per tool group) uses `Config.hidden_takeoff_toolbar_items` and
   the ordered descriptors in `plan_tool_registry`. Options owns drafts until
   Apply/OK; ConfigService and APP_CONFIG_UPDATED own persistence and live
   projection. Hide toolbar presentation actions through the toolbar-owned
@@ -1209,10 +1209,52 @@ infrastructure ----------|
   live overflow widgets; an ancestor toolbar's disabled state is not that intent.
   Failed Options saves restore the previous Config snapshot without publishing
   success, so the existing draft and reset flows can retry persistence.
-  Keep the navigation spacer only when both sides contain visible controls, and collapse
-  an empty strip. Unknown saved IDs are retained but ignored; defaults clear the
+  A group's toolbar becomes unavailable (`DockHost.set_item_available`) with its
+  last visible control; that never changes the saved layout or the user's own
+  show/hide choice. Unknown saved IDs are retained but ignored; defaults clear the
   hidden list. This preference does not customize workspace toolbars or detached
   surfaces, and Tools > Options remains available for recovery.
+- Docking: each main tab page (Projects, Takeoff, Summary) holds one `DockHost`
+  (`presentation/components/dock_host.py`), a thin adapter over the C++ module
+  `ost_dock` (`cpp_extensions/src/dock/`). Do not use QDockWidget or
+  `QMainWindow.addToolBar` for anything inside a tab; only the Main toolbar
+  stays in the main window (`ContentToolBar`, which keeps a toolbar of a
+  `QMainWindow` as wide as its buttons and paints it like the dock
+  toolbars). `layout_model` is the single source of the layout
+  and has no Qt; the widgets only project it, synchronously, without timers.
+  Every item keeps one home slot; floating and hidden at the edge are modes on
+  top of it, so docking again is exact. A drag changes nothing before the
+  release, and Escape, a lost button, a dialog or a hidden tab ends it.
+  Floats, slide-outs and drop indicators are top-level windows, because the
+  native 3D view would cover child widgets. Colors come from the palette only.
+- Add a dock item: put its key and text in `presentation/utils/dock_items.py`
+  (the View menu, the grip menu and the state getters follow `DOCK_TOOLBARS`),
+  call `DockHost.add_toolbar` or `add_panel` in `ComponentBuilder` before
+  `remember_default_layout`, and give a wide widget a vertical form through
+  `QToolBar.orientationChanged` (combos: `fit_combo_to_orientation`). Never
+  reuse a key: saved layouts use it. Renaming one needs a higher
+  `WorkspaceState.CURRENT_SCHEMA_VERSION` and a step in `workspace_state.py`
+  like `_RENAMED_TOOLBARS`, which renames the ids in older files silently.
+  Toolbar names follow the reference application: Main, Navigation, View,
+  Tools, Annotation, Zoom, Settings, Overlay, Takeoff Tools. Add a toolbar to
+  `tests/integration/docking/test_takeoff_toolbars.py` and a panel to
+  `tests/integration/docking/test_sidebar_panels.py`. After a change to the
+  docking code, also run a few thousand seeds of `test_dock_hunt` and
+  `test_sidebar_panel_hunt` (`python -B -m <module> <first> <last>`).
+- Dock layouts are saved per tab under `dock_layouts` in `workspace_state.json`
+  as the versioned text of the model (`LAYOUT_VERSION` in `layout_model.hpp`;
+  raise it when the format changes). The host is the only source of a dock
+  toolbar's visibility. A layout that cannot be read, or a main-window state Qt
+  refuses, copies the whole file byte for byte to
+  `workspace_state.unreadable-<hash>.json`, logs one WARNING that names the
+  copy, and that part starts with its default. View > Reset Layout
+  (`MainWindow.reset_dock_layout`) returns every tab to its default and must
+  always work.
+- Qt's offscreen plugin crashes when a main window is destroyed after a second
+  top-level window of it was painted (the Windows plugin does not), so a test
+  that floats an item calls `reset_layout()` before its window goes away. With
+  the native 3D view in the window also set `AA_DontCreateNativeWidgetSiblings`
+  for the test (see `SidebarPanelCase`).
 - Restorable workspace shell state belongs in `workspace_state.json`.
   Detached-window capture preserves the previous geometry/state while the window
   is hidden, including initial Page loading. Capture visible geometry/state
@@ -1233,15 +1275,33 @@ infrastructure ----------|
   Classes use their configured initial sizes. Do not store these values in
   QSettings or as opaque Qt geometry. Standard Qt dialogs retain their native
   sizing behavior and are not brought into this application-dialog policy.
-- The Pan sidebar is a mini-map of only the Main plan view, whose visibility (default
-  hidden) and height persist in `WorkspaceState.takeoff_workspace` as
-  `pan_sidebar_visible` and `left_column_pan_first_sizes`, that pans with `centerOn`
+- The Pan sidebar is a mini-map of only the Main plan view, hidden by default, that
+  pans with `centerOn`
   only once the view state is stable (showing the view's read-only predicted camera
   while the view is hidden and loading), never changes zoom or writes a Page's
   `zoom_fac`/`current_x`/`current_y`, and sets its open/closed hand cursors on its
   own widget only.
-- In the left column the Conditions pane (stretch 1) absorbs height changes from the
-  Pan handle and window resizes while the Layers pane (stretch 0) keeps its height.
+- The Pan, Conditions and Layers sidebars are dock panels (`SIDEBAR_PANELS` in
+  `dock_items.py`) of the Takeoff tab, stacked in that order on the left by
+  default. The dock layout alone stores their place, sizes and visibility;
+  `MainWindow` reads and sets it through the host, and
+  `item_visibility_changed` keeps the shared toggle actions (View menu, View
+  toolbar, grip menu) in step. A panel keeps its length in pixels; of the shown
+  panels in an area, the one with the highest `stretch` (Conditions, then
+  Layers, then Pan) takes the rest, and dragging a splitter never overwrites
+  the stored length of a panel that only fills the rest. `least_width` keeps a
+  column at 320 or wider; a column never takes the room the opposite column or
+  the central view needs. Never call `show()`, `hide()` or `setVisible()` on
+  the content of a panel.
+- A floating or slid-out panel is a tool window of the dock host. Code that asks
+  which window owns the focus must treat it as the main window
+  (`DockHost.owns_window`, see `resolve_current_area_selection_context`).
+- Files before schema version five kept the sidebars in `takeoff_workspace`
+  (three visibility flags, `takeoff_splitter_sizes`, `left_splitter_sizes`,
+  `left_column_pan_first_sizes`). `SavedSidebars` carries them to
+  `WorkspaceStateCoordinator._restore_saved_sidebars`, which puts them into the
+  restored or default layout once; a missing or unusable value keeps the
+  default. A save before that writes them back with version four.
 - `ost_pdf.PDFRenderer` keeps the two most recently loaded PDFium pages per
   instance (`page_loads()` counts real loads); render, frame, info, size, path
   and text calls on the same page reuse the parsed page instead of calling
@@ -2660,8 +2720,9 @@ infrastructure ----------|
   A live check against a real server is never part of the suite.
 - The 3D control strip (`SectionCutControls`: section cuts, Edges, Tower
   crane) is one row with a Fixed vertical policy. Its height follows the
-  toolbar given to `set_height_reference` (the takeoff page/tool/zoom/scale
-  toolbar when docked, the window toolbar when detached) and the viewer takes
+  toolbar given to `set_height_reference` while that toolbar is horizontal (the
+  Navigation toolbar when docked, the window toolbar when detached) and the
+  viewer takes
   the remaining height. Do not give it a hard-coded height.
 
 ## MCP Guardrails
@@ -2964,6 +3025,7 @@ Rule-driven helpers, one per concern. Exception messages with words (`TRY003`) a
 | `ost_snap` | `presentation/components/plan_view/components/` | Placement snap-to-line grid index |
 | `ost_coord_transform` | `domain/services/` | Coordinate math |
 | `ost_linear_geom` | `presentation/visualization/core/geometry/` | Linear geometry and curves |
+| `ost_dock` | `presentation/components/` | Dockable toolbars and panels; compiled against the PySide6 Qt version, and its import fails on another one |
 
 ## Text Annotation Lifecycle
 

@@ -75,9 +75,10 @@ class _Shell(QtWidgets.QMainWindow):
         super().__init__()
         self.plan_view = _PlanWidget("main-page", self)
         self.focus_child = QtWidgets.QLineEdit(self.plan_view)
-        self._page_settings_bar = _PageSettings("main-area", self)
+        self._settings_bar = _PageSettings("main-area", self)
         self._annotation_view_manager = _Manager()
         self._view_window_manager = _Manager()
+        self._dock_hosts = {}
 
     @staticmethod
     def is_takeoff_tab_active():
@@ -86,8 +87,8 @@ class _Shell(QtWidgets.QMainWindow):
     def get_takeoff_plan_view(self):
         return self.plan_view
 
-    def get_page_settings_bar(self):
-        return self._page_settings_bar
+    def get_settings_bar(self):
+        return self._settings_bar
 
 
 def _controller(shell):

@@ -39,8 +39,8 @@ from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
 )
 from tests.presentation.coordinators.ui_event_coordinator_support import (
     FakeMainWindow,
-    FakePageSettingsBar,
     FakeProjectData,
+    FakeSettingsBar,
     FakeSidebar,
     FakeTakeoffSidebar,
     FakeToolbar,
@@ -59,7 +59,7 @@ def _selected_bid_coordinator(database_id, bid_uid):
     coordinator.ui_state_manager = SelectedUiState()
     coordinator.project_data = FakeProjectData()
     coordinator.takeoff_sidebar = FakeTakeoffSidebar()
-    coordinator._page_settings_bar = FakePageSettingsBar()
+    coordinator._settings_bar = FakeSettingsBar()
     coordinator._viewer = FakeViewer()
     coordinator._sidebar = FakeSidebar()
     coordinator._toolbar = FakeToolbar()
@@ -148,8 +148,8 @@ def _record_aggregate_loads(coordinator, data, sidebar, takeoffs, rig):
         original_rebuild()
 
     sidebar.refresh_conditions_from_memory = rebuild
-    coordinator._page_settings_bar.get_selected_area_uid = lambda: ""
-    coordinator._page_settings_bar.load_bid_areas = lambda *args, **kwargs: (
+    coordinator._settings_bar.get_selected_area_uid = lambda: ""
+    coordinator._settings_bar.load_bid_areas = lambda *args, **kwargs: (
         area_loads.append(kwargs["areas_with_takeoff"])
     )
     coordinator._deferred_persistence = SimpleNamespace(
@@ -233,7 +233,7 @@ class AggregateProjectionWorkflowTests(unittest.TestCase):
         ):
             counts.clear()
         coordinator.takeoff_sidebar.calls.clear()
-        coordinator._page_settings_bar.calls.clear()
+        coordinator._settings_bar.calls.clear()
         coordinator._viewer.plan_pages.clear()
         widget.load_conditions(rig.conditions, {}, "Bid")
         if has_condition:
@@ -267,7 +267,7 @@ class AggregateProjectionWorkflowTests(unittest.TestCase):
         self.assertEqual(widget._condition_items["c1"].text(2), "2")
         self.assertEqual(rig.summaries[-1].children[0].values.quantity1, 2)
         self.assertEqual(
-            coordinator._page_settings_bar.calls[-1],
+            coordinator._settings_bar.calls[-1],
             ({"area-new"}, {"area-new"}),
         )
         self.assertEqual(

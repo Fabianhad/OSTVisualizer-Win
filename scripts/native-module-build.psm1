@@ -1,4 +1,5 @@
 Set-StrictMode -Version Latest
+Import-Module (Join-Path $PSScriptRoot 'native-dependency-install.psm1') -Force
 
 # The .pyd files are not tracked: a release build first brings every native
 # module up to date with its source, then checks that each one exposes what its
@@ -13,6 +14,8 @@ function Invoke-NativeModuleBuild {
     if (-not (Test-Path $NativeBuildDir)) {
         throw "Native build directory not found: $NativeBuildDir. Run scripts\setup-cpp.ps1 first."
     }
+
+    Assert-QtInstallation -ProjectRoot $ProjectRoot | Out-Null
 
     Write-Host "Building native modules..." -ForegroundColor Cyan
     cmake --build $NativeBuildDir --config Release --parallel

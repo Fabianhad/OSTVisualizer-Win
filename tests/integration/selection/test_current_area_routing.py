@@ -195,7 +195,7 @@ class CurrentAreaSelectionRoutingTests(unittest.TestCase):
         self.assertEqual(self.shell.plan_view.selected_areas, ["main-area"])
 
     def test_main_view_without_selected_area_selects_with_no_area_filter(self):
-        self.shell._page_settings_bar._area_uid = ""
+        self.shell._settings_bar._area_uid = ""
         warning = self._select_with_focus(
             _area_routing_support__controller(self.shell),
             self.shell.focus_child,

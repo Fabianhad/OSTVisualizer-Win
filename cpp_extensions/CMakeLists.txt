@@ -65,13 +65,29 @@ set(GLAD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/glad")
 add_library(glad STATIC ${GLAD_DIR}/src/glad.c)
 target_include_directories(glad PUBLIC ${GLAD_DIR}/include)
 
+# ost_dock and ost_renderer share the Qt libraries PySide6 loads, so the SDK
+# must have exactly the PySide6 version pinned in requirements.txt.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../requirements.txt" PYSIDE6_PIN REGEX "^PySide6==")
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" OST_QT_VERSION "${PYSIDE6_PIN}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../requirements.txt")
+
 # Qt6 — override with -DQT6_DIR=... or QT6_DIR environment variable
 if(NOT QT6_DIR)
     if(DEFINED ENV{QT6_DIR})
         set(QT6_DIR "$ENV{QT6_DIR}")
     else()
-        set(QT6_DIR "C:/Qt/6.10.2/msvc2022_64")
+        set(QT6_DIR "C:/Qt/${OST_QT_VERSION}/msvc2022_64")
     endif()
+endif()
+
+set(OST_QT_HELP "Install Qt ${OST_QT_VERSION} for MSVC 2022 64-bit with the Qt online installer, or point QT6_DIR (environment variable or -DQT6_DIR=...) at its msvc2022_64 folder.")
+if(NOT EXISTS "${QT6_DIR}/lib/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake")
+    message(FATAL_ERROR "No Qt SDK with Qt Widgets was found at ${QT6_DIR}. ${OST_QT_HELP}")
+endif()
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
+find_package(Qt6 REQUIRED COMPONENTS Widgets PATHS "${QT6_DIR}" NO_DEFAULT_PATH)
+if(NOT Qt6_VERSION STREQUAL OST_QT_VERSION)
+    message(FATAL_ERROR "The Qt SDK at ${QT6_DIR} is version ${Qt6_VERSION}, but PySide6 ${OST_QT_VERSION} needs Qt ${OST_QT_VERSION}. ${OST_QT_HELP}")
 endif()
 
 # Output root for dev copies
@@ -426,4 +442,51 @@ install(TARGETS ost_linear_geom
 add_custom_command(TARGET ost_linear_geom POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:ost_linear_geom>
         ${OST_ROOT}/ost_visualizer/presentation/visualization/core/geometry/$<TARGET_FILE_NAME:ost_linear_geom>
+)
+
+# =============================================================================
+# Target 14: ost_dock (Dockable Toolbars and Panels)
+# =============================================================================
+set(DOCK_SOURCES
+    src/module_dock.cpp
+    src/dock/dock_host.cpp
+    src/dock/dock_host.hpp
+    src/dock/dock_widgets.cpp
+    src/dock/dock_widgets.hpp
+    src/dock/layout_geometry.cpp
+    src/dock/layout_model.cpp
+    src/dock/layout_model.hpp
+    src/dock/layout_text.cpp
+)
+list(TRANSFORM DOCK_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE DOCK_DIGEST_FILES)
+string(REPLACE ";" "|" DOCK_DIGEST_LIST "${DOCK_DIGEST_FILES}")
+set(DOCK_DIGEST_HEADER "${CMAKE_BINARY_DIR}/ost_dock_generated/dock_digest.h")
+add_custom_command(
+    OUTPUT "${DOCK_DIGEST_HEADER}"
+    COMMAND ${CMAKE_COMMAND} "-DOUT=${DOCK_DIGEST_HEADER}" "-DFILES=${DOCK_DIGEST_LIST}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/dock_digest.cmake"
+    DEPENDS ${DOCK_DIGEST_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/dock_digest.cmake"
+    VERBATIM
+)
+
+nanobind_add_module(ost_dock
+    ${DOCK_SOURCES}
+    "${DOCK_DIGEST_HEADER}"
+)
+
+set_target_properties(ost_dock PROPERTIES AUTOMOC ON)
+set_source_files_properties("${DOCK_DIGEST_HEADER}" PROPERTIES SKIP_AUTOMOC ON)
+target_include_directories(ost_dock PRIVATE src "${CMAKE_BINARY_DIR}/ost_dock_generated")
+target_compile_options(ost_dock PRIVATE ${COMMON_COMPILE_OPTIONS} /permissive- /Zc:__cplusplus)
+target_compile_definitions(ost_dock PRIVATE ${COMMON_COMPILE_DEFINITIONS})
+target_link_libraries(ost_dock PRIVATE Qt6::Widgets)
+
+install(TARGETS ost_dock
+    LIBRARY DESTINATION ost_visualizer/presentation/components
+    RUNTIME DESTINATION ost_visualizer/presentation/components
+)
+
+add_custom_command(TARGET ost_dock POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:ost_dock>
+        ${OST_ROOT}/ost_visualizer/presentation/components/$<TARGET_FILE_NAME:ost_dock>
 )

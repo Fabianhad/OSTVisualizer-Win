@@ -44,6 +44,9 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
 }
 Write-Host "  CMake: $(cmake --version | Select-Object -First 1)" -ForegroundColor Green
 
+$QtVersion = Assert-QtInstallation -ProjectRoot $ProjectRoot
+Write-Host "  Qt SDK: $QtVersion" -ForegroundColor Green
+
 # =============================================================================
 # Download PDFium
 # =============================================================================

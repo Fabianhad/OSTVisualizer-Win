@@ -126,31 +126,6 @@ class FakeDetachedWindow:
             self.installed_filters.remove(event_filter)
 
 
-class FakeSplitterForSidebarSizes:
-    def __init__(self, sizes=None, height=898, width=None, visible=True):
-        self._sizes = list(sizes or [0, 0])
-        self._height = height
-        self._width = height if width is None else width
-        self._visible = visible
-        self.applied_sizes = []
-
-    def sizes(self):
-        return list(self._sizes)
-
-    def height(self):
-        return self._height
-
-    def width(self):
-        return self._width
-
-    def isVisible(self):
-        return self._visible
-
-    def setSizes(self, sizes):
-        self._sizes = list(sizes)
-        self.applied_sizes.append(list(sizes))
-
-
 class FakeCheckAction:
     def __init__(self):
         self.checked = False

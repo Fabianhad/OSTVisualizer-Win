@@ -243,7 +243,7 @@ class TargetedRefreshOwnershipTests(unittest.TestCase):
                         main._sidebar = Mock(spec=SidebarCoordinator)
                         main._viewer = Mock(spec=ViewerSyncCoordinator)
                         main._sync_page_info_status = Mock()
-                        main._update_page_settings_bar = Mock()
+                        main._update_settings_bar = Mock()
                         main._apply_pending_hotlink_named_view_focus = Mock()
                         main._request_or_defer_mesh_refresh = Mock()
                         main._is_summary_tab_active = lambda: True

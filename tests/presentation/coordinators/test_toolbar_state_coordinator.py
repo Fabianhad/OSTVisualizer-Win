@@ -635,7 +635,7 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
         coordinator.set_select_all_action(actions.select_all)
         coordinator.set_undo_action(actions.undo)
         coordinator.set_undo_service(Undo())
-        coordinator.set_page_settings_bar(PageSettings())
+        coordinator.set_settings_bar(PageSettings())
         coordinator.set_plan_view_handler(Handler())
         coordinator.set_tab_widget(_IndexWidget(TAB_INDEX_TAKEOFF))
         coordinator.set_view_stack(_IndexWidget(1))

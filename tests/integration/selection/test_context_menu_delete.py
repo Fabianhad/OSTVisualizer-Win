@@ -232,7 +232,7 @@ class ContextMenuDeleteKeepsSelectionTests(unittest.TestCase):
             project_data_svc=data,
             project_write_svc=write,
             annotation_write_svc=container.get("annotation_write_service"),
-            page_settings_bar=_PageBar(),
+            settings_bar=_PageBar(),
             undo_svc=undo,
             event_bus=event_bus,
             ui_access_manager=_AllowAll(),

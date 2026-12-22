@@ -20,7 +20,7 @@ class NativeDestinationTests(unittest.TestCase):
     def test_every_built_module_installs_and_copies_to_its_canonical_folder(self):
         modules = set(check_architecture._NB_MODULE_RE.findall(self.text))
         self.assertEqual(modules, set(check_architecture.PYD_ALLOWED_DIRS))
-        self.assertEqual(len(modules), 13)
+        self.assertEqual(len(modules), 14)
         installs = {
             target: check_architecture._DESTINATION_RE.findall(body)
             for target, body in check_architecture._INSTALL_RE.findall(self.text)

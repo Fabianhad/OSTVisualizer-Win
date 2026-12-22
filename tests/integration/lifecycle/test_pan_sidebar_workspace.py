@@ -92,22 +92,11 @@ class PanSidebarWorkspaceTests(unittest.TestCase):
                 if win is not None:
                     self.app.sendPostedEvents(win, QtCore.QEvent.Type.DeferredDelete)
 
-    def saved_takeoff_workspace(self):
-        return json.loads(self.state_path.read_text(encoding="utf-8"))[
-            "takeoff_workspace"
-        ]
-
     def test_the_main_plan_view_is_bound_and_the_pan_sidebar_starts_hidden(self):
         with self.window() as win:
             self.assertFalse(win.is_pan_sidebar_visible())
             self.assertFalse(win.get_pan_toggle_action().isChecked())
             self.assertIs(win._pan_sidebar._plan_view, win.plan_view)
-            self.assertIs(win.get_left_column_splitter().widget(0), win._pan_sidebar)
-            left = win.get_left_splitter()
-            self.assertIs(win.get_left_column_splitter().widget(1), left)
-            self.assertIs(left.widget(0), win._conditions_sidebar)
-            self.assertIs(left.widget(1), win._bid_layers_sidebar)
-            self.assertEqual(left.minimumWidth(), 320)
 
     def test_the_button_the_menu_and_the_setter_stay_in_sync(self):
         with self.window() as win:
@@ -148,115 +137,6 @@ class PanSidebarWorkspaceTests(unittest.TestCase):
                 [ACTION_PAN_SIDEBAR, ACTION_CONDITIONS_SIDEBAR, ACTION_LAYERS_SIDEBAR],
             )
 
-    def test_showing_the_pan_sidebar_with_the_other_sidebars_hidden_shows_the_column(
-        self,
-    ):
-        with self.window() as win:
-            win.show()
-            win.set_conditions_sidebar_visible(False)
-            win.set_layers_sidebar_visible(False)
-            self.app.processEvents()
-            self.assertTrue(win.get_left_splitter().isHidden())
-            self.assertTrue(win.get_left_column_splitter().isHidden())
-            win.set_pan_sidebar_visible(True)
-            self.app.processEvents()
-            self.assertFalse(win.get_left_column_splitter().isHidden())
-            self.assertFalse(win._pan_sidebar.isHidden())
-            self.assertTrue(win.get_left_splitter().isHidden())
-            win.set_pan_sidebar_visible(False)
-            self.app.processEvents()
-            self.assertTrue(win.get_left_column_splitter().isHidden())
-
-    def test_showing_the_pan_sidebar_restores_a_usable_height(self):
-        with self.window() as win:
-            win.show()
-            win.tab_widget.setCurrentIndex(TAB_INDEX_TAKEOFF)
-            self.app.processEvents()
-            win.set_pan_sidebar_visible(True)
-            self.app.processEvents()
-            pan, top = win.get_left_column_splitter_sizes()
-            self.assertGreater(top, 0)
-            self.assertAlmostEqual(pan, PAN_SIDEBAR_DEFAULT_HEIGHT, delta=2)
-
-    def test_the_pan_sidebar_alone_takes_the_whole_column_height(self):
-        with self.window() as win:
-            win.show()
-            win.tab_widget.setCurrentIndex(TAB_INDEX_TAKEOFF)
-            win.set_conditions_sidebar_visible(False)
-            win.set_layers_sidebar_visible(False)
-            self.app.processEvents()
-            win.set_pan_sidebar_visible(True)
-            self.app.processEvents()
-            pan, top = win.get_left_column_splitter_sizes()
-            self.assertEqual(top, 0)
-            self.assertGreaterEqual(pan, win.get_left_column_splitter().height() - 2)
-
-    def test_showing_the_pan_sidebar_again_restores_its_last_height(self):
-        with self.window() as win:
-            win.show()
-            win.tab_widget.setCurrentIndex(TAB_INDEX_TAKEOFF)
-            self.app.processEvents()
-            win.set_pan_sidebar_visible(True)
-            self.app.processEvents()
-            total = sum(win.get_left_column_splitter_sizes())
-            win.set_left_column_splitter_sizes([300, total - 300])
-            win.set_pan_sidebar_visible(False)
-            self.app.processEvents()
-            win.set_pan_sidebar_visible(True)
-            self.app.processEvents()
-            pan, _top = win.get_left_column_splitter_sizes()
-            self.assertAlmostEqual(pan, 300, delta=4)
-
-    def test_visibility_and_vertical_size_persist_across_a_restart(self):
-        with self.window() as first:
-            first.show()
-            self.app.processEvents()
-            first.set_pan_sidebar_visible(True)
-            self.app.processEvents()
-            total = sum(first.get_left_column_splitter_sizes())
-            first.set_left_column_splitter_sizes([260, total - 260])
-            self.app.processEvents()
-            first._workspace_state_coordinator.flush()
-            saved = self.saved_takeoff_workspace()
-        self.assertIs(saved["pan_sidebar_visible"], True)
-        self.assertEqual(len(saved["left_column_pan_first_sizes"]), 2)
-        self.assertGreater(saved["left_column_pan_first_sizes"][0], 0)
-        with self.window() as second:
-            self.assertTrue(second.is_pan_sidebar_visible())
-            self.assertTrue(second.get_pan_toggle_action().isChecked())
-            second.show()
-            self.app.processEvents()
-            sizes = second.get_left_column_splitter_sizes()
-            self.assertGreater(sizes[0], 0)
-            self.assertAlmostEqual(
-                sizes[0] / sum(sizes),
-                saved["left_column_pan_first_sizes"][0]
-                / sum(saved["left_column_pan_first_sizes"]),
-                delta=0.15,
-            )
-
-    def test_a_hidden_pan_sidebar_persists_as_hidden_and_keeps_its_last_size(self):
-        with self.window() as first:
-            first.show()
-            first.set_pan_sidebar_visible(True)
-            self.app.processEvents()
-            first._workspace_state_coordinator.flush()
-            visible_sizes = self.saved_takeoff_workspace()[
-                "left_column_pan_first_sizes"
-            ]
-            first.set_pan_sidebar_visible(False)
-            self.app.processEvents()
-            first._workspace_state_coordinator.flush()
-            saved = self.saved_takeoff_workspace()
-        self.assertIs(saved["pan_sidebar_visible"], False)
-        self.assertEqual(saved["left_column_pan_first_sizes"], visible_sizes)
-        with self.window() as second:
-            self.assertFalse(second.is_pan_sidebar_visible())
-            second.set_pan_sidebar_visible(True)
-            second.show()
-            self.app.processEvents()
-            self.assertGreater(second.get_left_column_splitter_sizes()[0], 0)
-
     def test_old_workspace_files_without_the_keys_start_with_the_sidebar_hidden(self):
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         self.state_path.write_text(
@@ -287,18 +167,6 @@ class PanSidebarWorkspaceTests(unittest.TestCase):
                 side_effect=lambda *a: requests.append(a),
             ):
                 win.get_pan_toggle_action().setChecked(True)
-            self.assertTrue(requests)
-
-    def test_moving_the_column_splitter_requests_a_workspace_save(self):
-        with self.window() as win:
-            requests = []
-            coordinator = win._workspace_state_coordinator
-            with patch.object(
-                coordinator._save_timer,
-                "start",
-                side_effect=lambda *a: requests.append(a),
-            ):
-                win.get_left_column_splitter().splitterMoved.emit(10, 1)
             self.assertTrue(requests)
 
     def test_reset_to_defaults_hides_the_pan_sidebar(self):
@@ -332,114 +200,10 @@ class PanSidebarWorkspaceTests(unittest.TestCase):
         )
         with self.window() as win:
             self.show_like_startup_then_open_takeoff(win)
-            pan, top = win.get_left_column_splitter_sizes()
-            self.assertLess(pan, 300)
-            self.assertGreater(top, pan)
-            win._workspace_state_coordinator.flush()
-            saved = self.saved_takeoff_workspace()
-        self.assertNotIn("left_column_splitter_sizes", saved)
-        self.assertEqual(len(saved["left_column_pan_first_sizes"]), 2)
-
-    def test_short_or_corrupt_size_lists_never_collapse_the_top_sidebars(self):
-        for sizes in ([500], ["a", 5], [], [0, 0], [-4]):
-            with self.subTest(sizes=sizes):
-                self.write_workspace(
-                    pan_sidebar_visible=True, left_column_pan_first_sizes=sizes
-                )
-                with self.window() as win:
-                    self.show_like_startup_then_open_takeoff(win)
-                    pan, top = win.get_left_column_splitter_sizes()
-                    self.assertGreater(pan, 0)
-                    self.assertGreater(top, 0)
-
-    def test_oversized_size_lists_use_only_the_two_panes(self):
-        self.write_workspace(
-            pan_sidebar_visible=True, left_column_pan_first_sizes=[100, 200, 300]
-        )
-        with self.window() as win:
-            self.show_like_startup_then_open_takeoff(win)
-            pan, top = win.get_left_column_splitter_sizes()
-            self.assertGreater(pan, 0)
-            self.assertGreater(top, 0)
-
-    def test_saved_sizes_survive_a_startup_where_the_takeoff_tab_is_inactive(self):
-        self.write_workspace(
-            pan_sidebar_visible=True, left_column_pan_first_sizes=[260, 440]
-        )
-        with self.window() as win:
-            self.show_like_startup_then_open_takeoff(win)
-            pan, _top = win.get_left_column_splitter_sizes()
-            self.assertAlmostEqual(pan, 260, delta=4)
-            win.resize(1300, 900)
-            self.app.processEvents()
-            self.assertAlmostEqual(
-                win.get_left_column_splitter_sizes()[0], 260, delta=4
-            )
-
-    def test_showing_the_pan_sidebar_alone_restores_the_sidebar_column_width(self):
-        with self.window() as win:
-            win.resize(1600, 900)
-            win.show()
-            win.tab_widget.setCurrentIndex(TAB_INDEX_TAKEOFF)
-            self.app.processEvents()
-            total = sum(win.get_takeoff_splitter_sizes())
-            win.set_takeoff_splitter_sizes([410, total - 410])
-            self.app.processEvents()
-            self.assertAlmostEqual(win.get_takeoff_splitter_sizes()[0], 410, delta=4)
-            win.set_conditions_sidebar_visible(False)
-            win.set_layers_sidebar_visible(False)
-            self.app.processEvents()
-            self.assertEqual(win.get_takeoff_splitter_sizes()[0], 0)
-            win.set_pan_sidebar_visible(True)
-            self.app.processEvents()
-            self.assertAlmostEqual(win.get_takeoff_splitter_sizes()[0], 410, delta=4)
-            self.assertFalse(win.get_left_column_splitter().isHidden())
-
-    def test_showing_the_pan_sidebar_expands_a_column_the_user_collapsed(self):
-        with self.window() as win:
-            win.show()
-            win.tab_widget.setCurrentIndex(TAB_INDEX_TAKEOFF)
-            self.app.processEvents()
-            total = sum(win.get_takeoff_splitter_sizes())
-            win.set_takeoff_splitter_sizes([0, total])
-            self.app.processEvents()
-            self.assertEqual(win.get_takeoff_splitter_sizes()[0], 0)
-            win.set_pan_sidebar_visible(True)
-            self.app.processEvents()
-            self.assertGreater(win.get_takeoff_splitter_sizes()[0], 0)
-            self.assertGreater(win.get_left_column_splitter_sizes()[0], 0)
-
-    def test_a_size_list_with_the_wrong_length_leaves_the_column_unchanged(self):
-        with self.window() as win:
-            win.show()
-            win.tab_widget.setCurrentIndex(TAB_INDEX_TAKEOFF)
-            win.set_pan_sidebar_visible(True)
-            self.app.processEvents()
-            before = win.get_left_column_splitter_sizes()
-            for sizes in ([], [300], [50, 60, 70], [0, 0]):
-                with self.subTest(sizes=sizes):
-                    win.set_left_column_splitter_sizes(sizes)
-                    self.app.processEvents()
-                    self.assertEqual(win.get_left_column_splitter_sizes(), before)
-
-    def test_hiding_all_three_sidebars_keeps_the_saved_column_width(self):
-        with self.window() as win:
-            win.show()
-            win.tab_widget.setCurrentIndex(TAB_INDEX_TAKEOFF)
-            win.set_pan_sidebar_visible(True)
-            self.app.processEvents()
-            win._workspace_state_coordinator.flush()
-            width = self.saved_takeoff_workspace()["takeoff_splitter_sizes"][0]
-            self.assertGreater(width, 0)
-            win.set_pan_sidebar_visible(False)
-            win.set_conditions_sidebar_visible(False)
-            win.set_layers_sidebar_visible(False)
-            self.app.processEvents()
-            self.assertTrue(win.get_left_column_splitter().isHidden())
-            win._workspace_state_coordinator.flush()
-            saved = self.saved_takeoff_workspace()
-        self.assertEqual(saved["takeoff_splitter_sizes"][0], width)
-        self.assertIs(saved["pan_sidebar_visible"], False)
+            pan = win._pan_sidebar.parentWidget()
+            conditions = win._conditions_sidebar.parentWidget()
+            self.assertEqual(pan.height(), PAN_SIDEBAR_DEFAULT_HEIGHT)
+            self.assertLess(pan.y(), conditions.y())
 
     def test_the_pan_toggle_keeps_its_state_across_tab_switches_and_follows_the_tab(
         self,
@@ -520,111 +284,6 @@ class PanSidebarWorkspaceTests(unittest.TestCase):
             self.assertAlmostEqual(predicted.y(), actual.y(), delta=2.0)
             self.assertAlmostEqual(predicted.width(), actual.width(), delta=2.0)
             self.assertAlmostEqual(predicted.height(), actual.height(), delta=2.0)
-
-    def open_takeoff_with_pan(self, win):
-        win.show()
-        win.tab_widget.setCurrentIndex(TAB_INDEX_TAKEOFF)
-        win.set_pan_sidebar_visible(True)
-        self.app.processEvents()
-        column_height = sum(win.get_left_column_splitter_sizes())
-        win.set_left_column_splitter_sizes([200, column_height - 200])
-        self.app.processEvents()
-        left_height = sum(win.get_left_splitter_sizes())
-        win.set_left_splitter_sizes([left_height // 2, left_height - left_height // 2])
-        self.app.processEvents()
-
-    def pane_heights(self, win):
-        return (
-            win._pan_sidebar.height(),
-            win._conditions_sidebar.height(),
-            win._bid_layers_sidebar.height(),
-        )
-
-    def drag_top_handle(self, win, delta):
-        column = win.get_left_column_splitter()
-        column.moveSplitter(column.sizes()[0] + delta, 1)
-        self.app.processEvents()
-
-    def test_dragging_the_top_handle_only_resizes_the_adjacent_panes(self):
-        for delta in (-60, 60):
-            with self.subTest(delta=delta), self.window() as win:
-                self.open_takeoff_with_pan(win)
-                pan, conditions, layers = self.pane_heights(win)
-                split = win.get_left_splitter_sizes()
-                self.drag_top_handle(win, delta)
-                new_pan, new_conditions, new_layers = self.pane_heights(win)
-                self.assertAlmostEqual(new_pan, pan + delta, delta=2)
-                self.assertAlmostEqual(new_conditions, conditions - delta, delta=2)
-                self.assertEqual(new_layers, layers)
-                self.assertEqual(win.get_left_splitter_sizes()[1], split[1])
-
-    def test_dragging_the_top_handle_with_conditions_hidden_resizes_only_layers(self):
-        for delta in (-50, 50):
-            with self.subTest(delta=delta), self.window() as win:
-                self.open_takeoff_with_pan(win)
-                win.set_conditions_sidebar_visible(False)
-                self.app.processEvents()
-                pan, _conditions, layers = self.pane_heights(win)
-                self.drag_top_handle(win, delta)
-                new_pan, _new_conditions, new_layers = self.pane_heights(win)
-                self.assertAlmostEqual(new_pan, pan + delta, delta=2)
-                self.assertAlmostEqual(new_layers, layers - delta, delta=2)
-
-    def test_dragging_the_top_handle_with_layers_hidden_resizes_only_conditions(self):
-        for delta in (-50, 50):
-            with self.subTest(delta=delta), self.window() as win:
-                self.open_takeoff_with_pan(win)
-                win.set_layers_sidebar_visible(False)
-                self.app.processEvents()
-                pan, conditions, _layers = self.pane_heights(win)
-                self.drag_top_handle(win, delta)
-                new_pan, new_conditions, _new_layers = self.pane_heights(win)
-                self.assertAlmostEqual(new_pan, pan + delta, delta=2)
-                self.assertAlmostEqual(new_conditions, conditions - delta, delta=2)
-
-    def test_showing_and_hiding_the_pan_sidebar_keeps_the_layers_height(self):
-        with self.window() as win:
-            self.open_takeoff_with_pan(win)
-            layers = win._bid_layers_sidebar.height()
-            win.set_pan_sidebar_visible(False)
-            self.app.processEvents()
-            self.assertEqual(win._bid_layers_sidebar.height(), layers)
-            win.set_pan_sidebar_visible(True)
-            self.app.processEvents()
-            self.assertEqual(win._bid_layers_sidebar.height(), layers)
-
-    def test_resizing_the_window_keeps_the_pan_and_layers_heights(self):
-        with self.window() as win:
-            self.open_takeoff_with_pan(win)
-            pan, conditions, layers = self.pane_heights(win)
-            win.resize(win.width(), win.height() + 120)
-            self.app.processEvents()
-            new_pan, new_conditions, new_layers = self.pane_heights(win)
-            self.assertEqual(new_pan, pan)
-            self.assertEqual(new_layers, layers)
-            self.assertGreater(new_conditions, conditions)
-            win.resize(win.width(), win.height() - 120)
-            self.app.processEvents()
-            self.assertEqual(self.pane_heights(win), (pan, conditions, layers))
-
-    def test_sizes_after_a_top_handle_drag_survive_a_restart(self):
-        with self.window() as first:
-            self.open_takeoff_with_pan(first)
-            self.drag_top_handle(first, -40)
-            layers = first._bid_layers_sidebar.height()
-            first._workspace_state_coordinator.flush()
-            saved = self.saved_takeoff_workspace()
-        with self.window() as second:
-            self.show_like_startup_then_open_takeoff(second)
-            self.assertEqual(
-                second.get_left_splitter_sizes()[1], saved["left_splitter_sizes"][1]
-            )
-            self.assertAlmostEqual(second._bid_layers_sidebar.height(), layers, delta=3)
-            self.assertAlmostEqual(
-                second.get_left_column_splitter_sizes()[0],
-                saved["left_column_pan_first_sizes"][0],
-                delta=3,
-            )
 
     def test_the_menu_actions_use_the_shared_toggle_icon(self):
         with self.window() as win:

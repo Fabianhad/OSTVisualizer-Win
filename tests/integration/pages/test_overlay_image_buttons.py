@@ -17,14 +17,14 @@ from tests.integration.selection.real_window_support import (
 
 def _real_window_on_the_plan_view(testcase):
     real = RealWindow(testcase)
-    # The takeoff tab opens on the 3D view; the overlay tools act on the 2D plan.
+    # The takeoff tab opens on the 3D view; the Overlay toolbar acts on the 2D plan.
     real.window.get_view_stack().setCurrentIndex(1)
     pump(1.0)
     return real
 
 
 class OverlayImageButtonTests(unittest.TestCase):
-    """The overlay tools' Select and Remove buttons on a real window and a
+    """The Overlay toolbar's Select and Remove buttons on a real window and a
     generated Access bid."""
 
     @classmethod

@@ -80,14 +80,13 @@ from .builders.component_builder import (
     ComponentBuildServices,
     MenuDependencies,
 )
+from .components.dock_host import DockHost
 from .components.progress_dialog import ProgressDialog, ProgressReporter
 from .config import (
     DEFAULT_WINDOW_HEIGHT,
     DEFAULT_WINDOW_WIDTH,
     MAIN_MARGINS,
     NO_SPACING,
-    PAN_SIDEBAR_DEFAULT_HEIGHT,
-    SIDEBAR_MIN_WIDTH,
     TAB_INDEX_SUMMARY,
     TAB_INDEX_TAKEOFF,
 )
@@ -158,13 +157,10 @@ from .texts import (
     MAIN_WINDOW_TITLE_IMPORT_ERROR,
     MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
     MAIN_WINDOW_TITLE_SQL_COLLABORATION,
-    OVERLAY_TOOLS_TOOLBAR_LABEL,
-    PLAN_TOOLS_TOOLBAR_LABEL,
     PROGRESS_DIALOG_LABEL_DATABASE_SETUP,
     PROGRESS_DIALOG_LABEL_IMPORTING,
     PROGRESS_DIALOG_NAME_NEW_DATABASE,
     SHOW_TOOLBARS_MENU_TITLE,
-    VIEW_TOOLBAR_LABEL,
 )
 from .utils.annotation_defaults import (
     get_annotation_style_for_tool as get_active_annotation_style_for_tool,
@@ -173,6 +169,17 @@ from .utils.annotation_defaults import (
     set_annotation_styles_by_tool as set_active_annotation_styles_by_tool,
 )
 from .utils.annotation_style_controls import apply_annotation_tool_icon_color
+from .utils.dock_items import (
+    CONDITIONS_PANEL,
+    DOCK_TAB_TAKEOFF,
+    DOCK_TOOLBARS,
+    LAYERS_PANEL,
+    OVERLAY_TOOLBAR_KEY,
+    PAN_PANEL,
+    TAKEOFF_TOOLS_TOOLBAR_KEY,
+    VIEW_TOOLBAR_KEY,
+    DockPanelSpec,
+)
 from .utils.messagebox import (
     register_shutdown_probe,
     show_error,
@@ -185,9 +192,6 @@ from .utils.qt_lifecycle import delete_later_if_valid
 from .utils.qt_window_icon_provider import QtWindowIconProvider
 from .utils.themed_icon import rebuild_all_icons
 from .utils.window_title import format_main_window_title
-
-_SPLITTER_PANE_COUNT = 2
-
 
 logger = logging.getLogger(__name__)
 
@@ -204,9 +208,9 @@ def _focus_is_within(widget: QtWidgets.QWidget | None) -> bool:
 class MainWindow(QtWidgets.QMainWindow):
     update_dialog_requested = Signal(object)
     MAIN_TOOLBAR_KEY = "main_toolbar"
-    VIEW_TOOLBAR_KEY = "view_toolbar"
-    PLAN_TOOLS_TOOLBAR_KEY = "plan_tools_toolbar"
-    OVERLAY_TOOLS_TOOLBAR_KEY = "overlay_tools_toolbar"
+    VIEW_TOOLBAR_KEY = VIEW_TOOLBAR_KEY
+    TAKEOFF_TOOLS_TOOLBAR_KEY = TAKEOFF_TOOLS_TOOLBAR_KEY
+    OVERLAY_TOOLBAR_KEY = OVERLAY_TOOLBAR_KEY
     _application_shutdown_finalized = False
     _shutdown_hidden_windows: tuple[QtWidgets.QWidget, ...] = ()
     _close_guard: WaitingChangesCloseGuard | None = None
@@ -378,21 +382,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.opengl_viewer = components.opengl_viewer
         self.plan_view = components.plan_view
         self._view_stack = components.view_stack
-        self._plan_tools_toolbar = components.plan_tools_toolbar
+        self._takeoff_tools_toolbar = components.takeoff_tools_toolbar
         self._plan_tool_actions = components.plan_tool_actions
-        self._overlay_tools_toolbar = components.overlay_tools_toolbar
+        self._overlay_toolbar = components.overlay_toolbar
         self._view_toolbar = components.view_toolbar
         self._main_toolbar = components.main_toolbar
         self._takeoff_toolbar_visibility = components.takeoff_toolbar_visibility
+        self._dock_hosts = components.dock_hosts
         self._cover_sheet_button = components.cover_sheet_button
         self._view_2d_action = components.view_2d_action
         self._view_3d_action = components.view_3d_action
-        self._takeoff_splitter = components.takeoff_splitter
-        self._last_takeoff_splitter_sizes = self.get_takeoff_splitter_sizes()
-        self._left_splitter = components.left_splitter
-        self._last_left_splitter_sizes = self.get_left_splitter_sizes()
-        self._left_column_splitter = components.left_column_splitter
-        self._last_left_column_splitter_sizes = []
         self._pan_sidebar = components.pan_sidebar
         self._pan_toggle_action = components.pan_toggle_action
         self._layers_toggle_action = components.layers_toggle_action
@@ -403,7 +402,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._conditions_sidebar = components.conditions_sidebar
         self._condition_summary_tab = components.condition_summary_tab
         self._bid_layers_sidebar = components.bid_layers_sidebar
-        self._page_settings_bar = components.page_settings_bar
+        self._settings_bar = components.settings_bar
+        self._panel_toggle_actions = {
+            PAN_PANEL.key: self._pan_toggle_action,
+            CONDITIONS_PANEL.key: self._conditions_toggle_action,
+            LAYERS_PANEL.key: self._layers_toggle_action,
+        }
         self._layers_toggle_action.toggled.connect(self.set_layers_sidebar_visible)
         self._conditions_toggle_action.toggled.connect(
             self.set_conditions_sidebar_visible
@@ -412,9 +416,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self._pan_sidebar.bind_plan_view(self.plan_view)
         self._workspace_toolbar_visibility = {
             self.MAIN_TOOLBAR_KEY: True,
-            self.VIEW_TOOLBAR_KEY: True,
-            self.PLAN_TOOLS_TOOLBAR_KEY: True,
-            self.OVERLAY_TOOLS_TOOLBAR_KEY: True,
         }
         self._syncing_toolbar_visibility = False
         self._main_toolbar.visibilityChanged.connect(
@@ -422,20 +423,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.MAIN_TOOLBAR_KEY, visible
             )
         )
-        self._plan_tools_toolbar.visibilityChanged.connect(
-            lambda visible: self._on_workspace_toolbar_visibility_changed(
-                self.PLAN_TOOLS_TOOLBAR_KEY, visible
-            )
+        self._dock_hosts[DOCK_TAB_TAKEOFF].item_menu_requested.connect(
+            self._show_toolbars_menu
         )
-        self._overlay_tools_toolbar.visibilityChanged.connect(
-            lambda visible: self._on_workspace_toolbar_visibility_changed(
-                self.OVERLAY_TOOLS_TOOLBAR_KEY, visible
-            )
-        )
-        self._view_toolbar.visibilityChanged.connect(
-            lambda visible: self._on_workspace_toolbar_visibility_changed(
-                self.VIEW_TOOLBAR_KEY, visible
-            )
+        self._dock_hosts[DOCK_TAB_TAKEOFF].item_visibility_changed.connect(
+            self._on_dock_item_visibility_changed
         )
         self._annotation_view_manager.set_visibility_changed_callback(
             self._on_annotation_window_visibility_changed
@@ -498,7 +490,7 @@ class MainWindow(QtWidgets.QMainWindow):
         components.cover_sheet_button.clicked.connect(
             self.handlers.cover_sheet.open_cover_sheet
         )
-        self.handlers.ui_event.set_page_settings_bar(components.page_settings_bar)
+        self.handlers.ui_event.set_settings_bar(components.settings_bar)
         self.handlers.ui_event.set_select_action(components.select_action)
         self.handlers.ui_event.set_place_action(components.place_action)
         self.handlers.ui_event.set_annotation_tool_actions(
@@ -1854,12 +1846,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self._workspace_state_coordinator.on_takeoff_workspace_activated()
 
     def get_workspace_toolbar_visibility_state(self) -> dict[str, bool]:
-        return dict(self._workspace_toolbar_visibility)
+        host = self._dock_hosts[DOCK_TAB_TAKEOFF]
+        return {
+            **self._workspace_toolbar_visibility,
+            **{spec.key: host.is_item_visible(spec.key) for spec in DOCK_TOOLBARS},
+        }
 
     def set_workspace_toolbar_visibility_state(self, state: dict[str, bool]) -> None:
-        for key in self._workspace_toolbar_visibility:
+        for key in self.get_workspace_toolbar_visibility_state():
             if key in state:
-                self._workspace_toolbar_visibility[key] = bool(state[key])
+                self._set_workspace_toolbar_visible(key, bool(state[key]))
         self._apply_workspace_toolbar_visibility()
 
     def get_annotation_style_for_tool(self, annotation_type: str) -> AnnotationStyle:
@@ -1980,35 +1976,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self._set_workspace_toolbar_preference(key, visible)
 
     def _set_workspace_toolbar_preference(self, key: str, visible: bool) -> None:
-        self._workspace_toolbar_visibility[key] = bool(visible)
+        self._set_workspace_toolbar_visible(key, bool(visible))
         self._apply_workspace_toolbar_visibility()
         self._workspace_state_coordinator.request_save()
 
-    def _set_toolbar_visible(
-        self, toolbar: QtWidgets.QToolBar, key: str, available: bool
-    ) -> None:
-        visible = available and self._workspace_toolbar_visibility[key]
-        toolbar.setVisible(visible)
+    def _set_workspace_toolbar_visible(self, key: str, visible: bool) -> None:
+        if key in self._workspace_toolbar_visibility:
+            self._workspace_toolbar_visibility[key] = visible
+        else:
+            self._dock_hosts[DOCK_TAB_TAKEOFF].set_item_visible(key, visible)
 
     def _apply_workspace_toolbar_visibility(self) -> None:
         self._syncing_toolbar_visibility = True
         try:
-            takeoff_active = self.is_takeoff_tab_active()
-            self._set_toolbar_visible(self._main_toolbar, self.MAIN_TOOLBAR_KEY, True)
-            self._set_toolbar_visible(
-                self._plan_tools_toolbar,
-                self.PLAN_TOOLS_TOOLBAR_KEY,
-                takeoff_active,
-            )
-            self._set_toolbar_visible(
-                self._overlay_tools_toolbar,
-                self.OVERLAY_TOOLS_TOOLBAR_KEY,
-                takeoff_active,
-            )
-            self._set_toolbar_visible(
-                self._view_toolbar,
-                self.VIEW_TOOLBAR_KEY,
-                takeoff_active,
+            self._main_toolbar.setVisible(
+                self._workspace_toolbar_visibility[self.MAIN_TOOLBAR_KEY]
             )
         finally:
             self._syncing_toolbar_visibility = False
@@ -2040,23 +2022,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.MAIN_TOOLBAR_KEY,
                 MAIN_TOOLBAR_LABEL,
             ),
-            (
-                self.VIEW_TOOLBAR_KEY,
-                VIEW_TOOLBAR_LABEL,
-            ),
-            (
-                self.PLAN_TOOLS_TOOLBAR_KEY,
-                PLAN_TOOLS_TOOLBAR_LABEL,
-            ),
-            (
-                self.OVERLAY_TOOLS_TOOLBAR_KEY,
-                OVERLAY_TOOLS_TOOLBAR_LABEL,
-            ),
+            *((spec.key, spec.label) for spec in DOCK_TOOLBARS),
         )
+        visibility = self.get_workspace_toolbar_visibility_state()
         for key, label in toolbar_entries:
             action = menu.addAction(label)
             action.setCheckable(True)
-            action.setChecked(self._workspace_toolbar_visibility[key])
+            action.setChecked(visibility[key])
             action.setEnabled(
                 key == self.MAIN_TOOLBAR_KEY or self.is_takeoff_tab_active()
             )
@@ -2065,13 +2037,27 @@ class MainWindow(QtWidgets.QMainWindow):
                     toolbar_key, checked
                 )
             )
+        menu.addSeparator()
+        menu.addActions(list(self._panel_toggle_actions.values()))
         return menu
+
+    def _show_toolbars_menu(self, position: QtCore.QPoint) -> None:
+        menu = self.createPopupMenu()
+        menu.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(position)
+
+    def get_dock_hosts(self) -> dict[str, DockHost]:
+        return dict(self._dock_hosts)
+
+    def reset_dock_layout(self) -> None:
+        for host in self._dock_hosts.values():
+            host.reset_layout()
 
     def get_workspace_toolbars(self) -> list[QtWidgets.QToolBar]:
         return [
             self._main_toolbar,
-            self._plan_tools_toolbar,
-            self._overlay_tools_toolbar,
+            self._takeoff_tools_toolbar,
+            self._overlay_toolbar,
             self._view_toolbar,
         ]
 
@@ -2081,14 +2067,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def get_view_stack(self):
         return self._view_stack
 
-    def get_left_splitter(self) -> QtWidgets.QSplitter:
-        return self._left_splitter
-
     def get_project_tree(self) -> QtWidgets.QTreeWidget:
         return self.project_view.top_tree
-
-    def get_takeoff_splitter(self) -> QtWidgets.QSplitter:
-        return self._takeoff_splitter
 
     def get_layers_toggle_action(self) -> QtGui.QAction:
         return self._layers_toggle_action
@@ -2098,9 +2078,6 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def get_pan_toggle_action(self) -> QtGui.QAction:
         return self._pan_toggle_action
-
-    def get_left_column_splitter(self) -> QtWidgets.QSplitter:
-        return self._left_column_splitter
 
     def get_mesh_window_action(self) -> QtGui.QAction:
         return self._mesh_window_action
@@ -2123,8 +2100,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def get_takeoff_plan_view(self):
         return self.plan_view
 
-    def get_page_settings_bar(self):
-        return self._page_settings_bar
+    def get_settings_bar(self):
+        return self._settings_bar
 
     @staticmethod
     def _widget_top_level(
@@ -2160,6 +2137,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 owner = active_window
         else:
             owner = focus_top_level or active_window
+        if any(host.owns_window(owner) for host in self._dock_hosts.values()):
+            owner = self
         if any(owner is window for window in detached_windows):
             target = owner.current_area_selection_target()
             if target is None:
@@ -2175,19 +2154,19 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self.is_takeoff_tab_active():
             return CurrentAreaSelectionContext(parent=self)
         plan_view = self.get_takeoff_plan_view()
-        page_settings_bar = self.get_page_settings_bar()
+        settings_bar = self.get_settings_bar()
         if (
             plan_view is None
-            or page_settings_bar is None
+            or settings_bar is None
             or not isValid(plan_view)
-            or not isValid(page_settings_bar)
+            or not isValid(settings_bar)
             or not plan_view.current_page_uid
         ):
             return CurrentAreaSelectionContext(parent=self)
         return CurrentAreaSelectionContext(
             parent=self,
             plan_view=plan_view,
-            area_uid=page_settings_bar.get_selected_area_uid() or None,
+            area_uid=settings_bar.get_selected_area_uid() or None,
         )
 
     def get_active_takeoff_view(self) -> str:
@@ -2283,55 +2262,34 @@ class MainWindow(QtWidgets.QMainWindow):
             visible = True
         action.setVisible(visible)
 
-    def _sync_left_splitter_visibility(self) -> None:
-        left_shown = (
-            not self._conditions_sidebar.isHidden()
-            or not self._bid_layers_sidebar.isHidden()
-        )
-        self._left_splitter.setVisible(left_shown)
-        self._left_column_splitter.setVisible(
-            left_shown or not self._pan_sidebar.isHidden()
-        )
+    def _on_dock_item_visibility_changed(self, item_id: str, visible: bool) -> None:
+        toggle_action = self._panel_toggle_actions.get(item_id)
+        if toggle_action is not None:
+            toggle_action.setChecked(visible)
+
+    def _is_panel_visible(self, panel: DockPanelSpec) -> bool:
+        return self._dock_hosts[DOCK_TAB_TAKEOFF].is_item_visible(panel.key)
+
+    def _set_panel_visible(self, panel: DockPanelSpec, visible: bool) -> None:
+        self._dock_hosts[DOCK_TAB_TAKEOFF].set_item_visible(panel.key, visible)
 
     def is_pan_sidebar_visible(self) -> bool:
-        return not self._pan_sidebar.isHidden()
+        return self._is_panel_visible(PAN_PANEL)
 
     def set_pan_sidebar_visible(self, visible: bool) -> None:
-        visible = bool(visible)
-        if self._pan_toggle_action.isChecked() != visible:
-            self._pan_toggle_action.setChecked(visible)
-            return
-        self._pan_sidebar.setVisible(visible)
-        self._sync_left_splitter_visibility()
-        if visible:
-            self._ensure_sidebar_column_visible()
-            self._ensure_pan_pane_visible()
+        self._set_panel_visible(PAN_PANEL, bool(visible))
 
     def is_layers_sidebar_visible(self) -> bool:
-        return not self._bid_layers_sidebar.isHidden()
+        return self._is_panel_visible(LAYERS_PANEL)
 
     def set_layers_sidebar_visible(self, visible: bool) -> None:
-        visible = bool(visible)
-        if self._layers_toggle_action.isChecked() != visible:
-            self._layers_toggle_action.setChecked(visible)
-            return
-        self._bid_layers_sidebar.setVisible(visible)
-        self._sync_left_splitter_visibility()
-        if visible:
-            self._ensure_sidebar_pane_visible(1)
+        self._set_panel_visible(LAYERS_PANEL, bool(visible))
 
     def is_conditions_sidebar_visible(self) -> bool:
-        return not self._conditions_sidebar.isHidden()
+        return self._is_panel_visible(CONDITIONS_PANEL)
 
     def set_conditions_sidebar_visible(self, visible: bool) -> None:
-        visible = bool(visible)
-        if self._conditions_toggle_action.isChecked() != visible:
-            self._conditions_toggle_action.setChecked(visible)
-            return
-        self._conditions_sidebar.setVisible(visible)
-        self._sync_left_splitter_visibility()
-        if visible:
-            self._ensure_sidebar_pane_visible(0)
+        self._set_panel_visible(CONDITIONS_PANEL, bool(visible))
 
     def is_status_bar_visible(self) -> bool:
         return not self.status_panel.isHidden()
@@ -2344,55 +2302,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self._status_bar_action.blockSignals(False)
         self.status_panel.setVisible(visible)
 
-    def get_takeoff_splitter_sizes(self) -> list[int]:
-        sizes = [max(0, int(size)) for size in self._takeoff_splitter.sizes()]
-        if sizes[0] > 0:
-            self._last_takeoff_splitter_sizes = sizes
-        return sizes
-
-    def set_takeoff_splitter_sizes(self, sizes: list[int]) -> None:
-        if not sizes:
-            return
-        cleaned = [max(0, int(size)) for size in sizes]
-        if sum(cleaned) <= 0:
-            return
-        if cleaned[0] > 0:
-            self._last_takeoff_splitter_sizes = cleaned
-        self._takeoff_splitter.setSizes(cleaned)
-
-    def get_left_splitter_sizes(self) -> list[int]:
-        sizes = [max(0, int(size)) for size in self._left_splitter.sizes()]
-        if len(sizes) >= _SPLITTER_PANE_COUNT and sizes[0] > 0 and sizes[1] > 0:
-            self._last_left_splitter_sizes = sizes
-        return sizes
-
-    def set_left_splitter_sizes(self, sizes: list[int]) -> None:
-        if not sizes:
-            return
-        cleaned = [max(0, int(size)) for size in sizes]
-        if sum(cleaned) <= 0:
-            return
-        if len(cleaned) >= _SPLITTER_PANE_COUNT and cleaned[0] > 0 and cleaned[1] > 0:
-            self._last_left_splitter_sizes = cleaned
-        self._left_splitter.setSizes(cleaned)
-
-    def get_left_column_splitter_sizes(self) -> list[int]:
-        sizes = [max(0, int(size)) for size in self._left_column_splitter.sizes()]
-        if len(sizes) >= _SPLITTER_PANE_COUNT and sizes[0] > 0 and sizes[1] > 0:
-            self._last_left_column_splitter_sizes = sizes
-        return sizes
-
-    def set_left_column_splitter_sizes(self, sizes: list[int]) -> None:
-        cleaned = [max(0, int(size)) for size in sizes]
-        if len(cleaned) != _SPLITTER_PANE_COUNT or sum(cleaned) <= 0:
-            return
-        if cleaned[0] > 0 and cleaned[1] > 0:
-            self._last_left_column_splitter_sizes = cleaned
-        self._left_column_splitter.setSizes(cleaned)
-
     def get_takeoff_dropdown_popup_sizes(self) -> dict[str, list[int]]:
         sizes = {"main_page": self.takeoff_sidebar.get_popup_size()}
-        sizes.update(self._page_settings_bar.get_dropdown_popup_sizes())
+        sizes.update(self._settings_bar.get_dropdown_popup_sizes())
         for window in (self.get_annotation_window(), self.get_view_window()):
             if window is not None:
                 sizes.update(window.get_dropdown_popup_sizes())
@@ -2400,7 +2312,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def set_takeoff_dropdown_popup_sizes(self, sizes: dict[str, list[int]]) -> None:
         self.takeoff_sidebar.set_popup_size(sizes.get("main_page", []))
-        self._page_settings_bar.set_dropdown_popup_sizes(sizes)
+        self._settings_bar.set_dropdown_popup_sizes(sizes)
         for window in (self.get_annotation_window(), self.get_view_window()):
             if window is not None:
                 window.set_dropdown_popup_sizes(sizes)
@@ -2453,69 +2365,6 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def get_condition_summary_tab(self):
         return self._condition_summary_tab
-
-    def _ensure_left_splitter_pane_visible(self, index: int) -> None:
-        sizes = self.get_left_splitter_sizes()
-        if sizes[index] > 0:
-            return
-        total = max(sum(sizes), self._left_splitter.height(), 2)
-        if self._has_valid_left_splitter_sizes(self._last_left_splitter_sizes):
-            self._left_splitter.setSizes(
-                self._scale_left_splitter_sizes(self._last_left_splitter_sizes, total)
-            )
-            return
-        restored = min(max(1, total // 2), max(1, total - 1))
-        sizes[index] = restored
-        other_index = 1 - index
-        sizes[other_index] = max(1, total - restored)
-        self._left_splitter.setSizes(sizes)
-
-    def _ensure_pan_pane_visible(self) -> None:
-        sizes = self.get_left_column_splitter_sizes()
-        if len(sizes) < _SPLITTER_PANE_COUNT or sizes[0] > 0:
-            return
-        total = max(sum(sizes), self._left_column_splitter.height(), 2)
-        saved = self._last_left_column_splitter_sizes
-        if len(saved) >= _SPLITTER_PANE_COUNT and saved[0] > 0 and saved[1] > 0:
-            pan = round(total * saved[0] / (saved[0] + saved[1]))
-        else:
-            pan = PAN_SIDEBAR_DEFAULT_HEIGHT
-        pan = min(max(1, pan), max(1, total - 1))
-        self._left_column_splitter.setSizes([pan, max(1, total - pan)])
-
-    @staticmethod
-    def _has_valid_left_splitter_sizes(sizes: list[int]) -> bool:
-        return len(sizes) >= _SPLITTER_PANE_COUNT and sizes[0] > 0 and sizes[1] > 0
-
-    @staticmethod
-    def _scale_left_splitter_sizes(sizes: list[int], total: int) -> list[int]:
-        total = max(2, int(total))
-        saved_total = max(1, sizes[0] + sizes[1])
-        first = round(total * sizes[0] / saved_total)
-        first = min(max(1, first), total - 1)
-        return [first, total - first]
-
-    def _ensure_sidebar_column_visible(self) -> None:
-        sizes = self.get_takeoff_splitter_sizes()
-        if sizes[0] > 0:
-            return
-        total = max(sum(sizes), self._takeoff_splitter.width(), 2)
-        saved_sidebar_width = 0
-        if self._last_takeoff_splitter_sizes:
-            saved_sidebar_width = max(0, int(self._last_takeoff_splitter_sizes[0]))
-        restored = (
-            saved_sidebar_width
-            if saved_sidebar_width > 0
-            else max(SIDEBAR_MIN_WIDTH, total // 4)
-        )
-        restored = min(restored, max(1, total - 1))
-        sizes[0] = restored
-        sizes[1] = max(1, total - restored)
-        self._takeoff_splitter.setSizes(sizes)
-
-    def _ensure_sidebar_pane_visible(self, index: int) -> None:
-        self._ensure_sidebar_column_visible()
-        self._ensure_left_splitter_pane_visible(index)
 
     def get_active_takeoff_page_uid(self) -> str | None:
         page_uid = self.ui_state_manager.active_page_uid

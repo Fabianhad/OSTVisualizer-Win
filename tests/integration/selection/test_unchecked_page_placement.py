@@ -1146,7 +1146,7 @@ class FakeDeferredPersistence:
         return self.accepts_writes
 
 
-class FakePageSettingsBar:
+class FakeSettingsBar:
     def get_current_area_uid(self):
         return "0"
 
@@ -1385,7 +1385,7 @@ class UncheckedPagePlacementWorkflowTests(unittest.TestCase):
             project_data_svc=data,
             project_write_svc=FakeWriteService(),
             annotation_write_svc=None,
-            page_settings_bar=FakePageSettingsBar(),
+            settings_bar=FakeSettingsBar(),
             undo_svc=FakeUndoService(),
             event_bus=event_bus,
             deferred_persistence_manager=FakeDeferredPersistence(),

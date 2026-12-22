@@ -215,7 +215,7 @@ class PlanViewActionHandler:
         project_data_svc,
         project_write_svc,
         annotation_write_svc,
-        page_settings_bar,
+        settings_bar,
         undo_svc,
         event_bus,
         deferred_persistence_manager,
@@ -225,7 +225,7 @@ class PlanViewActionHandler:
         self._ui_state = ui_state_manager
         self._data_svc = project_data_svc
         self._write_svc = project_write_svc
-        self._page_settings_bar = page_settings_bar
+        self._settings_bar = settings_bar
         self._undo_svc = undo_svc
         self._event_bus = event_bus
         self._ui_access_manager = ui_access_manager
@@ -2526,7 +2526,7 @@ class PlanViewActionHandler:
         takeoff_uids = self._takeoff_uids_only(uids)
         if not db_path or not takeoff_uids:
             return
-        area_uid = self._page_settings_bar.get_current_area_uid()
+        area_uid = self._settings_bar.get_current_area_uid()
         bid_ref = self._ui_state.get_selected_bid_ref()
         if not bid_ref:
             return
@@ -3176,7 +3176,7 @@ class PlanViewActionHandler:
             return
         if not self._is_condition_placeable(condition_uid):
             return
-        area_uid = self._page_settings_bar.get_current_area_uid()
+        area_uid = self._settings_bar.get_current_area_uid()
         place_uids = self._ui_state.place_condition_uids
         target_uids = self._target_place_condition_uids(condition_uid, place_uids)
         label_extras = self._default_takeoff_label_extras()
@@ -3932,7 +3932,7 @@ class PlanViewActionHandler:
             return
         if not self._is_condition_placeable(condition_uid):
             return
-        area_uid = self._page_settings_bar.get_current_area_uid()
+        area_uid = self._settings_bar.get_current_area_uid()
         spec = InsertTakeoffSpec(
             condition_uid=condition_uid,
             page_uid=page_uid,
@@ -4206,7 +4206,7 @@ class PlanViewActionHandler:
         if not bid_ref or not placements:
             return
         uses_sql_queue = self._uses_sql_mutation_queue(bid_ref.file_path)
-        area_uid = self._page_settings_bar.get_current_area_uid()
+        area_uid = self._settings_bar.get_current_area_uid()
         specs = [
             InsertTakeoffSpec(
                 condition_uid=str(p["condition_uid"]),
@@ -5311,7 +5311,7 @@ class PlanViewActionHandler:
         page_uid = self._plan_view.current_page_uid or ""
         if not page_uid:
             return
-        area_uid = self._page_settings_bar.get_current_area_uid()
+        area_uid = self._settings_bar.get_current_area_uid()
         source_bid_uid = self._clipboard_svc.source_bid_uid
         all_items, clipboard_anns = self._permitted_paste_content(bid_ref)
         if not all_items and not clipboard_anns:

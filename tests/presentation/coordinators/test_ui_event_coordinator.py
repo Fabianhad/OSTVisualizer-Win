@@ -266,13 +266,13 @@ from tests.presentation.coordinators.ui_event_coordinator_support import (
     FakeMeshPlanSignaler,
     FakeMeshReceiver,
     FakeNav,
-    FakePageSettingsBar,
     FakePlacement,
     FakeProjectData,
     FakeProjectView,
     FakeRefreshNav,
     FakeRefreshSnapshot,
     FakeRefreshUiState,
+    FakeSettingsBar,
     FakeSidebar,
     FakeSignal,
     FakeSqlCollaboration,
@@ -347,9 +347,9 @@ from tests.presentation.coordinators.ui_event_coordinator_support import (
     FakeMeshPlanSignaler as CoordinatorFakeMeshPlanSignaler,
     FakeMeshReceiver as CoordinatorFakeMeshReceiver,
     FakeNav as CoordinatorFakeNav,
-    FakePageSettingsBar as CoordinatorFakePageSettingsBar,
     FakePlacement as CoordinatorFakePlacement,
     FakeProjectData as CoordinatorFakeProjectData,
+    FakeSettingsBar as CoordinatorFakeSettingsBar,
     FakeSidebar as CoordinatorFakeSidebar,
     FakeTakeoffSidebar as CoordinatorFakeTakeoffSidebar,
     FakeToolbar as CoordinatorFakeToolbar,
@@ -501,7 +501,7 @@ class UIEventCoordinatorChaosHarness:
         self.coordinator.ui_state_manager = CoordinatorFakeUiState(self.active_bid_ref)
         self.coordinator.project_data = CoordinatorFakeProjectData()
         self.coordinator.takeoff_sidebar = CoordinatorFakeTakeoffSidebar()
-        self.coordinator._page_settings_bar = CoordinatorFakePageSettingsBar()
+        self.coordinator._settings_bar = CoordinatorFakeSettingsBar()
         self.coordinator._viewer = CoordinatorFakeViewer()
         self.coordinator._sidebar = CoordinatorFakeSidebar()
         self.coordinator._toolbar = CoordinatorFakeToolbar()
@@ -991,7 +991,7 @@ class _UIEventCoordinatorTakeoffsChangedFixture(unittest.TestCase):
         coordinator._pending_takeoff_place_condition_uids = []
         coordinator._selected_takeoff_uids = ()
         coordinator._selection_projected_condition_uids = set()
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator._mesh_scene_dirty = False
         coordinator._dirty_mesh_page_uids = set()
         coordinator._pending_dirty_mesh_refresh = False
@@ -2633,7 +2633,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             uses_sql_collaboration_mutations=lambda _file_path: False
         )
         coordinator.main_window = MainWindow()
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator._takeoff_workspace_bid_ref = None
         coordinator._pending_takeoff_page_uids = None
         coordinator._pending_takeoff_active_page_uid = None
@@ -3336,7 +3336,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         self.assertEqual(coordinator._undo_service.active, [None])
         self.assertEqual(clear_bid_calls, [True])
 
-    def test_page_settings_bar_sync_stores_validated_area_uid(self):
+    def test_settings_bar_sync_stores_validated_area_uid(self):
         class UiState:
             selected_area_uid = ""
 
@@ -3350,7 +3350,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             def get_area_uids_with_takeoff_for_page(self, _page_uid):
                 return set()
 
-        class PageSettingsBar:
+        class SettingsBar:
             def __init__(self):
                 self.loaded = []
 
@@ -3372,9 +3372,9 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator.ui_state_manager = UiState()
         coordinator.project_data = ProjectData()
-        coordinator._page_settings_bar = PageSettingsBar()
-        coordinator._update_page_settings_bar("page-1")
-        self.assertEqual(coordinator._page_settings_bar.loaded[0][3], "deleted-area")
+        coordinator._settings_bar = SettingsBar()
+        coordinator._update_settings_bar("page-1")
+        self.assertEqual(coordinator._settings_bar.loaded[0][3], "deleted-area")
         self.assertEqual(coordinator.ui_state_manager.selected_area_uid, "")
 
     def test_layer_insert_completion_rejects_same_uid_bid_replacement(self):
@@ -4345,7 +4345,7 @@ class UIEventCoordinatorOnRemoteAreasChangedTests(
 ):
     """UIEventCoordinator._on_remote_areas_changed."""
 
-    def test_remote_area_change_refreshes_3d_even_without_page_settings_bar(self):
+    def test_remote_area_change_refreshes_3d_even_without_settings_bar(self):
         bid_ref = BidRef("sql-database", "bid-1")
         mesh_refreshes = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
@@ -4360,7 +4360,7 @@ class UIEventCoordinatorOnRemoteAreasChangedTests(
             get_selected_page_uids=lambda: ["page-1"]
         )
         coordinator._undo_service = None
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator._request_or_defer_mesh_refresh = lambda pages: (
             mesh_refreshes.append(list(pages))
         )
@@ -4406,7 +4406,7 @@ class UIEventCoordinatorOnRemoteAreasChangedTests(
             get_selected_page_uids=lambda: ["page-1"],
         )
         coordinator._undo_service = None
-        coordinator._page_settings_bar = area_bar
+        coordinator._settings_bar = area_bar
         scans = []
         coordinator.project_data.get_area_uids_with_takeoff = lambda: (
             scans.append(True) or {"new-area"}
@@ -4464,7 +4464,7 @@ class UIEventCoordinatorOnRemoteAreasChangedTests(
             get_selected_page_uids=lambda: ["page-1"],
         )
         coordinator._undo_service = None
-        coordinator._page_settings_bar = area_bar
+        coordinator._settings_bar = area_bar
         coordinator._refresh_takeoff_dependent_page_controls = (
             lambda _uid="", **kwargs: None
         )
@@ -4504,7 +4504,7 @@ class UIEventCoordinatorOnRemoteAreasChangedTests(
                 "invalidate-undo"
             ),
         )
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator._request_or_defer_mesh_refresh = lambda _pages: None
         coordinator._tab_widget = None
         coordinator._on_remote_areas_changed(
@@ -4538,7 +4538,7 @@ class UIEventCoordinatorOnRemoteAreasChangedTests(
                 "invalidate-undo"
             ),
         )
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator._request_or_defer_mesh_refresh = lambda pages: (
             mesh_refreshes.append(list(pages))
         )
@@ -4905,8 +4905,8 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
         coordinator.takeoff_sidebar = SimpleNamespace(
             restore_selection=lambda *_args: False
         )
-        coordinator._page_settings_bar = object()
-        coordinator._update_page_settings_bar = page_settings.append
+        coordinator._settings_bar = object()
+        coordinator._update_settings_bar = page_settings.append
         coordinator._sync_overlay_display_mode = lambda _page_uid: None
         coordinator._sync_navigation_for_active_page = lambda *_args: None
         coordinator._load_condition_summary = lambda: summary_refreshes.append(True)
@@ -4960,7 +4960,7 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
         coordinator.ui_state_manager = SelectedUiState()
         coordinator.project_data = FakeProjectData()
         coordinator.takeoff_sidebar = FakeTakeoffSidebar()
-        coordinator._page_settings_bar = FakePageSettingsBar()
+        coordinator._settings_bar = FakeSettingsBar()
         coordinator._viewer = FakeViewer()
         coordinator._sidebar = FakeSidebar()
         coordinator._toolbar = FakeToolbar()
@@ -5565,7 +5565,7 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
         coordinator.takeoff_sidebar = SimpleNamespace(
             restore_selection=lambda _pages, _active: None
         )
-        coordinator._update_page_settings_bar = lambda _page_uid: None
+        coordinator._update_settings_bar = lambda _page_uid: None
         coordinator._request_or_defer_mesh_refresh = lambda _pages: None
         coordinator._apply_pending_hotlink_named_view_focus = lambda **_kwargs: None
         coordinator._update_export_menu_state = lambda: None
@@ -5633,8 +5633,8 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
             set_page_has_takeoffs=lambda *_args: None,
             restore_selection=lambda *_args: None,
         )
-        coordinator._page_settings_bar = None
-        coordinator._update_page_settings_bar = lambda _page_uid: None
+        coordinator._settings_bar = None
+        coordinator._update_settings_bar = lambda _page_uid: None
         coordinator._sync_overlay_display_mode = lambda _page_uid: None
         coordinator._apply_pending_hotlink_named_view_focus = lambda **_kwargs: None
         mesh_refreshes = []
@@ -5718,8 +5718,8 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
             set_page_has_takeoffs=lambda *_args: None,
             restore_selection=lambda *_args: None,
         )
-        coordinator._page_settings_bar = None
-        coordinator._update_page_settings_bar = lambda _page_uid: None
+        coordinator._settings_bar = None
+        coordinator._update_settings_bar = lambda _page_uid: None
         coordinator._sync_overlay_display_mode = lambda _page_uid: None
         coordinator._sync_navigation_for_active_page = lambda *_args: None
         coordinator._request_or_defer_mesh_refresh = lambda *_args, **_kwargs: None
@@ -5791,7 +5791,7 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
         coordinator.takeoff_sidebar = SimpleNamespace(
             restore_selection=lambda _pages, _active: None
         )
-        coordinator._update_page_settings_bar = lambda _page_uid: None
+        coordinator._update_settings_bar = lambda _page_uid: None
         coordinator._request_or_defer_mesh_refresh = lambda _pages: None
         coordinator._apply_pending_hotlink_named_view_focus = lambda **_kwargs: None
         coordinator._update_export_menu_state = lambda: None
@@ -5897,7 +5897,7 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
                 (list(pages), active)
             )
         )
-        coordinator._update_page_settings_bar = lambda _page_uid: None
+        coordinator._update_settings_bar = lambda _page_uid: None
         coordinator._update_plan_view = lambda _page_uid: None
         coordinator._viewer = SimpleNamespace(clear_plan_view=lambda: None)
         coordinator._request_or_defer_mesh_refresh = lambda pages: (
@@ -5965,7 +5965,7 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
             cancel_pages=lambda *_args: None,
         )
         coordinator._undo_service = None
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator._sidebar = SimpleNamespace(
             load_takeoff_sidebar_from_memory=lambda *_args: None,
             bid_layers_sidebar=None,
@@ -5978,7 +5978,7 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
         coordinator.takeoff_sidebar = SimpleNamespace(
             restore_selection=restore_selection
         )
-        coordinator._update_page_settings_bar = lambda _page_uid: None
+        coordinator._update_settings_bar = lambda _page_uid: None
 
         def update_plan(page_uid):
             coordinator.plan_view.current_page_uid = page_uid
@@ -6064,7 +6064,7 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
             )
         )
         coordinator._bid_data_cache = {}
-        coordinator._update_page_settings_bar = lambda _page_uid: None
+        coordinator._update_settings_bar = lambda _page_uid: None
         coordinator._update_plan_view = lambda _page_uid: None
         coordinator._viewer = SimpleNamespace(clear_plan_view=lambda: None)
         coordinator._request_or_defer_mesh_refresh = lambda _pages: None
@@ -6143,7 +6143,7 @@ class UIEventCoordinatorOnRemoteBidContentChangedTests(
         )
         page_settings_clears = []
         quantity_refreshes = []
-        coordinator._page_settings_bar = SimpleNamespace(
+        coordinator._settings_bar = SimpleNamespace(
             clear_page=lambda: page_settings_clears.append(True)
         )
         coordinator._sidebar.update_conditions_quantities = lambda: (
@@ -7188,7 +7188,7 @@ class UIEventCoordinatorOnTakeoffsChangedTests(
         coordinator.ui_state_manager = FakeUiState()
         coordinator.project_data = FakeProjectData()
         coordinator.takeoff_sidebar = FakeTakeoffSidebar()
-        coordinator._page_settings_bar = FakePageSettingsBar()
+        coordinator._settings_bar = FakeSettingsBar()
         coordinator._viewer = FakeViewer()
         coordinator._sidebar = FakeSidebar()
         coordinator._toolbar = FakeToolbar()
@@ -7204,7 +7204,7 @@ class UIEventCoordinatorOnTakeoffsChangedTests(
         )
         self.assertEqual(coordinator.takeoff_sidebar.calls, [("page-1", True)])
         self.assertEqual(
-            coordinator._page_settings_bar.calls,
+            coordinator._settings_bar.calls,
             [({"0", "area-1"}, {"area-1"})],
         )
         self.assertEqual(coordinator._viewer.plan_pages, ["page-1"])
@@ -7225,7 +7225,7 @@ class UIEventCoordinatorOnTakeoffsChangedTests(
         coordinator.ui_state_manager = FakeUiState()
         coordinator.project_data = FakeProjectData()
         coordinator.takeoff_sidebar = FakeTakeoffSidebar()
-        coordinator._page_settings_bar = FakePageSettingsBar()
+        coordinator._settings_bar = FakeSettingsBar()
         coordinator._viewer = FakeViewer()
         coordinator._sidebar = FakeSidebar()
         coordinator._toolbar = FakeToolbar()
@@ -7260,7 +7260,7 @@ class UIEventCoordinatorOnTakeoffsChangedTests(
         self.assertEqual(coordinator._toolbar.refreshes, 1)
         self.assertEqual(len(scans), 1)
         self.assertEqual(
-            coordinator._page_settings_bar.calls, [({"0", "area-1"}, {"area-1"})]
+            coordinator._settings_bar.calls, [({"0", "area-1"}, {"area-1"})]
         )
         coordinator.ui_state_manager.get_selected_bid_ref = lambda: BidRef(
             "sql-db", "bid-1"
@@ -7276,7 +7276,7 @@ class UIEventCoordinatorOnTakeoffsChangedTests(
             for local in (False, True):
                 with self.subTest(deferred=deferred, local=local):
                     scans.clear()
-                    coordinator._page_settings_bar.calls.clear()
+                    coordinator._settings_bar.calls.clear()
                     coordinator.takeoff_sidebar.calls.clear()
                     coordinator._on_remote_bid_content_changed(
                         database_id="sql-db",
@@ -7288,7 +7288,7 @@ class UIEventCoordinatorOnTakeoffsChangedTests(
                     )
                     self.assertEqual(len(scans), 1)
                     self.assertEqual(
-                        coordinator._page_settings_bar.calls,
+                        coordinator._settings_bar.calls,
                         [({"0", "area-1"}, {"area-1"})],
                     )
                     self.assertEqual(
@@ -7304,7 +7304,7 @@ class UIEventCoordinatorOnTakeoffsChangedTests(
         coordinator.ui_state_manager = FakeUiState()
         coordinator.project_data = FakeProjectData()
         coordinator.takeoff_sidebar = FakeTakeoffSidebar()
-        coordinator._page_settings_bar = FakePageSettingsBar()
+        coordinator._settings_bar = FakeSettingsBar()
         coordinator._viewer = FakeViewer()
         coordinator._sidebar = FakeSidebar()
         coordinator._toolbar = FakeToolbar()
@@ -7323,7 +7323,7 @@ class UIEventCoordinatorOnTakeoffsChangedTests(
         coordinator.project_data = FakeProjectData()
         coordinator.project_data.selected_page_uids = []
         coordinator.takeoff_sidebar = FakeTakeoffSidebar()
-        coordinator._page_settings_bar = FakePageSettingsBar()
+        coordinator._settings_bar = FakeSettingsBar()
         coordinator._viewer = FakeViewer()
         coordinator._sidebar = FakeSidebar()
         coordinator._toolbar = FakeToolbar()
@@ -7342,7 +7342,7 @@ class UIEventCoordinatorOnTakeoffsChangedTests(
         coordinator.ui_state_manager = FakeUiState()
         coordinator.project_data = FakeProjectData()
         coordinator.takeoff_sidebar = FakeTakeoffSidebar()
-        coordinator._page_settings_bar = FakePageSettingsBar()
+        coordinator._settings_bar = FakeSettingsBar()
         coordinator._viewer = FakeViewer()
         coordinator._sidebar = FakeSidebar()
         coordinator._toolbar = FakeToolbar()
@@ -7359,7 +7359,7 @@ class UIEventCoordinatorOnTakeoffsChangedTests(
         coordinator.ui_state_manager = FakeUiState()
         coordinator.project_data = FakeProjectData()
         coordinator.takeoff_sidebar = FakeTakeoffSidebar()
-        coordinator._page_settings_bar = FakePageSettingsBar()
+        coordinator._settings_bar = FakeSettingsBar()
         coordinator._viewer = FakeViewer()
         coordinator._sidebar = FakeSidebar()
         coordinator._toolbar = FakeToolbar()
@@ -7377,7 +7377,7 @@ class UIEventCoordinatorOnTakeoffsChangedTests(
         coordinator.ui_state_manager = FakeUiState()
         coordinator.project_data = FakeProjectData()
         coordinator.takeoff_sidebar = FakeTakeoffSidebar()
-        coordinator._page_settings_bar = FakePageSettingsBar()
+        coordinator._settings_bar = FakeSettingsBar()
         coordinator._viewer = FakeViewer()
         coordinator._sidebar = FakeSidebar()
         coordinator._toolbar = FakeToolbar()
@@ -7416,7 +7416,7 @@ class UIEventCoordinatorOnTakeoffsChangedTests(
         coordinator.ui_state_manager = FakeUiState()
         coordinator.project_data = FakeProjectData()
         coordinator.takeoff_sidebar = FakeTakeoffSidebar()
-        coordinator._page_settings_bar = FakePageSettingsBar()
+        coordinator._settings_bar = FakeSettingsBar()
         coordinator._viewer = FakeViewer()
         coordinator._sidebar = FakeSidebar()
         coordinator._toolbar = FakeToolbar()
@@ -8469,7 +8469,7 @@ class UIEventCoordinatorSyncSelectionTests(_UIEventCoordinatorTakeoffsChangedFix
         coordinator._sidebar = SimpleNamespace(
             clear_sidebars=lambda: sidebar_clears.append(True)
         )
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator._takeoff_workspace_bid_ref = BidRef("db.mdb", "bid-1")
         coordinator._pending_takeoff_page_uids = None
         coordinator._pending_takeoff_active_page_uid = None
@@ -9736,8 +9736,8 @@ class UIEventCoordinatorDeleteCurrentPageTests(
             update_conditions_quantities=lambda: None,
         )
         coordinator._bid_data_cache = {}
-        coordinator._page_settings_bar = object()
-        coordinator._update_page_settings_bar = lambda _page_uid: None
+        coordinator._settings_bar = object()
+        coordinator._update_settings_bar = lambda _page_uid: None
         coordinator._sync_overlay_display_mode = lambda _page_uid: None
         coordinator._sync_navigation_for_active_page = lambda *_args: None
         coordinator._load_condition_summary = lambda: None
@@ -10111,7 +10111,7 @@ class UIEventCoordinatorFinishRefreshTests(_UIEventCoordinatorTakeoffsChangedFix
         coordinator._toolbar = FakeToolbar()
         coordinator._tab_widget = FakeTabWidget(index=TAB_INDEX_TAKEOFF)
         coordinator._sidebar = FakeSidebar()
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator._takeoff_workspace_bid_ref = bid_ref
         coordinator._pending_takeoff_page_uids = None
         coordinator._pending_takeoff_active_page_uid = None
@@ -10210,7 +10210,7 @@ class UIEventCoordinatorFinishRefreshTests(_UIEventCoordinatorTakeoffsChangedFix
         coordinator._view_stack = FakeViewStack(index=1)
         coordinator._status_panel = _CollaborationStatusPanel()
         coordinator._sidebar = FakeSidebar()
-        coordinator._page_settings_bar = object()
+        coordinator._settings_bar = object()
         coordinator._placement = FakePlacement()
         coordinator._takeoff_workspace_bid_ref = bid_ref
         coordinator._pending_takeoff_page_uids = None
@@ -10224,7 +10224,7 @@ class UIEventCoordinatorFinishRefreshTests(_UIEventCoordinatorTakeoffsChangedFix
         def append(page_uid):
             return page_settings.append(page_uid)
 
-        coordinator._update_page_settings_bar = append
+        coordinator._update_settings_bar = append
         coordinator._load_condition_summary = lambda: None
         coordinator._nav = FakeRefreshNav(snapshot)
         coordinator._nav.compute_state_for = NavigationStateMachine().compute_state_for
@@ -10910,7 +10910,7 @@ class SummaryTabCoordinatorTests(unittest.TestCase):
         coordinator._nav = FakeNav()
         coordinator._sidebar = fake_sidebar
         coordinator._tab_widget = FakeTabWidget()
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator._takeoff_workspace_bid_ref = bid_ref
         coordinator._selected_takeoff_uids = ()
         coordinator._selection_projected_condition_uids = set()
@@ -11234,7 +11234,7 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
             )
         )
         self._install_native_mesh_recorders(coordinator)
-        coordinator._update_page_settings_bar = lambda _page_uid: None
+        coordinator._update_settings_bar = lambda _page_uid: None
         coordinator._sync_overlay_display_mode = lambda _page_uid: None
         coordinator._update_plan_view = lambda _page_uid: None
         coordinator._sidebar = SimpleNamespace(
@@ -11263,7 +11263,7 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
     def test_clearing_active_page_clears_stale_page_settings_projection(self):
         coordinator, _pages = self._make_view_state_coordinator()
         page_settings_clears = []
-        coordinator._page_settings_bar = SimpleNamespace(
+        coordinator._settings_bar = SimpleNamespace(
             clear_page=lambda: page_settings_clears.append(True)
         )
         coordinator._prepare_plan_for_authoritative_refresh = lambda: None
@@ -11290,7 +11290,7 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
     def test_active_page_switch_recovers_stale_placement_cursor_mismatch(self):
         coordinator, _pages = self._make_view_state_coordinator()
         coordinator.plan_view.cursor_mode = "rotate"
-        coordinator._update_page_settings_bar = lambda _page_uid: None
+        coordinator._update_settings_bar = lambda _page_uid: None
         coordinator._sync_overlay_display_mode = lambda _page_uid: None
         coordinator._update_plan_view = lambda _page_uid: None
         coordinator._sidebar = SimpleNamespace(
@@ -12535,7 +12535,7 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         direct_writes = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._is_cleaning_up = False
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda _feature: True
         )
@@ -12615,7 +12615,7 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         area_selections = {"p1": "2"}
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._is_cleaning_up = False
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda _feature: True
         )
@@ -12656,7 +12656,7 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
     def _make_page_area_coordinator(self, area_selections, page_owners):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._is_cleaning_up = False
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda _feature: True
         )
@@ -13584,7 +13584,7 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
                 ),
             ),
             ui_state_manager=state,
-            _update_page_settings_bar=refreshes.append,
+            _update_settings_bar=refreshes.append,
         )
         UIEventCoordinator._on_page_scale_changed(
             coordinator, "sql-database", "page-1", 0.25, 12.0
@@ -13731,7 +13731,7 @@ class PageScaleProjectionTests(unittest.TestCase):
         coordinator.project_data = SimpleNamespace(
             get_selected_page_uids=lambda: ["42", "43"]
         )
-        coordinator._update_page_settings_bar = lambda uid: calls.append(("bar", uid))
+        coordinator._update_settings_bar = lambda uid: calls.append(("bar", uid))
         coordinator._viewer = SimpleNamespace(
             update_plan_view=lambda uid, **kwargs: calls.append(("plan", uid, kwargs))
         )
@@ -13924,7 +13924,7 @@ class RefreshScopeTests(unittest.TestCase):
             get_page=self.fixture.data.get_page,
             get_selected_page_uids=lambda: ["42"],
         )
-        coordinator._update_page_settings_bar = lambda _uid: None
+        coordinator._update_settings_bar = lambda _uid: None
         coordinator._apply_pending_hotlink_named_view_focus = lambda **_kwargs: None
         coordinator._sidebar = Mock(spec=SidebarCoordinator)
         coordinator._on_page_metadata_changed(
@@ -13953,7 +13953,7 @@ class TargetedRefreshOwnershipTests(unittest.TestCase):
         main = UIEventCoordinator.__new__(UIEventCoordinator)
         main.ui_state_manager = fixture.coordinator.ui_state_manager
         main.project_data = fixture.data
-        main._page_settings_bar = Mock(spec=["get_selected_area_uid", "load_bid_areas"])
+        main._settings_bar = Mock(spec=["get_selected_area_uid", "load_bid_areas"])
         main._sidebar = Mock(spec=SidebarCoordinator)
         main._undo_service = Mock(spec=["clear", "invalidate_remote_changes"])
         main._request_or_defer_mesh_refresh = Mock()
@@ -13963,7 +13963,7 @@ class TargetedRefreshOwnershipTests(unittest.TestCase):
         main._on_remote_areas_changed(
             "test.mdb", "7", local_completion=True, page_controls_projected=True
         )
-        main._page_settings_bar.load_bid_areas.assert_not_called()
+        main._settings_bar.load_bid_areas.assert_not_called()
         main._sidebar.load_condition_summary_from_memory.assert_called_once_with()
         main._request_or_defer_mesh_refresh.assert_called_once()
         main._undo_service.invalidate_remote_changes.assert_not_called()
@@ -13972,7 +13972,7 @@ class TargetedRefreshOwnershipTests(unittest.TestCase):
         main._on_remote_areas_changed(
             "test.mdb", "7", local_completion=False, page_controls_projected=False
         )
-        main._page_settings_bar.load_bid_areas.assert_called_once()
+        main._settings_bar.load_bid_areas.assert_called_once()
         main._undo_service.invalidate_remote_changes.assert_called_once_with(
             main.ui_state_manager.get_selected_bid_ref(), unknown_types=("area",)
         )
@@ -14746,7 +14746,7 @@ class UIEventCoordinatorLockedBidPageSettingTests(unittest.TestCase):
         def append(uid):
             return record.bar_updates.append(uid)
 
-        coordinator._update_page_settings_bar = append
+        coordinator._update_settings_bar = append
         coordinator._page_dialog_context_is_current = lambda *_args: True
         coordinator._page_setting_uids = lambda page_uid, _all: [page_uid]
         coordinator.present_queued_mutation_error = lambda *args: record.errors.append(
@@ -15485,7 +15485,7 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
             bid_layers_sidebar=sidebar,
             load_bid_layers_sidebar_from_memory=lambda: record.reloads.append("memory"),
         )
-        coordinator._update_page_settings_bar = record.page_bar.append
+        coordinator._update_settings_bar = record.page_bar.append
         coordinator._clear_staged_takeoff_restore = lambda: setattr(
             record, "cleared", record.cleared + 1
         )
@@ -16095,7 +16095,7 @@ class Sp3a5aConstructionTests(unittest.TestCase):
             "_view_stack",
             "_status_panel",
             "_tab_widget",
-            "_page_settings_bar",
+            "_settings_bar",
             "_undo_service",
             "_suspended_layer_tool",
             "_mesh_window",
@@ -16322,16 +16322,16 @@ class Sp3a5aToolbarDelegationTests(unittest.TestCase):
 
 
 class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
-    def test_page_settings_bar_is_kept_forwarded_and_its_signals_are_wired(self):
+    def test_settings_bar_is_kept_forwarded_and_its_signals_are_wired(self):
         coordinator = _bare()
         bar = SimpleNamespace(
             scale_change_requested=_Sig(),
             custom_scale_requested=_Sig(),
             area_change_requested=_Sig(),
         )
-        coordinator.set_page_settings_bar(bar)
-        self.assertIs(coordinator._page_settings_bar, bar)
-        coordinator._toolbar.set_page_settings_bar.assert_called_once_with(bar)
+        coordinator.set_settings_bar(bar)
+        self.assertIs(coordinator._settings_bar, bar)
+        coordinator._toolbar.set_settings_bar.assert_called_once_with(bar)
         self.assertEqual(
             bar.scale_change_requested.callbacks, [coordinator._on_page_scale_changed]
         )
@@ -16342,12 +16342,12 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
             bar.area_change_requested.callbacks, [coordinator._on_page_area_changed]
         )
 
-    def test_clearing_the_page_settings_bar_wires_nothing(self):
+    def test_clearing_the_settings_bar_wires_nothing(self):
         coordinator = _bare()
-        coordinator._page_settings_bar = object()
-        coordinator.set_page_settings_bar(None)
-        self.assertIsNone(coordinator._page_settings_bar)
-        coordinator._toolbar.set_page_settings_bar.assert_called_once_with(None)
+        coordinator._settings_bar = object()
+        coordinator.set_settings_bar(None)
+        self.assertIsNone(coordinator._settings_bar)
+        coordinator._toolbar.set_settings_bar.assert_called_once_with(None)
 
     def test_conditions_sidebar_is_registered_and_every_signal_reaches_its_handler(
         self,
@@ -18429,7 +18429,7 @@ class Sp3a5bStagedTakeoffRestoreTests(unittest.TestCase):
         coordinator._selected_takeoff_uids = ("t-1",)
         coordinator._selection_projected_condition_uids = {"c-1"}
         coordinator._sidebar = _Sp3a5bRecorder("sidebar", log, {"clear_sidebars"})
-        coordinator._page_settings_bar = _Sp3a5bRecorder("bar", log, {"clear_bid"})
+        coordinator._settings_bar = _Sp3a5bRecorder("bar", log, {"clear_bid"})
         coordinator._reset_takeoff_workspace_state()
         self.assertIsNone(coordinator._takeoff_workspace_bid_ref)
         self.assertIsNone(coordinator._pending_takeoff_page_uids)
@@ -18448,7 +18448,7 @@ class Sp3a5bStagedTakeoffRestoreTests(unittest.TestCase):
         coordinator._selected_takeoff_uids = ("t-1",)
         coordinator._selection_projected_condition_uids = {"c-1"}
         coordinator._sidebar = _Sp3a5bRecorder("sidebar", log, {"clear_sidebars"})
-        coordinator._page_settings_bar = _Sp3a5bRecorder("bar", log, {"clear_bid"})
+        coordinator._settings_bar = _Sp3a5bRecorder("bar", log, {"clear_bid"})
         coordinator._reset_takeoff_workspace_state(clear_sidebars=False)
         self.assertIsNone(coordinator._takeoff_workspace_bid_ref)
         self.assertIsNone(coordinator._pending_takeoff_page_uids)
@@ -18456,12 +18456,12 @@ class Sp3a5bStagedTakeoffRestoreTests(unittest.TestCase):
         self.assertEqual(coordinator._selection_projected_condition_uids, {"c-1"})
         self.assertEqual(log, [])
 
-    def test_reset_workspace_state_tolerates_missing_page_settings_bar(self):
+    def test_reset_workspace_state_tolerates_missing_settings_bar(self):
         log = []
         coordinator = self._coordinator()
         coordinator.plan_view = None
         coordinator._sidebar = _Sp3a5bRecorder("sidebar", log, {"clear_sidebars"})
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator._reset_takeoff_workspace_state()
         self.assertEqual(log, [("sidebar", "clear_sidebars", (), {})])
 
@@ -18711,7 +18711,7 @@ class Sp3a5bActivateTakeoffWorkspaceTests(unittest.TestCase):
             {"restore_selection", "reset_expansion_memory"},
             {"restore_selection": options.restore_result},
         )
-        coordinator._page_settings_bar = _Sp3a5bRecorder("bar", log, {"load_bid_areas"})
+        coordinator._settings_bar = _Sp3a5bRecorder("bar", log, {"load_bid_areas"})
         coordinator._project_write_service = _Sp3a5bRecorder(
             "write",
             log,
@@ -18879,7 +18879,7 @@ class Sp3a5bActivateTakeoffWorkspaceTests(unittest.TestCase):
             bar_call = next(entry for entry in log if entry[0] == "bar")
             self.assertEqual(bar_call[3]["selected_uid"], expected)
         coordinator, log = self._build(sql=True)
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         coordinator._activate_takeoff_workspace()
         self.assertNotIn("bar", [entry[0] for entry in log])
         self.assertEqual(coordinator._takeoff_workspace_bid_ref, _SP3A5B_BID)
@@ -24312,7 +24312,7 @@ class Sp3a5ePageMetadataTests(unittest.TestCase):
         coordinator._is_summary_tab_active = lambda: summary_active
         for name in (
             "_sync_page_info_status",
-            "_update_page_settings_bar",
+            "_update_settings_bar",
             "_apply_pending_hotlink_named_view_focus",
             "_request_or_defer_mesh_refresh",
         ):
@@ -24387,7 +24387,7 @@ class Sp3a5ePageMetadataTests(unittest.TestCase):
         self.assertEqual(
             log,
             [
-                ("_update_page_settings_bar", ("page-1",), {}),
+                ("_update_settings_bar", ("page-1",), {}),
                 (
                     "viewer.update_plan_view",
                     ("page-1",),
@@ -24679,7 +24679,7 @@ class Sp3a5eRemoteBidContentTests(unittest.TestCase):
         selected_takeoffs=(),
         interaction_invalidated=False,
         resolved=(("page-1",), "page-1"),
-        page_settings_bar=True,
+        settings_bar=True,
     ):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
 
@@ -24733,9 +24733,9 @@ class Sp3a5eRemoteBidContentTests(unittest.TestCase):
         coordinator.takeoff_sidebar = _sp3a5e_fake(
             log, "takeoff_sidebar", ("restore_selection",)
         )
-        coordinator._page_settings_bar = (
+        coordinator._settings_bar = (
             _sp3a5e_fake(log, "page_settings", ("clear_page",))
-            if page_settings_bar
+            if settings_bar
             else None
         )
         coordinator._viewer = _sp3a5e_fake(log, "viewer", ("clear_plan_view",))
@@ -24777,7 +24777,7 @@ class Sp3a5eRemoteBidContentTests(unittest.TestCase):
             "_on_takeoffs_changed",
             "_on_annotations_changed",
             "_sync_navigation_for_active_page",
-            "_update_page_settings_bar",
+            "_update_settings_bar",
             "_sync_overlay_display_mode",
             "_update_plan_view",
             "_update_native_page_textures",
@@ -25294,7 +25294,7 @@ class Sp3a5eRemoteBidContentTests(unittest.TestCase):
                     (["page-1", "page-2"], "page-2"),
                     {},
                 ),
-                ("_update_page_settings_bar", ("page-2",), {}),
+                ("_update_settings_bar", ("page-2",), {}),
                 ("_sync_overlay_display_mode", ("page-2",), {}),
                 ("_update_plan_view", ("page-2",), {}),
                 ("_request_or_defer_mesh_refresh", (["page-1", "page-2"],), {}),
@@ -25357,14 +25357,14 @@ class Sp3a5eRemoteBidContentTests(unittest.TestCase):
         self.assertEqual(
             len(_sp3a5e_calls(log, "sidebar.update_conditions_quantities")), 1
         )
-        self.assertNotIn("_update_page_settings_bar", names)
+        self.assertNotIn("_update_settings_bar", names)
         self.assertNotIn("_update_plan_view", names)
 
-    def test_page_change_without_active_page_and_without_page_settings_bar(self):
+    def test_page_change_without_active_page_and_without_settings_bar(self):
         log = []
         self._page_change(
             log,
-            coordinator_options={"resolved": ((), ""), "page_settings_bar": False},
+            coordinator_options={"resolved": ((), ""), "settings_bar": False},
         )
         self.assertEqual(_sp3a5e_calls(log, "viewer.clear_plan_view"), [((), {})])
 
@@ -25912,7 +25912,7 @@ class Sp3a5eAreasTests(unittest.TestCase):
             has_active_remote_projection_blocker=lambda: blocker
         )
         remaining = list(area_uids)
-        coordinator._page_settings_bar = _sp3a5e_fake(
+        coordinator._settings_bar = _sp3a5e_fake(
             log,
             "page_settings",
             ("get_selected_area_uid", "load_bid_areas"),
@@ -26042,10 +26042,10 @@ class Sp3a5eAreasTests(unittest.TestCase):
         coordinator._on_remote_areas_changed(database_id="sql-db", bid_uid="other")
         self.assertEqual(log, [])
 
-    def test_remote_area_change_without_page_settings_bar_still_defers(self):
+    def test_remote_area_change_without_settings_bar_still_defers(self):
         log = []
         coordinator = self._remote_coordinator(log)
-        coordinator._page_settings_bar = None
+        coordinator._settings_bar = None
         self._remote(coordinator)
         self.assertEqual(
             _sp3a5e_names(log)[:3],
@@ -27937,7 +27937,7 @@ class Sp3a5FTakeoffDependentPageControlsTests(unittest.TestCase):
         coordinator.takeoff_sidebar = (
             _sp3a5f_spy(log, "sidebar", ("set_page_has_takeoffs",)) if sidebar else None
         )
-        coordinator._page_settings_bar = (
+        coordinator._settings_bar = (
             _sp3a5f_spy(log, "bar", ("update_area_usage",)) if bar else None
         )
         coordinator.ui_state_manager = SimpleNamespace(active_page_uid=active)
@@ -28153,7 +28153,7 @@ class Sp3a5FFinishRefreshTests(unittest.TestCase):
         "_reset_to_select_mode",
         "_stage_takeoff_restore",
         "_activate_takeoff_workspace",
-        "_update_page_settings_bar",
+        "_update_settings_bar",
         "_load_condition_summary",
         "_sync_page_info_status",
         "_reconcile_active_placement",
@@ -28245,7 +28245,7 @@ class Sp3a5FFinishRefreshTests(unittest.TestCase):
         coordinator._tab_widget = SimpleNamespace(
             currentIndex=lambda: options.tab_index
         )
-        coordinator._page_settings_bar = (
+        coordinator._settings_bar = (
             _sp3a5f_spy(log, "bar", ("clear_page",)) if options.has_bar else None
         )
         defaults = {
@@ -28424,13 +28424,13 @@ class Sp3a5FFinishRefreshTests(unittest.TestCase):
         coordinator._finish_refresh()
         names = [entry[0] for entry in log]
         self.assertEqual(
-            _sp3a5f_calls(log, "_update_page_settings_bar"),
-            [("_update_page_settings_bar", ("p1",), {})],
+            _sp3a5f_calls(log, "_update_settings_bar"),
+            [("_update_settings_bar", ("p1",), {})],
         )
         self.assertEqual(_sp3a5f_calls(log, "bar.clear_page"), [])
         self.assertEqual(names.count("_load_condition_summary"), 1)
         self.assertLess(
-            names.index("_update_page_settings_bar"),
+            names.index("_update_settings_bar"),
             names.index("_load_condition_summary"),
         )
         self.assertEqual(_sp3a5f_calls(log, "_activate_takeoff_workspace"), [])
@@ -28442,7 +28442,7 @@ class Sp3a5FFinishRefreshTests(unittest.TestCase):
         coordinator._finish_refresh()
         names = [entry[0] for entry in log]
         self.assertEqual(names.count("bar.clear_page"), 1)
-        self.assertEqual(_sp3a5f_calls(log, "_update_page_settings_bar"), [])
+        self.assertEqual(_sp3a5f_calls(log, "_update_settings_bar"), [])
         self.assertEqual(names.count("_load_condition_summary"), 1)
 
     def test_summary_tab_without_active_page_or_bar_only_loads_the_summary(self):
@@ -28463,7 +28463,7 @@ class Sp3a5FFinishRefreshTests(unittest.TestCase):
             _sp3a5f_calls(
                 log,
                 "_activate_takeoff_workspace",
-                "_update_page_settings_bar",
+                "_update_settings_bar",
                 "_load_condition_summary",
                 "bar.clear_page",
             ),
@@ -29935,7 +29935,7 @@ class Sp3a5FActivePageChangedTests(unittest.TestCase):
         "_prepare_plan_for_authoritative_refresh",
         "_save_current_page_view_state",
         "_sync_navigation_for_active_page",
-        "_update_page_settings_bar",
+        "_update_settings_bar",
         "_sync_overlay_display_mode",
         "_update_native_page_textures",
         "_update_plan_view",
@@ -29960,7 +29960,7 @@ class Sp3a5FActivePageChangedTests(unittest.TestCase):
             get_selected_bid_ref=lambda: bid, active_page_uid="initial"
         )
         coordinator._sql_collaboration = _sp3a5f_spy(log, "sql", ("update_presence",))
-        coordinator._page_settings_bar = (
+        coordinator._settings_bar = (
             _sp3a5f_spy(log, "bar", ("clear_page",)) if has_bar else None
         )
         coordinator.ui_access_manager = SimpleNamespace(
@@ -30019,7 +30019,7 @@ class Sp3a5FActivePageChangedTests(unittest.TestCase):
                 ("_save_current_page_view_state", (), {"selected_page_override": "p1"}),
                 ("_sync_navigation_for_active_page", (self.BID, "p1"), {}),
                 ("sql.update_presence", ("C:/jobs/a.mdb", "bid-1", "p1"), {}),
-                ("_update_page_settings_bar", ("p1",), {}),
+                ("_update_settings_bar", ("p1",), {}),
                 ("_sync_overlay_display_mode", ("p1",), {}),
                 ("_update_native_page_textures", (), {}),
                 ("_update_plan_view", ("p1",), {}),
@@ -30328,10 +30328,10 @@ class Sp3a5FStartupAndFileLoadSyncTests(unittest.TestCase):
         )
 
 
-class Sp3a5FUpdatePageSettingsBarTests(unittest.TestCase):
+class Sp3a5FUpdateSettingsBarTests(unittest.TestCase):
     def _coordinator(self, log, page):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
-        coordinator._page_settings_bar = _sp3a5f_spy(
+        coordinator._settings_bar = _sp3a5f_spy(
             log,
             "bar",
             ("clear_page", "load_page", "get_selected_area_uid"),
@@ -30357,13 +30357,13 @@ class Sp3a5FUpdatePageSettingsBarTests(unittest.TestCase):
     def test_empty_page_uid_clears_the_bar_without_loading(self):
         log = []
         coordinator = self._coordinator(log, SimpleNamespace())
-        coordinator._update_page_settings_bar("")
+        coordinator._update_settings_bar("")
         self.assertEqual(log, [("bar.clear_page", (), {})])
 
     def test_unknown_page_clears_the_bar_without_loading(self):
         log = []
         coordinator = self._coordinator(log, None)
-        coordinator._update_page_settings_bar("p1")
+        coordinator._update_settings_bar("p1")
         self.assertEqual(
             log, [("data.get_page", ("p1",), {}), ("bar.clear_page", (), {})]
         )
@@ -30372,7 +30372,7 @@ class Sp3a5FUpdatePageSettingsBarTests(unittest.TestCase):
         log = []
         page = SimpleNamespace(scale_factor1=1.5, scale_factor2=2.5)
         coordinator = self._coordinator(log, page)
-        coordinator._update_page_settings_bar("p1")
+        coordinator._update_settings_bar("p1")
         self.assertEqual(
             _sp3a5f_calls(log, "bar.load_page"),
             [
@@ -30424,7 +30424,7 @@ def _sp3a5g_coordinator():
     return UIEventCoordinator.__new__(UIEventCoordinator)
 
 
-class Sp3a5gPageSettingsBarProjectionTests(unittest.TestCase):
+class Sp3a5gSettingsBarProjectionTests(unittest.TestCase):
     def _make(self, selected_in_bar, selections=None):
         loads = []
         coordinator = _sp3a5g_coordinator()
@@ -30434,7 +30434,7 @@ class Sp3a5gPageSettingsBarProjectionTests(unittest.TestCase):
             get_page_area_selections=lambda: selections or {},
             get_area_uids_with_takeoff_for_page=lambda uid: ["a1"],
         )
-        coordinator._page_settings_bar = SimpleNamespace(
+        coordinator._settings_bar = SimpleNamespace(
             load_page=lambda *args, **kwargs: loads.append((args, kwargs)),
             get_selected_area_uid=lambda: selected_in_bar,
             clear_page=lambda: loads.append("cleared"),
@@ -30444,7 +30444,7 @@ class Sp3a5gPageSettingsBarProjectionTests(unittest.TestCase):
 
     def test_selected_area_uid_mirrors_the_bar_selection(self):
         coordinator, loads = self._make("area-7", {"p1": "area-3"})
-        coordinator._update_page_settings_bar("p1")
+        coordinator._update_settings_bar("p1")
         self.assertEqual(coordinator.ui_state_manager.selected_area_uid, "area-7")
         self.assertEqual(
             loads,
@@ -30453,7 +30453,7 @@ class Sp3a5gPageSettingsBarProjectionTests(unittest.TestCase):
 
     def test_selected_area_uid_becomes_empty_string_when_bar_has_none(self):
         coordinator, _loads = self._make(None)
-        coordinator._update_page_settings_bar("p1")
+        coordinator._update_settings_bar("p1")
         self.assertEqual(coordinator.ui_state_manager.selected_area_uid, "")
         self.assertIsInstance(coordinator.ui_state_manager.selected_area_uid, str)
 
@@ -31408,7 +31408,7 @@ class Sp3a5gPageScaleChangedTests(unittest.TestCase):
         coordinator._flush_deferred_for_file = lambda path: (
             calls.append(("flush", path)) or flush
         )
-        coordinator._update_page_settings_bar = lambda uid: calls.append(("bar", uid))
+        coordinator._update_settings_bar = lambda uid: calls.append(("bar", uid))
         coordinator.ui_state_manager = SimpleNamespace(
             get_selected_bid_ref=lambda: selected, active_page_uid=active
         )
@@ -34121,7 +34121,7 @@ class Sp3a5hProjectPageAreaTests(unittest.TestCase):
             get_page_area_selections=lambda: self.selections,
             get_selected_page_uids=lambda: ["p1", "p2"],
         )
-        coordinator._update_page_settings_bar = lambda uid: log.append(("bar", uid))
+        coordinator._update_settings_bar = lambda uid: log.append(("bar", uid))
         coordinator._viewer = SimpleNamespace(
             update_page_area_selection=lambda uid: (
                 log.append(("viewer_area", uid)) or False

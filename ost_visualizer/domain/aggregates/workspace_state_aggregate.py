@@ -1,6 +1,11 @@
 import logging
 from copy import deepcopy
 
+from ...shared.texts import (
+    WORKSPACE_STATE_LOG_KEPT,
+    WORKSPACE_STATE_LOG_NOT_KEPT,
+    WORKSPACE_STATE_LOG_REPLACED,
+)
 from ..entities.workspace_state import WorkspaceState
 from ..repositories.i_workspace_state_repository import IWorkspaceStateRepository
 
@@ -22,14 +27,18 @@ class WorkspaceStateAggregate:
         except FileNotFoundError:
             self._state = WorkspaceState()
         except ValueError as exc:
-            self._log_invalid_state(exc)
+            self.keep_unreadable([str(exc)])
             self._state = WorkspaceState()
         except OSError as exc:
             self._log_unreadable_state(exc)
             self._state = WorkspaceState()
 
-    def _log_invalid_state(self, error: ValueError) -> None:
-        self.logger.error("%s; starting with default workspace state", error)
+    def keep_unreadable(self, reasons: list[str]) -> None:
+        try:
+            kept = WORKSPACE_STATE_LOG_KEPT.format(name=self.repository.keep_aside())
+        except OSError as exc:
+            kept = WORKSPACE_STATE_LOG_NOT_KEPT.format(error=exc)
+        self.logger.warning(WORKSPACE_STATE_LOG_REPLACED, "; ".join(reasons), kept)
 
     def _log_unreadable_state(self, error: OSError) -> None:
         self.logger.error("Error reading workspace state: %s", error)

@@ -63,6 +63,48 @@ function Assert-QpdfInstallation {
     }
 }
 
+function Assert-QtInstallation {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ProjectRoot,
+        [string]$QtDirectory = $env:QT6_DIR
+    )
+
+    $RequirementsPath = Join-Path $ProjectRoot 'requirements.txt'
+    $Pin = [regex]::Match(
+        (Get-Content -LiteralPath $RequirementsPath -Raw),
+        '(?m)^PySide6==([0-9]+\.[0-9]+\.[0-9]+)'
+    )
+    if (-not $Pin.Success) {
+        throw "No PySide6 version is pinned in $RequirementsPath"
+    }
+    $ExpectedVersion = $Pin.Groups[1].Value
+    if (-not $QtDirectory) {
+        $QtDirectory = "C:\Qt\$ExpectedVersion\msvc2022_64"
+    }
+    $Help = "Install Qt $ExpectedVersion for MSVC 2022 64-bit with the Qt online installer, or set the QT6_DIR environment variable to its msvc2022_64 folder."
+    $WidgetsPath = Join-Path $QtDirectory 'lib\cmake\Qt6Widgets\Qt6WidgetsConfig.cmake'
+    $VersionPath = Join-Path $QtDirectory 'include\QtCore\qtcoreversion.h'
+    if (
+        -not (Test-Path -LiteralPath $WidgetsPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $VersionPath -PathType Leaf)
+    ) {
+        throw "No Qt SDK with Qt Widgets was found at $QtDirectory. $Help"
+    }
+    $Version = [regex]::Match(
+        (Get-Content -LiteralPath $VersionPath -Raw),
+        'QTCORE_VERSION_STR\s+"([0-9]+\.[0-9]+\.[0-9]+)"'
+    )
+    if (-not $Version.Success) {
+        throw "The Qt version file is invalid: $VersionPath. $Help"
+    }
+    $ActualVersion = $Version.Groups[1].Value
+    if (-not $ActualVersion.Equals($ExpectedVersion, [StringComparison]::Ordinal)) {
+        throw "The Qt SDK at $QtDirectory is version $ActualVersion, but PySide6 $ExpectedVersion needs Qt $ExpectedVersion. $Help"
+    }
+    return $ActualVersion
+}
+
 function Install-NativeDependencyDirectory {
     param(
         [Parameter(Mandatory = $true)]
@@ -131,5 +173,6 @@ function Install-NativeDependencyDirectory {
 Export-ModuleMember -Function (
     'Assert-PdfiumInstallation',
     'Assert-QpdfInstallation',
+    'Assert-QtInstallation',
     'Install-NativeDependencyDirectory'
 )

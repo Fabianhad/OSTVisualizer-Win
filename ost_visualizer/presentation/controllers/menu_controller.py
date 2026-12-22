@@ -1,6 +1,7 @@
 import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 from PySide6 import QtWidgets
 from shiboken6 import isValid
@@ -30,6 +31,7 @@ from ..actions.action_ids import (
     ACTION_PAN_SIDEBAR,
     ACTION_PREVIOUS_PAGE,
     ACTION_REMOVE_OVERLAY_IMAGE,
+    ACTION_RESET_LAYOUT,
     ACTION_RESET_VIEW,
     ACTION_ROTATE_IMAGE_LEFT,
     ACTION_ROTATE_IMAGE_RIGHT,
@@ -41,9 +43,7 @@ from ..actions.action_ids import (
     ACTION_SHOW_ORIGINAL_IMAGE,
     ACTION_SHOW_OVERLAY_IMAGE,
     ACTION_TOGGLE_MAIN_TOOLBAR,
-    ACTION_TOGGLE_PLAN_TOOLS_TOOLBAR,
     ACTION_TOGGLE_TAKEOFF_DISPLAY_MODES_SYNC,
-    ACTION_TOGGLE_VIEW_TOOLBAR,
     ACTION_ZOOM_IN,
     ACTION_ZOOM_OUT,
 )
@@ -76,6 +76,7 @@ from ..texts import (
     MENU_CONTROLLER_TITLE_REFRESH_ERROR,
     MENU_CONTROLLER_TITLE_SELECT_OBJECTS_IN_CURRENT_AREA,
 )
+from ..utils.dock_items import DOCK_TOOLBARS
 from ..utils.image_show_mode import mode_to_flags
 from ..utils.messagebox import DB_LOCKED_HINT, show_error, show_warning
 from ..utils.ost_blocking import exec_with_ost_blocking
@@ -226,8 +227,13 @@ class MenuController:
             ),
             "toggle_takeoff_grayscale": self._toggle_takeoff_grayscale,
             ACTION_TOGGLE_MAIN_TOOLBAR: self._set_main_toolbar_visible,
-            ACTION_TOGGLE_VIEW_TOOLBAR: self._set_view_toolbar_visible,
-            ACTION_TOGGLE_PLAN_TOOLS_TOOLBAR: self._set_plan_tools_toolbar_visible,
+            **{
+                spec.toggle_action: partial(
+                    self.window.set_workspace_toolbar_preference, spec.key
+                )
+                for spec in DOCK_TOOLBARS
+            },
+            ACTION_RESET_LAYOUT: self.window.reset_dock_layout,
             "toggle_2d_tab": self._set_2d_tab_visible,
             "toggle_3d_tab": self._set_3d_tab_visible,
             "toggle_page_invert": self.handlers.ui_event.toggle_page_invert,
@@ -295,12 +301,12 @@ class MenuController:
             "main_toolbar_visible": lambda: self._workspace_toolbar_visible(
                 self.window.MAIN_TOOLBAR_KEY
             ),
-            "view_toolbar_visible": lambda: self._workspace_toolbar_visible(
-                self.window.VIEW_TOOLBAR_KEY
-            ),
-            "plan_tools_toolbar_visible": lambda: self._workspace_toolbar_visible(
-                self.window.PLAN_TOOLS_TOOLBAR_KEY
-            ),
+            **{
+                spec.visible_variable: partial(
+                    self._workspace_toolbar_visible, spec.key
+                )
+                for spec in DOCK_TOOLBARS
+            },
             "page_invert": active_page_invert,
             "page_bitonal": active_page_bitonal,
             ACTION_SHOW_OVERLAY_IMAGE: lambda: self._active_page_overlay_flags()[1],
@@ -348,16 +354,6 @@ class MenuController:
     def _set_main_toolbar_visible(self, visible: bool) -> None:
         self.window.set_workspace_toolbar_preference(
             self.window.MAIN_TOOLBAR_KEY, visible
-        )
-
-    def _set_view_toolbar_visible(self, visible: bool) -> None:
-        self.window.set_workspace_toolbar_preference(
-            self.window.VIEW_TOOLBAR_KEY, visible
-        )
-
-    def _set_plan_tools_toolbar_visible(self, visible: bool) -> None:
-        self.window.set_workspace_toolbar_preference(
-            self.window.PLAN_TOOLS_TOOLBAR_KEY, visible
         )
 
     def _set_2d_tab_visible(self, visible: bool) -> None:
@@ -431,8 +427,7 @@ class MenuController:
         if takeoff_menu:
             takeoff_menu.setEnabled(True)
         for action_key in (
-            "toggle_view_toolbar",
-            "toggle_plan_tools_toolbar",
+            *(spec.toggle_action for spec in DOCK_TOOLBARS),
             "toggle_2d_tab",
             "toggle_3d_tab",
             ACTION_ZOOM_IN,

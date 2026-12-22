@@ -11,9 +11,17 @@ from ...application.dtos.detached_view_navigation import (
 from ...domain.entities.workspace_state import (
     DetachedWindowState,
     ProjectTreeSelectionState,
+    SavedSidebars,
     WorkspaceState,
 )
+from ..components.dock_host import DOCK_AREA_LEFT
 from ..errors import workspace_state_cleanup_failed
+from ..utils.dock_items import (
+    CONDITIONS_PANEL,
+    DOCK_TAB_TAKEOFF,
+    LAYERS_PANEL,
+    PAN_PANEL,
+)
 from ..utils.qt_state import decode_byte_array, encode_byte_array
 
 if TYPE_CHECKING:
@@ -22,7 +30,6 @@ if TYPE_CHECKING:
     from ..interfaces.i_workspace_shell import IWorkspaceShell
 
 _POPUP_SIZE_DIMENSIONS = 2
-_SPLITTER_PANE_COUNT = 2
 
 
 class WorkspaceStateCoordinator(QtCore.QObject):
@@ -62,15 +69,6 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         self._takeoff_workspace_activation_complete = False
         self._takeoff_workspace_ready = False
         self._takeoff_workspace_ready_restore_scheduled = False
-        self._pending_takeoff_splitter_sizes = list(
-            self._state.takeoff_workspace.takeoff_splitter_sizes
-        )
-        self._pending_splitter_sizes = list(
-            self._state.takeoff_workspace.left_splitter_sizes
-        )
-        self._pending_column_splitter_sizes = list(
-            self._state.takeoff_workspace.left_column_pan_first_sizes
-        )
         self._save_timer = QtCore.QTimer(self)
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(self.SAVE_DEBOUNCE_MS)
@@ -81,6 +79,8 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         self._host_window.installEventFilter(self)
         for toolbar in self._tracked_toolbars:
             toolbar.installEventFilter(self)
+        for dock_host in self._shell.get_dock_hosts().values():
+            dock_host.layout_changed.connect(self.request_save)
         self._shell.get_conditions_sidebar().group_by_type_changed.connect(
             self.request_save
         )
@@ -91,13 +91,10 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         self._shell.get_project_tree().itemCollapsed.connect(self.request_save)
         self._shell.get_project_tree().itemSelectionChanged.connect(self.request_save)
         self._shell.get_view_stack().currentChanged.connect(self.request_save)
-        self._shell.get_takeoff_splitter().splitterMoved.connect(self.request_save)
-        self._shell.get_left_splitter().splitterMoved.connect(self.request_save)
-        self._shell.get_left_column_splitter().splitterMoved.connect(self.request_save)
         self._shell.takeoff_sidebar.popup_size_changed.connect(
             self._on_dropdown_size_changed
         )
-        self._shell.get_page_settings_bar().dropdown_size_changed.connect(
+        self._shell.get_settings_bar().dropdown_size_changed.connect(
             self._on_dropdown_size_changed
         )
         self._shell.get_layers_toggle_action().toggled.connect(self.request_save)
@@ -121,7 +118,13 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         )
 
     def restore_initial_state(self) -> None:
-        self._restore_main_window_state(self._state)
+        unreadable = [
+            *self._restore_main_window_state(self._state),
+            *self._restore_dock_layouts(self._state.dock_layouts),
+        ]
+        if unreadable:
+            self.workspace_state_model.keep_unreadable(unreadable)
+            self.request_save()
         self._shell.set_status_bar_visible(self._state.main_window.status_bar_visible)
         self._restore_project_workspace_state()
         self._restore_takeoff_sidebar_state()
@@ -132,33 +135,17 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         self._shell.set_takeoff_3d_tab_visible(
             self._state.takeoff_workspace.view_3d_tab_visible
         )
-        self._shell.set_conditions_sidebar_visible(
-            self._state.takeoff_workspace.conditions_sidebar_visible
-        )
-        self._shell.set_layers_sidebar_visible(
-            self._state.takeoff_workspace.layers_sidebar_visible
-        )
-        self._shell.set_pan_sidebar_visible(
-            self._state.takeoff_workspace.pan_sidebar_visible
-        )
+        self._restore_saved_sidebars(self._state.saved_sidebars)
         self._shell.set_workspace_toolbar_visibility_state(
             {
                 "main_toolbar": self._state.toolbar_visibility.main_toolbar_visible,
                 "view_toolbar": self._state.toolbar_visibility.view_toolbar_visible,
-                "plan_tools_toolbar": self._state.toolbar_visibility.plan_tools_toolbar_visible,
+                "takeoff_tools_toolbar": self._state.toolbar_visibility.takeoff_tools_toolbar_visible,
             }
         )
         self._shell.set_annotation_styles_by_tool(
             self._state.takeoff_workspace.annotation_styles, persist=False
         )
-        if self._pending_splitter_sizes:
-            self._shell.set_left_splitter_sizes(self._pending_splitter_sizes)
-        if self._pending_column_splitter_sizes:
-            self._shell.set_left_column_splitter_sizes(
-                self._pending_column_splitter_sizes
-            )
-        if self._pending_takeoff_splitter_sizes:
-            self._shell.set_takeoff_splitter_sizes(self._pending_takeoff_splitter_sizes)
         self._shell.set_takeoff_dropdown_popup_sizes(
             self._state.takeoff_workspace.dropdown_popup_sizes
         )
@@ -189,43 +176,6 @@ class WorkspaceStateCoordinator(QtCore.QObject):
             self._shell.showMaximized()
         else:
             self._shell.show()
-        if self._pending_takeoff_splitter_sizes:
-            takeoff_sizes = list(self._pending_takeoff_splitter_sizes)
-            QtCore.QTimer.singleShot(
-                0,
-                lambda sizes=takeoff_sizes: (
-                    self._restore_takeoff_splitter_sizes_after_show(sizes)
-                ),
-            )
-        if self._pending_splitter_sizes:
-            left_sizes = list(self._pending_splitter_sizes)
-            QtCore.QTimer.singleShot(
-                0,
-                lambda sizes=left_sizes: self._restore_left_splitter_sizes_after_show(
-                    sizes
-                ),
-            )
-        if self._pending_column_splitter_sizes:
-            column_sizes = list(self._pending_column_splitter_sizes)
-            QtCore.QTimer.singleShot(
-                0,
-                lambda sizes=column_sizes: self._restore_column_sizes_after_show(sizes),
-            )
-
-    def _restore_takeoff_splitter_sizes_after_show(self, sizes: list[int]) -> None:
-        if self._cleaned_up:
-            return
-        self._shell.set_takeoff_splitter_sizes(sizes)
-
-    def _restore_left_splitter_sizes_after_show(self, sizes: list[int]) -> None:
-        if self._cleaned_up:
-            return
-        self._shell.set_left_splitter_sizes(sizes)
-
-    def _restore_column_sizes_after_show(self, sizes: list[int]) -> None:
-        if self._cleaned_up:
-            return
-        self._shell.set_left_column_splitter_sizes(sizes)
 
     def restore_deferred_state(self) -> None:
         if self._cleaned_up:
@@ -281,13 +231,12 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         if self._save_timer.isActive():
             self._save_timer.stop()
         self._state = WorkspaceState()
-        self._pending_takeoff_splitter_sizes = []
-        self._pending_splitter_sizes = []
-        self._pending_column_splitter_sizes = []
         self._pending_mesh_restore = False
         self._pending_annotation_restore = False
         self._pending_view_restore = False
         self.workspace_state_model.update_state(self._state)
+        for dock_host in self._shell.get_dock_hosts().values():
+            dock_host.reset_layout()
         self.restore_initial_state()
 
     def cleanup(self) -> None:
@@ -316,6 +265,12 @@ class WorkspaceStateCoordinator(QtCore.QObject):
             cleanup_step(lambda: self._host_window.removeEventFilter(self))
         for toolbar in self._tracked_toolbars:
             cleanup_step(lambda toolbar=toolbar: toolbar.removeEventFilter(self))
+        for dock_host in self._shell.get_dock_hosts().values():
+            cleanup_step(
+                lambda dock_host=dock_host: self._disconnect(
+                    dock_host.layout_changed, self.request_save
+                )
+            )
         disconnect_steps = (
             lambda: self._disconnect(
                 self._shell.get_conditions_sidebar().group_by_type_changed,
@@ -339,23 +294,11 @@ class WorkspaceStateCoordinator(QtCore.QObject):
                 self._shell.get_view_stack().currentChanged, self.request_save
             ),
             lambda: self._disconnect(
-                self._shell.get_takeoff_splitter().splitterMoved,
-                self.request_save,
-            ),
-            lambda: self._disconnect(
-                self._shell.get_left_splitter().splitterMoved,
-                self.request_save,
-            ),
-            lambda: self._disconnect(
-                self._shell.get_left_column_splitter().splitterMoved,
-                self.request_save,
-            ),
-            lambda: self._disconnect(
                 self._shell.takeoff_sidebar.popup_size_changed,
                 self._on_dropdown_size_changed,
             ),
             lambda: self._disconnect(
-                self._shell.get_page_settings_bar().dropdown_size_changed,
+                self._shell.get_settings_bar().dropdown_size_changed,
                 self._on_dropdown_size_changed,
             ),
             lambda: self._disconnect(
@@ -475,13 +418,48 @@ class WorkspaceStateCoordinator(QtCore.QObject):
                     self.request_save()
         return super().eventFilter(watched, event)
 
-    def _restore_main_window_state(self, state: WorkspaceState) -> None:
+    def _restore_main_window_state(self, state: WorkspaceState) -> list[str]:
+        unreadable = []
         geometry = self._decode_byte_array(state.main_window.geometry_b64)
-        if geometry and not geometry.isEmpty():
-            self._shell.restoreGeometry(geometry)
+        if state.main_window.geometry_b64 and not self._shell.restoreGeometry(geometry):
+            unreadable.append("main window geometry")
         window_state = self._decode_byte_array(state.main_window.state_b64)
-        if window_state and not window_state.isEmpty():
-            self._shell.restoreState(window_state, self.MAIN_WINDOW_STATE_VERSION)
+        if state.main_window.state_b64 and not self._shell.restoreState(
+            window_state, self.MAIN_WINDOW_STATE_VERSION
+        ):
+            unreadable.append("main window toolbars")
+        return unreadable
+
+    def _restore_saved_sidebars(self, saved: SavedSidebars | None) -> None:
+        if saved is None:
+            return
+        host = self._shell.get_dock_hosts()[DOCK_TAB_TAKEOFF]
+        if saved.column_width:
+            host.set_area_extent(DOCK_AREA_LEFT, saved.column_width)
+        for panel, height, visible in (
+            (PAN_PANEL, saved.pan_height, saved.pan_visible),
+            (CONDITIONS_PANEL, saved.conditions_height, saved.conditions_visible),
+            (LAYERS_PANEL, saved.layers_height, saved.layers_visible),
+        ):
+            if height:
+                host.set_panel_length(panel.key, height)
+            if visible is not None:
+                host.set_item_visible(panel.key, visible)
+
+    def _restore_dock_layouts(self, layouts: dict[str, str]) -> list[str]:
+        unreadable = []
+        hosts = self._shell.get_dock_hosts()
+        for tab, layout in layouts.items():
+            if not tab:
+                unreadable.append("dock layouts")
+            if tab not in hosts:
+                continue
+            try:
+                hosts[tab].restore_layout(layout)
+            except ValueError as exc:
+                hosts[tab].reset_layout()
+                unreadable.append(f"{tab} dock layout: {exc}")
+        return unreadable
 
     def _on_mesh_window_toggled(self, visible: bool) -> None:
         if visible:
@@ -724,46 +702,18 @@ class WorkspaceStateCoordinator(QtCore.QObject):
 
     def _capture_current_state(self) -> WorkspaceState:
         previous = self._state
-        takeoff_splitter_sizes = self._shell.get_takeoff_splitter_sizes()
-        previous_takeoff_splitter_sizes = list(
-            previous.takeoff_workspace.takeoff_splitter_sizes
-        )
-        if (
-            previous_takeoff_splitter_sizes
-            and not self._shell.get_takeoff_splitter().isVisible()
-        ) or (sum(takeoff_splitter_sizes) <= 0 and previous_takeoff_splitter_sizes):
-            takeoff_splitter_sizes = previous_takeoff_splitter_sizes
-        takeoff_splitter_sizes = self._preserve_hidden_takeoff_splitter_sizes(
-            takeoff_splitter_sizes,
-            previous_takeoff_splitter_sizes,
-        )
-        splitter_sizes = self._shell.get_left_splitter_sizes()
-        previous_splitter_sizes = list(previous.takeoff_workspace.left_splitter_sizes)
-        if (
-            previous_splitter_sizes and not self._shell.get_left_splitter().isVisible()
-        ) or (sum(splitter_sizes) <= 0 and previous_splitter_sizes):
-            splitter_sizes = previous_splitter_sizes
-        splitter_sizes = self._preserve_hidden_splitter_sizes(
-            splitter_sizes,
-            previous_splitter_sizes,
-        )
-        column_sizes = self._shell.get_left_column_splitter_sizes()
-        previous_column_sizes = list(
-            previous.takeoff_workspace.left_column_pan_first_sizes
-        )
-        if (
-            previous_column_sizes
-            and not self._shell.get_left_column_splitter().isVisible()
-        ) or (sum(column_sizes) <= 0 and previous_column_sizes):
-            column_sizes = previous_column_sizes
-        column_sizes = self._preserve_hidden_column_sizes(
-            column_sizes, previous_column_sizes
-        )
         state = WorkspaceState()
         current_state = self.workspace_state_model.state
         state.header_layouts = current_state.header_layouts
         state.dialog_sizes = current_state.dialog_sizes
         state.dialog_maximized = current_state.dialog_maximized
+        state.dock_layouts = {
+            **{tab: text for tab, text in previous.dock_layouts.items() if tab},
+            **{
+                tab: dock_host.save_layout()
+                for tab, dock_host in self._shell.get_dock_hosts().items()
+            },
+        }
         state.main_window.geometry_b64 = self._encode_byte_array(
             self._shell.saveGeometry()
         )
@@ -788,15 +738,6 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         state.takeoff_workspace.view_3d_tab_visible = (
             self._shell.is_takeoff_3d_tab_visible()
         )
-        state.takeoff_workspace.conditions_sidebar_visible = (
-            self._shell.is_conditions_sidebar_visible()
-        )
-        state.takeoff_workspace.layers_sidebar_visible = (
-            self._shell.is_layers_sidebar_visible()
-        )
-        state.takeoff_workspace.pan_sidebar_visible = (
-            self._shell.is_pan_sidebar_visible()
-        )
         toolbar_visibility = self._shell.get_workspace_toolbar_visibility_state()
         state.toolbar_visibility.main_toolbar_visible = toolbar_visibility.get(
             "main_toolbar", True
@@ -804,12 +745,9 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         state.toolbar_visibility.view_toolbar_visible = toolbar_visibility.get(
             "view_toolbar", True
         )
-        state.toolbar_visibility.plan_tools_toolbar_visible = toolbar_visibility.get(
-            "plan_tools_toolbar", True
+        state.toolbar_visibility.takeoff_tools_toolbar_visible = toolbar_visibility.get(
+            "takeoff_tools_toolbar", True
         )
-        state.takeoff_workspace.left_splitter_sizes = splitter_sizes
-        state.takeoff_workspace.left_column_pan_first_sizes = column_sizes
-        state.takeoff_workspace.takeoff_splitter_sizes = takeoff_splitter_sizes
         state.takeoff_workspace.dropdown_popup_sizes = (
             self._capture_dropdown_popup_sizes(
                 previous.takeoff_workspace.dropdown_popup_sizes
@@ -877,46 +815,6 @@ class WorkspaceStateCoordinator(QtCore.QObject):
             ):
                 merged[str(key)] = list(value[:2])
         return merged
-
-    def _preserve_hidden_splitter_sizes(
-        self, current_sizes: list[int], previous_sizes: list[int]
-    ) -> list[int]:
-        sizes = [max(0, int(size)) for size in current_sizes]
-        previous = [max(0, int(size)) for size in previous_sizes]
-        if len(previous) < _SPLITTER_PANE_COUNT or previous[0] <= 0 or previous[1] <= 0:
-            return sizes
-        if (
-            not self._shell.is_conditions_sidebar_visible()
-            or not self._shell.is_layers_sidebar_visible()
-        ):
-            return previous[:2]
-        return sizes
-
-    def _preserve_hidden_column_sizes(
-        self, current_sizes: list[int], previous_sizes: list[int]
-    ) -> list[int]:
-        sizes = [max(0, int(size)) for size in current_sizes]
-        previous = [max(0, int(size)) for size in previous_sizes]
-        if len(previous) < _SPLITTER_PANE_COUNT or previous[0] <= 0 or previous[1] <= 0:
-            return sizes
-        if not self._shell.is_pan_sidebar_visible():
-            return previous[:2]
-        return sizes
-
-    def _preserve_hidden_takeoff_splitter_sizes(
-        self, current_sizes: list[int], previous_sizes: list[int]
-    ) -> list[int]:
-        sizes = [max(0, int(size)) for size in current_sizes]
-        previous = [max(0, int(size)) for size in previous_sizes]
-        if len(previous) < _SPLITTER_PANE_COUNT:
-            return sizes
-        if (
-            not self._shell.is_conditions_sidebar_visible()
-            and not self._shell.is_layers_sidebar_visible()
-            and sizes[0] <= 0
-        ):
-            sizes[0] = previous[0]
-        return sizes
 
     def _capture_detached_window_state(
         self,

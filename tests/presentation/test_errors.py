@@ -93,6 +93,26 @@ EXPECTED = {
         (),
         Raised(ValueError, "Device pixel ratio must be finite and positive"),
     ),
+    "dock_module_is_stale": (
+        ("<version>", "<expected>"),
+        Raised(
+            ImportError,
+            (
+                "The docking module ost_dock is an old build (interface <version>, "
+                "expected <expected>); rebuild it with scripts/setup-cpp.ps1"
+            ),
+        ),
+    ),
+    "dock_module_unavailable": (
+        ("<error>",),
+        Raised(
+            ImportError,
+            (
+                "The docking module ost_dock cannot be loaded (<error>); "
+                "rebuild it with scripts/setup-cpp.ps1"
+            ),
+        ),
+    ),
     "editable_detached_views_require_an_annotation": (
         (),
         Raised(
@@ -224,6 +244,10 @@ EXPECTED = {
     "renderer_did_not_load_kit_parts": (
         ("<missing>",),
         Raised(ValueError, "the renderer did not load kit parts: <missing>"),
+    ),
+    "saved_dock_layout_unreadable": (
+        (),
+        Raised(ValueError, "The saved dock layout is not readable text"),
     ),
     "specify_either_bid_ref_or_file": (
         (),

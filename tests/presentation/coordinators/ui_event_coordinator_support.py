@@ -83,7 +83,7 @@ class FakeTakeoffSidebar:
         self.calls.append((page_uid, has_takeoffs))
 
 
-class FakePageSettingsBar:
+class FakeSettingsBar:
     def __init__(self):
         self.calls = []
 
