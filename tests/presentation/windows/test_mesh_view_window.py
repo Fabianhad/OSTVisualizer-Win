@@ -421,6 +421,21 @@ class MeshWindowPlanQualityTests(unittest.TestCase):
         self.assertEqual(calls, ["high"])
 
 
+class MeshWindowHeldSceneTests(unittest.TestCase):
+    def test_the_viewer_decides_until_the_window_closes(self):
+        calls = []
+        window = MeshViewWindow.__new__(MeshViewWindow)
+        window._is_closing = False
+        window.viewer = SimpleNamespace(
+            present_displayed_scene=lambda identity: calls.append(identity) or True
+        )
+        scene = object()
+        self.assertTrue(MeshViewWindow.present_displayed_scene(window, scene))
+        window._is_closing = True
+        self.assertFalse(MeshViewWindow.present_displayed_scene(window, scene))
+        self.assertEqual(calls, [scene])
+
+
 def _native_renderer_off(_viewer):
     return False
 

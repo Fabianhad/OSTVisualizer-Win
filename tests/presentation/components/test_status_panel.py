@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtTest, QtWidgets
+from PySide6 import QtCore, QtTest, QtWidgets
 
 from ost_visualizer.presentation.components.status_panel import StatusPanel
 from ost_visualizer.presentation.config import LOCK_REFUSAL_NOTICE_MS
@@ -311,6 +311,12 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
         label = panel.plan_edit_notice_label
         return "" if label.isHidden() else label.text()
 
+    def _wait_for_shown(self, panel, expected):
+        deadline = QtCore.QDeadlineTimer(5000)
+        while self._shown(panel) != expected and not deadline.hasExpired():
+            QtTest.QTest.qWait(10)
+        self.assertEqual(self._shown(panel), expected)
+
     def test_the_notice_names_the_holder_for_a_few_seconds(self):
         panel = self._panel()
         panel.show_lock_refusal_notice(self.HELD)
@@ -330,8 +336,7 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
         panel = self._panel()
         panel._lock_refusal_notice_timer.setInterval(20)
         panel.show_lock_refusal_notice(self.HELD)
-        QtTest.QTest.qWait(150)
-        self.assertEqual(self._shown(panel), "")
+        self._wait_for_shown(panel, "")
         self.assertFalse(panel._lock_refusal_notice_timer.isActive())
 
     def test_repeated_refusals_of_the_same_item_neither_repeat_nor_extend(self):
@@ -399,8 +404,7 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
         panel._lock_refusal_notice_timer.setInterval(20)
         panel.show_lock_refusal_notice(self.HELD)
         self.assertEqual(self._shown(panel), self.HELD)
-        QtTest.QTest.qWait(150)
-        self.assertEqual(self._shown(panel), written)
+        self._wait_for_shown(panel, written)
 
 
 class StatusPanelWaitingChangesTests(unittest.TestCase):

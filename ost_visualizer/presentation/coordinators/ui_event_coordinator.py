@@ -78,6 +78,7 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
+from ..components.mesh_view import SceneFrameState
 from ..config import TAB_INDEX_PROJECTS, TAB_INDEX_SUMMARY, TAB_INDEX_TAKEOFF
 from ..dialogs.adjust_images_dialog import AdjustImagesDialog, ImageAdjustmentSettings
 from ..dialogs.areas_dialog import BidAreasDialog, BidAreasSaveCallbacks
@@ -146,6 +147,7 @@ from ..texts import (
     UI_EVENT_COORDINATOR_LOG_DISCARDING_STALE_MESH_REPLAY_FOR_ACTIVE,
     UI_EVENT_COORDINATOR_LOG_RESETTING_STALE_PLACEMENT_STATE_AFTER_PAGE,
     UI_EVENT_COORDINATOR_LOG_STALE_SQL_WRITE_WAS_DROPPED,
+    UI_EVENT_COORDINATOR_LOG_THE_3D_VIEW_CAME_OUT,
     UI_EVENT_COORDINATOR_MESSAGE_CANNOT_DELETE_THE_LAST_PAGE_IN,
     UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYER,
     UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYERS,
@@ -929,15 +931,46 @@ class UIEventCoordinator:
         if index == 1 and self.plan_view:
             self.plan_view.reset_ctrl_held()
         if index == 0:
-            self._flush_dirty_mesh_refresh_if_needed()
-            if (
-                not self._mesh_scene_dirty
-                and not self._pending_dirty_mesh_refresh
-                and self.opengl_viewer
-            ):
-                self._replay_mesh_if_current(self.opengl_viewer)
+            self._show_current_mesh_scene()
         self._sync_page_info_status()
         self._toolbar.refresh()
+
+    def _show_current_mesh_scene(self) -> None:
+        self._flush_dirty_mesh_refresh_if_needed()
+        if (
+            not self._mesh_scene_dirty
+            and not self._pending_dirty_mesh_refresh
+            and self.opengl_viewer
+        ):
+            self._replay_mesh_if_current(self.opengl_viewer)
+
+    def _on_scene_frame_missing(self, state: SceneFrameState) -> None:
+        if self._is_cleaning_up or not self._is_embedded_3d_active():
+            return
+        if self.visualization_service.get_pending_mesh_scene_identity() is not None:
+            self.opengl_viewer.check_scene_frame_later()
+            return
+        logger.warning(
+            UI_EVENT_COORDINATOR_LOG_THE_3D_VIEW_CAME_OUT.format(
+                widget=state.widget_size,
+                viewport=state.viewport,
+                near=state.near,
+                far=state.far,
+                bounds_min=state.bounds_min,
+                bounds_max=state.bounds_max,
+                meshes=state.mesh_count,
+                instances=state.instance_count,
+                scene=state.scene_generation,
+                dirty=self._mesh_scene_dirty,
+                refreshing=self._pending_dirty_mesh_refresh,
+                suspended=state.suspended,
+                refresh_pending=state.refresh_pending,
+                plan_visible=state.plan_visible,
+                plan_upload_pending=state.plan_upload_pending,
+                camera_finite=state.camera_finite,
+            )
+        )
+        self._request_or_defer_mesh_refresh(self.project_data.get_selected_page_uids())
 
     def set_opengl_viewer(self, viewer) -> None:
         self.opengl_viewer = viewer
@@ -949,6 +982,7 @@ class UIEventCoordinator:
         if self._plan_texture_provider:
             viewer.set_plan_texture_provider(self._plan_texture_provider)
         viewer.mesh_clicked.connect(self._on_3d_mesh_clicked)
+        viewer.scene_frame_missing.connect(self._on_scene_frame_missing)
         viewer.overlay_display_mode_requested.connect(
             self._on_overlay_display_mode_requested
         )
@@ -1132,8 +1166,9 @@ class UIEventCoordinator:
             and pending_identity.generation > scene_identity.generation
         ):
             return False
-        surface.prepare_scene_refresh(active_bid_ref, active_pages)
-        publication.apply_to(surface)
+        if not surface.present_displayed_scene(scene_identity):
+            surface.prepare_scene_refresh(active_bid_ref, active_pages)
+            publication.apply_to(surface)
         self._project_pending_3d_mutations(surface, active_bid_ref)
         return True
 
@@ -1299,6 +1334,7 @@ class UIEventCoordinator:
             self._pending_dirty_mesh_refresh = self._mesh_scene_dirty
             self.visualization_service.refresh_mesh_view(pages)
             return
+        self._pending_dirty_mesh_refresh = False
         self._mark_mesh_scene_dirty(affected_pages)
 
     def _flush_dirty_mesh_refresh_if_needed(self) -> None:
@@ -1601,6 +1637,8 @@ class UIEventCoordinator:
             self.opengl_viewer.setVisible(False)
         if index == TAB_INDEX_TAKEOFF:
             self._activate_takeoff_workspace()
+            if self._is_embedded_3d_active():
+                self._show_current_mesh_scene()
             self._update_export_menu_state()
             self._sync_page_info_status()
             return
@@ -5111,7 +5149,11 @@ class UIEventCoordinator:
         scene_identity: MeshSceneIdentity,
         scene_failed: bool,
     ) -> None:
-        if self._is_cleaning_up or self._nav.is_refreshing:
+        if self._is_cleaning_up:
+            return
+        if self._nav.is_refreshing:
+            self._pending_dirty_mesh_refresh = False
+            self._mark_mesh_scene_dirty(list(scene_identity.page_uids))
             return
         if not self.ui_access_manager.is_allowed(Feature.VIEW_3D):
             self._clear_mesh_views_for_scene_update()

@@ -1,3 +1,4 @@
+import gc
 from collections.abc import Callable
 
 from PySide6 import QtGui, QtWidgets
@@ -97,8 +98,18 @@ def _apply_palette_theme(choice: str, dark: bool) -> None:
     _ThemeState.choice = choice
 
 
+def _live_widgets() -> list[QtWidgets.QWidget]:
+    collecting = gc.isenabled()
+    gc.disable()
+    try:
+        return QtWidgets.QApplication.allWidgets()
+    finally:
+        if collecting:
+            gc.enable()
+
+
 def _refresh_style_sheet_palettes() -> None:
-    for widget in QtWidgets.QApplication.allWidgets():
+    for widget in _live_widgets():
         style_sheet = widget.styleSheet()
         if style_sheet:
             widget.setStyleSheet(style_sheet)

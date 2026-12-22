@@ -142,6 +142,14 @@
 
 ### Fixed
 
+- **The 3D view no longer comes up empty.** Going back to the 3D view, from
+  the 2D view or from another tab, sometimes showed only the background, without
+  the models and the plan page, until something such as choosing an area
+  refreshed it. It now always shows the current scene, including changes made
+  while it was hidden.
+- **Changing the theme no longer risks a crash.** In rare cases, switching the
+  theme while the program was cleaning up windows you had already closed
+  could show an error or close the program.
 - **Changes waiting for the network now survive a crash.** On a shared
   database, edits made while the connection was down waited in memory only,
   so they were lost if the program was closed by force or crashed before the

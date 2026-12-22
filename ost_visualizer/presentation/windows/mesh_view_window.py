@@ -417,6 +417,11 @@ class MeshViewWindow(QtWidgets.QMainWindow):
             return
         cast("OpenGLViewer", self.viewer).prepare_scene_refresh(bid_ref, page_uids)
 
+    def present_displayed_scene(self, scene_identity: MeshSceneIdentity) -> bool:
+        if self._is_closing:
+            return False
+        return cast("OpenGLViewer", self.viewer).present_displayed_scene(scene_identity)
+
     def apply_scene_failure(self, scene_identity: MeshSceneIdentity) -> None:
         if self._is_closing:
             return

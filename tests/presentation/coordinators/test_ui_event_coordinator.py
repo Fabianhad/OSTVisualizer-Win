@@ -17164,6 +17164,7 @@ class Sp3a5aViewStackChangedTests(unittest.TestCase):
 class _EmbeddedViewer:
     def __init__(self, log):
         self.log = log
+        self.scene_frame_missing = _Sig()
         self.mesh_clicked = _Sig()
         self.overlay_display_mode_requested = _Sig()
         self.edges_visibility_requested = _Sig()
@@ -17227,6 +17228,9 @@ class Sp3a5aOpenGlViewerRegistrationTests(unittest.TestCase):
         self.assertIs(coordinator._toolbar.opengl_viewer, viewer)
         self.assertEqual(
             viewer.mesh_clicked.callbacks, [coordinator._on_3d_mesh_clicked]
+        )
+        self.assertEqual(
+            viewer.scene_frame_missing.callbacks, [coordinator._on_scene_frame_missing]
         )
         self.assertEqual(
             viewer.overlay_display_mode_requested.callbacks,
@@ -17685,6 +17689,9 @@ class _Sp3a5bAction:
 class _Sp3a5bSurface:
     def __init__(self, log=None):
         self.log = [] if log is None else log
+
+    def present_displayed_scene(self, _scene_identity):
+        return False
 
     def prepare_scene_refresh(self, bid_ref, page_uids):
         self.log.append(("prepare", bid_ref, tuple(page_uids)))
@@ -19077,17 +19084,24 @@ class Sp3a5bTabChangedAndNavigationTests(unittest.TestCase):
         return coordinator, log
 
     def test_takeoff_tab_hides_renderer_then_activates_workspace(self):
-        coordinator, log = self._coordinator()
-        coordinator._on_tab_changed(TAB_INDEX_TAKEOFF)
-        self.assertEqual(
-            log,
-            [
-                ("viewer", "setVisible", (False,), {}),
-                ("activate",),
-                ("export",),
-                ("sync_page_info",),
-            ],
-        )
+        for active, scene_steps in ((False, []), (True, [("show_scene",)])):
+            with self.subTest(active=active):
+                coordinator, log = self._coordinator()
+                coordinator._is_embedded_3d_active = lambda active=active: active
+                coordinator._show_current_mesh_scene = lambda log=log: log.append(
+                    ("show_scene",)
+                )
+                coordinator._on_tab_changed(TAB_INDEX_TAKEOFF)
+                self.assertEqual(
+                    log,
+                    [
+                        ("viewer", "setVisible", (False,), {}),
+                        ("activate",),
+                        *scene_steps,
+                        ("export",),
+                        ("sync_page_info",),
+                    ],
+                )
 
     def test_summary_tab_loads_summary_then_updates_menu_and_status(self):
         coordinator, log = self._coordinator()

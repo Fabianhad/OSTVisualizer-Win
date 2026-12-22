@@ -2738,6 +2738,14 @@ UI_EVENT_COORDINATOR_LOG_DISCARDING_STALE_MESH_REPLAY_FOR_ACTIVE = (
     "Discarding stale mesh replay for {scene_identity}; active scene is "
     "{active_bid_ref}/{active_pages}"
 )
+UI_EVENT_COORDINATOR_LOG_THE_3D_VIEW_CAME_OUT = (
+    "The 3D view came out empty although its scene has content; drawing it "
+    "again: widget={widget} viewport={viewport} near={near:g} far={far:g} "
+    "bounds={bounds_min}..{bounds_max} meshes={meshes} instances={instances} "
+    "scene={scene} dirty={dirty} refreshing={refreshing} suspended={suspended} "
+    "refresh_pending={refresh_pending} plan_visible={plan_visible} "
+    "plan_upload_pending={plan_upload_pending} camera_finite={camera_finite}"
+)
 UI_EVENT_COORDINATOR_LOG_RESETTING_STALE_PLACEMENT_STATE_AFTER_PAGE = (
     "Resetting stale placement state after page change because plan view cursor is "
     "{cursor_mode!r}"

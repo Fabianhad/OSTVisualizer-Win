@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import math
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -24,7 +25,7 @@ from ..actions.action_ids import (
     ACTION_SHOW_ORIGINAL_IMAGE,
     ACTION_SHOW_OVERLAY_IMAGE,
 )
-from ..config import RIGHT_CLICK_CONTEXT_MENU_MAX_MS
+from ..config import RIGHT_CLICK_CONTEXT_MENU_MAX_MS, SCENE_FRAME_CHECK_MS
 from ..errors import (
     page_elevation_identities_must_belong,
     page_elevations_must_be_finite,
@@ -88,6 +89,38 @@ _SECTION_CUT_AXES = {SECTION_CUT_NORTH_SOUTH: 1, SECTION_CUT_EAST_WEST: 0}
 MODEL_UNITS_PER_FOOT = 12.0
 
 
+def _clip_planes(view_projection: Sequence[float]) -> tuple[float, float]:
+    depth = view_projection[2::4]
+    forward = view_projection[3::4]
+    slope = -sum(depth[axis] * forward[axis] for axis in range(3))
+    offset = depth[3] + slope * forward[3]
+    if not math.isfinite(offset) or abs(slope) == 1.0:
+        return math.nan, math.nan
+    return offset / (slope - 1.0), offset / (slope + 1.0)
+
+
+@dataclass(frozen=True)
+class SceneFrameState:
+    widget_size: tuple[int, int]
+    viewport: tuple[int, int]
+    near: float
+    far: float
+    bounds_min: tuple[float, ...]
+    bounds_max: tuple[float, ...]
+    mesh_count: int
+    instance_count: int
+    scene_generation: int
+    suspended: bool
+    refresh_pending: bool
+    plan_visible: bool
+    plan_upload_pending: bool
+    camera_finite: bool
+
+    @property
+    def is_empty(self) -> bool:
+        return self.suspended or not self.camera_finite or min(self.viewport) <= 0
+
+
 def tower_crane_part_prefix(model_id: str) -> str:
     return f"{model_id}/"
 
@@ -116,7 +149,9 @@ class OpenGLViewer(QtWidgets.QWidget):
     view_options_changed = Signal()
     edges_visibility_requested = Signal(bool)
     tower_crane_visibility_requested = Signal(bool)
+    scene_frame_missing = Signal(object)
     _mesh_data_ready = Signal(object)
+    _displayed_scene_identity: MeshSceneIdentity | None = None
     _plan_tiles: NativePlanTileController | None = None
     _plan_texture_quality: str = Config.DEFAULT_PLAN_TEXTURE_QUALITY
 
@@ -144,6 +179,10 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._surface_metrics_timer = QTimer(self)
         self._surface_metrics_timer.setSingleShot(True)
         self._surface_metrics_timer.timeout.connect(self._refresh_surface_metrics)
+        self._scene_frame_timer = QTimer(self)
+        self._scene_frame_timer.setSingleShot(True)
+        self._scene_frame_timer.setInterval(SCENE_FRAME_CHECK_MS)
+        self._scene_frame_timer.timeout.connect(self._check_scene_frame)
         self._mesh_data_ready.connect(
             self._apply_queued_mesh_data, QtCore.Qt.ConnectionType.QueuedConnection
         )
@@ -1332,6 +1371,7 @@ class OpenGLViewer(QtWidgets.QWidget):
             self.suspend_rendering()
         self._current_bid_ref = bid_ref
         self._displayed_scene_page_uids = scene_identity.page_uids
+        self._displayed_scene_identity = scene_identity
         self._loading_bid_ref = None
         self._scene_refresh_pending = False
         self._page_floor_elevations = validated_page_floor_elevations
@@ -1435,6 +1475,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._set_scene_request(bid_ref, ())
         self._camera_initialized_for_scene = False
         self._displayed_scene_page_uids = ()
+        self._displayed_scene_identity = None
         self._page_floor_elevations = {}
         self._tower_crane_count = 0
         if self._renderer:
@@ -1452,6 +1493,17 @@ class OpenGLViewer(QtWidgets.QWidget):
         if self._destroyed:
             return
         self._set_scene_request(bid_ref, page_uids)
+
+    def present_displayed_scene(self, scene_identity: MeshSceneIdentity) -> bool:
+        if self._destroyed or self._displayed_scene_identity != scene_identity:
+            return False
+        refresh_pending = self._scene_refresh_pending
+        self._accepted_scene_bid_ref = scene_identity.bid_ref
+        self._requested_scene_page_uids = scene_identity.page_uids
+        self._scene_refresh_pending = False
+        if refresh_pending:
+            self.update_plan_texture()
+        return True
 
     def apply_scene_failure(self, scene_identity: MeshSceneIdentity) -> None:
         if self._destroyed or not self._claim_scene_result(scene_identity):
@@ -1472,6 +1524,7 @@ class OpenGLViewer(QtWidgets.QWidget):
             self._camera_initialized_for_scene = False
         self._current_bid_ref = bid_ref
         self._displayed_scene_page_uids = ()
+        self._displayed_scene_identity = None
         self._loading_bid_ref = None
         self._scene_refresh_pending = True
         self._page_floor_elevations = {}
@@ -1676,6 +1729,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._selected_takeoff_uids = []
         self._current_bid_ref = None
         self._displayed_scene_page_uids = ()
+        self._displayed_scene_identity = None
         self._loading_bid_ref = None
         self._accepted_scene_bid_ref = None
         self._requested_scene_page_uids = None
@@ -1694,11 +1748,55 @@ class OpenGLViewer(QtWidgets.QWidget):
         self.scene_content_changed.emit()
         self.update()
 
+    def check_scene_frame_later(self) -> None:
+        if not self._destroyed and not self._surface_hidden:
+            self._scene_frame_timer.start()
+
+    @QtCore.Slot()
+    def _check_scene_frame(self) -> None:
+        if (
+            self._destroyed
+            or self._surface_hidden
+            or not self._has_renderable_content()
+        ):
+            return
+        state = self._scene_frame_state()
+        if not state.camera_finite:
+            self._camera_initialized_for_scene = False
+        if state.is_empty:
+            self.scene_frame_missing.emit(state)
+
+    def _scene_frame_state(self) -> SceneFrameState:
+        renderer = self._renderer
+        view = renderer.plan_view_state()
+        view_projection = tuple(view["view_projection"])
+        near, far = _clip_planes(view_projection)
+        bounds = self._current_view_bounds()
+        return SceneFrameState(
+            widget_size=(self.width(), self.height()),
+            viewport=tuple(view["viewport"]),
+            near=near,
+            far=far,
+            bounds_min=(bounds.min.x, bounds.min.y, bounds.min.z),
+            bounds_max=(bounds.max.x, bounds.max.y, bounds.max.z),
+            mesh_count=renderer.scene.mesh_count(),
+            instance_count=renderer.scene.model_instance_count(),
+            scene_generation=self._latest_scene_generation,
+            suspended=self._render_suspended,
+            refresh_pending=self._scene_refresh_pending,
+            plan_visible=self._has_visible_plan_texture,
+            plan_upload_pending=bool(
+                self._plan_tiles is not None and self._plan_tiles.has_pending_uploads()
+            ),
+            camera_finite=all(math.isfinite(value) for value in view_projection),
+        )
+
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
         self._surface_hidden = False
         if not self._ensure_renderer():
             return
+        self.check_scene_frame_later()
         self._connect_surface_notifications()
         self._resize_render_surface()
         if self._scene_refresh_pending or not self._has_renderable_content():
@@ -1711,6 +1809,7 @@ class OpenGLViewer(QtWidgets.QWidget):
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
         self._surface_hidden = True
+        self._scene_frame_timer.stop()
         self._cancel_scene_pointer_interaction()
         self._apply_cursor_mode_cursor()
         self._stop_native_camera_inertia()
@@ -1723,6 +1822,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._destroyed = True
         self._current_bid_ref = None
         self._displayed_scene_page_uids = ()
+        self._displayed_scene_identity = None
         self._loading_bid_ref = None
         self._accepted_scene_bid_ref = None
         self._requested_scene_page_uids = None
@@ -1753,6 +1853,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._surface_metrics_timer.timeout.disconnect(self._refresh_surface_metrics)
         self._surface_metrics_timer.deleteLater()
         self._surface_metrics_timer = None
+        self._scene_frame_timer.stop()
         plan_tiles = self._plan_tiles
         self._plan_tiles = None
         if plan_tiles is not None:

@@ -212,6 +212,9 @@ class FakeMeshReceiver:
     def begin_scene_load(self, bid_ref):
         self.scene_loads.append(bid_ref)
 
+    def present_displayed_scene(self, _scene_identity):
+        return False
+
     def prepare_scene_refresh(self, bid_ref, page_uids):
         self.scene_refreshes.append((bid_ref, tuple(page_uids)))
 
@@ -329,6 +332,9 @@ class FakeConstructedMeshWindow:
                 },
             )
         )
+
+    def present_displayed_scene(self, _scene_identity):
+        return False
 
     def prepare_scene_refresh(self, bid_ref, page_uids):
         self.scene_refreshes.append((bid_ref, tuple(page_uids)))

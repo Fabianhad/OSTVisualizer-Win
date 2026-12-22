@@ -3331,6 +3331,41 @@
       "proof": "test_the_old_key_is_ignored_and_the_next_save_drops_it fails without the removal",
       "fix": "the field is gone; unknown keys are ignored on load and not written back",
       "round": "2026-12-21 removal of the per-item toolbar visibility settings"
+    },
+    {
+      "file": "presentation/utils/theme.py",
+      "defect": "a garbage collection while PySide converted QApplication.allWidgets() destroyed discarded widgets still in the list, so a theme switch raised AttributeError or crashed with an access violation",
+      "proof": "DiscardedWidgetTests.test_a_theme_switch_survives_discarded_widgets fails without the fix",
+      "fix": "the collector is paused while the list is converted",
+      "round": "2026-12-22 order-dependent theme and status panel failures"
+    },
+    {
+      "file": "presentation/coordinators/ui_event_coordinator.py",
+      "defect": "going back to the 3D view marked the viewer as waiting for a scene and then offered it the scene it already held, which it rejects, so every later return showed the background only",
+      "proof": "SceneShowTests.test_every_return_from_2d_shows_the_unchanged_scene_without_a_rebuild fails without the fix",
+      "fix": "present_displayed_scene resumes the held scene",
+      "round": "2026-12-22 blank 3D view"
+    },
+    {
+      "file": "presentation/coordinators/ui_event_coordinator.py",
+      "defect": "returning to the Takeoff tab neither flushed a dirty scene nor presented one that arrived meanwhile",
+      "proof": "SceneShowTests.test_a_change_made_on_another_tab_is_shown_after_one_refresh fails without the fix",
+      "fix": "_on_tab_changed uses _show_current_mesh_scene",
+      "round": "2026-12-22 blank 3D view"
+    },
+    {
+      "file": "presentation/coordinators/ui_event_coordinator.py",
+      "defect": "a refresh outdated by a change on the hidden view kept _pending_dirty_mesh_refresh set, so the next flush was skipped or the old result cleared the newer change",
+      "proof": "SceneShowTests.test_a_page_change_during_a_refresh_does_not_block_the_next_one and test_an_edit_during_a_refresh_is_not_lost fails without the fix",
+      "fix": "the hidden branch clears the flag",
+      "round": "2026-12-22 blank 3D view"
+    },
+    {
+      "file": "presentation/coordinators/ui_event_coordinator.py",
+      "defect": "a scene that arrived during a database refresh was dropped and never requested again",
+      "proof": "SceneShowTests.test_a_scene_that_arrives_during_a_database_refresh_is_requested_again fails without the fix",
+      "fix": "the drop marks the scene dirty",
+      "round": "2026-12-22 blank 3D view"
     }
   ],
   "removed_tests": [
@@ -17875,6 +17910,39 @@
         "tests/presentation/dialogs/options/test_dialog.py.DialogPreferenceTests.test_a_change_on_each_page_enables_apply_until_it_is_undone"
       ],
       "tests_removed": 29
+    },
+    {
+      "batch": "2026-12-22 blank 3D view",
+      "findings": [
+        "HEAD, a2c32217^ and a75482bb^ show the same defect, so clip planes, plan tiles and docking did not cause it; the code dates from 28703832.",
+        "80 of 300 hunt seeds failed before the fix; 0 of 6000 after it."
+      ],
+      "tests_added": [
+        "tests/integration/rendering/test_scene_show.py.SceneShowTests.test_every_return_from_2d_shows_the_unchanged_scene_without_a_rebuild",
+        "tests/integration/rendering/test_scene_show.py.SceneShowTests.test_a_change_made_on_another_tab_is_shown_after_one_refresh",
+        "tests/integration/rendering/test_scene_show.py.SceneShowTests.test_a_scene_that_arrives_on_another_tab_is_shown_on_return",
+        "tests/integration/rendering/test_scene_show.py.SceneShowTests.test_a_page_change_during_a_refresh_does_not_block_the_next_one",
+        "tests/integration/rendering/test_scene_show.py.SceneShowTests.test_an_edit_during_a_refresh_is_not_lost",
+        "tests/integration/rendering/test_scene_show.py.SceneShowTests.test_a_scene_that_arrives_during_a_database_refresh_is_requested_again",
+        "tests/integration/rendering/test_scene_show.py.SceneShowTests.test_a_request_that_was_dropped_gives_the_held_scene_back",
+        "tests/integration/rendering/test_scene_show.py.SceneShowTests.test_a_dropped_request_in_a_visible_view_starts_drawing_again",
+        "tests/integration/rendering/test_scene_show.py.SceneShowTests.test_a_hidden_view_draws_no_frames",
+        "tests/integration/rendering/test_scene_show.py.MissingSceneFrameTests.test_an_empty_frame_is_logged_once_and_redrawn_once",
+        "tests/integration/rendering/test_scene_show.py.MissingSceneFrameTests.test_the_redraw_is_tried_once_for_each_time_the_view_is_shown",
+        "tests/integration/rendering/test_scene_show.py.MissingSceneFrameTests.test_the_frame_is_checked_each_time_the_view_is_shown",
+        "tests/integration/rendering/test_scene_show.py.MissingSceneFrameTests.test_a_frame_without_a_viewport_is_reported",
+        "tests/integration/rendering/test_scene_show.py.MissingSceneFrameTests.test_the_report_names_the_clip_planes_of_the_camera",
+        "tests/integration/rendering/test_scene_show.py.MissingSceneFrameTests.test_a_scene_that_is_still_being_built_is_checked_later_without_a_log",
+        "tests/integration/rendering/test_scene_show.py.MissingSceneFrameTests.test_a_good_frame_and_an_empty_scene_are_not_reported",
+        "tests/integration/rendering/test_scene_show.py.MissingSceneFrameTests.test_a_camera_that_is_not_finite_is_placed_again",
+        "tests/integration/rendering/test_scene_show.py.SceneShowHuntTests.test_random_sequences_always_end_on_the_current_scene",
+        "tests/integration/rendering/test_scene_show.py.SceneShowHuntTests.test_thousands_of_random_sequences_end_on_the_current_scene",
+        "tests/integration/rendering/test_scene_show_native.py.NativeSceneShowTests.test_the_scene_is_painted_after_every_way_back_to_the_3d_view",
+        "tests/integration/rendering/test_scene_show_native.py.NativeSceneShowTests.test_a_page_change_while_the_scene_is_built_is_painted",
+        "tests/integration/rendering/test_scene_show_native.py.NativeSceneShowTests.test_many_switches_rebuild_nothing_and_keep_no_textures",
+        "tests/integration/rendering/test_scene_show_native.py.NativeSceneShowTests.test_random_sequences_in_the_real_window_end_with_a_painted_scene",
+        "tests/presentation/windows/test_mesh_view_window.py.MeshWindowHeldSceneTests.test_the_viewer_decides_until_the_window_closes"
+      ]
     }
   ],
   "modules": {
@@ -28905,6 +28973,9 @@
         "2026-12-18 non-intrusive lock refusals: new class StatusPanelLockRefusalNoticeTests for the short refusal notice.",
         "2026-12-18: added StatusPanelLockRefusalNoticeTests.test_a_dropped_connection_still_shows_the_notice, StatusPanelWaitingChangesTests.test_one_waiting_change_reads_in_the_singular, StatusPanelWaitingChangesTests.test_queued_writes_and_delayed_saves_are_counted_while_disconnected, StatusPanelWaitingChangesTests.test_the_count_goes_once_the_connection_is_back, StatusPanelWaitingChangesTests.test_the_count_never_covers_a_more_important_status",
         "2026-12-18 network drop keeps waiting changes: disconnected no longer outranks the status notice (removed from the outranking loop)."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 order-dependent theme and status panel failures: test_the_notice_clears_by_itself and test_a_write_refusal_returns_once_the_short_notice_clears wait for the notice with a deadline instead of a fixed 150 ms; same expected texts"
       ]
     },
     "tests/presentation/components/test_toolbar_overflow.py": {
@@ -33509,6 +33580,9 @@
         "2026-12-21 phase B undo history: added Sp3a5eRemoteBidContentTests.test_a_remote_change_drops_only_the_history_entries_it_touches, Sp3a5eRemoteBidContentTests.test_a_remote_change_without_item_uids_drops_that_whole_kind",
         "2026-12-21 phase B undo history: undo fakes gain invalidate_remote_changes; remote bid-content, condition and area tests expect undo.invalidate_remote_changes (with its arguments where the log records them) instead of undo.clear.",
         "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added UIEventCoordinatorTakeoffsChangedTests.test_settings_bar_sync_stores_validated_area_uid, UIEventCoordinatorOnRemoteAreasChangedTests.test_remote_area_change_refreshes_3d_even_without_settings_bar, Sp3a5aSurfaceRegistrationTests.test_settings_bar_is_kept_forwarded_and_its_signals_are_wired, Sp3a5aSurfaceRegistrationTests.test_clearing_the_settings_bar_wires_nothing, Sp3a5bStagedTakeoffRestoreTests.test_reset_workspace_state_tolerates_missing_settings_bar, Sp3a5eRemoteBidContentTests.test_page_change_without_active_page_and_without_settings_bar, Sp3a5eAreasTests.test_remote_area_change_without_settings_bar_still_defers, Sp3a5FUpdateSettingsBarTests.test_empty_page_uid_clears_the_bar_without_loading, Sp3a5FUpdateSettingsBarTests.test_unknown_page_clears_the_bar_without_loading, Sp3a5FUpdateSettingsBarTests.test_known_page_is_loaded_into_the_bar, Sp3a5gSettingsBarProjectionTests.test_selected_area_uid_mirrors_the_bar_selection, Sp3a5gSettingsBarProjectionTests.test_selected_area_uid_becomes_empty_string_when_bar_has_none; removed UIEventCoordinatorTakeoffsChangedTests.test_page_settings_bar_sync_stores_validated_area_uid, UIEventCoordinatorOnRemoteAreasChangedTests.test_remote_area_change_refreshes_3d_even_without_page_settings_bar, Sp3a5aSurfaceRegistrationTests.test_page_settings_bar_is_kept_forwarded_and_its_signals_are_wired, Sp3a5aSurfaceRegistrationTests.test_clearing_the_page_settings_bar_wires_nothing, Sp3a5bStagedTakeoffRestoreTests.test_reset_workspace_state_tolerates_missing_page_settings_bar, Sp3a5eRemoteBidContentTests.test_page_change_without_active_page_and_without_page_settings_bar, Sp3a5eAreasTests.test_remote_area_change_without_page_settings_bar_still_defers, Sp3a5FUpdatePageSettingsBarTests.test_empty_page_uid_clears_the_bar_without_loading, Sp3a5FUpdatePageSettingsBarTests.test_unknown_page_clears_the_bar_without_loading, Sp3a5FUpdatePageSettingsBarTests.test_known_page_is_loaded_into_the_bar, Sp3a5gPageSettingsBarProjectionTests.test_selected_area_uid_mirrors_the_bar_selection, Sp3a5gPageSettingsBarProjectionTests.test_selected_area_uid_becomes_empty_string_when_bar_has_none; the removed tests covered the three splitters that no longer exist"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 blank 3D view: the tab change test also covers an active 3D view, the registration test expects scene_frame_missing, the surface fakes have present_displayed_scene; no assertion removed"
       ]
     },
     "tests/presentation/dialogs/cover_sheet/test_dialog.py": {
@@ -41245,7 +41319,8 @@
         "MeshWindowContextCommandTests.test_detached_mesh_undo_redo_requests_follow_context_state": "Added: undo/redo requests are emitted only while the external state says enabled (None state and missing handler stay silent, redo is not driven by the undo state). Mutants (always emit, redo checks undo, no None guard) KILLED.",
         "DetachedThreeDControlStripLayoutTests.test_strip_matches_the_toolbar_and_the_scene_takes_the_rest": "ADDED 2026-11-20 (author note; not independently reviewed): Real MeshViewWindow (native renderer stubbed): strip height equals the window toolbar and the viewer has >= 90% of the window at both sizes; failed first.",
         "DetachedThreeDControlStripLayoutTests.test_a_narrow_window_keeps_the_strip_height": "ADDED 2026-11-20 (author note; not independently reviewed): At 700 px width the strip height is unchanged.",
-        "MeshWindowPlanQualityTests.test_the_plan_quality_reaches_the_viewer_while_one_exists": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): the detached window forwards the quality to its viewer and ignores it without one; the mutant without the forward was killed."
+        "MeshWindowPlanQualityTests.test_the_plan_quality_reaches_the_viewer_while_one_exists": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): the detached window forwards the quality to its viewer and ignores it without one; the mutant without the forward was killed.",
+        "MeshWindowHeldSceneTests.test_the_viewer_decides_until_the_window_closes": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: the detached window passes the held scene on until it closes"
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -41255,6 +41330,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 blank 3D view: added MeshWindowHeldSceneTests.test_the_viewer_decides_until_the_window_closes"
       ]
     },
     "tests/presentation/windows/test_annotation_view_window.py": {
@@ -48900,7 +48978,8 @@
         "ThemeSourceTests.test_applying_the_current_palette_theme_again_does_not_repalette": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: Applying the current palette theme again posts no ApplicationPaletteChange (counter installed after processEvents, removed in cleanup).",
         "ThemeSourceTests.test_the_scheme_choice_names_the_dark_or_light_side_of_each_theme": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: current_theme_scheme maps System, Dark and Light to themselves and each palette theme to dark or light by classification.",
         "ThemeMenuTests.test_every_theme_entry_is_one_exclusive_choice_with_the_saved_one_checked": "ADDED 2026-12-16 (author note; not independently reviewed): 2026-12-16 qt-themes palette themes: All 17 entries share one exclusive group; for each saved choice exactly that entry is checked; triggering another entry dispatches its id and leaves only it checked.",
-        "ThemeMenuTests.test_view_theme_lists_system_dark_light_then_dark_and_light_themes": "CHANGED (author note): View > Theme lists System, Dark, Light, a separator, then Dark Themes and Light Themes submenus with the theme names from texts in name order. Failed first (no submenus). Previous note: ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no submenu): View holds Theme with System, Dark, Light, checkable in one exclusive group, the saved choice checked, and a trigger passes its value and moves the check."
+        "ThemeMenuTests.test_view_theme_lists_system_dark_light_then_dark_and_light_themes": "CHANGED (author note): View > Theme lists System, Dark, Light, a separator, then Dark Themes and Light Themes submenus with the theme names from texts in name order. Failed first (no submenus). Previous note: ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no submenu): View holds Theme with System, Dark, Light, checkable in one exclusive group, the saved choice checked, and a trigger passes its value and moves the check.",
+        "DiscardedWidgetTests.test_a_theme_switch_survives_discarded_widgets": "ADDED 2026-12-22 (author note; not independently reviewed): a theme switch in a child process while the garbage collector destroys discarded widgets; fails without the fix"
       },
       "changes_2026-11-28": [
         "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
@@ -48916,6 +48995,9 @@
       ],
       "changes_2026-12-21": [
         "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed none"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 order-dependent theme and status panel failures: added DiscardedWidgetTests"
       ]
     },
     "tests/integration/pages/test_page_switch_takeoff_stability.py": {
@@ -51105,6 +51187,45 @@
         "OnScreenTakeoffClosedTests.test_a_running_program_is_hidden_from_the_monitor": "ADDED 2026-12-22 (author note; not independently reviewed): a running program is published without the helper and not with it",
         "OnScreenTakeoffClosedTests.test_the_real_status_is_read_again_afterwards": "ADDED 2026-12-22 (author note; not independently reviewed): leaving the helper restores the event class and the status"
       }
+    },
+    "tests/integration/rendering/test_scene_show.py": {
+      "status": "added 2026-12-22 (2026-12-22 blank 3D view); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "SceneShowTests.test_every_return_from_2d_shows_the_unchanged_scene_without_a_rebuild": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "SceneShowTests.test_a_change_made_on_another_tab_is_shown_after_one_refresh": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "SceneShowTests.test_a_scene_that_arrives_on_another_tab_is_shown_on_return": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "SceneShowTests.test_a_page_change_during_a_refresh_does_not_block_the_next_one": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "SceneShowTests.test_an_edit_during_a_refresh_is_not_lost": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "SceneShowTests.test_a_scene_that_arrives_during_a_database_refresh_is_requested_again": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "SceneShowTests.test_a_request_that_was_dropped_gives_the_held_scene_back": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "SceneShowTests.test_a_dropped_request_in_a_visible_view_starts_drawing_again": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "SceneShowTests.test_a_hidden_view_draws_no_frames": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "MissingSceneFrameTests.test_an_empty_frame_is_logged_once_and_redrawn_once": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "MissingSceneFrameTests.test_the_redraw_is_tried_once_for_each_time_the_view_is_shown": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "MissingSceneFrameTests.test_the_frame_is_checked_each_time_the_view_is_shown": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "MissingSceneFrameTests.test_a_frame_without_a_viewport_is_reported": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "MissingSceneFrameTests.test_the_report_names_the_clip_planes_of_the_camera": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "MissingSceneFrameTests.test_a_scene_that_is_still_being_built_is_checked_later_without_a_log": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "MissingSceneFrameTests.test_a_good_frame_and_an_empty_scene_are_not_reported": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "MissingSceneFrameTests.test_a_camera_that_is_not_finite_is_placed_again": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "SceneShowHuntTests.test_random_sequences_always_end_on_the_current_scene": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer",
+        "SceneShowHuntTests.test_thousands_of_random_sequences_end_on_the_current_scene": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: real coordinator methods and viewer with a recording renderer"
+      },
+      "changes_2026-12-22": [
+        "2026-12-22 blank 3D view: module added"
+      ]
+    },
+    "tests/integration/rendering/test_scene_show_native.py": {
+      "status": "added 2026-12-22 (2026-12-22 blank 3D view); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "NativeSceneShowTests.test_the_scene_is_painted_after_every_way_back_to_the_3d_view": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: pixels of the real window",
+        "NativeSceneShowTests.test_a_page_change_while_the_scene_is_built_is_painted": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: pixels of the real window",
+        "NativeSceneShowTests.test_many_switches_rebuild_nothing_and_keep_no_textures": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: pixels of the real window",
+        "NativeSceneShowTests.test_random_sequences_in_the_real_window_end_with_a_painted_scene": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 blank 3D view: pixels of the real window"
+      },
+      "changes_2026-12-22": [
+        "2026-12-22 blank 3D view: module added"
+      ]
     }
   },
   "subsystems": {
@@ -51153,7 +51274,7 @@
     "tests/helpers/dialog_log.py": "2026-11-26: records_for_shown_box(logs, box) returns the log records whose message is the box's 'title: text' (or carries it after [shown: ...]).",
     "tests/presentation/dialogs/sql_dialog_support.py": "2026-11-26: the no-modal warning stand-in accepts the helper's exc and context arguments.",
     "tests/integration/selection/real_window_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): RealWindow closes through MainWindow.close() and waits for the shutdown to finish, refuses to start outside an Access child process and fails a test that leaves pooled connections, lock files, render workers or top-level widgets behind. 2026-12-16: RealWindow checks in_access_child_process(testcase) instead of any marker value. 2026-12-22: RealWindow hides On-Screen Takeoff through on_screen_takeoff_closed, so an open copy no longer turns editing off in its tests.",
-    "tests/integration/ai_takeoff/access_app_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): in_access_child decorator added next to run_in_access_child. 2026-12-16 (2026-12-16 test isolation and native contract): run_in_access_child passes isolated_child_environment(testcase, ...) to its child. 2026-12-16: the child marker names its test (in_access_child_process); a marker set to anything else fails at once naming OSTV_AI_TAKEOFF_ACCESS_CHILD (_access_child_marker_leaked).",
+    "tests/integration/ai_takeoff/access_app_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): in_access_child decorator added next to run_in_access_child. 2026-12-16 (2026-12-16 test isolation and native contract): run_in_access_child passes isolated_child_environment(testcase, ...) to its child. 2026-12-16: the child marker names its test (in_access_child_process); a marker set to anything else fails at once naming OSTV_AI_TAKEOFF_ACCESS_CHILD (_access_child_marker_leaked). 2026-12-22 (author note; not independently reviewed): in_native_access_child runs a test in a child on the windows platform; in_access_child is unchanged.",
     "tests/helpers/qt_leaks.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): new; guard_top_level_widgets fails a test that leaves an ownerless top-level widget alive after deferred deletes are flushed (covered by tests/helpers/test_qt_leaks.py).",
     "tests/helpers/sql/two_session_model.py": "2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)): new; two real SqlCollaborationCoordinators over one shared fake database (sessions, locks, Change Tracking style feed, markers, current-row hydration), a Turnstile per worker, manual clocks, seeded interleavings and invariant checks (covered by tests/helpers/sql/test_two_session_model.py). 2026-12-16 SQL lock hunt: SessionIdentity per client (user, computer), lock_rows(), owner text refusals, retained versus consumed tokens like the writer, read-only clients (denied permission probe, settled READ_ONLY), select_many, dialogs, justified-refusal tracking, and a non-blocking pump (step() has already dispatched). 2026-12-16: the model's held-lock refusal carries a LockHolder built from the holding session's identity (A2). 2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child: ModelDatabase.seed(bid=), a delete_bid step that records only the bid DELETE and the projects_collection UPDATE, a data_writer hook called after planning, writer_refusal results, list_locks with holders and acquire_locks faults; model reconciliation drops local rows of a deleted bid. 2026-12-16 Delete Bid consistency, no reload on a lock refusal, wording spacing rule, hover lock cue: ModelRefusal carries an optional SynchronizationConflict; _check_bids_exist refuses content of a deleted bid as the writer's bid_missing does; _check_bid_children_free refuses a bid write while another session holds a lock inside the bid (the writer's child_owner). 2026-12-17: plan_geometry and the other non-creating types store true as the writer does (WRITER_TRUE_RESULT_TYPES); fault malformed_result stores an unreadable value; ModelReconciliation 'surface' fails the plan surface after applying rows; the conflict message is the shared REMOTE_CHANGE_RECONCILIATION_SERVICE text. 2026-12-17 (2026-12-17 own completion projection): ModelReconciliation.surface (when set) projects the applied batch onto a plan surface with its barrier; Client.round_hooks run each round, and only then is the client pumped again, so existing seeds keep their sequences. 2026-12-17 (2026-12-17 detached window newer preview): Client.select takes owning_surface (default main-plan) so the detached surface claims its own locks. 2026-12-18 text toolbar and placement locks: a 'touch' step in _plan_steps and the bid of a touched collection taken from its key, so a test can send the collection UPDATE that every production placement writes.",
     "tests/presentation/dialogs/cover_sheet/path_support.py": "2026-12-02 (2026-12-02: Area combo click on the text; option to name imported PDF pages after the file): the fake Cover Sheet dialog accepts and records pdf_page_naming_fn.",
@@ -51171,7 +51292,8 @@
     "tests/helpers/skips.py": "2026-12-16 (2026-12-16 plain refusal text, holder in writer and local refusals, two-session Delete Bid, ruff module fallback, layer ownership in an Access child): ruff_command() returns the ruff executable on PATH, else (sys.executable, '-m', 'ruff') when the module is installed, else None; requires_ruff skips only when ruff is not installed at all. Pinned by RuffCommandTests. Author notes, not independently reviewed.",
     "tests/presentation/windows/detached_controls_support.py": "2026-12-17: FakeToolbarPlanView accepts set_plan_item_lock_message_provider (the window installs its holder message).",
     "tests/helpers/sql/model_plan_surface.py": "added 2026-12-17 (2026-12-17 own completion projection); author notes, not independently reviewed: ModelPlan is a fake plan view keyed by kind and uid (editing blocker, pending previews, shows_overlay_state, overlay marker); ModelPlanSurface drives the real ViewerSyncCoordinator with the client's dispatcher, collects retries, previews and restores own moves, and can inject a projection error. Generated data only. 2026-12-17 (2026-12-17 newer local preview): ModelPlan takes newest_local_moves (keys with two or more unanswered previews, from ModelPlanSurface) and keeps those previews through a refresh, as the real view does; keep_newer_local_edits=False switches the rule off for detection tests; regressions records a refresh that turned the newest preview into something else (a full reload may show the database and is not counted). 2026-12-17 (2026-12-17 detached window newer preview): ModelDetachedSurface drives the real DetachedPageViewManager with an inline pool; its plan counts saves with the production PlanEditSaves (begin/finish, so the restore rule is the production one); a same-page load goes through refresh_current_page_overlays; a full or barrier-less projection settles finished previews first (a reload delivers the results it cancels before its own load); closing the window sets plan_view None like cleanup().",
-    "tests/helpers/on_screen_takeoff.py": "2026-12-22 (author note; not independently reviewed): on_screen_takeoff_closed makes the monitor find neither the events nor the process of On-Screen Takeoff."
+    "tests/helpers/on_screen_takeoff.py": "2026-12-22 (author note; not independently reviewed): on_screen_takeoff_closed makes the monitor find neither the events nor the process of On-Screen Takeoff.",
+    "tests/integration/rendering/scene_show_support.py": "2026-12-22 (author note; not independently reviewed): SceneStage runs the real coordinator methods and OpenGLViewer with a renderer that records whether the last frame was the scene."
   },
   "pending_findings": [
     {
@@ -52767,6 +52889,21 @@
       "suites": "focused: the six RealWindow modules, test_bid_switch_last_page, test_on_screen_takeoff, test_transaction_monitor, tests/architecture",
       "proof": "with On-Screen Takeoff simulated as running, 8 of the 12 tests of the four modules fail without the helper and all 12 pass with it",
       "full_suite": "not rerun for this commit: only test support changed, the modules that use it passed, and every other module passed in round_2026-12-21_toolbar_items_always_visible"
+    },
+    "round_2026-12-22_order_dependent_failures": {
+      "round": "2026-12-22 order-dependent theme and status panel failures",
+      "base_commit": "47a741dd",
+      "suites": "affected: the nine theme.py test modules, test_status_panel, the theme integration package, tests/architecture; and the two shared-process orders that used to fail",
+      "orders": "28 of 28 runs of the theme order and 12 of 12 of the status panel order pass",
+      "mutation": "the new theme test fails 10 of 10 times without the fix, in memory, and passes 10 of 10 with it",
+      "full_suite": "not run, by rule"
+    },
+    "round_2026-12-22_blank_3d_view": {
+      "round": "2026-12-22 blank 3D view",
+      "base_commit": "47a741dd",
+      "suites": "affected modules of every touched file, both orders; native scene show tests in their own process",
+      "mutation": "22 of 22 in-memory mutations of the fix are caught",
+      "full_suite": "not run, by rule"
     }
   },
   "skip_observations": [

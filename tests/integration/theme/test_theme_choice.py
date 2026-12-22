@@ -494,6 +494,49 @@ class HtmlExportThemeTests(_Fixture):
                 self.assertEqual(self._start_script(), expected)
 
 
+class DiscardedWidgetTests(unittest.TestCase):
+    """A discarded widget in a reference cycle is destroyed by the garbage
+    collector, which must not run while Qt's widget list is being converted: the
+    list would then hold a destroyed widget, and touching it crashes. The script
+    runs in a child process because the failure is an access violation."""
+
+    SCRIPT = textwrap.dedent(
+        """
+        import gc
+        from PySide6 import QtWidgets
+        from ost_visualizer.presentation.utils.theme import apply_theme_choice
+        app = QtWidgets.QApplication([])
+        for attempt in range(300):
+            gc.collect()
+            gc.disable()
+            for _ in range(12):
+                discarded = QtWidgets.QWidget()
+                discarded.cycle = discarded
+            del discarded
+            tabs = [QtWidgets.QTabWidget() for _ in range(12)]
+            gc.set_threshold(1 + attempt % 60)
+            gc.enable()
+            apply_theme_choice("system")
+            assert gc.isenabled()
+        print("done")
+        """
+    )
+
+    def test_a_theme_switch_survives_discarded_widgets(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", self.SCRIPT],
+            cwd=str(REPO_ROOT),
+            env=isolated_child_environment(self, QT_QPA_PLATFORM="offscreen"),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        self.assertEqual(
+            (result.returncode, result.stdout.split()), (0, ["done"]), result.stderr
+        )
+
+
 @skips.requires_windows
 class NativeColorSchemeTests(unittest.TestCase):
     """Runs Qt's native Windows platform in a child process (no window is shown)

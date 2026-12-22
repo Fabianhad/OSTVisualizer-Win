@@ -52,7 +52,7 @@ def in_access_child_process(testcase) -> bool:
 
 
 @skips.requires_access
-def run_in_access_child(testcase) -> bool:
+def run_in_access_child(testcase, platform: str = "offscreen") -> bool:
     marker = os.environ.get(CHILD_ENV)
     if marker == testcase.id():
         return False
@@ -64,7 +64,7 @@ def run_in_access_child(testcase) -> bool:
         text=True,
         timeout=600,
         env=isolated_child_environment(
-            testcase, **{CHILD_ENV: testcase.id(), "QT_QPA_PLATFORM": "offscreen"}
+            testcase, **{CHILD_ENV: testcase.id(), "QT_QPA_PLATFORM": platform}
         ),
         check=False,
     )
@@ -85,6 +85,18 @@ def in_access_child(test_method):
     @functools.wraps(test_method)
     def run(testcase, *args, **kwargs):
         if run_in_access_child(testcase):
+            return None
+        return test_method(testcase, *args, **kwargs)
+
+    return run
+
+
+def in_native_access_child(test_method):
+    """in_access_child for a test that needs the real Windows display."""
+
+    @functools.wraps(test_method)
+    def run(testcase, *args, **kwargs):
+        if run_in_access_child(testcase, platform="windows"):
             return None
         return test_method(testcase, *args, **kwargs)
 
