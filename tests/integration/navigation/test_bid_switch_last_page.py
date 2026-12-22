@@ -12,6 +12,7 @@ import tests.helpers.mdb.schema_support as access
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.mdb.components import bid_data_reader
 from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
+from tests.helpers.on_screen_takeoff import on_screen_takeoff_closed
 from tests.integration.ai_takeoff import test_m1b_golden_end_to_end as m1b
 from tests.integration.ai_takeoff.access_app_support import (
     run_in_access_child,
@@ -92,6 +93,7 @@ class BidSwitchLastPageTests(unittest.TestCase):
             self.skip_body = True
             return
         self.skip_body = False
+        self.enterContext(on_screen_takeoff_closed())
         self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         directory = temporary_home()
         self.addCleanup(directory.cleanup)

@@ -35,6 +35,7 @@ from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
 from ost_visualizer.presentation.main_window import TAB_INDEX_TAKEOFF, MainWindow
 from ost_visualizer.presentation.managers.ui_access_manager import UIAccessManager
+from tests.helpers.on_screen_takeoff import on_screen_takeoff_closed
 from tests.helpers.qt_leaks import (
     flush_deferred_deletes,
     leaked_top_levels,
@@ -217,6 +218,7 @@ class RealWindow:
         home.mkdir()
         stack = ExitStack()
         testcase.addCleanup(stack.close)
+        stack.enter_context(on_screen_takeoff_closed())
         stack.enter_context(patch.object(Path, "home", return_value=home))
         stack.enter_context(patch.object(LoggerFactory, "configure"))
         stack.enter_context(
