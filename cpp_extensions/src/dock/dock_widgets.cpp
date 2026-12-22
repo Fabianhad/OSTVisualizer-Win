@@ -246,9 +246,8 @@ namespace ost_dock
     {
         const QString id = text_of(stack_->current());
         const DockTexts &texts = host_->texts();
-        title_ = host_->titleOf(stack_->current());
         setObjectName("dockTitle:" + id);
-        setAccessibleName(title_);
+        setAccessibleName(host_->titleOf(stack_->current()));
         hide_->setObjectName("dockHide:" + id);
         detach_->setObjectName("dockDetach:" + id);
         close_->setObjectName("dockClose:" + id);
@@ -263,16 +262,12 @@ namespace ost_dock
     QSize TitleBar::sizeHint() const
     {
         const QSize button = close_->sizeHint();
-        return {3 * button.width() + 8 * TITLE_PADDING, std::max(button.height(), fontMetrics().height()) + TITLE_PADDING};
+        return {3 * button.width() + 8 * TITLE_PADDING, button.height() + TITLE_PADDING};
     }
     void TitleBar::paintEvent(QPaintEvent *)
     {
         QPainter painter(this);
         painter.fillRect(rect(), palette().color(QPalette::Button));
-        painter.setPen(palette().color(QPalette::ButtonText));
-        const QRect room = rect().adjusted(TITLE_PADDING, 0, hide_->x() - width() - TITLE_PADDING, 0);
-        painter.drawText(
-            room, Qt::AlignVCenter | Qt::AlignLeft, fontMetrics().elidedText(title_, Qt::ElideRight, room.width()));
     }
     void TitleBar::resizeEvent(QResizeEvent *)
     {

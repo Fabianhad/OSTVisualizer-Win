@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
   "module_count": 745,
-  "method_count": 21947,
+  "method_count": 21950,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -205185,11 +205185,11 @@
       "duplicate_method_names": []
     },
     "tests/integration/docking/test_sidebar_panels.py": {
-      "sha256": "5e2aa8207294ea5e8b1e058611def58242d54328ca6788ebd2bbc165ddec8570",
+      "sha256": "d751ecc54203e9c9d9050ac44362ced6a8a881ffb3951fd82d3df40cbf0d182c",
       "methods": [
         {
           "name": "DefaultLayoutTests.test_the_default_places_are_those_of_the_old_sidebars",
-          "line": 146,
+          "line": 147,
           "assertions": [
             "self.assertFalse",
             "self.assertGreater",
@@ -205244,7 +205244,7 @@
         },
         {
           "name": "DefaultLayoutTests.test_a_taller_window_only_changes_the_conditions",
-          "line": 176,
+          "line": 177,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -205273,7 +205273,7 @@
         },
         {
           "name": "DefaultLayoutTests.test_a_drag_between_two_panels_only_resizes_those",
-          "line": 204,
+          "line": 205,
           "assertions": [
             "self.assertEqual"
           ],
@@ -205298,7 +205298,7 @@
         },
         {
           "name": "DefaultLayoutTests.test_sizes_survive_hiding_everything_and_a_restart",
-          "line": 223,
+          "line": 224,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -205334,7 +205334,7 @@
         },
         {
           "name": "DefaultLayoutTests.test_a_drag_while_the_conditions_are_hidden_keeps_the_layers_height",
-          "line": 251,
+          "line": 252,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -205359,7 +205359,7 @@
         },
         {
           "name": "DefaultLayoutTests.test_the_column_splitter_sets_one_width_for_every_panel",
-          "line": 267,
+          "line": 268,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -205383,7 +205383,7 @@
         },
         {
           "name": "PanelContract.test_it_docks_in_each_area_floats_and_returns",
-          "line": 282,
+          "line": 283,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -205438,7 +205438,7 @@
         },
         {
           "name": "PanelContract.test_it_stacks_and_tabs_with_the_other_panels",
-          "line": 322,
+          "line": 323,
           "assertions": [
             "self.assertIn",
             "self.assertTrue",
@@ -205496,7 +205496,7 @@
         },
         {
           "name": "PanelContract.test_close_and_every_toggle_stay_in_step",
-          "line": 358,
+          "line": 359,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -205540,7 +205540,7 @@
         },
         {
           "name": "PanelContract.test_the_pin_hides_it_at_the_edge_and_brings_it_back",
-          "line": 388,
+          "line": 389,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -205575,7 +205575,7 @@
         },
         {
           "name": "PanelContract.test_a_restart_returns_it_where_it_was",
-          "line": 408,
+          "line": 409,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -205603,7 +205603,7 @@
         },
         {
           "name": "PanPanelTests.test_it_draws_and_follows_the_page_while_floating",
-          "line": 435,
+          "line": 436,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertTrue",
@@ -205639,7 +205639,7 @@
         },
         {
           "name": "LayersPanelTests.test_the_shortcut_works_while_it_floats",
-          "line": 468,
+          "line": 469,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -205671,7 +205671,7 @@
         },
         {
           "name": "ConditionsPanelTests.test_the_columns_keep_their_widths_and_hidden_columns_everywhere",
-          "line": 491,
+          "line": 492,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -205706,7 +205706,7 @@
         },
         {
           "name": "ConditionsPanelTests.test_area_placement_blocks_the_lists_but_not_the_pan",
-          "line": 513,
+          "line": 514,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -205733,7 +205733,7 @@
         },
         {
           "name": "ConditionsPanelTests.test_focus_in_a_floating_panel_still_belongs_to_the_main_window",
-          "line": 525,
+          "line": 526,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -205766,8 +205766,108 @@
           "second_pass_note": ""
         },
         {
+          "name": "PanelNameTests.test_no_panel_draws_its_name_docked_floating_or_slid_out",
+          "line": 666,
+          "assertions": [
+            "self.assert_strip_without_text",
+            "self.assert_strip_without_text",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assert_strip_without_text",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "edge.text",
+            "float_window.windowFlags",
+            "float_window.windowTitle",
+            "host.float_items",
+            "host.open_edge_panel",
+            "host.redock_items",
+            "host.set_auto_hidden",
+            "self.app.processEvents",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assert_strip_without_text",
+            "self.close",
+            "self.contents[panel.key].window",
+            "self.main_window",
+            "self.open_takeoff",
+            "self.scene.find",
+            "self.subTest",
+            "window.set_pan_sidebar_visible"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 panels without a drawn name: real main window; failed first on the module that drew the name.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PanelNameTests.test_panels_that_share_a_space_keep_their_names_on_the_tabs",
+          "line": 696,
+          "assertions": [
+            "self.assertEqual",
+            "self.assert_strip_without_text"
+          ],
+          "calls": [
+            "range",
+            "self.assertEqual",
+            "self.assert_strip_without_text",
+            "self.close",
+            "self.main_window",
+            "self.open_takeoff",
+            "self.scene.drag",
+            "self.scene.find",
+            "self.scene.handle",
+            "tabs.count",
+            "tabs.tabText",
+            "target.mapToGlobal",
+            "target.rect",
+            "target.rect().center"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 panels without a drawn name: real main window; failed first on the strip of the shared space.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PanelNameTests.test_a_layout_saved_with_the_names_loads_unchanged",
+          "line": 711,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "button.height",
+            "host.item_mode",
+            "host.save_layout",
+            "json.dumps",
+            "json.loads",
+            "list",
+            "self.assertEqual",
+            "self.close",
+            "self.main_window",
+            "self.open_takeoff",
+            "self.scene.handle",
+            "self.state_path.parent.glob",
+            "self.toggles[panel.key].isChecked",
+            "self.write",
+            "strip.findChild",
+            "strip.height"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 panels without a drawn name: a layout saved by the earlier module; it also holds before the change.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "PanelWorkspaceTests.test_floating_panels_survive_themes_bids_pages_and_tabs",
-          "line": 551,
+          "line": 738,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -205805,7 +205905,7 @@
         },
         {
           "name": "PanelWorkspaceTests.test_reset_layout_restores_the_panels_and_their_toggles",
-          "line": 582,
+          "line": 769,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -205839,7 +205939,7 @@
         },
         {
           "name": "PanelWorkspaceTests.test_a_narrow_window_keeps_every_panel_reachable",
-          "line": 606,
+          "line": 793,
           "assertions": [
             "self.assertTrue",
             "self.assertGreaterEqual",
@@ -205871,7 +205971,7 @@
         },
         {
           "name": "SidebarMigrationTests.test_old_sizes_and_visibility_move_into_the_layout_once",
-          "line": 653,
+          "line": 840,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -205904,7 +206004,7 @@
         },
         {
           "name": "SidebarMigrationTests.test_hidden_sidebars_stay_hidden_and_keep_their_sizes",
-          "line": 689,
+          "line": 876,
           "assertions": [
             "self.assertEqual",
             "self.assert_migrated",
@@ -205932,7 +206032,7 @@
         },
         {
           "name": "SidebarMigrationTests.test_damaged_old_values_use_the_defaults",
-          "line": 711,
+          "line": 898,
           "assertions": [
             "self.assertGreaterEqual",
             "self.assertTrue",
@@ -205965,7 +206065,7 @@
         },
         {
           "name": "SidebarMigrationTests.test_a_damaged_layout_still_takes_over_the_old_sizes",
-          "line": 737,
+          "line": 924,
           "assertions": [
             "self.assertEqual",
             "self.assertLogs",
@@ -205991,7 +206091,7 @@
         },
         {
           "name": "SidebarMigrationTests.test_a_save_before_the_window_opens_keeps_the_old_sizes",
-          "line": 751,
+          "line": 938,
           "assertions": [
             "self.assert_migrated"
           ],
@@ -552639,7 +552739,7 @@
     }
   },
   "discovery": {
-    "count": 21988,
+    "count": 21991,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.integration.docking.test_sidebar_panels.PanelContract.test_a_restart_returns_it_where_it_was",

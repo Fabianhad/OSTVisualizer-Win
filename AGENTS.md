@@ -1319,7 +1319,10 @@ infrastructure ----------|
   the stored length of a panel that only fills the rest. `least_width` keeps a
   column at 320 or wider; a column never takes the room the opposite column or
   the central view needs. Never call `show()`, `hide()` or `setVisible()` on
-  the content of a panel.
+  the content of a panel. The strip above a panel (`TitleBar`) draws no name,
+  docked, floating or slid out. The panel label is its accessible name, the title
+  of the frameless floating window (never drawn), the tab of panels that share a
+  space, the edge button of a hidden panel and the menu entry.
 - A floating or slid-out panel is a tool window of the dock host. Code that asks
   which window owns the focus must treat it as the main window
   (`DockHost.owns_window`, see `resolve_current_area_selection_context`).

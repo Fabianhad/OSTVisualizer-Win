@@ -11,11 +11,11 @@
   Escape cancels a drag. The arrangement returns after a restart, and
   floating toolbars come back into view when their monitor is gone.
 - **Sidebars you can move anywhere.** The Pan, Conditions and Layers sidebars
-  now have a title bar. Drag a sidebar by its title to another edge of the
-  Takeoff tab, above or below another sidebar, onto another title to share one
-  space as tabs, or let it float, on another monitor too. The buttons in the
-  title hide the sidebar at the edge until you click its name, detach it, or
-  close it. The View menu, the View toolbar buttons and Ctrl+L (Layers) show
+  now have a thin title bar without a name. Drag a sidebar by its title bar to
+  another edge of the Takeoff tab, above or below another sidebar, onto another
+  title bar to share one space as tabs, or let it float, on another monitor too.
+  The buttons in the title bar hide the sidebar at the edge until you click its
+  name there, detach it, or close it. The View menu, the View toolbar buttons and Ctrl+L (Layers) show
   and hide the sidebars as before.
 - **Reset Layout.** View > Toolbars > Reset Layout puts every toolbar and sidebar
   back in its original place. View > Toolbars now lists every toolbar of the

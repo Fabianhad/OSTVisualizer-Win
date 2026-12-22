@@ -51811,10 +51811,16 @@
         "SidebarMigrationTests.test_hidden_sidebars_stay_hidden_and_keep_their_sizes": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: real main window: a sidebar panel's places, sizes, visibility or migration",
         "SidebarMigrationTests.test_damaged_old_values_use_the_defaults": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: real main window: a sidebar panel's places, sizes, visibility or migration",
         "SidebarMigrationTests.test_a_damaged_layout_still_takes_over_the_old_sizes": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: real main window: a sidebar panel's places, sizes, visibility or migration",
-        "SidebarMigrationTests.test_a_save_before_the_window_opens_keeps_the_old_sizes": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: real main window: a sidebar panel's places, sizes, visibility or migration"
+        "SidebarMigrationTests.test_a_save_before_the_window_opens_keeps_the_old_sizes": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: real main window: a sidebar panel's places, sizes, visibility or migration",
+        "PanelNameTests.test_no_panel_draws_its_name_docked_floating_or_slid_out": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 panels without a drawn name: real main window; failed first on the module that drew the name.",
+        "PanelNameTests.test_panels_that_share_a_space_keep_their_names_on_the_tabs": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 panels without a drawn name: real main window; failed first on the strip of the shared space.",
+        "PanelNameTests.test_a_layout_saved_with_the_names_loads_unchanged": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 panels without a drawn name: a layout saved by the earlier module; it also holds before the change."
       },
       "changes_2026-12-21": [
         "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added DefaultLayoutTests.test_the_default_places_are_those_of_the_old_sidebars, DefaultLayoutTests.test_a_taller_window_only_changes_the_conditions, DefaultLayoutTests.test_a_drag_between_two_panels_only_resizes_those, DefaultLayoutTests.test_sizes_survive_hiding_everything_and_a_restart, DefaultLayoutTests.test_a_drag_while_the_conditions_are_hidden_keeps_the_layers_height, DefaultLayoutTests.test_the_column_splitter_sets_one_width_for_every_panel, PanelContract.test_it_docks_in_each_area_floats_and_returns, PanelContract.test_it_stacks_and_tabs_with_the_other_panels, PanelContract.test_close_and_every_toggle_stay_in_step, PanelContract.test_the_pin_hides_it_at_the_edge_and_brings_it_back, PanelContract.test_a_restart_returns_it_where_it_was, PanPanelTests.test_it_draws_and_follows_the_page_while_floating, LayersPanelTests.test_the_shortcut_works_while_it_floats, ConditionsPanelTests.test_the_columns_keep_their_widths_and_hidden_columns_everywhere, ConditionsPanelTests.test_area_placement_blocks_the_lists_but_not_the_pan, ConditionsPanelTests.test_focus_in_a_floating_panel_still_belongs_to_the_main_window, PanelWorkspaceTests.test_floating_panels_survive_themes_bids_pages_and_tabs, PanelWorkspaceTests.test_reset_layout_restores_the_panels_and_their_toggles, PanelWorkspaceTests.test_a_narrow_window_keeps_every_panel_reachable, SidebarMigrationTests.test_old_sizes_and_visibility_move_into_the_layout_once, SidebarMigrationTests.test_hidden_sidebars_stay_hidden_and_keep_their_sizes, SidebarMigrationTests.test_damaged_old_values_use_the_defaults, SidebarMigrationTests.test_a_damaged_layout_still_takes_over_the_old_sizes, SidebarMigrationTests.test_a_save_before_the_window_opens_keeps_the_old_sizes; removed none"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 panels without a drawn name: PanelNameTests added; no other test changed."
       ]
     },
     "tests/integration/docking/test_toolbar_names.py": {
@@ -53718,6 +53724,14 @@
       "suites": "the visualization, rendering and theme test folders, tests/architecture and the wording guard test; cheap guards",
       "mutation": "template mutants in memory over the changed playback logic and its wiring: 49 tried at first, 42 killed, 7 survived; 4 needed new test cases, 3 were redundant code that was removed; the final 47 are all killed",
       "browser": "headless Edge with generated scenes: build-up, one at a time, scope, slider, keys, filters, pages, plan mode, both themes, narrow window, 6,000 elements"
+    },
+    "round_2026-12-22_panel_names": {
+      "round": "2026-12-22 panels without a drawn name",
+      "base_commit": "e8efb6b9",
+      "full_suite": "not run, by rule",
+      "suites": "the docking, workspace and Pan sidebar tests, the dock host, sidebar, menu, main window and component builder modules, tests/architecture; PanelNameTests also with QT_QPA_PLATFORM=windows, one process per test; test_dock_hunt seeds 0-2999 and test_sidebar_panel_hunt seeds 0-1999, no failures; cheap guards",
+      "mutation": "11 native mutants of dock_widgets.cpp built from a copy outside the repository and loaded in memory: 10 killed at first, the missing background survived because the themes give it the window color; the tests now use a distinct color and all 11 are killed",
+      "native_module": "ost_dock rebuilt"
     }
   },
   "skip_observations": [

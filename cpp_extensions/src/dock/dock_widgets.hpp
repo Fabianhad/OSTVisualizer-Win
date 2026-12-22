@@ -90,7 +90,6 @@ namespace ost_dock
         GlyphButton *hide_;
         GlyphButton *detach_;
         GlyphButton *close_;
-        QString title_;
     };
     class PanelTabs : public QTabBar
     {

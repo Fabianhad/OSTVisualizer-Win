@@ -41,6 +41,7 @@ from tests.presentation.components.dock_support import (
 LEFT = QtCore.Qt.MouseButton.LeftButton
 FLOAT_RECT = QtCore.QRect(500, 300, 360, 260)
 OLD_VERSION = 4
+STRIP_PADDING = 4
 
 
 class SidebarPanelCase(unittest.TestCase):
@@ -545,6 +546,192 @@ class ConditionsPanelTests(PanelContract, SidebarPanelCase):
             self.assertIs(self.app.focusWidget().window(), tree.window())
             self.assertEqual(window.resolve_current_area_selection_context(), docked)
             self.close(window)
+
+
+class PanelNameTests(SidebarPanelCase):
+    """The strip above a panel holds its buttons only; the name stays for screen
+    readers, the hidden window title, shared tabs, edge buttons and the menus."""
+
+    # Saved by the version that still drew the names.
+    EARLIER_LAYOUT: ClassVar = {
+        "version": 1,
+        "items": {
+            **{
+                key: {"kind": "toolbar", "mode": "docked", "visible": True}
+                for key in (
+                    "annotation_toolbar",
+                    "navigation_toolbar",
+                    "overlay_toolbar",
+                    "settings_toolbar",
+                    "takeoff_tools_toolbar",
+                    "tools_toolbar",
+                    "view_toolbar",
+                    "zoom_toolbar",
+                )
+            },
+            "pan_panel": {"kind": "panel", "mode": "floating", "visible": True},
+            "conditions_panel": {"kind": "panel", "mode": "docked", "visible": True},
+            "layers_panel": {"kind": "panel", "mode": "auto_hidden", "visible": True},
+        },
+        "areas": {
+            "top": {
+                "lines": [
+                    [
+                        "navigation_toolbar",
+                        "tools_toolbar",
+                        "annotation_toolbar",
+                        "zoom_toolbar",
+                        "settings_toolbar",
+                    ]
+                ],
+                "stacks": [],
+                "extent": 240,
+            },
+            "left": {
+                "lines": [],
+                "stacks": [
+                    {"tabs": ["pan_panel"], "current": "pan_panel", "weight": 220},
+                    {
+                        "tabs": ["conditions_panel"],
+                        "current": "conditions_panel",
+                        "weight": 100,
+                    },
+                    {
+                        "tabs": ["layers_panel"],
+                        "current": "layers_panel",
+                        "weight": 221,
+                    },
+                ],
+                "extent": 320,
+            },
+            "right": {
+                "lines": [["takeoff_tools_toolbar", "overlay_toolbar", "view_toolbar"]],
+                "stacks": [],
+                "extent": 240,
+            },
+            "bottom": {"lines": [], "stacks": [], "extent": 240},
+        },
+        "floats": [
+            {
+                "tabs": ["pan_panel"],
+                "current": "pan_panel",
+                "rect": [200, 200, 360, 260],
+                "screen": {"name": "", "rect": [0, 0, 800, 800], "scale": 100},
+            }
+        ],
+    }
+
+    def setUp(self):
+        super().setUp()
+        original = QtGui.QPalette(self.app.palette())
+        self.addCleanup(self.app.setPalette, original)
+        # The themes give the strip the color of the window around it.
+        palette = QtGui.QPalette(original)
+        palette.setColor(QtGui.QPalette.ColorRole.Button, QtGui.QColor("#345678"))
+        self.app.setPalette(palette)
+
+    def assert_strip_without_text(self, key, label):
+        """One plain color up to the first button, which still draws its glyph."""
+        strip = self.scene.handle(key)
+        image = strip.grab().toImage()
+        buttons = [
+            button.geometry().left()
+            for button in strip.findChildren(QtWidgets.QAbstractButton)
+        ]
+        self.assertEqual(len(buttons), 3)
+        button_color = self.app.palette().color(QtGui.QPalette.ColorRole.Button).rgb()
+
+        def colors(start, end):
+            return {
+                image.pixel(x, y)
+                for x in range(start, end)
+                for y in range(image.height())
+            }
+
+        self.assertEqual(colors(0, min(buttons)), {button_color})
+        self.assertGreater(len(colors(min(buttons), image.width())), 1)
+        self.assertEqual(strip.accessibleName(), label)
+        self.assertEqual(strip.toolTip(), "")
+        names = {panel.label for panel in SIDEBAR_PANELS}
+        shown = {
+            child.text()
+            for kind in (QtWidgets.QLabel, QtWidgets.QAbstractButton)
+            for child in strip.window().findChildren(kind)
+            if child.isVisible()
+            and strip.parentWidget().isAncestorOf(child)
+            and child.text()
+        }
+        self.assertEqual(shown & names, set())
+
+    def test_no_panel_draws_its_name_docked_floating_or_slid_out(self):
+        with self.main_window() as window:
+            host = self.open_takeoff(window)
+            window.set_pan_sidebar_visible(True)
+            self.app.processEvents()
+            for panel in SIDEBAR_PANELS:
+                with self.subTest(panel.key, state="docked"):
+                    self.assert_strip_without_text(panel.key, panel.label)
+                host.float_items([panel.key], FLOAT_RECT)
+                self.app.processEvents()
+                with self.subTest(panel.key, state="floating"):
+                    self.assert_strip_without_text(panel.key, panel.label)
+                    float_window = self.contents[panel.key].window()
+                    self.assertEqual(float_window.windowTitle(), panel.label)
+                    self.assertTrue(
+                        float_window.windowFlags()
+                        & QtCore.Qt.WindowType.FramelessWindowHint
+                    )
+                host.redock_items([panel.key])
+                host.set_auto_hidden(panel.key, True)
+                host.open_edge_panel(panel.key)
+                self.app.processEvents()
+                with self.subTest(panel.key, state="slid out"):
+                    self.assert_strip_without_text(panel.key, panel.label)
+                    edge = self.scene.find(f"dockEdge:{panel.key}")
+                    self.assertEqual(edge.text(), panel.label)
+                host.set_auto_hidden(panel.key, False)
+                self.app.processEvents()
+            self.close(window)
+
+    def test_panels_that_share_a_space_keep_their_names_on_the_tabs(self):
+        with self.main_window() as window:
+            self.open_takeoff(window)
+            target = self.scene.handle(CONDITIONS_PANEL.key)
+            self.scene.drag(
+                LAYERS_PANEL.key, target.mapToGlobal(target.rect().center())
+            )
+            tabs = self.scene.find(f"dockTabs:{CONDITIONS_PANEL.key}")
+            self.assertEqual(
+                [tabs.tabText(index) for index in range(tabs.count())],
+                [CONDITIONS_PANEL.label, LAYERS_PANEL.label],
+            )
+            self.assert_strip_without_text(LAYERS_PANEL.key, LAYERS_PANEL.label)
+            self.close(window)
+
+    def test_a_layout_saved_with_the_names_loads_unchanged(self):
+        saved = json.dumps(self.EARLIER_LAYOUT)
+        self.write(
+            {
+                "schema_version": OLD_VERSION + 1,
+                "dock_layouts": {DOCK_TAB_TAKEOFF: saved},
+            }
+        )
+        with self.main_window() as window:
+            host = self.open_takeoff(window)
+            self.assertEqual(json.loads(host.save_layout()), self.EARLIER_LAYOUT)
+            self.assertEqual(
+                [host.item_mode(panel.key) for panel in SIDEBAR_PANELS],
+                ["floating", "docked", "auto_hidden"],
+            )
+            self.assertEqual(
+                [self.toggles[panel.key].isChecked() for panel in SIDEBAR_PANELS],
+                [True, True, True],
+            )
+            strip = self.scene.handle(CONDITIONS_PANEL.key)
+            button = strip.findChild(QtWidgets.QAbstractButton)
+            self.assertEqual(strip.height(), button.height() + STRIP_PADDING)
+            self.close(window)
+        self.assertEqual(list(self.state_path.parent.glob("*unreadable*")), [])
 
 
 class PanelWorkspaceTests(SidebarPanelCase):
